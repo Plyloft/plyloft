@@ -1,0 +1,285 @@
+// 1.180.0 (E5): Continue on {name} on a Claude tile — the chip's menu
+// (S2, S3, S4), the first-time sheet (S5–S8), the steps in order on an
+// ended tile, the tile's lines when a step fails (S17, S18), the Compare
+// pair following the tile, and `restartTile` with an account.
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { TileGrid } from "../components/TileGrid";
+import { useTiles } from "../store/tileStore";
+import { useWorkspaces, type Workspace } from "../store/workspaceStore";
+import { useCompare } from "../store/compareStore";
+import { useContinueOn } from "../store/continueOnActions";
+import type { ShellEnvInfo } from "../ipc";
+import { act, fireEvent, renderUi, screen, waitFor, within } from "./render";
+
+// The terminal body is xterm and a PTY: only what the tile hands it matters.
+const seen = vi.hoisted(() => ({ props: [] as Array<{ args?: string[]; account?: string }> }));
+vi.mock("../components/Terminal", () => ({
+  Terminal: (p: { args?: string[]; account?: string }) => {
+    seen.props.push({ args: p.args, account: p.account });
+    return <div data-testid="terminal" />;
+  },
+}));
+vi.mock("../components/CodexSession", () => ({ CodexSession: () => <div data-testid="codex" /> }));
+
+const ws: Workspace = {
+  id: "w1",
+  name: "Lyra",
+  cwd: "/Users/someone/code/lyra",
+  createdAt: 1,
+  lastOpenedAt: 1,
+  openFiles: [],
+  activeFile: null,
+};
+
+const env: ShellEnvInfo = {
+  path: "/usr/bin",
+  shell: "/bin/zsh",
+  claudePath: "/usr/local/bin/claude",
+  claudeVersion: "2.1.335",
+  codexPath: null,
+  codexVersion: null,
+  codexHealthy: false,
+  gitPath: "/usr/bin/git",
+  gitVersion: "2.50.1",
+  ghPath: null,
+  ghVersion: null,
+  supportsStreamJson: true,
+  probeError: null,
+};
+
+const MAIN = { id: null, name: "Main", signedIn: "unknown", isCurrent: true, folder: null, primary: true };
+const WORK = { id: "acct0001", name: "Work", signedIn: "yes", isCurrent: false, folder: "/w", primary: false };
+const MAX = { id: "acct0002", name: "Second Max", signedIn: "no", isCurrent: false, folder: "/m", primary: false };
+
+const tiles = () => useTiles.getState().byWorkspace[ws.id]?.tiles ?? [];
+
+/** A Claude tile on Main, in conversation conv-1, ended or still running. */
+function claudeTile(how: "ended" | "live" = "ended"): string {
+  let id = "";
+  act(() => {
+    const t = useTiles.getState().addClaudeTile(ws.id, ws.cwd, { cliSessionId: "conv-1", account: "main" });
+    id = t.id;
+    useTiles.getState().setPtyId(t.id, "pty-1");
+    if (how === "ended") useTiles.getState().markExited(t.id, 0);
+  });
+  return id;
+}
+
+function grid(fixtures: Record<string, unknown> = {}) {
+  act(() => useWorkspaces.setState({ workspaces: [ws], activeId: ws.id }));
+  const r = renderUi(<TileGrid env={env} workspace={ws} />, {
+    withToasts: true,
+    fixtures: { terminal_conversations: [], ai_accounts_list: [MAIN, WORK, MAX], continue_on_has_conversation: true, ...fixtures },
+  });
+  r.tauri.allowUnhandled();
+  return r;
+}
+
+async function openMenu() {
+  const chip = await waitFor(() => {
+    const el = document.querySelector<HTMLButtonElement>("[data-ply-tile-account]");
+    expect(el?.textContent).toBe("Claude · Main");
+    return el!;
+  });
+  fireEvent.click(chip);
+  return waitFor(() => screen.getByRole("menu"));
+}
+
+afterEach(() => {
+  act(() => {
+    useTiles.setState({ byWorkspace: {} });
+    useCompare.setState({ byWorkspace: {} });
+    useContinueOn.setState({ byTile: {} });
+  });
+  seen.props = [];
+});
+
+const CHECKED = { conversationId: "conv-1", firstTime: false, from: null };
+
+describe("the account chip's menu", () => {
+  it("offers every other account, with S2 on top and S3 under one not signed in", async () => {
+    claudeTile();
+    grid();
+    const menu = await openMenu();
+    expect(menu.textContent).toContain("Same conversation, on another of your Claude accounts.");
+    const work = within(menu).getByRole("menuitem", { name: "Continue on Work" });
+    await waitFor(() => expect((work as HTMLButtonElement).disabled).toBe(false));
+    const max = within(menu).getByRole("menuitem", { name: "Continue on Second Max" });
+    expect((max as HTMLButtonElement).disabled).toBe(true);
+    expect(menu.textContent).toContain("Second Max isn't signed in.");
+    expect(within(menu).queryByRole("menuitem", { name: "Continue on Main" })).toBeNull();
+  });
+
+  it("greys every line with S4 while the session has no conversation yet", async () => {
+    claudeTile();
+    grid({ continue_on_has_conversation: false });
+    const menu = await openMenu();
+    await waitFor(() => expect(menu.textContent).toContain("This session has no conversation yet."));
+    const work = within(menu).getByRole("menuitem", { name: "Continue on Work" });
+    expect((work as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("a press", () => {
+  it("asks S5–S8 the first time, and Cancel changes nothing", async () => {
+    claudeTile();
+    const r = grid({ continue_on_check: { ...CHECKED, firstTime: true } });
+    const menu = await openMenu();
+    const work = within(menu).getByRole("menuitem", { name: "Continue on Work" });
+    await waitFor(() => expect((work as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(work);
+    await waitFor(() => expect(screen.getByText("Continue this conversation on Work?")).toBeTruthy());
+    expect(document.body.textContent).toContain(
+      "Plyloft closes this session and opens the same conversation on Work, here. From then on it uses Work's subscription.",
+    );
+    expect(document.body.textContent).toContain("Plyloft keeps a safety copy before each switch.");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByText("Continue this conversation on Work?")).toBeNull());
+    expect(r.tauri.callsOf("continue_on_close")).toHaveLength(0);
+  });
+
+  it("checks, closes, links, then resumes the same conversation on the target in the same place", async () => {
+    const old = claudeTile();
+    act(() => useCompare.getState().choose(ws.id, "claude", old));
+    const r = grid({
+      continue_on_check: CHECKED,
+      continue_on_close: { ...CHECKED, conversationId: "conv-2" },
+      continue_on_link: null,
+    });
+    const menu = await openMenu();
+    const work = within(menu).getByRole("menuitem", { name: "Continue on Work" });
+    await waitFor(() => expect((work as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(work);
+    await waitFor(() => expect(tiles()[0].id).not.toBe(old));
+    const order = r.tauri.calls.map((c) => c.cmd).filter((c) => c.startsWith("continue_on_") && c !== "continue_on_has_conversation");
+    expect(order).toEqual(["continue_on_check", "continue_on_close", "continue_on_link"]);
+    // An ended tile sends no session to end; the link carries what close read.
+    expect(r.tauri.callsOf("continue_on_close")[0].args.request).toMatchObject({ ptyId: null, from: null, to: "acct0001" });
+    expect(r.tauri.callsOf("continue_on_link")[0].args.request).toMatchObject({ conversationId: "conv-2", to: "acct0001" });
+    const now = tiles()[0];
+    expect(tiles()).toHaveLength(1);
+    expect(now.account).toBe("acct0001");
+    expect(now.args).toEqual(["--resume", "conv-2"]);
+    expect(now.cliSessionId).toBe("conv-2");
+    expect(useCompare.getState().byWorkspace[ws.id]?.claudeId).toBe(now.id);
+    await waitFor(() => expect(document.body.textContent).toContain("Now on Work"));
+    expect(document.body.textContent).toContain("The same conversation, on your Claude account Work. Tell Claude to continue.");
+    await waitFor(() => expect(seen.props.some((p) => p.account === "acct0001" && p.args?.[1] === "conv-2")).toBe(true));
+  });
+
+  it("shows a refusal's own words and goes no further", async () => {
+    claudeTile();
+    const r = grid({ continue_on_check: () => Promise.reject("This conversation is open in another session. Close it there first.") });
+    const menu = await openMenu();
+    const work = within(menu).getByRole("menuitem", { name: "Continue on Work" });
+    await waitFor(() => expect((work as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(work);
+    await waitFor(() =>
+      expect(document.body.textContent).toContain("This conversation is open in another session. Close it there first."),
+    );
+    expect(r.tauri.callsOf("continue_on_close")).toHaveLength(0);
+  });
+
+  it("says S17 on the tile and offers Continue on the account it was on when the link fails", async () => {
+    const old = claudeTile();
+    grid({
+      continue_on_check: CHECKED,
+      continue_on_close: CHECKED,
+      continue_on_link: () => Promise.reject("Plyloft couldn't share this project's conversations with Work. Nothing was moved."),
+    });
+    const menu = await openMenu();
+    const work = within(menu).getByRole("menuitem", { name: "Continue on Work" });
+    await waitFor(() => expect((work as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(work);
+    const line = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-ply-continue-on="failed"]');
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    expect(line.textContent).toContain("Plyloft couldn't share this project's conversations with Work. Nothing was moved.");
+    expect(within(line).getByRole("button", { name: "Continue on Main" })).toBeTruthy();
+    expect(within(line).queryByRole("button", { name: "Try Work again" })).toBeNull();
+    expect(tiles()[0].id).toBe(old);
+  });
+
+  it("says S18 when Claude on the target ends at once, with both ways on", async () => {
+    claudeTile();
+    grid({ continue_on_check: CHECKED, continue_on_close: CHECKED, continue_on_link: null });
+    const menu = await openMenu();
+    const work = within(menu).getByRole("menuitem", { name: "Continue on Work" });
+    await waitFor(() => expect((work as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(work);
+    await waitFor(() => expect(tiles()[0].account).toBe("acct0001"));
+    act(() => {
+      useTiles.getState().setPtyId(tiles()[0].id, "pty-2");
+      useTiles.getState().markExited(tiles()[0].id, 1);
+    });
+    const line = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-ply-continue-on="failed"]');
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    expect(line.textContent).toContain("Claude didn't open this conversation on Work. It is still kept, and you can go back.");
+    expect(within(line).getByRole("button", { name: "Try Work again" })).toBeTruthy();
+    expect(within(line).getByRole("button", { name: "Continue on Main" })).toBeTruthy();
+  });
+
+  it("shows S13 while a live session is closed, and sends its PTY", async () => {
+    const id = claudeTile("live");
+    let release: (v: unknown) => void = () => {};
+    const r = grid({
+      continue_on_check: CHECKED,
+      continue_on_close: () => new Promise((resolve) => (release = resolve)),
+      continue_on_link: null,
+    });
+    const menu = await openMenu();
+    const work = within(menu).getByRole("menuitem", { name: "Continue on Work" });
+    await waitFor(() => expect((work as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(work);
+    // A running tile may ask S9–S12 first; say yes when it does.
+    await waitFor(() => {
+      const sheet = screen.queryByText("Claude is still working. Continue on Work now?");
+      if (sheet) fireEvent.click(screen.getByRole("button", { name: "Continue on Work" }));
+      expect(document.body.textContent).toContain("Closing the session on Main…");
+    });
+    expect(r.tauri.callsOf("continue_on_close")[0].args.request).toMatchObject({ ptyId: "pty-1" });
+    // The PTY's exit reaches the tile, as after the backend confirmed it gone.
+    act(() => {
+      useTiles.getState().markExited(id, 0);
+      release(CHECKED);
+    });
+    await waitFor(() => expect(tiles()[0].account).toBe("acct0001"));
+  });
+});
+
+describe("the stores", () => {
+  it("restartTile continues on the account and conversation asked for", () => {
+    let id = "";
+    act(() => {
+      const t = useTiles.getState().addClaudeTile(ws.id, ws.cwd, { cliSessionId: "conv-1", account: "acct0001" });
+      id = t.id;
+      useTiles.getState().markExited(t.id, 0);
+    });
+    const next = useTiles.getState().restartTile(id, "continue", { account: "main", cliSessionId: "conv-7" });
+    const t = tiles().find((x) => x.id === next)!;
+    expect(t.account).toBe("main");
+    expect(t.args).toEqual(["--resume", "conv-7"]);
+    expect(t.cliSessionId).toBe("conv-7");
+  });
+
+  it("follow moves a pair to the tile's new id and drops only that tile's held answers", () => {
+    act(() => {
+      useCompare.getState().setOn(ws.id, true);
+      useCompare.getState().choose(ws.id, "claude", "old");
+      useCompare.getState().choose(ws.id, "codex", "cx");
+    });
+    act(() => useCompare.getState().follow(ws.id, "old", "new"));
+    const w = useCompare.getState().byWorkspace[ws.id]!;
+    expect(w.claudeId).toBe("new");
+    expect(w.codexId).toBe("cx");
+    // Nothing to follow: the state stays the same object.
+    const before = useCompare.getState().byWorkspace;
+    act(() => useCompare.getState().follow(ws.id, "nope", "other"));
+    expect(useCompare.getState().byWorkspace).toBe(before);
+  });
+});

@@ -168,7 +168,6 @@ pub fn put_back_checked(
 /// For Continue on (E5, E6), before anything moves: a copy of the project's
 /// memory and of the primary's skills. Blocking: call it on a blocking
 /// thread. The error is S44, and the switch must not start.
-#[allow(dead_code)] // E5 and E6 call it.
 pub fn make_before_continue(of: &CopyOf) -> Result<String, String> {
     let (Some(config), Some(main)) = (crate::ai_accounts::config_root(), crate::ai_accounts::primary_dir()) else {
         return Err(NOT_MADE.to_string());

@@ -921,7 +921,6 @@ fn write_new_then_rename(dst: &Path, bytes: &[u8]) -> io::Result<()> {
 // ── Shares: projects and the conversation side ─────────────────────────
 
 /// What [`SharePair::project_state`] finds for a key in the secondary.
-#[allow(dead_code)] // used by E5/E6
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyState {
     /// No folder for it yet.
@@ -1317,7 +1316,6 @@ impl SharePair {
     }
 
     /// What the secondary has for project `key`.
-    #[allow(dead_code)] // used by E5/E6
     pub fn project_state(&self, key: &str) -> KeyState {
         let projects = self.account.join(PROJECTS);
         let Some(name) = find_child(&projects, key) else { return KeyState::Absent };
@@ -1344,7 +1342,6 @@ impl SharePair {
     /// anywhere else is refused, and so is a `projects/` that is itself a
     /// link or lies inside the primary. Every name is checked first: one
     /// clash moves nothing at all.
-    #[allow(dead_code)] // used by E5/E6
     pub fn link_projects(&self, keys: &[String]) -> Result<(), ShareError> {
         self.link_projects_report(keys).map(|_| ())
     }
@@ -1352,7 +1349,6 @@ impl SharePair {
     /// [`Self::link_projects`], returning the children set aside in
     /// `.plyloft-own/projects/<key>/not-shared/` because the primary got the
     /// same name between the check and the move.
-    #[allow(dead_code)] // used by E5/E6
     pub fn link_projects_report(&self, keys: &[String]) -> Result<Vec<PathBuf>, ShareError> {
         let _guard = lock();
         self.account_there()?;
@@ -1385,14 +1381,12 @@ impl SharePair {
     /// transcript names its plan by path, and rewind needs the history).
     /// The same way as [`Self::link_projects`]; kept when the account stops
     /// using the primary's skills and settings.
-    #[allow(dead_code)] // used by E5/E6
     pub fn link_conversation_side(&self) -> Result<(), ShareError> {
         self.link_conversation_side_report().map(|_| ())
     }
 
     /// [`Self::link_conversation_side`], returning what was set aside in
     /// `.plyloft-own/<folder>/not-shared/`.
-    #[allow(dead_code)] // used by E5/E6
     pub fn link_conversation_side_report(&self) -> Result<Vec<PathBuf>, ShareError> {
         let _guard = lock();
         self.account_there()?;

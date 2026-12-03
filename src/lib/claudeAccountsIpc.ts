@@ -80,3 +80,48 @@ export function safetyCopiesList() {
 export function safetyCopyPutBack(stamp: string) {
   return invoke<{ kept: string }>("safety_copy_put_back", { stamp });
 }
+
+/** 1.180.0 (E5): what Continue on {name} sends at each step
+ *  (`continue_on.rs::ContinueRequest`). Accounts are ids (`"main"` or null:
+ *  the primary); the tile's own folder is the only path. */
+export interface ContinueOnRequest {
+  workspaceId: string;
+  cwd: string;
+  /** The live session; null for an ended tile. */
+  ptyId: string | null;
+  /** The conversation the tile knows of (a live tile's is read again). */
+  conversationId: string | null;
+  from: string | null;
+  to: string | null;
+}
+
+/** What a check and a close answer. */
+export interface ContinueOnChecked {
+  /** The conversation to resume on the target, read at that step. */
+  conversationId: string;
+  /** A secondary involved has no link for this project yet (S5–S8). */
+  firstTime: boolean;
+  /** The account the session is on (null: the primary). */
+  from: string | null;
+}
+
+/** Whether the tile's conversation has a transcript yet (S4 when not). */
+export function continueOnHasConversation(request: ContinueOnRequest) {
+  return invoke<boolean>("continue_on_has_conversation", { request });
+}
+
+/** Step 1: checks only. Rejects with the words to show (S3, S4, S15, S17, S45). */
+export function continueOnCheck(request: ContinueOnRequest) {
+  return invoke<ContinueOnChecked>("continue_on_check", { request });
+}
+
+/** Step 2: the checks again, the safety copy, the old session ended and
+ *  waited for. Rejects with S44, S16 or a check's words: nothing changed. */
+export function continueOnClose(request: ContinueOnRequest) {
+  return invoke<ContinueOnChecked>("continue_on_close", { request });
+}
+
+/** Step 3: the links for the secondaries involved. Rejects with S17. */
+export function continueOnLink(request: ContinueOnRequest) {
+  return invoke<null>("continue_on_link", { request });
+}

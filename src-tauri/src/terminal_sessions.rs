@@ -1561,8 +1561,6 @@ fn claude_open_elsewhere(claude: &Path, id: &str, cwd: &Path, except_pid: Option
 /// folder links can be open on an account other than the one it is listed
 /// under. Only Claude Code's per-process files: the caller also checks
 /// Plyloft's own tiles and Builders (plan §3.6).
-// Called by Continue on (E5, E6), which land after this card.
-#[allow(dead_code)]
 pub(crate) fn conversation_open_anywhere(id: &str, cwd: &Path, except_pid: Option<u32>) -> bool {
     conversation_open_anywhere_in(&CliHomes::real(), id, cwd, except_pid)
 }
@@ -1579,6 +1577,21 @@ pub(crate) fn conversation_open_anywhere_in(homes: &CliHomes, id: &str, cwd: &Pa
         }
     }
     false
+}
+
+/// 1.180.0 (E5, plan §3.6): a running tile of this Plyloft, in any
+/// workspace, other than PTY `except_pty`, is in Claude conversation `id`.
+pub(crate) fn live_tile_in(id: &str, except_pty: Option<&str>) -> bool {
+    let live: Vec<(PathBuf, String, String)> = {
+        let guard = store().lock();
+        guard.live.iter().map(|(pty, (path, row))| (path.clone(), row.clone(), pty.clone())).collect()
+    };
+    let mut files: HashMap<PathBuf, Vec<SessionRow>> = HashMap::new();
+    live.iter().filter(|(_, _, pty)| Some(pty.as_str()) != except_pty).any(|(path, row_id, _)| {
+        let rows = files.entry(path.clone()).or_insert_with(|| load(path).file.sessions);
+        rows.iter()
+            .any(|r| &r.id == row_id && r.kind == SessionKind::Claude && r.cli_session_id.as_deref() == Some(id))
+    })
 }
 
 /// Its transcript where the CLI would look for it from `cwd`.

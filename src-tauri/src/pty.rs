@@ -790,6 +790,67 @@ fn end_sessions(units: &[EndingSession], grace: Duration) {
     }
 }
 
+/// 1.180.0 (E5): how [`PtyRegistry::end_and_wait`] went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    /// The process is gone; its session is closed and out of the registry.
+    Gone,
+    /// Still alive after the wait: nothing was closed, the session stays.
+    StillRunning,
+    /// No such session.
+    NotFound,
+}
+
+/// 1.180.0 (E5): how long Continue on gives a session to end before it is
+/// killed (Unix: half after SIGHUP, half after SIGTERM, as a tile's close).
+pub const END_GRACE: Duration = Duration::from_secs(5);
+/// 1.180.0 (E5): past [`END_GRACE`], how much longer it waits for the
+/// process to be gone before it says it is still running (plan E5 step 3).
+pub const END_WAIT_EXTRA: Duration = Duration::from_secs(2);
+
+/// What [`PtyRegistry::end_and_wait`] needs of a session, read once under
+/// the registry's lock.
+pub(crate) struct EndTarget {
+    pid: Option<u32>,
+    reaped: Arc<std::sync::atomic::AtomicBool>,
+    #[cfg(unix)]
+    sid: Option<i32>,
+    killer: Box<dyn ChildKiller + Send + Sync>,
+}
+
+impl EndTarget {
+    /// The child was waited for, or its pid is no longer a live process;
+    /// on Unix also nothing is left of its session.
+    fn gone(&self) -> bool {
+        let leader_gone = self.reaped.load(Ordering::SeqCst)
+            || self.pid.is_none_or(|pid| !crate::terminal_sessions::pid_alive(pid));
+        #[cfg(unix)]
+        {
+            leader_gone && self.sid.is_none_or(|sid| !session_alive(sid, &session_members(&[sid])))
+        }
+        #[cfg(not(unix))]
+        {
+            leader_gone
+        }
+    }
+}
+
+/// The real way to end it: Unix's hangup, TERM, KILL; Windows' Job Object.
+fn end_target(target: &mut EndTarget, grace: Duration) {
+    #[cfg(unix)]
+    {
+        let _ = &target.killer;
+        if let Some(sid) = target.sid {
+            end_sessions(&[EndingSession { sid, reaped: Arc::clone(&target.reaped) }], grace);
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = grace;
+        let _ = target.killer.kill();
+    }
+}
+
 /// GH #124: why a spawn after `kill_all` fails.
 pub const PTY_REGISTRY_CLOSED: &str = "Plyloft is quitting: no new process is started";
 
@@ -1639,6 +1700,97 @@ impl PtyRegistry {
         // Drop closes master fd; reader thread sees EOF and exits.
         drop(session);
         Ok(())
+    }
+
+    /// 1.180.0 (E5, plan F2): end session `id` and **wait** until its process
+    /// is really gone — the PTY stays open, and the session stays in the
+    /// registry, until then. Unix: SIGHUP, then SIGTERM, then SIGKILL to its
+    /// whole session ([`end_sessions`], with [`END_GRACE`]). Windows: its Job
+    /// Object is ended (the session's killer), then the process is waited
+    /// for. Gone: the session is closed and out of the registry (the exit
+    /// thread still tells the tile, as for every exit). Still alive after
+    /// [`END_GRACE`] plus [`END_WAIT_EXTRA`]: `StillRunning`, and nothing of
+    /// the session is closed — it keeps running in its tile (S16).
+    pub fn end_and_wait(&self, id: &str) -> Ended {
+        self.end_and_wait_with(id, END_GRACE, END_WAIT_EXTRA, end_target)
+    }
+
+    /// [`Self::end_and_wait`] with its waits and its way of ending given
+    /// (tests stand a process that can't be ended in for a real one).
+    pub(crate) fn end_and_wait_with(
+        &self,
+        id: &str,
+        grace: Duration,
+        extra: Duration,
+        end: impl FnOnce(&mut EndTarget, Duration),
+    ) -> Ended {
+        let started = Instant::now();
+        let mut target = {
+            let guard = self.sessions.lock();
+            let Some(session) = guard.get(id) else { return Ended::NotFound };
+            EndTarget {
+                pid: session.process_id,
+                reaped: Arc::clone(&session.reaped),
+                #[cfg(unix)]
+                sid: live_session_id(session),
+                killer: session.killer.clone_killer(),
+            }
+        };
+        if !target.gone() {
+            // Unix: listed as ending meanwhile, so a quit (`kill_all`) during
+            // the wait ends it too and waits for it.
+            #[cfg(unix)]
+            let unit = target.sid.map(|sid| {
+                let unit = EndingSession { sid, reaped: Arc::clone(&target.reaped) };
+                self.ending.lock().push(unit.clone());
+                unit
+            });
+            end(&mut target, grace);
+            let until = started + grace + extra;
+            while !target.gone() && Instant::now() < until {
+                thread::sleep(Duration::from_millis(25));
+            }
+            #[cfg(unix)]
+            if let Some(unit) = unit {
+                self.ending.lock().retain(|s| s.sid != unit.sid);
+            }
+            if !target.gone() {
+                return Ended::StillRunning;
+            }
+        }
+        self.close_ended(id);
+        Ended::Gone
+    }
+
+    /// The session of a process confirmed gone, out of the registry: its
+    /// terminal closed, nothing signalled.
+    fn close_ended(&self, id: &str) {
+        self.shell_tile_cwds.lock().remove(id);
+        self.try_sessions.lock().remove(id);
+        crate::claude_theme::forget(id);
+        let session = self.sessions.lock().remove(id);
+        if session.is_some() {
+            if let Some(registry) = self.coordination.get() {
+                if let Err(error) = registry.mark_killed_by_pty(id) {
+                    log::warn!("coordination PTY kill persistence failed: {error}");
+                }
+            }
+        }
+        drop(session);
+    }
+
+    /// 1.180.0 (E5): the PTY id and working folder of each live Claude
+    /// session Plyloft started on account `account` (an id; Main's sessions
+    /// are not listed by account). Continue on counts them (S45).
+    pub fn claude_sessions_on(&self, account: &str) -> Vec<(String, std::path::PathBuf)> {
+        let sessions = self.sessions.lock();
+        let accounts = self.accounts.lock();
+        let cwds = self.claude_cwds.lock();
+        accounts
+            .iter()
+            .filter(|(id, (on, reaped))| on == account && sessions.contains_key(*id) && !reaped.load(Ordering::SeqCst))
+            .filter_map(|(id, _)| cwds.get(id).map(|(cwd, _)| (id.clone(), cwd.clone())))
+            .collect()
     }
 
     /// OB-3: let go of a session whose child has already exited and been
@@ -3403,6 +3555,159 @@ mod tests {
         registry.kill_all();
         assert!(started.elapsed() <= QUIT_GRACE + SLACK);
         assert!(!left_of(sid, &mut child), "the closing session outlived the quit");
+    }
+
+    /// 1.180.0 (E5): a session running `script`, registered as `id`, whose
+    /// child a thread of its own waits for and marks reaped — as the exit
+    /// thread does in the app.
+    #[cfg(unix)]
+    fn reaped_session(registry: &PtyRegistry, id: &str, script: &str) -> i32 {
+        let pair = native_pty_system()
+            .openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 })
+            .unwrap();
+        let mut command = CommandBuilder::new("/bin/sh");
+        command.args(["-c", script]);
+        let mut child = pair.slave.spawn_command(command).unwrap();
+        let pid = child.process_id().unwrap() as i32;
+        let reaped: Arc<std::sync::atomic::AtomicBool> = Default::default();
+        let session = PtySession {
+            killer: child.clone_killer(),
+            writer: pair.master.take_writer().unwrap(),
+            master: pair.master,
+            activity: None,
+            process_id: child.process_id(),
+            reaped: Arc::clone(&reaped),
+        };
+        assert_eq!(registry.register(id.into(), session), Ok(()));
+        thread::spawn(move || {
+            let _ = child.wait();
+            reaped.store(true, Ordering::SeqCst);
+        });
+        pid
+    }
+
+    /// 1.180.0 (E5, plan E5 checks): a child that ignores SIGHUP and SIGTERM
+    /// is confirmed gone only after SIGKILL — the wait lasts past both — and
+    /// only then is its session out of the registry.
+    #[cfg(unix)]
+    #[test]
+    fn end_and_wait_confirms_a_stubborn_child_gone_only_after_the_kill() {
+        let registry = PtyRegistry::default();
+        let sid = reaped_session(&registry, "stubborn", "trap '' HUP TERM; /bin/sleep 60");
+        thread::sleep(Duration::from_millis(300));
+        let grace = Duration::from_millis(800);
+        let started = Instant::now();
+        let ended = registry.end_and_wait_with("stubborn", grace, Duration::from_secs(2), end_target);
+        assert_eq!(ended, Ended::Gone);
+        // Both halves of the grace went by: the hangup and TERM didn't do it.
+        assert!(started.elapsed() >= grace - Duration::from_millis(100), "{:?}", started.elapsed());
+        assert!(!alive(sid), "the session outlived the wait");
+        assert!(!registry.sessions.lock().contains_key("stubborn"), "the ended session stays listed");
+        assert!(registry.ending.lock().is_empty());
+    }
+
+    /// 1.180.0 (E5): a child that ends at its hangup is gone at once, well
+    /// before the grace.
+    #[cfg(unix)]
+    #[test]
+    fn end_and_wait_returns_as_soon_as_the_child_is_gone() {
+        let registry = PtyRegistry::default();
+        reaped_session(&registry, "quick", "/bin/sleep 60");
+        thread::sleep(Duration::from_millis(200));
+        let started = Instant::now();
+        assert_eq!(registry.end_and_wait_with("quick", Duration::from_secs(4), Duration::from_secs(2), end_target), Ended::Gone);
+        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+        assert!(!registry.sessions.lock().contains_key("quick"));
+    }
+
+    /// 1.180.0 (E5, S16): a process that can't be ended (a test double that
+    /// sends nothing) gives StillRunning after the wait, and its session
+    /// stays in the registry, its terminal open: it keeps running.
+    #[cfg(unix)]
+    #[test]
+    fn end_and_wait_leaves_a_process_that_will_not_end_running() {
+        let registry = PtyRegistry::default();
+        let sid = reaped_session(&registry, "unkillable", "/bin/sleep 60");
+        thread::sleep(Duration::from_millis(200));
+        let ended = registry.end_and_wait_with("unkillable", Duration::from_millis(300), Duration::from_millis(200), |_, _| {});
+        assert_eq!(ended, Ended::StillRunning);
+        assert!(registry.sessions.lock().contains_key("unkillable"), "the session must stay");
+        assert!(registry.ending.lock().is_empty(), "nothing is left listed as ending");
+        assert!(alive(sid));
+        registry.write("unkillable", b"").expect("its terminal is still open");
+        registry.kill_all();
+    }
+
+    /// 1.180.0 (E5): no such session.
+    #[test]
+    fn end_and_wait_of_an_unknown_session_is_not_found() {
+        let registry = PtyRegistry::default();
+        assert_eq!(registry.end_and_wait("nope"), Ended::NotFound);
+    }
+
+    /// 1.180.0 (E5, Windows): the session's Job Object is ended, then the
+    /// process is waited for: gone, and out of the registry.
+    #[cfg(windows)]
+    #[test]
+    fn end_and_wait_ends_the_job_object_and_waits() {
+        let registry = PtyRegistry::default();
+        let pair = native_pty_system()
+            .openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 })
+            .unwrap();
+        let mut command = CommandBuilder::new("cmd.exe");
+        command.args(["/c", "ping -n 60 127.0.0.1 >NUL"]);
+        let mut child = pair.slave.spawn_command(command).unwrap();
+        let pid = child.process_id().unwrap();
+        let reaped: Arc<std::sync::atomic::AtomicBool> = Default::default();
+        let session = PtySession {
+            killer: session_killer(child.as_ref()),
+            writer: pair.master.take_writer().unwrap(),
+            master: pair.master,
+            activity: None,
+            process_id: Some(pid),
+            reaped: Arc::clone(&reaped),
+        };
+        assert_eq!(registry.register("job".into(), session), Ok(()));
+        let waiter = {
+            let reaped = Arc::clone(&reaped);
+            thread::spawn(move || {
+                let _ = child.wait();
+                reaped.store(true, Ordering::SeqCst);
+            })
+        };
+        thread::sleep(Duration::from_millis(300));
+        assert!(crate::terminal_sessions::pid_alive(pid));
+        assert_eq!(registry.end_and_wait("job"), Ended::Gone);
+        assert!(!crate::terminal_sessions::pid_alive(pid));
+        assert!(!registry.sessions.lock().contains_key("job"));
+        waiter.join().unwrap();
+    }
+
+    /// 1.180.0 (E5, Windows, S16): a test double that ends nothing leaves the
+    /// process running and the session listed.
+    #[cfg(windows)]
+    #[test]
+    fn end_and_wait_on_windows_leaves_a_process_that_will_not_end_running() {
+        let registry = PtyRegistry::default();
+        let pair = native_pty_system()
+            .openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 })
+            .unwrap();
+        let mut command = CommandBuilder::new("cmd.exe");
+        command.args(["/c", "ping -n 60 127.0.0.1 >NUL"]);
+        let child = pair.slave.spawn_command(command).unwrap();
+        let session = PtySession {
+            killer: session_killer(child.as_ref()),
+            writer: pair.master.take_writer().unwrap(),
+            master: pair.master,
+            activity: None,
+            process_id: child.process_id(),
+            reaped: Default::default(),
+        };
+        assert_eq!(registry.register("stays".into(), session), Ok(()));
+        let ended = registry.end_and_wait_with("stays", Duration::from_millis(300), Duration::from_millis(200), |_, _| {});
+        assert_eq!(ended, Ended::StillRunning);
+        assert!(registry.sessions.lock().contains_key("stays"));
+        registry.kill_all();
     }
 
     /// Challenger F1: a session whose child was reaped is signalled nothing

@@ -85,6 +85,11 @@ impl BuilderRegistry {
     pub fn get_pty(&self, card_id: &str) -> Option<String> {
         self.sessions.lock().get(card_id).map(|s| s.pty_id.clone())
     }
+    /// 1.180.0 (E5, plan §3.6): a live Builder runs Claude conversation
+    /// `id` (the one it was started or resumed with).
+    pub fn runs_conversation(&self, id: &str) -> bool {
+        self.sessions.lock().values().any(|s| s.vendor == "claude" && s.claude_session_id.as_deref() == Some(id))
+    }
     fn insert(&self, session: BuilderSession) {
         self.sessions.lock().insert(session.card_id.clone(), session);
     }

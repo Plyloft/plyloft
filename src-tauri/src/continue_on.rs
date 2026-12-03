@@ -1,0 +1,503 @@
+//! 1.180.0 (E5): **Continue on {name}** on a terminal tile — the same Claude
+//! conversation, moved to another of the person's Claude accounts, only on
+//! their press (PLAN-1180 §5 E5, owner's answers §13).
+//!
+//! The order at the press (plan D2), each step stopping everything after it:
+//! 1. [`check`]: the target is signed in (S3), the conversation has a
+//!    transcript (S4), nothing else has it open (S15), no secondary involved
+//!    links somewhere else (S17), and no other session runs on a secondary
+//!    whose project folder isn't linked yet (S45). Says whether this is the
+//!    first time (the window then shows S5–S8).
+//! 2. [`close`]: the checks again, then the safety copy when the target is a
+//!    secondary (S44: nothing more happens), then the session on the old
+//!    account is ended and **waited for** (`PtyRegistry::end_and_wait`;
+//!    S16: nothing changed, it keeps running).
+//! 3. [`link`]: the project's conversations (and plans and file history) of
+//!    every secondary involved become links into the primary's folder
+//!    (S17: nothing was moved), and the transcript must then be found from
+//!    the target's folder.
+//! 4. The window starts the same tile again with `claude --resume <id>` on
+//!    the target (`pty_spawn`, which honours the account asked for with a
+//!    resume, injects the cached PATH and registers the child in
+//!    `PtyRegistry`, so it is killed at exit). Its row is recorded on the
+//!    target (`record_start_on`): History and Resume follow it.
+//!
+//! Plyloft types nothing into Claude. Conversations always live in the
+//! primary's folder; links are made only for the side that is a secondary.
+//! The words are the approved ones (STRINGS-1180 S3, S4, S15–S17, S45; S44
+//! from `safety_copy_commands`).
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, Runtime};
+
+use crate::ai_accounts::{SignedIn, MAIN_ID, UNKNOWN_ACCOUNT};
+use crate::claude_share::{KeyState, ShareError};
+use crate::pty::Ended;
+
+/// S3.
+pub fn not_signed_in(name: &str) -> String {
+    format!("{name} isn't signed in.")
+}
+/// S4.
+pub const NO_CONVERSATION_YET: &str = "This session has no conversation yet.";
+/// S15.
+pub const OPEN_IN_ANOTHER_SESSION: &str = "This conversation is open in another session. Close it there first.";
+/// S16.
+pub fn not_closed(from: &str) -> String {
+    format!("Plyloft couldn't close the session on {from}, so nothing changed. It is still running here.")
+}
+/// S17.
+pub fn not_shared(name: &str) -> String {
+    format!("Plyloft couldn't share this project's conversations with {name}. Nothing was moved.")
+}
+/// S45.
+pub fn others_running(name: &str) -> String {
+    format!("Close the other sessions running on {name} in this project first.")
+}
+
+/// What the window sends at each step. Accounts are ids (`"main"` or
+/// absent: the primary); no path but the tile's own folder crosses.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContinueRequest {
+    pub workspace_id: String,
+    pub cwd: String,
+    /// The tile's live session; absent for an ended tile.
+    #[serde(default)]
+    pub pty_id: Option<String>,
+    /// The conversation the tile knows of (an ended tile's; a live one's is
+    /// read again here, following a `/clear`).
+    #[serde(default)]
+    pub conversation_id: Option<String>,
+    /// The account the tile runs (or ran) on.
+    #[serde(default)]
+    pub from: Option<String>,
+    /// The account pressed.
+    #[serde(default)]
+    pub to: Option<String>,
+}
+
+/// What a check (and a close) tells the window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Checked {
+    /// The conversation to resume on the target, read at this step.
+    pub conversation_id: String,
+    /// A secondary involved has no link for this project yet: the window
+    /// shows the first-time sheet (S5–S8, plan §3.8).
+    pub first_time: bool,
+    /// The account the session is on (`None`: the primary), as this step
+    /// read it.
+    pub from: Option<String>,
+}
+
+/// `None`: the primary.
+fn account_of(raw: Option<&str>) -> Option<String> {
+    match raw {
+        None | Some(MAIN_ID) | Some("") => None,
+        Some(id) => Some(id.to_string()),
+    }
+}
+
+/// The project keys of `cwd` under Claude's `projects/`: as written and
+/// canonical (`/tmp` is `/private/tmp`), once each (on Windows a name that
+/// differs only in case is the same key).
+pub fn project_keys(cwd: &Path) -> Vec<String> {
+    let mut keys = vec![crate::terminal_sessions::claude_project_key(&cwd.to_string_lossy())];
+    if let Ok(real) = crate::platform::canonicalize(cwd) {
+        let key = crate::terminal_sessions::claude_project_key(&real.to_string_lossy());
+        if !keys.iter().any(|k| same_key(k, &key)) {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
+fn same_key(a: &str, b: &str) -> bool {
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
+}
+
+/// The facts a press reads and the steps it takes; [`Real`] in the app,
+/// fakes in the tests.
+pub(crate) trait World {
+    /// The primary, or an account Plyloft lists.
+    fn known(&self, account: Option<&str>) -> bool;
+    fn name(&self, account: Option<&str>) -> String;
+    fn signed_in(&self, account: Option<&str>) -> SignedIn;
+    /// A live session's process id; `None` once it ended or for no session.
+    fn live_pid(&self, pty: &str) -> Option<u32>;
+    /// The conversation a live tile is in now, and its account, from its
+    /// record (`None`: no record).
+    fn live_conversation(&self, pty: &str, pid: u32) -> Option<(Option<String>, Option<String>)>;
+    /// The account's folder reaches the conversation's transcript.
+    fn transcript_on(&self, account: Option<&str>, id: &str) -> bool;
+    /// Another tile, a Builder, or a Claude on any account has it open.
+    fn open_elsewhere(&self, id: &str, cwd: &Path, except_pty: Option<&str>, except_pid: Option<u32>) -> bool;
+    fn key_state(&self, secondary: &str, key: &str) -> KeyState;
+    /// Live sessions on `secondary` whose folder is one of `keys`, the
+    /// pressed one left out.
+    fn others_in_project(&self, secondary: &str, keys: &[String], except_pty: Option<&str>, except_pid: Option<u32>) -> usize;
+    /// The safety copy before a move to `secondary`; `Err` holds S44.
+    fn safety_copy(&self, workspace_id: &str, keys: &[String], secondary: &str) -> Result<(), String>;
+    fn end(&self, pty: &str) -> Ended;
+    /// `projects/<key>` for each key, then `plans/` and `file-history/`.
+    fn link(&self, secondary: &str, keys: &[String]) -> Result<(), ShareError>;
+}
+
+/// What a press is about, read once per step.
+#[derive(Debug, Clone, PartialEq)]
+struct Press {
+    from: Option<String>,
+    to: Option<String>,
+    conversation: String,
+    /// The live session, when there is one.
+    pty: Option<String>,
+    pid: Option<u32>,
+    keys: Vec<String>,
+    cwd: PathBuf,
+}
+
+impl Press {
+    /// The secondaries involved: the source and the target that aren't the
+    /// primary.
+    fn secondaries(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for id in [self.from.as_deref(), self.to.as_deref()].into_iter().flatten() {
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        out
+    }
+}
+
+/// The press as it stands now: S3, then S4.
+fn read_press(world: &dyn World, req: &ContinueRequest) -> Result<Press, String> {
+    let to = account_of(req.to.as_deref());
+    if !world.known(to.as_deref()) {
+        return Err(UNKNOWN_ACCOUNT.into());
+    }
+    let live = req.pty_id.as_deref().and_then(|pty| world.live_pid(pty).map(|pid| (pty.to_string(), pid)));
+    let read = live.as_ref().and_then(|(pty, pid)| world.live_conversation(pty, *pid));
+    let from = match &read {
+        Some((_, account)) => account.clone(),
+        None => account_of(req.from.as_deref()),
+    };
+    if from == to || !world.known(from.as_deref()) {
+        return Err(UNKNOWN_ACCOUNT.into());
+    }
+    if world.signed_in(to.as_deref()) == SignedIn::No {
+        return Err(not_signed_in(&world.name(to.as_deref())));
+    }
+    let conversation = read
+        .and_then(|(id, _)| id)
+        .or_else(|| req.conversation_id.clone())
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| NO_CONVERSATION_YET.to_string())?;
+    if !world.transcript_on(from.as_deref(), &conversation) {
+        return Err(NO_CONVERSATION_YET.into());
+    }
+    let cwd = PathBuf::from(&req.cwd);
+    Ok(Press {
+        keys: project_keys(&cwd),
+        cwd,
+        from,
+        to,
+        conversation,
+        pid: live.as_ref().map(|(_, pid)| *pid),
+        pty: live.map(|(pty, _)| pty),
+    })
+}
+
+/// Step 1: whether the press may go on, and whether it is the first time.
+pub(crate) fn check(world: &dyn World, req: &ContinueRequest) -> Result<Checked, String> {
+    check_press(world, req).map(|(_, checked)| checked)
+}
+
+fn check_press(world: &dyn World, req: &ContinueRequest) -> Result<(Press, Checked), String> {
+    let press = read_press(world, req)?;
+    if world.open_elsewhere(&press.conversation, &press.cwd, press.pty.as_deref(), press.pid) {
+        return Err(OPEN_IN_ANOTHER_SESSION.into());
+    }
+    let mut first_time = false;
+    for secondary in press.secondaries() {
+        let states: Vec<KeyState> = press.keys.iter().map(|key| world.key_state(secondary, key)).collect();
+        if states.contains(&KeyState::Elsewhere) {
+            return Err(not_shared(&world.name(Some(secondary))));
+        }
+        if states.iter().any(|s| *s != KeyState::Linked) {
+            first_time = true;
+            // Q5 (owner): its own folder for the project is about to move;
+            // nothing else of that account may be writing there.
+            if world.others_in_project(secondary, &press.keys, press.pty.as_deref(), press.pid) > 0 {
+                return Err(others_running(&world.name(Some(secondary))));
+            }
+        }
+    }
+    let checked = Checked { conversation_id: press.conversation.clone(), first_time, from: press.from.clone() };
+    Ok((press, checked))
+}
+
+/// Step 2: the checks again, the safety copy (target a secondary), then the
+/// old session ended and waited for. An ended tile has nothing to end.
+pub(crate) fn close(world: &dyn World, req: &ContinueRequest) -> Result<Checked, String> {
+    let (press, checked) = check_press(world, req)?;
+    if let Some(to) = press.to.as_deref() {
+        world.safety_copy(&req.workspace_id, &press.keys, to)?;
+    }
+    if let Some(pty) = press.pty.as_deref() {
+        match world.end(pty) {
+            Ended::Gone | Ended::NotFound => {}
+            Ended::StillRunning => return Err(not_closed(&world.name(press.from.as_deref()))),
+        }
+        // Ended: a Claude that took the conversation up meanwhile (the old
+        // tile's own record row is left out until its exit is written).
+        if world.open_elsewhere(&press.conversation, &press.cwd, Some(pty), None) {
+            return Err(OPEN_IN_ANOTHER_SESSION.into());
+        }
+    }
+    Ok(checked)
+}
+
+/// Step 3: each secondary involved shares this project's conversations
+/// (and plans and file history) with the primary; then the target's folder
+/// must reach the transcript. The session is already ended: nothing here
+/// may run while it writes.
+pub(crate) fn link(world: &dyn World, req: &ContinueRequest) -> Result<(), String> {
+    let to = account_of(req.to.as_deref());
+    let from = account_of(req.from.as_deref());
+    let Some(conversation) = req.conversation_id.clone().filter(|id| !id.is_empty()) else {
+        return Err(NO_CONVERSATION_YET.into());
+    };
+    if from == to || !world.known(to.as_deref()) || !world.known(from.as_deref()) {
+        return Err(UNKNOWN_ACCOUNT.into());
+    }
+    let press = Press {
+        keys: project_keys(Path::new(&req.cwd)),
+        cwd: PathBuf::from(&req.cwd),
+        from,
+        to,
+        conversation,
+        pty: None,
+        pid: None,
+    };
+    for secondary in press.secondaries() {
+        if let Err(error) = world.link(secondary, &press.keys) {
+            log::warn!("continue on: sharing {secondary}'s project folder: {error}");
+            return Err(not_shared(&world.name(Some(secondary))));
+        }
+    }
+    if !world.transcript_on(press.to.as_deref(), &press.conversation) {
+        // The secondary named is the one whose folder had to reach it.
+        let named = press.to.as_deref().or(press.from.as_deref());
+        log::warn!("continue on: the conversation isn't reachable from the target after the links");
+        return Err(not_shared(&world.name(named)));
+    }
+    Ok(())
+}
+
+/// Whether the session's conversation has a transcript yet (the chip's
+/// menu greys its lines with S4 when not).
+pub(crate) fn has_conversation(world: &dyn World, req: &ContinueRequest) -> bool {
+    let live = req.pty_id.as_deref().and_then(|pty| world.live_pid(pty).map(|pid| (pty, pid)));
+    let read = live.and_then(|(pty, pid)| world.live_conversation(pty, pid));
+    let from = match &read {
+        Some((_, account)) => account.clone(),
+        None => account_of(req.from.as_deref()),
+    };
+    read.and_then(|(id, _)| id)
+        .or_else(|| req.conversation_id.clone())
+        .filter(|id| !id.is_empty())
+        .is_some_and(|id| world.transcript_on(from.as_deref(), &id))
+}
+
+// ── The app's world ───────────────────────────────────────────────────
+
+struct Real<R: Runtime> {
+    app: AppHandle<R>,
+    accounts: crate::settings::ClaudeAccountsSettings,
+    homes: crate::terminal_sessions::CliHomes,
+    project_name: String,
+}
+
+impl<R: Runtime> Real<R> {
+    fn new(app: &AppHandle<R>, workspace_id: &str) -> Self {
+        let accounts = app
+            .try_state::<crate::settings::SettingsStore>()
+            .map(|store| store.snapshot().ai_accounts.claude)
+            .unwrap_or_default();
+        let project_name = app
+            .try_state::<crate::workspace::WorkspaceStore>()
+            .and_then(|store| store.snapshot().workspaces.into_iter().find(|w| w.id == workspace_id).map(|w| w.name))
+            .unwrap_or_default();
+        Real { app: app.clone(), accounts, homes: crate::terminal_sessions::CliHomes::real(), project_name }
+    }
+
+    fn registry(&self) -> Option<tauri::State<'_, crate::pty::PtyRegistry>> {
+        self.app.try_state::<crate::pty::PtyRegistry>()
+    }
+}
+
+/// The live Claude sessions in `claude`'s `sessions/` (pid still alive,
+/// other than `except_pid`) whose folder is exactly one of `keys`. Claude's
+/// own per-process files: read, never written.
+fn live_in_folder(claude: &Path, keys: &[String], except_pid: Option<u32>) -> usize {
+    let Ok(entries) = std::fs::read_dir(claude.join("sessions")) else { return 0 };
+    entries
+        .flatten()
+        .filter(|entry| entry.path().extension().and_then(|e| e.to_str()) == Some("json"))
+        .filter(|entry| {
+            let path = entry.path();
+            let Ok(bytes) = std::fs::read(&path) else { return false };
+            let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return false };
+            let pid = v
+                .get("pid")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|p| u32::try_from(p).ok())
+                .or_else(|| path.file_stem().and_then(|s| s.to_str()).and_then(|s| s.parse().ok()));
+            let Some(cwd) = v.get("cwd").and_then(serde_json::Value::as_str) else { return false };
+            in_keys(Path::new(cwd), keys)
+                && pid.is_some_and(|p| Some(p) != except_pid && crate::terminal_sessions::pid_alive(p))
+        })
+        .count()
+}
+
+/// `cwd`'s key, as written or canonical, is one of `keys`.
+fn in_keys(cwd: &Path, keys: &[String]) -> bool {
+    project_keys(cwd).iter().any(|k| keys.iter().any(|key| same_key(k, key)))
+}
+
+impl<R: Runtime> World for Real<R> {
+    fn known(&self, account: Option<&str>) -> bool {
+        account.is_none_or(|id| crate::ai_accounts::find(&self.accounts, id).is_some())
+    }
+
+    fn name(&self, account: Option<&str>) -> String {
+        match account {
+            None => crate::ai_accounts::main_name(&self.accounts),
+            Some(id) => crate::ai_accounts::find(&self.accounts, id).map(|a| a.name.clone()).unwrap_or_else(|| id.to_string()),
+        }
+    }
+
+    fn signed_in(&self, account: Option<&str>) -> SignedIn {
+        crate::ai_accounts::signed_in(account)
+    }
+
+    fn live_pid(&self, pty: &str) -> Option<u32> {
+        let registry = self.registry()?;
+        if registry.exited(pty) {
+            return None;
+        }
+        registry.process_id(pty)
+    }
+
+    fn live_conversation(&self, pty: &str, pid: u32) -> Option<(Option<String>, Option<String>)> {
+        let title = crate::terminal_sessions::refresh_title(pty, Some(pid), &self.homes)?;
+        Some((title.cli_session_id, title.account))
+    }
+
+    fn transcript_on(&self, account: Option<&str>, id: &str) -> bool {
+        self.homes
+            .claude_for(account)
+            .is_some_and(|dir| crate::claude_session::find_transcript(&dir, id).is_some())
+    }
+
+    fn open_elsewhere(&self, id: &str, cwd: &Path, except_pty: Option<&str>, except_pid: Option<u32>) -> bool {
+        crate::terminal_sessions::live_tile_in(id, except_pty)
+            || self
+                .app
+                .try_state::<crate::builder::BuilderRegistry>()
+                .is_some_and(|builders| builders.runs_conversation(id))
+            || crate::terminal_sessions::conversation_open_anywhere(id, cwd, except_pid)
+    }
+
+    fn key_state(&self, secondary: &str, key: &str) -> KeyState {
+        crate::ai_accounts::share_pair(secondary).map_or(KeyState::Elsewhere, |pair| pair.project_state(key))
+    }
+
+    fn others_in_project(&self, secondary: &str, keys: &[String], except_pty: Option<&str>, except_pid: Option<u32>) -> usize {
+        let in_files = crate::ai_accounts::claude_dir(Some(secondary)).map_or(0, |dir| live_in_folder(&dir, keys, except_pid));
+        let plyloft = self.registry().map_or(0, |registry| {
+            registry
+                .claude_sessions_on(secondary)
+                .into_iter()
+                .filter(|(pty, cwd)| Some(pty.as_str()) != except_pty && in_keys(cwd, keys))
+                .count()
+        });
+        in_files + plyloft
+    }
+
+    fn safety_copy(&self, workspace_id: &str, keys: &[String], secondary: &str) -> Result<(), String> {
+        let of = crate::safety_copies::CopyOf {
+            workspace_id,
+            project_name: &self.project_name,
+            keys,
+            account: Some(secondary),
+        };
+        crate::safety_copy_commands::make_before_continue(&of).map(|_| ())
+    }
+
+    fn end(&self, pty: &str) -> Ended {
+        self.registry().map_or(Ended::NotFound, |registry| registry.end_and_wait(pty))
+    }
+
+    fn link(&self, secondary: &str, keys: &[String]) -> Result<(), ShareError> {
+        let pair = crate::ai_accounts::share_pair(secondary).ok_or_else(|| ShareError::BadName(secondary.to_string()))?;
+        pair.link_projects(keys)?;
+        pair.link_conversation_side()
+    }
+}
+
+/// Runs `step` on a blocking thread (folder work, and a wait of up to
+/// `END_GRACE` + `END_WAIT_EXTRA`), never on the window's.
+async fn blocking<T: Send + 'static>(
+    app: AppHandle,
+    req: ContinueRequest,
+    step: fn(&dyn World, &ContinueRequest) -> T,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let world = Real::new(&app, &req.workspace_id);
+        step(&world, &req)
+    })
+    .await
+    .map_err(|e| {
+        // No words of its own: the window shows the step's own failure.
+        log::warn!("continue on: a step didn't finish: {e}");
+        String::new()
+    })
+}
+
+/// Whether the tile's conversation has a transcript yet (S4 when not).
+#[tauri::command]
+pub async fn continue_on_has_conversation(app: AppHandle, request: ContinueRequest) -> Result<bool, String> {
+    blocking(app, request, has_conversation).await
+}
+
+/// Step 1 (see the module's notes). `Err` holds the words to show.
+#[tauri::command]
+pub async fn continue_on_check(app: AppHandle, request: ContinueRequest) -> Result<Checked, String> {
+    blocking(app, request, check).await?
+}
+
+/// Step 2: checks again, the safety copy, and the old session ended and
+/// waited for. `Err` holds the words; nothing changed then.
+#[tauri::command]
+pub async fn continue_on_close(app: AppHandle, request: ContinueRequest) -> Result<Checked, String> {
+    blocking(app, request, close).await?
+}
+
+/// Step 3: the links for the secondaries involved. `Err` holds S17.
+#[tauri::command]
+pub async fn continue_on_link(app: AppHandle, request: ContinueRequest) -> Result<(), String> {
+    blocking(app, request, link).await?
+}
+
+#[cfg(test)]
+#[path = "continue_on_tests.rs"]
+mod tests;

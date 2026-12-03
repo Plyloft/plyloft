@@ -150,6 +150,10 @@ interface CompareState {
    *  single pair's), or a pair dropped (its state goes with it). The open
    *  composer follows its pair, or closes when its pair is gone. */
   settlePairs: (workspaceId: string, view: PairsSettle) => void;
+  /** 1.180.0 (E5): a paired tile started again under a new id (Continue on
+   *  {name}): its pair follows it. That tile's held answers are dropped, as
+   *  after any restart; the pair, its history and the other tile stay. */
+  follow: (workspaceId: string, oldTileId: string, newTileId: string) => void;
 }
 
 /** What `settlePairs` needs of `pairsOf`'s answer. */
@@ -394,6 +398,33 @@ export const useCompare = create<CompareState>((set, get) => ({
       // that held it start empty, as they will be when one pair is left.
       const top = entering ? freshPair() : pairFields(w);
       return { byWorkspace: { ...s.byWorkspace, [workspaceId]: { ...w, ...top, pairs: next, composer } } };
+    }),
+  follow: (workspaceId, oldTileId, newTileId) =>
+    set((s) => {
+      const w = s.byWorkspace[workspaceId];
+      if (!w || oldTileId === newTileId) return s;
+      const moved = (p: PairCompare): Partial<PairCompare> | null => {
+        const vendor: CompareVendor | null = p.claudeId === oldTileId ? "claude" : p.codexId === oldTileId ? "codex" : null;
+        if (!vendor) return null;
+        const answers = { ...p.answers };
+        delete answers[vendor];
+        return {
+          ...(vendor === "claude" ? { claudeId: newTileId } : { codexId: newTileId }),
+          answers,
+          returnPending: null,
+          returnHeld: null,
+        };
+      };
+      const top = moved(w);
+      let pairsChanged = false;
+      const pairs: Record<string, PairCompare> = {};
+      for (const [place, p] of Object.entries(w.pairs ?? {})) {
+        const m = moved(p);
+        if (m) pairsChanged = true;
+        pairs[place] = m ? { ...p, ...m } : p;
+      }
+      if (!top && !pairsChanged) return s;
+      return { byWorkspace: { ...s.byWorkspace, [workspaceId]: { ...w, ...(top ?? {}), pairs } } };
     }),
 }));
 

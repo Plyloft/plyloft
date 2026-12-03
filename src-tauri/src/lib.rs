@@ -82,6 +82,7 @@ mod ai_accounts;
 mod claude_share;
 mod safety_copies;
 mod safety_copy_commands;
+mod continue_on;
 mod claude_auth;
 mod keychain_lock;
 mod claude_theme;
@@ -2148,6 +2149,10 @@ pub fn run() {
             ai_accounts::ai_account_use_main,
             safety_copy_commands::safety_copies_list,
             safety_copy_commands::safety_copy_put_back,
+            continue_on::continue_on_has_conversation,
+            continue_on::continue_on_check,
+            continue_on::continue_on_close,
+            continue_on::continue_on_link,
             setup_last_run::setup_last_run,
             project_setup::project_inspect,
             project_setup::projects_folder_look,
