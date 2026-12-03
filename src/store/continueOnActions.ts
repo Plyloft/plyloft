@@ -20,6 +20,7 @@
 // after S17, Try {to} again after S18) resumes it there: no move.
 // Two presses for one project run one after the other, never together.
 import { create } from "zustand";
+import { info as logInfo } from "@tauri-apps/plugin-log";
 import type { ClaudeAccountRow } from "../ipc";
 import {
   continueOnCheck,
@@ -46,7 +47,7 @@ import {
   sheetsFor,
   workingSheet,
 } from "../lib/continueOn";
-import { confirmSheet } from "./confirmStore";
+import { confirmSheet, useConfirmSheet } from "./confirmStore";
 import { pushToast } from "./toastStore";
 import { useTiles, type Tile } from "./tileStore";
 import { focusTile, tileCloseAsks } from "./tileActions";
@@ -141,6 +142,42 @@ export function sideOf(rows: readonly ClaudeAccountRow[], account: string | null
   return { account: id ?? MAIN_ACCOUNT_ID, name: accountName(rows, id) ?? accountName(rows, null) ?? "Main" };
 }
 
+/** How long each step may take before the press gives up on it (a step
+ *  that never answers would hold the project's turn for good). The backend's
+ *  check reads a few files; its close makes the safety copy, then waits up
+ *  to `END_GRACE` + `END_WAIT_EXTRA` (5 s + 2 s, `pty.rs`) for the session
+ *  to end; its links move folders. The limits sit well above those. */
+const CHECK_LIMIT_MS = 20_000;
+const CLOSE_LIMIT_MS = 60_000;
+const LINK_LIMIT_MS = 60_000;
+
+/** What a step that ran past its limit rejects with: not a string, so
+ *  `refusalWords` falls back to the step's own words. */
+class StepTimedOut extends Error {
+  constructor(step: string) {
+    super(`continue on: ${step} timed out`);
+  }
+}
+
+/** `step`, or a `StepTimedOut` rejection once `ms` went by. A late answer
+ *  is dropped. */
+function withLimit<T>(step: string, ms: number, work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      trace(`${step} timed out`);
+      reject(new StepTimedOut(step));
+    }, ms);
+  });
+  return Promise.race([work, limit]).finally(() => clearTimeout(timer));
+}
+
+/** The app's log only (never the member's screen): a step's name and an
+ *  outcome tag, nothing of the conversation. */
+function trace(what: string): void {
+  void logInfo(`continue on: ${what}`).catch(() => {});
+}
+
 /** The tiles a press is under way for (one press at a time per tile). */
 const running = new Set<string>();
 
@@ -217,32 +254,43 @@ async function resumeHere(
   let resumable: ContinueOnResumable;
   try {
     // S15: something else has it open (it must never run in two sessions).
-    resumable = await continueOnResumeCheck({
-      workspaceId: now.workspaceId,
-      cwd: now.cwd,
-      ptyId: null,
-      conversationId: conversation,
-      from: accountIdOf(now.account),
-      to: side.account,
-    });
+    resumable = await withLimit(
+      "resume check",
+      CHECK_LIMIT_MS,
+      continueOnResumeCheck({
+        workspaceId: now.workspaceId,
+        cwd: now.cwd,
+        ptyId: null,
+        conversationId: conversation,
+        from: accountIdOf(now.account),
+        to: side.account,
+      }),
+    );
   } catch (e) {
-    keepLine(refusalWords(e, line?.words ?? ""));
+    // Never a line with no words: the line's own, else S18's.
+    keepLine(refusalWords(e, line?.words || didNotOpenWords(side.name)));
     return null;
   }
   if (!resumable.reachable) {
     // A link that stopped half way: this account's folder doesn't reach the
     // conversation; the primary's does. The line offers the primary instead.
-    store.set(now.id, { failed: { words: line?.words ?? "", from: main, ...(conversation ? { conversationId: conversation } : {}) } });
+    const words = line?.words || notSharedWords(side.name);
+    store.set(now.id, { failed: { words, from: main, ...(conversation ? { conversationId: conversation } : {}) } });
     return null;
   }
-  store.set(now.id, null);
-  const newId = useTiles.getState().restartTile(now.id, "continue", conversation ? { cliSessionId: conversation } : undefined);
-  if (!newId) return null;
-  useCompare.getState().follow(now.workspaceId, now.id, newId);
-  focusTile(newId);
   // Claude ending at once says S18 here too, never a silent ended tile. Its
   // way back is the line's other side, else the primary.
   const back = line?.from && line.from.account !== side.account ? line.from : main;
+  const newId = useTiles.getState().restartTile(now.id, "continue", conversation ? { cliSessionId: conversation } : undefined);
+  if (!newId) {
+    // Nothing started: S18 with the way back and Try again, never silence.
+    trace("resume: the tile didn't restart");
+    showDidNotOpen(now.id, side, back, conversation ?? undefined);
+    return null;
+  }
+  store.set(now.id, null);
+  useCompare.getState().follow(now.workspaceId, now.id, newId);
+  focusTile(newId);
   if (conversation) void watchQuickExit(newId, back, side, conversation);
   return newId;
 }
@@ -266,7 +314,7 @@ async function run(start: Tile, to: ContinueSide, rows: readonly ClaudeAccountRo
   // 1. Checks.
   let checked: ContinueOnChecked;
   try {
-    checked = await continueOnCheck(request);
+    checked = await withLimit("check", CHECK_LIMIT_MS, continueOnCheck(request));
   } catch (e) {
     toast(refusalWords(e, notClosedWords(fromAtPress.name)));
     return null;
@@ -278,7 +326,15 @@ async function run(start: Tile, to: ContinueSide, rows: readonly ClaudeAccountRo
   const asks = live ? await tileCloseAsks(latest, latest.status) : false;
   const main = accountName(rows, null) ?? "Main";
   const secondary = to.account === MAIN_ACCOUNT_ID ? from.name : to.name;
-  for (const sheet of sheetsFor({ firstTime: checked.firstTime, live, asks })) {
+  const sheets = sheetsFor({ firstTime: checked.firstTime, live, asks });
+  if (sheets.length > 0 && useConfirmSheet.getState().hosts === 0) {
+    // No sheet can be asked: that is not the member saying no. Nothing
+    // changed, and the toast says so.
+    trace("no sheet host");
+    toast(notClosedWords(fromAtPress.name));
+    return null;
+  }
+  for (const sheet of sheets) {
     const words = sheet === "first" ? firstTimeSheet(to.name, main, secondary) : workingSheet(to.name, !!latest.inputDraft);
     if (!(await confirmSheet({ ...words, asIs: true }))) return null;
   }
@@ -287,7 +343,9 @@ async function run(start: Tile, to: ContinueSide, rows: readonly ClaudeAccountRo
   if (live) store.set(start.id, { working: closingWords(from.name) });
   let closed: ContinueOnChecked;
   try {
-    closed = await continueOnClose(request);
+    // Past the limit the backend may still end the session later: the press
+    // stops here and starts nothing on the target.
+    closed = await withLimit("close", CLOSE_LIMIT_MS, continueOnClose(request));
   } catch (e) {
     store.set(start.id, null);
     toast(refusalWords(e, notClosedWords(from.name)));
@@ -315,7 +373,7 @@ async function run(start: Tile, to: ContinueSide, rows: readonly ClaudeAccountRo
     from: closed.from,
   };
   try {
-    await continueOnLink(linkRequest);
+    await withLimit("link", LINK_LIMIT_MS, continueOnLink(linkRequest));
   } catch (e) {
     const named = to.account === MAIN_ACCOUNT_ID ? from.name : to.name;
     store.set(start.id, { failed: { words: refusalWords(e, notSharedWords(named)), from, conversationId: closed.conversationId } });
@@ -327,8 +385,13 @@ async function run(start: Tile, to: ContinueSide, rows: readonly ClaudeAccountRo
     account: to.account,
     cliSessionId: closed.conversationId,
   });
+  if (!newId) {
+    // Nothing started on the target: S18 with the way back and Try again.
+    trace("move: the tile didn't restart");
+    showDidNotOpen(start.id, to, from, closed.conversationId);
+    return null;
+  }
   store.set(start.id, null);
-  if (!newId) return null;
   useCompare.getState().follow(start.workspaceId, start.id, newId);
   focusTile(newId);
   pushToast({ kind: "info", ...nowOnToast(to.name) });
@@ -336,6 +399,19 @@ async function run(start: Tile, to: ContinueSide, rows: readonly ClaudeAccountRo
   // 6. Claude on the target ended at once: it didn't open the conversation.
   void watchQuickExit(newId, from, to, closed.conversationId);
   return newId;
+}
+
+/** S18 on the tile (as `watchQuickExit` says it); a toast when the tile is
+ *  gone, so the press never ends in silence. */
+function showDidNotOpen(tileId: string, to: ContinueSide, from: ContinueSide, conversationId: string | undefined): void {
+  const words = didNotOpenWords(to.name);
+  if (!tileNow(tileId)) {
+    pushToast({ kind: "warn", title: continueOnLabel(to.name), body: words });
+    return;
+  }
+  useContinueOn.getState().set(tileId, {
+    failed: { words, from, retry: to, ...(conversationId ? { conversationId } : {}) },
+  });
 }
 
 async function watchQuickExit(tileId: string, from: ContinueSide, to: ContinueSide, conversationId: string): Promise<void> {

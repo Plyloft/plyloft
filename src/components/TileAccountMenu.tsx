@@ -37,7 +37,17 @@ export function TileAccountMenu({
     <span
       ref={root}
       className="ux-more"
-      style={{ position: "fixed", top: anchor.top, left: anchor.left, width: anchor.width, height: anchor.height }}
+      // A fixed box is its own stacking context: without the menu's level
+      // here, the terminal's see-through layers (xterm's z-indexed canvases)
+      // lie over the list and take the mouse's press (W2 walk, 2026-12-03).
+      style={{
+        position: "fixed",
+        top: anchor.top,
+        left: anchor.left,
+        width: anchor.width,
+        height: anchor.height,
+        zIndex: "var(--z-menu)",
+      }}
       onClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
     >

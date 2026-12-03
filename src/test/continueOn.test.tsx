@@ -8,7 +8,7 @@ import { TileGrid } from "../components/TileGrid";
 import { useTiles } from "../store/tileStore";
 import { useWorkspaces, type Workspace } from "../store/workspaceStore";
 import { useCompare } from "../store/compareStore";
-import { continueOn, useContinueOn } from "../store/continueOnActions";
+import { continueOn, continueOrResume, useContinueOn } from "../store/continueOnActions";
 import type { ClaudeAccountRow, ShellEnvInfo } from "../ipc";
 import { act, fireEvent, renderUi, screen, waitFor, within } from "./render";
 
@@ -501,5 +501,181 @@ describe("the stores", () => {
     const before = useCompare.getState().byWorkspace;
     act(() => useCompare.getState().follow(ws.id, "nope", "other"));
     expect(useCompare.getState().byWorkspace).toBe(before);
+  });
+});
+
+describe("a press never ends in silence", () => {
+  const rows = [MAIN, WORK, MAX] as unknown as ClaudeAccountRow[];
+  const work = { account: "acct0001", name: "Work" };
+  const main = { account: "main", name: "Main" };
+  const NOT_CLOSED = "Plyloft couldn't close the session on Main, so nothing changed. It is still running here.";
+
+  /** No line the store keeps has empty words. */
+  function noEmptyWords() {
+    for (const state of Object.values(useContinueOn.getState().byTile)) {
+      if (state.failed) expect(state.failed.words.trim()).not.toBe("");
+    }
+  }
+
+  it("round trip: on to Work, then back to Main from the new tile", async () => {
+    claudeTile();
+    let links = 0;
+    let releaseLink: () => void = () => {};
+    const r = grid({
+      continue_on_check: CHECKED,
+      continue_on_close: CHECKED,
+      continue_on_link: () => {
+        links += 1;
+        if (links === 1) return null;
+        return new Promise((resolve) => {
+          releaseLink = () => resolve(null);
+        });
+      },
+    });
+    let first: Promise<string | null> = Promise.resolve(null);
+    act(() => {
+      first = continueOn(tiles()[0], work, rows);
+    });
+    let onWork: string | null = null;
+    await act(async () => {
+      onWork = await first;
+    });
+    expect(onWork).not.toBeNull();
+    expect(tiles()[0].id).toBe(onWork);
+    expect(tiles()[0].account).toBe("acct0001");
+    // The session on Work is running: its PTY has started.
+    act(() => useTiles.getState().setPtyId(onWork!, "pty-2"));
+    // Back to Main, pressed on the NEW tile.
+    let second: Promise<string | null> = Promise.resolve(null);
+    act(() => {
+      second = continueOn(tiles()[0], main, rows);
+    });
+    // A running tile may ask S9–S12 first; say yes when it does.
+    await waitFor(() => {
+      const sheet = screen.queryByText("Claude is still working. Continue on Main now?");
+      if (sheet) fireEvent.click(screen.getByRole("button", { name: "Continue on Main" }));
+      expect(r.tauri.callsOf("continue_on_close")).toHaveLength(2);
+    });
+    // The PTY's exit reaches the tile, as after the backend confirmed it gone.
+    act(() => useTiles.getState().markExited(onWork!, 0));
+    await waitFor(() => {
+      const line = document.querySelector<HTMLElement>('[data-ply-continue-on="working"]');
+      expect(line?.textContent).toContain("Opening it on Main…");
+    });
+    act(() => releaseLink());
+    let backId: string | null = null;
+    await act(async () => {
+      backId = await second;
+    });
+    expect(backId).not.toBeNull();
+    expect(backId).not.toBe(onWork);
+    expect(tiles()).toHaveLength(1);
+    expect(tiles()[0].account).toBe("main");
+    expect(r.tauri.callsOf("continue_on_check")).toHaveLength(2);
+    expect(r.tauri.callsOf("continue_on_check")[1].args.request).toMatchObject({ from: "acct0001", to: "main" });
+    expect(document.querySelector("[data-ply-continue-on]")).toBeNull();
+  });
+
+  it("a check that never answers gives up after its limit, says so, and frees the project", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      claudeTile();
+      let checks = 0;
+      grid({
+        continue_on_check: () => {
+          checks += 1;
+          return checks === 1 ? new Promise(() => {}) : CHECKED;
+        },
+        continue_on_close: CHECKED,
+        continue_on_link: null,
+      });
+      let first: Promise<string | null> = Promise.resolve(null);
+      act(() => {
+        first = continueOn(tiles()[0], work, rows);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20_000);
+      });
+      await expect(first).resolves.toBeNull();
+      await waitFor(() => expect(document.body.textContent).toContain(NOT_CLOSED));
+      expect(document.querySelector("[data-ply-continue-on]")).toBeNull();
+      // The project's turn was let go: the next press goes through.
+      let second: Promise<string | null> = Promise.resolve(null);
+      act(() => {
+        second = continueOn(tiles()[0], work, rows);
+      });
+      let next: string | null = null;
+      await act(async () => {
+        next = await second;
+      });
+      expect(next).not.toBeNull();
+      expect(tiles()[0].account).toBe("acct0001");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  describe("a tile that doesn't restart, and lines with no words of their own", () => {
+    const realRestart = useTiles.getState().restartTile;
+    afterEach(() => act(() => useTiles.setState({ restartTile: realRestart })));
+
+    const cases: Array<{
+      name: string;
+      fixtures: Record<string, unknown>;
+      noRestart: boolean;
+      press: (id: string) => Promise<string | null>;
+      words: string;
+    }> = [
+      {
+        name: "run(): restartTile returns null after the links",
+        fixtures: { continue_on_check: CHECKED, continue_on_close: CHECKED, continue_on_link: null },
+        noRestart: true,
+        press: (id) => continueOn(tiles().find((t) => t.id === id)!, work, rows),
+        words: "Claude didn't open this conversation on Work. It is still kept, and you can go back.",
+      },
+      {
+        name: "resumeHere(): restartTile returns null",
+        fixtures: {},
+        noRestart: true,
+        press: (id) => continueOrResume(tiles().find((t) => t.id === id)!, main, rows, "conv-1"),
+        words: "Claude didn't open this conversation on Main. It is still kept, and you can go back.",
+      },
+      {
+        name: "resumeHere(): the check fails with no words and no line before",
+        fixtures: { continue_on_resume_check: () => Promise.reject(new Error("broken")) },
+        noRestart: false,
+        press: (id) => continueOrResume(tiles().find((t) => t.id === id)!, main, rows, "conv-1"),
+        words: "Claude didn't open this conversation on Main. It is still kept, and you can go back.",
+      },
+      {
+        name: "resumeHere(): not reachable with no line before",
+        fixtures: { continue_on_resume_check: { reachable: false } },
+        noRestart: false,
+        press: (id) => continueOrResume(tiles().find((t) => t.id === id)!, main, rows, "conv-1"),
+        words: "Plyloft couldn't share this project's conversations with Main. Nothing was moved.",
+      },
+    ];
+
+    for (const c of cases) {
+      it(c.name, async () => {
+        const id = claudeTile();
+        grid(c.fixtures);
+        if (c.noRestart) act(() => useTiles.setState({ restartTile: () => null }));
+        let pressed: Promise<string | null> = Promise.resolve(null);
+        act(() => {
+          pressed = c.press(id);
+        });
+        let result: string | null = "unset";
+        await act(async () => {
+          result = await pressed;
+        });
+        expect(result).toBeNull();
+        const line = await failedLine();
+        expect(line.textContent).toContain(c.words);
+        expect(useContinueOn.getState().byTile[id]?.failed?.words).toBe(c.words);
+        expect(useContinueOn.getState().byTile[id]?.working).toBeUndefined();
+        noEmptyWords();
+      });
+    }
   });
 });

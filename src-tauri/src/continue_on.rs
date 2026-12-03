@@ -627,6 +627,27 @@ async fn blocking<T: Send + 'static>(
     })
 }
 
+/// The app's log: the step, the accounts' ids and whether a session was
+/// live at its start; only an outcome tag at its end. Never the
+/// conversation, a folder or the refusal's words.
+fn trace_start(step: &str, req: &ContinueRequest) {
+    log::info!(
+        "continue on: {step} start from={} to={} live_pty={}",
+        req.from.as_deref().unwrap_or("main"),
+        req.to.as_deref().unwrap_or("main"),
+        req.pty_id.is_some()
+    );
+}
+
+fn trace_end<T>(step: &str, result: &Result<T, String>, stopped: bool) {
+    let outcome = match result {
+        Ok(_) if stopped => "stopped",
+        Ok(_) => "ok",
+        Err(_) => "refused",
+    };
+    log::info!("continue on: {step} {outcome}");
+}
+
 /// Whether the tile's conversation has a transcript yet (S4 when not).
 #[tauri::command]
 pub async fn continue_on_has_conversation(app: AppHandle, request: ContinueRequest) -> Result<bool, String> {
@@ -636,27 +657,40 @@ pub async fn continue_on_has_conversation(app: AppHandle, request: ContinueReque
 /// Step 1 (see the module's notes). `Err` holds the words to show.
 #[tauri::command]
 pub async fn continue_on_check(app: AppHandle, request: ContinueRequest) -> Result<Checked, String> {
-    blocking(app, request, check).await?
+    trace_start("check", &request);
+    let result = blocking(app, request, check).await?;
+    trace_end("check", &result, false);
+    result
 }
 
 /// Step 2: checks again, the safety copy, and the old session ended and
 /// waited for. `Err` holds the words; nothing changed then.
 #[tauri::command]
 pub async fn continue_on_close(app: AppHandle, request: ContinueRequest) -> Result<Checked, String> {
-    blocking(app, request, close).await?
+    trace_start("close", &request);
+    let result = blocking(app, request, close).await?;
+    let stopped = result.as_ref().is_ok_and(|c| c.stopped.is_some());
+    trace_end("close", &result, stopped);
+    result
 }
 
 /// Step 3: the links for the secondaries involved. `Err` holds S17, S54
 /// or S45.
 #[tauri::command]
 pub async fn continue_on_link(app: AppHandle, request: ContinueRequest) -> Result<(), String> {
-    blocking(app, request, link).await?
+    trace_start("link", &request);
+    let result = blocking(app, request, link).await?;
+    trace_end("link", &result, false);
+    result
 }
 
 /// Before a resume on the tile's own account (`to`). `Err` holds S15 or S4.
 #[tauri::command]
 pub async fn continue_on_resume_check(app: AppHandle, request: ContinueRequest) -> Result<Resumable, String> {
-    blocking(app, request, resume_check).await?
+    trace_start("resume check", &request);
+    let result = blocking(app, request, resume_check).await?;
+    trace_end("resume check", &result, false);
+    result
 }
 
 #[cfg(test)]
