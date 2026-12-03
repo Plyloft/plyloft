@@ -129,14 +129,28 @@ export function workingSheet(to: string, typed: boolean): SheetWords {
 export interface ScreenDraft {
   draft: boolean | null;
   boxDrawn?: boolean | null;
+  /** A question, permission or numbered menu is drawn (`TileScreenNow.decision`). */
+  decision?: boolean | null;
 }
 
 /** 1.180.0 (W2, owner 2026-12-03): whether the member typed text in the
  *  box, for S11. The store's flag is refreshed only once output settles
  *  (700 ms), so during an answer the live screen is read too. The screen
  *  counts only when it shows Claude's box drawn and a draft in it: a
- *  half-drawn box or an unread screen is "no draft known". */
-export function draftKnown(stored: boolean | undefined, screen: ScreenDraft | null): boolean {
+ *  half-drawn box or an unread screen is "no draft known".
+ *
+ *  W2 walk (Windows): while Claude asks one of its own questions or shows a
+ *  numbered menu (`asking`: the tile's `question` or `menuInView`; or the
+ *  screen's `decision`), no draft is known. The menu's marked row
+ *  (`❯ 1. Yes, try it`) reads as typed text both to the settled scan that
+ *  sets the stored flag (`Terminal.tsx`, `markPromptBox`) and to the live
+ *  read, so neither can be trusted then. */
+export function draftKnown(
+  stored: boolean | undefined,
+  screen: ScreenDraft | null,
+  asking = false,
+): boolean {
+  if (asking || screen?.decision === true) return false;
   if (stored === true) return true;
   return screen?.boxDrawn === true && screen.draft === true;
 }

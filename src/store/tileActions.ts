@@ -340,6 +340,7 @@ function closeFactsOf(tile: Tile, status: Tile["status"]): CloseFacts {
     sessionBusy: tile.sessionBusy,
     readiness: tile.readiness,
     question: tile.question ?? null,
+    menuInView: tile.menuInView,
     inputEmpty: tile.inputEmpty,
     inputDraft: tile.inputDraft,
     startedAt: tile.startedAt,

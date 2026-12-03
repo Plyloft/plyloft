@@ -2440,17 +2440,22 @@ has a conversation, and that the conversation isn't open in another tile or
 in Claude outside Plyloft. Then it closes the session, waits until it has
 really stopped, and opens the same conversation in the same tile on the
 other account. *Now on Work* says it worked; tell Claude to continue. If
-Claude is still working, or you typed something you haven't sent, Plyloft
-asks first: the answer being written stops, and what you typed isn't sent.
+Claude is still working, Plyloft asks first (*Claude is still working.
+Continue on Work now?*): the answer being written stops. If Claude has
+finished but you typed something you haven't sent, it asks *Continue this
+conversation on Work?*. Either way, *What you typed in the box isn't sent.*
 The first time, a sheet says what is shared: from then on the two accounts
 share that project's conversations, which are kept in the primary's folder.
+The first time Claude runs on an account on this computer, Claude may show
+its own first-run screens before the conversation: answer them in the tile.
 If something goes wrong, nothing moves: the session keeps running where it
-was, or the tile offers to go back. On a card, **Continue on** and the name
+was, or the tile offers to go back. A message on the tile or in a
+corner of the window always says what happened. On a card, **Continue on** and the name
 of your other account sits next to **Start fresh on**, on the line that
 shows the Builder's usage limit: Continue on keeps the conversation and
 the card's copy, Start fresh starts a new conversation in the same copy.
-After it, the card builds and resumes on the account you picked. Neither
-ever happens by itself.
+Both offer only accounts that are signed in. After it, the card builds and
+resumes on the account you picked. Neither ever happens by itself.
 
 **What Plyloft does, and never does.** It acts only when you press. It
 never reads or copies a login: each account signs in with Claude's own
@@ -2465,7 +2470,10 @@ copy of that project's memory and of the primary's skills. If it can't make
 the copy, nothing moves. **Safety copies…**, in the ⋯ menu of the primary's
 row, lists them by project and date. **Put back…** puts that project's
 memory and the skills in the copy back as they were; what they hold now is
-kept as a new safety copy first. Copies older than 30 days are deleted.
+kept as a new safety copy first. Close the Claude sessions running in
+that project first, on every account: while one runs, Put back is
+refused.
+Copies older than 30 days are deleted.
 
 **Use its own skills and settings.** In a secondary's ⋯ menu, this gives it
 back what it had of its own, which Plyloft had set aside in its folder, not

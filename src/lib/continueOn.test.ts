@@ -115,6 +115,13 @@ assert.equal(draftKnown(false, { draft: true }), false, "box not read: no draft 
 assert.equal(draftKnown(false, { draft: null, boxDrawn: true }), false, "the screen can't say");
 assert.equal(draftKnown(false, { draft: false, boxDrawn: true }), false);
 assert.equal(draftKnown(false, null), false, "no live screen");
+// W2 walk (Windows): a question or numbered menu is up. Its marked row
+// (`❯ 1. Yes, try it`) reads as a draft to both the scan and the live read.
+assert.equal(draftKnown(false, { draft: true, boxDrawn: true }, true), false, "question up, screen 'draft': no S11");
+assert.equal(draftKnown(true, null, true), false, "question up, the stored flag from the menu row: no S11");
+assert.equal(draftKnown(true, { draft: true, boxDrawn: true, decision: true }), false, "the screen shows a menu: no S11");
+assert.equal(draftKnown(true, { draft: true, boxDrawn: true, decision: false }), true, "idle box with a draft: S11 as before");
+assert.equal(draftKnown(false, { draft: true, boxDrawn: true, decision: false }, false), true, "working, typed: S11 as before");
 
 // ── The words ─────────────────────────────────────────────────────────
 

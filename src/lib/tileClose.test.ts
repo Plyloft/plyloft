@@ -53,6 +53,7 @@ assert.equal(closeAsksOnlyForDraft(base({ readiness: idle, inputEmpty: false }),
 assert.equal(closeAsksOnlyForDraft(base({ readiness: idle }), NOW), false, "finished, no draft: no sheet at all");
 assert.equal(closeAsksOnlyForDraft(base({ readiness: { ...idle, matcherIdle: false }, inputDraft: true }), NOW), false, "working, with a draft");
 assert.equal(closeAsksOnlyForDraft(base({ readiness: idle, inputDraft: true, question: "trust" }), NOW), false, "a question too");
+assert.equal(closeAsksOnlyForDraft(base({ readiness: idle, inputDraft: true, menuInView: true }), NOW), false, "a numbered menu: its marked row is no draft (W2 walk)");
 assert.equal(closeAsksOnlyForDraft(base({ inputDraft: true }), NOW), false, "never scanned");
 assert.equal(closeAsksOnlyForDraft(base({ kind: "shell", inputDraft: true }), NOW), false, "a shell never");
 // M4: Close all asks for more than one session, always; for one, only

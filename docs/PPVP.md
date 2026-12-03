@@ -944,17 +944,24 @@ real usage limit. Each step has one action, and its result is in italics.
 4. **(owner)** Max-auth: send a short prompt, then type `/status`. *Claude
    answers, and `/status` shows Work's email.*
 5. **(owner)** Continue on Main, then `/status`. *It shows Main's email.*
-6. Press Continue on during a long answer, with text typed in the box.
-   *The sheet "Claude is still working. Continue on Work now?" shows, with
-   "What you typed in the box isn't sent."*
+6. Press Continue on during a long answer, with text typed in the box
+   during the answer; cancel with Not now, wait until Claude has finished,
+   type text again without sending it, and press Continue on once more.
+   *During the answer the sheet "Claude is still working. Continue on Work
+   now?" shows, with "What you typed in the box isn't sent."; after it the
+   sheet "Continue this conversation on Work?" shows with only "What you
+   typed in the box isn't sent."*
 7. Confirm. *On Work, Claude knows the answer didn't finish, and `ps`
    (Windows: Task Manager) shows no `claude` left from Main.*
 8. Open two tiles on Work in the same project, each with its own
    conversation, and send a prompt in each. *Each transcript holds only its
    own turns (Mac and Windows).*
-9. Open the same conversation in a second tile, then press Continue on in
-   the first. *It is refused: "This conversation is open in another session.
-   Close it there first."*
+9. Open the same conversation in Claude outside Plyloft (an external
+   terminal, `claude --resume <id>` in the project), then press Continue on
+   in the tile. *It is refused: "This conversation is open in another
+   session. Close it there first." Inside Plyloft this can't be reached:
+   History offers "Open session" for a running conversation, not a second
+   Resume.*
 10. With another session running on Work in a project not yet shared, press
     Continue on Work there. *It is refused: "Close the other sessions
     running on Work in this project first."*
@@ -964,7 +971,10 @@ real usage limit. Each step has one action, and its result is in italics.
     opens on Work in the same place, with nothing to close first.*
 13. After a Continue on to Work, open *Safety copies…*. *The copy is listed
     as "{project} · {date} · before continuing on Work".*
-14. Edit a memory file of that project, then *Put back…* that copy and
+14. With a Claude session still running in that project, *Put back…* the
+    copy and confirm. *It is refused: "Close the Claude sessions running in
+    this project first."* Close every Claude session in that project (on any
+    account), edit a memory file of it, then *Put back…* that copy and
     confirm. *The file is as it was, and a new copy "before putting a copy
     back" holds the edited one.*
 15. Force each failure through the test bridge: a process that won't end, a
@@ -973,9 +983,10 @@ real usage limit. Each step has one action, and its result is in italics.
     nothing has moved, and the way back works.*
 16. On a card whose Builder runs on Main, inject a usage limit
     (`builder.injectBlock`). *Continue on Work shows next to Start fresh on
-    Work, with its tooltip.*
+    Work, with its tooltip. With Work signed out, neither offers Work.*
 17. Press it. *The card reads "Builds on Claude (Work)", the limit line is
-    gone, and Resume after a close runs on Work.*
+    gone, "Session closed. Resume to continue in the card's copy." doesn't
+    show beside the new session, and Resume after a close runs on Work.*
 18. **(owner)** On a card moved to an account that never trusted the card's
     copy, read the card. *The card shows Claude's trust question; the owner
     answers it in the session.*

@@ -65,7 +65,7 @@ import { useCompare } from "./compareStore";
 function screenDraft(tileId: string): ScreenDraft | null {
   try {
     const now = tileScreenNow(tileId);
-    return now ? { draft: now.draft, boxDrawn: now.boxDrawn ?? null } : null;
+    return now ? { draft: now.draft, boxDrawn: now.boxDrawn ?? null, decision: now.decision } : null;
   } catch {
     return null;
   }
@@ -341,8 +341,12 @@ async function run(start: Tile, to: ContinueSide, rows: readonly ClaudeAccountRo
   // 2. The sheets.
   const latest = tileNow(start.id) ?? start;
   const asks = live ? await tileCloseAsks(latest, latest.status) : false;
+  // W2 walk: while Claude asks a question or shows a numbered menu, no draft
+  // is known (the menu's marked row reads as typed text).
+  const liveScreen = live ? screenDraft(latest.id) : null;
+  const asking = !!latest.question || latest.menuInView === true || liveScreen?.decision === true;
   // Claude finished; only the member's unsent text asks (W2).
-  const draftOnly = asks && tileAsksOnlyForDraft(latest, latest.status);
+  const draftOnly = asks && !asking && tileAsksOnlyForDraft(latest, latest.status);
   const main = accountName(rows, null) ?? "Main";
   const secondary = to.account === MAIN_ACCOUNT_ID ? from.name : to.name;
   const sheets = sheetsFor({ firstTime: checked.firstTime, live, asks });
@@ -359,7 +363,7 @@ async function run(start: Tile, to: ContinueSide, rows: readonly ClaudeAccountRo
         ? firstTimeSheet(to.name, main, secondary)
         : draftOnly
           ? draftSheet(to.name)
-          : workingSheet(to.name, draftKnown(latest.inputDraft, screenDraft(latest.id)));
+          : workingSheet(to.name, draftKnown(latest.inputDraft, liveScreen, asking));
     if (!(await confirmSheet({ ...words, asIs: true }))) return null;
   }
 

@@ -538,6 +538,43 @@ describe("a press", () => {
       expect(screen.getByText("Claude is still working. Continue on Work now?")).toBeTruthy();
       expect(screen.queryByText("What you typed in the box isn't sent.")).toBeNull();
     });
+
+    /** W2 walk (Windows): Claude shows one of its own numbered menus
+     *  (`❯ 1. Yes, try it`). The settled scan reads the marked row as typed
+     *  text, so the store's draft flag is true; nothing was typed. */
+    async function sheetOnMenu(how: "menu" | "question" | "screen") {
+      liveTile(false, true);
+      const id = tiles()[0].id;
+      act(() => {
+        if (how === "menu") useTiles.getState().markMenu("pty-1", true);
+        if (how === "question") useTiles.getState().markQuestion("pty-1", "decision");
+      });
+      grid({ continue_on_check: CHECKED, continue_on_close: CHECKED, continue_on_link: null });
+      const unregister = registerTileScreen(id, () => ({
+        ...liveScreen(true, true),
+        working: false,
+        decision: how === "screen" ? true : false,
+      }));
+      try {
+        await pressWork();
+        await screen.findByRole("button", { name: "Not now" });
+      } finally {
+        unregister();
+      }
+    }
+
+    it.each(["menu", "question"] as const)("Claude's %s is up, nothing typed: the working sheet without S11", async (how) => {
+      await sheetOnMenu(how);
+      expect(screen.getByText("Claude is still working. Continue on Work now?")).toBeTruthy();
+      expect(screen.queryByText("Continue this conversation on Work?")).toBeNull();
+      expect(screen.queryByText("What you typed in the box isn't sent.")).toBeNull();
+    });
+
+    it("the live screen shows a menu: no S11 in any sheet", async () => {
+      await sheetOnMenu("screen");
+      expect(screen.getByText("Claude is still working. Continue on Work now?")).toBeTruthy();
+      expect(screen.queryByText("What you typed in the box isn't sent.")).toBeNull();
+    });
   });
 
   it("shows S13 while a live session is closed, and sends its PTY", async () => {
