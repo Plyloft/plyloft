@@ -104,11 +104,11 @@ assert.equal(accountRemoved([main, work], MAIN_ACCOUNT_ID), false);
   // "Old" signed out first in the list, "Primario" signed in: Primario, the
   // same account Continue on names.
   const old: ClaudeAccountRow = { id: "acct0003", name: "Old", signedIn: "no", isCurrent: false, folder: null };
-  const prim: ClaudeAccountRow = { id: "acct0004", name: "Primario su Macbook", signedIn: "yes", isCurrent: false, folder: null };
-  assert.deepEqual(startFreshOnChoice([main, old, prim], null), { name: "Primario su Macbook", account: "acct0004" });
+  const prim: ClaudeAccountRow = { id: "acct0004", name: "Work", signedIn: "yes", isCurrent: false, folder: null };
+  assert.deepEqual(startFreshOnChoice([main, old, prim], null), { name: "Work", account: "acct0004" });
   // A signed-out current account isn't offered either.
   assert.deepEqual(startFreshOnChoice([{ ...main, isCurrent: false }, { ...old, isCurrent: true }, prim], null), {
-    name: "Primario su Macbook",
+    name: "Work",
     account: "acct0004",
   });
   // Only signed-out others: nothing offered.
