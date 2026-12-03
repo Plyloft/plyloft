@@ -5760,7 +5760,7 @@ describe("the Builder's Claude account (C2)", () => {
     useBuilder.setState({ byCard: {} });
     open(boardCard("c1", { notes: "Do it", columnId: "in_progress", builder: builderOn("acct0001", null) }), [], TWO_ACCOUNTS);
     await waitFor(() =>
-      expect(within(section("run")).getByText("Resumes on Work, where this conversation is kept.")).toBeTruthy(),
+      expect(within(section("run")).getByText("Resumes on Work, the account this conversation last ran on.")).toBeTruthy(),
     );
   });
 

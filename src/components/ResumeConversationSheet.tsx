@@ -21,7 +21,7 @@ import { openCenterMode, useUi } from "../store/uiStore";
 import { machineWords } from "../lib/platform";
 import { CBtn, Sheet } from "./ux";
 import { useClaudeAccountRows } from "../store/claudeAccountsStore";
-import { resumeNoteFor, shownAccountName, tileAccountWords } from "../lib/claudeAccountNames";
+import { resumeAccountOf, resumeNoteFor, shownAccountName, tileAccountWords } from "../lib/claudeAccountNames";
 
 /**
  * Terminals block P4: New › Resume… — the project's Claude and Codex
@@ -56,7 +56,9 @@ export function ResumeConversationSheet({
   // 1.179.0 (C2): with more than one Claude account, a row names its own.
   const accountRows = useClaudeAccountRows();
   const kindWords = (c: TerminalConversation): string => {
-    const name = c.kind === "claude" ? shownAccountName(accountRows, c.account) : null;
+    // 1.180.0 (E3): a conversation shared between accounts is listed once,
+    // under the account it last ran on.
+    const name = c.kind === "claude" ? shownAccountName(accountRows, resumeAccountOf(c)) : null;
     return name ? tileAccountWords(name) : KIND_WORD[c.kind];
   };
   const kinds = useMemo(() => resumableKinds(env), [env]);
@@ -122,7 +124,8 @@ export function ResumeConversationSheet({
         title: c.title,
         titleSource: c.titleSource,
         livePtyId: c.livePtyId,
-        account: c.account ?? null,
+        // 1.180.0 (E3, D1): the account it last ran on.
+        account: resumeAccountOf(c),
       },
       env,
       { anyway },
@@ -219,7 +222,7 @@ export function ResumeConversationSheet({
       )}
       {(() => {
         // 1.179.0 (C2): a Resume that won't run on the account for new sessions.
-        const note = current && current.kind === "claude" && !current.live ? resumeNoteFor(accountRows, current.account) : null;
+        const note = current && current.kind === "claude" && !current.live ? resumeNoteFor(accountRows, resumeAccountOf(current)) : null;
         return note ? (
           <p className="resume-list-note" data-ply-resume-account="">
             {note}

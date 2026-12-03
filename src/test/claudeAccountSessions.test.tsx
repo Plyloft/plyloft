@@ -71,9 +71,7 @@ describe("a Claude tile's header", () => {
       return el!;
     });
     expect(chip.textContent).toBe("Claude · Work");
-    expect(chip.getAttribute("title")).toBe(
-      "This session runs on your Claude account Work. Its conversation is kept in that account's folder.",
-    );
+    expect(chip.getAttribute("title")).toBe("This session runs on your Claude account Work.");
     // A tile on Main, once its title says so, names Main.
     act(() => {
       const t = useTiles.getState().addClaudeTile(ws.id, ws.cwd);
@@ -193,8 +191,52 @@ describe("History › Sessions rows", () => {
     expect(screen.getAllByText("Its account was removed from Plyloft.").length).toBeGreaterThan(0);
     const work = screen.getByRole("button", { name: "Resume On work" });
     expect((work as HTMLButtonElement).disabled).toBe(false);
-    await waitFor(() => expect(work.getAttribute("title")).toBe("Resumes on Work, where this conversation is kept."));
+    await waitFor(() => expect(work.getAttribute("title")).toBe("Resumes on Work, the account this conversation last ran on."));
     expect(screen.getByText("Claude · Work")).toBeTruthy();
+  });
+
+  // 1.180.0 (E3, D1): a row resumes on the account its conversation last
+  // ran on (`resumeAccount`), not on its own; Q3: a removed account's
+  // conversation kept in Main's folder resumes on Main and says Main.
+  it("resumes each row on the account its conversation last ran on, and a removed account's kept in Main on Main", async () => {
+    act(() => useWorkspaces.setState({ workspaces: [ws], activeId: ws.id }));
+    const r = renderUi(<HistorySessions env={env} reloadKey={0} />, {
+      fixtures: {
+        ai_accounts_list: [{ ...MAIN, isCurrent: false }, { ...WORK, isCurrent: true }],
+        terminal_resume_check: { kind: "ready" },
+        terminal_sessions_history_all: {
+          sessions: [
+            row({ id: "s-older", title: "Started on Main", resumeAccount: "acct0001" } as Partial<TerminalHistorySession>),
+            row({
+              id: "s-kept",
+              cliSessionId: "00000000-0000-4000-8000-000000000003",
+              title: "Kept in Main",
+              account: "acct0009",
+              resumeAccount: null,
+              endedAt: Date.now() - 60_000,
+            } as Partial<TerminalHistorySession>),
+          ],
+          unreadable: [],
+        },
+      },
+    });
+    r.tauri.allowUnhandled();
+    const older = await screen.findByRole("button", { name: "Resume Started on Main" });
+    // Work is current and it resumes there: no note.
+    await waitFor(() => expect(screen.getAllByText("Claude · Work").length).toBeGreaterThan(0));
+    expect(older.getAttribute("title")).toBeNull();
+    const kept = screen.getByRole("button", { name: "Resume Kept in Main" });
+    expect((kept as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect(kept.getAttribute("title")).toBe("Resumes on Main, the account this conversation last ran on."));
+    expect(screen.getByText("Claude · Main")).toBeTruthy();
+    expect(screen.queryByText("Its account was removed from Plyloft.")).toBeNull();
+
+    await r.user.click(older);
+    await waitFor(() => expect(r.tauri.callsOf("terminal_resume_check")).toHaveLength(1));
+    expect(r.tauri.callsOf("terminal_resume_check")[0].args).toMatchObject({ account: "acct0001" });
+    await r.user.click(kept);
+    await waitFor(() => expect(r.tauri.callsOf("terminal_resume_check")).toHaveLength(2));
+    expect(r.tauri.callsOf("terminal_resume_check")[1].args).not.toHaveProperty("account");
   });
 });
 

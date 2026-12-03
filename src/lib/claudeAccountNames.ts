@@ -50,7 +50,7 @@ export function tileAccountWords(name: string): string {
 }
 
 export function tileAccountTitle(name: string): string {
-  return `This session runs on your Claude account ${name}. Its conversation is kept in that account's folder.`;
+  return `This session runs on your Claude account ${name}.`;
 }
 
 export function newSessionLabel(name: string): string {
@@ -99,7 +99,18 @@ export function buildsOnWords(name: string, model: string | null): string {
 }
 
 export function resumesOnNote(name: string): string {
-  return `Resumes on ${name}, where this conversation is kept.`;
+  return `Resumes on ${name}, the account this conversation last ran on.`;
+}
+
+/**
+ * 1.180.0 (E3, D1): the account a listed conversation resumes on — the one
+ * it last ran on. Rust sends it as `resumeAccount` on History's, Reopen's
+ * and Resume…'s rows (`null`: Main), and a resume runs there, not on the
+ * row's own `account`. A row without the field (an older payload) resumes
+ * on its own account, as in 1.179.0.
+ */
+export function resumeAccountOf(row: { account?: string | null; resumeAccount?: string | null }): string | null {
+  return row.resumeAccount !== undefined ? row.resumeAccount : (row.account ?? null);
 }
 
 /** The note beside a Resume whose recorded account isn't the one new
