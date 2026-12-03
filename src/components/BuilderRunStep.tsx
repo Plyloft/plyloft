@@ -99,6 +99,8 @@ import {
   startFreshOnLabel,
   startFreshOnTitle,
 } from "../lib/claudeAccountNames";
+import { limitIsOwn } from "../lib/builderContinueOn";
+import { ContinueOnCardButtons, ContinueOnCardLine } from "./BuilderContinueOn";
 
 /**
  * v1.106.0 (Builder/Challenger): the Run step when a card is built by a
@@ -405,7 +407,10 @@ export function BuilderRunStep({
     builder.vendor === "claude" &&
     freshVendor === "claude" &&
     ownBlock?.kind === "usageLimit" &&
-    ownBlock.vendor === "claude"
+    ownBlock.vendor === "claude" &&
+    // 1.180.0 (E6): a limit read from the session before a Continue on
+    // names the old account; it isn't this Builder's.
+    limitIsOwn(ownBlock, builder.account)
       ? startFreshOnChoice(accountRows, builder.account)
       : null;
   // A closed Claude session resumes on its own account: said when that
@@ -573,6 +578,8 @@ export function BuilderRunStep({
           {resumeAccountNote}
         </p>
       )}
+      {/* 1.180.0 (E6): Continue on {name} at work, or why it stopped. */}
+      {builder.vendor === "claude" && <ContinueOnCardLine card={card} />}
       {builder.ptyId ? (
         <div className="ux-card-section-actions">
           {presented.state === "changes-requested" ? (
@@ -630,6 +637,8 @@ export function BuilderRunStep({
               {startFreshOnLabel(freshOn.name)}
             </CBtn>
           )}
+          {/* 1.180.0 (E6): the same conversation, on another account. */}
+          <ContinueOnCardButtons card={card} disabled={busy || doneBusy} />
         </div>
       ) : resumeInNow || inTodo || shippedClosed ? null : (
         <>

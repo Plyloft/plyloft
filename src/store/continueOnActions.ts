@@ -25,7 +25,9 @@ import {
   continueOnCheck,
   continueOnClose,
   continueOnLink,
+  continueOnResumeCheck,
   type ContinueOnChecked,
+  type ContinueOnResumable,
   type ContinueOnRequest,
 } from "../lib/claudeAccountsIpc";
 import { MAIN_ACCOUNT_ID, accountName } from "../lib/claudeAccountNames";
@@ -190,11 +192,58 @@ export async function continueOrResume(
   const now = tileNow(tile.id) ?? tile;
   if (sideOf(rows, now.account).account !== side.account) return continueOn(now, side, rows);
   if (now.kind !== "claude" || running.has(now.id)) return null;
-  useContinueOn.getState().set(now.id, null);
-  const newId = useTiles.getState().restartTile(now.id, "continue", conversationId ? { cliSessionId: conversationId } : undefined);
+  running.add(now.id);
+  try {
+    return await resumeHere(now, side, rows, conversationId);
+  } finally {
+    running.delete(now.id);
+  }
+}
+
+/** The resume behind `continueOrResume`: checked first, never blind. */
+async function resumeHere(
+  now: Tile,
+  side: ContinueSide,
+  rows: readonly ClaudeAccountRow[],
+  conversationId: string | undefined,
+): Promise<string | null> {
+  const store = useContinueOn.getState();
+  const line = store.byTile[now.id]?.failed;
+  const conversation = conversationId ?? now.cliSessionId ?? null;
+  const main = sideOf(rows, null);
+  // What the line says when this resume can't go: the same buttons, new words.
+  const keepLine = (words: string, from = line?.from ?? main) =>
+    store.set(now.id, { failed: { ...line, words, from, ...(conversation ? { conversationId: conversation } : {}) } });
+  let resumable: ContinueOnResumable;
+  try {
+    // S15: something else has it open (it must never run in two sessions).
+    resumable = await continueOnResumeCheck({
+      workspaceId: now.workspaceId,
+      cwd: now.cwd,
+      ptyId: null,
+      conversationId: conversation,
+      from: accountIdOf(now.account),
+      to: side.account,
+    });
+  } catch (e) {
+    keepLine(refusalWords(e, line?.words ?? ""));
+    return null;
+  }
+  if (!resumable.reachable) {
+    // A link that stopped half way: this account's folder doesn't reach the
+    // conversation; the primary's does. The line offers the primary instead.
+    store.set(now.id, { failed: { words: line?.words ?? "", from: main, ...(conversation ? { conversationId: conversation } : {}) } });
+    return null;
+  }
+  store.set(now.id, null);
+  const newId = useTiles.getState().restartTile(now.id, "continue", conversation ? { cliSessionId: conversation } : undefined);
   if (!newId) return null;
   useCompare.getState().follow(now.workspaceId, now.id, newId);
   focusTile(newId);
+  // Claude ending at once says S18 here too, never a silent ended tile. Its
+  // way back is the line's other side, else the primary.
+  const back = line?.from && line.from.account !== side.account ? line.from : main;
+  if (conversation) void watchQuickExit(newId, back, side, conversation);
   return newId;
 }
 

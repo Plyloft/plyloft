@@ -70,7 +70,13 @@ function grid(fixtures: Record<string, unknown> = {}) {
   act(() => useWorkspaces.setState({ workspaces: [ws], activeId: ws.id }));
   const r = renderUi(<TileGrid env={env} workspace={ws} />, {
     withToasts: true,
-    fixtures: { terminal_conversations: [], ai_accounts_list: [MAIN, WORK, MAX], continue_on_has_conversation: true, ...fixtures },
+    fixtures: {
+      terminal_conversations: [],
+      ai_accounts_list: [MAIN, WORK, MAX],
+      continue_on_has_conversation: true,
+      continue_on_resume_check: { reachable: true },
+      ...fixtures,
+    },
   });
   r.tauri.allowUnhandled();
   return r;
@@ -295,6 +301,72 @@ describe("a press", () => {
     fireEvent.click(within(line).getByRole("button", { name: "Continue on Main" }));
     await waitFor(() => expect(r.tauri.callsOf("continue_on_check")).toHaveLength(2));
     expect(r.tauri.callsOf("continue_on_check")[1].args.request).toMatchObject({ from: "acct0001", to: "main" });
+  });
+
+  it("the way back is checked first: S15 again keeps the line and starts nothing", async () => {
+    const old = claudeTile();
+    const r = grid({
+      continue_on_check: CHECKED,
+      continue_on_close: { ...CHECKED, stopped: S15 },
+      continue_on_resume_check: () => Promise.reject(S15),
+    });
+    await pressWork();
+    const line = await failedLine();
+    fireEvent.click(within(line).getByRole("button", { name: "Continue on Main" }));
+    await waitFor(() => expect(r.tauri.callsOf("continue_on_resume_check")).toHaveLength(1));
+    expect(r.tauri.callsOf("continue_on_resume_check")[0].args.request).toMatchObject({ conversationId: "conv-1", to: "main" });
+    const still = await failedLine();
+    expect(still.textContent).toContain(S15);
+    expect(within(still).getByRole("button", { name: "Continue on Main" })).toBeTruthy();
+    expect(tiles()).toHaveLength(1);
+    expect(tiles()[0].id).toBe(old);
+  });
+
+  it("Try Work again when Work's folder no longer reaches the conversation offers Main instead", async () => {
+    claudeTile();
+    let reachable = true;
+    grid({
+      continue_on_check: CHECKED,
+      continue_on_close: CHECKED,
+      continue_on_link: null,
+      continue_on_resume_check: () => ({ reachable }),
+    });
+    await pressWork();
+    await waitFor(() => expect(tiles()[0].account).toBe("acct0001"));
+    const onWork = tiles()[0].id;
+    reachable = false;
+    act(() => {
+      useTiles.getState().setPtyId(onWork, "pty-2");
+      useTiles.getState().markExited(onWork, 1);
+    });
+    const line = await failedLine();
+    fireEvent.click(within(line).getByRole("button", { name: "Try Work again" }));
+    await waitFor(() => expect(within(document.querySelector<HTMLElement>('[data-ply-continue-on="failed"]')!).queryByRole("button", { name: "Try Work again" })).toBeNull());
+    const now = await failedLine();
+    expect(within(now).getByRole("button", { name: "Continue on Main" })).toBeTruthy();
+    expect(tiles()[0].id).toBe(onWork);
+  });
+
+  it("a resume on the way back that Claude ends at once says S18, not a silent ended tile", async () => {
+    claudeTile();
+    grid({
+      continue_on_check: CHECKED,
+      continue_on_close: CHECKED,
+      continue_on_link: () => Promise.reject("Plyloft couldn't share this project's conversations with Work. Nothing was moved."),
+    });
+    await pressWork();
+    const line = await failedLine();
+    fireEvent.click(within(line).getByRole("button", { name: "Continue on Main" }));
+    await waitFor(() => expect(document.querySelector("[data-ply-continue-on]")).toBeNull());
+    const back = tiles()[0].id;
+    act(() => {
+      useTiles.getState().setPtyId(back, "pty-4");
+      useTiles.getState().markExited(back, 1);
+    });
+    const s18 = await failedLine();
+    expect(s18.textContent).toContain("Claude didn't open this conversation on Main.");
+    // Both sides are Main here: one button, not two naming the same account.
+    expect(within(s18).getAllByRole("button")).toHaveLength(1);
   });
 
   it("S15 found once the session was ended is said on the tile, with the way back, and nothing is linked", async () => {

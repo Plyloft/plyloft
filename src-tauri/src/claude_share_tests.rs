@@ -270,6 +270,17 @@ fn link_when_asks_first_under_the_lock_and_a_no_changes_nothing() {
 }
 
 #[test]
+fn link_when_says_the_side_stopped_after_the_project_was_linked() {
+    let fx = Fx::new();
+    conversations(&fx);
+    // `plans` is a file here, not a folder: that half can't be linked.
+    write(&fx.mine("plans"), "not a folder");
+    let result = fx.pair().link_when(&keys(&["-k1"]), || true);
+    assert!(matches!(result, Err((LinkPart::ConversationSide, ShareError::NotAFolder(_)))), "{result:?}");
+    assert_eq!(fx.pair().project_state("-k1"), KeyState::Linked, "the project folder is linked already");
+}
+
+#[test]
 fn a_set_aside_memory_never_replaces_an_earlier_one() {
     let fx = Fx::new();
     write(&fx.primary("projects/-k1/a.jsonl"), "a");

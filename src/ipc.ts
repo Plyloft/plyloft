@@ -3502,6 +3502,8 @@ export interface BuilderState {
   /** 1.179.0 (C2): the Claude account this session was started on (an
    *  `ai_accounts_list` id); absent: Main. Resume runs there. */
   account?: string | null;
+  /** UX P-F: the Claude conversation it runs (1.180.0 E6: none, no Continue on). */
+  claudeSessionId?: string | null;
   ptyId?: string | null;
   sessionLost: boolean;
   /** 1.169.0 (A3): lost because Plyloft quit or restarted (Resume's case). */

@@ -867,3 +867,136 @@ With a tile on an added account and one on Main running, arm
   have caught it.
 - **A pass goes to the other pair's tile**: the bar's place was lost
   between `compareView.ts` and the write.
+
+## Tier 4 — Continue on another Claude account (1.180.0)
+
+Mandatory walkthrough whenever `claude_share.rs`, `safety_copies.rs`,
+`safety_copy_commands.rs`, `continue_on.rs`, `PtyRegistry::end_and_wait`,
+the account readers of `terminal_sessions.rs`, `ai_accounts.rs`,
+`ClaudeAccountsSection`, `ClaudeAccountSheets`, `TileAccountMenu`,
+`continueOnActions.ts` or the card's Continue on (`builder.rs`,
+`BuilderRunStep`) changes. Walk it on a Mac and on Windows 11 (VM), on a test
+build (the app tester's *Plyloft Test*) or the release build, with two real
+Claude subscriptions: the primary ("Main") and a second one ("Work"). The
+same steps run on both systems; where Windows differs, the step says so.
+
+Walk agents use as little Claude as possible and **never answer a trust or
+permission question, or any other screen of Claude's**. Steps marked
+**(owner)** need the owner: a sign-in, a screen of Claude's to answer, or a
+real usage limit. Each step has one action, and its result is in italics.
+
+### W1. Accounts, sharing, safety copies (block 1)
+
+1. Open Settings › Cards › AI and models › *Claude accounts*. *Main is
+   marked Primary, every other row Secondary; the Primary mark's tooltip
+   says "on this Mac" (Windows: "on this PC").*
+2. **(owner)** Add an account "Test2" and sign in through Setup's guided
+   terminal. *The Add sheet's note reads "This account uses Main's skills,
+   instructions and settings…"; the row reads "Uses Main's skills and
+   settings." and "Test2 starts each session with a copy of Main's
+   settings…".*
+3. Compare Test2's folder with Main's. *`Test2/skills` holds one link per
+   Main skill (junctions on Windows); `synced` is a real folder;
+   `settings.json` is a regular file equal to Main's; Main's files hash as
+   before.*
+4. On an account added with 1.179.0, read its row. *It says "{name} has its
+   own skills and settings. It can use Main's instead." with a Use Main's
+   skills and settings button.*
+5. Press that button and confirm. *The account's own skills and settings are
+   in `.plyloft-own/`, and its `skills/` holds links to Main's.*
+6. From the row's ⋯, choose *Use its own skills and settings* and confirm.
+   *Its own items are back, the links are gone, and shared conversations are
+   still shared.*
+7. Start a session on that account, then press either switch. *The press is
+   refused with "Close … sessions running on {name} first."*
+8. Add a skill to Main, then open Settings. *Test2 has a link to the new
+   skill.*
+9. Delete that skill from Main, then open Settings. *Test2's broken link is
+   gone; a real folder next to it is still there.*
+10. Open *Safety copies…* from Main's ⋯. *The sheet says "No safety copies
+    yet."*
+11. Remove a secondary that shares a conversation. *The sheet reads
+    "Conversations it shares with Main stay in Main's folder…"; afterwards
+    Main's transcript, memory and skills are unchanged (counts and
+    hashes).*
+12. Open *Resume…*, History and the reopen offer with a conversation shared
+    between two folders. *It is listed once, and an old History row resumes
+    on the account the conversation last ran on.*
+13. Install 1.179.0 over it, open Settings and resume a shared conversation;
+    then install 1.180.0 again. *`usesMain` is still in `settings.json` and
+    the links are intact.*
+14. Quit during a skills-and-settings switch, then launch again. *The
+    account is either fully on or fully off, and `moves.json` is gone.*
+
+### W2. Continue on (block 2)
+
+1. On a Claude tile on Main, open the account chip. *The menu reads "Same
+   conversation, on another of your Claude accounts." with Continue on
+   Work; an account that isn't signed in is off with "{name} isn't signed
+   in."; a tile that hasn't spoken yet has every line off with "This session
+   has no conversation yet."*
+2. Press Continue on Work for the first time in this project. *The sheet
+   "Continue this conversation on Work?" shows, with the line about memory
+   and plans being written in Main's folder.*
+3. Confirm. *The tile shows "Closing the session on Main…" then "Opening it
+   on Work…", the conversation is there, and the toast "Now on Work"
+   shows. Windows: take a screenshot after the switch.*
+4. **(owner)** Max-auth: send a short prompt, then type `/status`. *Claude
+   answers, and `/status` shows Work's email.*
+5. **(owner)** Continue on Main, then `/status`. *It shows Main's email.*
+6. Press Continue on during a long answer, with text typed in the box.
+   *The sheet "Claude is still working. Continue on Work now?" shows, with
+   "What you typed in the box isn't sent."*
+7. Confirm. *On Work, Claude knows the answer didn't finish, and `ps`
+   (Windows: Task Manager) shows no `claude` left from Main.*
+8. Open two tiles on Work in the same project, each with its own
+   conversation, and send a prompt in each. *Each transcript holds only its
+   own turns (Mac and Windows).*
+9. Open the same conversation in a second tile, then press Continue on in
+   the first. *It is refused: "This conversation is open in another session.
+   Close it there first."*
+10. With another session running on Work in a project not yet shared, press
+    Continue on Work there. *It is refused: "Close the other sessions
+    running on Work in this project first."*
+11. With a Compare pair, press Continue on on its Claude tile. *The pair
+    stays, and the next pass goes into the moved tile.*
+12. On an ended Claude tile, press Continue on Work. *The conversation
+    opens on Work in the same place, with nothing to close first.*
+13. After a Continue on to Work, open *Safety copies…*. *The copy is listed
+    as "{project} · {date} · before continuing on Work".*
+14. Edit a memory file of that project, then *Put back…* that copy and
+    confirm. *The file is as it was, and a new copy "before putting a copy
+    back" holds the edited one.*
+15. Force each failure through the test bridge: a process that won't end, a
+    name clash, a read-only copy folder, Work signed out between the check
+    and the start. *Each shows its own message (S16, S17, S44, S18),
+    nothing has moved, and the way back works.*
+16. On a card whose Builder runs on Main, inject a usage limit
+    (`builder.injectBlock`). *Continue on Work shows next to Start fresh on
+    Work, with its tooltip.*
+17. Press it. *The card reads "Builds on Claude (Work)", the limit line is
+    gone, and Resume after a close runs on Work.*
+18. **(owner)** On a card moved to an account that never trusted the card's
+    copy, read the card. *The card shows Claude's trust question; the owner
+    answers it in the session.*
+19. **(owner)** If a real usage limit happens during the walks, use Continue
+    on from it. *Same results as steps 16–17. Not a blocker.*
+20. Arm `./scripts/check-ply-cmdq-cleanup.sh` in an external terminal and
+    quit (Cmd-Q; Windows: Quit) while the tile shows "Closing the session
+    on…". *No `claude` is left, and at the next launch `moves.json` is gone
+    or recovered.*
+21. Repeat step 20 right after the session on Work starts, and once on a
+    card mid-switch. *No `claude` is left, and the card's next Resume runs on
+    the account it recorded.*
+
+### When this Tier 4 sequence fails
+
+- **The tile is marked ended while `claude` still runs**: the path used
+  `tileRestart`'s 5 s fallback instead of `end_and_wait`.
+- **Main's files changed after a step**: something wrote into the primary's
+  folder other than a rename into `projects/`, `plans/` or `file-history/`;
+  look at `claude_share.rs` and `moves.json`.
+- **A Compare pair is undone after Continue on**: `compareStore.follow` was
+  not called with the new tile id.
+- **The card offers Continue on back to the first account at once**: the
+  usage-limit rule counted an entry written before the new session started.

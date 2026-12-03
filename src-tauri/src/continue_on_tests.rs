@@ -30,6 +30,8 @@ struct Fake {
     copy_fails: bool,
     end: Ended,
     link_fails: Option<String>,
+    /// The project links, but `plans/` or `file-history/` don't.
+    side_fails: Option<String>,
     linked: RefCell<bool>,
     calls: RefCell<Vec<String>>,
 }
@@ -52,6 +54,7 @@ impl Default for Fake {
             copy_fails: false,
             end: Ended::Gone,
             link_fails: None,
+            side_fails: None,
             linked: RefCell::new(false),
             calls: RefCell::new(Vec::new()),
         }
@@ -151,16 +154,19 @@ impl World for Fake {
         self.note(format!("end {pty} on {}", from.unwrap_or("main")));
         self.end
     }
-    fn link(&self, secondary: &str, _keys: &[String], still_free: &dyn Fn() -> bool) -> Result<bool, ShareError> {
+    fn link(&self, secondary: &str, _keys: &[String], still_free: &dyn Fn() -> bool) -> Result<bool, (LinkPart, ShareError)> {
         if !still_free() {
             self.note(format!("refused link {secondary}"));
             return Ok(false);
         }
         self.note(format!("link {secondary}"));
         if self.link_fails.as_deref() == Some(secondary) {
-            return Err(ShareError::Clash(PathBuf::from("projects/x/conv.jsonl")));
+            return Err((LinkPart::Projects, ShareError::Clash(PathBuf::from("projects/x/conv.jsonl"))));
         }
         *self.linked.borrow_mut() = true;
+        if self.side_fails.as_deref() == Some(secondary) {
+            return Err((LinkPart::ConversationSide, ShareError::NotAFolder(PathBuf::from("plans"))));
+        }
         Ok(true)
     }
 }
@@ -462,6 +468,44 @@ fn a_link_that_fails_is_s17_with_the_secondary_that_failed() {
         link(&world, &after_close(&req, &closed)),
         Err("Plyloft couldn't share this project's conversations with Second Max. Nothing was moved.".to_string())
     );
+}
+
+#[test]
+fn plans_that_fail_to_link_after_the_project_did_is_s54_and_the_move_stops() {
+    let world = Fake { side_fails: Some("work0001".into()), ..Fake::default() };
+    let req = press(None, Some("work0001"));
+    let closed = close(&world, &req).unwrap();
+    // The transcript is reachable from Work now, but the move still stops:
+    // plans and file history would be written apart from the primary's.
+    assert_eq!(
+        link(&world, &after_close(&req, &closed)),
+        Err("Plyloft couldn't finish sharing this project's conversations with Work. Nothing was lost.".to_string())
+    );
+    assert_eq!(not_finished("Work"), "Plyloft couldn't finish sharing this project's conversations with Work. Nothing was lost.");
+}
+
+#[test]
+fn a_resume_on_the_tiles_own_account_is_refused_while_the_conversation_is_open_elsewhere() {
+    let req = ContinueRequest { pty_id: None, ..press(None, Some("main")) };
+    let world = Fake { live: None, open_elsewhere: true, ..Fake::default() };
+    assert_eq!(resume_check(&world, &req), Err(OPEN_IN_ANOTHER_SESSION.to_string()));
+    let world = Fake { live: None, ..Fake::default() };
+    assert_eq!(resume_check(&world, &req), Ok(Resumable { reachable: true }));
+    assert!(world.steps().is_empty(), "a check changes nothing");
+}
+
+#[test]
+fn a_resume_on_a_secondary_that_no_longer_reaches_the_transcript_points_to_the_primary() {
+    // The links stopped half way: Work's folder doesn't reach it, Main's does.
+    let req = ContinueRequest { pty_id: None, ..press(Some("work0001"), Some("work0001")) };
+    let world = Fake { live: None, transcript: vec![None], ..Fake::default() };
+    assert_eq!(resume_check(&world, &req), Ok(Resumable { reachable: false }));
+    // A removed account: the same.
+    let req = ContinueRequest { pty_id: None, ..press(Some("gone0003"), Some("gone0003")) };
+    assert_eq!(resume_check(&world, &req), Ok(Resumable { reachable: false }));
+    // Reachable nowhere: S4.
+    let world = Fake { live: None, transcript: vec![], ..Fake::default() };
+    assert_eq!(resume_check(&world, &req), Err(NO_CONVERSATION_YET.to_string()));
 }
 
 #[test]

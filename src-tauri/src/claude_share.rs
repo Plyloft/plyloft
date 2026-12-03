@@ -116,6 +116,15 @@ pub fn main_cleanup_period_days(main: &Path) -> Option<u64> {
 
 // ── Errors ─────────────────────────────────────────────────────────────
 
+/// Which half of [`SharePair::link_when`] stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkPart {
+    /// `projects/<key>`: nothing of the project moved.
+    Projects,
+    /// `plans/` or `file-history/`: the project folders are linked already.
+    ConversationSide,
+}
+
 /// Why a change was refused or stopped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShareError {
@@ -1424,14 +1433,16 @@ impl SharePair {
     /// [`Self::link_projects`] for `keys`, then
     /// [`Self::link_conversation_side`], with `still_free` asked first while
     /// the engine's lock is held (E5 counts the account's sessions there
-    /// again). `Ok(false)` when it says no: nothing changed.
-    pub fn link_when(&self, keys: &[String], still_free: impl FnOnce() -> bool) -> Result<bool, ShareError> {
+    /// again). `Ok(false)` when it says no: nothing changed. An error says
+    /// which half stopped: after [`LinkPart::ConversationSide`] the project
+    /// folders are already linked (E5 says S54, not S17).
+    pub fn link_when(&self, keys: &[String], still_free: impl FnOnce() -> bool) -> Result<bool, (LinkPart, ShareError)> {
         let _guard = lock();
         if !still_free() {
             return Ok(false);
         }
-        self.link_projects_locked(keys)?;
-        self.link_conversation_side_locked().map(|_| true)
+        self.link_projects_locked(keys).map_err(|e| (LinkPart::Projects, e))?;
+        self.link_conversation_side_locked().map(|_| true).map_err(|e| (LinkPart::ConversationSide, e))
     }
 
     /// How many projects the secondary shares with the primary (S20): its

@@ -125,7 +125,58 @@ export function continueOnClose(request: ContinueOnRequest) {
   return invoke<ContinueOnChecked>("continue_on_close", { request });
 }
 
-/** Step 3: the links for the secondaries involved. Rejects with S17. */
+/** Step 3: the links for the secondaries involved. Rejects with S17, S54
+ *  or S45. */
 export function continueOnLink(request: ContinueOnRequest) {
   return invoke<null>("continue_on_link", { request });
+}
+
+/** Before a resume on the account the tile already ran on (`to`). */
+export interface ContinueOnResumable {
+  /** That account's folder reaches the conversation; when not, the
+   *  primary's does (the window offers it instead). */
+  reachable: boolean;
+}
+
+/** Rejects with S15 (open in another session) or S4. Changes nothing. */
+export function continueOnResumeCheck(request: ContinueOnRequest) {
+  return invoke<ContinueOnResumable>("continue_on_resume_check", { request });
+}
+
+/** 1.180.0 (E6): Continue on {name} for a card's Builder
+ *  (`builder_continue_on.rs`). `to` is an account id, or `"main"`. */
+export interface BuilderContinueRequest {
+  workspaceId: string;
+  cardId: string;
+  to: string;
+}
+
+/** How a card's move went once it started. A refusal before anything
+ *  changed rejects with its words instead. */
+export type BuilderContinued =
+  | { kind: "moved"; ptyId: string; conversationId: string }
+  /** The old session ended, but something else took the conversation up (S15). */
+  | { kind: "stopped"; words: string; from: string | null }
+  /** The old session ended; the links (S17, S54) or the new session (S18,
+   *  `retry`) failed. The card stays on `from`. */
+  | { kind: "failed"; words: string; from: string | null; retry: boolean };
+
+/** Heard when the card's old session is gone and the new one is opening. */
+export const BUILDER_CONTINUE_OPENING = "builder://continue-on-opening";
+
+/** Step 1 for a card: checks only (S3, S4, S15, S17, S45). */
+export function builderContinueOnCheck(request: BuilderContinueRequest) {
+  return invoke<ContinueOnChecked>("builder_continue_on_check", { request });
+}
+
+/** The move: safety copy, the Builder ended and waited for, the links, the
+ *  Builder resumed on the target. Rejects (S16, S44, …) when nothing changed. */
+export function builderContinueOn(request: BuilderContinueRequest) {
+  return invoke<BuilderContinued>("builder_continue_on", { request });
+}
+
+/** Before a way back resumes the card's Builder on its own account (`to`):
+ *  rejects with S15 or S4; `reachable` false offers the primary instead. */
+export function builderContinueOnResumeCheck(request: BuilderContinueRequest) {
+  return invoke<ContinueOnResumable>("builder_continue_on_resume_check", { request });
 }

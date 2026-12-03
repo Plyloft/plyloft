@@ -47,7 +47,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::ai_accounts::{SignedIn, MAIN_ID, UNKNOWN_ACCOUNT};
-use crate::claude_share::{KeyState, ShareError};
+use crate::claude_share::{KeyState, LinkPart, ShareError};
 use crate::pty::Ended;
 
 /// S3.
@@ -65,6 +65,11 @@ pub fn not_closed(from: &str) -> String {
 /// S17.
 pub fn not_shared(name: &str) -> String {
     format!("Plyloft couldn't share this project's conversations with {name}. Nothing was moved.")
+}
+/// S54: the project folders were linked, but `plans/` or `file-history/`
+/// weren't.
+pub fn not_finished(name: &str) -> String {
+    format!("Plyloft couldn't finish sharing this project's conversations with {name}. Nothing was lost.")
 }
 /// S45.
 pub fn others_running(name: &str) -> String {
@@ -172,8 +177,9 @@ pub(crate) trait World {
     fn end(&self, pty: &str, from: Option<&str>) -> Ended;
     /// `projects/<key>` for each key, then `plans/` and `file-history/`,
     /// with `still_free` asked first under the sharing engine's lock.
-    /// `Ok(false)`: it said no, nothing changed.
-    fn link(&self, secondary: &str, keys: &[String], still_free: &dyn Fn() -> bool) -> Result<bool, ShareError>;
+    /// `Ok(false)`: it said no, nothing changed. An error says which half
+    /// stopped.
+    fn link(&self, secondary: &str, keys: &[String], still_free: &dyn Fn() -> bool) -> Result<bool, (LinkPart, ShareError)>;
 }
 
 /// What a press is about, read once per step.
@@ -349,9 +355,19 @@ pub(crate) fn link(world: &dyn World, req: &ContinueRequest) -> Result<(), Strin
         match world.link(secondary, keys, &still_free) {
             Ok(true) => {}
             Ok(false) => return Err(others_running(&world.name(Some(secondary)))),
-            Err(error) => {
+            Err((LinkPart::Projects, error)) => {
                 log::warn!("continue on: sharing {secondary}'s project folder: {error}");
                 return Err(not_shared(&world.name(Some(secondary))));
+            }
+            // The project folders are linked already, so S17's "Nothing was
+            // moved" isn't true: S54. The move stops here even though the
+            // transcript may be reachable: on the target, Claude would write
+            // this conversation's plans and file history apart from the
+            // primary's, and rewind would miss them. The tile offers the way
+            // back.
+            Err((LinkPart::ConversationSide, error)) => {
+                log::warn!("continue on: sharing {secondary}'s plans and file history: {error}");
+                return Err(not_finished(&world.name(Some(secondary))));
             }
         }
     }
@@ -362,6 +378,36 @@ pub(crate) fn link(world: &dyn World, req: &ContinueRequest) -> Result<(), Strin
         return Err(not_shared(&world.name(named)));
     }
     Ok(())
+}
+
+/// What a resume on the tile's own account may do (the way back after S17
+/// or S15, Try {to} again after S18).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Resumable {
+    /// That account's folder reaches the transcript. When not (a link that
+    /// stopped half way), the window offers the primary instead: the
+    /// conversation lives in the primary's folder.
+    pub reachable: bool,
+}
+
+/// Before a resume on the account the tile already ran on (`req.to`):
+/// nothing else has the conversation open (S15, so it never runs in two
+/// sessions), and whether that account's folder reaches it. A removed
+/// account's folder reaches nothing.
+pub(crate) fn resume_check(world: &dyn World, req: &ContinueRequest) -> Result<Resumable, String> {
+    let on = account_of(req.to.as_deref());
+    let Some(conversation) = req.conversation_id.clone().filter(|id| !id.is_empty()) else {
+        return Err(NO_CONVERSATION_YET.into());
+    };
+    if world.open_elsewhere(&conversation, Path::new(&req.cwd), req.pty_id.as_deref(), None) {
+        return Err(OPEN_IN_ANOTHER_SESSION.into());
+    }
+    let reachable = world.known(on.as_deref()) && world.transcript_on(on.as_deref(), &conversation);
+    if !reachable && !world.transcript_on(None, &conversation) {
+        return Err(NO_CONVERSATION_YET.into());
+    }
+    Ok(Resumable { reachable })
 }
 
 /// Whether the session's conversation has a transcript yet (the chip's
@@ -383,7 +429,9 @@ pub(crate) fn has_conversation(world: &dyn World, req: &ContinueRequest) -> bool
 
 // ── The app's world ───────────────────────────────────────────────────
 
-struct Real<R: Runtime> {
+/// 1.180.0 (E6): also the card Builder's world (`builder_continue_on.rs`),
+/// which reads the Builder's own session and ends it its own way.
+pub(crate) struct Real<R: Runtime> {
     app: AppHandle<R>,
     accounts: crate::settings::ClaudeAccountsSettings,
     homes: crate::terminal_sessions::CliHomes,
@@ -391,7 +439,7 @@ struct Real<R: Runtime> {
 }
 
 impl<R: Runtime> Real<R> {
-    fn new(app: &AppHandle<R>, workspace_id: &str) -> Self {
+    pub(crate) fn new(app: &AppHandle<R>, workspace_id: &str) -> Self {
         let accounts = app
             .try_state::<crate::settings::SettingsStore>()
             .map(|store| store.snapshot().ai_accounts.claude)
@@ -515,8 +563,9 @@ impl<R: Runtime> World for Real<R> {
         self.registry().map_or(Ended::NotFound, |registry| registry.end_and_wait(pty, sessions))
     }
 
-    fn link(&self, secondary: &str, keys: &[String], still_free: &dyn Fn() -> bool) -> Result<bool, ShareError> {
-        let pair = crate::ai_accounts::share_pair(secondary).ok_or_else(|| ShareError::BadName(secondary.to_string()))?;
+    fn link(&self, secondary: &str, keys: &[String], still_free: &dyn Fn() -> bool) -> Result<bool, (LinkPart, ShareError)> {
+        let pair = crate::ai_accounts::share_pair(secondary)
+            .ok_or_else(|| (LinkPart::Projects, ShareError::BadName(secondary.to_string())))?;
         pair.link_when(keys, still_free)
     }
 }
@@ -576,10 +625,17 @@ pub async fn continue_on_close(app: AppHandle, request: ContinueRequest) -> Resu
     blocking(app, request, close).await?
 }
 
-/// Step 3: the links for the secondaries involved. `Err` holds S17.
+/// Step 3: the links for the secondaries involved. `Err` holds S17, S54
+/// or S45.
 #[tauri::command]
 pub async fn continue_on_link(app: AppHandle, request: ContinueRequest) -> Result<(), String> {
     blocking(app, request, link).await?
+}
+
+/// Before a resume on the tile's own account (`to`). `Err` holds S15 or S4.
+#[tauri::command]
+pub async fn continue_on_resume_check(app: AppHandle, request: ContinueRequest) -> Result<Resumable, String> {
+    blocking(app, request, resume_check).await?
 }
 
 #[cfg(test)]

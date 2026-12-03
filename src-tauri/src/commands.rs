@@ -20844,6 +20844,10 @@ pub fn builder_session_ended(
     card_id: String,
     pty_id: String,
 ) -> Result<(), String> {
+    // 1.180.0 (E6): a Continue on ended it; the move writes the card.
+    if registry.take_moving(&pty_id) {
+        return Ok(());
+    }
     // SL-6: one of the two builds of a card built by both.
     if let Some((card, _lane)) = crate::build_both::parse_lane_key(&card_id) {
         crate::build_both::lane_session_ended(&app, &workspace_id, &card_id, &pty_id)?;

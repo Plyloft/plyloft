@@ -28,7 +28,8 @@ export function ContinueOnLine({ tile }: { tile: TileT }) {
   // On the tile's own account (Try {to} again; the way back after S17) this
   // resumes the conversation there; on another it is a Continue on.
   const press = (side: typeof failed.from) => void continueOrResume(tile, side, rows ?? [], failed.conversationId);
-  const retry = failed.retry;
+  // Only one button when both would name the same account.
+  const retry = failed.retry && failed.retry.account !== failed.from.account ? failed.retry : undefined;
   return (
     <div className="ux-tile-start-failed" role="status" data-ply-continue-on="failed">
       <span className="ux-tile-start-failed-dot" aria-hidden="true" />

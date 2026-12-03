@@ -2408,14 +2408,78 @@ choosing there again sets it for the next cards.
 **A second Claude subscription.** You can add one in **Settings › Cards ›
 AI and models › Claude accounts**; it signs in with Claude's own login.
 The first time you open Claude on a new account, Claude shows its own
-first-run questions in the tile; answer them once. New sessions start on the account you choose there. A session that is
-already running keeps its account, and resuming a conversation uses the
-account it was started on. With more than one account, a Claude terminal
-and a card's Builder say which one they run on. When a card's Builder
-reaches its usage limit, the card offers **Start fresh on** and the name of
-another of your accounts: only when you press it, it starts a new Builder on
-that account in the same copy, and new sessions still start on the account
-you chose.
+first-run questions in the tile; answer them once. New sessions start on
+the account you choose there. A session that is already running keeps its
+account unless you continue it on another (below). Resuming a conversation,
+from History, **Resume…** or the sessions offered after a relaunch, uses the
+account that conversation last ran on. With more than one account, a Claude
+terminal and a card's Builder say which one they run on.
+
+**Primary and secondary.** The account in Claude's own folder is the
+**Primary** (it is called Main until you rename it). Plyloft doesn't change
+which subscription that is: to change it, sign in with Claude's own login.
+Every account you add in Plyloft is a **Secondary**. A secondary uses the
+primary's skills, agents, commands, instructions and settings; once you
+continue a conversation on it, it also uses the primary's plans and file
+history, which go with conversations. Three things stay its own: its sign-in, the folders it
+trusts (Claude asks again, on that account, the first time it opens a
+folder; Plyloft never answers that question for you) and the skills
+claude.ai keeps in sync for that account. It never works the other way
+round: nothing a secondary's own settings or sync do reaches the primary.
+The primary's skills reach a secondary at its next session. Its settings
+are copied at the start of each session there, so a setting you change on
+a secondary lasts until its next session. All of this is per computer: on
+another Mac (or PC) the accounts are set up there.
+
+**Continue on another of your accounts.** On a Claude terminal, the account
+chip in the tile's header opens a menu: **Continue on** and the name of each
+of your other Claude accounts, *Same conversation, on another of your Claude
+accounts.* It works on a running tile and on one that has ended. Plyloft
+checks first that the other account is signed in, that the session already
+has a conversation, and that the conversation isn't open in another tile or
+in Claude outside Plyloft. Then it closes the session, waits until it has
+really stopped, and opens the same conversation in the same tile on the
+other account. *Now on Work* says it worked; tell Claude to continue. If
+Claude is still working, or you typed something you haven't sent, Plyloft
+asks first: the answer being written stops, and what you typed isn't sent.
+The first time, a sheet says what is shared: from then on the two accounts
+share that project's conversations, which are kept in the primary's folder.
+If something goes wrong, nothing moves: the session keeps running where it
+was, or the tile offers to go back. On a card, **Continue on** and the name
+of your other account sits next to **Start fresh on**, on the line that
+shows the Builder's usage limit: Continue on keeps the conversation and
+the card's copy, Start fresh starts a new conversation in the same copy.
+After it, the card builds and resumes on the account you picked. Neither
+ever happens by itself.
+
+**What Plyloft does, and never does.** It acts only when you press. It
+never reads or copies a login: each account signs in with Claude's own
+login and keeps it. It types nothing into Claude and answers no screen of
+Claude's (a question, a menu, a trust or permission prompt): you do. What
+you do while on a secondary is written in the primary's folder: the
+conversation, its plans and the project's memory, as if you had worked on
+the primary.
+
+**Safety copies.** Before each Continue on to a secondary, Plyloft keeps a
+copy of that project's memory and of the primary's skills. If it can't make
+the copy, nothing moves. **Safety copies…**, in the ⋯ menu of the primary's
+row, lists them by project and date. **Put back…** puts that project's
+memory and the skills in the copy back as they were; what they hold now is
+kept as a new safety copy first. Copies older than 30 days are deleted.
+
+**Use its own skills and settings.** In a secondary's ⋯ menu, this gives it
+back what it had of its own, which Plyloft had set aside in its folder, not
+deleted. The conversations it already shares with the primary stay shared.
+**Use Main's skills and settings** (with your primary's name) switches it
+back. An account added before 1.180.0 has its own skills and settings until
+you choose: its row asks once. Close the sessions running on that account
+before either switch.
+
+**Remove.** Removing a secondary deletes its folder. Conversations it shares
+with the primary stay in the primary's folder, and the primary's skills and
+memory are untouched; conversations kept only in that account's folder go
+with it. Sign out first if you want Claude to remove its own login for that
+account.
 
 **Models.** Each role runs on the model and effort set for it in **Settings ›
 Cards › AI and models › Models**: one row per AI, whose **Change…** opens its
@@ -2460,6 +2524,7 @@ models. **Details › Technical** shows what the last session and review ran on.
 | Screen reader support (VoiceOver, Narrator, NVDA) in the terminal you're typing in | Settings › Look and feel › **Appearance** › Accessibility |
 | Which AI builds your cards, models | Settings › Cards › **AI and models** |
 | One card's models | The card › **Change…** at the end of its facts line |
+| Claude accounts, which one new sessions use, safety copies | Settings › Cards › **AI and models** › Claude accounts (safety copies: ⋯ on the Primary row) |
 | Notifications, and whether they get through | Settings › Look and feel › **Notifications** |
 | Your name on shared records | Settings › Setup and account › **Profile** |
 | Your plan, your Plyloft account, the team plan, and which computer Team runs on | Settings › Setup and account › **Plan** |
