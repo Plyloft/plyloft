@@ -78,7 +78,8 @@ export function startFreshOnTitle(name: string): string {
 /**
  * 1.179.0 (C3): the account a card's limit line offers to start fresh on,
  * for a Builder on `builderAccount` (absent or null: Main): the one new
- * sessions start on when it isn't the Builder's, else the first other one.
+ * sessions start on when it isn't the Builder's, else the first other one;
+ * 1.180.0: among the accounts not read as signed out only (none: null).
  * `account` is what `builder_start` is sent. Null with Main alone, or before
  * the list is read.
  */
@@ -88,8 +89,10 @@ export function startFreshOnChoice(
 ): { name: string; account: string } | null {
   if (!rows || !accountNamesShown(rows)) return null;
   const own = builderAccount === MAIN_ACCOUNT_ID ? null : (builderAccount ?? null);
-  const current = rows.find((r) => r.isCurrent);
-  const row = current && current.id !== own ? current : rows.find((r) => r.id !== own);
+  // 1.180.0 (W2 walk): never an account that isn't signed in — the same
+  // accounts Continue on offers (`continueOnCardChoices`); "unknown" counts.
+  const offered = rows.filter((r) => r.id !== own && r.signedIn !== "no");
+  const row = offered.find((r) => r.isCurrent) ?? offered[0];
   return row ? { name: row.name, account: row.id ?? MAIN_ACCOUNT_ID } : null;
 }
 

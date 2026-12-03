@@ -122,6 +122,27 @@ describe("the Builder terminal's attach", () => {
     expect(view.tauri.callsOf("pty_write")[0].args.id).toBe("pty-1");
   });
 
+  // 1.180.0 W2 walk: after Continue on, the card showed "Session closed"
+  // beside the new live session. The end belongs to the old PTY only.
+  it("says the session closed only for the card's current session after a Continue on", async () => {
+    const view = mount(() => body("", 0));
+    await waitFor(() => expect(view.tauri.callsOf("builder_read_capture")).toHaveLength(1));
+    const closedLine = () => view.queryByText(/Session closed\. Resume to continue/);
+    // The old session ends (Continue on closed it): said, for it.
+    await act(async () => view.tauri.emit("pty://exit", { id: "pty-1", code: 0 }));
+    await waitFor(() => expect(closedLine()).not.toBeNull());
+    // The new session starts under a new id in the same host: not said.
+    view.rerender(<BuilderSession workspaceId="ws" cardId="c1" ptyId="pty-2" vendor="claude" />);
+    await waitFor(() => expect(view.tauri.callsOf("builder_read_capture")).toHaveLength(2));
+    expect(closedLine()).toBeNull();
+    // The old session's end arriving again, after the new one started: still not said.
+    await act(async () => view.tauri.emit("pty://exit", { id: "pty-1", code: 0 }));
+    expect(closedLine()).toBeNull();
+    // The new session's own end is.
+    await act(async () => view.tauri.emit("pty://exit", { id: "pty-2", code: 0 }));
+    await waitFor(() => expect(closedLine()).not.toBeNull());
+  });
+
   it("does not leave a listener behind when it unmounts mid-attach", async () => {
     const view = mount(() => new Promise(() => {}));
     await waitFor(() => expect(view.tauri.callsOf("builder_read_capture")).toHaveLength(1));

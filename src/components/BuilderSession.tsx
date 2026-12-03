@@ -109,7 +109,11 @@ export function BuilderSession({ workspaceId, cardId, ptyId, vendor }: Props) {
   const themeReportsRef = useRef<ThemeReports | null>(null);
   const theme = useColorScheme();
   const accent = useSettings((s) => s.settings.appearance.accent);
-  const [exited, setExited] = useState<{ code: number | null } | null>(null);
+  // 1.180.0 (W2 walk): the end is the session's whose PTY it was. A Continue
+  // on keeps this host mounted under a new `ptyId`; the old session's end
+  // must not be said beside the new live one.
+  const [exitedPty, setExited] = useState<{ ptyId: string; code: number | null } | null>(null);
+  const exited = exitedPty?.ptyId === ptyId ? exitedPty : null;
   const holdNotice = useBuilder((s) =>
     draftHoldNotice(s.byCard[cardId], Boolean(s.selfCheck[cardId] && s.selfCheck[cardId]?.deliveredAt == null)),
   );
@@ -342,7 +346,7 @@ export function BuilderSession({ workspaceId, cardId, ptyId, vendor }: Props) {
           (code != null ? ` (code ${code})` : "") +
           "]\x1b[0m",
       );
-      setExited({ code });
+      setExited({ ptyId, code });
       useBuilder.getState().detach(cardId, ptyId);
       void builderSessionEnded(workspaceId, cardId, ptyId).catch((e) =>
         console.warn("builder: session-ended report failed", e),
