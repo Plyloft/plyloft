@@ -1626,9 +1626,16 @@ export type TerminalSession = {
   openAtQuit?: number;
   /** Its tile runs in this launch. */
   live: boolean;
-  /** 1.179.0 (C2): the Claude account the tile ran on; absent: Main. A
-   *  resume runs there. */
+  /** 1.179.0 (C2): the Claude account the tile ran on; absent: Main. */
   account?: string;
+  /** 1.180.0 (E3, D1): on History's and Reopen's rows, the account a resume
+   *  runs on (the one its conversation last ran on); null: Main. Absent on
+   *  other payloads: resume on `account`. */
+  resumeAccount?: string | null;
+  /** 1.180.0 (E3): `resumeAccount` is truly the account it last ran on
+   *  (false for a removed account's conversation kept in Main's folder, or
+   *  a fallback folder): only then is S22 said. */
+  resumeLastRanOn?: boolean;
 };
 
 /** QoL 1.168 (block 4, D11): by workspace, the Claude and Codex sessions open
@@ -1688,8 +1695,14 @@ export type TerminalConversation = {
   /** 1.174.0 walk G3b: the copy's folder it ran in, for a conversation of
    *  one of the project's copies; absent for the project folder's own. */
   cwd?: string;
-  /** 1.179.0 (C2): the Claude account whose folder keeps it; absent: Main. */
+  /** 1.179.0 (C2): the Claude account a resume runs on; absent: Main.
+   *  1.180.0 (E3): the one it last ran on; listed once when shared. */
   account?: string;
+  /** 1.180.0 (E3, D1): the account a resume runs on; null: Main. */
+  resumeAccount?: string | null;
+  /** 1.180.0 (E3): `resumeAccount` is truly the account it last ran on:
+   *  only then is S22 said. */
+  resumeLastRanOn?: boolean;
 };
 
 export function terminalConversations(workspaceId: string) {
@@ -2432,6 +2445,13 @@ export interface ClaudeAccountRow {
   /** Display only: Show folder goes through `aiAccountShowFolder`. null:
    *  Main's home could not be told. */
   folder: string | null;
+  /** 1.180.0 (E4): the primary (Claude's own folder); the others are
+   *  secondaries. Rust always sends these three; absent reads as before. */
+  primary?: boolean;
+  /** Uses the primary's skills and settings; null: a 1.179.0 account, asked once (`asksToUseMain`). */
+  usesMain?: boolean | null;
+  /** Projects this secondary shares conversations in with the primary (S20). */
+  sharedProjects?: number;
 }
 
 export interface ClaudeAccountRemoved {
@@ -2442,40 +2462,7 @@ export interface ClaudeAccountRemoved {
   loginLeft: ClaudeAccountSignedIn;
 }
 
-/** Main first, then the accounts in the order they were added. */
-export function aiAccountsList() {
-  return invoke<ClaudeAccountRow[]>("ai_accounts_list");
-}
-
-/** Makes the account's folder and lists it (signed in "no" until Setup's
- *  `login-account.claude` runs for it). */
-export function aiAccountAdd(name: string) {
-  return invoke<ClaudeAccountRow>("ai_account_add", { name });
-}
-
-/** `id` null renames Main. */
-export function aiAccountRename(id: string | null, name: string) {
-  return invoke<ClaudeAccountRow>("ai_account_rename", { id, name });
-}
-
-/** The account new sessions start on (`id` null: Main); every row back. */
-export function aiAccountUseForNew(id: string | null) {
-  return invoke<ClaudeAccountRow[]>("ai_account_use_for_new", { id });
-}
-
-/** Main has no id, so it is never removed. `signOut`: the window ran
- *  `logout-account.claude` first. */
-export function aiAccountRemove(id: string, signOut: boolean) {
-  return invoke<ClaudeAccountRemoved>("ai_account_remove", { id, signOut });
-}
-
-/** Remove's refusal while sessions run on the account, or null (the removal checks again). */
-export const aiAccountRemoveBlocked = (id: string) => invoke<string | null>("ai_account_remove_blocked", { id });
-
-/** Opens the account's folder in Finder or File Explorer (`id` null: Main's). */
-export function aiAccountShowFolder(id: string | null) {
-  return invoke<null>("ai_account_show_folder", { id });
-}
+// The calls themselves are in `src/lib/claudeAccountsIpc.ts` (1.180.0 E4).
 
 // ── OB-6: Setup's Git and identity step ────────────────────────────────
 
@@ -3515,6 +3502,8 @@ export interface BuilderState {
   /** 1.179.0 (C2): the Claude account this session was started on (an
    *  `ai_accounts_list` id); absent: Main. Resume runs there. */
   account?: string | null;
+  /** UX P-F: the Claude conversation it runs (1.180.0 E6: none, no Continue on). */
+  claudeSessionId?: string | null;
   ptyId?: string | null;
   sessionLost: boolean;
   /** 1.169.0 (A3): lost because Plyloft quit or restarted (Resume's case). */

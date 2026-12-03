@@ -18,6 +18,7 @@ import {
   startFreshOnChoice,
   startFreshOnLabel,
   startFreshOnTitle,
+  resumeAccountOf,
   resumeNoteFor,
   shownAccountName,
   tileAccountTitle,
@@ -59,7 +60,7 @@ const work: ClaudeAccountRow = { id: "acct0001", name: "Work", signedIn: "yes", 
 assert.equal(tileAccountWords("Work"), "Claude · Work");
 assert.equal(
   tileAccountTitle("Work"),
-  "This session runs on your Claude account Work. Its conversation is kept in that account's folder.",
+  "This session runs on your Claude account Work.",
 );
 assert.equal(buildsOnWords("Work", "opus"), "Builds on Claude (Work) with opus");
 assert.equal(inboxLimitWords("Work", "6pm"), "Claude (Work) usage limit · resets 6pm");
@@ -99,6 +100,19 @@ assert.equal(accountRemoved([main, work], MAIN_ACCOUNT_ID), false);
     account: "main",
   });
   assert.deepEqual(startFreshOnChoice([main, work, second], undefined), { name: "Work", account: "acct0001" });
+  // 1.180.0 W2 walk: never an account that isn't signed in. Builder on Main,
+  // "Old" signed out first in the list, "Primario" signed in: Primario, the
+  // same account Continue on names.
+  const old: ClaudeAccountRow = { id: "acct0003", name: "Old", signedIn: "no", isCurrent: false, folder: null };
+  const prim: ClaudeAccountRow = { id: "acct0004", name: "Work", signedIn: "yes", isCurrent: false, folder: null };
+  assert.deepEqual(startFreshOnChoice([main, old, prim], null), { name: "Work", account: "acct0004" });
+  // A signed-out current account isn't offered either.
+  assert.deepEqual(startFreshOnChoice([{ ...main, isCurrent: false }, { ...old, isCurrent: true }, prim], null), {
+    name: "Work",
+    account: "acct0004",
+  });
+  // Only signed-out others: nothing offered.
+  assert.equal(startFreshOnChoice([main, old], null), null);
   assert.equal(startFreshOnLabel("Work"), "Start fresh on Work");
   assert.equal(
     startFreshOnTitle("Work"),
@@ -107,9 +121,25 @@ assert.equal(accountRemoved([main, work], MAIN_ACCOUNT_ID), false);
 }
 
 // Resume's note: only when the recorded account isn't the current one.
-assert.equal(resumeNoteFor([main, work], "acct0001"), "Resumes on Work, where this conversation is kept.");
+assert.equal(resumeNoteFor([main, work], "acct0001"), "Resumes on Work, the account this conversation last ran on.");
 assert.equal(resumeNoteFor([main, work], null), null);
-assert.equal(resumeNoteFor([{ ...main, isCurrent: false }, { ...work, isCurrent: true }], null), "Resumes on Main, where this conversation is kept.");
+assert.equal(
+  resumeNoteFor([{ ...main, isCurrent: false }, { ...work, isCurrent: true }], null),
+  "Resumes on Main, the account this conversation last ran on.",
+);
+
+// 1.180.0 (E3, D1): a row resumes on the account its conversation last ran
+// on (`resumeAccount`, null: Main), not on its own; without the field, on
+// its own (an older payload).
+assert.equal(resumeAccountOf({ account: undefined, resumeAccount: "acct0001" }), "acct0001");
+assert.equal(resumeAccountOf({ account: "acct0001", resumeAccount: null }), null);
+assert.equal(resumeAccountOf({ account: "acct0009", resumeAccount: null }), null, "Q3: a removed account's, kept in Main's folder");
+assert.equal(resumeAccountOf({ account: "acct0001" }), "acct0001");
+assert.equal(resumeAccountOf({}), null);
+// S22 only when true: not for a resume account it didn't last run on.
+assert.equal(resumeNoteFor([main, work], "acct0001", true), "Resumes on Work, the account this conversation last ran on.");
+assert.equal(resumeNoteFor([main, work], "acct0001", false), null);
+assert.equal(resumeNoteFor([{ ...main, isCurrent: false }, { ...work, isCurrent: true }], null, false), null);
 // A removed one says ACCOUNT_REMOVED instead, never a note.
 assert.equal(resumeNoteFor([main, work], "acct0009"), null);
 

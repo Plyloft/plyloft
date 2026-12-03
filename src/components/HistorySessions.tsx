@@ -8,7 +8,7 @@ import { useWorkspaces } from "../store/workspaceStore";
 import { textMatches, type HistoryFilter } from "../lib/historyView";
 import { CBtn, ListView, StateWord, type ListColumn } from "./ux";
 import { useClaudeAccountRows } from "../store/claudeAccountsStore";
-import { resumeNoteFor, shownAccountName, tileAccountWords } from "../lib/claudeAccountNames";
+import { resumeAccountOf, resumeNoteFor, shownAccountName, tileAccountWords } from "../lib/claudeAccountNames";
 
 /**
  * Terminals block P5 (owner, 2026-10-21): History › Sessions — the Claude
@@ -47,12 +47,30 @@ export function HistorySessions({
   const reasonId = useId();
   // 1.179.0 (C2): with more than one Claude account, a row names its own.
   const accountRows = useClaudeAccountRows();
+  // 1.180.0 (E3, D1): by row id (`workspaceId:id`, as `sessionHistoryRows`
+  // makes it), the account each row resumes on — the one its conversation
+  // last ran on (`resumeAccount`, null: Main) — and whether that is true
+  // (`resumeLastRanOn`: S22 is said only then).
+  const [resumeOn, setResumeOn] = useState<ReadonlyMap<string, { account: string | null; lastRanOn: boolean }>>(
+    new Map(),
+  );
+  const resumeAccount = useCallback(
+    (r: SessionHistoryRow): string | null => {
+      const on = resumeOn.get(r.id);
+      return on ? on.account : r.account;
+    },
+    [resumeOn],
+  );
+  // A running row names the account its tile runs on; any other, the one
+  // Resume runs on (Q3: Main, for a removed account's conversation kept there).
   const kindCell = (r: SessionHistoryRow): string => {
-    const name = r.kind === "claude" ? shownAccountName(accountRows, r.account) : null;
+    const name = r.kind === "claude" ? shownAccountName(accountRows, r.running ? r.account : resumeAccount(r)) : null;
     return name ? r.kindWord.replace(/^Claude/, tileAccountWords(name)) : r.kindWord;
   };
   const resumeNote = (r: SessionHistoryRow): string | undefined =>
-    (r.kind === "claude" && r.action.kind === "resume" ? resumeNoteFor(accountRows, r.account) : null) ?? undefined;
+    (r.kind === "claude" && r.action.kind === "resume"
+      ? resumeNoteFor(accountRows, resumeAccount(r), resumeOn.get(r.id)?.lastRanOn ?? true)
+      : null) ?? undefined;
 
   // Challenger round 1: one call for every workspace.
   const load = useCallback(async () => {
@@ -62,6 +80,14 @@ export function HistorySessions({
       // 1.174.0 E9 (T9): each row carries its conversation's last write
       // (`lastWriteAt`, one stat in the same call) — no second read.
       setRows(sessionHistoryRows(all?.sessions ?? [], names, Date.now()));
+      setResumeOn(
+        new Map(
+          (all?.sessions ?? []).map((s) => [
+            `${s.workspaceId}:${s.id}`,
+            { account: resumeAccountOf(s), lastRanOn: s.resumeLastRanOn ?? true },
+          ]),
+        ),
+      );
       setUnreadable((all?.unreadable ?? []).map((id) => names[id] ?? id));
       setFailed(false);
     } catch {
@@ -106,7 +132,8 @@ export function HistorySessions({
           title: r.title,
           titleSource: r.titleSource,
           livePtyId: r.action.kind === "show" ? r.ptyId : null,
-          account: r.account,
+          // 1.180.0 (E3, D1): where its conversation last ran.
+          account: resumeAccount(r),
         },
         env,
         { anyway },
@@ -117,7 +144,7 @@ export function HistorySessions({
         if (out.canOpenAnyway) setAnywayFor(r);
       }
     },
-    [env],
+    [env, resumeAccount],
   );
 
   const columns: ListColumn<SessionHistoryRow>[] = [

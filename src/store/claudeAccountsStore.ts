@@ -1,6 +1,8 @@
 import { useEffect } from "react";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { create } from "zustand";
-import { aiAccountsList, type ClaudeAccountRow } from "../ipc";
+import type { ClaudeAccountRow } from "../ipc";
+import { aiAccountsList } from "../lib/claudeAccountsIpc";
 
 /**
  * 1.179.0 (C2): the window's copy of the Claude accounts (`ai_accounts_list`,
@@ -9,6 +11,9 @@ import { aiAccountsList, type ClaudeAccountRow } from "../ipc";
  * Settings › AI and models › Claude accounts puts its own rows here after
  * every change it makes, so a name shows up, changes or goes with it. Until
  * the list is read (or when it can't be), nothing is named: as with Main alone.
+ * 1.180.0 (E4): a change of the accounts made anywhere else (the launch
+ * pass, another window) is followed too: `settings://changed` reads the list
+ * again, only when the payload's `aiAccounts` changed.
  */
 interface ClaudeAccountsState {
   rows: ClaudeAccountRow[] | null;
@@ -18,6 +23,9 @@ interface ClaudeAccountsState {
   load: () => Promise<void>;
   /** The rows Settings just read or got back from a change. */
   setRows: (rows: ClaudeAccountRow[]) => void;
+  /** Counts the changes of the accounts heard from `settings://changed`, so
+   *  Settings › Claude accounts reads its own rows again. */
+  changes: number;
 }
 
 export const useClaudeAccounts = create<ClaudeAccountsState>((set) => ({
@@ -33,7 +41,37 @@ export const useClaudeAccounts = create<ClaudeAccountsState>((set) => ({
     }
   },
   setRows: (rows) => set({ rows }),
+  changes: 0,
 }));
+
+let listening: Promise<UnlistenFn> | null = null;
+let followers = 0;
+/** The payload's `aiAccounts` last heard, so other settings writes read nothing. */
+let lastAccounts: string | null = null;
+
+function heard(payload: unknown) {
+  const accounts = JSON.stringify((payload as { aiAccounts?: unknown } | null)?.aiAccounts ?? null);
+  if (accounts === lastAccounts) return;
+  lastAccounts = accounts;
+  useClaudeAccounts.setState((s) => ({ changes: s.changes + 1 }));
+  const s = useClaudeAccounts.getState();
+  if (s.asked) void s.load();
+}
+
+/** Follow `settings://changed` while a surface that shows the accounts is
+ *  drawn; gives back the function that stops following. */
+export function followAccountChanges(): () => void {
+  followers += 1;
+  if (!listening) listening = listen("settings://changed", (e) => heard(e.payload));
+  return () => {
+    followers -= 1;
+    if (followers > 0 || !listening) return;
+    const stop = listening;
+    listening = null;
+    lastAccounts = null;
+    void stop.then((off) => off());
+  };
+}
 
 /** The accounts, read the first time a surface asks. */
 export function useClaudeAccountRows(): ClaudeAccountRow[] | null {
@@ -41,6 +79,7 @@ export function useClaudeAccountRows(): ClaudeAccountRow[] | null {
   useEffect(() => {
     const s = useClaudeAccounts.getState();
     if (!s.asked) void s.load();
+    return followAccountChanges();
   }, []);
   return rows;
 }

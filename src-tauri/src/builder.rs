@@ -74,6 +74,10 @@ pub struct BuilderRegistry {
     /// terminal draws it, for the sessions no terminal of the window shows
     /// (`builder_screens`), fed when the window reads them.
     pub(crate) screens: crate::builder_screens::ScreenGrids,
+    /// 1.180.0 (E6): PTYs a Continue on ended on purpose. Their exit is not
+    /// "the session ended": the card is moving to another account, and the
+    /// move writes the card itself (`builder_continue_on.rs`). Runtime only.
+    moving: Mutex<std::collections::HashSet<String>>,
 }
 
 /// v1.154.1 (F17): a resumed session that exits sooner than this found
@@ -85,8 +89,82 @@ impl BuilderRegistry {
     pub fn get_pty(&self, card_id: &str) -> Option<String> {
         self.sessions.lock().get(card_id).map(|s| s.pty_id.clone())
     }
+    /// 1.180.0 (E5, plan §3.6): a live Builder runs Claude conversation
+    /// `id` (the one it was started or resumed with).
+    pub fn runs_conversation(&self, id: &str) -> bool {
+        self.sessions.lock().values().any(|s| s.vendor == "claude" && s.claude_session_id.as_deref() == Some(id))
+    }
+    /// 1.180.0 (E6): as [`Self::runs_conversation`], leaving out the session
+    /// under `key` (the Builder that is being moved).
+    pub(crate) fn runs_conversation_except(&self, id: &str, key: &str) -> bool {
+        self.sessions
+            .lock()
+            .iter()
+            .any(|(k, s)| k != key && s.vendor == "claude" && s.claude_session_id.as_deref() == Some(id))
+    }
+    /// 1.180.0 (E6): the live session under `key`: its PTY, its vendor, the
+    /// Claude conversation it was started or resumed with, and its account.
+    pub(crate) fn session_facts(&self, key: &str) -> Option<(String, String, Option<String>, Option<String>)> {
+        self.sessions
+            .lock()
+            .get(key)
+            .map(|s| (s.pty_id.clone(), s.vendor.clone(), s.claude_session_id.clone(), s.account.clone()))
+    }
+    /// 1.180.0 (E6): removes the session under `key` only while it is still
+    /// PTY `pty` (a Continue on ended it).
+    pub(crate) fn forget_if(&self, key: &str, pty: &str) {
+        let mut sessions = self.sessions.lock();
+        if sessions.get(key).is_some_and(|s| s.pty_id == pty) {
+            sessions.remove(key);
+        }
+    }
+    /// 1.180.0 (E6): the limit rule of the session under `key` reads only
+    /// what Claude writes from `at` (ms) on: for a session moved to another
+    /// account (Continue on, Start fresh on), whose transcript may still end
+    /// on the old account's limit. A plain Resume doesn't call it.
+    pub(crate) fn read_limit_from(&self, key: &str, at: i64) {
+        let transcript = self.sessions.lock().get(key).map(|s| s.transcript.clone());
+        if let Some(transcript) = transcript {
+            let mut read = transcript.lock();
+            read.since = Some(at);
+            read.seen = None;
+            read.limit = None;
+        }
+    }
+    /// 1.180.0 (E6): PTY `pty` is being ended by a Continue on.
+    pub(crate) fn mark_moving(&self, pty: &str) {
+        self.moving.lock().insert(pty.to_string());
+    }
+    /// The end didn't happen: its exit, if it ever comes, is an ordinary one.
+    pub(crate) fn unmark_moving(&self, pty: &str) {
+        self.moving.lock().remove(pty);
+    }
+    /// Whether `pty`'s exit belongs to a Continue on (taken: asked once).
+    pub(crate) fn take_moving(&self, pty: &str) -> bool {
+        self.moving.lock().remove(pty)
+    }
     fn insert(&self, session: BuilderSession) {
+        // 1.180.0 (E6): a block the test bridge set belongs to the session it
+        // was set on, and goes with it (a Continue on's new session included).
+        #[cfg(any(test, all(feature = "test-bridge", debug_assertions)))]
+        inject_block(&session.card_id, None);
         self.sessions.lock().insert(session.card_id.clone(), session);
+    }
+    /// As [`Self::insert_claude_for_test`], for a session started at `since`
+    /// (ms): the limit rule reads only what was written after it.
+    #[cfg(test)]
+    pub(crate) fn insert_claude_since_for_test(&self, key: &str, session_id: &str, transcript: PathBuf, since: i64) {
+        self.insert(BuilderSession {
+            pty_id: format!("pty-{key}"),
+            workspace_id: "ws".into(),
+            card_id: key.into(),
+            vendor: "claude".into(),
+            capture: Arc::new(Mutex::new(Vec::new())),
+            last_activity_at: Arc::new(AtomicI64::new(0)),
+            claude_session_id: Some(session_id.into()),
+            transcript: Arc::new(Mutex::new(TranscriptRead { path: Some(transcript), ..TranscriptRead::since(since) })),
+            account: None,
+        });
     }
     fn remove(&self, card_id: &str) -> Option<BuilderSession> {
         self.sessions.lock().remove(card_id)
@@ -476,7 +554,20 @@ const TRANSCRIPT_TAIL_BYTES: u64 = 128 * 1024;
 /// entries left out — is Claude's API error for a usage limit. A user entry
 /// after it (the person sent anything) clears it; text the Builder wrote,
 /// a file it read or a tool's output is never an API error entry.
+// 1.180.0 (E6): the app reads with the session's start; the rule alone is
+// what the tests hold.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn transcript_usage_limit(tail: &str, cut: bool) -> Option<Option<String>> {
+    transcript_usage_limit_since(tail, cut, None)
+}
+
+/// 1.180.0 (E6, plan F12): [`transcript_usage_limit`] for a session started
+/// at `since` (ms): the last entry counts only when Claude wrote it at or
+/// after that time (its `timestamp`). After a Continue on, the transcript
+/// still ends on the old account's limit message, which is not a limit of
+/// the new account. An entry with no readable time counts only when
+/// `since` is `None`.
+pub(crate) fn transcript_usage_limit_since(tail: &str, cut: bool, since: Option<i64>) -> Option<Option<String>> {
     let skip = usize::from(cut);
     let last = tail
         .lines()
@@ -495,6 +586,16 @@ pub(crate) fn transcript_usage_limit(tail: &str, cut: bool) -> Option<Option<Str
         || last.get("isApiErrorMessage").and_then(|v| v.as_bool()) != Some(true)
     {
         return None;
+    }
+    if let Some(since) = since {
+        let written = last
+            .get("timestamp")
+            .and_then(|v| v.as_str())
+            .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+            .map(|t| t.timestamp_millis());
+        if written.is_none_or(|at| at < since) {
+            return None;
+        }
     }
     let text = match &last["message"]["content"] {
         serde_json::Value::String(text) => text.clone(),
@@ -534,6 +635,18 @@ pub(crate) struct TranscriptRead {
     /// (Challenger) When `<config>/projects/*/` was last walked for a file
     /// not written yet: at most every [`TRANSCRIPT_SEARCH_EVERY`].
     searched_at: Option<std::time::Instant>,
+    /// 1.180.0 (E6, plan F12): when this session started (ms). A limit entry
+    /// written before it belongs to an earlier session — on another account,
+    /// after a Continue on — and is not this session's limit. `None`: any
+    /// entry counts (tests of the rule alone).
+    pub(crate) since: Option<i64>,
+}
+
+impl TranscriptRead {
+    /// What a session started at `at` (ms) reads.
+    pub(crate) fn since(at: i64) -> Self {
+        TranscriptRead { since: Some(at), ..TranscriptRead::default() }
+    }
 }
 
 /// How often a transcript not found yet is looked for again.
@@ -552,7 +665,7 @@ fn builder_transcript_limit(config: &Path, session_id: &str, cache: &Mutex<Trans
             }
             read.searched_at = Some(std::time::Instant::now());
             let found = crate::claude_session::find_transcript(config, session_id)?;
-            *read = TranscriptRead { path: Some(found.clone()), ..TranscriptRead::default() };
+            *read = TranscriptRead { path: Some(found.clone()), since: read.since, ..TranscriptRead::default() };
             found
         }
     };
@@ -562,7 +675,7 @@ fn builder_transcript_limit(config: &Path, session_id: &str, cache: &Mutex<Trans
         return read.limit.clone();
     }
     let (tail, cut) = file_tail(&path, TRANSCRIPT_TAIL_BYTES)?;
-    let limit = transcript_usage_limit(&tail, cut);
+    let limit = transcript_usage_limit_since(&tail, cut, read.since);
     read.seen = Some(stamp);
     read.limit = limit.clone();
     limit
@@ -1627,6 +1740,10 @@ pub(crate) fn spawn_session_at(
         capture,
         last_activity_at,
         claude_session_id,
+        // 1.180.0 (E6): every entry counts, as in 1.179.0 — a plain Resume
+        // on the same account still shows the limit it stopped at. A
+        // session on another account reads only its own
+        // (`BuilderRegistry::read_limit_from`).
         transcript: Arc::default(),
         account,
     });
@@ -1744,6 +1861,11 @@ pub fn start(
         claude_session_id.clone(),
         account.clone(),
     )?;
+    // 1.180.0 (E6): Start fresh on {name}: a new conversation on another
+    // account reads only its own limit.
+    if requested_account.is_some() {
+        registry.read_limit_from(&card.id, now_millis());
+    }
     let previous = card.builder.clone();
     let mut updated: Option<KanbanCard> = None;
     let (kept_review, owed_verdict) = review_kept_for_new_session(previous.as_ref());
@@ -1855,6 +1977,7 @@ pub(crate) fn codex_session_for(vendor: &str, folder: Option<&str>, since: Optio
 /// D13: new session in the same worktree, native resume. Keeps vendor,
 /// bypass, the permission mode (D1: the session's own choice; UX P-C, the
 /// guided mode while the guide's test holds: `resumed_mode`) and snapshots.
+#[allow(clippy::too_many_arguments)]
 pub fn resume(
     app: AppHandle,
     registry: &BuilderRegistry,
@@ -1865,6 +1988,44 @@ pub fn resume(
     card_id: &str,
     guide: Option<&crate::settings::FirstCardGuide>,
     tutorial: Option<&crate::settings::TutorialProgress>,
+) -> Result<BuilderStartResult, String> {
+    resume_with(app, registry, pty_registry, kanban, workspace_id, workspace_cwd, card_id, guide, tutorial, None)
+}
+
+/// 1.180.0 (E6): where a Continue on {name} resumes the card's Builder: the
+/// account pressed, and the conversation read at the press (it follows a
+/// `/clear`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ContinueTo {
+    /// `None`: the primary.
+    pub account: Option<String>,
+    pub conversation_id: String,
+}
+
+/// The card's new account and conversation, written only with the PTY the
+/// resume recorded (plan E6: in the same atomic card write).
+pub(crate) fn apply_continue_to(b: &mut BuilderState, to: &ContinueTo) {
+    b.account = to.account.clone();
+    b.claude_session_id = Some(to.conversation_id.clone());
+}
+
+/// [`resume`], or (1.180.0, E6) with `to` a Continue on: the same
+/// conversation on the account pressed. The card keeps its run, its phase,
+/// its review and its history; only the account and the conversation id
+/// change, in the same write that records the new PTY. A spawn that fails
+/// leaves the card as it was.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resume_with(
+    app: AppHandle,
+    registry: &BuilderRegistry,
+    pty_registry: &PtyRegistry,
+    kanban: &KanbanStore,
+    workspace_id: &str,
+    workspace_cwd: &str,
+    card_id: &str,
+    guide: Option<&crate::settings::FirstCardGuide>,
+    tutorial: Option<&crate::settings::TutorialProgress>,
+    to: Option<&ContinueTo>,
 ) -> Result<BuilderStartResult, String> {
     let card = kanban.get_card(workspace_id, card_id)?;
     let state = card
@@ -1884,10 +2045,21 @@ pub fn resume(
     // 1.179.0: Resume runs on the account the session was started on, where
     // its conversation is kept, whatever new sessions start on now; an
     // account removed since refuses it.
-    let account = if state.vendor == "claude" {
-        crate::ai_accounts::for_resume(&app, state.account.as_deref())?
-    } else {
-        None
+    // 1.180.0 (E6): a Continue on runs on the account pressed (`MAIN_ID`
+    // asks for the primary; an account Plyloft doesn't list is refused).
+    let account = match (state.vendor.as_str(), to) {
+        ("claude", Some(to)) => {
+            crate::ai_accounts::chosen(&app, Some(to.account.as_deref().unwrap_or(crate::ai_accounts::MAIN_ID)))?
+        }
+        ("claude", None) => crate::ai_accounts::for_resume(&app, state.account.as_deref())?,
+        _ => None,
+    };
+    if to.is_some() && state.vendor != "claude" {
+        return Err(crate::builder_continue_on::NOT_ON_THIS_CARD.to_string());
+    }
+    let session_id = match to {
+        Some(to) => Some(to.conversation_id.clone()),
+        None => state.claude_session_id.clone(),
     };
     let theme = if state.vendor == "claude" { crate::claude_theme::theme_for_spawn(&app, account.as_deref()) } else { None };
     // #74: the row is read again, so a model changed in Settings applies
@@ -1929,7 +2101,7 @@ pub fn resume(
         )?,
         &state.vendor,
         true,
-        state.claude_session_id.as_deref(),
+        session_id.as_deref(),
     );
     let pty_id = spawn_session(
         app.clone(),
@@ -1940,11 +2112,16 @@ pub fn resume(
         &card,
         &state.vendor,
         args,
-        state.claude_session_id.clone(),
-        account,
+        session_id.clone(),
+        account.clone(),
     )?;
     let resumed_at = now_millis();
     registry.mark_resumed(card_id, &pty_id, resumed_at);
+    // 1.180.0 (E6): on another account, the old account's limit at the end
+    // of the same transcript isn't this session's.
+    if to.is_some() {
+        registry.read_limit_from(card_id, resumed_at);
+    }
     let mut updated: Option<KanbanCard> = None;
     let written = kanban.with_card(workspace_id, card_id, |c| {
         // Walk 4 of #386: a resumed session on a pull request card is its
@@ -1962,6 +2139,11 @@ pub fn resume(
             b.model = model.label_for(&state.vendor);
             // UX P-C (Challenger): the header says what this session runs in.
             b.permission_mode = permission_mode.clone();
+            // 1.180.0 (E6): Continue on: the account and conversation the
+            // new PTY runs, recorded with it. Resume runs there from now on.
+            if let Some(to) = to {
+                apply_continue_to(b, &ContinueTo { account: account.clone(), conversation_id: to.conversation_id.clone() });
+            }
         }
         // F11: a closed or ended session's run reads Aborted; resuming it
         // runs it again. A Success (a Build done) stays.

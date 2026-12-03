@@ -228,7 +228,7 @@ pub fn claude_args_with_session(mut args: Vec<String>) -> (Vec<String>, Option<S
 }
 
 /// 1.179.0: the conversation a Claude tile's args resume (`--resume <id>`,
-/// `-r <id>`, `--resume=<id>`): it is kept on the account it ran on. `None`
+/// `-r <id>`, `--resume=<id>`): it resumes on the account it last ran on. `None`
 /// for a new conversation, `--session-id` and `--continue` included.
 pub fn claude_resumed_session(args: &[String]) -> Option<String> {
     args.iter().enumerate().find_map(|(i, a)| {
@@ -242,26 +242,76 @@ pub fn claude_resumed_session(args: &[String]) -> Option<String> {
     })
 }
 
-/// 1.179.0: the Claude account conversation `id` is kept on, for a tile that
-/// resumes it: the account of its latest row in the workspace's record;
-/// for one the record doesn't have (a conversation of the member's own),
-/// the account whose folder holds its transcript from `cwd`, Main first.
-/// `None`: Main.
-pub fn account_of_conversation(config_dir: &Path, workspace_id: &str, homes: &CliHomes, cwd: &Path, id: &str) -> Option<String> {
-    let rows = load(&path_for(config_dir, workspace_id)).file.sessions;
-    let recorded = rows
+/// 1.179.0: the Claude account a tile that resumes conversation `id` runs
+/// on. `None`: Main.
+///
+/// 1.180.0 (E3): the same rule as History, Resume… and Reopen
+/// ([`resume_account_in`]), from every workspace's record, so a tile asked
+/// for no account resumes where those lists said it would.
+pub fn account_of_conversation(config_dir: &Path, _workspace_id: &str, homes: &CliHomes, cwd: &Path, id: &str) -> Option<String> {
+    resume_account_in(&every_record(config_dir), homes, &homes.claude_all(), cwd, id).account
+}
+
+/// 1.180.0 (E3): the rows of every workspace's record. Two workspaces on the
+/// same folder share its conversations, so the newest row of a conversation
+/// is looked for in all of them.
+pub(crate) fn every_record(config_dir: &Path) -> Vec<SessionRow> {
+    let Ok(entries) = std::fs::read_dir(config_dir.join("projects")) else { return Vec::new() };
+    entries.flatten().flat_map(|entry| load(&entry.path().join(FILE_NAME)).file.sessions).collect()
+}
+
+/// 1.180.0 (E3): where a conversation resumes, and whether that is truly the
+/// account it last ran on (only then may the window say so, S22).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ResumeOn {
+    /// `None`: Main.
+    pub account: Option<String>,
+    pub last_ran_on: bool,
+}
+
+/// 1.180.0 (E3, D1): the Claude account conversation `id` from `cwd`
+/// resumes on, given record rows `rows` (every workspace's,
+/// [`every_record`]) and every Claude folder `all`
+/// ([`CliHomes::claude_all`], Main first):
+/// - its newest row's account (F4: the one it last ran on), when that
+///   account's folder reaches the transcript, directly or through a link;
+/// - Q3 (owner, 2026-12-03): that account was removed, but Main's folder
+///   has the transcript: Main;
+/// - that account's folder doesn't reach it: the first folder that does;
+/// - no row: the first folder that has it, Main first.
+///
+/// `last_ran_on` is true only in the first case, or with no row when a
+/// single account's folder has the transcript (Claude writes only into the
+/// folder of the account it runs on). A removed account whose transcript
+/// Main doesn't have stays that account, so the caller says it was removed.
+pub(crate) fn resume_account_in(
+    rows: &[SessionRow],
+    homes: &CliHomes,
+    all: &[(Option<String>, PathBuf)],
+    cwd: &Path,
+    id: &str,
+) -> ResumeOn {
+    let name = format!("{id}.jsonl");
+    let holds = |dir: &Path| claude_project_dirs(dir, cwd).iter().any(|d| d.join(&name).is_file());
+    let first_holding = || all.iter().find(|(_, dir)| holds(dir)).map(|(account, _)| account.clone());
+    let fallback = |account: Option<String>| ResumeOn { account, last_ran_on: false };
+    let last = rows
         .iter()
         .filter(|r| r.kind == SessionKind::Claude && r.cli_session_id.as_deref() == Some(id))
         .max_by_key(|r| r.started_at);
-    if let Some(row) = recorded {
-        return row.account.clone();
+    let Some(last) = last else {
+        let holders: Vec<&Option<String>> = all.iter().filter(|(_, dir)| holds(dir)).map(|(a, _)| a).collect();
+        let account = holders.first().and_then(|a| (*a).clone());
+        return ResumeOn { account, last_ran_on: holders.len() == 1 };
+    };
+    let account = last.account.clone();
+    if crate::ai_accounts::recorded_account_removed(account.as_deref()) {
+        return fallback(if homes.claude.as_deref().is_some_and(holds) { None } else { account });
     }
-    let name = format!("{id}.jsonl");
-    homes
-        .claude_all()
-        .into_iter()
-        .find(|(_, dir)| claude_project_dirs(dir, cwd).iter().any(|d| d.join(&name).is_file()))
-        .and_then(|(account, _)| account)
+    match homes.claude_for(account.as_deref()) {
+        Some(dir) if holds(&dir) => ResumeOn { account, last_ran_on: true },
+        _ => fallback(first_holding().unwrap_or(account)),
+    }
 }
 
 /// Codex's `resume <id>` (Resume…, P4): the conversation a Codex tile
@@ -549,14 +599,32 @@ pub fn reopen_offer(config_dir: &Path, workspace_id: &str) -> Vec<ListedSession>
 /// conversation to come back to — a Claude tile nobody wrote in leaves no
 /// transcript, so `claude --resume` has nothing to open. Only a transcript
 /// holding a message the member typed (or a name they gave) is offered.
+///
+/// 1.180.0 (E3, D1): each row says the account it resumes on
+/// (`resume_account`, the one its conversation last ran on, from every
+/// workspace's record), and its transcript is looked for there.
 pub fn reopen_offer_resumable(config_dir: &Path, workspace_id: &str, homes: &CliHomes) -> Vec<ListedSession> {
-    reopen_offer(config_dir, workspace_id)
+    let offer = reopen_offer(config_dir, workspace_id);
+    if offer.is_empty() {
+        return offer;
+    }
+    let rows = every_record(config_dir);
+    let all = homes.claude_all();
+    offer
         .into_iter()
-        .filter(|s| {
-            s.row
-                .cli_session_id
-                .as_deref()
-                .is_some_and(|id| has_conversation(homes, s.row.kind, s.row.account.as_deref(), Path::new(&s.row.cwd), id))
+        .filter_map(|mut s| {
+            let id = s.row.cli_session_id.clone()?;
+            let cwd = PathBuf::from(&s.row.cwd);
+            let on = match s.row.kind {
+                SessionKind::Claude => resume_account_in(&rows, homes, &all, &cwd, &id),
+                SessionKind::Codex => ResumeOn { account: None, last_ran_on: true },
+            };
+            if !has_conversation(homes, s.row.kind, on.account.as_deref(), &cwd, &id) {
+                return None;
+            }
+            s.resume_account = Some(on.account);
+            s.resume_last_ran_on = Some(on.last_ran_on);
+            Some(s)
         })
         .collect()
 }
@@ -597,6 +665,19 @@ pub struct ListedSession {
     #[serde(flatten)]
     pub row: SessionRow,
     pub live: bool,
+    /// 1.180.0 (E3, D1): the Claude account a resume of its conversation
+    /// runs on — the one that conversation last ran on ([`resume_account_in`]),
+    /// which can differ from the row's own `account`. Filled by History and
+    /// Reopen only (`None`: not looked up); `Some(None)` is Main and goes out
+    /// as `null`. Response only, never stored.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resume_account: Option<Option<String>>,
+    /// 1.180.0 (E3): `resume_account` is truly the account its conversation
+    /// last ran on ([`ResumeOn::last_ran_on`]): only then does the window
+    /// say so (S22). False for Q3's Main and for a fallback folder. Filled
+    /// with `resume_account`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resume_last_ran_on: Option<bool>,
 }
 
 /// A workspace's rows of the window, newest first.
@@ -612,7 +693,7 @@ pub fn list(config_dir: &Path, workspace_id: &str) -> Vec<ListedSession> {
                 .pty_id
                 .as_ref()
                 .is_some_and(|pty| guard.live.get(pty).is_some_and(|(_, id)| id == &row.id));
-            ListedSession { row, live }
+            ListedSession { row, live, resume_account: None, resume_last_ran_on: None }
         })
         .collect()
 }
@@ -1129,10 +1210,20 @@ pub struct Conversation {
     /// one of the project's copies; absent for the project folder's own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
-    /// 1.179.0: the Claude account whose folder keeps it, which a resume
-    /// runs on (`None`: Main, and every Codex conversation).
+    /// 1.179.0: the Claude account a resume runs on (`None`: Main, and
+    /// every Codex conversation).
+    /// 1.180.0 (E3): the account it last ran on ([`resume_account_in`]): a
+    /// conversation shared between accounts through a folder link is listed
+    /// once, under that account.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+    /// 1.180.0 (E3, D1): the account a resume runs on — the same as
+    /// `account`, named as History's and Reopen's rows name it. Always sent;
+    /// `null` is Main (and every Codex conversation).
+    pub resume_account: Option<String>,
+    /// 1.180.0 (E3): `resume_account` is truly the account it last ran on
+    /// ([`ResumeOn::last_ran_on`]): only then does the window say so (S22).
+    pub resume_last_ran_on: bool,
 }
 
 /// Claude Code's directory name for a folder: every character that is not
@@ -1249,16 +1340,27 @@ pub fn conversations(config_dir: &Path, workspace_id: &str, cwd: &Path, homes: &
     let mut out: Vec<Conversation> = Vec::new();
     let mut read = 0usize;
 
-    // 1.179.0: Main's folder and every Claude account's, each conversation
-    // tagged with the account that keeps it.
+    // The record: the name the tile had, the tile that runs it now, and
+    // (1.180.0) the account each conversation last ran on.
+    let record = list(config_dir, workspace_id);
+
+    // 1.179.0: Main's folder and every Claude account's.
+    // 1.180.0 (E3): a transcript reached from two accounts — Main's own file
+    // and a secondary's link to the same folder — is one conversation: it is
+    // kept once, by its real path (each project folder resolved once), and
+    // credited to the account it last ran on ([`resume_account_in`], from
+    // every workspace's record). Should a real path not resolve, the same
+    // conversation id is still listed once (the newest file).
     let claude_homes = homes.claude_all();
     if !claude_homes.is_empty() {
+        let record_rows = every_record(config_dir);
         let mut seen: HashSet<PathBuf> = HashSet::new();
-        let mut files: Vec<(i64, String, PathBuf, usize, Option<String>)> = Vec::new();
-        for (account, claude) in &claude_homes {
+        let mut files: Vec<(i64, String, PathBuf, usize)> = Vec::new();
+        for (_, claude) in &claude_homes {
             for (i, (folder, _)) in folders.iter().enumerate() {
                 for dir in claude_project_dirs(claude, folder) {
                     let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+                    let real_dir = crate::platform::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
                     for entry in entries.flatten() {
                         let path = entry.path();
                         let Some(id) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".jsonl"))
@@ -1266,8 +1368,8 @@ pub fn conversations(config_dir: &Path, workspace_id: &str, cwd: &Path, homes: &
                             continue;
                         };
                         let Some(at) = mtime_ms(&path) else { continue };
-                        if at >= since && path.is_file() && seen.insert(path.clone()) {
-                            files.push((at, id.to_string(), path, i, account.clone()));
+                        if at >= since && path.is_file() && seen.insert(real_dir.join(entry.file_name())) {
+                            files.push((at, id.to_string(), path, i));
                         }
                     }
                 }
@@ -1275,9 +1377,13 @@ pub fn conversations(config_dir: &Path, workspace_id: &str, cwd: &Path, homes: &
         }
         files.sort_by(|a, b| b.0.cmp(&a.0));
         let mut kept = 0usize;
-        for (at, id, path, i, account) in files {
+        let mut listed_ids: HashSet<String> = HashSet::new();
+        for (at, id, path, i) in files {
             if kept >= CONVERSATIONS_MAX || read >= CONVERSATIONS_READ_MAX {
                 break;
+            }
+            if !listed_ids.insert(id.clone()) {
+                continue;
             }
             read += 1;
             let found = crate::session_titles::read_claude(&path);
@@ -1295,6 +1401,7 @@ pub fn conversations(config_dir: &Path, workspace_id: &str, cwd: &Path, homes: &
             };
             let Some((title, source)) = listable(&found) else { continue };
             kept += 1;
+            let on = resume_account_in(&record_rows, homes, &claude_homes, &folders[at_folder].0, &id);
             out.push(Conversation {
                 kind: SessionKind::Claude,
                 cli_session_id: id,
@@ -1305,7 +1412,9 @@ pub fn conversations(config_dir: &Path, workspace_id: &str, cwd: &Path, homes: &
                 live: false,
                 cwd: folders[at_folder].1.clone(),
                 opening: found.first_message.as_deref().and_then(crate::session_titles::from_first_message),
-                account,
+                resume_account: on.account.clone(),
+                resume_last_ran_on: on.last_ran_on,
+                account: on.account,
             });
         }
     }
@@ -1341,12 +1450,12 @@ pub fn conversations(config_dir: &Path, workspace_id: &str, cwd: &Path, homes: &
                 cwd: folders[i].1.clone(),
                 opening: found.first_message.as_deref().and_then(crate::session_titles::from_first_message),
                 account: None,
+                resume_account: None,
+                resume_last_ran_on: true,
             });
         }
     }
 
-    // The record: the name the tile had, and the tile that runs it now.
-    let record = list(config_dir, workspace_id);
     for c in &mut out {
         let mine = record
             .iter()
@@ -1386,7 +1495,7 @@ pub enum ResumeCheck {
     FolderGone,
     /// Its transcript is no longer there.
     ConversationGone,
-    /// 1.179.0: the Claude account it was kept on was removed from Plyloft
+    /// 1.179.0: the Claude account it last ran on was removed from Plyloft
     /// (its folder with it): it is not resumed on another account.
     AccountRemoved,
 }
@@ -1425,7 +1534,9 @@ pub(crate) fn pid_alive(pid: u32) -> bool {
 /// per-process files (`sessions/<pid>.json`, undocumented — only a hint),
 /// read, never written. A file left by a crash whose pid was reused could
 /// still match: the sheet offers "Open it anyway" (Challenger round 2).
-fn claude_open_elsewhere(claude: &Path, id: &str, cwd: &Path) -> bool {
+///
+/// 1.180.0 (E3): `except_pid` (the session being moved itself) never counts.
+fn claude_open_elsewhere(claude: &Path, id: &str, cwd: &Path, except_pid: Option<u32>) -> bool {
     let want = crate::codex_sessions::normalized(cwd);
     let Ok(entries) = std::fs::read_dir(claude.join("sessions")) else { return false };
     entries.flatten().any(|entry| {
@@ -1440,7 +1551,46 @@ fn claude_open_elsewhere(claude: &Path, id: &str, cwd: &Path) -> bool {
         });
         v.get("sessionId").and_then(Value::as_str) == Some(id)
             && v.get("cwd").and_then(Value::as_str).is_some_and(|c| crate::codex_sessions::normalized(Path::new(c)) == want)
-            && pid.is_some_and(pid_alive)
+            && pid.is_some_and(|p| Some(p) != except_pid && pid_alive(p))
+    })
+}
+
+/// 1.180.0 (E3, F5): a running Claude on **any** account — Main's
+/// `sessions/` and every other account's — is in conversation `id` in
+/// `cwd`, other than the process `except_pid`. A conversation shared through
+/// folder links can be open on an account other than the one it is listed
+/// under. Only Claude Code's per-process files: the caller also checks
+/// Plyloft's own tiles and Builders (plan §3.6).
+pub(crate) fn conversation_open_anywhere(id: &str, cwd: &Path, except_pid: Option<u32>) -> bool {
+    conversation_open_anywhere_in(&CliHomes::real(), id, cwd, except_pid)
+}
+
+/// [`conversation_open_anywhere`] over `homes` (tests point it elsewhere).
+pub(crate) fn conversation_open_anywhere_in(homes: &CliHomes, id: &str, cwd: &Path, except_pid: Option<u32>) -> bool {
+    let mut read: HashSet<PathBuf> = HashSet::new();
+    for (_, claude) in homes.claude_all() {
+        // A `sessions/` reached twice (a link) is read once.
+        let sessions = claude.join("sessions");
+        let real = crate::platform::canonicalize(&sessions).unwrap_or(sessions);
+        if read.insert(real) && claude_open_elsewhere(&claude, id, cwd, except_pid) {
+            return true;
+        }
+    }
+    false
+}
+
+/// 1.180.0 (E5, plan §3.6): a running tile of this Plyloft, in any
+/// workspace, other than PTY `except_pty`, is in Claude conversation `id`.
+pub(crate) fn live_tile_in(id: &str, except_pty: Option<&str>) -> bool {
+    let live: Vec<(PathBuf, String, String)> = {
+        let guard = store().lock();
+        guard.live.iter().map(|(pty, (path, row))| (path.clone(), row.clone(), pty.clone())).collect()
+    };
+    let mut files: HashMap<PathBuf, Vec<SessionRow>> = HashMap::new();
+    live.iter().filter(|(_, _, pty)| Some(pty.as_str()) != except_pty).any(|(path, row_id, _)| {
+        let rows = files.entry(path.clone()).or_insert_with(|| load(path).file.sessions);
+        rows.iter()
+            .any(|r| &r.id == row_id && r.kind == SessionKind::Claude && r.cli_session_id.as_deref() == Some(id))
     })
 }
 
@@ -1460,7 +1610,7 @@ fn transcript_from(homes: &CliHomes, kind: SessionKind, account: Option<&str>, c
 /// Claude in it, a folder or transcript gone. Codex keeps no per-process
 /// file, so a Codex open outside Plyloft is not seen.
 ///
-/// 1.179.0: `account` is the Claude account the conversation is kept on
+/// 1.179.0: `account` is the Claude account the conversation last ran on
 /// (`None`: Main), where it is looked for; a removed one says so first.
 pub fn resume_check(homes: &CliHomes, kind: SessionKind, id: &str, cwd: &Path, account: Option<&str>) -> ResumeCheck {
     let account = if kind == SessionKind::Claude { account } else { None };
@@ -1491,7 +1641,8 @@ pub fn resume_check(homes: &CliHomes, kind: SessionKind, id: &str, cwd: &Path, a
     if transcript_from(homes, kind, account, cwd, id).is_none() {
         return ResumeCheck::ConversationGone;
     }
-    if kind == SessionKind::Claude && homes.claude_for(account).is_some_and(|c| claude_open_elsewhere(&c, id, cwd)) {
+    // 1.180.0 (E3): open on any account, not only the one it resumes on.
+    if kind == SessionKind::Claude && conversation_open_anywhere_in(homes, id, cwd, None) {
         return ResumeCheck::Elsewhere;
     }
     ResumeCheck::Ready
@@ -1544,22 +1695,38 @@ pub struct HistoryAll {
 pub fn history_all(config_dir: &Path, workspace_ids: &[String], homes: &CliHomes) -> HistoryAll {
     let mut out = HistoryAll::default();
     let mut codex_paths: Option<Vec<PathBuf>> = None;
+    let mut claude_all: Option<Vec<(Option<String>, PathBuf)>> = None;
+    // 1.180.0 (E3): every workspace's rows, so two workspaces on one folder
+    // agree on where a conversation last ran.
+    let record_rows = every_record(config_dir);
     for ws in workspace_ids {
         if load(&path_for(config_dir, ws)).unreadable {
             out.unreadable.push(ws.clone());
         }
         for session in list(config_dir, ws) {
             let row = &session.row;
+            // 1.180.0 (E3, D1): every row of a conversation resumes on the
+            // account it last ran on; a removed account's whose transcript
+            // is in Main's folder resumes on Main (Q3).
+            let on: ResumeOn = match (row.kind, row.cli_session_id.as_deref()) {
+                (SessionKind::Claude, Some(id)) => {
+                    let all = claude_all.get_or_insert_with(|| homes.claude_all());
+                    resume_account_in(&record_rows, homes, all, Path::new(&row.cwd), id)
+                }
+                (SessionKind::Claude, None) => ResumeOn { account: row.account.clone(), last_ran_on: true },
+                (SessionKind::Codex, _) => ResumeOn { account: None, last_ran_on: true },
+            };
+            let resume_on: Option<String> = on.account.clone();
             let mut last_write_at = None;
             let gone = match row.cli_session_id.as_deref() {
                 None => None,
-                Some(_) if row.kind == SessionKind::Claude && crate::ai_accounts::recorded_account_removed(row.account.as_deref()) => {
+                Some(_) if row.kind == SessionKind::Claude && crate::ai_accounts::recorded_account_removed(resume_on.as_deref()) => {
                     Some(Gone::Account)
                 }
                 Some(_) if !Path::new(&row.cwd).is_dir() => Some(Gone::Folder),
                 Some(id) => {
                     let found: Option<PathBuf> = match row.kind {
-                        SessionKind::Claude => homes.claude_for(row.account.as_deref()).and_then(|c| {
+                        SessionKind::Claude => homes.claude_for(resume_on.as_deref()).and_then(|c| {
                             let name = format!("{id}.jsonl");
                             claude_project_dirs(&c, Path::new(&row.cwd))
                                 .iter()
@@ -1594,13 +1761,15 @@ pub fn history_all(config_dir: &Path, workspace_ids: &[String], homes: &CliHomes
             if session.row.title.is_none() && gone.is_none() {
                 if let Some(id) = session.row.cli_session_id.clone() {
                     if let Some((title, source)) =
-                        read_title(homes, session.row.kind, session.row.account.as_deref(), &id).as_ref().and_then(listable)
+                        read_title(homes, session.row.kind, resume_on.as_deref(), &id).as_ref().and_then(listable)
                     {
                         session.row.title = Some(title);
                         session.row.title_source = Some(source);
                     }
                 }
             }
+            session.resume_account = Some(resume_on);
+            session.resume_last_ran_on = Some(on.last_ran_on);
             out.sessions.push(HistorySession { workspace_id: ws.clone(), session, resumable, gone, last_write_at });
         }
     }

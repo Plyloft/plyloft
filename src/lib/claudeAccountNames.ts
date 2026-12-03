@@ -7,7 +7,7 @@
 //
 //     node --experimental-strip-types src/lib/claudeAccountNames.test.ts
 
-import type { ClaudeAccountRow } from "../ipc.ts";
+import type { ClaudeAccountRow, TerminalConversation, TerminalSession } from "../ipc.ts";
 
 /** 1.179.0 (C3): what is sent to ask for Main by name while another
  *  account is current (`ai_accounts::MAIN_ID`): Main's row has no id, and
@@ -50,7 +50,7 @@ export function tileAccountWords(name: string): string {
 }
 
 export function tileAccountTitle(name: string): string {
-  return `This session runs on your Claude account ${name}. Its conversation is kept in that account's folder.`;
+  return `This session runs on your Claude account ${name}.`;
 }
 
 export function newSessionLabel(name: string): string {
@@ -78,7 +78,8 @@ export function startFreshOnTitle(name: string): string {
 /**
  * 1.179.0 (C3): the account a card's limit line offers to start fresh on,
  * for a Builder on `builderAccount` (absent or null: Main): the one new
- * sessions start on when it isn't the Builder's, else the first other one.
+ * sessions start on when it isn't the Builder's, else the first other one;
+ * 1.180.0: among the accounts not read as signed out only (none: null).
  * `account` is what `builder_start` is sent. Null with Main alone, or before
  * the list is read.
  */
@@ -88,8 +89,10 @@ export function startFreshOnChoice(
 ): { name: string; account: string } | null {
   if (!rows || !accountNamesShown(rows)) return null;
   const own = builderAccount === MAIN_ACCOUNT_ID ? null : (builderAccount ?? null);
-  const current = rows.find((r) => r.isCurrent);
-  const row = current && current.id !== own ? current : rows.find((r) => r.id !== own);
+  // 1.180.0 (W2 walk): never an account that isn't signed in — the same
+  // accounts Continue on offers (`continueOnCardChoices`); "unknown" counts.
+  const offered = rows.filter((r) => r.id !== own && r.signedIn !== "no");
+  const row = offered.find((r) => r.isCurrent) ?? offered[0];
   return row ? { name: row.name, account: row.id ?? MAIN_ACCOUNT_ID } : null;
 }
 
@@ -99,13 +102,34 @@ export function buildsOnWords(name: string, model: string | null): string {
 }
 
 export function resumesOnNote(name: string): string {
-  return `Resumes on ${name}, where this conversation is kept.`;
+  return `Resumes on ${name}, the account this conversation last ran on.`;
+}
+
+/**
+ * 1.180.0 (E3, D1): the account a listed conversation resumes on — the one
+ * it last ran on. Rust sends it as `resumeAccount` on History's, Reopen's
+ * and Resume…'s rows (`null`: Main), and a resume runs there, not on the
+ * row's own `account`. A row without the field (an older payload) resumes
+ * on its own account, as in 1.179.0.
+ */
+export function resumeAccountOf(
+  row: Pick<TerminalSession | TerminalConversation, "account" | "resumeAccount">,
+): string | null {
+  return row.resumeAccount !== undefined ? row.resumeAccount : (row.account ?? null);
 }
 
 /** The note beside a Resume whose recorded account isn't the one new
  *  sessions start on, or null (names not shown, the same account, or one
- *  no longer listed: that says `ACCOUNT_REMOVED` instead). */
-export function resumeNoteFor(rows: readonly ClaudeAccountRow[] | null | undefined, recorded: string | null | undefined): string | null {
+ *  no longer listed: that says `ACCOUNT_REMOVED` instead).
+ *  1.180.0 (E3): also null when `lastRanOn` is false — the account it
+ *  resumes on isn't the one it last ran on (Q3's Main for a removed
+ *  account, or a fallback folder), so S22 would not be true. */
+export function resumeNoteFor(
+  rows: readonly ClaudeAccountRow[] | null | undefined,
+  recorded: string | null | undefined,
+  lastRanOn: boolean = true,
+): string | null {
+  if (!lastRanOn) return null;
   if (!accountNamesShown(rows)) return null;
   if ((recorded ?? null) === currentAccountId(rows)) return null;
   const name = accountName(rows, recorded);

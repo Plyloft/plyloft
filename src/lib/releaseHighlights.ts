@@ -53,6 +53,28 @@ export const FIRST_HIGHLIGHTS = "1.167.0";
 /** Newest first. Every release from 1.167.0 on has one. */
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
   {
+    version: "1.180.0",
+    date: "2026-12-03",
+    title: "Continue a Claude conversation on another of your accounts",
+    points: [
+      {
+        text: "Continue a Claude conversation on another of your Claude accounts: open the account menu on a Claude terminal and choose Continue on. The same conversation opens in the same place. Plyloft types nothing into Claude, and nothing switches by itself.",
+        action: { nav: { mode: "terminals" }, label: "Open Terminals" },
+      },
+      {
+        text: "Cards can do the same for their Builder: Continue on keeps the conversation and the copy, on the account you pick.",
+      },
+      {
+        text: "Accounts you add use your primary account's skills, settings and plans. Their sign-in and the folders they trust stay their own. Accounts added before can switch with one press in Settings, and switch back.",
+        action: { nav: { settings: "claude-codex" }, label: "Open AI and models" },
+      },
+      {
+        text: "Before each Continue on to an account you added, Plyloft keeps a safety copy of the project's memory and your skills. Safety copies…, on your primary account's row in Settings › Cards › AI and models, puts one back.",
+        action: { nav: { settings: "claude-codex" }, label: "Open AI and models" },
+      },
+    ],
+  },
+  {
     version: "1.179.0",
     date: "2026-11-28",
     title: "Two pairs in Compare, and a second Claude subscription",

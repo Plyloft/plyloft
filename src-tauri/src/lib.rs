@@ -79,6 +79,11 @@ mod builder_screens_capture;
 mod build_both;
 mod branch_codex_skills;
 mod ai_accounts;
+mod claude_share;
+mod safety_copies;
+mod safety_copy_commands;
+mod continue_on;
+mod builder_continue_on;
 mod claude_auth;
 mod keychain_lock;
 mod claude_theme;
@@ -1481,6 +1486,11 @@ pub fn run() {
                 }
             }
             app.manage(settings_store);
+            // 1.180.0 (E4): a change of the Claude accounts' folders or a
+            // Put back that a quit left half done is put right, and old
+            // safety copies go — on a thread of its own, so the window never
+            // waits on the folder work.
+            ai_accounts::launch_pass(app.handle());
             // 1.173.0 (C2): this computer's id and name for the claim marker
             // on a GitHub Issues board (made once, the name read again).
             // 1.174.0 (E12, CH-5): off the main thread, each read bounded
@@ -2137,6 +2147,17 @@ pub fn run() {
             ai_accounts::ai_account_remove,
             ai_accounts::ai_account_remove_blocked,
             ai_accounts::ai_account_show_folder,
+            ai_accounts::ai_account_use_main,
+            safety_copy_commands::safety_copies_list,
+            safety_copy_commands::safety_copy_put_back,
+            continue_on::continue_on_has_conversation,
+            continue_on::continue_on_check,
+            continue_on::continue_on_close,
+            continue_on::continue_on_link,
+            continue_on::continue_on_resume_check,
+            builder_continue_on::builder_continue_on_check,
+            builder_continue_on::builder_continue_on,
+            builder_continue_on::builder_continue_on_resume_check,
             setup_last_run::setup_last_run,
             project_setup::project_inspect,
             project_setup::projects_folder_look,

@@ -1,0 +1,224 @@
+// 1.180.0 (E5): Continue on {name} — the words (STRINGS-1180 S1–S18) and the
+// pure decisions: which lines the tile's account menu shows, and which
+// sheets a press asks first. The steps themselves are
+// `store/continueOnActions.ts`; the checks are Rust's (`continue_on.rs`).
+// Pure, so node tests it:
+//
+//     node --experimental-strip-types src/lib/continueOn.test.ts
+
+import type { ClaudeAccountRow } from "../ipc.ts";
+import { MAIN_ACCOUNT_ID, accountNamesShown } from "./claudeAccountNames.ts";
+
+/** S1: one verb everywhere (menu line, sheet buttons, the tile's line). */
+export function continueOnLabel(name: string): string {
+  return `Continue on ${name}`;
+}
+
+/** S2: the small line at the top of the chip's menu. */
+export const CONTINUE_ON_HINT = "Same conversation, on another of your Claude accounts.";
+
+/** S3: under a line whose account isn't signed in. */
+export function notSignedInHint(name: string): string {
+  return `${name} isn't signed in.`;
+}
+
+/** S4: under every line, while Claude has no conversation yet. */
+export const NO_CONVERSATION_YET = "This session has no conversation yet.";
+
+/** S9–S12, S5–S8: the cancel words of each sheet. */
+export const CANCEL = "Cancel";
+export const NOT_NOW = "Not now";
+
+/** The menu's accessible name (its trigger is the chip, S21's title). */
+export const ACCOUNT_MENU_LABEL = CONTINUE_ON_HINT;
+
+/** One line of the chip's menu. */
+export interface ContinueChoice {
+  label: string;
+  /** What the press sends as the target (`MAIN_ACCOUNT_ID` for the primary). */
+  account: string;
+  name: string;
+  disabled: boolean;
+  /** Why it is off (S3, S4), drawn under the line. */
+  hint?: string;
+}
+
+/** The id a tile's account is known by (`"main"`, null or absent: the primary). */
+export function accountIdOf(account: string | null | undefined): string | null {
+  return account === MAIN_ACCOUNT_ID ? null : (account ?? null);
+}
+
+/**
+ * The chip's menu: one line per **other** Claude account, in the list's
+ * order (primary first). Nothing with one account (the chip isn't shown
+ * then). An account not signed in is off with S3; with no conversation yet
+ * every line is off with S4 (S3 first where both are true). `busy`: a
+ * Continue on of this tile is under way, every line off.
+ */
+export function continueOnChoices(
+  rows: readonly ClaudeAccountRow[] | null | undefined,
+  tileAccount: string | null | undefined,
+  hasConversation: boolean,
+  busy = false,
+): ContinueChoice[] {
+  if (!rows || !accountNamesShown(rows)) return [];
+  const own = accountIdOf(tileAccount);
+  return rows
+    .filter((r) => r.id !== own)
+    .map((r) => {
+      const notIn = r.signedIn === "no";
+      const hint = notIn ? notSignedInHint(r.name) : !hasConversation ? NO_CONVERSATION_YET : undefined;
+      return {
+        label: continueOnLabel(r.name),
+        account: r.id ?? MAIN_ACCOUNT_ID,
+        name: r.name,
+        disabled: busy || notIn || !hasConversation,
+        ...(hint ? { hint } : {}),
+      };
+    });
+}
+
+/** What a confirm sheet shows (`confirmSheet`'s request). */
+export interface SheetWords {
+  title: string;
+  body: string;
+  hint?: string;
+  confirmLabel: string;
+  cancelLabel: string;
+  cautious?: boolean;
+}
+
+/** S5–S8 (plus STRINGS-1180 §4's added sentence): the first time a
+ *  secondary shares this project. `secondary` is the secondary involved
+ *  (the source when the target is the primary, plan §3.8). */
+export function firstTimeSheet(to: string, main: string, secondary: string): SheetWords {
+  return {
+    title: continueThisTitle(to),
+    body: `Plyloft closes this session and opens the same conversation on ${to}, here. From then on it uses ${to}'s subscription.`,
+    hint:
+      `For this, ${main} and ${secondary} share the conversations of each project you continue this way: they are kept in ${main}'s folder. Sign-ins stay separate, and Plyloft never reads or copies a login.` +
+      ` While you work on ${secondary}, Claude writes this project's memory and plans in ${main}'s folder, as it would on ${main}. Plyloft keeps a safety copy before each switch.`,
+    confirmLabel: continueOnLabel(to),
+    cancelLabel: CANCEL,
+  };
+}
+
+/** S5's title. */
+function continueThisTitle(to: string): string {
+  return `Continue this conversation on ${to}?`;
+}
+
+/** S11. */
+const TYPED_NOT_SENT = "What you typed in the box isn't sent.";
+
+/** S9–S12: Claude is working, or text is typed in its box. S11 only with
+ *  typed text. */
+export function workingSheet(to: string, typed: boolean): SheetWords {
+  return {
+    title: `Claude is still working. Continue on ${to} now?`,
+    body: `The answer it is writing stops, and a command it is running is interrupted. On ${to}, Claude knows it didn't finish.`,
+    ...(typed ? { hint: TYPED_NOT_SENT } : {}),
+    confirmLabel: continueOnLabel(to),
+    cancelLabel: NOT_NOW,
+    cautious: true,
+  };
+}
+
+/** What the tile's live screen says of its box at the press
+ *  (`tileScreen.ts::TileScreenNow`): never its text. */
+export interface ScreenDraft {
+  draft: boolean | null;
+  boxDrawn?: boolean | null;
+  /** A question, permission or numbered menu is drawn (`TileScreenNow.decision`). */
+  decision?: boolean | null;
+}
+
+/** 1.180.0 (W2, owner 2026-12-03): whether the member typed text in the
+ *  box, for S11. The store's flag is refreshed only once output settles
+ *  (700 ms), so during an answer the live screen is read too. The screen
+ *  counts only when it shows Claude's box drawn and a draft in it: a
+ *  half-drawn box or an unread screen is "no draft known".
+ *
+ *  W2 walk (Windows): while Claude asks one of its own questions or shows a
+ *  numbered menu (`asking`: the tile's `question` or `menuInView`; or the
+ *  screen's `decision`), no draft is known. The menu's marked row
+ *  (`❯ 1. Yes, try it`) reads as typed text both to the settled scan that
+ *  sets the stored flag (`Terminal.tsx`, `markPromptBox`) and to the live
+ *  read, so neither can be trusted then. */
+export function draftKnown(
+  stored: boolean | undefined,
+  screen: ScreenDraft | null,
+  asking = false,
+): boolean {
+  if (asking || screen?.decision === true) return false;
+  if (stored === true) return true;
+  return screen?.boxDrawn === true && screen.draft === true;
+}
+
+/** 1.180.0 (W2, owner 2026-12-03): Claude has finished and the sheet asks
+ *  only because of typed text: S5's title, S11 as the whole body, S9–S12's
+ *  buttons. */
+export function draftSheet(to: string): SheetWords {
+  return {
+    title: continueThisTitle(to),
+    body: TYPED_NOT_SENT,
+    confirmLabel: continueOnLabel(to),
+    cancelLabel: NOT_NOW,
+    cautious: true,
+  };
+}
+
+/** Which sheets a press asks, in order. `asks`: closing the tile would ask
+ *  (Claude working, text typed: `tileCloseAsks`); an ended tile never does. */
+export function sheetsFor(facts: { firstTime: boolean; live: boolean; asks: boolean }): ("first" | "working")[] {
+  const out: ("first" | "working")[] = [];
+  if (facts.firstTime) out.push("first");
+  if (facts.live && facts.asks) out.push("working");
+  return out;
+}
+
+/** S13, in the tile while it works. */
+export function closingWords(from: string): string {
+  return `Closing the session on ${from}…`;
+}
+export function openingWords(to: string): string {
+  return `Opening it on ${to}…`;
+}
+
+/** S14: the toast once it worked. Plyloft types nothing to Claude. */
+export function nowOnToast(name: string): { title: string; body: string } {
+  return {
+    title: `Now on ${name}`,
+    body: `The same conversation, on your Claude account ${name}. Tell Claude to continue.`,
+  };
+}
+
+/** S16: the words a close that failed shows when the backend sent none. */
+export function notClosedWords(from: string): string {
+  return `Plyloft couldn't close the session on ${from}, so nothing changed. It is still running here.`;
+}
+
+/** S17: the same for the links. */
+export function notSharedWords(name: string): string {
+  return `Plyloft couldn't share this project's conversations with ${name}. Nothing was moved.`;
+}
+
+/** S18: the tile's line when Claude on the target didn't open it. */
+export function didNotOpenWords(to: string): string {
+  return `Claude didn't open this conversation on ${to}. It is still kept, and you can go back.`;
+}
+
+/** S18's second button. */
+export function tryAgainLabel(to: string): string {
+  return `Try ${to} again`;
+}
+
+/** A session on the target that ends this soon after it started didn't
+ *  open the conversation (`claude --resume` with nothing to open exits at
+ *  once; as the card's `RESUME_QUICK_EXIT_MS`). */
+export const QUICK_EXIT_MS = 10_000;
+
+/** The words a refusal came with: the backend's own, else `fallback`. */
+export function refusalWords(error: unknown, fallback: string): string {
+  return typeof error === "string" && error.trim() !== "" ? error : fallback;
+}

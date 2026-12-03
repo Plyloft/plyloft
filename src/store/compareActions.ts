@@ -47,6 +47,7 @@ import { useCopies } from "./copiesStore";
 import { useWorkspaces } from "./workspaceStore";
 import type { CopyView } from "../ipc";
 import { focusTile } from "./tileActions";
+import { tileSwitching } from "./continueOnActions";
 
 const ENDED = new Set(["done", "error", "killed", "crashed"]);
 
@@ -509,6 +510,8 @@ export async function deliver(workspaceId: string, mode: "send" | "put", byKey =
   };
   const toPty = toTile.ptyId;
   if (!toPty) return fail(targetUnknownWords(c.to));
+  // 1.180.0 (E5): a tile moving to another Claude account: its state is unknown.
+  if (tileSwitching(toTile.id)) return fail(targetUnknownWords(c.to));
 
   // The source is read again: what goes is what was read on screen, or the
   // press stops and shows the newer answer. A pass offered again from the
@@ -628,6 +631,7 @@ export async function deliver(workspaceId: string, mode: "send" | "put", byKey =
         if (!c.fromHistory && factsOfTile(currentTile(fromTile)).newConversation) return conversationUnknownWords(c.from);
         const now = liveTilesOf(workspaceId).find((t) => t.id === toTile.id);
         if (!now || now.ptyId !== toPty) return targetUnknownWords(c.to);
+        if (tileSwitching(now.id)) return targetUnknownWords(c.to);
         const live = tileScreenNow(now.id);
         if (!live) return targetUnknownWords(c.to);
         // The member typed into the target after its conversation was read (a

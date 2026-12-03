@@ -83,7 +83,8 @@ export async function restartSession(tile: Tile, how: RestartHow | "auto" = "aut
 /** How long a restart waits for the old session's exit before going on. */
 const EXIT_WAIT_MS = 5_000;
 
-function tileNow(tileId: string): Tile | undefined {
+/** The tile as the store has it now, in any workspace. */
+export function tileNow(tileId: string): Tile | undefined {
   for (const ws of Object.values(useTiles.getState().byWorkspace)) {
     const t = ws.tiles.find((x) => x.id === tileId);
     if (t) return t;

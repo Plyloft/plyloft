@@ -347,6 +347,26 @@ describe("the relay bar", () => {
     expect(t.tauri.callsOf("pty_write")).toHaveLength(0);
   });
 
+  it("1.180.0 (E5): nothing is pasted into a Claude tile while it moves to another account", async () => {
+    const codexDone: CompareAnswer = { vendor: "codex", conversation: "known", turn: "done", answer: "PURPLE", answerKind: "text", finishedAtMs: Date.now() - 60_000, chars: 6, cut: false };
+    const claudeDone: CompareAnswer = { vendor: "claude", conversation: "known", turn: "done", answer: "old", answerKind: "text", finishedAtMs: Date.now() - 600_000, chars: 3, cut: false };
+    const t = setup({ compare_tile_answer: ({ ptyId }: { ptyId: string }) => (ptyId === "pty-claude" ? claudeDone : codexDone) });
+    await t.user.click(await screen.findByRole("button", { name: /Pass to Claude/ }));
+    const put = await screen.findByRole("button", { name: /Put it in its box/ });
+    await waitFor(() => expect((put as HTMLButtonElement).disabled).toBe(false));
+    const { useContinueOn } = await import("../store/continueOnActions");
+    act(() => useContinueOn.getState().set(t.claude.id, { working: "Closing the session on Main…" }));
+    await t.user.click(put);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(t.tauri.callsOf("pty_write")).toHaveLength(0);
+    // The move is over: the same press goes.
+    act(() => useContinueOn.getState().set(t.claude.id, null));
+    const again = screen.getByRole("button", { name: /Put it in its box/ }) as HTMLButtonElement;
+    await waitFor(() => expect(again.disabled).toBe(false));
+    await t.user.click(again);
+    await waitFor(() => expect(written(t)).toHaveLength(1));
+  });
+
   it("round 7: the same into Codex — keys typed just before the press, the empty-box reading invalidated until they are drawn; then it clears by itself", async () => {
     const codexDone: CompareAnswer = { vendor: "codex", conversation: "known", turn: "done", answer: "PURPLE", answerKind: "text", finishedAtMs: Date.now() - 600_000, chars: 6, cut: false };
     const t = setup({ compare_tile_answer: ({ ptyId }: { ptyId: string }) => (ptyId === "pty-claude" ? plan : codexDone) });

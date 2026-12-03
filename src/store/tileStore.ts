@@ -225,6 +225,14 @@ function restartArgs(prev: Tile): string[] | undefined {
  *  a tile opened by Resume… restarting in the conversation it is in now. */
 export type RestartHow = "continue" | "fresh";
 
+/** 1.180.0 (E5): a Claude tile continued on another account (Continue on
+ *  {name}): the account it starts on, and the conversation it resumes there
+ *  (read again at the press, so it follows a `/clear`). */
+export interface RestartOpts {
+  account?: string | null;
+  cliSessionId?: string;
+}
+
 /** The args of a CLI tile that resumes conversation `id`. */
 export function resumeArgs(kind: "claude" | "codex", id: string): string[] {
   return kind === "claude" ? ["--resume", id] : ["resume", id];
@@ -284,7 +292,7 @@ interface TileStore {
    * QoL 1.168 (D2): `how` for a Claude/Codex tile (`RestartHow`). Returns
    * the new tile's id, or null when nothing restarted.
    */
-  restartTile: (tileId: string, how?: RestartHow) => string | null;
+  restartTile: (tileId: string, how?: RestartHow, opts?: RestartOpts) => string | null;
   /**
    * v1.103.0: codex-chat only — mark a turn as in flight (or finished).
    * Never touches `status`: a chat session's process stays alive between
@@ -694,7 +702,7 @@ export const useTiles = create<TileStore>((set, get) => ({
       return s;
     }),
 
-  restartTile: (tileId, how) => {
+  restartTile: (tileId, how, opts) => {
     let restarted: string | null = null;
     set((s) => {
       const next = { ...s.byWorkspace };
@@ -705,15 +713,17 @@ export const useTiles = create<TileStore>((set, get) => ({
         if (!isRestartableKind(prev.kind)) return s;
         if (prev.status !== "done" && prev.status !== "crashed") return s;
         const cli = prev.kind === "claude" || prev.kind === "codex" ? prev.kind : null;
+        // 1.180.0 (E5): Continue on names the conversation it read at the press.
+        const conversation = (prev.kind === "claude" ? opts?.cliSessionId : undefined) ?? prev.cliSessionId;
         // QoL 1.168 (D2): Continue needs the conversation's id.
-        const going = cli && how === "continue" && prev.cliSessionId ? "continue" : cli && how === "fresh" ? "fresh" : null;
+        const going = cli && how === "continue" && conversation ? "continue" : cli && how === "fresh" ? "fresh" : null;
         const userNamed = prev.labelSource === "user" && !!prev.userName;
         const others = ws.tiles.filter((t) => t.id !== tileId);
         const label =
           going === "fresh" && !userNamed ? uniqueLabel(others, nextLabel(others, prev.kind, prev.kind)) : prev.label;
         const args =
           going === "continue" && cli
-            ? resumeArgs(cli, prev.cliSessionId!)
+            ? resumeArgs(cli, conversation!)
             : going === "fresh"
               ? undefined
               : restartArgs(prev);
@@ -734,10 +744,15 @@ export const useTiles = create<TileStore>((set, get) => ({
           ...(userNamed
             ? { userName: prev.userName, ...(isCliKind(prev.kind) ? { pendingCliRename: prev.userName } : {}) }
             : {}),
-          ...(prev.cliSessionId && keepsConversation ? { cliSessionId: prev.cliSessionId } : {}),
+          ...(conversation && keepsConversation ? { cliSessionId: conversation } : {}),
           // 1.179.0 (C2): a conversation goes on where it is kept; a fresh
           // start is a new session, on the account new sessions start on.
-          ...(prev.kind === "claude" && keepsConversation && prev.account !== undefined ? { account: prev.account } : {}),
+          // 1.180.0 (E5): Continue on {name} names the account it goes to.
+          ...(prev.kind === "claude" && going === "continue" && opts?.account !== undefined
+            ? { account: opts.account }
+            : prev.kind === "claude" && keepsConversation && prev.account !== undefined
+              ? { account: prev.account }
+              : {}),
           startedAt: Date.now(),
           status: "running",
           pendingClose: false,

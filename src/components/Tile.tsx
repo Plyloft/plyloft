@@ -55,6 +55,12 @@ import { copyForCwd, useWorkspaceCopies } from "../store/copiesStore";
 import { pushErrorToast } from "../lib/errorToast";
 import { useClaudeAccountRows } from "../store/claudeAccountsStore";
 import { shownAccountName, tileAccountTitle, tileAccountWords } from "../lib/claudeAccountNames";
+import { TileAccountMenu } from "./TileAccountMenu";
+import { ContinueOnLine } from "./ContinueOnLine";
+import type { MenuItem } from "./ux";
+import { continueOn, useTileContinueOn } from "../store/continueOnActions";
+import { ACCOUNT_MENU_LABEL, CONTINUE_ON_HINT, accountIdOf, continueOnChoices } from "../lib/continueOn";
+import { continueOnHasConversation } from "../lib/claudeAccountsIpc";
 
 type Props = {
   tile: TileT;
@@ -284,6 +290,51 @@ export function Tile({ tile, env, workspaceCwd, hidden, span, comparePair = null
   const exited =
     isRestartableKind(tile.kind) &&
     (tile.status === "done" || tile.status === "crashed");
+
+  // 1.180.0 (E5): the account chip opens Continue on {name}, one line per
+  // other Claude account; it works on an ended tile too.
+  const chipRef = useRef<HTMLButtonElement | null>(null);
+  const [accountMenu, setAccountMenu] = useState<DOMRect | null>(null);
+  const [hasConversation, setHasConversation] = useState<boolean | null>(null);
+  const continueState = useTileContinueOn(tile.id);
+  const closeAccountMenu = useCallback((refocus: boolean) => {
+    setAccountMenu(null);
+    if (refocus) chipRef.current?.focus();
+  }, []);
+  const toggleAccountMenu = () => {
+    if (accountMenu) {
+      closeAccountMenu(false);
+      return;
+    }
+    const box = chipRef.current?.getBoundingClientRect();
+    if (!box) return;
+    setHasConversation(null);
+    setAccountMenu(box);
+    const live = !exited && !!tile.ptyId;
+    continueOnHasConversation({
+      workspaceId: tile.workspaceId,
+      cwd: tile.cwd,
+      ptyId: live ? tile.ptyId : null,
+      conversationId: tile.cliSessionId ?? null,
+      from: accountIdOf(tile.account),
+      to: null,
+    })
+      .then(setHasConversation)
+      .catch(() => setHasConversation(null));
+  };
+  const accountItems: MenuItem[] = accountMenu
+    ? [
+        { heading: CONTINUE_ON_HINT },
+        ...continueOnChoices(accountRows, tile.account, hasConversation ?? !!tile.cliSessionId, !!continueState?.working).map(
+          (choice): MenuItem => ({
+            label: choice.label,
+            disabled: choice.disabled,
+            ...(choice.hint ? { hint: choice.hint } : {}),
+            onSelect: () => void continueOn(tile, { account: choice.account, name: choice.name }, accountRows ?? []),
+          }),
+        ),
+      ]
+    : [];
 
   // 1.176.0 R3: a Claude or Codex tile names its CLI and the backend runs its
   // own checked path for it (`cli_fresh`). Not the window's `claudePath`: a
@@ -669,9 +720,32 @@ export function Tile({ tile, env, workspaceCwd, hidden, span, comparePair = null
           </>
         )}
         {accountName && (
-          <span className="tile-chip" title={tileAccountTitle(accountName)} data-ply-tile-account="">
+          <button
+            ref={chipRef}
+            type="button"
+            className="tile-chip tile-chip--folder"
+            title={tileAccountTitle(accountName)}
+            aria-haspopup="menu"
+            aria-expanded={accountMenu !== null}
+            data-ply-tile-account=""
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleAccountMenu();
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
             <span className="tile-chip-text">{tileAccountWords(accountName)}</span>
-          </span>
+            <Icon name="expand" size="sm" />
+          </button>
+        )}
+        {accountName && accountMenu && (
+          <TileAccountMenu
+            anchor={accountMenu}
+            items={accountItems}
+            label={ACCOUNT_MENU_LABEL}
+            trigger={chipRef}
+            onClose={closeAccountMenu}
+          />
         )}
         {/* 1.173.0 (A3): a terminal in a copy says so, and its setup. */}
         <CopyTileMark tile={tile} />
@@ -806,6 +880,8 @@ export function Tile({ tile, env, workspaceCwd, hidden, span, comparePair = null
         (liveRun.status === "running" || liveRun.status === "pending") && (
           <ThemeRestartLine ptyId={liveRun.ptyId} vendor="claude" className="tile-theme-restart" />
         )}
+      {/* 1.180.0 (E5): Continue on {name} at work, or why it stopped. */}
+      {tile.kind === "claude" && <ContinueOnLine tile={tile} />}
       {/* 1.176.0 R7: its CLI didn't start — the words and Repair. */}
       <TileStartFailedLine tile={tile} />
       {/* 1.174.0 E2: in a copy, the trust question explained. */}

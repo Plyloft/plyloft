@@ -58,6 +58,9 @@ export interface CloseFacts {
   inputDraft?: boolean;
   /** Claude and Codex: what the session waits on the member for. */
   question?: string | null;
+  /** Claude and Codex: a numbered menu was in view at the last scan
+   *  (`Tile.menuInView`). */
+  menuInView?: boolean;
   startedAt: number;
   /** A shell: its PTY says it is alone — at its prompt with no job,
    *  foreground or background, in its session (the Mac) or its job
@@ -94,6 +97,20 @@ export function closeAsks(t: CloseFacts, now: number): boolean {
   // (walk lane 1, step 4).
   if (!r || r.matcherIdle === false || r.waiting || r.background || r.running) return true;
   return now - r.lastOutputAt < IDLE_QUIET_MS;
+}
+
+/** 1.180.0 (W2): closing asks, and only because of the member's unsent
+ *  text — without it the tile would be at rest (Claude or Codex finished,
+ *  the member's turn). A shell, a Codex chat or an agent run never asks
+ *  for a draft. */
+export function closeAsksOnlyForDraft(t: CloseFacts, now: number): boolean {
+  if (t.kind !== "claude" && t.kind !== "codex") return false;
+  // W2 walk (Windows): a menu's marked row (`❯ 1. Yes, try it`) reads as a
+  // draft to the scan; while a question or menu is up, no draft is known.
+  if (t.question || t.menuInView === true) return false;
+  const draft = t.inputDraft ?? t.inputEmpty === false;
+  if (!draft) return false;
+  return closeAsks(t, now) && !closeAsks({ ...t, inputDraft: false, inputEmpty: true }, now);
 }
 
 /** QoL 1.168 (D4, M4): `Close all` asks once — always for more than one

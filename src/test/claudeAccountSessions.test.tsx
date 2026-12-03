@@ -9,7 +9,8 @@ import { useTiles } from "../store/tileStore";
 import { useWorkspaces, type Workspace } from "../store/workspaceStore";
 import { sessionBlocksFrom } from "../lib/sessionBlock";
 import { waitingSessions, waitingWords } from "../lib/needsYou";
-import type { ShellEnvInfo, TerminalHistorySession } from "../ipc";
+import type { ShellEnvInfo, TerminalConversation, TerminalHistorySession, TerminalSession } from "../ipc";
+import { resetReopenForTests, useReopen } from "../store/reopenStore";
 import { act, renderUi, screen, waitFor, within } from "./render";
 
 // The terminal body is xterm and a PTY: only what the tile hands it matters.
@@ -71,9 +72,7 @@ describe("a Claude tile's header", () => {
       return el!;
     });
     expect(chip.textContent).toBe("Claude · Work");
-    expect(chip.getAttribute("title")).toBe(
-      "This session runs on your Claude account Work. Its conversation is kept in that account's folder.",
-    );
+    expect(chip.getAttribute("title")).toBe("This session runs on your Claude account Work.");
     // A tile on Main, once its title says so, names Main.
     act(() => {
       const t = useTiles.getState().addClaudeTile(ws.id, ws.cwd);
@@ -193,8 +192,140 @@ describe("History › Sessions rows", () => {
     expect(screen.getAllByText("Its account was removed from Plyloft.").length).toBeGreaterThan(0);
     const work = screen.getByRole("button", { name: "Resume On work" });
     expect((work as HTMLButtonElement).disabled).toBe(false);
-    await waitFor(() => expect(work.getAttribute("title")).toBe("Resumes on Work, where this conversation is kept."));
+    await waitFor(() => expect(work.getAttribute("title")).toBe("Resumes on Work, the account this conversation last ran on."));
     expect(screen.getByText("Claude · Work")).toBeTruthy();
+  });
+
+  // 1.180.0 (E3, D1): a row resumes on the account its conversation last
+  // ran on (`resumeAccount`), not on its own; Q3: a removed account's
+  // conversation kept in Main's folder resumes on Main and says Main, but
+  // not S22 — it didn't last run on Main (`resumeLastRanOn: false`).
+  it("resumes each row on the account its conversation last ran on, and a removed account's kept in Main on Main", async () => {
+    act(() => useWorkspaces.setState({ workspaces: [ws], activeId: ws.id }));
+    const r = renderUi(<HistorySessions env={env} reloadKey={0} />, {
+      fixtures: {
+        ai_accounts_list: [{ ...MAIN, isCurrent: false }, { ...WORK, isCurrent: true }],
+        terminal_resume_check: { kind: "ready" },
+        terminal_sessions_history_all: {
+          sessions: [
+            row({ id: "s-older", title: "Started on Main", resumeAccount: "acct0001", resumeLastRanOn: true }),
+            row({
+              id: "s-kept",
+              cliSessionId: "00000000-0000-4000-8000-000000000003",
+              title: "Kept in Main",
+              account: "acct0009",
+              resumeAccount: null,
+              resumeLastRanOn: false,
+              endedAt: Date.now() - 60_000,
+            }),
+          ],
+          unreadable: [],
+        },
+      },
+    });
+    r.tauri.allowUnhandled();
+    const older = await screen.findByRole("button", { name: "Resume Started on Main" });
+    // Work is current and it resumes there: no note.
+    await waitFor(() => expect(screen.getAllByText("Claude · Work").length).toBeGreaterThan(0));
+    expect(older.getAttribute("title")).toBeNull();
+    const kept = screen.getByRole("button", { name: "Resume Kept in Main" });
+    expect((kept as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect(screen.getByText("Claude · Main")).toBeTruthy());
+    // Main isn't current, but S22 would be false here: no note.
+    expect(kept.getAttribute("title")).toBeNull();
+    expect(screen.queryByText("Its account was removed from Plyloft.")).toBeNull();
+
+    await r.user.click(older);
+    await waitFor(() => expect(r.tauri.callsOf("terminal_resume_check")).toHaveLength(1));
+    expect(r.tauri.callsOf("terminal_resume_check")[0].args).toMatchObject({ account: "acct0001" });
+    await r.user.click(kept);
+    await waitFor(() => expect(r.tauri.callsOf("terminal_resume_check")).toHaveLength(2));
+    expect(r.tauri.callsOf("terminal_resume_check")[1].args).not.toHaveProperty("account");
+  });
+});
+
+// 1.180.0 (E3, D1): Resume… and Reopen resume on `resumeAccount` (the
+// account the conversation last ran on), not on the row's own `account`,
+// and name that account.
+describe("Resume… and Reopen resume on the account a conversation last ran on", () => {
+  it("Resume… names resumeAccount, says S22 when true, and resumes there", async () => {
+    act(() => useTiles.setState({ byWorkspace: {} }));
+    const shared: TerminalConversation = {
+      kind: "claude",
+      cliSessionId: "c-1",
+      title: "Dark mode",
+      titleSource: "cli",
+      updatedAt: Date.now() - 5 * 60_000,
+      live: false,
+      resumeAccount: "acct0001",
+      resumeLastRanOn: true,
+    };
+    const r = grid({ ...TWO, terminal_conversations: [shared], terminal_resume_check: { kind: "ready" } });
+    await waitFor(() => expect(r.tauri.callsOf("ai_accounts_list").length).toBeGreaterThan(0));
+    await r.user.click(screen.getByRole("button", { name: "New" }));
+    await r.user.click(screen.getByRole("menuitem", { name: /^Resume…/ }));
+    const list = await screen.findByRole("listbox", { name: "Conversations" });
+    await waitFor(() => expect(within(list).getAllByRole("option")[0].textContent).toContain("Claude · Work"));
+    expect(document.querySelector("[data-ply-resume-account]")?.textContent).toBe(
+      "Resumes on Work, the account this conversation last ran on.",
+    );
+    await r.user.click(screen.getByRole("button", { name: "Resume" }));
+    await waitFor(() => expect(r.tauri.callsOf("terminal_resume_check")).toHaveLength(1));
+    expect(r.tauri.callsOf("terminal_resume_check")[0].args).toMatchObject({ account: "acct0001" });
+    await waitFor(() => expect(tiles()).toHaveLength(1));
+    expect(tiles()[0].account).toBe("acct0001");
+  });
+
+  it("Resume… says no S22 when the account it resumes on isn't the one it last ran on", async () => {
+    act(() => useTiles.setState({ byWorkspace: {} }));
+    const fallback: TerminalConversation = {
+      kind: "claude",
+      cliSessionId: "c-2",
+      title: "Old nav",
+      titleSource: "cli",
+      updatedAt: Date.now() - 5 * 60_000,
+      live: false,
+      account: "acct0001",
+      resumeAccount: "acct0001",
+      resumeLastRanOn: false,
+    };
+    const r = grid({ ...TWO, terminal_conversations: [fallback] });
+    await waitFor(() => expect(r.tauri.callsOf("ai_accounts_list").length).toBeGreaterThan(0));
+    await r.user.click(screen.getByRole("button", { name: "New" }));
+    await r.user.click(screen.getByRole("menuitem", { name: /^Resume…/ }));
+    const list = await screen.findByRole("listbox", { name: "Conversations" });
+    await waitFor(() => expect(within(list).getAllByRole("option")[0].textContent).toContain("Claude · Work"));
+    expect(document.querySelector("[data-ply-resume-account]")).toBeNull();
+  });
+
+  it("Reopen names resumeAccount and resumes there, not on the row's own account", async () => {
+    act(() => useTiles.setState({ byWorkspace: {} }));
+    const row: TerminalSession = {
+      id: "r1",
+      kind: "claude",
+      cwd: ws.cwd,
+      cliSessionId: "c-1",
+      startedAt: 1,
+      endedAt: 9,
+      title: "Dark mode",
+      titleSource: "cli",
+      openAtQuit: 9,
+      live: false,
+      resumeAccount: "acct0001",
+      resumeLastRanOn: true,
+    };
+    act(() => useReopen.setState({ byWorkspace: { [ws.id]: [row] }, since: Date.now() }));
+    const r = grid({ ...TWO, terminal_resume_check: { kind: "ready" }, terminal_reopen_dismiss: null });
+    await waitFor(() => expect(r.tauri.callsOf("ai_accounts_list").length).toBeGreaterThan(0));
+    const region = screen.getByRole("region", { name: "Sessions open when Plyloft quit" });
+    const button = within(region).getByRole("button", { name: "Reopen it" });
+    await waitFor(() => expect(button.getAttribute("title")).toBe("Claude · Work: Dark mode"));
+    await r.user.click(button);
+    await waitFor(() => expect(r.tauri.callsOf("terminal_resume_check")).toHaveLength(1));
+    expect(r.tauri.callsOf("terminal_resume_check")[0].args).toMatchObject({ account: "acct0001" });
+    await waitFor(() => expect(tiles()).toHaveLength(1));
+    expect(tiles()[0].account).toBe("acct0001");
+    resetReopenForTests();
   });
 });
 

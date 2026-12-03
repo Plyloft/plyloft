@@ -16,7 +16,7 @@ import { pushToast } from "../store/toastStore";
 import { useTiles } from "../store/tileStore";
 import { CBtn } from "./ux";
 import { useClaudeAccountRows } from "../store/claudeAccountsStore";
-import { shownAccountName, tileAccountWords } from "../lib/claudeAccountNames";
+import { resumeAccountOf, shownAccountName, tileAccountWords } from "../lib/claudeAccountNames";
 
 const NONE: TerminalSession[] = [];
 
@@ -78,8 +78,9 @@ export function useReopenOffer(workspaceId: string, env: ShellEnvInfo | null | u
           cliSessionId: r.cliSessionId!,
           title: r.title ?? null,
           titleSource: r.titleSource ?? null,
-          // 1.179.0 (C2): it goes on where its conversation is kept.
-          account: r.account ?? null,
+          // 1.180.0 (E3, D1): it resumes on the account its conversation
+          // last ran on (`resumeAccount`).
+          account: resumeAccountOf(r),
         },
         env,
       ).catch(() => ({ kind: "failed" as const, message: "Plyloft couldn't open it. Try Resume… for it." }));
@@ -119,7 +120,7 @@ export function ReopenSessionsOffer({
   if (offered.length === 0) return null;
   const titles = offered.map(conversationTitle);
   const list = reopenList(offered, (r) => {
-    const name = r.kind === "claude" ? shownAccountName(accountRows, r.account) : null;
+    const name = r.kind === "claude" ? shownAccountName(accountRows, resumeAccountOf(r)) : null;
     return name ? tileAccountWords(name) : KIND_WORD[r.kind];
   });
   const lineId = `tile-reopen-line-${variant}-${workspaceId}`;
