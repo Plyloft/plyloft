@@ -191,7 +191,7 @@ function PutBackSheet({
     setError(null);
     try {
       await safetyCopyPutBack(copy.stamp);
-      pushToast({ kind: "info", ...putBackDone(project, main, date) });
+      pushToast({ kind: "info", ...putBackDone(project, date) });
       onDone();
     } catch (e) {
       setError(refusal(e));

@@ -242,18 +242,17 @@ const copy: SafetyCopy = {
   bytes: 10,
 };
 assert.equal(copyLine(copy, [main, work], now), "plyloft · 3 Dec, 10:42 · before continuing on Work");
-// A removed account, and a copy Put back made: no approved words for the
-// account, so the line stops after the date.
+// A removed account: the line stops after the date. A copy Put back made: S49.
 assert.equal(copyLine(copy, [main], now), "plyloft · 3 Dec, 10:42");
-assert.equal(copyLine({ ...copy, reason: "putBack" }, [main, work], now), "plyloft · 3 Dec, 10:42");
+assert.equal(copyLine({ ...copy, reason: "putBack" }, [main, work], now), "plyloft · 3 Dec, 10:42 · before putting a copy back");
 assert.equal(copyProject({ ...copy, projectName: "" }), "-Users-me-plyloft");
 assert.equal(
   putBackTitle("plyloft", "Main", "3 Dec, 10:42"),
   "Put plyloft's memory and Main's skills back as they were on 3 Dec, 10:42?",
 );
-assert.deepEqual(putBackDone("plyloft", "Main", "3 Dec, 10:42"), {
+assert.deepEqual(putBackDone("plyloft", "3 Dec, 10:42"), {
   title: "Put back",
-  body: "plyloft's memory and Main's skills are as they were on 3 Dec, 10:42.",
+  body: "plyloft's memory and the skills in this copy are as they were on 3 Dec, 10:42.",
 });
 
 console.log("claudeAccounts: ok");

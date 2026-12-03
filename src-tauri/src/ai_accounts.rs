@@ -123,6 +123,12 @@ pub fn folder_not_deleted(name: &str) -> String {
     format!("Plyloft couldn't delete the folder for {name}.")
 }
 
+/// S51 (1.180.0): Remove while a change of this account's folders waits for
+/// the next launch.
+pub fn change_waits(name: &str) -> String {
+    format!("Plyloft is finishing a change for {name}. Restart Plyloft, then remove it.")
+}
+
 /// S32 (1.180.0): turning on the primary's skills and settings, or Add,
 /// didn't work.
 pub fn not_linked(name: &str, main: &str) -> String {
@@ -281,14 +287,30 @@ pub fn before_session_in(config_dir: &Path, main: &Path, id: &str) {
     if !pair.account.is_dir() {
         return;
     }
-    // `pty_spawn` runs on the window's thread: while a sharing change or the
-    // launch pass holds the engine (its journal is written first), the
-    // session starts with what it has rather than wait for it.
-    if std::fs::symlink_metadata(&pair.journal).is_ok() {
-        log::info!("ai_accounts: before a session on {id}: a sharing change is under way; links not refreshed");
+    // `pty_spawn` runs on the window's thread: it never waits for the
+    // engine. Busy, or a change waiting for the launch pass: the session
+    // starts with the links and settings copy it already has.
+    if crate::claude_share::has_pending(&pair.journal, &pair.account) {
+        log::info!("ai_accounts: before a session on {id}: a change waits for the next launch; nothing refreshed");
         return;
     }
-    for problem in pair.before_session() {
+    #[cfg_attr(not(test), allow(unused_mut))]
+    let mut attempt = pair.try_before_session();
+    // Tests: other tests hold the engine's process-wide lock in parallel, so
+    // a busy lock is waited out here (bounded); the app never waits.
+    #[cfg(test)]
+    for _ in 0..1000 {
+        if attempt.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        attempt = pair.try_before_session();
+    }
+    let Some(problems) = attempt else {
+        log::info!("ai_accounts: before a session on {id}: a sharing change is under way; nothing refreshed");
+        return;
+    };
+    for problem in problems {
         log::warn!("ai_accounts: before a session on {id}: {problem}");
     }
 }
@@ -1050,7 +1072,7 @@ pub fn ai_account_remove(app: AppHandle, id: String, sign_out: bool) -> Result<R
     // for the launch pass; deleting the folder now could lose what it holds.
     if removal_waits_for_launch(config, &id) {
         log::warn!("ai_accounts: {id} not removed: a change of its folders waits for the next launch");
-        return Err(folder_not_deleted(&entry.name));
+        return Err(change_waits(&entry.name));
     }
     remove_folder_in(config, &id).map_err(|error| {
         log::warn!("ai_accounts: account folder not deleted: {error}");

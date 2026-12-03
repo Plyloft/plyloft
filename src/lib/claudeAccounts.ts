@@ -242,13 +242,14 @@ export function copyProject(copy: SafetyCopy): string {
 }
 
 /**
- * S40: one copy's line. A copy made before a Continue on names the account
- * it went to; a copy Put back made, or one whose account was removed, has no
- * approved words for that, so the line stops after the date.
+ * One copy's line: S40 for a copy made before a Continue on (the account it
+ * went to; the line stops after the date once that account was removed),
+ * S49 for a copy a Put back made of what it replaced.
  */
 export function copyLine(copy: SafetyCopy, rows: readonly ClaudeAccountRow[] | null, now?: Date): string {
   const head = `${copyProject(copy)} · ${copyDate(copy.madeAt, now)}`;
-  const account = copy.reason === "continueOn" && copy.account ? rows?.find((r) => r.id === copy.account) : undefined;
+  if (copy.reason === "putBack") return `${head} · before putting a copy back`;
+  const account = copy.account ? rows?.find((r) => r.id === copy.account) : undefined;
   return account ? `${head} · before continuing on ${account.name}` : head;
 }
 
@@ -257,9 +258,10 @@ export function putBackTitle(project: string, main: string, date: string): strin
   return `Put ${project}'s memory and ${main}'s skills back as they were on ${date}?`;
 }
 
-/** S48: the notice after a Put back. */
-export function putBackDone(project: string, main: string, date: string): { title: string; body: string } {
-  return { title: PUT_BACK_CONFIRM, body: `${project}'s memory and ${main}'s skills are as they were on ${date}.` };
+/** S48 (reworded): the notice after a Put back. Skills added after the
+ *  copy stay, so it speaks of the skills in the copy only. */
+export function putBackDone(project: string, date: string): { title: string; body: string } {
+  return { title: PUT_BACK_CONFIRM, body: `${project}'s memory and the skills in this copy are as they were on ${date}.` };
 }
 
 /** `rows` with `next` in the place of the row of the same id. */

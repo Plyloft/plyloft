@@ -562,7 +562,11 @@ describe("ClaudeAccountsSection", () => {
   it("lists each copy and puts one back after the S42 sheet, then says so (S48)", async () => {
     const r = renderUi(<ClaudeAccountsSection />, {
       fixtures: fixtures(() => [PRIMARY, SHARING], {
-        safety_copies_list: [COPY, { ...COPY, stamp: "20261202-180500000", projectName: "lyra-site", madeAt: at(2, 18, 5) }],
+        safety_copies_list: [
+          COPY,
+          { ...COPY, stamp: "20261202-180500000", projectName: "lyra-site", madeAt: at(2, 18, 5) },
+          { ...COPY, stamp: "20261201-090000000", reason: "putBack", madeAt: at(1, 9, 0) },
+        ],
         safety_copy_put_back: { kept: "20261203-120000000" },
       }),
       withToasts: true,
@@ -570,6 +574,7 @@ describe("ClaudeAccountsSection", () => {
     const sheet = await openSafety(r);
     expect(await within(sheet).findByText("plyloft · 3 Dec, 10:42 · before continuing on Work")).toBeTruthy();
     expect(within(sheet).getByText("lyra-site · 2 Dec, 18:05 · before continuing on Work")).toBeTruthy();
+    expect(within(sheet).getByText("plyloft · 1 Dec, 09:00 · before putting a copy back")).toBeTruthy();
     const first = within(sheet).getByText("plyloft · 3 Dec, 10:42 · before continuing on Work").closest(".ux-row") as HTMLElement;
     await r.user.click(within(first).getByRole("button", { name: "Put back…" }));
     const ask = screen.getByRole("dialog", {
@@ -578,7 +583,7 @@ describe("ClaudeAccountsSection", () => {
     expect(within(ask).getByText("What they hold now is kept as a new safety copy first.")).toBeTruthy();
     await r.user.click(within(ask).getByRole("button", { name: "Put back" }));
     await waitFor(() => expect(r.tauri.callsOf("safety_copy_put_back").map((c) => c.args)).toEqual([{ stamp: COPY.stamp }]));
-    expect(await screen.findByText("plyloft's memory and Main's skills are as they were on 3 Dec, 10:42.")).toBeTruthy();
+    expect(await screen.findByText("plyloft's memory and the skills in this copy are as they were on 3 Dec, 10:42.")).toBeTruthy();
     // Back to the list, read again.
     expect(await screen.findByRole("dialog", { name: "Safety copies" })).toBeTruthy();
     await waitFor(() => expect(r.tauri.callsOf("safety_copies_list").length).toBe(2));

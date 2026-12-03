@@ -538,6 +538,7 @@ fn the_new_words_are_word_for_word() {
     assert_eq!(not_given_back("Work"), "Plyloft couldn't give Work back its own skills and settings. Nothing was changed.");
     assert_eq!(use_main_refusal(true, "Work", "Main"), not_linked("Work", "Main"));
     assert_eq!(use_main_refusal(false, "Work", "Main"), not_given_back("Work"));
+    assert_eq!(change_waits("Work"), "Plyloft is finishing a change for Work. Restart Plyloft, then remove it.");
     // S33 for the switch while sessions run: the approved Remove sentence.
     assert_eq!(sessions_running(2, "Work"), "Close 2 sessions running on Work first.");
 }
@@ -608,7 +609,8 @@ fn before_a_session_the_links_and_the_settings_copy_are_brought_up_to_date() {
     let late = main.path().join("skills").join("late");
     std::fs::create_dir_all(&late).unwrap();
     let journal = crate::claude_share::journal_path(config.path());
-    std::fs::write(&journal, br#"{"version":1,"steps":[]}"#).unwrap();
+    let pending = serde_json::json!({ "version": 1, "steps": [{ "op": "useMain", "main": main.path(), "account": &on, "on": true }] });
+    std::fs::write(&journal, pending.to_string()).unwrap();
     before_session_in(config.path(), main.path(), "a1b2c3d4");
     assert!(std::fs::symlink_metadata(on.join("skills").join("late")).is_err());
     std::fs::remove_file(&journal).unwrap();

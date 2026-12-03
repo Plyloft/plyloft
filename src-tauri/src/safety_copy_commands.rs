@@ -5,11 +5,9 @@
 //! The copies' folder work blocks, so every command runs it on a blocking
 //! thread (`spawn_blocking`), never on the window's.
 //!
-//! The words are the approved ones (STRINGS-1180 S44, S47, S33). A Put back
-//! whose undo also failed (`Error::PutBackPartial`) has no approved sentence
-//! of its own: it is told with the first sentence of S47 and the second line
-//! of S42, both true then (Main may be half put back, and what it held is in
-//! the new safety copy).
+//! The words are the approved ones (STRINGS-1180 S44, S47, S50, S52). A Put
+//! back whose undo also failed (`Error::PutBackPartial`) is S50: never
+//! "Nothing was changed", and it names the copy that holds what was there.
 
 use std::path::{Path, PathBuf};
 
@@ -22,10 +20,29 @@ use crate::safety_copies::{self, CopyOf, Error, SafetyCopy};
 pub const NOT_MADE: &str = "Plyloft couldn't make the safety copy, so nothing was moved.";
 /// S47: Put back failed and nothing was changed.
 pub const NOT_PUT_BACK: &str = "Plyloft couldn't put this safety copy back. Nothing was changed.";
-/// Put back failed and its undo too (not in the approved table: S47's first
-/// sentence, then S42's second line).
-pub const PUT_BACK_PARTLY: &str =
-    "Plyloft couldn't put this safety copy back. What they hold now is kept as a new safety copy first.";
+/// S50: Put back failed and its undo too; `date` is the kept copy's.
+pub fn put_back_partly(date: &str) -> String {
+    format!("Plyloft put only part of this safety copy back. What was there before is kept in the safety copy of {date}.")
+}
+
+/// S52: Put back while sessions run on the primary in that project.
+pub fn sessions_in_project(main: &str) -> String {
+    format!("Close the sessions running on {main} in this project first.")
+}
+
+/// A copy's time as the sheet shows it (`claudeAccounts.ts::copyDate`), in
+/// this computer's time zone: "3 Dec, 10:42", with the year when it isn't
+/// this year's.
+pub fn copy_date(made_at: &str, now: chrono::DateTime<chrono::Local>) -> String {
+    use chrono::Datelike;
+    let Ok(at) = chrono::DateTime::parse_from_rfc3339(made_at) else { return made_at.to_string() };
+    let at = at.with_timezone(&chrono::Local);
+    if at.year() == now.year() {
+        at.format("%-d %b, %H:%M").to_string()
+    } else {
+        at.format("%-d %b %Y, %H:%M").to_string()
+    }
+}
 
 /// What a Put back that worked gives back: the new copy that holds what it
 /// replaced.
@@ -35,11 +52,12 @@ pub struct PutBackDone {
     pub kept: String,
 }
 
-/// The words for a Put back that didn't work.
-pub fn put_back_words(error: &Error) -> &'static str {
+/// The words for a Put back that didn't work. `kept_date` gives the date of
+/// the copy a half-done Put back kept.
+pub fn put_back_words(error: &Error, kept_date: impl Fn(&str) -> String) -> String {
     match error {
-        Error::PutBackPartial { .. } => PUT_BACK_PARTLY,
-        Error::Make(_) | Error::NotFound | Error::PutBack(_) => NOT_PUT_BACK,
+        Error::PutBackPartial { kept } => put_back_partly(&kept_date(kept)),
+        Error::Make(_) | Error::NotFound | Error::PutBack(_) => NOT_PUT_BACK.to_string(),
     }
 }
 
@@ -118,13 +136,17 @@ pub fn put_back_checked(
     keys.extend(copy.manifest.memory.iter().filter(|k| !copy.manifest.keys.contains(*k)).cloned());
     let running = live_sessions_in_project(&every_claude(config_dir, main), &keys);
     if running > 0 {
-        return Err(crate::ai_accounts::sessions_running(running, main_name));
+        return Err(sessions_in_project(main_name));
     }
     match safety_copies::put_back_in(config_dir, main, stamp, now) {
         Ok(kept) => Ok(PutBackDone { kept }),
         Err(error) => {
             log::warn!("safety copies: Put back of {stamp}: {error}");
-            Err(put_back_words(&error).to_string())
+            let kept_date = |kept: &str| {
+                let made = safety_copies::list_in(config_dir).into_iter().find(|c| c.stamp == kept).map(|c| c.manifest.made_at);
+                copy_date(&made.unwrap_or_else(|| now.to_rfc3339()), chrono::Local::now())
+            };
+            Err(put_back_words(&error, kept_date))
         }
     }
 }

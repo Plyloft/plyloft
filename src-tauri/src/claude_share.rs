@@ -43,9 +43,9 @@
 //!   right at the next launch ([`recover`]). A journal or record written by
 //!   a newer Plyloft is never acted on.
 
-// E4 (Settings, launch recovery) and E5/E6 (Continue on) call this module;
-// until they are wired in, nothing outside the tests does.
-#![allow(dead_code)]
+// E4 (Settings, launch recovery, before each session) calls this module;
+// the items Continue on (E5, E6) will call carry their own
+// `#[allow(dead_code)]` until those cards land.
 
 use std::ffi::OsString;
 use std::fs;
@@ -248,6 +248,9 @@ pub struct Move {
 }
 
 /// What [`recover`] did, step by step, for E4 to log or show.
+// Used by E5/E6: E4 reads only `Detached` and `Repaired`; the other fields
+// reach the log through `Debug`, which the lint doesn't count.
+#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Recovered {
     /// The link was already made: the share stays.
@@ -872,6 +875,7 @@ fn write_new_then_rename(dst: &Path, bytes: &[u8]) -> io::Result<()> {
 // ── Shares: projects and the conversation side ─────────────────────────
 
 /// What [`SharePair::project_state`] finds for a key in the secondary.
+#[allow(dead_code)] // used by E5/E6
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyState {
     /// No folder for it yet.
@@ -1253,12 +1257,14 @@ impl SharePair {
 
     /// Whether the account uses the primary's skills and settings, as this
     /// module last left it.
+    #[allow(dead_code)] // used by E5/E6
     pub fn is_using_main(&self) -> bool {
         let _guard = lock();
         self.read_state().is_ok_and(|s| s.on)
     }
 
     /// What the secondary has for project `key`.
+    #[allow(dead_code)] // used by E5/E6
     pub fn project_state(&self, key: &str) -> KeyState {
         let projects = self.account.join(PROJECTS);
         let Some(name) = find_child(&projects, key) else { return KeyState::Absent };
@@ -1285,6 +1291,7 @@ impl SharePair {
     /// anywhere else is refused, and so is a `projects/` that is itself a
     /// link or lies inside the primary. Every name is checked first: one
     /// clash moves nothing at all.
+    #[allow(dead_code)] // used by E5/E6
     pub fn link_projects(&self, keys: &[String]) -> Result<(), ShareError> {
         self.link_projects_report(keys).map(|_| ())
     }
@@ -1292,6 +1299,7 @@ impl SharePair {
     /// [`Self::link_projects`], returning the children set aside in
     /// `.plyloft-own/projects/<key>/not-shared/` because the primary got the
     /// same name between the check and the move.
+    #[allow(dead_code)] // used by E5/E6
     pub fn link_projects_report(&self, keys: &[String]) -> Result<Vec<PathBuf>, ShareError> {
         let _guard = lock();
         self.account_there()?;
@@ -1324,12 +1332,14 @@ impl SharePair {
     /// transcript names its plan by path, and rewind needs the history).
     /// The same way as [`Self::link_projects`]; kept when the account stops
     /// using the primary's skills and settings.
+    #[allow(dead_code)] // used by E5/E6
     pub fn link_conversation_side(&self) -> Result<(), ShareError> {
         self.link_conversation_side_report().map(|_| ())
     }
 
     /// [`Self::link_conversation_side`], returning what was set aside in
     /// `.plyloft-own/<folder>/not-shared/`.
+    #[allow(dead_code)] // used by E5/E6
     pub fn link_conversation_side_report(&self) -> Result<Vec<PathBuf>, ShareError> {
         let _guard = lock();
         self.account_there()?;
@@ -1400,6 +1410,7 @@ impl SharePair {
     /// what is on disk. Only the links and copies recorded go; the set-aside
     /// items come back, and anything in their way is set aside in
     /// `.plyloft-own/in-the-way/`. `Ok(false)` when there was nothing to do.
+    #[allow(dead_code)] // used by E5/E6
     pub fn repair(&self) -> Result<bool, ShareError> {
         self.repair_report().map(|done| done.is_some())
     }
@@ -1753,12 +1764,31 @@ impl SharePair {
     /// plus fresh copies of `settings.json` and `CLAUDE.md`. Never stops the
     /// session: what failed is returned for the log, and the session starts
     /// with the previous copies (owner's answer to Q4).
+    #[allow(dead_code)] // used by E5/E6, which may wait for the engine
     pub fn before_session(&self) -> Vec<String> {
         let _guard = lock();
         if has_pending(&self.journal, &self.account) {
             return vec!["an earlier change is still waiting to be put right".into()];
         }
         self.refresh_inner(true)
+    }
+
+    /// [`Self::before_session`] that never waits (E4: `pty_spawn` runs on
+    /// the window's thread). `None` when another change holds the engine or
+    /// a journal waits to be put right: the session then starts with the
+    /// links and copies it already has. The settings copy is not done apart
+    /// from the lock: it records its hash and sets an edited copy aside in
+    /// the account's record, which a change under way may be rewriting.
+    pub fn try_before_session(&self) -> Option<Vec<String>> {
+        let _guard = match LOCK.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return None,
+        };
+        if has_pending(&self.journal, &self.account) {
+            return None;
+        }
+        Some(self.refresh_inner(true))
     }
 
     fn refresh_inner(&self, top_files: bool) -> Vec<String> {
