@@ -147,7 +147,7 @@ export const SECONDARY_MARK = "Secondary";
 
 /** S36: the primary's row, after its own detail. */
 export const PRIMARY_DETAIL =
-  "Secondary accounts use this account's skills and settings. Nothing a secondary account's own sync or settings do reaches it.";
+  "Secondary accounts use this account's skills and settings. Nothing a secondary account's own sync or settings do reaches it. Work you do while on a secondary account is kept here, as it would be on this account.";
 
 /** S37: the Primary mark's tooltip ("this PC" on Windows). */
 export function primaryTip(p: Platform): string {
@@ -264,8 +264,8 @@ export function copyLine(copy: SafetyCopy, rows: readonly ClaudeAccountRow[] | n
 }
 
 /** S42: the confirm's title. */
-export function putBackTitle(project: string, main: string, date: string): string {
-  return `Put ${project}'s memory and ${main}'s skills back as they were on ${date}?`;
+export function putBackTitle(project: string, _main: string, date: string): string {
+  return `Put ${project}'s memory and the skills in this copy back as they were on ${date}?`;
 }
 
 /** S48 (reworded): the notice after a Put back. Skills added after the

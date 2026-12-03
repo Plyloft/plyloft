@@ -69,7 +69,7 @@ export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
         action: { nav: { settings: "claude-codex" }, label: "Open AI and models" },
       },
       {
-        text: "Before each Continue on to an account you added, Plyloft keeps a safety copy of the project's memory and your skills. Safety copies…, on your primary account's row in Settings › Claude accounts, puts one back.",
+        text: "Before each Continue on to an account you added, Plyloft keeps a safety copy of the project's memory and your skills. Safety copies…, on your primary account's row in Settings › Cards › AI and models, puts one back.",
         action: { nav: { settings: "claude-codex" }, label: "Open AI and models" },
       },
     ],

@@ -187,7 +187,7 @@ assert.equal(PRIMARY_MARK, "Primary");
 assert.equal(SECONDARY_MARK, "Secondary");
 assert.equal(
   PRIMARY_DETAIL,
-  "Secondary accounts use this account's skills and settings. Nothing a secondary account's own sync or settings do reaches it.",
+  "Secondary accounts use this account's skills and settings. Nothing a secondary account's own sync or settings do reaches it. Work you do while on a secondary account is kept here, as it would be on this account.",
 );
 assert.equal(
   primaryTip("mac"),
@@ -258,7 +258,7 @@ assert.equal(copyLine({ ...copy, reason: "putBack" }, [main, work], now), "plylo
 assert.equal(copyProject({ ...copy, projectName: "" }), "-Users-me-plyloft");
 assert.equal(
   putBackTitle("plyloft", "Main", "3 Dec, 10:42"),
-  "Put plyloft's memory and Main's skills back as they were on 3 Dec, 10:42?",
+  "Put plyloft's memory and the skills in this copy back as they were on 3 Dec, 10:42?",
 );
 assert.deepEqual(putBackDone("plyloft", "3 Dec, 10:42"), {
   title: "Put back",

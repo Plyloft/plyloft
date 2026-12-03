@@ -441,7 +441,7 @@ describe("ClaudeAccountsSection", () => {
     );
     expect(
       within(main).getByText(
-        "The account Claude uses on its own. Secondary accounts use this account's skills and settings. Nothing a secondary account's own sync or settings do reaches it.",
+        "The account Claude uses on its own. Secondary accounts use this account's skills and settings. Nothing a secondary account's own sync or settings do reaches it. Work you do while on a secondary account is kept here, as it would be on this account.",
       ),
     ).toBeTruthy();
     const work = rowOf("Work");
@@ -603,7 +603,7 @@ describe("ClaudeAccountsSection", () => {
     const first = within(sheet).getByText("plyloft · 3 Dec, 10:42 · before continuing on Work").closest(".ux-row") as HTMLElement;
     await r.user.click(within(first).getByRole("button", { name: "Put back…" }));
     const ask = screen.getByRole("dialog", {
-      name: "Put plyloft's memory and Main's skills back as they were on 3 Dec, 10:42?",
+      name: "Put plyloft's memory and the skills in this copy back as they were on 3 Dec, 10:42?",
     });
     expect(within(ask).getByText("What they hold now is kept as a new safety copy first.")).toBeTruthy();
     await r.user.click(within(ask).getByRole("button", { name: "Put back" }));
