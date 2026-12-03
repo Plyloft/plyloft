@@ -1360,7 +1360,7 @@ fn a_conversation_in_an_accounts_folder_is_found_for_its_row_and_not_for_main() 
     assert!(of(Some(ACCOUNT)).resumable && of(Some(ACCOUNT)).gone.is_none());
     assert_eq!(of(Some(ACCOUNT)).session.resume_account, Some(Some(ACCOUNT.to_string())));
     // 1.180.0 (E3, D1): the Main row is the same conversation. Main's folder
-    // doesn't have it, so it resumes where it is kept, not on its row's account.
+    // doesn't have it, so it resumes on the account whose folder has it.
     assert!(of(None).resumable && of(None).gone.is_none());
     assert_eq!(of(None).session.resume_account, Some(Some(ACCOUNT.to_string())));
 
@@ -1428,6 +1428,7 @@ fn a_removed_account_s_conversation_kept_in_main_s_folder_resumes_on_main() {
     assert_eq!(row.session.row.account.as_deref(), Some(ACCOUNT), "the row keeps where it ran");
     assert_eq!((row.resumable, row.gone), (true, None));
     assert_eq!(row.session.resume_account, Some(None), "Main");
+    assert_eq!(row.session.resume_last_ran_on, Some(false), "it last ran on the removed account: no S22");
     assert!(row.last_write_at.is_some(), "found in Main's folder");
     let v = serde_json::to_value(row).unwrap();
     assert!(v.get("resumeAccount").is_some_and(|a| a.is_null()), "sent as null: Main");
@@ -1465,6 +1466,7 @@ fn an_older_row_resumes_on_the_account_its_conversation_last_ran_on() {
     for s in &history.sessions {
         assert!(s.resumable, "{:?}", s.session.row.account);
         assert_eq!(s.session.resume_account, Some(Some(ACCOUNT.to_string())), "{:?}", s.session.row.account);
+        assert_eq!(s.session.resume_last_ran_on, Some(true), "{:?}", s.session.row.account);
     }
     assert_eq!(account_of_conversation(t.config.path(), "ws", &t.homes, &t.folder, "s-moved").as_deref(), Some(ACCOUNT));
 
@@ -1478,6 +1480,7 @@ fn an_older_row_resumes_on_the_account_its_conversation_last_ran_on() {
     let offer = reopen_offer_resumable(t.config.path(), "ws", &t.homes);
     assert_eq!(offer.len(), 1);
     assert_eq!(offer[0].resume_account, Some(Some(ACCOUNT.to_string())));
+    assert_eq!(offer[0].resume_last_ran_on, Some(true));
     assert_eq!(serde_json::to_value(&offer[0]).unwrap()["resumeAccount"], ACCOUNT);
     crate::ai_accounts::test_root::set(None);
     reset_for_tests();
@@ -1541,6 +1544,102 @@ fn a_conversation_open_on_another_account_is_found() {
     assert!(conversation_open_anywhere_in(&t.homes, "s-open", &t.folder, None));
     assert!(!conversation_open_anywhere_in(&t.homes, "s-open", &t.folder, Some(me)), "the pressed session itself");
     assert!(!conversation_open_anywhere_in(&t.homes, "s-other", &t.folder, None), "another conversation");
+    crate::ai_accounts::test_root::set(None);
+    reset_for_tests();
+}
+
+/// Item 3 of the E3 review: should a project folder's real path not
+/// resolve, the same conversation reached twice (here: two separate files of
+/// one id, Main's and the account's) is still listed once — the newest file.
+#[test]
+fn the_same_conversation_under_two_paths_is_listed_once() {
+    let _serial = serial();
+    reset_for_tests();
+    let t = two_accounts();
+    let key = claude_project_key(&t.cwd);
+    let main_file = t.homes.claude.clone().unwrap().join(format!("projects/{key}/s-twice.jsonl"));
+    write(&main_file, &[claude_line(&t.cwd, "fix the header")]);
+    let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    std::fs::File::options().write(true).open(&main_file).unwrap().set_modified(hour_ago).unwrap();
+    write(&t.account_dir.join(format!("projects/{key}/s-twice.jsonl")), &[claude_line(&t.cwd, "fix the header")]);
+    let listed = conversations(t.config.path(), "ws", &t.folder, &t.homes);
+    let twice: Vec<&Conversation> = listed.iter().filter(|c| c.cli_session_id == "s-twice").collect();
+    assert_eq!(twice.len(), 1, "listed once");
+    assert!(twice[0].updated_at > hour_ago.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64, "the newest file");
+    // Two accounts' folders have it and no row says where it ran: Main
+    // first, and the window doesn't claim it last ran there.
+    assert_eq!(twice[0].resume_account, None);
+    assert!(!twice[0].resume_last_ran_on);
+    crate::ai_accounts::test_root::set(None);
+    reset_for_tests();
+}
+
+/// Item 4 of the E3 review: a link whose project key differs from Main's
+/// only in letter case (Windows keys are matched without regard to case).
+/// On a Mac this is expressible only on a case-insensitive disk (the
+/// default); on a case-sensitive one the test has nothing to check.
+#[test]
+fn a_link_whose_key_differs_only_in_case_is_one_conversation() {
+    let _serial = serial();
+    reset_for_tests();
+    let t = two_accounts();
+    let key = claude_project_key(&t.cwd);
+    let main_project = t.homes.claude.clone().unwrap().join(format!("projects/{key}"));
+    write(&main_project.join("s-case.jsonl"), &[claude_line(&t.cwd, "fix the header")]);
+    std::fs::create_dir_all(t.account_dir.join("projects")).unwrap();
+    let other_case = key.to_uppercase();
+    assert_ne!(other_case, key);
+    crate::platform::link(&main_project, &t.account_dir.join(format!("projects/{other_case}"))).unwrap();
+    if !t.account_dir.join(format!("projects/{key}")).is_dir() {
+        // A case-sensitive disk: the CLI wouldn't find it under this key either.
+        crate::ai_accounts::test_root::set(None);
+        reset_for_tests();
+        return;
+    }
+    record_start_on(t.config.path(), "ws", "pty-acc", SessionKind::Claude, &t.cwd, Some("s-case".into()), Some(ACCOUNT.into()))
+        .unwrap();
+    record_end("pty-acc");
+    let listed = conversations(t.config.path(), "ws", &t.folder, &t.homes);
+    let found: Vec<&Conversation> = listed.iter().filter(|c| c.cli_session_id == "s-case").collect();
+    assert_eq!(found.len(), 1, "listed once");
+    assert_eq!(found[0].resume_account.as_deref(), Some(ACCOUNT));
+    assert!(found[0].resume_last_ran_on);
+    crate::ai_accounts::test_root::set(None);
+    reset_for_tests();
+}
+
+/// Item 5 of the E3 review: two workspaces on the same folder agree on
+/// where a conversation last ran — the newest row of any workspace's record
+/// wins, in Resume…, History and a tile asked for no account.
+#[test]
+fn two_workspaces_on_one_folder_agree_on_the_account_a_conversation_last_ran_on() {
+    let _serial = serial();
+    reset_for_tests();
+    let t = two_accounts();
+    let key = claude_project_key(&t.cwd);
+    let main_project = t.homes.claude.clone().unwrap().join(format!("projects/{key}"));
+    write(&main_project.join("s-both.jsonl"), &[claude_line(&t.cwd, "tidy the footer")]);
+    std::fs::create_dir_all(t.account_dir.join("projects")).unwrap();
+    crate::platform::link(&main_project, &t.account_dir.join(format!("projects/{key}"))).unwrap();
+    // On Main in workspace A, later on the account in workspace B.
+    record_start(t.config.path(), "ws-a", "pty-a", SessionKind::Claude, &t.cwd, Some("s-both".into())).unwrap();
+    record_end("pty-a");
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    record_start_on(t.config.path(), "ws-b", "pty-b", SessionKind::Claude, &t.cwd, Some("s-both".into()), Some(ACCOUNT.into()))
+        .unwrap();
+    record_end("pty-b");
+
+    for ws in ["ws-a", "ws-b"] {
+        let listed = conversations(t.config.path(), ws, &t.folder, &t.homes);
+        let c = listed.iter().find(|c| c.cli_session_id == "s-both").unwrap();
+        assert_eq!(c.resume_account.as_deref(), Some(ACCOUNT), "{ws}");
+        assert_eq!(account_of_conversation(t.config.path(), ws, &t.homes, &t.folder, "s-both").as_deref(), Some(ACCOUNT), "{ws}");
+    }
+    let history = history_all(t.config.path(), &["ws-a".to_string(), "ws-b".to_string()], &t.homes);
+    assert_eq!(history.sessions.len(), 2);
+    for s in &history.sessions {
+        assert_eq!(s.session.resume_account, Some(Some(ACCOUNT.to_string())), "{}", s.workspace_id);
+    }
     crate::ai_accounts::test_root::set(None);
     reset_for_tests();
 }

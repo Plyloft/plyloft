@@ -222,7 +222,7 @@ export function ResumeConversationSheet({
       )}
       {(() => {
         // 1.179.0 (C2): a Resume that won't run on the account for new sessions.
-        const note = current && current.kind === "claude" && !current.live ? resumeNoteFor(accountRows, resumeAccountOf(current)) : null;
+        const note = current && current.kind === "claude" && !current.live ? resumeNoteFor(accountRows, resumeAccountOf(current), current.resumeLastRanOn ?? true) : null;
         return note ? (
           <p className="resume-list-note" data-ply-resume-account="">
             {note}

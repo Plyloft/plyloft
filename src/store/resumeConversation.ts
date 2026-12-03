@@ -29,8 +29,9 @@ export interface ResumeTarget {
   titleSource?: TileTitle["titleSource"] | null;
   /** A tile that runs it now. */
   livePtyId?: string | null;
-  /** 1.179.0 (C2): the Claude account it is kept on (the row's); absent:
-   *  Main, or the one its record says. */
+  /** 1.179.0 (C2): the Claude account it resumes on. 1.180.0 (E3): the one
+   *  its conversation last ran on (`resumeAccount`); absent: Main, or the
+   *  one the records say. */
   account?: string | null;
 }
 

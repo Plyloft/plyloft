@@ -1626,9 +1626,16 @@ export type TerminalSession = {
   openAtQuit?: number;
   /** Its tile runs in this launch. */
   live: boolean;
-  /** 1.179.0 (C2): the Claude account the tile ran on; absent: Main. A
-   *  resume runs there. */
+  /** 1.179.0 (C2): the Claude account the tile ran on; absent: Main. */
   account?: string;
+  /** 1.180.0 (E3, D1): on History's and Reopen's rows, the account a resume
+   *  runs on (the one its conversation last ran on); null: Main. Absent on
+   *  other payloads: resume on `account`. */
+  resumeAccount?: string | null;
+  /** 1.180.0 (E3): `resumeAccount` is truly the account it last ran on
+   *  (false for a removed account's conversation kept in Main's folder, or
+   *  a fallback folder): only then is S22 said. */
+  resumeLastRanOn?: boolean;
 };
 
 /** QoL 1.168 (block 4, D11): by workspace, the Claude and Codex sessions open
@@ -1688,8 +1695,14 @@ export type TerminalConversation = {
   /** 1.174.0 walk G3b: the copy's folder it ran in, for a conversation of
    *  one of the project's copies; absent for the project folder's own. */
   cwd?: string;
-  /** 1.179.0 (C2): the Claude account whose folder keeps it; absent: Main. */
+  /** 1.179.0 (C2): the Claude account a resume runs on; absent: Main.
+   *  1.180.0 (E3): the one it last ran on; listed once when shared. */
   account?: string;
+  /** 1.180.0 (E3, D1): the account a resume runs on; null: Main. */
+  resumeAccount?: string | null;
+  /** 1.180.0 (E3): `resumeAccount` is truly the account it last ran on:
+   *  only then is S22 said. */
+  resumeLastRanOn?: boolean;
 };
 
 export function terminalConversations(workspaceId: string) {

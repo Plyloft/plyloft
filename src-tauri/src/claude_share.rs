@@ -2,16 +2,18 @@
 //! **primary**, Main) and a folder Plyloft added (a **secondary**).
 //!
 //! Pure folder work, with no window and no session: E4 and E5 call it and
-//! turn its [`ShareError`]s into words.
+//! turn its [`ShareError`]s and [`Recovered`]s into words.
 //!
-//! Rules this module keeps (owner, 2026-12-03, PLAN-1180 §3 and §13):
+//! Rules this module keeps (owner, 2026-12-03, PLAN-1180 §3 and §13; E1
+//! review):
 //!
-//! - **The primary is never changed**, except that a secondary's own
-//!   conversations are renamed **into** its `projects/<key>`, `plans/` or
-//!   `file-history/` (and such a folder is created there when it is
-//!   missing, so a link has somewhere to point). Nothing there is deleted,
-//!   moved or overwritten: one name clash stops the whole change before
-//!   anything moves ([`ShareError::Clash`]).
+//! - **Nothing ever leaves the primary's folder**: not by a change, not by
+//!   an undo, not by the launch pass. The only writes there are folders
+//!   made in `projects/`, `plans/` and `file-history/`, and a secondary's
+//!   own conversations renamed into them **one child at a time** (never a
+//!   whole folder). One name clash stops a key before anything of it moves
+//!   ([`ShareError::Clash`]). Once one child of a key has moved in, the key
+//!   only goes **forward**: the rest follows and the link is made.
 //! - The secondary's own `projects/<key>/memory/` is not merged: it is set
 //!   aside in `<account>/.plyloft-own/projects/<key>/` (owner's answer to Q1).
 //! - **Child folders** of the primary's `skills/`, `agents/`, `commands/`,
@@ -22,10 +24,12 @@
 //!   skipped.
 //! - **Child files** of those folders, and the primary's `settings.json` and
 //!   `CLAUDE.md`, are **copied** (Windows can't link a single file without
-//!   Developer Mode, and Mac does the same for parity). The copies are listed
-//!   in `<account>/.plyloft-share.json`, so a file deleted in the primary is
-//!   removed from the secondary, and a file the secondary made itself is
-//!   never touched.
+//!   Developer Mode, and Mac does the same for parity). Copies (with the
+//!   hash written) and links are recorded in `<account>/.plyloft-share.json`:
+//!   only those are ever removed. A copy edited since it was written is
+//!   moved to `<account>/.plyloft-own/edited/<stamp>/`, never deleted and
+//!   never written over unseen; then the primary's version is written (the
+//!   primary rules).
 //! - What the secondary had of its own when it started using the primary's
 //!   things is **set aside** in `<account>/.plyloft-own/`, never deleted, and
 //!   comes back when it stops ([`SharePair::use_main`] with `false`).
@@ -35,7 +39,9 @@
 //!   written here.
 //! - Every change of several steps is written first to a journal
 //!   (`<app-config>/ai-accounts/moves.json`, tempfile and rename, Hard rule
-//!   3). A quit half-way is put right at the next launch ([`recover`]).
+//!   3), one step per key, each dropped once done. A quit half-way is put
+//!   right at the next launch ([`recover`]). A journal or record written by
+//!   a newer Plyloft is never acted on.
 
 // E4 (Settings, launch recovery) and E5/E6 (Continue on) call this module;
 // until they are wired in, nothing outside the tests does.
@@ -43,18 +49,22 @@
 
 use std::ffi::OsString;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
+use crate::atomic::Loaded;
 use crate::platform;
 
 /// The secondary's own items, set aside, under its folder.
 pub const OWN_DIR: &str = ".plyloft-own";
-/// What this module did in a secondary's folder: on or off, and the files it
-/// copied there.
+/// Copies that were edited, set aside under [`OWN_DIR`].
+pub const EDITED_DIR: &str = "edited";
+/// What this module did in a secondary's folder: on or off, and the links
+/// and copies it made there.
 pub const STATE_FILE: &str = ".plyloft-share.json";
 /// The journal's file name, under `<app-config>/ai-accounts/`.
 pub const JOURNAL_FILE: &str = "moves.json";
@@ -100,16 +110,15 @@ pub fn main_cleanup_period_days(main: &Path) -> Option<u64> {
 
 // ── Errors ─────────────────────────────────────────────────────────────
 
-/// Why a change was refused or failed. Every one of them leaves both folders
-/// as they were, except [`ShareError::UndoFailed`], whose journal is put
-/// right at the next launch.
+/// Why a change was refused or stopped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShareError {
-    /// This name is already there: nothing moved (S17, S32, S46).
+    /// This name is already there: nothing of it moved (S17, S32, S46).
     Clash(PathBuf),
     /// This is a link to somewhere other than the primary's folder.
     LinkedElsewhere(PathBuf),
-    /// A file, or something else, where a folder is expected.
+    /// A file, or nothing, where a folder is expected (an account folder
+    /// that is gone included).
     NotAFolder(PathBuf),
     /// Not a project key or a folder name (empty, `..`, a separator).
     BadName(String),
@@ -118,11 +127,18 @@ pub enum ShareError {
     OtherDisk,
     /// A journal from an earlier change is still waiting for [`recover`].
     Pending,
-    /// A step failed; every step done before it was undone.
+    /// This file was written by a newer Plyloft: left as it is.
+    Newer(PathBuf),
+    /// A step failed before anything of it reached the primary's folder; it
+    /// was undone. Keys before it stay shared.
     Failed(String),
-    /// A step failed and undoing failed too. The journal stays, and
-    /// [`recover`] finishes the undo at the next launch.
-    UndoFailed(String),
+    /// A step failed after part of `at`'s conversations reached the
+    /// primary's folder. Nothing goes back: the journal keeps the step and
+    /// the launch pass finishes it.
+    Unfinished { at: PathBuf, why: String },
+    /// Turning off, or the launch pass, stopped part way; the journal keeps
+    /// what is left for the next launch.
+    LeftForLaunch(String),
 }
 
 impl std::fmt::Display for ShareError {
@@ -134,8 +150,12 @@ impl std::fmt::Display for ShareError {
             ShareError::BadName(n) => write!(f, "not a folder name: {n:?}"),
             ShareError::OtherDisk => write!(f, "the two folders are on different disks"),
             ShareError::Pending => write!(f, "an earlier change is still waiting to be put right"),
+            ShareError::Newer(p) => write!(f, "written by a newer Plyloft, left as it is: {}", p.display()),
             ShareError::Failed(e) => write!(f, "failed, and undone: {e}"),
-            ShareError::UndoFailed(e) => write!(f, "failed, and the undo failed too: {e}"),
+            ShareError::Unfinished { at, why } => {
+                write!(f, "{} is half shared; finished at the next launch: {why}", at.display())
+            }
+            ShareError::LeftForLaunch(e) => write!(f, "left for the next launch: {e}"),
         }
     }
 }
@@ -164,7 +184,7 @@ fn is_cross_device(e: &io::Error) -> bool {
 
 // ── Journal ────────────────────────────────────────────────────────────
 
-/// `moves.json`: the change in progress. Absent means nothing to put right.
+/// `moves.json`: the steps not yet done. Absent means nothing to put right.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Journal {
@@ -178,12 +198,14 @@ pub struct Journal {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum Step {
-    /// Make `at` (in the secondary) a link to `target` (in the primary),
-    /// after the renames in `moves`. Done once the link is there.
+    /// Make `at` (in the secondary `account`) a link to `target` (in the
+    /// primary), after the renames in `moves`. Done once the link is there.
     #[serde(rename_all = "camelCase")]
     Share {
+        account: PathBuf,
         at: PathBuf,
         target: PathBuf,
+        /// Set-asides first, then the children that go into the primary.
         #[serde(default)]
         moves: Vec<Move>,
         /// `at` was a real folder before (so an undo makes it again).
@@ -193,10 +215,6 @@ pub enum Step {
         /// undo leaves it.
         #[serde(default)]
         linked_before: bool,
-        /// `target` wasn't there and is made empty, so an undo removes it
-        /// again (only while it is still empty).
-        #[serde(default)]
-        made_target: bool,
     },
     /// Turn the use of the primary's skills and settings on or off for
     /// `account`. Put right by turning it off.
@@ -210,18 +228,40 @@ pub enum Step {
 pub struct Move {
     pub from: PathBuf,
     pub to: PathBuf,
+    /// Into the account's own `.plyloft-own/` (the only kind an undo puts
+    /// back); otherwise into the primary.
+    #[serde(default)]
+    pub aside: bool,
 }
 
-/// What [`recover`] did with each step it found.
+/// What [`recover`] did, step by step, for E4 to log or show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Recovered {
-    /// The link was made: the share stays, and so do its moves.
+    /// The link was already made: the share stays.
     Kept { at: PathBuf },
-    /// The link wasn't made: every move was put back.
+    /// Part of it had reached the primary: the rest followed and the link
+    /// was made.
+    Finished { at: PathBuf },
+    /// Nothing of it had reached the primary: the set-asides were put back.
     Undone { at: PathBuf },
     /// A change of the primary's skills and settings was half done: the
     /// account now has its own again (E4 records `usesMain: false`).
     Detached { account: PathBuf },
+    /// The step's account folder is gone: skipped, never made again.
+    AccountGone { account: PathBuf },
+    /// The journal couldn't be read and was set aside here.
+    JournalSetAside { at: PathBuf },
+    /// The journal was written by a newer Plyloft: left as it is.
+    JournalNewer { version: u32 },
+    /// After a journal that couldn't be read: this account was found half
+    /// on and was turned off from what is on disk.
+    Repaired { account: PathBuf },
+}
+
+fn step_account(step: &Step) -> &Path {
+    match step {
+        Step::Share { account, .. } | Step::UseMain { account, .. } => account,
+    }
 }
 
 fn write_journal(journal: &Path, steps: &[Step]) -> Result<(), ShareError> {
@@ -244,55 +284,99 @@ fn not_pending(journal: &Path) -> Result<(), ShareError> {
     Ok(())
 }
 
-/// The launch pass: a journal left behind by a quit half-way is put right.
-/// A share whose link was made is kept; any other is undone. A half-done
-/// change of the primary's skills and settings ends with the account using
-/// its own. An unreadable journal is set aside (`moves.json.unreadable-…`)
-/// and nothing is done; one from a newer Plyloft is left as it is.
+/// Whether the journal holds a step of `account`, so E4 refuses Remove
+/// until the launch pass has run. A journal that can't be read, or one from
+/// a newer Plyloft, counts as holding one.
+pub fn has_pending(journal: &Path, account: &Path) -> bool {
+    let bytes = match fs::read(journal) {
+        Ok(bytes) => bytes,
+        Err(e) => return e.kind() != io::ErrorKind::NotFound,
+    };
+    match serde_json::from_slice::<Journal>(&bytes) {
+        Ok(body) if body.version <= JOURNAL_VERSION => {
+            body.steps.iter().any(|step| same_path(step_account(step), account))
+        }
+        _ => true,
+    }
+}
+
+/// The launch pass. Each step left in the journal is put right: a share
+/// whose link was made is kept; one that had moved anything into the
+/// primary goes forward; any other is undone (only its set-asides move).
+/// A half-done change of the primary's skills and settings ends with the
+/// account using its own. A step whose account folder is gone is skipped.
 ///
-/// The journal is removed only when everything was put right; otherwise it
-/// stays for the next launch, and the error says what failed.
-pub fn recover(journal: &Path) -> Result<Vec<Recovered>, ShareError> {
+/// A journal that can't be read is set aside (`moves.json.unreadable-…`);
+/// then each of `accounts` (the account folders the caller knows) found half
+/// on is turned off from what is on disk ([`SharePair::repair`]). One from a
+/// newer Plyloft is left as it is.
+///
+/// What can't be put right stays in the journal for the next launch.
+pub fn recover(journal: &Path, main: &Path, accounts: &[PathBuf]) -> Result<Vec<Recovered>, ShareError> {
     let _guard = lock();
     let parse = |bytes: &[u8]| serde_json::from_slice::<Journal>(bytes).map_err(|e| e.to_string());
     let found = crate::atomic::load_or_set_aside_versioned(journal, ("version", JOURNAL_VERSION), parse)
         .map_err(ShareError::Failed)?;
-    let journal_body = match found {
-        crate::atomic::Loaded::Read(body) => body,
-        crate::atomic::Loaded::SetAside(at) => {
-            log::warn!("claude_share: unreadable journal set aside as {}", at.display());
-            return Ok(Vec::new());
+    let body = match found {
+        Loaded::Missing => return Ok(Vec::new()),
+        Loaded::Newer(version) => return Ok(vec![Recovered::JournalNewer { version }]),
+        Loaded::Read(body) if body.version > JOURNAL_VERSION => {
+            return Ok(vec![Recovered::JournalNewer { version: body.version }]);
         }
-        crate::atomic::Loaded::Missing | crate::atomic::Loaded::Newer(_) => return Ok(Vec::new()),
-    };
-    let mut out = Vec::new();
-    let mut problem: Option<String> = None;
-    for step in journal_body.steps.iter().rev() {
-        match step {
-            Step::Share { .. } => match undo_share(step, true) {
-                Ok(done) => out.push(done),
-                Err(e) => {
-                    problem.get_or_insert_with(|| e.to_string());
-                }
-            },
-            Step::UseMain { main, account, .. } => {
-                let pair = SharePair::new(main, account, journal);
-                match pair.off_inner() {
-                    Ok(()) => out.push(Recovered::Detached { account: account.clone() }),
+        Loaded::Read(body) => body,
+        Loaded::SetAside(at) => {
+            log::warn!("claude_share: unreadable journal set aside as {}", at.display());
+            let mut out = vec![Recovered::JournalSetAside { at }];
+            let mut problem = None;
+            for account in accounts {
+                match SharePair::new(main, account, journal).repair_inner() {
+                    Ok(true) => out.push(Recovered::Repaired { account: account.clone() }),
+                    Ok(false) => {}
                     Err(e) => {
-                        problem.get_or_insert_with(|| e.to_string());
+                        problem.get_or_insert(format!("{}: {e}", account.display()));
                     }
                 }
+            }
+            return match problem {
+                None => Ok(out),
+                Some(p) => Err(ShareError::LeftForLaunch(p)),
+            };
+        }
+    };
+    let mut out = Vec::new();
+    let mut left = Vec::new();
+    let mut problem = None;
+    for step in &body.steps {
+        let result = match step {
+            Step::Share { .. } => settle_share(step).map_err(|e| e.to_string()),
+            Step::UseMain { main, account, .. } => {
+                if !account.is_dir() {
+                    Ok(Recovered::AccountGone { account: account.clone() })
+                } else {
+                    SharePair::new(main, account, journal)
+                        .off_inner()
+                        .map(|()| Recovered::Detached { account: account.clone() })
+                        .map_err(|e| e.to_string())
+                }
+            }
+        };
+        match result {
+            Ok(done) => out.push(done),
+            Err(e) => {
+                problem.get_or_insert(e);
+                left.push(step.clone());
             }
         }
     }
     match problem {
         None => {
             clear_journal(journal);
-            out.reverse();
             Ok(out)
         }
-        Some(e) => Err(ShareError::UndoFailed(e)),
+        Some(e) => {
+            write_journal(journal, &left)?;
+            Err(ShareError::LeftForLaunch(e))
+        }
     }
 }
 
@@ -306,17 +390,65 @@ struct State {
     /// The account uses the primary's skills and settings.
     #[serde(default)]
     on: bool,
-    /// Files this module copied into the account, `/`-separated, relative
-    /// to it (`settings.json`, `agents/x.md`). Written before the copy, so
-    /// it never misses one.
+    /// Files this module copied into the account, with the hash written.
+    /// Recorded before the copy, so none is ever unrecorded.
     #[serde(default)]
-    copied: Vec<String>,
+    copies: Vec<Copied>,
+    /// Links this module made (`skills/x`); only these are ever removed.
+    #[serde(default)]
+    links: Vec<String>,
     /// Kind folders (`skills`, …) this module made, removed again when off
     /// leaves them empty.
     #[serde(default)]
     made_dirs: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct Copied {
+    /// `/`-separated, relative to the account: `settings.json`, `agents/x.md`.
+    path: String,
+    /// SHA-256 of the bytes written, lowercase hex.
+    sha256: String,
+}
+
+impl State {
+    fn copy(&self, rel: &str) -> Option<&Copied> {
+        self.copies.iter().find(|c| c.path == rel)
+    }
+
+    fn set_copy(&mut self, rel: &str, sha256: String) {
+        match self.copies.iter_mut().find(|c| c.path == rel) {
+            Some(c) => c.sha256 = sha256,
+            None => self.copies.push(Copied { path: rel.to_string(), sha256 }),
+        }
+    }
+
+    /// Only entries that name a place this module may write: a top file,
+    /// or `<kind>/<name>` with a plain shared name. Anything else (a path
+    /// that could leave the account folder) is dropped.
+    fn sanitized(mut self) -> State {
+        let before = (self.copies.len(), self.links.len(), self.made_dirs.len());
+        self.copies.retain(|c| valid_rel(&c.path));
+        self.links.retain(|l| l.contains('/') && valid_rel(l));
+        self.made_dirs.retain(|d| LINKED_KINDS.contains(&d.as_str()));
+        if before != (self.copies.len(), self.links.len(), self.made_dirs.len()) {
+            log::warn!("claude_share: entries naming no place of this account were skipped");
+        }
+        self
+    }
+}
+
+fn valid_rel(rel: &str) -> bool {
+    let parts: Vec<&str> = rel.split('/').collect();
+    match parts.as_slice() {
+        [file] => COPIED_FILES.contains(file),
+        [kind, name] => LINKED_KINDS.contains(kind) && check_name(name).is_ok() && shared_child(name),
+        _ => false,
+    }
+}
+
+/// A recorded relative path; only ever called on a [`valid_rel`] one.
 fn rel_path(rel: &str) -> PathBuf {
     rel.split('/').collect()
 }
@@ -346,7 +478,7 @@ pub(crate) mod test_hooks {
     }
 
     /// The `n`th step from now (0 = the first) fails. With `crash`, the
-    /// change stops there as a quit would: no undo, the journal stays.
+    /// change stops there as a quit would: nothing more, the journal stays.
     pub fn arm(n: usize, crash: bool) {
         DONE.with(|c| c.set(0));
         STOP_AT.with(|c| c.set(Some(n)));
@@ -363,6 +495,11 @@ pub(crate) mod test_hooks {
     /// Whether the armed step was reached.
     pub fn fired() -> bool {
         FIRED.with(|c| c.get())
+    }
+
+    /// Steps counted since [`arm`].
+    pub fn steps_done() -> usize {
+        DONE.with(|c| c.get())
     }
 
     pub(super) fn checkpoint() -> std::io::Result<()> {
@@ -399,7 +536,7 @@ fn checkpoint() -> io::Result<()> {
     }
 }
 
-/// Tests: the change stopped as a quit would; leave the journal.
+/// Tests: the change stopped as a quit would; do nothing more.
 fn crashed() -> bool {
     #[cfg(test)]
     {
@@ -411,7 +548,7 @@ fn crashed() -> bool {
     }
 }
 
-// ── Paths and links ────────────────────────────────────────────────────
+// ── Paths, links, hashes ───────────────────────────────────────────────
 
 fn exists_here(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
@@ -553,7 +690,7 @@ fn volume_of(path: &Path) -> Option<String> {
 }
 
 /// Both on one disk, so a rename moves between them. Unknown reads as yes:
-/// the rename itself then says no, and the change is undone.
+/// the rename itself then says no.
 fn same_disk(a: &Path, b: &Path) -> bool {
     match (volume_of(a), volume_of(b)) {
         (Some(x), Some(y)) => x == y,
@@ -586,22 +723,50 @@ fn move_entry(from: &Path, to: &Path) -> io::Result<()> {
     platform::rename(from, to)
 }
 
-/// Put `src`'s bytes at `dst` through a temporary file and a rename, so a
-/// session never reads half a file.
-fn copy_atomic(src: &Path, dst: &Path) -> io::Result<()> {
-    checkpoint()?;
-    let bytes = fs::read(src)?;
-    let name = dst.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let tmp = dst.with_file_name(format!("{name}.{}{}", std::process::id(), crate::atomic::TEMP_SUFFIX));
-    let written = fs::write(&tmp, &bytes).and_then(|()| platform::rename(&tmp, dst));
-    if written.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    written
+fn sha_bytes(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn sha_of(path: &Path) -> Option<String> {
+    fs::read(path).ok().map(|bytes| sha_bytes(&bytes))
 }
 
 fn same_bytes(a: &Path, b: &Path) -> bool {
     matches!((fs::read(a), fs::read(b)), (Ok(x), Ok(y)) if x == y)
+}
+
+/// A name for one change's set-aside edited copies.
+fn stamp() -> String {
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    ms.to_string()
+}
+
+/// Put `bytes` at `dst` through a temporary file made new (`create_new`,
+/// which never opens through a link already there) and a rename, so a
+/// session never reads half a file.
+fn write_new_then_rename(dst: &Path, bytes: &[u8]) -> io::Result<()> {
+    checkpoint()?;
+    let parent = dst.parent().ok_or_else(|| io::Error::other("no folder"))?;
+    let name = dst.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut n = 0u32;
+    let (tmp, mut file) = loop {
+        let tmp = parent.join(format!("{name}.{}-{n}{}", std::process::id(), crate::atomic::TEMP_SUFFIX));
+        match fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(file) => break (tmp, file),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && n < 100 => n += 1,
+            Err(e) => return Err(e),
+        }
+    };
+    let written = file.write_all(bytes).and_then(|()| file.flush());
+    drop(file);
+    let result = written.and_then(|()| platform::rename(&tmp, dst));
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
 }
 
 // ── Shares: projects and the conversation side ─────────────────────────
@@ -622,75 +787,80 @@ pub enum KeyState {
 /// The step that makes `at` a link to `target`, or `None` when it already
 /// is one and `target` is there. Every name is checked here, before
 /// anything moves.
-fn plan_share(at: &Path, target: &Path, memory_aside: Option<&Path>) -> Result<Option<Step>, ShareError> {
-    let step = |moves: Vec<Move>, was_folder: bool, linked_before: bool, made_target: bool| Step::Share {
+fn plan_share(
+    account: &Path,
+    at: &Path,
+    target: &Path,
+    memory_aside: Option<&Path>,
+) -> Result<Option<Step>, ShareError> {
+    let step = |moves: Vec<Move>, was_folder: bool, linked_before: bool| Step::Share {
+        account: account.to_path_buf(),
         at: at.to_path_buf(),
         target: target.to_path_buf(),
         moves,
         was_folder,
         linked_before,
-        made_target,
     };
     let meta = match fs::symlink_metadata(at) {
         Ok(meta) => meta,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            return Ok(Some(step(Vec::new(), false, false, !exists_here(target))));
-        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Some(step(Vec::new(), false, false))),
         Err(e) => return Err(failed(e)),
     };
     if meta.file_type().is_symlink() {
         if !points_to(at, target) {
             return Err(ShareError::LinkedElsewhere(at.to_path_buf()));
         }
-        return Ok((!target.is_dir()).then(|| step(Vec::new(), false, true, true)));
+        return Ok((!target.is_dir()).then(|| step(Vec::new(), false, true)));
     }
     if !meta.is_dir() {
         return Err(ShareError::NotAFolder(at.to_path_buf()));
     }
+    match fs::symlink_metadata(target) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(failed(e)),
+        Ok(_) if target.is_dir() => {}
+        Ok(_) => return Err(ShareError::NotAFolder(target.to_path_buf())),
+    }
     if !same_disk(at, target) {
         return Err(ShareError::OtherDisk);
     }
-    let mut moves = Vec::new();
-    let mut rest = Vec::new();
+    let mut asides = Vec::new();
+    let mut children = Vec::new();
     for name in entries(at).map_err(failed)? {
         match memory_aside {
-            Some(aside) if name == MEMORY => moves.push(Move { from: at.join(&name), to: free_name(aside) }),
-            _ => rest.push(name),
-        }
-    }
-    match fs::symlink_metadata(target) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            moves.push(Move { from: at.to_path_buf(), to: target.to_path_buf() });
-        }
-        Err(e) => return Err(failed(e)),
-        Ok(_) if target.is_dir() => {
-            for name in rest {
+            Some(aside) if name == MEMORY => {
+                asides.push(Move { from: at.join(&name), to: free_name(aside), aside: true });
+            }
+            _ => {
                 let to = target.join(&name);
                 if exists_here(&to) {
                     return Err(ShareError::Clash(to));
                 }
-                moves.push(Move { from: at.join(&name), to });
+                children.push(Move { from: at.join(&name), to, aside: false });
             }
         }
-        Ok(_) => return Err(ShareError::NotAFolder(target.to_path_buf())),
     }
-    Ok(Some(step(moves, true, false, false)))
+    asides.extend(children);
+    Ok(Some(step(asides, true, false)))
 }
 
+/// Do a share, or finish one: the target folder made, every move not yet
+/// done, `at` (empty by now) removed, the link made. Safe to run again.
 fn execute_share(step: &Step) -> io::Result<()> {
     let Step::Share { at, target, moves, .. } = step else { return Ok(()) };
-    for mv in moves {
-        move_entry(&mv.from, &mv.to)?;
-    }
-    if is_real_dir(at) {
-        // Empty by now; a file written into it meanwhile stops the change
-        // here, and the undo puts everything back.
-        checkpoint()?;
-        fs::remove_dir(at)?;
-    }
     if !target.is_dir() {
         checkpoint()?;
         fs::create_dir_all(target)?;
+    }
+    for mv in moves {
+        if exists_here(&mv.from) {
+            move_entry(&mv.from, &mv.to)?;
+        }
+    }
+    if is_real_dir(at) {
+        // A file written into it meanwhile stops the share here.
+        checkpoint()?;
+        fs::remove_dir(at)?;
     }
     if !points_to(at, target) {
         checkpoint()?;
@@ -702,26 +872,40 @@ fn execute_share(step: &Step) -> io::Result<()> {
     Ok(())
 }
 
-/// Undo a share. With `keep_linked` (the launch pass), a share whose link
-/// was made is kept as it is. Every rename is put back only when it was
-/// done (its `to` is there and its `from` isn't), so this is safe at any
-/// point and twice.
-fn undo_share(step: &Step, keep_linked: bool) -> io::Result<Recovered> {
-    let Step::Share { at, target, moves, was_folder, linked_before, made_target } = step else {
+/// Put a share that stopped part way right: kept when its link is there,
+/// finished when anything of it reached the primary, else undone. Nothing
+/// leaves the primary either way. A step whose account is gone is skipped.
+fn settle_share(step: &Step) -> io::Result<Recovered> {
+    let Step::Share { account, at, target, moves, .. } = step else {
         return Err(io::Error::other("not a share"));
     };
-    if points_to(at, target) && target.is_dir() && keep_linked {
+    if !account.is_dir() {
+        return Ok(Recovered::AccountGone { account: account.clone() });
+    }
+    if points_to(at, target) && target.is_dir() {
         return Ok(Recovered::Kept { at: at.clone() });
     }
-    if points_to(at, target) && !*linked_before {
+    let moved_in = moves.iter().any(|m| !m.aside && exists_here(&m.to) && !exists_here(&m.from));
+    if moved_in {
+        execute_share(step)?;
+        Ok(Recovered::Finished { at: at.clone() })
+    } else {
+        undo_share(step)?;
+        Ok(Recovered::Undone { at: at.clone() })
+    }
+}
+
+/// Undo a share that moved nothing into the primary: its set-asides come
+/// back and a link it made goes. The primary is not touched (a folder made
+/// there stays).
+fn undo_share(step: &Step) -> io::Result<()> {
+    let Step::Share { at, target, moves, was_folder, linked_before, .. } = step else {
+        return Err(io::Error::other("not a share"));
+    };
+    if !*linked_before && points_to(at, target) {
         platform::remove_link(at)?;
     }
-    if *made_target {
-        // Only an empty folder this change made; anything written into it
-        // since keeps it.
-        let _ = fs::remove_dir(target);
-    }
-    for mv in moves.iter().rev() {
+    for mv in moves.iter().rev().filter(|m| m.aside) {
         if exists_here(&mv.to) && !exists_here(&mv.from) {
             if let Some(parent) = mv.from.parent() {
                 fs::create_dir_all(parent)?;
@@ -733,7 +917,7 @@ fn undo_share(step: &Step, keep_linked: bool) -> io::Result<Recovered> {
     if *was_folder && !exists_here(at) {
         fs::create_dir_all(at)?;
     }
-    Ok(Recovered::Undone { at: at.clone() })
+    Ok(())
 }
 
 /// After a set-aside was put back: the `.plyloft-own/…` folders it made,
@@ -749,42 +933,49 @@ fn prune_own_parents(path: &Path) {
     }
 }
 
-/// Journal, run every step, and on a failure undo every step (the one that
-/// failed included), last first.
+/// Journal the steps, then do them one by one, each dropped from the
+/// journal once done. A failure on a step: when nothing of it reached the
+/// primary it is undone and the later steps are not started ([`Failed`]);
+/// otherwise it is tried forward once more, and if that fails too it stays
+/// in the journal for the launch pass ([`Unfinished`]). Steps before it stay
+/// shared either way.
+///
+/// [`Failed`]: ShareError::Failed
+/// [`Unfinished`]: ShareError::Unfinished
 fn run_batch(journal: &Path, steps: Vec<Step>) -> Result<(), ShareError> {
     if steps.is_empty() {
         return Ok(());
     }
     write_journal(journal, &steps)?;
-    let mut failure = None;
-    let mut reached = 0;
     for (i, step) in steps.iter().enumerate() {
-        reached = i;
-        if let Err(e) = execute_share(step) {
-            failure = Some(e);
-            break;
+        if let Err(error) = execute_share(step) {
+            if crashed() {
+                return Err(failed(error));
+            }
+            let at = match step {
+                Step::Share { at, .. } => at.clone(),
+                Step::UseMain { account, .. } => account.clone(),
+            };
+            match settle_share(step) {
+                Ok(Recovered::Undone { .. }) | Ok(Recovered::AccountGone { .. }) => {
+                    clear_journal(journal);
+                    return Err(failed(error));
+                }
+                Ok(_) => {}
+                Err(again) => {
+                    write_journal(journal, std::slice::from_ref(step))?;
+                    return Err(ShareError::Unfinished { at, why: format!("{error}; then: {again}") });
+                }
+            }
         }
-    }
-    let Some(error) = failure else {
-        clear_journal(journal);
-        return Ok(());
-    };
-    if crashed() {
-        return Err(failed(error));
-    }
-    let mut undo_error = None;
-    for step in steps[..=reached].iter().rev() {
-        if let Err(e) = undo_share(step, false) {
-            undo_error.get_or_insert(e);
-        }
-    }
-    match undo_error {
-        Some(u) => Err(ShareError::UndoFailed(format!("{error}; undo: {u}"))),
-        None => {
+        let rest = &steps[i + 1..];
+        if rest.is_empty() {
             clear_journal(journal);
-            Err(failed(error))
+        } else {
+            write_journal(journal, rest)?;
         }
     }
+    Ok(())
 }
 
 // ── The pair ───────────────────────────────────────────────────────────
@@ -798,15 +989,26 @@ pub struct SharePair {
     pub journal: PathBuf,
 }
 
-/// What [`SharePair::off_inner`] will do, worked out before it does any of
-/// it, so a clash changes nothing.
+/// What turning off will do, worked out before it does any of it, so a
+/// clash changes nothing.
 #[derive(Default)]
 struct OffPlan {
     links: Vec<PathBuf>,
-    copies: Vec<PathBuf>,
+    /// The copy, its recorded path and the hash written.
+    copies: Vec<(PathBuf, String, String)>,
     clear_before: Vec<PathBuf>,
     restores: Vec<Move>,
     clear_after: Vec<PathBuf>,
+}
+
+/// What the refresh does with one of the primary's files.
+#[derive(PartialEq)]
+enum CopyAction {
+    Write,
+    /// The copy there was edited since it was written: set it aside first.
+    AsideThenWrite,
+    /// It already holds the primary's bytes: only the record changes.
+    Record,
 }
 
 impl SharePair {
@@ -822,13 +1024,23 @@ impl SharePair {
         self.account.join(STATE_FILE)
     }
 
-    fn read_state(&self) -> State {
-        match crate::atomic::load_or_set_aside::<State>(&self.state_path()) {
-            Ok(found) => found.unwrap_or_default(),
-            Err(e) => {
-                log::warn!("claude_share: {e}");
-                State::default()
-            }
+    fn account_there(&self) -> Result<(), ShareError> {
+        if is_real_dir(&self.account) {
+            Ok(())
+        } else {
+            Err(ShareError::NotAFolder(self.account.clone()))
+        }
+    }
+
+    fn read_state(&self) -> Result<State, ShareError> {
+        let path = self.state_path();
+        let parse = |bytes: &[u8]| serde_json::from_slice::<State>(bytes).map_err(|e| e.to_string());
+        match crate::atomic::load_or_set_aside_versioned(&path, ("version", STATE_VERSION), parse) {
+            Ok(Loaded::Read(state)) if state.version > STATE_VERSION => Err(ShareError::Newer(path)),
+            Ok(Loaded::Read(state)) => Ok(state.sanitized()),
+            Ok(Loaded::Newer(_)) => Err(ShareError::Newer(path)),
+            Ok(Loaded::Missing | Loaded::SetAside(_)) => Ok(State::default()),
+            Err(e) => Err(ShareError::Failed(e)),
         }
     }
 
@@ -838,11 +1050,17 @@ impl SharePair {
         crate::atomic::write_atomic_json(&self.state_path(), &state).map_err(io::Error::other)
     }
 
+    /// Move an edited copy to `.plyloft-own/edited/<stamp>/<rel>`.
+    fn set_aside_edited(&self, path: &Path, rel: &Path, stamp: &str) -> io::Result<()> {
+        let to = free_name(&self.own_dir().join(EDITED_DIR).join(stamp).join(rel));
+        move_entry(path, &to)
+    }
+
     /// Whether the account uses the primary's skills and settings, as this
     /// module last left it.
     pub fn is_using_main(&self) -> bool {
         let _guard = lock();
-        self.read_state().on
+        self.read_state().is_ok_and(|s| s.on)
     }
 
     /// What the secondary has for project `key`.
@@ -866,12 +1084,14 @@ impl SharePair {
     /// Share each of `keys` (the session's project keys: as written and
     /// canonical; card copies' keys too): the secondary's
     /// `projects/<key>` becomes a link to the primary's. Its own
-    /// conversations are renamed into the primary's folder first, and its
-    /// own `memory/` is set aside in `.plyloft-own/projects/<key>/`. A key
-    /// already linked into the primary's does nothing; a link to anywhere
-    /// else is refused. One clash anywhere moves nothing at all.
+    /// conversations are renamed into the primary's folder one by one first,
+    /// and its own `memory/` is set aside in `.plyloft-own/projects/<key>/`.
+    /// A key already linked into the primary's does nothing; a link to
+    /// anywhere else is refused. Every name is checked first: one clash
+    /// moves nothing at all.
     pub fn link_projects(&self, keys: &[String]) -> Result<(), ShareError> {
         let _guard = lock();
+        self.account_there()?;
         not_pending(&self.journal)?;
         let mine = self.account.join(PROJECTS);
         let main = self.main.join(PROJECTS);
@@ -886,7 +1106,7 @@ impl SharePair {
             seen.push(at_name.clone());
             let target_name = find_child(&main, &at_name).unwrap_or_else(|| at_name.clone());
             let aside = self.own_dir().join(PROJECTS).join(&at_name).join(MEMORY);
-            if let Some(step) = plan_share(&mine.join(&at_name), &main.join(&target_name), Some(&aside))? {
+            if let Some(step) = plan_share(&self.account, &mine.join(&at_name), &main.join(&target_name), Some(&aside))? {
                 steps.push(step);
             }
         }
@@ -899,10 +1119,11 @@ impl SharePair {
     /// using the primary's skills and settings.
     pub fn link_conversation_side(&self) -> Result<(), ShareError> {
         let _guard = lock();
+        self.account_there()?;
         not_pending(&self.journal)?;
         let mut steps = Vec::new();
         for name in CONVERSATION_SIDE {
-            if let Some(step) = plan_share(&self.account.join(name), &self.main.join(name), None)? {
+            if let Some(step) = plan_share(&self.account, &self.account.join(name), &self.main.join(name), None)? {
                 steps.push(step);
             }
         }
@@ -921,7 +1142,7 @@ impl SharePair {
                 continue;
             }
             let name = name.to_string_lossy();
-            let project = name.find(WORKTREE_KEY_MARK).map_or(&*name, |at| &name[..at]).to_string();
+            let project = name.find(WORKTREE_KEY_MARK).map_or(&*name, |end| &name[..end]).to_string();
             if !projects.iter().any(|p| same_name(p, &project)) {
                 projects.push(project);
             }
@@ -932,43 +1153,127 @@ impl SharePair {
     /// On: the account's own skills, agents, commands, rules, output styles,
     /// `settings.json` and `CLAUDE.md` are set aside in `.plyloft-own/`;
     /// then each of the primary's child folders is linked and each child
-    /// file, `settings.json` and `CLAUDE.md` copied. Off: those links and
-    /// copies are removed (links as links) and what was set aside comes
-    /// back. Shared conversations stay shared either way. One clash changes
-    /// nothing (S32, S46). E4 refuses it while sessions run on the account
-    /// (S33).
+    /// file, `settings.json` and `CLAUDE.md` copied. Off: the links and
+    /// copies this module recorded are removed (links as links; an edited
+    /// copy set aside in `.plyloft-own/edited/`) and what was set aside
+    /// comes back. Shared conversations stay shared either way. One clash
+    /// changes nothing (S32, S46). E4 refuses it while sessions run on the
+    /// account (S33).
     pub fn use_main(&self, on: bool) -> Result<(), ShareError> {
         let _guard = lock();
+        self.account_there()?;
         not_pending(&self.journal)?;
         if on {
-            self.use_main_on()
-        } else {
-            let plan = self.off_plan(&self.read_state())?;
-            write_journal(&self.journal, &[self.use_main_step(false)])?;
-            match self.run_off(plan) {
-                Ok(()) => {
-                    clear_journal(&self.journal);
-                    Ok(())
-                }
-                // The journal stays: the launch pass finishes turning it off.
-                Err(e) => Err(ShareError::UndoFailed(e.to_string())),
-            }
+            return self.use_main_on();
         }
+        let plan = self.off_plan(&self.read_state()?)?;
+        write_journal(&self.journal, &[self.use_main_step(false)])?;
+        match self.run_off(plan) {
+            Ok(()) => {
+                clear_journal(&self.journal);
+                Ok(())
+            }
+            // The journal stays: the launch pass finishes turning it off.
+            Err(e) => Err(ShareError::LeftForLaunch(e.to_string())),
+        }
+    }
+
+    /// After a journal that couldn't be read ([`recover`] calls it for the
+    /// accounts it is given): an account found half on (items set aside in
+    /// `.plyloft-own/` while its record doesn't say on) is turned off from
+    /// what is on disk. Links into the primary's folders go, files equal to
+    /// the primary's go, the set-aside items come back, and anything in
+    /// their way is set aside in `.plyloft-own/edited/`. `Ok(false)` when
+    /// there was nothing to do.
+    pub fn repair(&self) -> Result<bool, ShareError> {
+        let _guard = lock();
+        self.repair_inner()
+    }
+
+    fn repair_inner(&self) -> Result<bool, ShareError> {
+        if !is_real_dir(&self.account) {
+            return Ok(false);
+        }
+        let state = self.read_state()?;
+        let own = self.own_dir();
+        let has_aside = LINKED_KINDS.iter().chain(COPIED_FILES.iter()).any(|n| exists_here(&own.join(n)));
+        if state.on || !has_aside {
+            return Ok(false);
+        }
+        let stamp = stamp();
+        let run = || -> io::Result<()> {
+            for kind in LINKED_KINDS {
+                let src = self.main.join(kind);
+                let dst = self.account.join(kind);
+                if is_real_dir(&dst) {
+                    for name in entries(&dst)? {
+                        let path = dst.join(&name);
+                        if points_into(&path, &src) {
+                            checkpoint()?;
+                            platform::remove_link(&path)?;
+                        } else if is_real_file(&path) && same_bytes(&path, &src.join(&name)) {
+                            checkpoint()?;
+                            fs::remove_file(&path)?;
+                        }
+                    }
+                }
+                let aside = own.join(kind);
+                if is_real_dir(&aside) {
+                    for name in entries(&aside)? {
+                        let to = dst.join(&name);
+                        if exists_here(&to) {
+                            self.set_aside_edited(&to, &Path::new(kind).join(&name), &stamp)?;
+                        }
+                        move_entry(&aside.join(&name), &to)?;
+                    }
+                    let _ = fs::remove_dir(&aside);
+                } else if exists_here(&aside) {
+                    if is_real_dir(&dst) && entries(&dst)?.is_empty() {
+                        fs::remove_dir(&dst)?;
+                    } else if exists_here(&dst) {
+                        self.set_aside_edited(&dst, Path::new(kind), &stamp)?;
+                    }
+                    move_entry(&aside, &dst)?;
+                }
+            }
+            for file in COPIED_FILES {
+                let dst = self.account.join(file);
+                if is_real_file(&dst) && same_bytes(&dst, &self.main.join(file)) {
+                    checkpoint()?;
+                    fs::remove_file(&dst)?;
+                }
+                let aside = own.join(file);
+                if exists_here(&aside) {
+                    if exists_here(&dst) {
+                        self.set_aside_edited(&dst, Path::new(file), &stamp)?;
+                    }
+                    move_entry(&aside, &dst)?;
+                }
+            }
+            let _ = fs::remove_dir(&own);
+            match fs::remove_file(self.state_path()) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            }
+        };
+        run().map_err(failed)?;
+        Ok(true)
     }
 
     fn use_main_step(&self, on: bool) -> Step {
         Step::UseMain { main: self.main.clone(), account: self.account.clone(), on }
     }
 
-    /// A child of the account's `kind` folder that this module put there:
-    /// a link into the primary's `kind`, or a listed copy.
+    /// A child of the account's `kind` folder that this module put there and
+    /// recorded: a link into the primary's `kind`, or a copy.
     fn is_ours(&self, state: &State, kind: &str, path: &Path, name: &str) -> bool {
-        points_into(path, &self.main.join(kind))
-            || (state.copied.iter().any(|c| c == &format!("{kind}/{name}")) && is_real_file(path))
+        let rel = format!("{kind}/{name}");
+        (state.links.contains(&rel) && points_into(path, &self.main.join(kind)))
+            || (state.copy(&rel).is_some() && is_real_file(path))
     }
 
     fn use_main_on(&self) -> Result<(), ShareError> {
-        let state = self.read_state();
+        let state = self.read_state()?;
         let own = self.own_dir();
         let mut moves = Vec::new();
         for kind in LINKED_KINDS {
@@ -985,7 +1290,7 @@ impl SharePair {
                     if exists_here(&to) {
                         return Err(ShareError::Clash(to));
                     }
-                    moves.push(Move { from, to });
+                    moves.push(Move { from, to, aside: true });
                 }
             } else {
                 // A whole folder that is a link, or a file: set aside as it is.
@@ -993,26 +1298,26 @@ impl SharePair {
                 if exists_here(&to) {
                     return Err(ShareError::Clash(to));
                 }
-                moves.push(Move { from: dir, to });
+                moves.push(Move { from: dir, to, aside: true });
             }
         }
         for file in COPIED_FILES {
             let from = self.account.join(file);
-            if !exists_here(&from) || (state.copied.iter().any(|c| c == file) && is_real_file(&from)) {
+            if !exists_here(&from) || (state.copy(file).is_some() && is_real_file(&from)) {
                 continue;
             }
             let to = own.join(file);
             if exists_here(&to) {
                 return Err(ShareError::Clash(to));
             }
-            moves.push(Move { from, to });
+            moves.push(Move { from, to, aside: true });
         }
         write_journal(&self.journal, &[self.use_main_step(true)])?;
         let done = (|| -> io::Result<()> {
             for mv in &moves {
                 move_entry(&mv.from, &mv.to)?;
             }
-            let mut state = self.read_state();
+            let mut state = self.read_state().map_err(|e| io::Error::other(e.to_string()))?;
             state.on = true;
             checkpoint()?;
             self.write_state(&state)?;
@@ -1033,14 +1338,14 @@ impl SharePair {
                 clear_journal(&self.journal);
                 Err(failed(error))
             }
-            Err(u) => Err(ShareError::UndoFailed(format!("{error}; undo: {u}"))),
+            Err(u) => Err(ShareError::LeftForLaunch(format!("{error}; turning it off again: {u}"))),
         }
     }
 
     /// Turn the use of the primary's things off, whatever state a change
     /// left: safe at any point and twice.
     fn off_inner(&self) -> Result<(), ShareError> {
-        let plan = self.off_plan(&self.read_state())?;
+        let plan = self.off_plan(&self.read_state()?)?;
         self.run_off(plan).map_err(failed)
     }
 
@@ -1056,11 +1361,12 @@ impl SharePair {
                 all = entries(&dst).map_err(failed)?;
                 for name in &all {
                     let path = dst.join(name);
-                    if points_into(&path, &self.main.join(kind)) {
+                    let rel = format!("{kind}/{}", name.to_string_lossy());
+                    if state.links.contains(&rel) && points_into(&path, &self.main.join(kind)) {
                         plan.links.push(path);
                         ours.push(name.clone());
-                    } else if self.is_ours(state, kind, &path, &name.to_string_lossy()) {
-                        plan.copies.push(path);
+                    } else if let Some(copied) = state.copy(&rel).filter(|_| is_real_file(&path)) {
+                        plan.copies.push((path, rel, copied.sha256.clone()));
                         ours.push(name.clone());
                     }
                 }
@@ -1080,7 +1386,7 @@ impl SharePair {
                         if exists_here(&to) && !ours.contains(&name) {
                             return Err(ShareError::Clash(to));
                         }
-                        plan.restores.push(Move { from: aside.join(&name), to });
+                        plan.restores.push(Move { from: aside.join(&name), to, aside: false });
                     }
                     plan.clear_after.push(aside);
                 }
@@ -1091,22 +1397,22 @@ impl SharePair {
                         }
                         plan.clear_before.push(dst.clone());
                     }
-                    plan.restores.push(Move { from: aside, to: dst });
+                    plan.restores.push(Move { from: aside, to: dst, aside: false });
                 }
             }
         }
         for file in COPIED_FILES {
             let dst = self.account.join(file);
-            let ours = state.copied.iter().any(|c| c == file) && is_real_file(&dst);
-            if ours {
-                plan.copies.push(dst.clone());
+            let copied = state.copy(file).filter(|_| is_real_file(&dst));
+            if let Some(copied) = copied {
+                plan.copies.push((dst.clone(), file.to_string(), copied.sha256.clone()));
             }
             let aside = own.join(file);
             if exists_here(&aside) {
-                if exists_here(&dst) && !ours {
+                if exists_here(&dst) && copied.is_none() {
                     return Err(ShareError::Clash(dst));
                 }
-                plan.restores.push(Move { from: aside, to: dst });
+                plan.restores.push(Move { from: aside, to: dst, aside: false });
             }
         }
         plan.clear_after.push(own);
@@ -1114,20 +1420,31 @@ impl SharePair {
     }
 
     fn run_off(&self, plan: OffPlan) -> io::Result<()> {
+        let stamp = stamp();
         for link in &plan.links {
-            checkpoint()?;
-            platform::remove_link(link)?;
+            if is_link(link) {
+                checkpoint()?;
+                platform::remove_link(link)?;
+            }
         }
-        for copy in &plan.copies {
-            checkpoint()?;
-            fs::remove_file(copy)?;
+        for (path, rel, sha256) in &plan.copies {
+            if !is_real_file(path) {
+                continue;
+            }
+            if sha_of(path).as_deref() == Some(sha256.as_str()) {
+                checkpoint()?;
+                fs::remove_file(path)?;
+            } else {
+                self.set_aside_edited(path, &rel_path(rel), &stamp)?;
+            }
         }
         // Recorded before anything comes back, so a second pass never takes
         // a restored file of the account's own for a copy. `madeDirs` stays
         // until the end, so a second pass still clears the folders made.
-        let mut state = self.read_state();
+        let mut state = self.read_state().map_err(|e| io::Error::other(e.to_string()))?;
         state.on = false;
-        state.copied.clear();
+        state.copies.clear();
+        state.links.clear();
         checkpoint()?;
         self.write_state(&state)?;
         for dir in &plan.clear_before {
@@ -1139,7 +1456,7 @@ impl SharePair {
         }
         for dir in &plan.clear_after {
             // Only when empty: `.plyloft-own/projects/` (set-aside memory)
-            // stays.
+            // and `.plyloft-own/edited/` stay.
             let _ = fs::remove_dir(dir);
         }
         // Off leaves no record behind: absent reads as off.
@@ -1149,12 +1466,12 @@ impl SharePair {
         }
     }
 
-    /// Bring the links up to date (§3.4): a link for each new child folder of
-    /// the primary's, a copy for each child file, a broken link into the
-    /// primary's removed, a copy whose file the primary no longer has
-    /// removed. A real file or folder of the account's own is never touched.
-    /// Nothing when the account doesn't use the primary's things. Returns
-    /// what failed, for the log.
+    /// Bring the links and copies up to date (§3.4): a link for each new
+    /// child folder of the primary's, a copy for each child file, a broken
+    /// link this module made removed, a copy whose file the primary no
+    /// longer has removed (set aside when edited). A file or folder of the
+    /// account's own is never touched. Nothing when the account doesn't use
+    /// the primary's things. Returns what failed, for the log.
     pub fn refresh(&self) -> Vec<String> {
         let _guard = lock();
         if exists_here(&self.journal) {
@@ -1177,21 +1494,45 @@ impl SharePair {
 
     fn refresh_inner(&self, top_files: bool) -> Vec<String> {
         let mut problems = Vec::new();
-        let mut state = self.read_state();
+        if !is_real_dir(&self.account) {
+            return vec![format!("{} is gone", self.account.display())];
+        }
+        let mut state = match self.read_state() {
+            Ok(state) => state,
+            Err(e) => return vec![e.to_string()],
+        };
         if !state.on {
             return problems;
         }
-        let mut copies: Vec<(PathBuf, PathBuf, String)> = Vec::new();
-        let mut consider_copy = |state: &State, src: PathBuf, dst: PathBuf, rel: String| {
-            let listed = state.copied.iter().any(|c| c == &rel);
+        let stamp = stamp();
+        let mut new_links: Vec<(PathBuf, PathBuf, String)> = Vec::new();
+        let mut writes: Vec<(Vec<u8>, PathBuf, String, CopyAction)> = Vec::new();
+        let mut plan_copy = |state: &State, problems: &mut Vec<String>, src: &Path, dst: PathBuf, rel: String| {
+            let bytes = match fs::read(src) {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    problems.push(format!("{}: {e}", src.display()));
+                    return;
+                }
+            };
             match fs::symlink_metadata(&dst) {
-                Err(e) if e.kind() == io::ErrorKind::NotFound => copies.push((src, dst, rel)),
-                Ok(m) if listed && m.is_file() && !m.file_type().is_symlink() => {
-                    if !same_bytes(&src, &dst) {
-                        copies.push((src, dst, rel));
+                Err(e) if e.kind() == io::ErrorKind::NotFound => writes.push((bytes, dst, rel, CopyAction::Write)),
+                Ok(m) if m.is_file() && !m.file_type().is_symlink() => {
+                    // A file the account made itself is never touched.
+                    let Some(record) = state.copy(&rel) else { return };
+                    let now = sha_of(&dst);
+                    let primary = sha_bytes(&bytes);
+                    if now.as_deref() == Some(primary.as_str()) {
+                        if record.sha256 != primary {
+                            writes.push((bytes, dst, rel, CopyAction::Record));
+                        }
+                    } else if now.as_deref() == Some(record.sha256.as_str()) {
+                        writes.push((bytes, dst, rel, CopyAction::Write));
+                    } else {
+                        writes.push((bytes, dst, rel, CopyAction::AsideThenWrite));
                     }
                 }
-                // The account's own file, or something in the way: left.
+                // A link or a folder of the account's own: left.
                 _ => {}
             }
         };
@@ -1205,7 +1546,7 @@ impl SharePair {
                     if !src_dir.is_dir() {
                         continue;
                     }
-                    if let Err(e) = checkpoint().and_then(|()| fs::create_dir_all(&dst_dir)) {
+                    if let Err(e) = checkpoint().and_then(|()| fs::create_dir(&dst_dir)) {
                         problems.push(format!("{}: {e}", dst_dir.display()));
                         continue;
                     }
@@ -1220,74 +1561,115 @@ impl SharePair {
             }
             if src_dir.is_dir() {
                 for name in entries(&src_dir).unwrap_or_default() {
-                    let text = name.to_string_lossy().into_owned();
-                    if !shared_child(&text) {
+                    let Some(text) = name.to_str() else { continue };
+                    if !shared_child(text) || check_name(text).is_err() {
                         continue;
                     }
-                    let src = src_dir.join(&name);
-                    let dst = dst_dir.join(&name);
+                    let src = src_dir.join(text);
+                    let dst = dst_dir.join(text);
+                    let rel = format!("{kind}/{text}");
                     if src.is_dir() {
-                        if exists_here(&dst) {
-                            continue;
-                        }
-                        let made = checkpoint().and_then(|()| platform::link(&src, &dst));
-                        if let Err(e) = made {
-                            if !points_to(&dst, &src) {
-                                problems.push(format!("{}: {e}", dst.display()));
-                            }
+                        if !exists_here(&dst) {
+                            new_links.push((src, dst, rel));
                         }
                     } else if src.is_file() {
-                        consider_copy(&state, src, dst, format!("{kind}/{text}"));
+                        plan_copy(&state, &mut problems, &src, dst, rel);
                     }
                 }
             }
-            for name in entries(&dst_dir).unwrap_or_default() {
-                let path = dst_dir.join(&name);
-                if points_into(&path, &src_dir) && fs::metadata(&path).is_err() {
-                    if let Err(e) = checkpoint().and_then(|()| platform::remove_link(&path)) {
-                        problems.push(format!("{}: {e}", path.display()));
-                    }
+            // The links this module made for this kind: a broken one goes; one
+            // that is no longer this module's link is no longer recorded.
+            let prefix = format!("{kind}/");
+            let mut kept = Vec::new();
+            for rel in std::mem::take(&mut state.links) {
+                if !rel.starts_with(&prefix) {
+                    kept.push(rel);
+                    continue;
                 }
+                let dst = self.account.join(rel_path(&rel));
+                if !points_into(&dst, &src_dir) {
+                    continue;
+                }
+                if fs::metadata(&dst).is_err() {
+                    if let Err(e) = checkpoint().and_then(|()| platform::remove_link(&dst)) {
+                        problems.push(format!("{}: {e}", dst.display()));
+                        kept.push(rel);
+                    }
+                    continue;
+                }
+                kept.push(rel);
             }
+            state.links = kept;
         }
         if top_files {
             for file in COPIED_FILES {
                 let src = self.main.join(file);
                 if src.is_file() {
-                    consider_copy(&state, src, self.account.join(file), file.to_string());
+                    plan_copy(&state, &mut problems, &src, self.account.join(file), file.to_string());
                 }
             }
         }
-        // A copy whose file the primary no longer has goes (only a copy).
+        // A copy whose file the primary no longer has goes; an edited one is
+        // set aside instead.
         let mut kept = Vec::new();
-        for rel in std::mem::take(&mut state.copied) {
-            let top = COPIED_FILES.contains(&rel.as_str());
-            if self.main.join(rel_path(&rel)).is_file() || (top && !top_files) {
-                kept.push(rel);
+        for record in std::mem::take(&mut state.copies) {
+            let top = COPIED_FILES.contains(&record.path.as_str());
+            if (top && !top_files) || self.main.join(rel_path(&record.path)).is_file() {
+                kept.push(record);
                 continue;
             }
-            let dst = self.account.join(rel_path(&rel));
-            if is_real_file(&dst) {
-                if let Err(e) = checkpoint().and_then(|()| fs::remove_file(&dst)) {
-                    problems.push(format!("{}: {e}", dst.display()));
-                    kept.push(rel);
-                }
+            let dst = self.account.join(rel_path(&record.path));
+            if !is_real_file(&dst) {
+                continue;
+            }
+            let gone = if sha_of(&dst).as_deref() == Some(record.sha256.as_str()) {
+                checkpoint().and_then(|()| fs::remove_file(&dst))
+            } else {
+                self.set_aside_edited(&dst, &rel_path(&record.path), &stamp)
+            };
+            if let Err(e) = gone {
+                problems.push(format!("{}: {e}", dst.display()));
+                kept.push(record);
             }
         }
-        state.copied = kept;
-        // Listed before they are written, so no copy is ever unlisted.
-        for (_, _, rel) in &copies {
-            if !state.copied.contains(rel) {
-                state.copied.push(rel.clone());
+        state.copies = kept;
+        // An edited copy is set aside before the primary's version is
+        // written over it.
+        let mut ready = Vec::new();
+        for (bytes, dst, rel, action) in writes {
+            if action == CopyAction::AsideThenWrite {
+                if let Err(e) = self.set_aside_edited(&dst, &rel_path(&rel), &stamp) {
+                    problems.push(format!("{}: {e}", dst.display()));
+                    continue;
+                }
+            }
+            ready.push((bytes, dst, rel, action));
+        }
+        // Recorded before they are made, so none is ever unrecorded.
+        for (bytes, _, rel, _) in &ready {
+            state.set_copy(rel, sha_bytes(bytes));
+        }
+        for (_, _, rel) in &new_links {
+            if !state.links.contains(rel) {
+                state.links.push(rel.clone());
             }
         }
         if let Err(e) = self.write_state(&state) {
             problems.push(format!("{}: {e}", self.state_path().display()));
             return problems;
         }
-        for (src, dst, _) in copies {
-            if let Err(e) = copy_atomic(&src, &dst) {
-                problems.push(format!("{}: {e}", dst.display()));
+        for (bytes, dst, _, action) in ready {
+            if action != CopyAction::Record {
+                if let Err(e) = write_new_then_rename(&dst, &bytes) {
+                    problems.push(format!("{}: {e}", dst.display()));
+                }
+            }
+        }
+        for (src, dst, _) in new_links {
+            if let Err(e) = checkpoint().and_then(|()| platform::link(&src, &dst)) {
+                if !points_to(&dst, &src) {
+                    problems.push(format!("{}: {e}", dst.display()));
+                }
             }
         }
         problems

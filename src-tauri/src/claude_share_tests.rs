@@ -1,11 +1,11 @@
 //! 1.180.0 (E1): the sharing engine, on throwaway folders only.
 
 use super::*;
-use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
 struct Fx {
     tmp: TempDir,
+    config: PathBuf,
     main: PathBuf,
     account: PathBuf,
     journal: PathBuf,
@@ -20,7 +20,7 @@ impl Fx {
         fs::create_dir_all(main.join(PROJECTS)).unwrap();
         fs::create_dir_all(&account).unwrap();
         let journal = journal_path(&config);
-        Fx { tmp, main, account, journal }
+        Fx { tmp, config, main, account, journal }
     }
 
     fn pair(&self) -> SharePair {
@@ -36,8 +36,12 @@ impl Fx {
         snapshot(self.base(), self.base())
     }
 
+    fn main_view(&self) -> Vec<String> {
+        snapshot(&self.main, self.base())
+    }
+
     fn main_hash(&self) -> String {
-        hash(&snapshot(&self.main, self.base()))
+        sha_bytes(self.main_view().join("\n").as_bytes())
     }
 
     fn account_view(&self) -> Vec<String> {
@@ -50,6 +54,18 @@ impl Fx {
 
     fn primary(&self, rel: &str) -> PathBuf {
         self.main.join(rel_path(rel))
+    }
+
+    fn recover(&self) -> Result<Vec<Recovered>, ShareError> {
+        recover(&self.journal, &self.main, &[self.account.clone()])
+    }
+
+    /// The texts of the edited copies set aside.
+    fn edited(&self) -> Vec<String> {
+        snapshot(&self.mine(".plyloft-own/edited"), self.base())
+            .into_iter()
+            .filter_map(|l| l.split_once(" = ").map(|(_, text)| text.to_string()))
+            .collect()
     }
 }
 
@@ -94,22 +110,20 @@ fn walk(dir: &Path, root: &Path, base: &Path, out: &mut Vec<String>) {
     }
 }
 
-fn hash(lines: &[String]) -> String {
-    let mut hasher = Sha256::new();
-    for line in lines {
-        hasher.update(line.as_bytes());
-        hasher.update(b"\n");
-    }
-    format!("{:x}", hasher.finalize())
-}
-
 fn keys(list: &[&str]) -> Vec<String> {
     list.iter().map(|k| k.to_string()).collect()
 }
 
+/// Every line `before` had is still in `after`: nothing left the primary.
+fn nothing_left(before: &[String], after: &[String], what: &str) {
+    for line in before {
+        assert!(after.contains(line), "{what}: left the primary: {line}");
+    }
+}
+
 // ── Projects ───────────────────────────────────────────────────────────
 
-/// K1: both have it. K2: only the secondary (moved whole). K3: neither.
+/// K1: both have it. K2: only the secondary. K3: neither.
 fn conversations(fx: &Fx) {
     write(&fx.primary("projects/-k1/a.jsonl"), "main a");
     write(&fx.primary("projects/-k1/memory/MEMORY.md"), "main memory");
@@ -120,14 +134,44 @@ fn conversations(fx: &Fx) {
     write(&fx.mine("projects/-k2/memory/M.md"), "my k2 memory");
 }
 
+const ALL_KEYS: [&str; 3] = ["-k1", "-k2", "-k3"];
+
+/// One key as both folders see it, without the fixture's own path. An
+/// empty folder made in the primary reads as nothing.
+fn key_view(fx: &Fx, key: &str) -> Vec<String> {
+    let mut view = Vec::new();
+    let main = fx.primary(&format!("projects/{key}"));
+    view.extend(snapshot(&main, fx.base()).into_iter().map(|l| format!("main: {l}")));
+    let at = fx.mine(&format!("projects/{key}"));
+    if is_link(&at) {
+        view.push(format!("account: link {}", points_to(&at, &main)));
+    } else {
+        view.push(format!("account there: {}", at.exists()));
+        view.extend(snapshot(&at, fx.base()).into_iter().map(|l| format!("account: {l}")));
+    }
+    let own = fx.mine(&format!(".plyloft-own/projects/{key}"));
+    view.extend(snapshot(&own, fx.base()).into_iter().map(|l| format!("own: {l}")));
+    view
+}
+
+/// Each key as it was before any share, and as it is once shared.
+fn untouched_and_shared() -> (Vec<Vec<String>>, Vec<Vec<String>>) {
+    let fx = Fx::new();
+    conversations(&fx);
+    let untouched = ALL_KEYS.iter().map(|k| key_view(&fx, k)).collect();
+    fx.pair().link_projects(&keys(&ALL_KEYS)).unwrap();
+    let shared = ALL_KEYS.iter().map(|k| key_view(&fx, k)).collect();
+    (untouched, shared)
+}
+
 #[test]
 fn a_secondarys_own_conversations_move_into_the_primary_and_the_key_becomes_a_link() {
     let fx = Fx::new();
     conversations(&fx);
     let pair = fx.pair();
     assert_eq!(pair.project_state("-k1"), KeyState::Own);
-    pair.link_projects(&keys(&["-k1", "-k2", "-k3"])).unwrap();
-    for key in ["-k1", "-k2", "-k3"] {
+    pair.link_projects(&keys(&ALL_KEYS)).unwrap();
+    for key in ALL_KEYS {
         let at = fx.mine(&format!("projects/{key}"));
         assert!(points_to(&at, &fx.primary(&format!("projects/{key}"))), "{key} is a link");
         assert_eq!(pair.project_state(key), KeyState::Linked);
@@ -137,7 +181,7 @@ fn a_secondarys_own_conversations_move_into_the_primary_and_the_key_becomes_a_li
     assert_eq!(read(&fx.primary("projects/-k1/b/subagents/x.jsonl")), "mine x");
     assert_eq!(read(&fx.primary("projects/-k1/memory/MEMORY.md")), "main memory", "the primary's memory is untouched");
     assert_eq!(read(&fx.mine(".plyloft-own/projects/-k1/memory/MEMORY.md")), "my memory", "the secondary's is set aside");
-    assert_eq!(read(&fx.primary("projects/-k2/c.jsonl")), "mine c", "moved whole");
+    assert_eq!(read(&fx.primary("projects/-k2/c.jsonl")), "mine c", "moved child by child");
     assert!(!fx.primary("projects/-k2/memory").exists(), "a memory is never moved into the primary");
     assert_eq!(read(&fx.mine(".plyloft-own/projects/-k2/memory/M.md")), "my k2 memory");
     assert!(fx.primary("projects/-k3").is_dir(), "made for the link to point at");
@@ -208,15 +252,18 @@ fn a_set_aside_memory_never_replaces_an_earlier_one() {
     assert_eq!(read(&fx.mine(".plyloft-own/projects/-k1/memory-2/MEMORY.md")), "second");
 }
 
+/// A failure at any step: each key ends either untouched or shared, never
+/// in between, and nothing leaves the primary.
 #[test]
-fn a_failure_part_way_undoes_every_move() {
+fn a_failure_at_any_step_leaves_each_key_whole_and_the_primary_whole() {
+    let (untouched, shared) = untouched_and_shared();
     let mut n = 0;
     loop {
         let fx = Fx::new();
         conversations(&fx);
-        let before = fx.all();
+        let main_before = fx.main_view();
         test_hooks::arm(n, false);
-        let result = fx.pair().link_projects(&keys(&["-k1", "-k2", "-k3"]));
+        let result = fx.pair().link_projects(&keys(&ALL_KEYS));
         let fired = test_hooks::fired();
         test_hooks::disarm();
         if !fired {
@@ -224,45 +271,54 @@ fn a_failure_part_way_undoes_every_move() {
             assert!(n > 5, "every step was tried ({n})");
             break;
         }
-        assert!(matches!(result, Err(ShareError::Failed(_))), "step {n}: {result:?}");
-        assert_eq!(fx.all(), before, "step {n}: everything put back, the journal gone");
+        assert!(!fx.journal.exists(), "step {n}: {result:?}");
+        for (i, key) in ALL_KEYS.iter().enumerate() {
+            let view = key_view(&fx, key);
+            assert!(view == untouched[i] || view == shared[i], "step {n}, {key}: {view:?}");
+        }
+        nothing_left(&main_before, &fx.main_view(), &format!("step {n}"));
         n += 1;
     }
 }
 
-/// One key as both folders see it, without the fixture's own path.
-fn key_view(fx: &Fx, key: &str) -> Vec<String> {
-    let mut view = Vec::new();
-    let main = fx.primary(&format!("projects/{key}"));
-    view.push(format!("main there: {}", main.exists()));
-    view.extend(snapshot(&main, fx.base()).into_iter().map(|l| format!("main: {l}")));
-    let at = fx.mine(&format!("projects/{key}"));
-    if is_link(&at) {
-        view.push(format!("account: link {}", points_to(&at, &main)));
-    } else {
-        view.push(format!("account there: {}", at.exists()));
-        view.extend(snapshot(&at, fx.base()).into_iter().map(|l| format!("account: {l}")));
-    }
-    let own = fx.mine(&format!(".plyloft-own/projects/{key}"));
-    view.extend(snapshot(&own, fx.base()).into_iter().map(|l| format!("own: {l}")));
-    view
+/// Steps counted for sharing `-k1` and `-k2`, so a failure can be put on the
+/// first step of the third key.
+fn steps_for_two_keys() -> usize {
+    let fx = Fx::new();
+    conversations(&fx);
+    test_hooks::arm(usize::MAX, false);
+    fx.pair().link_projects(&keys(&["-k1", "-k2"])).unwrap();
+    let n = test_hooks::steps_done();
+    test_hooks::disarm();
+    n
 }
 
 #[test]
-fn a_quit_between_any_two_steps_is_put_right_at_launch() {
-    let all_keys = ["-k1", "-k2", "-k3"];
-    let finished = Fx::new();
-    conversations(&finished);
-    let untouched: Vec<Vec<String>> = all_keys.iter().map(|k| key_view(&finished, k)).collect();
-    finished.pair().link_projects(&keys(&all_keys)).unwrap();
-    let shared: Vec<Vec<String>> = all_keys.iter().map(|k| key_view(&finished, k)).collect();
+fn a_failure_on_the_third_key_keeps_the_first_two_shared() {
+    let (untouched, _) = untouched_and_shared();
+    let n = steps_for_two_keys();
+    let fx = Fx::new();
+    conversations(&fx);
+    test_hooks::arm(n, false);
+    let result = fx.pair().link_projects(&keys(&ALL_KEYS));
+    assert!(test_hooks::fired());
+    test_hooks::disarm();
+    assert!(matches!(result, Err(ShareError::Failed(_))), "{result:?}");
+    assert_eq!(fx.pair().project_state("-k1"), KeyState::Linked);
+    assert_eq!(fx.pair().project_state("-k2"), KeyState::Linked);
+    assert_eq!(key_view(&fx, "-k3"), untouched[2], "the failed key is as it was");
+    assert!(!fx.journal.exists(), "nothing left to put right");
+}
 
+#[test]
+fn a_quit_at_any_step_is_put_right_at_launch_without_taking_anything_from_the_primary() {
+    let (untouched, shared) = untouched_and_shared();
     let mut n = 0;
     loop {
         let fx = Fx::new();
         conversations(&fx);
         test_hooks::arm(n, true);
-        let result = fx.pair().link_projects(&keys(&all_keys));
+        let result = fx.pair().link_projects(&keys(&ALL_KEYS));
         let fired = test_hooks::fired();
         test_hooks::disarm();
         if !fired {
@@ -271,54 +327,128 @@ fn a_quit_between_any_two_steps_is_put_right_at_launch() {
             break;
         }
         assert!(fx.journal.exists(), "step {n}: a quit leaves the journal");
-        assert_eq!(fx.pair().link_projects(&keys(&all_keys)), Err(ShareError::Pending), "nothing new until it is put right");
-        let recovered = recover(&fx.journal).unwrap();
-        assert_eq!(recovered.len(), all_keys.len(), "step {n}");
+        assert!(has_pending(&fx.journal, &fx.account));
+        assert_eq!(fx.pair().link_projects(&keys(&ALL_KEYS)), Err(ShareError::Pending), "nothing new until it is put right");
+        let main_before = fx.main_view();
+        let recovered = fx.recover().unwrap();
+        assert!(!recovered.is_empty(), "step {n}");
         assert!(!fx.journal.exists(), "step {n}: put right, the journal goes");
-        for (i, key) in all_keys.iter().enumerate() {
+        for (i, key) in ALL_KEYS.iter().enumerate() {
             let view = key_view(&fx, key);
-            match &recovered[i] {
-                Recovered::Kept { .. } => assert_eq!(view, shared[i], "step {n}, {key}: kept whole"),
-                Recovered::Undone { .. } => assert_eq!(view, untouched[i], "step {n}, {key}: undone whole"),
-                other => panic!("step {n}: {other:?}"),
-            }
+            assert!(view == untouched[i] || view == shared[i], "step {n}, {key}: {view:?}");
         }
+        nothing_left(&main_before, &fx.main_view(), &format!("step {n}"));
         n += 1;
     }
+}
+
+/// `-k1`'s steps: set its memory aside (0), move `b/` (1), move `b.jsonl`
+/// (2). A quit at 2 leaves `b/` in the primary and `b.jsonl` in the
+/// secondary.
+const AFTER_FIRST_MOVE_IN: usize = 2;
+
+#[test]
+fn what_the_primary_writes_between_a_quit_and_the_launch_stays() {
+    let fx = Fx::new();
+    conversations(&fx);
+    test_hooks::arm(AFTER_FIRST_MOVE_IN, true);
+    assert!(fx.pair().link_projects(&keys(&ALL_KEYS)).is_err());
+    test_hooks::disarm();
+    assert!(fx.primary("projects/-k1/b/subagents/x.jsonl").exists(), "one child already in the primary");
+    // Claude on the primary resumes and writes meanwhile.
+    write(&fx.primary("projects/-k1/b/subagents/y.jsonl"), "written by the primary");
+    write(&fx.primary("projects/-k1/new.jsonl"), "new on the primary");
+    let main_before = fx.main_view();
+    let recovered = fx.recover().unwrap();
+    assert_eq!(recovered[0], Recovered::Finished { at: fx.mine("projects/-k1") }, "it goes forward");
+    nothing_left(&main_before, &fx.main_view(), "after the launch");
+    assert_eq!(read(&fx.primary("projects/-k1/b.jsonl")), "mine b", "the rest followed");
+    assert_eq!(read(&fx.primary("projects/-k1/new.jsonl")), "new on the primary");
+    assert_eq!(fx.pair().project_state("-k1"), KeyState::Linked);
+}
+
+#[test]
+fn a_removed_account_with_a_pending_journal_is_skipped_and_never_made_again() {
+    let fx = Fx::new();
+    conversations(&fx);
+    test_hooks::arm(AFTER_FIRST_MOVE_IN, true);
+    assert!(fx.pair().link_projects(&keys(&ALL_KEYS)).is_err());
+    test_hooks::disarm();
+    assert!(has_pending(&fx.journal, &fx.account), "E4 refuses Remove now");
+    assert!(!has_pending(&fx.journal, &fx.base().join("another")));
+    // Removed anyway (by hand, or a Plyloft before this check).
+    crate::ai_accounts::remove_folder_in(&fx.config, "a1b2c3d4").unwrap();
+    let main_before = fx.main_view();
+    let recovered = fx.recover().unwrap();
+    assert!(recovered.iter().all(|r| matches!(r, Recovered::AccountGone { .. })), "{recovered:?}");
+    assert!(!fx.account.exists(), "never made again");
+    assert!(!fx.journal.exists());
+    nothing_left(&main_before, &fx.main_view(), "after the launch");
 }
 
 #[test]
 fn a_journal_that_cant_be_read_is_set_aside_and_the_launch_goes_on() {
     let fx = Fx::new();
     write(&fx.journal, "{ not json");
-    assert_eq!(recover(&fx.journal), Ok(Vec::new()));
+    let recovered = fx.recover().unwrap();
+    assert!(matches!(recovered.as_slice(), [Recovered::JournalSetAside { .. }]), "{recovered:?}");
     assert!(!fx.journal.exists());
     let aside = fs::read_dir(fx.journal.parent().unwrap())
         .unwrap()
         .flatten()
         .any(|e| e.file_name().to_string_lossy().starts_with("moves.json.unreadable-"));
     assert!(aside, "kept beside it, never deleted");
-    assert_eq!(recover(&fx.journal), Ok(Vec::new()), "no journal: nothing to do");
+    assert_eq!(fx.recover(), Ok(Vec::new()), "no journal: nothing to do");
+}
+
+#[test]
+fn a_journal_from_a_newer_plyloft_that_parses_is_left_as_it_is() {
+    let fx = Fx::new();
+    let text = r#"{"version":2,"steps":[],"later":true}"#;
+    write(&fx.journal, text);
+    assert_eq!(fx.recover(), Ok(vec![Recovered::JournalNewer { version: 2 }]));
+    assert_eq!(read(&fx.journal), text, "untouched");
+    assert!(has_pending(&fx.journal, &fx.account), "E4 refuses Remove while it is there");
+    assert_eq!(fx.pair().link_projects(&keys(&["-k1"])), Err(ShareError::Pending));
+}
+
+#[test]
+fn after_a_damaged_journal_an_account_left_half_on_is_turned_off_from_the_disk() {
+    let fx = Fx::new();
+    primary_things(&fx);
+    own_things(&fx);
+    let before = fx.account_view();
+    // A quit after the first set-aside, before the record says on.
+    test_hooks::arm(1, true);
+    assert!(fx.pair().use_main(true).is_err());
+    test_hooks::disarm();
+    write(&fx.journal, "{ damaged");
+    let recovered = fx.recover().unwrap();
+    assert!(
+        matches!(recovered.as_slice(), [Recovered::JournalSetAside { .. }, Recovered::Repaired { .. }]),
+        "{recovered:?}"
+    );
+    assert_eq!(fx.account_view(), before, "fully off again");
 }
 
 #[test]
 fn the_journal_keeps_its_shape_and_reads_unknown_keys() {
     let step = Step::Share {
-        at: "/a".into(),
-        target: "/t".into(),
-        moves: vec![Move { from: "/a/x".into(), to: "/t/x".into() }],
+        account: "/b".into(),
+        at: "/b/projects/k".into(),
+        target: "/m/projects/k".into(),
+        moves: vec![Move { from: "/b/projects/k/x".into(), to: "/m/projects/k/x".into(), aside: false }],
         was_folder: true,
         linked_before: false,
-        made_target: false,
     };
     let json = serde_json::to_value(Journal { version: 1, steps: vec![step.clone()] }).unwrap();
     assert_eq!(json["steps"][0]["op"], "share");
     assert_eq!(json["steps"][0]["wasFolder"], true);
-    assert_eq!(json["steps"][0]["moves"][0]["from"], "/a/x");
+    assert_eq!(json["steps"][0]["moves"][0]["aside"], false);
     let use_main = serde_json::to_value(Step::UseMain { main: "/m".into(), account: "/b".into(), on: true }).unwrap();
     assert_eq!(use_main["op"], "useMain");
     let read: Journal = serde_json::from_str(
-        r#"{"version":1,"later":true,"steps":[{"op":"share","at":"/a","target":"/t","moves":[{"from":"/a/x","to":"/t/x","why":"x"}],"wasFolder":true}]}"#,
+        r#"{"version":1,"later":true,"steps":[{"op":"share","account":"/b","at":"/b/projects/k","target":"/m/projects/k","moves":[{"from":"/b/projects/k/x","to":"/m/projects/k/x","why":"x"}],"wasFolder":true}]}"#,
     )
     .unwrap();
     assert_eq!(read.steps, vec![step]);
@@ -337,7 +467,7 @@ fn plans_and_file_history_follow_conversations() {
     assert!(points_to(&fx.mine("file-history"), &fx.primary("file-history")));
     assert_eq!(read(&fx.primary("plans/my-plan.md")), "my plan");
     assert_eq!(read(&fx.primary("plans/main-plan.md")), "main plan");
-    assert_eq!(read(&fx.primary("file-history/s1/f@v1")), "v1", "moved whole");
+    assert_eq!(read(&fx.primary("file-history/s1/f@v1")), "v1");
     assert!(!fx.mine("todos").exists(), "todos/ isn't linked (E0, T7)");
 }
 
@@ -422,7 +552,7 @@ fn turning_it_off_brings_back_exactly_what_was_set_aside() {
     let main_hash = fx.main_hash();
     let pair = fx.pair();
     pair.use_main(true).unwrap();
-    pair.before_session();
+    assert!(pair.before_session().is_empty());
     pair.use_main(false).unwrap();
     assert!(!pair.is_using_main());
     assert_eq!(fx.account_view(), before);
@@ -438,11 +568,14 @@ fn turning_it_off_keeps_what_the_secondary_made_meanwhile() {
     pair.use_main(true).unwrap();
     write(&fx.mine("agents/new.md"), "made on the secondary");
     write(&fx.mine("skills/new/SKILL.md"), "made on the secondary");
+    // A link the person made themselves, into the primary's skills.
+    platform::link(&fx.primary("skills/s1"), &fx.mine("skills/my-link")).unwrap();
     pair.use_main(false).unwrap();
     assert!(!fx.mine("settings.json").exists(), "it had no settings: the copy goes");
     assert!(!fx.mine("CLAUDE.md").exists());
     assert!(!fx.mine("agents/a.md").exists());
-    assert!(!fx.mine("skills/s1").exists());
+    assert!(!exists_here(&fx.mine("skills/s1")), "the link Plyloft made goes");
+    assert!(is_link(&fx.mine("skills/my-link")), "the person's own link stays");
     assert_eq!(read(&fx.mine("agents/new.md")), "made on the secondary");
     assert_eq!(read(&fx.mine("skills/new/SKILL.md")), "made on the secondary");
     assert!(!fx.mine("rules").exists(), "a folder only Plyloft made, left empty, goes");
@@ -478,6 +611,24 @@ fn a_whole_folder_that_is_a_link_is_set_aside_and_comes_back() {
     assert_eq!(read(&elsewhere.join("mine.md")), "mine", "never written through");
     pair.use_main(false).unwrap();
     assert_eq!(fx.account_view(), before);
+}
+
+#[test]
+fn a_primary_skill_that_is_itself_a_link_is_linked_and_left_whole() {
+    let fx = Fx::new();
+    let repo = fx.base().join("repo-skill");
+    write(&repo.join("SKILL.md"), "from a repository");
+    fs::create_dir_all(fx.primary("skills")).unwrap();
+    platform::link(&repo, &fx.primary("skills/from-repo")).unwrap();
+    let main_hash = fx.main_hash();
+    let pair = fx.pair();
+    pair.use_main(true).unwrap();
+    assert!(points_to(&fx.mine("skills/from-repo"), &fx.primary("skills/from-repo")), "linked to the primary's link");
+    assert_eq!(read(&fx.mine("skills/from-repo/SKILL.md")), "from a repository");
+    pair.use_main(false).unwrap();
+    assert!(!exists_here(&fx.mine("skills/from-repo")));
+    assert_eq!(fx.main_hash(), main_hash, "the primary's link is still there");
+    assert_eq!(read(&repo.join("SKILL.md")), "from a repository");
 }
 
 #[test]
@@ -520,8 +671,36 @@ fn a_quit_part_way_through_turning_it_on_ends_off_at_launch() {
             break;
         }
         assert!(fx.journal.exists(), "step {n}");
-        assert_eq!(recover(&fx.journal), Ok(vec![Recovered::Detached { account: fx.account.clone() }]));
+        assert_eq!(fx.recover(), Ok(vec![Recovered::Detached { account: fx.account.clone() }]));
         assert_eq!(fx.all(), before, "step {n}: fully off again");
+        n += 1;
+    }
+}
+
+#[test]
+fn a_quit_part_way_through_turning_it_off_ends_off_at_launch() {
+    let mut n = 0;
+    loop {
+        let fx = Fx::new();
+        primary_things(&fx);
+        own_things(&fx);
+        let before = fx.account_view();
+        let main_hash = fx.main_hash();
+        fx.pair().use_main(true).unwrap();
+        test_hooks::arm(n, true);
+        let result = fx.pair().use_main(false);
+        let fired = test_hooks::fired();
+        test_hooks::disarm();
+        if !fired {
+            assert_eq!(result, Ok(()));
+            assert!(n > 5, "every step was tried ({n})");
+            break;
+        }
+        assert!(matches!(result, Err(ShareError::LeftForLaunch(_))), "step {n}: {result:?}");
+        assert!(fx.journal.exists(), "step {n}");
+        assert_eq!(fx.recover(), Ok(vec![Recovered::Detached { account: fx.account.clone() }]));
+        assert_eq!(fx.account_view(), before, "step {n}: fully off");
+        assert_eq!(fx.main_hash(), main_hash, "step {n}");
         n += 1;
     }
 }
@@ -542,9 +721,9 @@ fn the_refresh_adds_new_skills_and_removes_broken_links_but_never_a_real_folder(
     fs::remove_dir(&outside).unwrap();
     assert!(pair.refresh().is_empty());
     assert!(points_to(&fx.mine("skills/s2"), &fx.primary("skills/s2")));
-    assert!(!exists_here(&fx.mine("skills/s1")), "the broken link into the primary is gone");
+    assert!(!exists_here(&fx.mine("skills/s1")), "the broken link Plyloft made is gone");
     assert_eq!(read(&fx.mine("skills/real/SKILL.md")), "the account's own");
-    assert!(is_link(&fx.mine("skills/outside")), "a broken link that isn't into the primary stays");
+    assert!(is_link(&fx.mine("skills/outside")), "a broken link Plyloft didn't make stays");
 }
 
 #[test]
@@ -567,8 +746,67 @@ fn copies_follow_the_primary_and_never_touch_the_secondarys_own_files() {
     fs::remove_file(fx.primary("CLAUDE.md")).unwrap();
     assert!(pair.before_session().is_empty());
     assert_eq!(read(&fx.mine("agents/own.md")), "my own", "never overwritten");
-    assert!(!fx.mine("agents/a.md").exists(), "deleted in the primary: the copy goes");
+    assert!(!fx.mine("agents/a.md").exists(), "deleted in the primary, not edited: the copy goes");
     assert!(!fx.mine("CLAUDE.md").exists());
+    assert!(fx.edited().is_empty(), "nothing was edited");
+}
+
+#[test]
+fn an_edited_copy_is_set_aside_never_lost() {
+    let fx = Fx::new();
+    primary_things(&fx);
+    let pair = fx.pair();
+    pair.use_main(true).unwrap();
+    // Edited, then a session start: set aside, then the primary's version.
+    write(&fx.mine("agents/a.md"), "edited on the secondary");
+    assert!(pair.before_session().is_empty());
+    assert_eq!(read(&fx.mine("agents/a.md")), "agent a", "the primary rules");
+    assert_eq!(fx.edited(), vec!["edited on the secondary".to_string()]);
+    // Edited, then the primary drops the file: set aside, not deleted.
+    write(&fx.mine("commands/c.md"), "edited command");
+    fs::remove_file(fx.primary("commands/c.md")).unwrap();
+    assert!(pair.refresh().is_empty());
+    assert!(!fx.mine("commands/c.md").exists());
+    assert!(fx.edited().contains(&"edited command".to_string()));
+    // Edited, then turned off: set aside, not deleted.
+    write(&fx.mine("settings.json"), r#"{"edited":true}"#);
+    pair.use_main(false).unwrap();
+    assert!(!fx.mine("settings.json").exists());
+    assert!(fx.edited().contains(&r#"{"edited":true}"#.to_string()));
+    assert_eq!(fx.edited().len(), 3);
+}
+
+#[test]
+fn a_record_naming_places_outside_the_account_is_never_followed() {
+    let fx = Fx::new();
+    let outside = fx.base().join("outside.txt");
+    write(&outside, "not the account's");
+    write(&fx.base().join("x/SKILL.md"), "not the account's");
+    write(
+        &fx.mine(STATE_FILE),
+        r#"{"version":1,"on":true,
+            "copies":[{"path":"../../../outside.txt","sha256":"x"},{"path":"agents/../../../../outside.txt","sha256":"x"}],
+            "links":["skills/../../../../x"],"madeDirs":["../.."]}"#,
+    );
+    let pair = fx.pair();
+    assert!(pair.before_session().is_empty());
+    pair.use_main(false).unwrap();
+    assert_eq!(read(&outside), "not the account's");
+    assert_eq!(read(&fx.base().join("x/SKILL.md")), "not the account's");
+    assert!(fx.config.exists() && fx.account.exists());
+}
+
+#[test]
+fn a_record_from_a_newer_plyloft_is_left_as_it_is() {
+    let fx = Fx::new();
+    primary_things(&fx);
+    let text = r#"{"version":99,"on":true,"later":[]}"#;
+    write(&fx.mine(STATE_FILE), text);
+    let before = fx.all();
+    assert_eq!(fx.pair().use_main(false), Err(ShareError::Newer(fx.mine(STATE_FILE))));
+    assert_eq!(fx.pair().use_main(true), Err(ShareError::Newer(fx.mine(STATE_FILE))));
+    assert!(!fx.pair().before_session().is_empty(), "said in the log");
+    assert_eq!(fx.all(), before);
 }
 
 #[test]
@@ -589,17 +827,15 @@ fn the_engine_writes_into_the_primary_only_under_its_conversation_folders() {
     own_things(&fx);
     conversations(&fx);
     write(&fx.mine("plans/p.md"), "p");
-    let before = snapshot(&fx.main, fx.base());
+    let before = fx.main_view();
     let pair = fx.pair();
     pair.use_main(true).unwrap();
     pair.before_session();
-    pair.link_projects(&keys(&["-k1", "-k2", "-k3"])).unwrap();
+    pair.link_projects(&keys(&ALL_KEYS)).unwrap();
     pair.link_conversation_side().unwrap();
     pair.use_main(false).unwrap();
-    let after = snapshot(&fx.main, fx.base());
-    for line in before.iter().filter(|l| !after.contains(l)) {
-        panic!("removed or changed in the primary: {line}");
-    }
+    let after = fx.main_view();
+    nothing_left(&before, &after, "the whole run");
     for line in after.iter().filter(|l| !before.contains(l)) {
         assert!(
             ["projects/", "plans/", "file-history/"].iter().any(|p| line.starts_with(p)),
@@ -631,6 +867,32 @@ fn shared_children_skip_synced_trash_and_dot_names() {
     assert!(shared_child("my-skill"));
     for name in ["synced", ".trash", ".DS_Store", ".x"] {
         assert!(!shared_child(name), "{name}");
+    }
+}
+
+#[test]
+fn a_copy_never_opens_through_a_link_left_where_its_temporary_file_goes() {
+    let fx = Fx::new();
+    let victim = fx.base().join("victim.txt");
+    write(&victim, "untouched");
+    let dst = fx.mine("settings.json");
+    let tmp = fx.account.join(format!("settings.json.{}-0{}", std::process::id(), crate::atomic::TEMP_SUFFIX));
+    if !file_link(&victim, &tmp) {
+        return; // Windows without Developer Mode can't make a file link.
+    }
+    write_new_then_rename(&dst, b"{}").unwrap();
+    assert_eq!(read(&dst), "{}");
+    assert_eq!(read(&victim), "untouched", "the link was never written through");
+}
+
+fn file_link(target: &Path, at: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, at).is_ok()
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_file(target, at).is_ok()
     }
 }
 

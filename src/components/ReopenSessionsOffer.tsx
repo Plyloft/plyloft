@@ -78,8 +78,8 @@ export function useReopenOffer(workspaceId: string, env: ShellEnvInfo | null | u
           cliSessionId: r.cliSessionId!,
           title: r.title ?? null,
           titleSource: r.titleSource ?? null,
-          // 1.179.0 (C2): it goes on where its conversation is kept.
-          // 1.180.0 (E3, D1): the account it last ran on (`resumeAccount`).
+          // 1.180.0 (E3, D1): it resumes on the account its conversation
+          // last ran on (`resumeAccount`).
           account: resumeAccountOf(r),
         },
         env,

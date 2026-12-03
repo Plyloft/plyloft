@@ -47,13 +47,17 @@ export function HistorySessions({
   const reasonId = useId();
   // 1.179.0 (C2): with more than one Claude account, a row names its own.
   const accountRows = useClaudeAccountRows();
-  // 1.180.0 (E3, D1): by `workspaceId:id`, the account each row resumes on
-  // — the one its conversation last ran on (`resumeAccount`, null: Main).
-  const [resumeOn, setResumeOn] = useState<ReadonlyMap<string, string | null>>(new Map());
+  // 1.180.0 (E3, D1): by row id (`workspaceId:id`, as `sessionHistoryRows`
+  // makes it), the account each row resumes on — the one its conversation
+  // last ran on (`resumeAccount`, null: Main) — and whether that is true
+  // (`resumeLastRanOn`: S22 is said only then).
+  const [resumeOn, setResumeOn] = useState<ReadonlyMap<string, { account: string | null; lastRanOn: boolean }>>(
+    new Map(),
+  );
   const resumeAccount = useCallback(
     (r: SessionHistoryRow): string | null => {
-      // A row's id is already `workspaceId:id` (`sessionHistoryRows`).
-      return resumeOn.has(r.id) ? (resumeOn.get(r.id) ?? null) : r.account;
+      const on = resumeOn.get(r.id);
+      return on ? on.account : r.account;
     },
     [resumeOn],
   );
@@ -64,7 +68,9 @@ export function HistorySessions({
     return name ? r.kindWord.replace(/^Claude/, tileAccountWords(name)) : r.kindWord;
   };
   const resumeNote = (r: SessionHistoryRow): string | undefined =>
-    (r.kind === "claude" && r.action.kind === "resume" ? resumeNoteFor(accountRows, resumeAccount(r)) : null) ?? undefined;
+    (r.kind === "claude" && r.action.kind === "resume"
+      ? resumeNoteFor(accountRows, resumeAccount(r), resumeOn.get(r.id)?.lastRanOn ?? true)
+      : null) ?? undefined;
 
   // Challenger round 1: one call for every workspace.
   const load = useCallback(async () => {
@@ -74,7 +80,14 @@ export function HistorySessions({
       // 1.174.0 E9 (T9): each row carries its conversation's last write
       // (`lastWriteAt`, one stat in the same call) — no second read.
       setRows(sessionHistoryRows(all?.sessions ?? [], names, Date.now()));
-      setResumeOn(new Map((all?.sessions ?? []).map((s) => [`${s.workspaceId}:${s.id}`, resumeAccountOf(s)])));
+      setResumeOn(
+        new Map(
+          (all?.sessions ?? []).map((s) => [
+            `${s.workspaceId}:${s.id}`,
+            { account: resumeAccountOf(s), lastRanOn: s.resumeLastRanOn ?? true },
+          ]),
+        ),
+      );
       setUnreadable((all?.unreadable ?? []).map((id) => names[id] ?? id));
       setFailed(false);
     } catch {

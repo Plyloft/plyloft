@@ -123,6 +123,10 @@ assert.equal(resumeAccountOf({ account: "acct0001", resumeAccount: null }), null
 assert.equal(resumeAccountOf({ account: "acct0009", resumeAccount: null }), null, "Q3: a removed account's, kept in Main's folder");
 assert.equal(resumeAccountOf({ account: "acct0001" }), "acct0001");
 assert.equal(resumeAccountOf({}), null);
+// S22 only when true: not for a resume account it didn't last run on.
+assert.equal(resumeNoteFor([main, work], "acct0001", true), "Resumes on Work, the account this conversation last ran on.");
+assert.equal(resumeNoteFor([main, work], "acct0001", false), null);
+assert.equal(resumeNoteFor([{ ...main, isCurrent: false }, { ...work, isCurrent: true }], null, false), null);
 // A removed one says ACCOUNT_REMOVED instead, never a note.
 assert.equal(resumeNoteFor([main, work], "acct0009"), null);
 

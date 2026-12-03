@@ -7,7 +7,7 @@
 //
 //     node --experimental-strip-types src/lib/claudeAccountNames.test.ts
 
-import type { ClaudeAccountRow } from "../ipc.ts";
+import type { ClaudeAccountRow, TerminalConversation, TerminalSession } from "../ipc.ts";
 
 /** 1.179.0 (C3): what is sent to ask for Main by name while another
  *  account is current (`ai_accounts::MAIN_ID`): Main's row has no id, and
@@ -109,14 +109,24 @@ export function resumesOnNote(name: string): string {
  * row's own `account`. A row without the field (an older payload) resumes
  * on its own account, as in 1.179.0.
  */
-export function resumeAccountOf(row: { account?: string | null; resumeAccount?: string | null }): string | null {
+export function resumeAccountOf(
+  row: Pick<TerminalSession | TerminalConversation, "account" | "resumeAccount">,
+): string | null {
   return row.resumeAccount !== undefined ? row.resumeAccount : (row.account ?? null);
 }
 
 /** The note beside a Resume whose recorded account isn't the one new
  *  sessions start on, or null (names not shown, the same account, or one
- *  no longer listed: that says `ACCOUNT_REMOVED` instead). */
-export function resumeNoteFor(rows: readonly ClaudeAccountRow[] | null | undefined, recorded: string | null | undefined): string | null {
+ *  no longer listed: that says `ACCOUNT_REMOVED` instead).
+ *  1.180.0 (E3): also null when `lastRanOn` is false — the account it
+ *  resumes on isn't the one it last ran on (Q3's Main for a removed
+ *  account, or a fallback folder), so S22 would not be true. */
+export function resumeNoteFor(
+  rows: readonly ClaudeAccountRow[] | null | undefined,
+  recorded: string | null | undefined,
+  lastRanOn: boolean = true,
+): string | null {
+  if (!lastRanOn) return null;
   if (!accountNamesShown(rows)) return null;
   if ((recorded ?? null) === currentAccountId(rows)) return null;
   const name = accountName(rows, recorded);
