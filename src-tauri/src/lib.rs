@@ -79,6 +79,8 @@ mod builder_screens_capture;
 mod build_both;
 mod branch_codex_skills;
 mod ai_accounts;
+mod claude_share;
+mod safety_copies;
 mod claude_auth;
 mod keychain_lock;
 mod claude_theme;
