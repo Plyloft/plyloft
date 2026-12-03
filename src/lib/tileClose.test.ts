@@ -2,7 +2,7 @@
 // every kind says what is lost and what is kept.
 import assert from "node:assert/strict";
 
-import { closeAllAsks, closeAllQuestion, closeAsks, closeQuestion, type CloseFacts, type CloseKind } from "./tileClose.ts";
+import { closeAllAsks, closeAllQuestion, closeAsks, closeAsksOnlyForDraft, closeQuestion, type CloseFacts, type CloseKind } from "./tileClose.ts";
 
 const kinds: CloseKind[] = ["shell", "claude", "codex", "codex-chat", "agent-run"];
 for (const kind of kinds) {
@@ -47,6 +47,14 @@ assert.equal(closeAsks(base({ kind: "codex", readiness: { ...idle, background: t
 assert.equal(closeAsks(base({ kind: "codex-chat", sessionBusy: false }), NOW), false);
 assert.equal(closeAsks(base({ kind: "codex-chat", sessionBusy: true }), NOW), true);
 assert.equal(closeAsks(base({ kind: "agent-run" }), NOW), true, "a running agent run asks");
+// 1.180.0 (W2): asked only because of the member's unsent text.
+assert.equal(closeAsksOnlyForDraft(base({ readiness: idle, inputDraft: true }), NOW), true, "finished, with a draft");
+assert.equal(closeAsksOnlyForDraft(base({ readiness: idle, inputEmpty: false }), NOW), true, "finished, a draft by inputEmpty");
+assert.equal(closeAsksOnlyForDraft(base({ readiness: idle }), NOW), false, "finished, no draft: no sheet at all");
+assert.equal(closeAsksOnlyForDraft(base({ readiness: { ...idle, matcherIdle: false }, inputDraft: true }), NOW), false, "working, with a draft");
+assert.equal(closeAsksOnlyForDraft(base({ readiness: idle, inputDraft: true, question: "trust" }), NOW), false, "a question too");
+assert.equal(closeAsksOnlyForDraft(base({ inputDraft: true }), NOW), false, "never scanned");
+assert.equal(closeAsksOnlyForDraft(base({ kind: "shell", inputDraft: true }), NOW), false, "a shell never");
 // M4: Close all asks for more than one session, always; for one, only
 // when it is working.
 assert.equal(closeAllAsks(0, 2), true);

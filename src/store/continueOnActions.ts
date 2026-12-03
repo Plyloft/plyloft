@@ -38,6 +38,7 @@ import {
   closingWords,
   continueOnLabel,
   didNotOpenWords,
+  draftSheet,
   firstTimeSheet,
   notClosedWords,
   notSharedWords,
@@ -50,7 +51,7 @@ import {
 import { confirmSheet, useConfirmSheet } from "./confirmStore";
 import { pushToast } from "./toastStore";
 import { useTiles, type Tile } from "./tileStore";
-import { focusTile, tileCloseAsks } from "./tileActions";
+import { focusTile, tileAsksOnlyForDraft, tileCloseAsks } from "./tileActions";
 import { tileNow } from "./tileRestart";
 import { useCompare } from "./compareStore";
 
@@ -324,6 +325,8 @@ async function run(start: Tile, to: ContinueSide, rows: readonly ClaudeAccountRo
   // 2. The sheets.
   const latest = tileNow(start.id) ?? start;
   const asks = live ? await tileCloseAsks(latest, latest.status) : false;
+  // Claude finished; only the member's unsent text asks (W2).
+  const draftOnly = asks && tileAsksOnlyForDraft(latest, latest.status);
   const main = accountName(rows, null) ?? "Main";
   const secondary = to.account === MAIN_ACCOUNT_ID ? from.name : to.name;
   const sheets = sheetsFor({ firstTime: checked.firstTime, live, asks });
@@ -335,7 +338,12 @@ async function run(start: Tile, to: ContinueSide, rows: readonly ClaudeAccountRo
     return null;
   }
   for (const sheet of sheets) {
-    const words = sheet === "first" ? firstTimeSheet(to.name, main, secondary) : workingSheet(to.name, !!latest.inputDraft);
+    const words =
+      sheet === "first"
+        ? firstTimeSheet(to.name, main, secondary)
+        : draftOnly
+          ? draftSheet(to.name)
+          : workingSheet(to.name, !!latest.inputDraft);
     if (!(await confirmSheet({ ...words, asIs: true }))) return null;
   }
 

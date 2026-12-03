@@ -71,12 +71,14 @@ assert.deepEqual(cardSideOf([main, work], "acct0001"), { account: "acct0001", na
 
 // S9–S12: asked while Claude works or text is typed; not at the limit's
 // menu, not once its turn is over, not right after a resume.
-assert.deepEqual(cardAsksFirst({ promptBoxIdle: false }), { asks: true, typed: false });
-assert.deepEqual(cardAsksFirst({ promptBoxIdle: true, composerDraft: true }), { asks: true, typed: true });
-assert.deepEqual(cardAsksFirst({ promptBoxIdle: true }), { asks: false, typed: false });
-assert.deepEqual(cardAsksFirst({ questionInView: true }), { asks: false, typed: false });
-assert.deepEqual(cardAsksFirst({ turnIdle: true }), { asks: false, typed: false });
-assert.deepEqual(cardAsksFirst({ promptBoxIdle: false }, true), { asks: false, typed: false });
-assert.deepEqual(cardAsksFirst(null), { asks: false, typed: false });
+assert.deepEqual(cardAsksFirst({ promptBoxIdle: false }), { asks: true, typed: false, working: true });
+assert.deepEqual(cardAsksFirst({ promptBoxIdle: false, composerDraft: true }), { asks: true, typed: true, working: true });
+// W2: finished with a draft asks, but not as "still working".
+assert.deepEqual(cardAsksFirst({ promptBoxIdle: true, composerDraft: true }), { asks: true, typed: true, working: false });
+assert.deepEqual(cardAsksFirst({ promptBoxIdle: true }), { asks: false, typed: false, working: false });
+assert.deepEqual(cardAsksFirst({ questionInView: true }), { asks: false, typed: false, working: false });
+assert.deepEqual(cardAsksFirst({ turnIdle: true }), { asks: false, typed: false, working: false });
+assert.deepEqual(cardAsksFirst({ promptBoxIdle: false }, true), { asks: false, typed: false, working: false });
+assert.deepEqual(cardAsksFirst(null), { asks: false, typed: false, working: false });
 
 console.log("builderContinueOn: ok");

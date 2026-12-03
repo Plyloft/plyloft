@@ -1,5 +1,5 @@
 import { ptyShellAlone, type ShellEnvInfo } from "../ipc";
-import { closeAllAsks, closeAllQuestion, closeAsks, type CloseFacts } from "../lib/tileClose";
+import { closeAllAsks, closeAllQuestion, closeAsks, closeAsksOnlyForDraft, type CloseFacts } from "../lib/tileClose";
 import { useAgents } from "./agentStore";
 import { newTileKindFor, type NewTileKind } from "../lib/newTileKind";
 import { adjacentTile } from "../lib/tileNav";
@@ -320,7 +320,21 @@ export function toggleExpandTile(workspaceId: string, tileId: string): void {
 /** Whether closing this tile asks first (`closeAsks`), reading a shell's
  *  PTY for a running command. */
 export async function tileCloseAsks(tile: Tile, status: Tile["status"] = tile.status): Promise<boolean> {
-  const facts: CloseFacts = {
+  const facts = closeFactsOf(tile, status);
+  if (tile.kind === "shell" && tile.status === "running" && tile.ptyId) {
+    facts.shellAlone = await ptyShellAlone(tile.ptyId).catch(() => null);
+  }
+  return closeAsks(facts, Date.now());
+}
+
+/** 1.180.0 (W2): closing this Claude or Codex tile would ask only because
+ *  of the member's unsent text (`closeAsksOnlyForDraft`). */
+export function tileAsksOnlyForDraft(tile: Tile, status: Tile["status"] = tile.status): boolean {
+  return closeAsksOnlyForDraft(closeFactsOf(tile, status), Date.now());
+}
+
+function closeFactsOf(tile: Tile, status: Tile["status"]): CloseFacts {
+  return {
     kind: tile.kind,
     status,
     sessionBusy: tile.sessionBusy,
@@ -330,10 +344,6 @@ export async function tileCloseAsks(tile: Tile, status: Tile["status"] = tile.st
     inputDraft: tile.inputDraft,
     startedAt: tile.startedAt,
   };
-  if (tile.kind === "shell" && tile.status === "running" && tile.ptyId) {
-    facts.shellAlone = await ptyShellAlone(tile.ptyId).catch(() => null);
-  }
-  return closeAsks(facts, Date.now());
 }
 
 type CloseListener = (tileId: string) => void;

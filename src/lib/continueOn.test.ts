@@ -13,6 +13,7 @@ import {
   continueOnChoices,
   continueOnLabel,
   didNotOpenWords,
+  draftSheet,
   firstTimeSheet,
   notClosedWords,
   notSharedWords,
@@ -93,6 +94,16 @@ assert.deepEqual(workingSheet("Work", false), {
   cautious: true,
 });
 assert.equal(workingSheet("Work", true).hint, "What you typed in the box isn't sent.");
+// W2 (owner 2026-12-03): Claude finished, only typed text asks: S5's
+// title, S11 alone as the body, S9–S12's buttons.
+assert.deepEqual(draftSheet("Work"), {
+  title: "Continue this conversation on Work?",
+  body: "What you typed in the box isn't sent.",
+  confirmLabel: "Continue on Work",
+  cancelLabel: "Not now",
+  cautious: true,
+});
+assert.equal(draftSheet("Work").title, firstTimeSheet("Work", "Main", "Work").title);
 
 // ── The words ─────────────────────────────────────────────────────────
 

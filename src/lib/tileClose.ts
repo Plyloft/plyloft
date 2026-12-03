@@ -96,6 +96,17 @@ export function closeAsks(t: CloseFacts, now: number): boolean {
   return now - r.lastOutputAt < IDLE_QUIET_MS;
 }
 
+/** 1.180.0 (W2): closing asks, and only because of the member's unsent
+ *  text — without it the tile would be at rest (Claude or Codex finished,
+ *  the member's turn). A shell, a Codex chat or an agent run never asks
+ *  for a draft. */
+export function closeAsksOnlyForDraft(t: CloseFacts, now: number): boolean {
+  if (t.kind !== "claude" && t.kind !== "codex") return false;
+  const draft = t.inputDraft ?? t.inputEmpty === false;
+  if (!draft) return false;
+  return closeAsks(t, now) && !closeAsks({ ...t, inputDraft: false, inputEmpty: true }, now);
+}
+
 /** QoL 1.168 (D4, M4): `Close all` asks once — always for more than one
  *  session, and for a single one that is working — naming how many are
  *  working and a swarm it would abort. */

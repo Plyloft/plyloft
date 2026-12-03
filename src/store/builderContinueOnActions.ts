@@ -32,6 +32,7 @@ import {
   QUICK_EXIT_MS,
   closingWords,
   didNotOpenWords,
+  draftSheet,
   firstTimeSheet,
   notClosedWords,
   nowOnToast,
@@ -172,8 +173,12 @@ async function run(card: KanbanCard, to: CardSide, rows: readonly ClaudeAccountR
   if (checked.firstTime && !(await confirmSheet({ ...firstTimeSheet(to.name, main, secondary), asIs: true }))) return false;
   const rt = useBuilder.getState().byCard[card.id];
   const live = Boolean(card.builder?.ptyId) && rt?.ptyId === card.builder?.ptyId;
-  const { asks, typed } = live ? cardAsksFirst(rt, builderResumedIdle(card.id)) : { asks: false, typed: false };
-  if (asks && !(await confirmSheet({ ...workingSheet(to.name, typed), asIs: true }))) return false;
+  const { asks, typed, working } = live
+    ? cardAsksFirst(rt, builderResumedIdle(card.id))
+    : { asks: false, typed: false, working: false };
+  // Claude finished; only the member's unsent text asks (W2).
+  const words = working ? workingSheet(to.name, typed) : draftSheet(to.name);
+  if (asks && !(await confirmSheet({ ...words, asIs: true }))) return false;
 
   // 3. The move. "Opening…" once the old session is gone.
   store.set(card.id, { working: live ? closingWords(from.name) : openingWords(to.name) });

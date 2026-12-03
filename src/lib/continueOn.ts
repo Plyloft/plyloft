@@ -93,7 +93,7 @@ export interface SheetWords {
  *  (the source when the target is the primary, plan §3.8). */
 export function firstTimeSheet(to: string, main: string, secondary: string): SheetWords {
   return {
-    title: `Continue this conversation on ${to}?`,
+    title: continueThisTitle(to),
     body: `Plyloft closes this session and opens the same conversation on ${to}, here. From then on it uses ${to}'s subscription.`,
     hint:
       `For this, ${main} and ${secondary} share the conversations of each project you continue this way: they are kept in ${main}'s folder. Sign-ins stay separate, and Plyloft never reads or copies a login.` +
@@ -103,13 +103,34 @@ export function firstTimeSheet(to: string, main: string, secondary: string): She
   };
 }
 
+/** S5's title. */
+function continueThisTitle(to: string): string {
+  return `Continue this conversation on ${to}?`;
+}
+
+/** S11. */
+const TYPED_NOT_SENT = "What you typed in the box isn't sent.";
+
 /** S9–S12: Claude is working, or text is typed in its box. S11 only with
  *  typed text. */
 export function workingSheet(to: string, typed: boolean): SheetWords {
   return {
     title: `Claude is still working. Continue on ${to} now?`,
     body: `The answer it is writing stops, and a command it is running is interrupted. On ${to}, Claude knows it didn't finish.`,
-    ...(typed ? { hint: "What you typed in the box isn't sent." } : {}),
+    ...(typed ? { hint: TYPED_NOT_SENT } : {}),
+    confirmLabel: continueOnLabel(to),
+    cancelLabel: NOT_NOW,
+    cautious: true,
+  };
+}
+
+/** 1.180.0 (W2, owner 2026-12-03): Claude has finished and the sheet asks
+ *  only because of typed text: S5's title, S11 as the whole body, S9–S12's
+ *  buttons. */
+export function draftSheet(to: string): SheetWords {
+  return {
+    title: continueThisTitle(to),
+    body: TYPED_NOT_SENT,
     confirmLabel: continueOnLabel(to),
     cancelLabel: NOT_NOW,
     cautious: true,

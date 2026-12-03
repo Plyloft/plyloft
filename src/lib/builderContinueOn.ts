@@ -100,9 +100,12 @@ export interface CardSessionFacts {
  * limit's menu is asking, not working: no sheet. `resumedIdle`: resumed and
  * nothing went in since (`resumedWithoutTurn`).
  */
-export function cardAsksFirst(rt: CardSessionFacts | null | undefined, resumedIdle = false): { asks: boolean; typed: boolean } {
-  if (!rt) return { asks: false, typed: false };
+export function cardAsksFirst(
+  rt: CardSessionFacts | null | undefined,
+  resumedIdle = false,
+): { asks: boolean; typed: boolean; working: boolean } {
+  if (!rt) return { asks: false, typed: false, working: false };
   const typed = rt.composerDraft === true;
   const working = rt.promptBoxIdle !== true && rt.turnIdle !== true && rt.questionInView !== true && !resumedIdle;
-  return { asks: working || typed, typed };
+  return { asks: working || typed, typed, working };
 }

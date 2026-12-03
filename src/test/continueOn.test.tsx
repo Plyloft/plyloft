@@ -437,6 +437,63 @@ describe("a press", () => {
     expect(log).toEqual(["check", "close", "link", "linked", "check", "close", "link", "linked"]);
   });
 
+  describe("W2: the sheet on a live tile with text typed", () => {
+    /** Claude finished (`working: false`) or still answering, with or
+     *  without the member's unsent text in the box. */
+    function liveTile(working: boolean, draft: boolean): void {
+      const id = claudeTile("live");
+      act(() => {
+        useTiles.getState().markPromptBox("pty-1", !working, !draft, draft);
+        useTiles.setState((s) => ({
+          byWorkspace: {
+            ...s.byWorkspace,
+            [ws.id]: {
+              ...s.byWorkspace[ws.id],
+              tiles: s.byWorkspace[ws.id].tiles.map((t) =>
+                t.id === id
+                  ? { ...t, readiness: { lastOutputAt: Date.now() - 10_000, matcherIdle: !working, leftReadyAt: 0 } }
+                  : t,
+              ),
+            },
+          },
+        }));
+      });
+    }
+
+    async function sheetFor(working: boolean, draft: boolean) {
+      liveTile(working, draft);
+      const r = grid({ continue_on_check: CHECKED, continue_on_close: CHECKED, continue_on_link: null });
+      await pressWork();
+      await screen.findByRole("button", { name: "Not now" });
+      return r;
+    }
+
+    it("Claude finished, text typed: S5's title and S11 alone", async () => {
+      const r = await sheetFor(false, true);
+      expect(screen.getByText("Continue this conversation on Work?")).toBeTruthy();
+      expect(screen.getByText("What you typed in the box isn't sent.")).toBeTruthy();
+      expect(screen.queryByText("Claude is still working. Continue on Work now?")).toBeNull();
+      expect(document.body.textContent).not.toContain("The answer it is writing stops");
+      expect(screen.getByRole("button", { name: "Continue on Work" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+      await waitFor(() => expect(screen.queryByText("Continue this conversation on Work?")).toBeNull());
+      expect(r.tauri.callsOf("continue_on_close")).toHaveLength(0);
+    });
+
+    it("Claude working, text typed: today's sheet with S11", async () => {
+      await sheetFor(true, true);
+      expect(screen.getByText("Claude is still working. Continue on Work now?")).toBeTruthy();
+      expect(document.body.textContent).toContain("The answer it is writing stops");
+      expect(screen.getByText("What you typed in the box isn't sent.")).toBeTruthy();
+    });
+
+    it("Claude working, nothing typed: today's sheet without S11", async () => {
+      await sheetFor(true, false);
+      expect(screen.getByText("Claude is still working. Continue on Work now?")).toBeTruthy();
+      expect(screen.queryByText("What you typed in the box isn't sent.")).toBeNull();
+    });
+  });
+
   it("shows S13 while a live session is closed, and sends its PTY", async () => {
     const id = claudeTile("live");
     let release: (v: unknown) => void = () => {};
