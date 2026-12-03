@@ -940,6 +940,9 @@ const PAGES_OF_FILE: Record<string, EntryId[]> = {
   "GitHubAccountsSection.tsx": ["setup"],
   // 1.179.0 (C1): the Claude accounts section, drawn inside AI and models.
   "ClaudeAccountsSection.tsx": ["claude-codex"],
+  // 1.180.0 (E4): the sheets that section opens (the switch to Main's skills
+  // and settings, Safety copies); no setting rows of their own.
+  "ClaudeAccountSheets.tsx": [],
   // CL-4: the workspace's own models, drawn inside AI and models; 1.174.0
   // (DS4): and the team's suggestions, drawn inside General.
   "WorkspaceModelsSection.tsx": ["claude-codex", "general"],

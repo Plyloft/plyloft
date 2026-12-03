@@ -2445,6 +2445,13 @@ export interface ClaudeAccountRow {
   /** Display only: Show folder goes through `aiAccountShowFolder`. null:
    *  Main's home could not be told. */
   folder: string | null;
+  /** 1.180.0 (E4): the primary (Claude's own folder); the others are
+   *  secondaries. Rust always sends these three; absent reads as before. */
+  primary?: boolean;
+  /** This secondary uses the primary's skills and settings. */
+  usesMain?: boolean;
+  /** Projects this secondary shares conversations in with the primary (S20). */
+  sharedProjects?: number;
 }
 
 export interface ClaudeAccountRemoved {
@@ -2455,40 +2462,7 @@ export interface ClaudeAccountRemoved {
   loginLeft: ClaudeAccountSignedIn;
 }
 
-/** Main first, then the accounts in the order they were added. */
-export function aiAccountsList() {
-  return invoke<ClaudeAccountRow[]>("ai_accounts_list");
-}
-
-/** Makes the account's folder and lists it (signed in "no" until Setup's
- *  `login-account.claude` runs for it). */
-export function aiAccountAdd(name: string) {
-  return invoke<ClaudeAccountRow>("ai_account_add", { name });
-}
-
-/** `id` null renames Main. */
-export function aiAccountRename(id: string | null, name: string) {
-  return invoke<ClaudeAccountRow>("ai_account_rename", { id, name });
-}
-
-/** The account new sessions start on (`id` null: Main); every row back. */
-export function aiAccountUseForNew(id: string | null) {
-  return invoke<ClaudeAccountRow[]>("ai_account_use_for_new", { id });
-}
-
-/** Main has no id, so it is never removed. `signOut`: the window ran
- *  `logout-account.claude` first. */
-export function aiAccountRemove(id: string, signOut: boolean) {
-  return invoke<ClaudeAccountRemoved>("ai_account_remove", { id, signOut });
-}
-
-/** Remove's refusal while sessions run on the account, or null (the removal checks again). */
-export const aiAccountRemoveBlocked = (id: string) => invoke<string | null>("ai_account_remove_blocked", { id });
-
-/** Opens the account's folder in Finder or File Explorer (`id` null: Main's). */
-export function aiAccountShowFolder(id: string | null) {
-  return invoke<null>("ai_account_show_folder", { id });
-}
+// The calls themselves are in `src/lib/claudeAccountsIpc.ts` (1.180.0 E4).
 
 // ── OB-6: Setup's Git and identity step ────────────────────────────────
 

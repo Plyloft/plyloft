@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
-import { aiAccountsList, type ClaudeAccountRow } from "../ipc";
+import type { ClaudeAccountRow } from "../ipc";
+import { aiAccountsList } from "../lib/claudeAccountsIpc";
 
 /**
  * 1.179.0 (C2): the window's copy of the Claude accounts (`ai_accounts_list`,

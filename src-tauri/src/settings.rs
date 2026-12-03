@@ -596,6 +596,13 @@ pub struct AiAccountEntry {
     pub id: String,
     pub name: String,
     pub added_at: String,
+    /// 1.180.0 (E4): this secondary uses the primary's (Main's) skills,
+    /// settings and the rest (`claude_share::SharePair::use_main`). Written
+    /// only when true. Absent (every 1.179.0 account) reads false: its row
+    /// asks once (S27, S28). New accounts are written true. A 1.179.0
+    /// Plyloft keeps it in its `extra`, so it survives a downgrade.
+    #[serde(default, skip_serializing_if = "is_false", deserialize_with = "lenient")]
+    pub uses_main: bool,
     /// Fields a later Plyloft adds to an account survive a save here.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -5195,5 +5202,80 @@ mod tests {
         .unwrap();
         assert!(broken.ai_accounts.is_empty());
         assert_eq!(broken.appearance.theme, ThemePref::Dark, "the rest of the file is kept");
+    }
+
+    /// 1.180.0 (E4) Tier 2: a 1.179.0 settings.json, whose accounts have no
+    /// `usesMain`, loads each as `false` (its row asks once) and a save
+    /// writes the file back unchanged apart from the change asked for.
+    #[test]
+    fn a_1179_account_without_uses_main_reads_false_and_saves_back_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut value = serde_json::to_value(Settings::default()).unwrap();
+        value["aiAccounts"] = serde_json::json!({
+            "claude": {
+                "accounts": [{ "id": "a1b2c3d4", "name": "Work", "addedAt": "2026-11-27T10:00:00.000Z" }],
+                "current": "a1b2c3d4"
+            }
+        });
+        let text = serde_json::to_string_pretty(&value).unwrap();
+        std::fs::write(dir.path().join(SETTINGS_FILE), &text).unwrap();
+
+        let store = SettingsStore::new(dir.path().to_path_buf()).unwrap();
+        let loaded = store.snapshot();
+        assert!(!loaded.ai_accounts.claude.accounts[0].uses_main, "absent reads false");
+        assert!(loaded.ai_accounts.claude.accounts[0].extra.is_empty());
+
+        store.update(|s| s.appearance.theme = ThemePref::Light).unwrap();
+        let on_disk: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join(SETTINGS_FILE)).unwrap()).unwrap();
+        let mut expected = value.clone();
+        expected["appearance"]["theme"] = serde_json::json!("light");
+        assert_eq!(on_disk, expected, "no usesMain written while false, nothing else changed");
+
+        // Turned on, it is written; a value that isn't a bool reads false
+        // and never drops the account.
+        store.update(|s| s.ai_accounts.claude.accounts[0].uses_main = true).unwrap();
+        let on_disk: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join(SETTINGS_FILE)).unwrap()).unwrap();
+        assert_eq!(on_disk["aiAccounts"]["claude"]["accounts"][0]["usesMain"], true);
+        let odd: AiAccountEntry =
+            serde_json::from_value(serde_json::json!({ "id": "a1b2c3d4", "name": "Work", "usesMain": "yes" })).unwrap();
+        assert!(!odd.uses_main);
+        assert_eq!(odd.name, "Work");
+    }
+
+    /// 1.180.0 (E4) Tier 2: a 1.180.0 file read by 1.179.0 (its
+    /// `AiAccountEntry`, copied here as it shipped) keeps `usesMain` in
+    /// `extra`; written back by it and read again by 1.180.0, the account
+    /// still uses Main's things (the downgrade walk, W1.9).
+    #[test]
+    fn uses_main_survives_a_round_trip_through_1179() {
+        #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+        #[serde(default, rename_all = "camelCase")]
+        struct Entry1179 {
+            id: String,
+            name: String,
+            added_at: String,
+            #[serde(flatten)]
+            extra: serde_json::Map<String, serde_json::Value>,
+        }
+        let now = AiAccountEntry {
+            id: "a1b2c3d4".into(),
+            name: "Work".into(),
+            added_at: "2026-12-03T10:00:00.000Z".into(),
+            uses_main: true,
+            extra: serde_json::Map::new(),
+        };
+        let written = serde_json::to_value(&now).unwrap();
+        assert_eq!(written["usesMain"], true);
+
+        let old: Entry1179 = serde_json::from_value(written.clone()).unwrap();
+        assert_eq!(old.extra.get("usesMain"), Some(&serde_json::json!(true)), "1.179.0 keeps it as unknown");
+        let written_by_old = serde_json::to_value(&old).unwrap();
+        assert_eq!(written_by_old, written, "the round trip is the same");
+
+        let back: AiAccountEntry = serde_json::from_value(written_by_old).unwrap();
+        assert_eq!(back, now);
+        assert!(back.extra.is_empty(), "read into the field, not kept twice");
     }
 }

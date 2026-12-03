@@ -238,13 +238,31 @@ pub fn is_headless(args: &[String]) -> bool {
 /// of any positional prompt. Headless argv, an argv that already carries
 /// its own `--settings`, or an unknown theme come back unchanged.
 pub fn apply(args: Vec<String>, theme: Option<&str>) -> Vec<String> {
-    let Some(theme) = theme else { return args };
+    apply_settings(args, theme, None)
+}
+
+/// [`apply`], with 1.180.0's `cleanupPeriodDays` too (E0, T4): a session on
+/// a secondary Claude account gets the primary's
+/// (`ai_accounts::cleanup_days_for`), so nothing the two share is cleaned
+/// sooner than the primary itself would clean it. With neither,
+/// the argv comes back unchanged.
+pub fn apply_settings(args: Vec<String>, theme: Option<&str>, cleanup_days: Option<u64>) -> Vec<String> {
+    if theme.is_none() && cleanup_days.is_none() {
+        return args;
+    }
     if is_headless(&args) || args.iter().any(|a| a == "--settings" || a.starts_with("--settings=")) {
         return args;
     }
+    let mut settings = serde_json::Map::new();
+    if let Some(theme) = theme {
+        settings.insert("theme".into(), serde_json::json!(theme));
+    }
+    if let Some(days) = cleanup_days {
+        settings.insert("cleanupPeriodDays".into(), serde_json::json!(days));
+    }
     let mut out = Vec::with_capacity(args.len() + 2);
     out.push("--settings".to_string());
-    out.push(serde_json::json!({ "theme": theme }).to_string());
+    out.push(serde_json::Value::Object(settings).to_string());
     out.extend(args);
     out
 }
@@ -310,7 +328,7 @@ pub fn session_args<R: Runtime>(app: &AppHandle<R>, args: Vec<String>, account: 
     if is_headless(&args) {
         return args;
     }
-    apply(args, theme_for_spawn(app, account).as_deref())
+    apply_settings(args, theme_for_spawn(app, account).as_deref(), crate::ai_accounts::cleanup_days_for(account))
 }
 
 #[cfg(test)]
@@ -319,6 +337,28 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    /// 1.180.0 (E4): the primary's `cleanupPeriodDays` rides in the same
+    /// `--settings`; alone, beside the theme, and never into an argv that has
+    /// its own `--settings` or a headless one.
+    #[test]
+    fn the_primary_s_cleanup_period_goes_in_the_same_settings() {
+        assert_eq!(apply_settings(s(&["--resume", "x"]), None, None), s(&["--resume", "x"]));
+        assert_eq!(apply_settings(s(&[]), Some("dark"), None), apply(s(&[]), Some("dark")));
+        let alone = apply_settings(s(&["--resume", "x"]), None, Some(30));
+        assert_eq!(alone[0], "--settings");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&alone[1]).unwrap(), serde_json::json!({ "cleanupPeriodDays": 30 }));
+        assert_eq!(&alone[2..], &s(&["--resume", "x"])[..]);
+        let both = apply_settings(s(&[]), Some("auto"), Some(7));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&both[1]).unwrap(),
+            serde_json::json!({ "theme": "auto", "cleanupPeriodDays": 7 })
+        );
+        let own = s(&["--settings", "{}"]);
+        assert_eq!(apply_settings(own.clone(), Some("auto"), Some(7)), own);
+        let headless = s(&["-p", "hi"]);
+        assert_eq!(apply_settings(headless.clone(), None, Some(7)), headless);
     }
 
     #[test]

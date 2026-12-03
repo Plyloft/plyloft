@@ -635,3 +635,45 @@ fn a_quick_plan_is_marked_and_has_nothing_to_run() {
     let r: RepairRequest = serde_json::from_str(r#"{"quick":true,"reinstall":true}"#).unwrap();
     assert!(r.quick && r.reinstall);
 }
+
+/// 1.180.0 (E4, F15): a secondary Claude account's folder holds links into
+/// the primary's (`~/.claude`): its skills and a shared project. Repair
+/// never acts on the account folder as a whole, and never works through one
+/// of those links, so nothing of the primary's is reached from there.
+#[cfg(unix)]
+#[test]
+fn repair_never_follows_a_secondary_s_link_into_the_primary() {
+    let mut h = home();
+    let main = h.root.join(".claude");
+    std::fs::create_dir_all(main.join("skills/tidy/sub")).unwrap();
+    std::fs::write(main.join("skills/tidy/SKILL.md"), b"tidy").unwrap();
+    std::fs::create_dir_all(main.join("projects/-p")).unwrap();
+    std::fs::write(main.join("projects/-p/s1.jsonl"), b"{}").unwrap();
+
+    let config = h.root.join("Library/Application Support/plyloft-test");
+    let account = crate::ai_accounts::create_folder_in(&config, "a1b2c3d4").unwrap();
+    std::fs::create_dir_all(account.join("skills")).unwrap();
+    std::fs::create_dir_all(account.join("projects")).unwrap();
+    symlink(&main.join("skills/tidy"), &account.join("skills/tidy"));
+    symlink(&main.join("projects/-p"), &account.join("projects/-p"));
+    h.roots.protected.extend(crate::ai_accounts::protected_dirs_in(&config));
+
+    // The account folder itself: never removed as a whole.
+    let removal = |p: &Path| check_removal(CliTool::Claude, &s(p), Removal::Payload, &h.roots).unwrap_err();
+    assert_eq!(removal(&account), PathRefusal::Protected);
+    assert_eq!(removal(&crate::ai_accounts::claude_accounts_root(&config)), PathRefusal::Protected);
+    // A file reached through a link into the primary is never a removal's.
+    assert!(check_removal(CliTool::Claude, &s(&account.join("skills/tidy/SKILL.md")), Removal::Payload, &h.roots).is_err());
+
+    // Even listed by the look, a link and anything under it are refused.
+    let linked = [account.join("skills/tidy"), account.join("skills/tidy/sub"), account.join("projects/-p")];
+    let health = health_with(linked.iter().map(|p| folder(p, FolderRole::Config, Some(false), false, false)).collect());
+    for path in &linked {
+        assert_eq!(check_chown(&s(path), &health, &h.roots).unwrap_err(), PathRefusal::ThroughLink, "{}", path.display());
+    }
+    assert!(chown_folders(&chown_step(linked.iter().map(|p| s(p)).collect()), &health, &h.roots).is_err());
+
+    // The primary is as it was.
+    assert_eq!(std::fs::read(main.join("skills/tidy/SKILL.md")).unwrap(), b"tidy");
+    assert!(main.join("projects/-p/s1.jsonl").is_file());
+}

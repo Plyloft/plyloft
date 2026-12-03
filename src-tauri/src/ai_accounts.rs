@@ -62,7 +62,7 @@ pub fn init(config_dir: &Path) {
     let _ = CONFIG_ROOT.set(config_dir.to_path_buf());
 }
 
-fn config_root() -> Option<PathBuf> {
+pub(crate) fn config_root() -> Option<PathBuf> {
     // Tests point a thread at a temporary folder instead (`test_root`), so
     // no test calls [`init`] and leaves a global behind for another.
     #[cfg(test)]
@@ -70,6 +70,20 @@ fn config_root() -> Option<PathBuf> {
         return Some(root);
     }
     CONFIG_ROOT.get().cloned()
+}
+
+/// 1.180.0 (E4): the primary's folder (Main's, `claude_dir(None)`), for the
+/// sharing work and the safety copies. In tests only the folder a test set
+/// (`test_root::set_main`), never the real one: no test reaches `~/.claude`.
+pub(crate) fn primary_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    {
+        test_root::main()
+    }
+    #[cfg(not(test))]
+    {
+        claude_dir(None)
+    }
 }
 
 // ── Words a person reads ───────────────────────────────────────────────
@@ -107,6 +121,17 @@ pub fn folder_not_made(name: &str) -> String {
 /// Not in the approved table (C1 report).
 pub fn folder_not_deleted(name: &str) -> String {
     format!("Plyloft couldn't delete the folder for {name}.")
+}
+
+/// S32 (1.180.0): turning on the primary's skills and settings, or Add,
+/// didn't work.
+pub fn not_linked(name: &str, main: &str) -> String {
+    format!("Plyloft couldn't link {name} to {main}'s skills and settings. Nothing was changed.")
+}
+
+/// S46 (1.180.0): turning them off didn't work.
+pub fn not_given_back(name: &str) -> String {
+    format!("Plyloft couldn't give {name} back its own skills and settings. Nothing was changed.")
 }
 
 // ── Ids and folders ────────────────────────────────────────────────────
@@ -202,11 +227,82 @@ pub fn recorded_account_removed(account: Option<&str>) -> bool {
 /// `None` when the account's folder can't be told: the caller refuses the
 /// start instead of running it on Main without saying so
 /// (`pty::account_env`).
+///
+/// 1.180.0 (E4, F13): every Claude session on an account passes through
+/// here (`pty::account_env`), so this is where a secondary is made ready for
+/// its session ([`before_session_in`]). That never refuses the start.
 pub fn spawn_env(account: Option<&str>) -> Option<Vec<(String, String)>> {
     match account {
         None => Some(Vec::new()),
-        Some(_) => spawn_env_in(&config_root()?, account),
+        Some(id) => {
+            let config = config_root()?;
+            let env = spawn_env_in(&config, account)?;
+            if let Some(main) = primary_dir() {
+                before_session_in(&config, &main, id);
+            }
+            Some(env)
+        }
     }
+}
+
+/// 1.180.0 (E4): the sharing engine for secondary `id` under `config_dir`,
+/// with the primary's folder `main` and the journal every change of theirs
+/// is written to first.
+pub fn share_pair_in(config_dir: &Path, main: &Path, id: &str) -> crate::claude_share::SharePair {
+    crate::claude_share::SharePair::new(
+        main,
+        &claude_accounts_root(config_dir).join(id),
+        &crate::claude_share::journal_path(config_dir),
+    )
+}
+
+/// [`share_pair_in`] under the app's own folders. `None` for an id Plyloft
+/// doesn't make, or while either folder can't be told. E5 and E6 call
+/// `link_projects` and `link_conversation_side` on it at Continue on.
+pub fn share_pair(id: &str) -> Option<crate::claude_share::SharePair> {
+    if !valid_id(id) {
+        return None;
+    }
+    Some(share_pair_in(&config_root()?, &primary_dir()?, id))
+}
+
+/// 1.180.0 (E4, plan §3.4–3.5): before each session on secondary `id`: its
+/// links to the primary's skills (and the rest) brought up to date, and a
+/// fresh copy of the primary's settings and instructions — only while it
+/// uses the primary's things (the engine does nothing otherwise). Never
+/// stops the session: a failure is logged and the session starts with the
+/// copies it had (owner's answer to Q4). Folder links of shared
+/// conversations stay either way.
+pub fn before_session_in(config_dir: &Path, main: &Path, id: &str) {
+    if !valid_id(id) {
+        return;
+    }
+    let pair = share_pair_in(config_dir, main, id);
+    if !pair.account.is_dir() {
+        return;
+    }
+    // `pty_spawn` runs on the window's thread: while a sharing change or the
+    // launch pass holds the engine (its journal is written first), the
+    // session starts with what it has rather than wait for it.
+    if std::fs::symlink_metadata(&pair.journal).is_ok() {
+        log::info!("ai_accounts: before a session on {id}: a sharing change is under way; links not refreshed");
+        return;
+    }
+    for problem in pair.before_session() {
+        log::warn!("ai_accounts: before a session on {id}: {problem}");
+    }
+}
+
+/// 1.180.0 (E0, T4): the primary's `cleanupPeriodDays`, for every session on
+/// secondary `account`. Claude's cleanup may work through the folder links,
+/// so nothing of the primary's is cleaned sooner than the primary itself
+/// would. A secondary that uses the primary's settings has the same value in
+/// its copy already, so it is given to every secondary alike: no lock is
+/// taken on the way to a spawn. `None` for Main, and when the primary sets
+/// none. `claude_theme::session_args` puts it in the `--settings` it adds.
+pub fn cleanup_days_for(account: Option<&str>) -> Option<u64> {
+    let pair = share_pair(account?)?;
+    crate::claude_share::main_cleanup_period_days(&pair.main)
 }
 
 /// [`spawn_env`] under `config_dir`. The value is the folder spelled exactly
@@ -441,6 +537,15 @@ pub struct AccountRow {
     /// The account's folder, for "Show folder" (`None`: Main's home can't be
     /// told).
     pub folder: Option<String>,
+    /// 1.180.0 (E4): the primary, Claude's own folder (Main's row). Every
+    /// other row is a secondary (S35).
+    pub primary: bool,
+    /// 1.180.0 (E4): this secondary uses the primary's skills and settings
+    /// (`usesMain`). Always false on the primary's row.
+    pub uses_main: bool,
+    /// 1.180.0 (E4, S20): how many projects this secondary shares
+    /// conversations in with the primary. 0 on the primary's row.
+    pub shared_projects: usize,
 }
 
 /// The rows: Main first, then each account in the order it was added.
@@ -458,6 +563,9 @@ pub fn rows_with(
         signed_in: signed_in(None),
         is_current: current.is_none(),
         folder: folder(None),
+        primary: true,
+        uses_main: false,
+        shared_projects: 0,
     }];
     rows.extend(accounts.accounts.iter().map(|a| AccountRow {
         id: Some(a.id.clone()),
@@ -465,12 +573,46 @@ pub fn rows_with(
         signed_in: signed_in(Some(a.id.as_str())),
         is_current: current == Some(a.id.as_str()),
         folder: folder(Some(a.id.as_str())),
+        primary: false,
+        uses_main: a.uses_main,
+        shared_projects: 0,
     }));
     rows
 }
 
+/// `rows` with each secondary's shared projects counted by `shared` (S20).
+pub fn with_shares(mut rows: Vec<AccountRow>, shared: impl Fn(&str) -> usize) -> Vec<AccountRow> {
+    for row in rows.iter_mut() {
+        if let Some(id) = row.id.as_deref() {
+            row.shared_projects = shared(id);
+        }
+    }
+    rows
+}
+
+/// How many projects secondary `id` shares with the primary, read on disk.
+fn shared_projects_of(id: &str) -> usize {
+    share_pair(id).map(|pair| pair.shared_projects()).unwrap_or(0)
+}
+
 fn rows(accounts: &ClaudeAccountsSettings) -> Vec<AccountRow> {
-    rows_with(accounts, claude_dir, signed_in)
+    with_shares(rows_with(accounts, claude_dir, signed_in), shared_projects_of)
+}
+
+/// 1.180.0 (E4, plan §3.4): when Settings › Claude accounts opens, each
+/// secondary that uses the primary's things gets its links brought up to
+/// date (a new skill of the primary's linked, a broken link removed), so its
+/// row tells the truth.
+fn refresh_shares(accounts: &ClaudeAccountsSettings) {
+    for entry in accounts.accounts.iter().filter(|a| a.uses_main) {
+        let Some(pair) = share_pair(&entry.id) else { continue };
+        if !pair.account.is_dir() {
+            continue;
+        }
+        for problem in pair.refresh() {
+            log::warn!("ai_accounts: refresh of {}: {problem}", entry.id);
+        }
+    }
 }
 
 fn row_of(accounts: &ClaudeAccountsSettings, id: Option<&str>) -> Option<AccountRow> {
@@ -620,11 +762,14 @@ fn changed<R: Runtime>(app: &AppHandle<R>, saved: &crate::settings::Settings) {
 #[tauri::command(async)]
 pub fn ai_accounts_list(app: AppHandle) -> Result<Vec<AccountRow>, String> {
     let settings = store(&app)?.snapshot();
+    refresh_shares(&settings.ai_accounts.claude);
     Ok(rows(&settings.ai_accounts.claude))
 }
 
-/// Add a Claude account: make its folder, then list it. The window then
-/// starts Setup's `login-account.claude` with the id this gives back.
+/// Add a Claude account: make its folder, make it use the primary's skills
+/// and settings (1.180.0, E4), then list it. If that can't be done, the
+/// folder goes again and nothing changed (S32). The window then starts
+/// Setup's `login-account.claude` with the id this gives back.
 #[tauri::command(async)]
 pub fn ai_account_add(app: AppHandle, name: String) -> Result<AccountRow, String> {
     let store = store(&app)?;
@@ -637,6 +782,11 @@ pub fn ai_account_add(app: AppHandle, name: String) -> Result<AccountRow, String
         log::warn!("ai_accounts: folder for a new account not made: {error}");
         folder_not_made(&name)
     })?;
+    if let Err(error) = use_main_for_new(config, primary_dir().as_deref(), &id) {
+        log::warn!("ai_accounts: a new account not linked to the primary's skills and settings: {error}");
+        let _ = remove_folder_in(config, &id);
+        return Err(not_linked(&name, &main_name(&before)));
+    }
     // Checked again under the store's lock: another add may have landed.
     let mut refused = None;
     let saved = store.update(|s| {
@@ -646,6 +796,7 @@ pub fn ai_account_add(app: AppHandle, name: String) -> Result<AccountRow, String
                 id: id.clone(),
                 name,
                 added_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                uses_main: true,
                 extra: serde_json::Map::new(),
             }),
             Err(words) => refused = Some(words),
@@ -719,6 +870,145 @@ pub fn ai_account_use_for_new(app: AppHandle, id: Option<String>) -> Result<Vec<
     Ok(rows(&saved.ai_accounts.claude))
 }
 
+// ── 1.180.0 (E4): primary and secondary ────────────────────────────────
+
+/// A new account's folder made to use the primary's skills and settings.
+/// Refused when the primary's folder can't be told.
+pub fn use_main_for_new(config_dir: &Path, main: Option<&Path>, id: &str) -> Result<(), String> {
+    let main = main.ok_or_else(|| "the primary's folder can't be told".to_string())?;
+    share_pair_in(config_dir, main, id).use_main(true).map_err(|e| e.to_string())
+}
+
+/// Remove waits while the journal still holds a step of account `id`
+/// (`claude_share::has_pending`): the launch pass puts it right first.
+pub fn removal_waits_for_launch(config_dir: &Path, id: &str) -> bool {
+    crate::claude_share::has_pending(
+        &crate::claude_share::journal_path(config_dir),
+        &claude_accounts_root(config_dir).join(id),
+    )
+}
+
+/// What turning the primary's skills and settings on or off for account
+/// `entry` says when it can't: S32 for on, S46 for off.
+pub fn use_main_refusal(on: bool, name: &str, main: &str) -> String {
+    if on {
+        not_linked(name, main)
+    } else {
+        not_given_back(name)
+    }
+}
+
+/// S28 (`on`) and S29 (off): account `id` uses the primary's skills and
+/// settings, or its own again. Refused while sessions run on it (S33), since
+/// Claude reads them at the start of a session. The folders change first,
+/// then `usesMain`; if the setting can't be saved, the folders go back.
+/// Gives back every row.
+#[tauri::command(async)]
+pub fn ai_account_use_main(app: AppHandle, id: String, on: bool) -> Result<Vec<AccountRow>, String> {
+    let store = store(&app)?;
+    let accounts = store.snapshot().ai_accounts.claude;
+    let entry = find(&accounts, &id).cloned().ok_or_else(|| UNKNOWN_ACCOUNT.to_string())?;
+    let refusal = || use_main_refusal(on, &entry.name, &main_name(&accounts));
+    let running = sessions_running_on(&app, &id);
+    if running > 0 {
+        return Err(sessions_running(running, &entry.name));
+    }
+    let pair = share_pair(&id).ok_or_else(refusal)?;
+    if let Err(error) = pair.use_main(on) {
+        log::warn!("ai_accounts: use_main({on}) on {id}: {error}");
+        return Err(refusal());
+    }
+    let saved = store.update(|s| {
+        if let Some(account) = s.ai_accounts.claude.accounts.iter_mut().find(|a| a.id == id) {
+            account.uses_main = on;
+        }
+    });
+    match saved {
+        Ok(saved) => {
+            changed(&app, &saved);
+            Ok(rows(&saved.ai_accounts.claude))
+        }
+        Err(error) => {
+            log::warn!("ai_accounts: usesMain of {id} not saved: {error}");
+            if let Err(undo) = pair.use_main(!on) {
+                log::error!("ai_accounts: use_main({}) on {id} after a failed save: {undo}", !on);
+            }
+            Err(refusal())
+        }
+    }
+}
+
+/// 1.180.0 (E4): the launch pass, under `config_dir` with the primary's
+/// folder `main`. First a change of the sharing engine that a quit left half
+/// done is put right (`claude_share::recover`, an unreadable journal set
+/// aside); then a Put back that a quit stopped (`safety_copies::recover_in`);
+/// then safety copies past 30 days are deleted (`prune_in`). Gives back the
+/// ids of the accounts that now use their own skills and settings again
+/// (`Detached`, `Repaired`), whose `usesMain` the caller sets to false.
+/// Never fails: what can't be put right is logged and waits for the next
+/// launch.
+pub fn launch_pass_in(config_dir: &Path, main: &Path, now: chrono::DateTime<chrono::Utc>) -> Vec<String> {
+    use crate::claude_share::Recovered;
+    let journal = crate::claude_share::journal_path(config_dir);
+    let folders: Vec<PathBuf> = account_dirs_in(config_dir).into_iter().map(|(_, dir)| dir).collect();
+    let mut detached = Vec::new();
+    match crate::claude_share::recover(&journal, main, &folders) {
+        Ok(done) => {
+            for step in done {
+                log::info!("ai_accounts: launch pass: {step:?}");
+                if let Recovered::Detached { account } | Recovered::Repaired { account } = step {
+                    let id = account.file_name().and_then(|n| n.to_str()).filter(|id| valid_id(id));
+                    if let Some(id) = id {
+                        detached.push(id.to_string());
+                    }
+                }
+            }
+        }
+        Err(error) => log::warn!("ai_accounts: launch pass left for the next launch: {error}"),
+    }
+    match crate::safety_copies::recover_in(config_dir, main) {
+        Ok(true) => log::info!("ai_accounts: a stopped Put back was put right"),
+        Ok(false) => {}
+        Err(error) => log::warn!("ai_accounts: a stopped Put back not put right: {error}"),
+    }
+    let pruned = crate::safety_copies::prune_in(config_dir, now);
+    if pruned > 0 {
+        log::info!("ai_accounts: {pruned} old safety copies deleted");
+    }
+    detached
+}
+
+/// [`launch_pass_in`] on its own thread, so the window never waits on the
+/// folder work (Hard rule: a launch once froze 50 s on filesystem work).
+/// The accounts it detached are saved with `usesMain` false.
+pub fn launch_pass<R: Runtime>(app: &AppHandle<R>) {
+    let app = app.clone();
+    let started = std::thread::Builder::new().name("claude-accounts-launch".into()).spawn(move || {
+        let (Some(config), Some(main)) = (config_root(), primary_dir()) else { return };
+        let detached = launch_pass_in(&config, &main, chrono::Utc::now());
+        if detached.is_empty() {
+            return;
+        }
+        let Some(store) = app.try_state::<SettingsStore>() else { return };
+        let saved = store.update(|s| {
+            for account in s.ai_accounts.claude.accounts.iter_mut() {
+                if detached.contains(&account.id) {
+                    account.uses_main = false;
+                }
+            }
+        });
+        match saved {
+            Ok(saved) => {
+                let _ = app.emit("settings://changed", saved);
+            }
+            Err(error) => log::warn!("ai_accounts: usesMain after the launch pass not saved: {error}"),
+        }
+    });
+    if let Err(error) = started {
+        log::warn!("ai_accounts: launch pass not started: {error}");
+    }
+}
+
 /// What a removal did.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -755,6 +1045,12 @@ pub fn ai_account_remove(app: AppHandle, id: String, sign_out: bool) -> Result<R
         if let Some(action) = account_step {
             return Err(crate::setup_run::busy(action));
         }
+    }
+    // 1.180.0 (E4): a change of this account's folders left half done waits
+    // for the launch pass; deleting the folder now could lose what it holds.
+    if removal_waits_for_launch(config, &id) {
+        log::warn!("ai_accounts: {id} not removed: a change of its folders waits for the next launch");
+        return Err(folder_not_deleted(&entry.name));
     }
     remove_folder_in(config, &id).map_err(|error| {
         log::warn!("ai_accounts: account folder not deleted: {error}");
@@ -817,6 +1113,7 @@ pub(crate) mod test_root {
 
     thread_local! {
         static ROOT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+        static MAIN: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     }
 
     pub(crate) fn set(root: Option<PathBuf>) {
@@ -825,5 +1122,16 @@ pub(crate) mod test_root {
 
     pub(crate) fn get() -> Option<PathBuf> {
         ROOT.with(|r| r.borrow().clone())
+    }
+
+    /// 1.180.0 (E4): the primary's folder for this thread
+    /// (`ai_accounts::primary_dir`). Unset: no primary, so a test never
+    /// reaches the real `~/.claude`.
+    pub(crate) fn set_main(main: Option<PathBuf>) {
+        MAIN.with(|m| *m.borrow_mut() = main);
+    }
+
+    pub(crate) fn main() -> Option<PathBuf> {
+        MAIN.with(|m| m.borrow().clone())
     }
 }

@@ -14,6 +14,8 @@ import {
   type MenuItem,
 } from "../ux";
 import { SetupTerminal } from "../SetupTerminal";
+import { SafetyCopiesSheet, UseMainSheet } from "./ClaudeAccountSheets";
+import type { ClaudeAccountRemoved, ClaudeAccountRow } from "../../ipc";
 import {
   aiAccountAdd,
   aiAccountRemove,
@@ -22,9 +24,7 @@ import {
   aiAccountShowFolder,
   aiAccountsList,
   aiAccountUseForNew,
-  type ClaudeAccountRemoved,
-  type ClaudeAccountRow,
-} from "../../ipc";
+} from "../../lib/claudeAccountsIpc";
 import { useSetupRun } from "../../store/setupRunStore";
 import { useClaudeAccounts } from "../../store/claudeAccountsStore";
 import { platform } from "../../lib/platform";
@@ -32,28 +32,39 @@ import {
   ADD_BODY,
   ADD_BUTTON,
   ADD_CONFIRM,
-  ADD_NOTE,
   ADD_TITLE,
   CURRENT_MARK,
   MAIN_DETAIL,
   MENU,
   NAME_PLACEHOLDER,
-  REMOVE_BODY,
+  PRIMARY_DETAIL,
+  PRIMARY_MARK,
   REMOVE_ONLY,
   REMOVE_SIGN_OUT,
   RENAME_CONFIRM,
+  SECONDARY_MARK,
   SECTION_TITLE,
+  addNote,
   introLine,
+  isPrimary,
+  mainNameOf,
+  ownThingsLine,
+  primaryTip,
   refusal,
+  removeBody,
   removeTitle,
   removedLine,
   renameTitle,
   replaceRow,
   rowActions,
+  settingsCopyLine,
+  sharesLine,
   signInEnd,
   signInTitle,
   stateDot,
   stateWords,
+  useMainLabel,
+  usesMainDetail,
 } from "../../lib/claudeAccounts";
 
 /** What the section has open over it. */
@@ -61,7 +72,9 @@ type Open =
   | { kind: "add" }
   | { kind: "rename"; row: ClaudeAccountRow }
   | { kind: "sign-in"; id: string; name: string; runId: string | null }
-  | { kind: "remove"; row: ClaudeAccountRow & { id: string } };
+  | { kind: "remove"; row: ClaudeAccountRow & { id: string } }
+  | { kind: "use-main"; row: ClaudeAccountRow & { id: string }; on: boolean }
+  | { kind: "safety" };
 
 /** A section sentence that names an account: drawn as it is (a fragment),
  *  so the name is never turned into another machine's word. */
@@ -81,6 +94,12 @@ const keyOf = (row: ClaudeAccountRow) => row.id ?? "main";
  * sign-out are Setup's own guided terminal (`login-account.claude`,
  * `logout-account.claude`): Claude's own login in the browser, nothing typed
  * by Plyloft. With only Main the section is that one quiet row and the button.
+ *
+ * 1.180.0 (E4): with a second account, Main's row is the **Primary** and the
+ * others are **Secondary**. A secondary uses the primary's skills and
+ * settings (new ones from the start; a 1.179.0 one is asked once on its row)
+ * or its own again, and says how many projects it shares conversations in.
+ * The primary's ⋯ opens the Safety copies.
  */
 export function ClaudeAccountsSection() {
   const [rows, setRows] = useState<ClaudeAccountRow[] | null>(null);
@@ -137,9 +156,24 @@ export function ClaudeAccountsSection() {
     }
   }
 
+  const main = mainNameOf(rows);
+  const withSecondaries = rows !== null && rows.some((r) => !isPrimary(r));
+
   function menuFor(row: ClaudeAccountRow): MenuItem[] {
     return rowActions(row).map((action): MenuItem => {
       switch (action) {
+        case "useMain":
+          return {
+            label: useMainLabel(main),
+            onSelect: () => setOpen({ kind: "use-main", row: { ...row, id: row.id! }, on: true }),
+          };
+        case "useOwn":
+          return {
+            label: MENU.useOwn,
+            onSelect: () => setOpen({ kind: "use-main", row: { ...row, id: row.id! }, on: false }),
+          };
+        case "safetyCopies":
+          return { label: MENU.safetyCopies, onSelect: () => setOpen({ kind: "safety" }) };
         case "use":
           return {
             label: MENU.use,
@@ -205,8 +239,18 @@ export function ClaudeAccountsSection() {
               kind="value"
               label={account.name}
               findAs={account.id === null ? SECTION_TITLE : undefined}
-              hint={account.id === null ? MAIN_DETAIL : undefined}
-              chips={account.isCurrent ? <PChip>{CURRENT_MARK}</PChip> : undefined}
+              hint={rowDetail(account, main, withSecondaries)}
+              chips={rowMarks(account, withSecondaries)}
+              action={
+                account.id !== null && !isPrimary(account) && !account.usesMain ? (
+                  <CBtn
+                    disabled={busy}
+                    onClick={() => setOpen({ kind: "use-main", row: { ...account, id: account.id! }, on: true })}
+                  >
+                    {useMainLabel(main)}
+                  </CBtn>
+                ) : undefined
+              }
               more={<MoreMenu items={menuFor(account)} disabled={busy} />}
             >
               <StateWord state={stateDot(account.signedIn)}>{stateWords(account.signedIn)}</StateWord>
@@ -231,6 +275,7 @@ export function ClaudeAccountsSection() {
 
       {open?.kind === "add" && (
         <AddSheet
+          main={main}
           onClose={() => setOpen(null)}
           onAdded={(row) => {
             setRows((cur) => (cur ? [...cur.filter((r) => r.id !== row.id), row] : [row]));
@@ -261,14 +306,73 @@ export function ClaudeAccountsSection() {
         />
       )}
       {open?.kind === "remove" && (
-        <RemoveSheet row={open.row} onClose={() => setOpen(null)} onRemoved={(r) => removed(r, open.row.id)} />
+        <RemoveSheet
+          row={open.row}
+          main={main}
+          onClose={() => setOpen(null)}
+          onRemoved={(r) => removed(r, open.row.id)}
+        />
       )}
+      {open?.kind === "use-main" && (
+        <UseMainSheet
+          row={open.row}
+          on={open.on}
+          main={main}
+          onClose={() => setOpen(null)}
+          onDone={(next) => {
+            setRows(next);
+            setOpen(null);
+          }}
+        />
+      )}
+      {open?.kind === "safety" && <SafetyCopiesSheet rows={rows} main={main} onClose={() => setOpen(null)} />}
     </Section>
   );
 }
 
+/** A row's line under its name. Main alone keeps its one quiet line. */
+function rowDetail(row: ClaudeAccountRow, main: string, withSecondaries: boolean) {
+  if (isPrimary(row)) return withSecondaries ? `${MAIN_DETAIL} ${PRIMARY_DETAIL}` : MAIN_DETAIL;
+  const shares = sharesLine(main, row.sharedProjects ?? 0);
+  if (!row.usesMain) return [ownThingsLine(row.name, main), shares].filter(Boolean).join(" ");
+  return (
+    <>
+      {[usesMainDetail(main), shares].filter(Boolean).join(" ")}
+      <br />
+      {settingsCopyLine(row.name, main)}
+    </>
+  );
+}
+
+/** Primary or Secondary (only once there is a second account), then the
+ *  New sessions mark. */
+function rowMarks(row: ClaudeAccountRow, withSecondaries: boolean) {
+  const role = !withSecondaries ? null : isPrimary(row) ? (
+    <span title={primaryTip(platform())}>
+      <PChip>{PRIMARY_MARK}</PChip>
+    </span>
+  ) : (
+    <PChip>{SECONDARY_MARK}</PChip>
+  );
+  if (!role && !row.isCurrent) return undefined;
+  return (
+    <>
+      {role}
+      {row.isCurrent && <PChip>{CURRENT_MARK}</PChip>}
+    </>
+  );
+}
+
 /** Add a Claude account: a name, then the folder and Claude's sign-in. */
-function AddSheet({ onClose, onAdded }: { onClose: () => void; onAdded: (row: ClaudeAccountRow) => void }) {
+function AddSheet({
+  main,
+  onClose,
+  onAdded,
+}: {
+  main: string;
+  onClose: () => void;
+  onAdded: (row: ClaudeAccountRow) => void;
+}) {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -319,7 +423,7 @@ function AddSheet({ onClose, onAdded }: { onClose: () => void; onAdded: (row: Cl
           />
         </Row>
       </Group>
-      <p className="ux-section-note">{ADD_NOTE}</p>
+      <p className="ux-section-note">{addNote(main)}</p>
     </Sheet>
   );
 }
@@ -442,10 +546,12 @@ function SignInSheet({
 /** Remove an account: Claude's own sign-out first, or not. */
 function RemoveSheet({
   row,
+  main,
   onClose,
   onRemoved,
 }: {
   row: ClaudeAccountRow & { id: string };
+  main: string;
   onClose: () => void;
   onRemoved: (result: ClaudeAccountRemoved) => void;
 }) {
@@ -515,7 +621,7 @@ function RemoveSheet({
       size="confirm"
       asIs
       title={removeTitle(row.name)}
-      lede={REMOVE_BODY}
+      lede={removeBody(main)}
       onClose={onClose}
       canDismiss={asking}
       actions={
@@ -539,3 +645,4 @@ function RemoveSheet({
     </Sheet>
   );
 }
+

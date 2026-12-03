@@ -49,9 +49,9 @@ const WORK: ClaudeAccountRow = {
 };
 
 const INTRO_MAC =
-  "Use more than one Claude subscription on this Mac. Each account signs in with Claude's own login and keeps its own folder. New sessions start on the account you choose; a running session keeps its account.";
+  "Use more than one Claude subscription on this Mac. Each account signs in with Claude's own login and keeps its own folder. New sessions start on the account you choose; a running session keeps its account unless you continue it on another.";
 const INTRO_PC =
-  "Use more than one Claude subscription on this PC. Each account signs in with Claude's own login and keeps its own folder. New sessions start on the account you choose; a running session keeps its account.";
+  "Use more than one Claude subscription on this PC. Each account signs in with Claude's own login and keeps its own folder. New sessions start on the account you choose; a running session keeps its account unless you continue it on another.";
 
 const LOGIN_RUN: SetupStarted = {
   runId: "run-login",
@@ -116,7 +116,9 @@ describe("ClaudeAccountsSection", () => {
     expect(screen.queryByText("Not signed in")).toBeNull();
     // Main can be neither removed nor signed in again here, and is already
     // the one new sessions use.
-    expect(menuLabels(await openMenu(r.user, "Main"))).toEqual(["Rename…", "Show folder"]);
+    expect(menuLabels(await openMenu(r.user, "Main"))).toEqual(["Rename…", "Show folder", "Safety copies…"]);
+    // With Main alone, no Primary mark and no word about secondaries.
+    expect(screen.queryByText("Primary")).toBeNull();
   });
 
   it("says each state in its own words; unknown is never Not signed in", async () => {
@@ -157,7 +159,7 @@ describe("ClaudeAccountsSection", () => {
     ).toBeTruthy();
     expect(
       within(sheet).getByText(
-        "This account has its own settings, skills and folder trust. Your Main skills and settings aren't used here.",
+        "This account uses Main's skills, instructions and settings. Its sign-in and folder trust are its own.",
       ),
     ).toBeTruthy();
     expect(within(sheet).getByText("Name")).toBeTruthy();
@@ -266,6 +268,7 @@ describe("ClaudeAccountsSection", () => {
       "Use for new sessions",
       "Rename…",
       "Sign in again",
+      "Use Main's skills and settings",
       "Show folder",
       "Remove…",
     ]);
@@ -290,7 +293,7 @@ describe("ClaudeAccountsSection", () => {
     const sheet = screen.getByRole("dialog", { name: "Remove Work?" });
     expect(
       within(sheet).getByText(
-        "Plyloft deletes this account's folder. Conversations kept only there go with it. Signing out first lets Claude remove its own login for this account.",
+        "Plyloft deletes this account's folder. Conversations it shares with Main stay in Main's folder; ones kept only here go with it. Signing out first lets Claude remove its own login for this account.",
       ),
     ).toBeTruthy();
     expect(within(sheet).getByRole("button", { name: "Cancel" })).toBeTruthy();
@@ -408,5 +411,193 @@ describe("ClaudeAccountsSection", () => {
     await r.user.click(within(sheet).getByRole("button", { name: "Remove without signing out" }));
     expect(await within(sheet).findByText("Close 2 sessions running on Work first.")).toBeTruthy();
     expect(rowOf("Work")).toBeTruthy();
+  });
+
+  // ── 1.180.0 (E4): primary and secondary ──────────────────────────────
+
+  const PRIMARY: ClaudeAccountRow = { ...MAIN, primary: true, usesMain: false, sharedProjects: 0 };
+  const SHARING: ClaudeAccountRow = { ...WORK, signedIn: "yes", primary: false, usesMain: true, sharedProjects: 3 };
+  const OLD: ClaudeAccountRow = {
+    id: "acct02",
+    name: "Old one",
+    signedIn: "yes",
+    isCurrent: false,
+    folder: "/x/acct02",
+    primary: false,
+    usesMain: false,
+    sharedProjects: 0,
+  };
+
+  it("marks the primary and the secondaries, and says what each uses", async () => {
+    renderUi(<ClaudeAccountsSection />, { fixtures: fixtures(() => [PRIMARY, SHARING, OLD]) });
+    await screen.findByText("Work");
+    const main = rowOf("Main");
+    expect(within(main).getByText("Primary")).toBeTruthy();
+    expect(
+      (within(main).getByText("Primary").closest("[title]") as HTMLElement).title,
+    ).toBe(
+      "The primary account is the one Claude itself uses on this Mac. To change which subscription that is, sign in with Claude's own login.",
+    );
+    expect(
+      within(main).getByText(
+        "The account Claude uses on its own. Secondary accounts use this account's skills and settings. Nothing a secondary account's own sync or settings do reaches it.",
+      ),
+    ).toBeTruthy();
+    const work = rowOf("Work");
+    expect(within(work).getByText("Secondary")).toBeTruthy();
+    expect(within(work).getByText(/Uses Main's skills and settings\. Shares conversations with Main in 3 projects\./)).toBeTruthy();
+    expect(
+      within(work).getByText(
+        /Work starts each session with a copy of Main's settings\. A setting you change on Work lasts until its next session\./,
+      ),
+    ).toBeTruthy();
+    // An account from 1.179.0 is asked once, on its row.
+    const old = rowOf("Old one");
+    expect(within(old).getByText("Old one has its own skills and settings. It can use Main's instead.")).toBeTruthy();
+    expect(within(old).getByRole("button", { name: "Use Main's skills and settings" })).toBeTruthy();
+    expect(within(work).queryByRole("button", { name: "Use Main's skills and settings" })).toBeNull();
+  });
+
+  it("says this PC in the Primary tooltip on Windows", async () => {
+    setPlatformForTests("windows");
+    renderUi(<ClaudeAccountsSection />, { fixtures: fixtures(() => [PRIMARY, SHARING]) });
+    await screen.findByText("Work");
+    expect((within(rowOf("Main")).getByText("Primary").closest("[title]") as HTMLElement).title).toBe(
+      "The primary account is the one Claude itself uses on this PC. To change which subscription that is, sign in with Claude's own login.",
+    );
+  });
+
+  it("switches a 1.179.0 account to Main's skills and settings after the S30 sheet", async () => {
+    const r = renderUi(<ClaudeAccountsSection />, {
+      fixtures: fixtures(() => [PRIMARY, OLD], {
+        ai_account_use_main: () => [PRIMARY, { ...OLD, usesMain: true }],
+      }),
+    });
+    await screen.findByText("Old one");
+    await r.user.click(within(rowOf("Old one")).getByRole("button", { name: "Use Main's skills and settings" }));
+    const sheet = screen.getByRole("dialog", { name: "Use Main's skills and settings on Old one?" });
+    expect(
+      within(sheet).getByText(
+        "Old one then uses Main's skills, agents, commands, instructions, settings and plans. What Old one has of its own is set aside in its folder, not deleted, and comes back if you switch this off. Its sign-in and folder trust stay its own.",
+      ),
+    ).toBeTruthy();
+    expect(within(sheet).getByRole("button", { name: "Cancel" })).toBeTruthy();
+    await r.user.click(within(sheet).getByRole("button", { name: "Use Main's skills and settings" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(r.tauri.callsOf("ai_account_use_main").map((c) => c.args)).toEqual([{ id: "acct02", on: true }]);
+    expect(within(rowOf("Old one")).getByText(/Uses Main's skills and settings\./)).toBeTruthy();
+  });
+
+  it("goes back to its own skills and settings from the ⋯, after the S31 sheet", async () => {
+    const r = renderUi(<ClaudeAccountsSection />, {
+      fixtures: fixtures(() => [PRIMARY, SHARING], {
+        ai_account_use_main: () => [PRIMARY, { ...SHARING, usesMain: false }],
+      }),
+    });
+    await screen.findByText("Work");
+    await r.user.click(within(await openMenu(r.user, "Work")).getByRole("menuitem", { name: "Use its own skills and settings" }));
+    const sheet = screen.getByRole("dialog", { name: "Use Work's own skills and settings?" });
+    expect(
+      within(sheet).getByText("Work goes back to what it had before. The conversations it shares with Main stay shared."),
+    ).toBeTruthy();
+    await r.user.click(within(sheet).getByRole("button", { name: "Use its own skills and settings" }));
+    await waitFor(() => expect(r.tauri.callsOf("ai_account_use_main").map((c) => c.args)).toEqual([{ id: "acct01", on: false }]));
+    await waitFor(() => expect(within(rowOf("Work")).getByText(/Work has its own skills and settings/)).toBeTruthy());
+  });
+
+  it("keeps the sheet open with Rust's refusal while sessions run on the account (S33)", async () => {
+    const r = renderUi(<ClaudeAccountsSection />, {
+      fixtures: fixtures(() => [PRIMARY, OLD], {
+        ai_account_use_main: () => {
+          throw "Close 2 sessions running on Old one first.";
+        },
+      }),
+    });
+    await screen.findByText("Old one");
+    await r.user.click(within(rowOf("Old one")).getByRole("button", { name: "Use Main's skills and settings" }));
+    const sheet = screen.getByRole("dialog", { name: "Use Main's skills and settings on Old one?" });
+    await r.user.click(within(sheet).getByRole("button", { name: "Use Main's skills and settings" }));
+    expect(await within(sheet).findByText("Close 2 sessions running on Old one first.")).toBeTruthy();
+    expect(within(rowOf("Old one")).getByText(/has its own skills and settings/)).toBeTruthy();
+  });
+
+  // ── Safety copies ────────────────────────────────────────────────────
+
+  const at = (d: number, h: number, m: number) => new Date(new Date().getFullYear(), 11, d, h, m).toISOString();
+  const COPY = {
+    stamp: "20261203-104200000",
+    version: 1,
+    workspaceId: "ws",
+    projectName: "plyloft",
+    keys: ["-Users-me-plyloft"],
+    account: "acct01",
+    madeAt: at(3, 10, 42),
+    reason: "continueOn",
+    memory: ["-Users-me-plyloft"],
+    skills: ["tidy"],
+    bytes: 10,
+  };
+
+  async function openSafety(r: ReturnType<typeof renderUi>) {
+    await screen.findByText("Work");
+    await r.user.click(within(await openMenu(r.user, "Main")).getByRole("menuitem", { name: "Safety copies…" }));
+    return screen.getByRole("dialog", { name: "Safety copies" });
+  }
+
+  it("Safety copies says when there are none yet", async () => {
+    const r = renderUi(<ClaudeAccountsSection />, {
+      fixtures: fixtures(() => [PRIMARY, SHARING], { safety_copies_list: [] }),
+    });
+    const sheet = await openSafety(r);
+    expect(
+      within(sheet).getByText(
+        "Before each Continue on to a secondary account, Plyloft keeps a copy of that project's memory and of Main's skills. Copies older than 30 days are deleted.",
+      ),
+    ).toBeTruthy();
+    expect(await within(sheet).findByText("No safety copies yet.")).toBeTruthy();
+    await r.user.click(within(sheet).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("lists each copy and puts one back after the S42 sheet, then says so (S48)", async () => {
+    const r = renderUi(<ClaudeAccountsSection />, {
+      fixtures: fixtures(() => [PRIMARY, SHARING], {
+        safety_copies_list: [COPY, { ...COPY, stamp: "20261202-180500000", projectName: "lyra-site", madeAt: at(2, 18, 5) }],
+        safety_copy_put_back: { kept: "20261203-120000000" },
+      }),
+      withToasts: true,
+    });
+    const sheet = await openSafety(r);
+    expect(await within(sheet).findByText("plyloft · 3 Dec, 10:42 · before continuing on Work")).toBeTruthy();
+    expect(within(sheet).getByText("lyra-site · 2 Dec, 18:05 · before continuing on Work")).toBeTruthy();
+    const first = within(sheet).getByText("plyloft · 3 Dec, 10:42 · before continuing on Work").closest(".ux-row") as HTMLElement;
+    await r.user.click(within(first).getByRole("button", { name: "Put back…" }));
+    const ask = screen.getByRole("dialog", {
+      name: "Put plyloft's memory and Main's skills back as they were on 3 Dec, 10:42?",
+    });
+    expect(within(ask).getByText("What they hold now is kept as a new safety copy first.")).toBeTruthy();
+    await r.user.click(within(ask).getByRole("button", { name: "Put back" }));
+    await waitFor(() => expect(r.tauri.callsOf("safety_copy_put_back").map((c) => c.args)).toEqual([{ stamp: COPY.stamp }]));
+    expect(await screen.findByText("plyloft's memory and Main's skills are as they were on 3 Dec, 10:42.")).toBeTruthy();
+    // Back to the list, read again.
+    expect(await screen.findByRole("dialog", { name: "Safety copies" })).toBeTruthy();
+    await waitFor(() => expect(r.tauri.callsOf("safety_copies_list").length).toBe(2));
+  });
+
+  it("keeps the S42 sheet with Rust's words when Put back can't", async () => {
+    const r = renderUi(<ClaudeAccountsSection />, {
+      fixtures: fixtures(() => [PRIMARY, SHARING], {
+        safety_copies_list: [COPY],
+        safety_copy_put_back: () => {
+          throw "Plyloft couldn't put this safety copy back. Nothing was changed.";
+        },
+      }),
+    });
+    const sheet = await openSafety(r);
+    await r.user.click(await within(sheet).findByRole("button", { name: "Put back…" }));
+    const ask = screen.getByRole("dialog", { name: /^Put plyloft's memory/ });
+    await r.user.click(within(ask).getByRole("button", { name: "Put back" }));
+    expect(await within(ask).findByText("Plyloft couldn't put this safety copy back. Nothing was changed.")).toBeTruthy();
+    expect(screen.queryByText(/are as they were on/)).toBeNull();
   });
 });

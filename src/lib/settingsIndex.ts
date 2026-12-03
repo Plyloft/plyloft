@@ -400,9 +400,14 @@ const ROW_ENTRIES: RowEntry[] = [
     section: CLAUDE_ACCOUNTS,
     label: CLAUDE_ACCOUNTS,
     hint: claudeAccountsIntro(isWindows() ? "windows" : "mac"),
+    // 1.180.0 (E4): the buttons and ⋯ items of the section's rows (S28,
+    // S29, S38) aren't rows of their own; a search for them lands here.
     synonyms: [
       "claude account", "claude accounts", "second subscription", "another subscription", "switch account",
       "new sessions",
+      "primary", "secondary", "main's skills and settings", "use main's skills and settings",
+      "use its own skills and settings", "own skills and settings", "shared conversations",
+      "safety copies", "safety copy", "put back", "memory backup",
     ],
   },
   {
@@ -1228,6 +1233,11 @@ export const DYNAMIC_ROWS: Record<string, { labels?: readonly string[]; why?: st
   // 1.179.0 (C1): one row per Claude account, named by the member; Main's row
   // is found as the section (`findAs`).
   "{account.name}": { labels: [CLAUDE_ACCOUNTS] },
+  // 1.180.0 (E4): one row per safety copy in the Safety copies sheet
+  // (S40), opened from the primary's ⋯.
+  "{copyRowLabel}": {
+    why: "1.180.0 (E4): one row per safety copy in the Safety copies sheet (a project, a date and the account it went to) — a copy Plyloft kept, not a setting; the Claude accounts entry is what a search finds.",
+  },
   "{areaTitle(area)}": {
     why: "1.173.0 G1: one Releases row per area on Settings › Cards › Shipping, named after the area; the default release kind is part of the areas, and the page's entry is what a search finds.",
   },
