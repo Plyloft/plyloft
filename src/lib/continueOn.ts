@@ -124,6 +124,23 @@ export function workingSheet(to: string, typed: boolean): SheetWords {
   };
 }
 
+/** What the tile's live screen says of its box at the press
+ *  (`tileScreen.ts::TileScreenNow`): never its text. */
+export interface ScreenDraft {
+  draft: boolean | null;
+  boxDrawn?: boolean | null;
+}
+
+/** 1.180.0 (W2, owner 2026-12-03): whether the member typed text in the
+ *  box, for S11. The store's flag is refreshed only once output settles
+ *  (700 ms), so during an answer the live screen is read too. The screen
+ *  counts only when it shows Claude's box drawn and a draft in it: a
+ *  half-drawn box or an unread screen is "no draft known". */
+export function draftKnown(stored: boolean | undefined, screen: ScreenDraft | null): boolean {
+  if (stored === true) return true;
+  return screen?.boxDrawn === true && screen.draft === true;
+}
+
 /** 1.180.0 (W2, owner 2026-12-03): Claude has finished and the sheet asks
  *  only because of typed text: S5's title, S11 as the whole body, S9–S12's
  *  buttons. */

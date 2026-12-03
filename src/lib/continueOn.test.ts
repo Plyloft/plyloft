@@ -13,6 +13,7 @@ import {
   continueOnChoices,
   continueOnLabel,
   didNotOpenWords,
+  draftKnown,
   draftSheet,
   firstTimeSheet,
   notClosedWords,
@@ -104,6 +105,16 @@ assert.deepEqual(draftSheet("Work"), {
   cautious: true,
 });
 assert.equal(draftSheet("Work").title, firstTimeSheet("Work", "Main", "Work").title);
+
+// W2 (owner 2026-12-03): S11 also from the live screen while Claude answers.
+assert.equal(draftKnown(true, null), true, "the store's flag is enough");
+assert.equal(draftKnown(false, { draft: true, boxDrawn: true }), true, "the live screen shows a draft in the box");
+assert.equal(draftKnown(undefined, { draft: true, boxDrawn: true }), true);
+assert.equal(draftKnown(false, { draft: true, boxDrawn: false }), false, "a half-drawn box: no draft known");
+assert.equal(draftKnown(false, { draft: true }), false, "box not read: no draft known");
+assert.equal(draftKnown(false, { draft: null, boxDrawn: true }), false, "the screen can't say");
+assert.equal(draftKnown(false, { draft: false, boxDrawn: true }), false);
+assert.equal(draftKnown(false, null), false, "no live screen");
 
 // ── The words ─────────────────────────────────────────────────────────
 

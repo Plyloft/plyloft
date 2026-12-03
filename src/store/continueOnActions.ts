@@ -38,6 +38,7 @@ import {
   closingWords,
   continueOnLabel,
   didNotOpenWords,
+  draftKnown,
   draftSheet,
   firstTimeSheet,
   notClosedWords,
@@ -47,13 +48,28 @@ import {
   refusalWords,
   sheetsFor,
   workingSheet,
+  type ScreenDraft,
 } from "../lib/continueOn";
+import { tileScreenNow } from "../lib/tileScreen";
 import { confirmSheet, useConfirmSheet } from "./confirmStore";
 import { pushToast } from "./toastStore";
 import { useTiles, type Tile } from "./tileStore";
 import { focusTile, tileAsksOnlyForDraft, tileCloseAsks } from "./tileActions";
 import { tileNow } from "./tileRestart";
 import { useCompare } from "./compareStore";
+
+/** W2 (owner 2026-12-03): what the tile's live screen says of its box now,
+ *  read the way Compare reads it. Only two flags are kept, never the text;
+ *  nothing is written to the terminal or logged. A read that fails is no
+ *  screen (the store's flag alone then decides). */
+function screenDraft(tileId: string): ScreenDraft | null {
+  try {
+    const now = tileScreenNow(tileId);
+    return now ? { draft: now.draft, boxDrawn: now.boxDrawn ?? null } : null;
+  } catch {
+    return null;
+  }
+}
 
 /** An account, as the tile's line names it and a press sends it. */
 export interface ContinueSide {
@@ -343,7 +359,7 @@ async function run(start: Tile, to: ContinueSide, rows: readonly ClaudeAccountRo
         ? firstTimeSheet(to.name, main, secondary)
         : draftOnly
           ? draftSheet(to.name)
-          : workingSheet(to.name, !!latest.inputDraft);
+          : workingSheet(to.name, draftKnown(latest.inputDraft, screenDraft(latest.id)));
     if (!(await confirmSheet({ ...words, asIs: true }))) return null;
   }
 

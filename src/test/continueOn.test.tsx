@@ -10,6 +10,7 @@ import { useWorkspaces, type Workspace } from "../store/workspaceStore";
 import { useCompare } from "../store/compareStore";
 import { continueOn, continueOrResume, useContinueOn } from "../store/continueOnActions";
 import type { ClaudeAccountRow, ShellEnvInfo } from "../ipc";
+import { registerTileScreen, type TileScreenNow } from "../lib/tileScreen";
 import { act, fireEvent, renderUi, screen, waitFor, within } from "./render";
 
 // The terminal body is xterm and a PTY: only what the tile hands it matters.
@@ -489,6 +490,51 @@ describe("a press", () => {
 
     it("Claude working, nothing typed: today's sheet without S11", async () => {
       await sheetFor(true, false);
+      expect(screen.getByText("Claude is still working. Continue on Work now?")).toBeTruthy();
+      expect(screen.queryByText("What you typed in the box isn't sent.")).toBeNull();
+    });
+
+    /** The tile's live screen while Claude answers: its box drawn (or not),
+     *  with the member's text in it (or not). */
+    function liveScreen(boxDrawn: boolean, draft: boolean): TileScreenNow {
+      return {
+        tail: "",
+        blockTail: "",
+        promptIdle: false,
+        draft,
+        working: true,
+        decision: false,
+        overlay: false,
+        boxDrawn,
+        lastOutputAt: Date.now(),
+        lastInputAt: Date.now(),
+        holds: () => null,
+      };
+    }
+
+    async function sheetWithScreen(boxDrawn: boolean, draft: boolean) {
+      // The store's flag is from before the member typed (the settled scan
+      // runs only once output stops); the live screen shows the box now.
+      liveTile(true, false);
+      const id = tiles()[0].id;
+      grid({ continue_on_check: CHECKED, continue_on_close: CHECKED, continue_on_link: null });
+      const unregister = registerTileScreen(id, () => liveScreen(boxDrawn, draft));
+      try {
+        await pressWork();
+        await screen.findByRole("button", { name: "Not now" });
+      } finally {
+        unregister();
+      }
+    }
+
+    it("Claude still answering, text typed since the last scan: the live screen adds S11", async () => {
+      await sheetWithScreen(true, true);
+      expect(screen.getByText("Claude is still working. Continue on Work now?")).toBeTruthy();
+      expect(screen.getByText("What you typed in the box isn't sent.")).toBeTruthy();
+    });
+
+    it("a half-drawn box on the live screen is no draft known: no S11", async () => {
+      await sheetWithScreen(false, true);
       expect(screen.getByText("Claude is still working. Continue on Work now?")).toBeTruthy();
       expect(screen.queryByText("What you typed in the box isn't sent.")).toBeNull();
     });

@@ -25,10 +25,9 @@ pub fn put_back_partly(date: &str) -> String {
     format!("Plyloft put only part of this safety copy back. What was there before is kept in the safety copy of {date}.")
 }
 
-/// S52: Put back while sessions run on the primary in that project.
-pub fn sessions_in_project(main: &str) -> String {
-    format!("Close the sessions running on {main} in this project first.")
-}
+/// S52: Put back while Claude sessions, on any account, run in that project.
+/// It names no account: the refusal counts every account's sessions.
+pub const SESSIONS_IN_PROJECT: &str = "Close the Claude sessions running in this project first.";
 
 /// A copy's time as the sheet shows it (`claudeAccounts.ts::copyDate`), in
 /// this computer's time zone: "3 Dec, 10:42", with the year when it isn't
@@ -128,15 +127,14 @@ fn every_claude(config_dir: &Path, main: &Path) -> Vec<PathBuf> {
     all
 }
 
-/// Put copy `stamp` back, refused while sessions run in its project (S52,
-/// with the primary's name): Claude would write the memory while it is
+/// Put copy `stamp` back, refused while Claude sessions on any account run
+/// in its project (S52): Claude would write the memory while it is
 /// swapped. Both are asked: Claude's own session files, and the sessions
 /// Plyloft started (`plyloft_cwds`). `Ok` holds the new copy of what was
 /// replaced.
 pub fn put_back_checked(
     config_dir: &Path,
     main: &Path,
-    main_name: &str,
     stamp: &str,
     plyloft_cwds: &[PathBuf],
     now: chrono::DateTime<chrono::Utc>,
@@ -150,7 +148,7 @@ pub fn put_back_checked(
     let running = live_sessions_in_project(&every_claude(config_dir, main), &keys)
         + plyloft_sessions_in_project(plyloft_cwds, &keys);
     if running > 0 {
-        return Err(sessions_in_project(main_name));
+        return Err(SESSIONS_IN_PROJECT.to_string());
     }
     match safety_copies::put_back_in(config_dir, main, stamp, now) {
         Ok(kept) => Ok(PutBackDone { kept }),
@@ -178,12 +176,6 @@ pub fn make_before_continue(of: &CopyOf) -> Result<String, String> {
     })
 }
 
-fn main_name<R: tauri::Runtime>(app: &AppHandle<R>) -> String {
-    app.try_state::<crate::settings::SettingsStore>()
-        .map(|store| crate::ai_accounts::main_name(&store.snapshot().ai_accounts.claude))
-        .unwrap_or_else(|| crate::ai_accounts::MAIN_NAME.to_string())
-}
-
 /// Every safety copy, newest first (S39, S40; S43 when none).
 #[tauri::command]
 pub async fn safety_copies_list() -> Result<Vec<SafetyCopy>, String> {
@@ -199,7 +191,6 @@ pub async fn safety_copies_list() -> Result<Vec<SafetyCopy>, String> {
 /// project; S47 when it didn't work.
 #[tauri::command]
 pub async fn safety_copy_put_back(app: AppHandle, stamp: String) -> Result<PutBackDone, String> {
-    let name = main_name(&app);
     let cwds = app
         .try_state::<crate::pty::PtyRegistry>()
         .map(|registry| registry.claude_session_cwds())
@@ -208,7 +199,7 @@ pub async fn safety_copy_put_back(app: AppHandle, stamp: String) -> Result<PutBa
         let (Some(config), Some(main)) = (crate::ai_accounts::config_root(), crate::ai_accounts::primary_dir()) else {
             return Err(NOT_PUT_BACK.to_string());
         };
-        put_back_checked(&config, &main, &name, &stamp, &cwds, chrono::Utc::now())
+        put_back_checked(&config, &main, &stamp, &cwds, chrono::Utc::now())
     })
     .await
     .map_err(|_| NOT_PUT_BACK.to_string())?
