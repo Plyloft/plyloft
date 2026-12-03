@@ -40,7 +40,7 @@ import {
   continueOnLabel,
   workingSheet,
 } from "../lib/continueOn";
-import { cardAsksFirst, cardSideOf, type CardSide } from "../lib/builderContinueOn";
+import { NOT_ON_THIS_CARD, cardAsksFirst, cardSideOf, type CardSide } from "../lib/builderContinueOn";
 import { cardInWorkspace } from "../lib/cardClaim";
 import { confirmSheet } from "./confirmStore";
 import { pushToast } from "./toastStore";
@@ -83,6 +83,15 @@ function cardNow(workspaceId: string, cardId: string): KanbanCard | undefined {
   return cardInWorkspace(useKanban.getState().byWorkspace, workspaceId, cardId) ?? undefined;
 }
 
+/** Rust said the card isn't one the move is offered on: it changed since
+ *  the button was drawn. Nothing is said; the card is read again, and the
+ *  button goes with the change. */
+async function notOnThisCard(e: unknown, workspaceId: string): Promise<boolean> {
+  if (e !== NOT_ON_THIS_CARD) return false;
+  await useKanban.getState().loadFromDisk(workspaceId, true).catch(() => {});
+  return true;
+}
+
 /** The limit was read from the old session: it goes with it. */
 function dropBlock(cardId: string): void {
   const blocks = useBuilder.getState().sessionBlocks;
@@ -122,6 +131,7 @@ export async function continueOrResumeBuilder(card: KanbanCard, side: CardSide, 
   try {
     resumable = await builderContinueOnResumeCheck({ workspaceId: now.workspaceId, cardId: now.id, to: side.account });
   } catch (e) {
+    if (await notOnThisCard(e, now.workspaceId)) return false;
     pushToast({ kind: "warn", title: continueOnLabel(side.name), body: refusalWords(e, NO_CONVERSATION_YET) });
     return false;
   }
@@ -150,6 +160,7 @@ async function run(card: KanbanCard, to: CardSide, rows: readonly ClaudeAccountR
   try {
     checked = await builderContinueOnCheck(request);
   } catch (e) {
+    if (await notOnThisCard(e, ws)) return false;
     toast(refusalWords(e, notClosedWords(fromAtPress.name)));
     return false;
   }
@@ -177,6 +188,7 @@ async function run(card: KanbanCard, to: CardSide, rows: readonly ClaudeAccountR
     result = await builderContinueOn(request);
   } catch (e) {
     store.set(card.id, null);
+    if (await notOnThisCard(e, ws)) return false;
     toast(refusalWords(e, notClosedWords(from.name)));
     return false;
   } finally {

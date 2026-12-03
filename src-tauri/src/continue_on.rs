@@ -193,14 +193,19 @@ struct Press {
     pid: Option<u32>,
     keys: Vec<String>,
     cwd: PathBuf,
+    /// The source's folder gets links. False on the way back to the primary
+    /// from a secondary that no longer reaches the conversation (a link that
+    /// stopped half way): it lives in the primary's folder, nothing to link.
+    link_from: bool,
 }
 
 impl Press {
-    /// The secondaries involved: the source and the target that aren't the
-    /// primary.
+    /// The secondaries involved: the source (when it gets links) and the
+    /// target that aren't the primary.
     fn secondaries(&self) -> Vec<&str> {
         let mut out: Vec<&str> = Vec::new();
-        for id in [self.from.as_deref(), self.to.as_deref()].into_iter().flatten() {
+        let from = if self.link_from { self.from.as_deref() } else { None };
+        for id in [from, self.to.as_deref()].into_iter().flatten() {
             if !out.contains(&id) {
                 out.push(id);
             }
@@ -224,6 +229,19 @@ fn source(world: &dyn World, from: Option<String>, to: &Option<String>, conversa
     Err(UNKNOWN_ACCOUNT.into())
 }
 
+/// Whether the source's folder takes part. Not when the target is the
+/// primary, the source no longer reaches the conversation and the primary
+/// does: then it simply resumes in the primary's folder (review round 3).
+fn source_reaches(world: &dyn World, from: &Option<String>, to: &Option<String>, conversation: &str) -> Result<bool, String> {
+    if world.transcript_on(from.as_deref(), conversation) {
+        return Ok(true);
+    }
+    if from.is_some() && to.is_none() && world.transcript_on(None, conversation) {
+        return Ok(false);
+    }
+    Err(NO_CONVERSATION_YET.into())
+}
+
 /// The press as it stands now: S3, then S4.
 fn read_press(world: &dyn World, req: &ContinueRequest) -> Result<Press, String> {
     let to = account_of(req.to.as_deref());
@@ -245,11 +263,10 @@ fn read_press(world: &dyn World, req: &ContinueRequest) -> Result<Press, String>
         return Err(not_signed_in(&world.name(to.as_deref())));
     }
     let conversation = conversation.ok_or_else(|| NO_CONVERSATION_YET.to_string())?;
-    if !world.transcript_on(from.as_deref(), &conversation) {
-        return Err(NO_CONVERSATION_YET.into());
-    }
+    let link_from = source_reaches(world, &from, &to, &conversation)?;
     let cwd = PathBuf::from(&req.cwd);
     Ok(Press {
+        link_from,
         keys: project_keys(&cwd),
         cwd,
         from,
@@ -333,7 +350,11 @@ pub(crate) fn link(world: &dyn World, req: &ContinueRequest) -> Result<(), Strin
         return Err(UNKNOWN_ACCOUNT.into());
     }
     let from = source(world, account_of(req.from.as_deref()), &to, Some(&conversation))?;
+    // The same reading as the check's: a source that no longer reaches the
+    // conversation, going back to the primary that does, gets no links.
+    let link_from = source_reaches(world, &from, &to, &conversation).unwrap_or(true);
     let press = Press {
+        link_from,
         keys: project_keys(Path::new(&req.cwd)),
         cwd: PathBuf::from(&req.cwd),
         from,

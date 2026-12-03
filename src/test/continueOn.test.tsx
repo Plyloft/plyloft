@@ -325,7 +325,7 @@ describe("a press", () => {
   it("Try Work again when Work's folder no longer reaches the conversation offers Main instead", async () => {
     claudeTile();
     let reachable = true;
-    grid({
+    const r = grid({
       continue_on_check: CHECKED,
       continue_on_close: CHECKED,
       continue_on_link: null,
@@ -345,6 +345,11 @@ describe("a press", () => {
     const now = await failedLine();
     expect(within(now).getByRole("button", { name: "Continue on Main" })).toBeTruthy();
     expect(tiles()[0].id).toBe(onWork);
+    // Pressing it goes back to Main, where the conversation is kept.
+    fireEvent.click(within(now).getByRole("button", { name: "Continue on Main" }));
+    await waitFor(() => expect(tiles()[0].account).toBe("main"));
+    expect(r.tauri.callsOf("continue_on_check")[1].args.request).toMatchObject({ from: "acct0001", to: "main" });
+    expect(tiles()[0].args).toEqual(["--resume", "conv-1"]);
   });
 
   it("a resume on the way back that Claude ends at once says S18, not a silent ended tile", async () => {

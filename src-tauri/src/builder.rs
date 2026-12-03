@@ -118,6 +118,19 @@ impl BuilderRegistry {
             sessions.remove(key);
         }
     }
+    /// 1.180.0 (E6): the limit rule of the session under `key` reads only
+    /// what Claude writes from `at` (ms) on: for a session moved to another
+    /// account (Continue on, Start fresh on), whose transcript may still end
+    /// on the old account's limit. A plain Resume doesn't call it.
+    pub(crate) fn read_limit_from(&self, key: &str, at: i64) {
+        let transcript = self.sessions.lock().get(key).map(|s| s.transcript.clone());
+        if let Some(transcript) = transcript {
+            let mut read = transcript.lock();
+            read.since = Some(at);
+            read.seen = None;
+            read.limit = None;
+        }
+    }
     /// 1.180.0 (E6): PTY `pty` is being ended by a Continue on.
     pub(crate) fn mark_moving(&self, pty: &str) {
         self.moving.lock().insert(pty.to_string());
@@ -1727,9 +1740,11 @@ pub(crate) fn spawn_session_at(
         capture,
         last_activity_at,
         claude_session_id,
-        // 1.180.0 (E6): a limit read from an earlier session (another
-        // account's, before a Continue on) is not this session's.
-        transcript: Arc::new(Mutex::new(TranscriptRead::since(now_millis()))),
+        // 1.180.0 (E6): every entry counts, as in 1.179.0 — a plain Resume
+        // on the same account still shows the limit it stopped at. A
+        // session on another account reads only its own
+        // (`BuilderRegistry::read_limit_from`).
+        transcript: Arc::default(),
         account,
     });
     Ok(pty_id)
@@ -1846,6 +1861,11 @@ pub fn start(
         claude_session_id.clone(),
         account.clone(),
     )?;
+    // 1.180.0 (E6): Start fresh on {name}: a new conversation on another
+    // account reads only its own limit.
+    if requested_account.is_some() {
+        registry.read_limit_from(&card.id, now_millis());
+    }
     let previous = card.builder.clone();
     let mut updated: Option<KanbanCard> = None;
     let (kept_review, owed_verdict) = review_kept_for_new_session(previous.as_ref());
@@ -2097,6 +2117,11 @@ pub(crate) fn resume_with(
     )?;
     let resumed_at = now_millis();
     registry.mark_resumed(card_id, &pty_id, resumed_at);
+    // 1.180.0 (E6): on another account, the old account's limit at the end
+    // of the same transcript isn't this session's.
+    if to.is_some() {
+        registry.read_limit_from(card_id, resumed_at);
+    }
     let mut updated: Option<KanbanCard> = None;
     let written = kanban.with_card(workspace_id, card_id, |c| {
         // Walk 4 of #386: a resumed session on a pull request card is its

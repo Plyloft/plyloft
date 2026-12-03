@@ -10,6 +10,10 @@ import type { ClaudeAccountRow } from "../ipc.ts";
 import { MAIN_ACCOUNT_ID, accountName, accountNamesShown } from "./claudeAccountNames.ts";
 import { accountIdOf, continueOnLabel } from "./continueOn.ts";
 
+/** Rust's code for a card the move isn't offered on (it changed since the
+ *  button was drawn). Not words: never shown; the card is read again. */
+export const NOT_ON_THIS_CARD = "continue-on:not-on-this-card";
+
 /** S19: the tooltip of S1 on the card. */
 export function continueOnCardTitle(name: string): string {
   return `Closes this session and opens the same conversation on ${name} in the same copy. The files and the conversation stay.`;
@@ -38,6 +42,10 @@ export interface CardOfferFacts {
   ptyId?: string | null;
   /** A pull request review card's Builder is never moved. */
   prReview: boolean;
+  /** A card still built by both (SL-6) isn't moved either. */
+  buildBothUndecided?: boolean;
+  /** The card's copy; none: nothing to continue in. */
+  worktreePath?: string | null;
   /** What stops the Builder now (`builder_session_blocks`). */
   block?: { kind: string; vendor: string; account?: string } | null;
 }
@@ -55,7 +63,10 @@ export function continueOnCardChoices(
   facts: CardOfferFacts,
 ): { label: string; title: string; side: CardSide }[] {
   if (!rows || !accountNamesShown(rows)) return [];
-  if (facts.vendor !== "claude" || !facts.ptyId || facts.prReview || !facts.claudeSessionId) return [];
+  // The same cards Rust accepts (`builder_continue_on::request_for`), so
+  // its `NOT_ON_THIS_CARD` is never reached from a button drawn now.
+  if (facts.vendor !== "claude" || !facts.ptyId || facts.prReview || facts.buildBothUndecided || !facts.worktreePath) return [];
+  if (!facts.claudeSessionId) return [];
   if (facts.block?.kind !== "usageLimit" || facts.block.vendor !== "claude") return [];
   if (!limitIsOwn(facts.block, facts.account)) return [];
   const own = accountIdOf(facts.account);

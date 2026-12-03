@@ -4,6 +4,7 @@ import { useClaudeAccountRows } from "../store/claudeAccountsStore";
 import { useBuilder } from "../store/builderStore";
 import { continueBuilderOn, continueOrResumeBuilder, useBuilderContinueOn } from "../store/builderContinueOnActions";
 import { continueOnCardChoices } from "../lib/builderContinueOn";
+import { isUndecided } from "../lib/buildBoth";
 import { continueOnLabel, tryAgainLabel } from "../lib/continueOn";
 
 /**
@@ -25,6 +26,8 @@ export function ContinueOnCardButtons({ card, disabled }: { card: KanbanCard; di
     claudeSessionId: builder.claudeSessionId,
     ptyId: builder.ptyId,
     prReview: Boolean(card.prReview),
+    buildBothUndecided: isUndecided(card),
+    worktreePath: card.worktreePath,
     block,
   });
   return (

@@ -509,6 +509,32 @@ fn a_resume_on_a_secondary_that_no_longer_reaches_the_transcript_points_to_the_p
 }
 
 #[test]
+fn back_to_main_from_a_secondary_that_no_longer_reaches_the_conversation_needs_no_link() {
+    // A link stopped half way: the conversation is in Main's folder, Work's
+    // folder doesn't reach it, and Work's own folder is in an odd state.
+    let world = Fake {
+        live: None,
+        transcript: vec![None],
+        keys: HashMap::from([("work0001".into(), KeyState::Elsewhere)]),
+        link_fails: Some("work0001".into()),
+        ..Fake::default()
+    };
+    let req = ContinueRequest { pty_id: None, ..press(Some("work0001"), Some("main")) };
+    let checked = check(&world, &req).unwrap();
+    assert!(!checked.first_time, "nothing to share: no first-time sheet");
+    let closed = close(&world, &req).unwrap();
+    link(&world, &after_close(&req, &closed)).unwrap();
+    assert!(world.steps().is_empty(), "no copy, nothing to end, no link");
+    // S15 still holds.
+    let world = Fake { live: None, transcript: vec![None], open_elsewhere: true, ..Fake::default() };
+    assert_eq!(check(&world, &req), Err(OPEN_IN_ANOTHER_SESSION.to_string()));
+    // Toward another secondary, a source that can't reach it is still S4.
+    let world = Fake { live: None, transcript: vec![None], ..Fake::default() };
+    let req = ContinueRequest { pty_id: None, ..press(Some("work0001"), Some("othr0002")) };
+    assert_eq!(check(&world, &req), Err(NO_CONVERSATION_YET.to_string()));
+}
+
+#[test]
 fn a_target_that_still_does_not_reach_the_transcript_after_the_links_is_s17() {
     let world = Fake { transcript_after_link: vec![None], ..Fake::default() };
     let req = press(None, Some("work0001"));

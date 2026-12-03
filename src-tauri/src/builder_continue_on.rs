@@ -46,10 +46,10 @@ use crate::continue_on::{Checked, ContinueRequest, Real, World};
 use crate::kanban::{KanbanCard, KanbanStore};
 use crate::pty::{Ended, PtyRegistry};
 
-/// Refusal when the window asks it of a card it isn't offered on (the card
-/// draws no button there). Not an approved string: chosen in the owner's
-/// absence, 2026-12-03 (STRINGS-1180 §6 style).
-pub const NOT_ON_THIS_CARD: &str = "Only a card's own Claude Builder can continue on another account.";
+/// Not words: the code the window gets when it asks this of a card it
+/// isn't offered on (the card changed since it drew the button). The window
+/// shows nothing for it; it reads the card again and the button goes.
+pub const NOT_ON_THIS_CARD: &str = "continue-on:not-on-this-card";
 
 /// S18.
 pub fn did_not_open(to: &str) -> String {
@@ -150,25 +150,53 @@ pub(crate) trait Steps {
     /// The old session is gone; the new one is being opened (S13).
     fn opening(&self);
     /// `builder::resume_with` on the target. `Ok`: the new PTY.
-    fn resume_on(&self, to: &ContinueTo) -> Result<String, String>;
+    fn resume_on(&self, to: &ContinueTo) -> Result<String, NotResumed>;
+}
+
+/// Why the new Builder didn't start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum NotResumed {
+    /// The card's own refusal of a resume (a drain under way, the card put
+    /// back in To do, …), in the words the card already says it with.
+    Refused(String),
+    /// The spawn failed: S18.
+    DidNotOpen(String),
+}
+
+/// Writes the card as a session that ended on its old account when it is
+/// dropped, unless the move went through ([`Self::done`]). Armed once the
+/// old session may be gone, so every way out after that — an early return,
+/// a panic — leaves no card "running" on a dead session.
+struct EndedHere<'a> {
+    steps: &'a dyn Steps,
+    old_pty: Option<&'a str>,
+}
+
+impl EndedHere<'_> {
+    fn done(mut self) {
+        self.old_pty = None;
+    }
+}
+
+impl Drop for EndedHere<'_> {
+    fn drop(&mut self) {
+        if let Some(old) = self.old_pty {
+            self.steps.ended_here(old);
+        }
+    }
 }
 
 /// Steps 2 and 3 (see the module's notes). `Err`: refused before anything
 /// changed (the words). `Ok`: the move started, and how it went.
 pub(crate) fn run(world: &dyn World, steps: &dyn Steps, req: &ContinueRequest) -> Result<Continued, String> {
     let closed = crate::continue_on::close(world, req)?;
+    // From here the old session may be gone: the card is written on every
+    // way out but a move that went through.
+    let guard = EndedHere { steps, old_pty: req.pty_id.as_deref() };
     let from = closed.from.clone();
-    let ended = |words: String, retry: Option<bool>| {
-        if let Some(old) = req.pty_id.as_deref() {
-            steps.ended_here(old);
-        }
-        match retry {
-            None => Continued::Stopped { words, from: from.clone() },
-            Some(retry) => Continued::Failed { words, from: from.clone(), retry },
-        }
-    };
+    let failed = |words: String, retry: bool| Continued::Failed { words, from: from.clone(), retry };
     if let Some(words) = closed.stopped.clone() {
-        return Ok(ended(words, None));
+        return Ok(Continued::Stopped { words, from: from.clone() });
     }
     steps.opening();
     let link = ContinueRequest {
@@ -178,14 +206,19 @@ pub(crate) fn run(world: &dyn World, steps: &dyn Steps, req: &ContinueRequest) -
         ..req.clone()
     };
     if let Err(words) = crate::continue_on::link(world, &link) {
-        return Ok(ended(words, Some(false)));
+        return Ok(failed(words, false));
     }
     let to = ContinueTo { account: account_of(req.to.as_deref()), conversation_id: closed.conversation_id.clone() };
     match steps.resume_on(&to) {
-        Ok(pty_id) => Ok(Continued::Moved { pty_id, conversation_id: closed.conversation_id }),
-        Err(error) => {
+        Ok(pty_id) => {
+            guard.done();
+            Ok(Continued::Moved { pty_id, conversation_id: closed.conversation_id })
+        }
+        // Its own words; trying again wouldn't change it.
+        Err(NotResumed::Refused(words)) => Ok(failed(words, false)),
+        Err(NotResumed::DidNotOpen(error)) => {
             log::warn!("continue on (card): the Builder didn't start on the target: {error}");
-            Ok(ended(did_not_open(&world.name(to.account.as_deref())), Some(true)))
+            Ok(failed(did_not_open(&world.name(to.account.as_deref())), true))
         }
     }
 }
@@ -308,13 +341,13 @@ impl Steps for CardSteps {
         );
     }
 
-    fn resume_on(&self, to: &ContinueTo) -> Result<String, String> {
+    fn resume_on(&self, to: &ContinueTo) -> Result<String, NotResumed> {
         let app = &self.app;
         // As `builder_resume`: a card lifecycle event, under the same lock,
-        // with the same admission.
+        // with the same admission, refused in its own words.
         let _start = crate::commands::CARD_START_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        admitted(app, &self.workspace_id, &self.card_id)?;
-        let workspace_cwd = workspace_cwd(app, &self.workspace_id)?;
+        admitted(app, &self.workspace_id, &self.card_id).map_err(NotResumed::Refused)?;
+        let workspace_cwd = workspace_cwd(app, &self.workspace_id).map_err(NotResumed::DidNotOpen)?;
         let onboarding = app.state::<crate::settings::SettingsStore>().snapshot().onboarding.clone();
         crate::builder::resume_with(
             app.clone(),
@@ -329,6 +362,7 @@ impl Steps for CardSteps {
             Some(to),
         )
         .map(|started| started.pty_id)
+        .map_err(NotResumed::DidNotOpen)
     }
 }
 

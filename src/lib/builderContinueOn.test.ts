@@ -18,6 +18,7 @@ const limited: CardOfferFacts = {
   claudeSessionId: "conv-1",
   ptyId: "pty-1",
   prReview: false,
+  worktreePath: "/Users/someone/code/lyra-c1",
   block: { kind: "usageLimit", vendor: "claude" },
 };
 
@@ -51,6 +52,9 @@ assert.deepEqual(continueOnCardChoices([main, work], { ...limited, vendor: "code
 assert.deepEqual(continueOnCardChoices([main, work], { ...limited, prReview: true }), []);
 assert.deepEqual(continueOnCardChoices([main, work], { ...limited, ptyId: null }), []);
 assert.deepEqual(continueOnCardChoices([main, work], { ...limited, claudeSessionId: null }), []);
+// Nor a card built by both, or one with no copy: Rust refuses them too.
+assert.deepEqual(continueOnCardChoices([main, work], { ...limited, buildBothUndecided: true }), []);
+assert.deepEqual(continueOnCardChoices([main, work], { ...limited, worktreePath: null }), []);
 // A limit read from the session before a switch names the old account: not
 // this Builder's, so nothing is offered for it.
 assert.deepEqual(

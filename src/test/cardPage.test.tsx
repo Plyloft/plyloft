@@ -5921,6 +5921,15 @@ describe("Continue on {name} at Claude's usage limit (E6)", () => {
   });
   // An info toast waits behind a warning on screen (A2): read on screen or waiting.
   const toastTitles = () => [...useToasts.getState().toasts, ...useToasts.getState().queue].map((t) => t.title);
+  // The Run section opened as a person does (Now's Open the Builder), so its
+  // buttons are queried as they are seen, without `hidden`.
+  const openRun = async (user: { click: (el: Element) => Promise<void> }) => {
+    if (section("run").getAttribute("aria-hidden") === "true") {
+      await user.click(now().getAllByRole("button", { name: /^Open (the Builder|session)/ })[0]);
+    }
+    await waitFor(() => expect(section("run").getAttribute("aria-hidden")).toBeNull());
+  };
+  const runButton = (name: string) => within(section("run")).getByRole("button", { name });
 
   it("offers each other signed-in account with its tooltip, and the press moves the Builder there", async () => {
     limited();
@@ -5930,7 +5939,8 @@ describe("Continue on {name} at Claude's usage limit (E6)", () => {
     tauri.fixture("builder_continue_on", () => ({ kind: "moved", ptyId: "pty-2", conversationId: "conv-1" }));
     tauri.fixture("kanban_load", () => [{ ...card, builder: { ...builderOn("acct0001", "pty-2"), account: "acct0001" } }]);
     await waitFor(() => expect(continueOn().map((b) => b.textContent)).toEqual(["Continue on Work"]));
-    const button = continueOn()[0];
+    await openRun(user);
+    const button = runButton("Continue on Work");
     expect(button.getAttribute("title")).toBe(
       "Closes this session and opens the same conversation on Work in the same copy. The files and the conversation stay.",
     );
@@ -5996,23 +6006,69 @@ describe("Continue on {name} at Claude's usage limit (E6)", () => {
     tauri.fixture("builder_resume", () => ({ ptyId: "pty-3", card }));
     tauri.fixture("builder_continue_on_resume_check", () => ({ reachable: true }));
     await waitFor(() => expect(continueOn()).toHaveLength(1));
-    await user.click(continueOn()[0]);
+    await openRun(user);
+    await user.click(runButton("Continue on Work"));
+    await openRun(user);
     const line = await waitFor(() => {
       const found = document.querySelector<HTMLElement>("[data-ply-continue-on-card-line='failed']");
       expect(found).toBeTruthy();
       return found!;
     });
     expect(line.textContent).toContain("Claude didn't open this conversation on Work. It is still kept, and you can go back.");
-    // The Run step sits under the hidden terminal's aria scope: `hidden: true`.
-    expect(within(line).getByRole("button", { name: "Try Work again", hidden: true })).toBeTruthy();
+    expect(within(line).getByRole("button", { name: "Try Work again" })).toBeTruthy();
     // Continue on Main: the card is on Main already, so it is its own Resume,
     // after the check that nothing else has the conversation open.
-    await user.click(within(line).getByRole("button", { name: "Continue on Main", hidden: true }));
+    await user.click(within(line).getByRole("button", { name: "Continue on Main" }));
     await waitFor(() => expect(tauri.callsOf("builder_resume")).toHaveLength(1));
     expect(tauri.callsOf("builder_continue_on_resume_check")[0].args).toEqual({
       request: { workspaceId: BOARD_WS, cardId: "c1", to: "main" },
     });
     expect(tauri.callsOf("builder_continue_on")).toHaveLength(1);
+  });
+
+  it("after a half-done link, the way back whose folder can't reach the conversation moves the Builder to the primary", async () => {
+    // The Builder runs on Work and is pressed onto Main; the links stop half
+    // way (S54), and the card stays on Work, its session ended.
+    limited("acct0001");
+    const card = liveCard("acct0001");
+    const { user, tauri } = open(card, [], { ai_accounts_list: [MAIN, WORK] });
+    tauri.fixture("builder_continue_on_check", () => ({ ...checked, from: "acct0001" }));
+    let presses = 0;
+    tauri.fixture("builder_continue_on", () => {
+      presses += 1;
+      return presses === 1
+        ? {
+            kind: "failed",
+            words: "Plyloft couldn't finish sharing this project's conversations with Work. Nothing was lost.",
+            from: "acct0001",
+            retry: false,
+          }
+        : { kind: "moved", ptyId: "pty-2", conversationId: "conv-1" };
+    });
+    tauri.fixture("kanban_load", () => [{ ...card, builder: builderOn("acct0001", null) }]);
+    // Work's folder no longer reaches the transcript: the primary's does.
+    tauri.fixture("builder_continue_on_resume_check", () => ({ reachable: false }));
+    await waitFor(() => expect(continueOn().map((b) => b.textContent)).toEqual(["Continue on Main"]));
+    await openRun(user);
+    await user.click(runButton("Continue on Main"));
+    await openRun(user);
+    const line = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>("[data-ply-continue-on-card-line='failed']");
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    expect(line.textContent).toContain("Plyloft couldn't finish sharing this project's conversations with Work. Nothing was lost.");
+    // S54 offers only the way back, no Try again.
+    expect(within(line).queryByRole("button", { name: /^Try / })).toBeNull();
+    await user.click(within(line).getByRole("button", { name: "Continue on Work" }));
+    await waitFor(() => expect(tauri.callsOf("builder_continue_on")).toHaveLength(2));
+    expect(tauri.callsOf("builder_continue_on_resume_check")[0].args).toEqual({
+      request: { workspaceId: BOARD_WS, cardId: "c1", to: "acct0001" },
+    });
+    // Moved to the primary, never resumed on Work.
+    expect(tauri.callsOf("builder_continue_on")[1].args).toEqual({ request: { workspaceId: BOARD_WS, cardId: "c1", to: "main" } });
+    expect(tauri.callsOf("builder_resume")).toHaveLength(0);
+    await waitFor(() => expect(toastTitles()).toContain("Now on Main"));
   });
 
   it("isn't offered for a limit read before a switch, nor for a Builder with no conversation id", async () => {

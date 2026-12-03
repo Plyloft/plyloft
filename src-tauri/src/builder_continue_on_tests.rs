@@ -126,6 +126,10 @@ struct Fake {
     others: usize,
     work_key: KeyState,
     resume_fails: bool,
+    /// The card's own refusal at the resume (a drain, To do).
+    resume_refused: Option<String>,
+    /// The resume step panics.
+    resume_panics: bool,
     calls: RefCell<Vec<String>>,
 }
 
@@ -141,6 +145,8 @@ impl Default for Fake {
             others: 0,
             work_key: KeyState::Linked,
             resume_fails: false,
+            resume_refused: None,
+            resume_panics: false,
             calls: RefCell::new(Vec::new()),
         }
     }
@@ -224,9 +230,15 @@ impl Steps for Fake {
     fn opening(&self) {
         self.note("opening");
     }
-    fn resume_on(&self, to: &ContinueTo) -> Result<String, String> {
+    fn resume_on(&self, to: &ContinueTo) -> Result<String, NotResumed> {
         self.note(format!("resume on {} in {}", to.account.as_deref().unwrap_or("main"), to.conversation_id));
-        if self.resume_fails { Err("builder pty spawn failed".into()) } else { Ok("pty-b".into()) }
+        if self.resume_panics {
+            panic!("a step that fell over");
+        }
+        if let Some(words) = &self.resume_refused {
+            return Err(NotResumed::Refused(words.clone()));
+        }
+        if self.resume_fails { Err(NotResumed::DidNotOpen("builder pty spawn failed".into())) } else { Ok("pty-b".into()) }
     }
 }
 
@@ -314,6 +326,30 @@ fn a_new_builder_that_doesnt_start_says_s18_and_offers_both_ways() {
     let steps = fake.steps();
     assert_eq!(steps.last().map(String::as_str), Some("card ended pty-a"));
     assert!(steps.contains(&"resume on work0001 in conv-old".to_string()));
+}
+
+#[test]
+fn the_cards_own_refusal_at_the_resume_says_its_own_words_not_s18() {
+    let refusal = "Plyloft is stopping its work for an update; start it again after.".to_string();
+    let fake = Fake { resume_refused: Some(refusal.clone()), ..Fake::default() };
+    let failed = run(&fake, &fake, &press(None, WORK)).unwrap();
+    assert_eq!(failed, Continued::Failed { words: refusal, from: None, retry: false });
+    assert_eq!(fake.steps().last().map(String::as_str), Some("card ended pty-a"));
+}
+
+#[test]
+fn a_panic_after_the_end_still_writes_the_card_as_ended() {
+    let fake = Fake { resume_panics: true, ..Fake::default() };
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&fake, &fake, &press(None, WORK))));
+    assert!(outcome.is_err());
+    assert_eq!(fake.steps().last().map(String::as_str), Some("card ended pty-a"));
+}
+
+#[test]
+fn a_move_that_went_through_doesnt_write_the_card_as_ended() {
+    let fake = Fake::default();
+    assert!(matches!(run(&fake, &fake, &press(None, WORK)), Ok(Continued::Moved { .. })));
+    assert!(fake.steps().iter().all(|s| !s.starts_with("card ended")));
 }
 
 #[test]
@@ -438,6 +474,21 @@ fn after_a_switch_the_card_no_longer_shows_the_old_accounts_limit() {
     both.push_str(&format!("{}\n", limit_at("2026-12-03T11:00:00.000Z")));
     std::fs::write(&transcript, both).unwrap();
     assert!(registry.session_blocks().iter().any(|b| b.key == "e6-switch"));
+}
+
+#[test]
+fn a_plain_resume_on_the_same_account_still_shows_the_limit_it_stopped_at() {
+    // 1.179.0's behaviour: the transcript's last entry is the limit, and the
+    // session resumed on the same account reads every entry.
+    let dir = tempfile::tempdir().unwrap();
+    let transcript = dir.path().join("conv-r.jsonl");
+    std::fs::write(&transcript, format!("{}\n", limit_at("2026-12-03T10:00:00.000Z"))).unwrap();
+    let registry = BuilderRegistry::default();
+    registry.insert_claude_for_test("e6-plain", "conv-r", Some(transcript.clone()));
+    assert!(registry.session_blocks().iter().any(|b| b.key == "e6-plain"), "shown, with Start fresh on and Continue on");
+    // The same session moved by a Continue on reads only from its start.
+    registry.read_limit_from("e6-plain", ms("2026-12-03T10:05:00Z"));
+    assert!(registry.session_blocks().iter().all(|b| b.key != "e6-plain"));
 }
 
 #[test]
