@@ -132,7 +132,7 @@ export function rowActions(row: ClaudeAccountRow): AccountAction[] {
   if (!row.isCurrent) out.push("use");
   out.push("rename");
   if (row.id !== null) out.push("signIn");
-  if (row.id !== null && !isPrimary(row)) out.push(row.usesMain ? "useOwn" : "useMain");
+  if (row.id !== null && !isPrimary(row)) out.push(row.usesMain === true ? "useOwn" : "useMain");
   out.push("show");
   if (isPrimary(row)) out.push("safetyCopies");
   if (row.id !== null) out.push("remove");
@@ -155,6 +155,16 @@ export function primaryTip(p: Platform): string {
     "The primary account is the one Claude itself uses on this Mac. To change which subscription that is, sign in with Claude's own login.",
     p,
   );
+}
+
+/**
+ * A secondary nobody has chosen for yet (a 1.179.0 account: `usesMain`
+ * absent): its row asks once, with S27 and the S28 button. One that chose its
+ * own, or was found detached (`false`), is not asked again; its ⋯ still has
+ * S28.
+ */
+export function asksToUseMain(row: ClaudeAccountRow): boolean {
+  return row.id !== null && !isPrimary(row) && (row.usesMain === null || row.usesMain === undefined);
 }
 
 /** S28: the button and the ⋯ item of a secondary on its own things. */

@@ -2448,8 +2448,8 @@ export interface ClaudeAccountRow {
   /** 1.180.0 (E4): the primary (Claude's own folder); the others are
    *  secondaries. Rust always sends these three; absent reads as before. */
   primary?: boolean;
-  /** This secondary uses the primary's skills and settings. */
-  usesMain?: boolean;
+  /** Uses the primary's skills and settings; null: a 1.179.0 account, asked once (`asksToUseMain`). */
+  usesMain?: boolean | null;
   /** Projects this secondary shares conversations in with the primary (S20). */
   sharedProjects?: number;
 }

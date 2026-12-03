@@ -424,9 +424,10 @@ describe("ClaudeAccountsSection", () => {
     isCurrent: false,
     folder: "/x/acct02",
     primary: false,
-    usesMain: false,
+    usesMain: null,
     sharedProjects: 0,
   };
+  const DETACHED: ClaudeAccountRow = { ...OLD, id: "acct03", name: "Own one", folder: "/x/acct03", usesMain: false };
 
   it("marks the primary and the secondaries, and says what each uses", async () => {
     renderUi(<ClaudeAccountsSection />, { fixtures: fixtures(() => [PRIMARY, SHARING, OLD]) });
@@ -502,7 +503,31 @@ describe("ClaudeAccountsSection", () => {
     ).toBeTruthy();
     await r.user.click(within(sheet).getByRole("button", { name: "Use its own skills and settings" }));
     await waitFor(() => expect(r.tauri.callsOf("ai_account_use_main").map((c) => c.args)).toEqual([{ id: "acct01", on: false }]));
-    await waitFor(() => expect(within(rowOf("Work")).getByText(/Work has its own skills and settings/)).toBeTruthy());
+    // Chosen its own: not asked again on its row; the ⋯ still offers S28.
+    await waitFor(() => expect(within(rowOf("Work")).queryByText(/Uses Main's skills and settings\./)).toBeNull());
+    expect(within(rowOf("Work")).queryByText(/Work has its own skills and settings/)).toBeNull();
+    expect(within(rowOf("Work")).queryByRole("button", { name: "Use Main's skills and settings" })).toBeNull();
+    expect(within(await openMenu(r.user, "Work")).getByRole("menuitem", { name: "Use Main's skills and settings" })).toBeTruthy();
+  });
+
+  it("asks a 1.179.0 account once, never one that chose its own or was found detached", async () => {
+    const r = renderUi(<ClaudeAccountsSection />, { fixtures: fixtures(() => [PRIMARY, OLD, DETACHED]) });
+    await screen.findByText("Own one");
+    expect(within(rowOf("Old one")).getByText("Old one has its own skills and settings. It can use Main's instead.")).toBeTruthy();
+    expect(within(rowOf("Old one")).getByRole("button", { name: "Use Main's skills and settings" })).toBeTruthy();
+    const own = rowOf("Own one");
+    expect(within(own).queryByText(/has its own skills and settings/)).toBeNull();
+    expect(within(own).queryByRole("button", { name: "Use Main's skills and settings" })).toBeNull();
+    expect(within(await openMenu(r.user, "Own one")).getByRole("menuitem", { name: "Use Main's skills and settings" })).toBeTruthy();
+  });
+
+  it("reads the rows again when the settings change elsewhere", async () => {
+    let rows: ClaudeAccountRow[] = [PRIMARY, OLD];
+    const r = renderUi(<ClaudeAccountsSection />, { fixtures: fixtures(() => rows) });
+    await screen.findByText("Old one");
+    rows = [PRIMARY, { ...OLD, usesMain: false }];
+    act(() => r.tauri.emit("settings://changed", { aiAccounts: { claude: { accounts: [{ id: "acct02", usesMain: false }] } } }));
+    await waitFor(() => expect(within(rowOf("Old one")).queryByText(/has its own skills and settings/)).toBeNull());
   });
 
   it("keeps the sheet open with Rust's refusal while sessions run on the account (S33)", async () => {

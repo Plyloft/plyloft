@@ -267,6 +267,75 @@ pub fn apply_settings(args: Vec<String>, theme: Option<&str>, cleanup_days: Opti
     out
 }
 
+/// 1.180.0 (E0, T4): `cleanupPeriodDays` put into an argv's settings. An
+/// inline `--settings <json>` (or `--settings=<json>`) gets the key merged
+/// into its object; an argv with no `--settings` gets
+/// `--settings {"cleanupPeriodDays":N}` in front. A `--settings` that names a
+/// file is left as it is (its file can't be changed here), and so is every
+/// argv when `days` is `None`.
+pub fn with_cleanup_days(mut args: Vec<String>, days: Option<u64>) -> Vec<String> {
+    let Some(days) = days else { return args };
+    let merged = |text: &str| -> Option<String> {
+        let mut value: serde_json::Value = serde_json::from_str(text).ok()?;
+        value.as_object_mut()?.insert("cleanupPeriodDays".into(), serde_json::json!(days));
+        Some(value.to_string())
+    };
+    let mut found = false;
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--settings" {
+            found = true;
+            if let Some(next) = args.get(i + 1).and_then(|text| merged(text)) {
+                args[i + 1] = next;
+            }
+            i += 2;
+            continue;
+        }
+        if let Some(text) = args[i].strip_prefix("--settings=") {
+            found = true;
+            if let Some(next) = merged(text) {
+                args[i] = format!("--settings={next}");
+            }
+        }
+        i += 1;
+    }
+    if !found {
+        let mut out = Vec::with_capacity(args.len() + 2);
+        out.push("--settings".to_string());
+        out.push(serde_json::json!({ "cleanupPeriodDays": days }).to_string());
+        out.extend(args);
+        return out;
+    }
+    args
+}
+
+/// Whether `cmd` runs Claude Code (`claude`, a path to it, `claude.exe`,
+/// `claude.cmd`).
+pub fn is_claude_cmd(cmd: &str) -> bool {
+    Path::new(cmd)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .is_some_and(|stem| stem.eq_ignore_ascii_case("claude"))
+}
+
+/// 1.180.0 (E0, T4): the argv of a Claude session on a secondary account,
+/// with the primary's `cleanupPeriodDays` (`ai_accounts::cleanup_days_for`)
+/// in its settings. Called by every spawn in `pty.rs` that runs a session on
+/// an account, so it covers the Builder, reviewers, read-only runs and
+/// tiles alike, whatever `--settings` they already carry. Setup's guided
+/// steps (sign-in, sign-out) and anything that isn't Claude are left as
+/// they are.
+pub fn account_session_args(cmd: &str, args: Vec<String>, intent: &crate::coordination::SpawnIntent) -> Vec<String> {
+    let Some(account) = intent.account.as_deref() else { return args };
+    if intent.provider != crate::coordination::Provider::Claude
+        || intent.execution_kind == crate::coordination::ExecutionKind::Setup
+        || !is_claude_cmd(cmd)
+    {
+        return args;
+    }
+    with_cleanup_days(args, crate::ai_accounts::cleanup_days_for(Some(account)))
+}
+
 /// Claude Code's config directory: `$CLAUDE_CONFIG_DIR`, else `~/.claude`.
 fn main_config_dir() -> Option<PathBuf> {
     if let Ok(dir) = std::env::var("CLAUDE_CONFIG_DIR") {
@@ -523,5 +592,105 @@ mod tests {
         let before = std::fs::read(&settings).unwrap();
         assert_eq!(global_claude_theme_at(&dir, Some(&legacy)).as_deref(), Some("dark-daltonized"));
         assert_eq!(std::fs::read(&settings).unwrap(), before, "never written");
+    }
+
+    fn on_account(kind: crate::coordination::ExecutionKind, account: Option<&str>) -> crate::coordination::SpawnIntent {
+        use crate::coordination::*;
+        SpawnIntent {
+            provider: Provider::Claude,
+            execution_kind: kind,
+            attendance: Attendance::Unattended,
+            write_intent: WriteIntent::ReadOnly,
+            enforcement: Enforcement::Exempt,
+            project: SpawnProject::NonProject { reason: "cleanup days test".into() },
+            capability: None,
+            card_id: None,
+            swarm_id: None,
+            role_id: None,
+            run_id: None,
+            retention_class: RetentionClass::Ephemeral,
+            objective: None,
+            account: account.map(str::to_string),
+        }
+    }
+
+    /// Runs `check` with a primary whose settings keep conversations 45
+    /// days, and an account folder `a1b2c3d4`.
+    fn with_primary(check: impl FnOnce()) {
+        let config = tempfile::tempdir().unwrap();
+        let main = tempfile::tempdir().unwrap();
+        std::fs::write(main.path().join("settings.json"), br#"{"cleanupPeriodDays":45}"#).unwrap();
+        crate::ai_accounts::create_folder_in(config.path(), "a1b2c3d4").unwrap();
+        crate::ai_accounts::test_root::set(Some(config.path().to_path_buf()));
+        crate::ai_accounts::test_root::set_main(Some(main.path().to_path_buf()));
+        check();
+        crate::ai_accounts::test_root::set_main(None);
+        crate::ai_accounts::test_root::set(None);
+    }
+
+    fn settings_of(args: &[String]) -> Vec<serde_json::Value> {
+        args.windows(2)
+            .filter(|w| w[0] == "--settings")
+            .map(|w| serde_json::from_str(&w[1]).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn cleanup_days_merge_into_settings_already_there_or_come_in_front() {
+        let merged = with_cleanup_days(s(&["--settings", r#"{"theme":"light"}"#, "do it"]), Some(45));
+        assert_eq!(merged.len(), 3, "no second --settings");
+        assert_eq!(settings_of(&merged), vec![serde_json::json!({ "theme": "light", "cleanupPeriodDays": 45 })]);
+        assert_eq!(merged[2], "do it");
+        let eq = with_cleanup_days(s(&[r#"--settings={"a":1}"#]), Some(45));
+        assert_eq!(eq, s(&[r#"--settings={"a":1,"cleanupPeriodDays":45}"#]));
+        let alone = with_cleanup_days(s(&["--continue"]), Some(45));
+        assert_eq!(alone, s(&["--settings", r#"{"cleanupPeriodDays":45}"#, "--continue"]));
+        // A settings file can't be changed here; no days, nothing changes.
+        let file = s(&["--settings", "/tmp/x.json"]);
+        assert_eq!(with_cleanup_days(file.clone(), Some(45)), file);
+        assert_eq!(with_cleanup_days(alone.clone(), None), alone);
+        assert!(is_claude_cmd("claude") && is_claude_cmd("/usr/local/bin/claude") && is_claude_cmd("claude.exe"));
+        assert!(!is_claude_cmd("codex") && !is_claude_cmd("zsh"));
+    }
+
+    /// The Builder's argv (`builder::builder_args`, themed through `apply`,
+    /// never through `session_args`) gets the primary's days on a secondary
+    /// at the spawn; on Main, nothing.
+    #[test]
+    fn a_builder_on_a_secondary_gets_the_primary_s_cleanup_period() {
+        use crate::coordination::ExecutionKind;
+        with_primary(|| {
+            let model = crate::settings::ModelChoice::default();
+            let argv = crate::builder::builder_args("claude", true, false, None, Some("do it"), Some("light"), &model).unwrap();
+            let on_work = account_session_args("claude", argv.clone(), &on_account(ExecutionKind::ProviderTile, Some("a1b2c3d4")));
+            assert_eq!(settings_of(&on_work), vec![serde_json::json!({ "theme": "light", "cleanupPeriodDays": 45 })]);
+            assert_eq!(on_work.last().map(String::as_str), Some("do it"));
+            assert_eq!(account_session_args("claude", argv.clone(), &on_account(ExecutionKind::ProviderTile, None)), argv);
+        });
+    }
+
+    /// The read-only run's argv already carries its own `--settings <json>`
+    /// (`read_only_provider`); the primary's days are merged into it.
+    /// Setup's guided steps and other programs are left alone.
+    #[test]
+    fn a_read_only_run_on_a_secondary_gets_the_primary_s_cleanup_period() {
+        use crate::coordination::{ExecutionKind, Provider};
+        with_primary(|| {
+            let model = crate::settings::ModelChoice::default();
+            let argv = crate::read_only_provider::read_only_argv_for(Provider::Claude, "look", Path::new("/tmp"), &model, false);
+            let before = settings_of(&argv);
+            assert_eq!(before.len(), 1);
+            let on_work = account_session_args("claude", argv.clone(), &on_account(ExecutionKind::ReviewerProbe, Some("a1b2c3d4")));
+            let mut expected = before[0].clone();
+            expected["cleanupPeriodDays"] = serde_json::json!(45);
+            assert_eq!(settings_of(&on_work), vec![expected]);
+            assert_eq!(on_work.len(), argv.len(), "merged, not added");
+
+            let setup = on_account(ExecutionKind::Setup, Some("a1b2c3d4"));
+            let login = s(&["auth", "login"]);
+            assert_eq!(account_session_args("claude", login.clone(), &setup), login);
+            let tile = on_account(ExecutionKind::ShellTile, Some("a1b2c3d4"));
+            assert_eq!(account_session_args("zsh", s(&["-l"]), &tile), s(&["-l"]));
+        });
     }
 }

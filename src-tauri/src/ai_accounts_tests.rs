@@ -11,7 +11,7 @@ fn entry(id: &str, name: &str) -> AiAccountEntry {
         id: id.into(),
         name: name.into(),
         added_at: "2026-11-27T10:00:00.000Z".into(),
-        uses_main: false,
+        uses_main: None,
         extra: serde_json::Map::new(),
     }
 }
@@ -274,7 +274,8 @@ fn rows_put_main_first_and_mark_where_new_sessions_start() {
             "isCurrent": false,
             "folder": json["folder"].clone(),
             "primary": false,
-            "usesMain": false,
+            // A 1.179.0 account nobody chose for yet: absent, not `false`.
+            "usesMain": null,
             "sharedProjects": 0,
         })
     );
@@ -539,6 +540,14 @@ fn the_new_words_are_word_for_word() {
     assert_eq!(use_main_refusal(true, "Work", "Main"), not_linked("Work", "Main"));
     assert_eq!(use_main_refusal(false, "Work", "Main"), not_given_back("Work"));
     assert_eq!(change_waits("Work"), "Plyloft is finishing a change for Work. Restart Plyloft, then remove it.");
+    // S53: a switch or an Add that stopped half way, finished at the launch.
+    assert_eq!(finishing_change("Work"), "Plyloft is finishing this change for Work. Restart Plyloft to complete it.");
+    let half = crate::claude_share::ShareError::LeftForLaunch("x".into());
+    assert_eq!(share_refusal(true, &half, "Work", "Main"), finishing_change("Work"));
+    assert_eq!(share_refusal(false, &half, "Work", "Main"), finishing_change("Work"));
+    let clash = crate::claude_share::ShareError::Clash("/x".into());
+    assert_eq!(share_refusal(true, &clash, "Work", "Main"), not_linked("Work", "Main"));
+    assert_eq!(share_refusal(false, &clash, "Work", "Main"), not_given_back("Work"));
     // S33 for the switch while sessions run: the approved Remove sentence.
     assert_eq!(sessions_running(2, "Work"), "Close 2 sessions running on Work first.");
 }
@@ -548,16 +557,20 @@ fn the_new_words_are_word_for_word() {
 #[test]
 fn rows_mark_the_primary_and_carry_each_secondary_s_sharing() {
     let mut list = accounts(&[("a1b2c3d4", "Work"), ("b1b2c3d4", "Old")]);
-    list.accounts[0].uses_main = true;
+    list.accounts[0].uses_main = Some(true);
+    list.accounts.push(AiAccountEntry { uses_main: Some(false), ..entry("c1b2c3d4", "Own") });
     let dir = |_: Option<&str>| None::<std::path::PathBuf>;
     let rows = with_shares(rows_with(&list, dir, |_| SignedIn::Yes), |id| if id == "a1b2c3d4" { 3 } else { 0 });
-    assert!(rows[0].primary && !rows[0].uses_main && rows[0].shared_projects == 0);
-    assert!(!rows[1].primary && rows[1].uses_main);
+    assert!(rows[0].primary && rows[0].uses_main.is_none() && rows[0].shared_projects == 0);
+    assert!(!rows[1].primary && rows[1].uses_main == Some(true));
     assert_eq!(rows[1].shared_projects, 3);
-    assert!(!rows[2].primary && !rows[2].uses_main, "a 1.179.0 account: not until it is asked");
+    assert_eq!(rows[2].uses_main, None, "a 1.179.0 account: nobody chose yet, so its row asks");
+    assert_eq!(rows[3].uses_main, Some(false), "chosen its own: not asked again");
     let json = serde_json::to_value(&rows[1]).unwrap();
     assert_eq!(json["usesMain"], true);
     assert_eq!(json["sharedProjects"], 3);
+    assert_eq!(serde_json::to_value(&rows[2]).unwrap()["usesMain"], serde_json::Value::Null);
+    assert_eq!(serde_json::to_value(&rows[3]).unwrap()["usesMain"], false);
 }
 
 /// Add: the new folder uses the primary's skills (a link per skill) and a
@@ -587,6 +600,7 @@ fn a_new_account_uses_the_primary_s_skills_and_settings() {
 #[cfg(unix)]
 #[test]
 fn before_a_session_the_links_and_the_settings_copy_are_brought_up_to_date() {
+    crate::claude_share::test_lock::own_for_this_thread();
     let config = tempfile::tempdir().unwrap();
     let main = fake_main();
     let on = create_folder_in(config.path(), "a1b2c3d4").unwrap();
@@ -604,8 +618,8 @@ fn before_a_session_the_links_and_the_settings_copy_are_brought_up_to_date() {
     assert!(std::fs::symlink_metadata(on.join("skills").join("tidy")).is_err(), "the broken link went");
     assert_eq!(std::fs::read(on.join("settings.json")).unwrap(), br#"{"cleanupPeriodDays":10}"#);
 
-    // While a sharing change is under way (its journal is there), a spawn
-    // never waits for it: nothing is refreshed this time.
+    // While a sharing change stays in the journal past the short wait,
+    // nothing is refreshed this time.
     let late = main.path().join("skills").join("late");
     std::fs::create_dir_all(&late).unwrap();
     let journal = crate::claude_share::journal_path(config.path());
@@ -624,10 +638,11 @@ fn before_a_session_the_links_and_the_settings_copy_are_brought_up_to_date() {
 }
 
 /// The hook sits in `spawn_env`, the one place every session on an account
-/// passes through; the environment is the same as before.
-#[cfg(unix)]
-#[test]
-fn spawn_env_makes_a_secondary_ready_for_its_session() {
+/// passes through; the environment is the same as before. The links are the
+/// engine's own (`platform::link`: a symbolic link, or a junction on a
+/// Windows that refuses one).
+fn spawn_hook_case() {
+    crate::claude_share::test_lock::own_for_this_thread();
     let config = tempfile::tempdir().unwrap();
     let main = fake_main();
     let dir = create_folder_in(config.path(), "a1b2c3d4").unwrap();
@@ -642,6 +657,18 @@ fn spawn_env_makes_a_secondary_ready_for_its_session() {
     test_root::set(None);
     assert_eq!(env, spawn_env_in(config.path(), Some("a1b2c3d4")));
     assert!(is_link(&dir.join("skills").join("fresh")), "linked before the session");
+}
+
+#[cfg(unix)]
+#[test]
+fn spawn_env_makes_a_secondary_ready_for_its_session() {
+    spawn_hook_case();
+}
+
+#[cfg(windows)]
+#[test]
+fn spawn_env_makes_a_secondary_ready_for_its_session_on_windows() {
+    spawn_hook_case();
 }
 
 /// Every secondary gets the primary's `cleanupPeriodDays` (E0, T4; one on the
@@ -715,8 +742,9 @@ fn the_launch_pass_sets_an_unreadable_journal_aside_and_names_what_it_turned_off
     create_folder_in(config.path(), "a1b2c3d4").unwrap();
     let journal = crate::claude_share::journal_path(config.path());
     std::fs::write(&journal, b"{ broken").unwrap();
-    let detached = launch_pass_in(config.path(), main.path(), chrono::Utc::now());
-    assert!(detached.is_empty());
+    let pass = launch_pass_in(config.path(), main.path(), chrono::Utc::now());
+    assert!(pass.detached.is_empty());
+    assert_eq!(pass.folders, vec![("a1b2c3d4".to_string(), false)]);
     assert!(!journal.exists(), "set aside, so the next change can run");
     let set_aside = std::fs::read_dir(journal.parent().unwrap())
         .unwrap()
@@ -727,8 +755,236 @@ fn the_launch_pass_sets_an_unreadable_journal_aside_and_names_what_it_turned_off
     let account = claude_accounts_root(config.path()).join("a1b2c3d4");
     let step = serde_json::json!({ "version": 1, "steps": [{ "op": "useMain", "main": main.path(), "account": account, "on": true }] });
     std::fs::write(&journal, step.to_string()).unwrap();
-    assert_eq!(launch_pass_in(config.path(), main.path(), chrono::Utc::now()), vec!["a1b2c3d4".to_string()]);
+    let pass = launch_pass_in(config.path(), main.path(), chrono::Utc::now());
+    assert_eq!(pass.detached, vec!["a1b2c3d4".to_string()]);
+    assert_eq!(pass.folders, vec![("a1b2c3d4".to_string(), false)]);
     assert!(!journal.exists());
-    // Nothing left: the next launch does nothing.
-    assert!(launch_pass_in(config.path(), main.path(), chrono::Utc::now()).is_empty());
+    // Nothing left: the next launch turns nothing off.
+    assert!(launch_pass_in(config.path(), main.path(), chrono::Utc::now()).detached.is_empty());
+}
+
+// ── 1.180.0 (E4), review round 4 ───────────────────────────────────────
+
+/// A settings store in `dir` listing `accounts`.
+fn store_with(dir: &Path, accounts: Vec<AiAccountEntry>) -> SettingsStore {
+    let store = SettingsStore::new(dir.to_path_buf()).unwrap();
+    store.update(|s| s.ai_accounts.claude.accounts = accounts).unwrap();
+    store
+}
+
+fn uses_main_of(store: &SettingsStore, id: &str) -> Option<bool> {
+    find(&store.snapshot().ai_accounts.claude, id).and_then(|a| a.uses_main)
+}
+
+/// The engine busy (its lock held): the session isn't held up and nothing
+/// is refreshed; free again, the next session is brought up to date. The
+/// app's own path: `try_before_session` on this thread's lock.
+#[cfg(unix)]
+#[test]
+fn a_busy_engine_never_holds_a_session_up() {
+    let own = crate::claude_share::test_lock::own_for_this_thread();
+    let config = tempfile::tempdir().unwrap();
+    let main = fake_main();
+    let on = create_folder_in(config.path(), "a1b2c3d4").unwrap();
+    use_main_for_new(config.path(), Some(main.path()), "a1b2c3d4").unwrap();
+    std::fs::create_dir_all(main.path().join("skills").join("fresh")).unwrap();
+    {
+        let _busy = own.lock().unwrap();
+        let started = Instant::now();
+        before_session_in(config.path(), main.path(), "a1b2c3d4");
+        assert!(started.elapsed() < Duration::from_millis(500), "never waits for the engine");
+        assert!(std::fs::symlink_metadata(on.join("skills").join("fresh")).is_err(), "busy: as it was");
+    }
+    before_session_in(config.path(), main.path(), "a1b2c3d4");
+    assert!(is_link(&on.join("skills").join("fresh")), "free: brought up to date");
+}
+
+/// Nothing the refresh reads changed size or time since the last one: no
+/// file is opened. A copy edited to the same size and given its old time
+/// back is left (proof nothing read it); a change of size is seen.
+#[cfg(unix)]
+#[test]
+fn nothing_is_read_again_while_nothing_changed() {
+    crate::claude_share::test_lock::own_for_this_thread();
+    let config = tempfile::tempdir().unwrap();
+    let main = fake_main();
+    let on = create_folder_in(config.path(), "a1b2c3d4").unwrap();
+    use_main_for_new(config.path(), Some(main.path()), "a1b2c3d4").unwrap();
+    before_session_in(config.path(), main.path(), "a1b2c3d4");
+
+    let copy = on.join("settings.json");
+    let when = std::fs::metadata(&copy).unwrap().modified().unwrap();
+    std::fs::write(&copy, br#"{"cleanupPeriodDays":99}"#).unwrap();
+    std::fs::File::options().write(true).open(&copy).unwrap().set_modified(when).unwrap();
+    before_session_in(config.path(), main.path(), "a1b2c3d4");
+    assert_eq!(std::fs::read(&copy).unwrap(), br#"{"cleanupPeriodDays":99}"#, "same size and time: not opened");
+
+    std::fs::write(&copy, br#"{"cleanupPeriodDays":100}"#).unwrap();
+    before_session_in(config.path(), main.path(), "a1b2c3d4");
+    assert_eq!(std::fs::read(&copy).unwrap(), br#"{"cleanupPeriodDays":45}"#, "changed: the primary's again");
+}
+
+/// Off the window's thread, a session waits a moment for a change of its
+/// account's folders to finish, then starts brought up to date.
+#[cfg(unix)]
+#[test]
+fn off_the_window_s_thread_a_session_waits_a_moment_for_a_change_to_finish() {
+    crate::claude_share::test_lock::own_for_this_thread();
+    let config = tempfile::tempdir().unwrap();
+    let main = fake_main();
+    let on = create_folder_in(config.path(), "a1b2c3d4").unwrap();
+    use_main_for_new(config.path(), Some(main.path()), "a1b2c3d4").unwrap();
+    std::fs::create_dir_all(main.path().join("skills").join("late")).unwrap();
+    let journal = crate::claude_share::journal_path(config.path());
+    let pending = serde_json::json!({ "version": 1, "steps": [{ "op": "useMain", "main": main.path(), "account": &on, "on": true }] });
+    std::fs::write(&journal, pending.to_string()).unwrap();
+
+    let finishing = journal.clone();
+    let change = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        std::fs::remove_file(&finishing).unwrap();
+    });
+    let started = Instant::now();
+    before_session_in(config.path(), main.path(), "a1b2c3d4");
+    change.join().unwrap();
+    assert!(started.elapsed() < CHANGE_WAIT, "waited only until the change finished");
+    assert!(is_link(&on.join("skills").join("late")), "then brought up to date");
+}
+
+/// S33 under the engine's lock: none at the first count, one started before
+/// the lock was taken. The switch is refused and nothing changes.
+#[cfg(unix)]
+#[test]
+fn the_switch_counts_the_sessions_again_under_the_engine_lock() {
+    crate::claude_share::test_lock::own_for_this_thread();
+    let config = tempfile::tempdir().unwrap();
+    let settings = tempfile::tempdir().unwrap();
+    let main = fake_main();
+    let dir = create_folder_in(config.path(), "a1b2c3d4").unwrap();
+    let store = store_with(settings.path(), vec![entry("a1b2c3d4", "Work")]);
+    let pair = share_pair_in(config.path(), main.path(), "a1b2c3d4");
+    let before = snapshot(&dir);
+
+    let counts = std::cell::Cell::new(0);
+    let refused = use_main_in(&store, Some(&pair), "a1b2c3d4", true, || {
+        counts.set(counts.get() + 1);
+        if counts.get() == 1 { 0 } else { 1 }
+    });
+    assert_eq!(refused.unwrap_err(), "Close 1 session running on Work first.");
+    assert_eq!(counts.get(), 2, "counted again under the lock");
+    assert_eq!(snapshot(&dir), before, "nothing changed");
+    assert_eq!(uses_main_of(&store, "a1b2c3d4"), None);
+
+    let saved = use_main_in(&store, Some(&pair), "a1b2c3d4", true, || 0).unwrap();
+    assert_eq!(find(&saved.ai_accounts.claude, "a1b2c3d4").unwrap().uses_main, Some(true));
+    assert!(pair.is_using_main());
+}
+
+/// The folders change first; when `usesMain` can't be saved, they go back
+/// and the switch says S32.
+#[cfg(unix)]
+#[test]
+fn a_switch_whose_setting_can_t_be_saved_puts_the_folders_back() {
+    use std::os::unix::fs::PermissionsExt;
+    crate::claude_share::test_lock::own_for_this_thread();
+    let config = tempfile::tempdir().unwrap();
+    let settings = tempfile::tempdir().unwrap();
+    let main = fake_main();
+    let dir = create_folder_in(config.path(), "a1b2c3d4").unwrap();
+    let mine = dir.join("skills").join("mine");
+    std::fs::create_dir_all(&mine).unwrap();
+    std::fs::write(mine.join("SKILL.md"), b"mine").unwrap();
+    let store = store_with(settings.path(), vec![entry("a1b2c3d4", "Work")]);
+    let pair = share_pair_in(config.path(), main.path(), "a1b2c3d4");
+
+    std::fs::set_permissions(settings.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+    let refused = use_main_in(&store, Some(&pair), "a1b2c3d4", true, || 0);
+    std::fs::set_permissions(settings.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert_eq!(refused.unwrap_err(), not_linked("Work", "Main"));
+    assert!(!pair.is_using_main(), "turned off again");
+    assert_eq!(std::fs::read(mine.join("SKILL.md")).unwrap(), b"mine", "its own skill is back");
+    assert!(!is_link(&mine));
+    assert!(std::fs::symlink_metadata(dir.join("skills").join("tidy")).is_err(), "the primary's link went");
+    assert!(!dir.join("settings.json").exists(), "the settings copy went");
+    assert_eq!(uses_main_of(&store, "a1b2c3d4"), None, "nothing saved");
+}
+
+/// Add with no primary to link to: S32, and the new folder is gone again.
+#[test]
+fn an_add_that_can_t_link_leaves_no_folder_and_no_account() {
+    let config = tempfile::tempdir().unwrap();
+    let settings = tempfile::tempdir().unwrap();
+    let store = store_with(settings.path(), Vec::new());
+    let refused = add_in(&store, config.path(), None, "Work");
+    assert_eq!(refused.unwrap_err(), not_linked("Work", "Main"));
+    assert!(account_dirs_in(config.path()).is_empty(), "the folder was removed");
+    assert!(store.snapshot().ai_accounts.claude.accounts.is_empty(), "nothing listed");
+}
+
+/// The launch pass saves `usesMain`: false for the account it turned off
+/// (written to the file), the folder's state where the two disagree, and
+/// an absent one on its own things stays absent. A second launch saves
+/// nothing.
+#[cfg(unix)]
+#[test]
+fn the_launch_pass_saves_uses_main_from_the_folders() {
+    crate::claude_share::test_lock::own_for_this_thread();
+    let config = tempfile::tempdir().unwrap();
+    let settings = tempfile::tempdir().unwrap();
+    let main = fake_main();
+    let half = create_folder_in(config.path(), "a1b2c3d4").unwrap();
+    create_folder_in(config.path(), "b1b2c3d4").unwrap();
+    create_folder_in(config.path(), "c1b2c3d4").unwrap();
+    use_main_for_new(config.path(), Some(main.path()), "b1b2c3d4").unwrap();
+    let store = store_with(
+        settings.path(),
+        vec![
+            AiAccountEntry { uses_main: Some(true), ..entry("a1b2c3d4", "Half") },
+            AiAccountEntry { uses_main: Some(false), ..entry("b1b2c3d4", "On") },
+            entry("c1b2c3d4", "Old"),
+        ],
+    );
+    let journal = crate::claude_share::journal_path(config.path());
+    let step = serde_json::json!({ "version": 1, "steps": [{ "op": "useMain", "main": main.path(), "account": &half, "on": true }] });
+    std::fs::write(&journal, step.to_string()).unwrap();
+
+    let saved = launch_pass_with(&store, config.path(), main.path(), chrono::Utc::now()).unwrap();
+    assert!(saved.is_some(), "saved and told to the window");
+    assert_eq!(uses_main_of(&store, "a1b2c3d4"), Some(false), "turned off at the launch");
+    assert_eq!(uses_main_of(&store, "b1b2c3d4"), Some(true), "the folder's state wins");
+    assert_eq!(uses_main_of(&store, "c1b2c3d4"), None, "absent and on its own things: still asked");
+    let on_disk: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(settings.path().join("settings.json")).unwrap()).unwrap();
+    let accounts = &on_disk["aiAccounts"]["claude"]["accounts"];
+    assert_eq!(accounts[0]["usesMain"], false, "really written");
+    assert_eq!(accounts[1]["usesMain"], true);
+    assert!(accounts[2].get("usesMain").is_none());
+
+    assert!(launch_pass_with(&store, config.path(), main.path(), chrono::Utc::now()).unwrap().is_none());
+}
+
+/// Windows: Remove of a secondary whose links into the primary are
+/// junctions (`platform::link`), with its own things set aside in
+/// `.plyloft-own/`: the junctions go as links, the folder goes, and the
+/// primary is exactly as it was.
+#[cfg(windows)]
+#[test]
+fn removing_a_secondary_with_junctions_leaves_the_primary_as_it_was_on_windows() {
+    let config = tempfile::tempdir().unwrap();
+    let main = fake_main();
+    let dir = create_folder_in(config.path(), "a1b2c3d4").unwrap();
+    std::fs::create_dir_all(dir.join("skills")).unwrap();
+    std::fs::create_dir_all(dir.join("projects")).unwrap();
+    crate::platform::link(&main.path().join("skills").join("tidy"), &dir.join("skills").join("tidy")).unwrap();
+    crate::platform::link(&main.path().join("projects").join("-tmp-proj"), &dir.join("projects").join("-tmp-proj")).unwrap();
+    let own = dir.join(crate::claude_share::OWN_DIR).join("skills").join("mine");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("SKILL.md"), b"mine").unwrap();
+    assert!(is_link(&dir.join("skills").join("tidy")));
+    let before = snapshot(main.path());
+
+    remove_folder_in(config.path(), "a1b2c3d4").unwrap();
+    assert!(!dir.exists());
+    assert_eq!(snapshot(main.path()), before, "nothing of the primary's went");
 }

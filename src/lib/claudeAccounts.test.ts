@@ -28,6 +28,7 @@ import {
   SECONDARY_MARK,
   SECTION_TITLE,
   addNote,
+  asksToUseMain,
   copyDate,
   copyLine,
   copyProject,
@@ -151,6 +152,15 @@ assert.deepEqual(rowActions({ ...main, isCurrent: false }), ["use", "rename", "s
 assert.deepEqual(rowActions(work), ["use", "rename", "signIn", "useMain", "show", "remove"]);
 assert.deepEqual(rowActions({ ...work, isCurrent: true }), ["rename", "signIn", "useMain", "show", "remove"]);
 assert.deepEqual(rowActions({ ...work, usesMain: true }), ["use", "rename", "signIn", "useOwn", "show", "remove"]);
+// An explicit false (chosen its own, or found detached) still offers S28 in the ⋯.
+assert.deepEqual(rowActions({ ...work, usesMain: false }), ["use", "rename", "signIn", "useMain", "show", "remove"]);
+
+// Only a secondary nobody chose for yet (1.179.0: absent) is asked on its row.
+assert.equal(asksToUseMain({ ...work, primary: false, usesMain: null }), true);
+assert.equal(asksToUseMain({ ...work, primary: false }), true);
+assert.equal(asksToUseMain({ ...work, primary: false, usesMain: false }), false);
+assert.equal(asksToUseMain({ ...work, primary: false, usesMain: true }), false);
+assert.equal(asksToUseMain(main), false);
 
 // A rename replaces the row of its id only, Main by its null id.
 const renamed = replaceRow([main, work], { ...main, name: "Personal" });

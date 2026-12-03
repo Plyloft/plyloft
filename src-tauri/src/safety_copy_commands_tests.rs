@@ -93,12 +93,19 @@ fn put_back_is_refused_while_a_session_runs_in_the_project_then_works() {
     std::fs::write(memory.join("MEMORY.md"), b"edited").unwrap();
 
     session(main.path(), std::process::id(), "/tmp/proj-put-back");
-    let refused = put_back_checked(config.path(), main.path(), "Main", &stamp, chrono::Utc::now());
+    let refused = put_back_checked(config.path(), main.path(), "Main", &stamp, &[], chrono::Utc::now());
     assert_eq!(refused, Err("Close the sessions running on Main in this project first.".to_string()));
     assert_eq!(std::fs::read(memory.join("MEMORY.md")).unwrap(), b"edited", "nothing changed");
 
     std::fs::remove_dir_all(main.path().join("sessions")).unwrap();
-    let done = put_back_checked(config.path(), main.path(), "Main", &stamp, chrono::Utc::now()).unwrap();
+    // A session Plyloft started there that Claude hasn't written a file for
+    // yet refuses it too; one in another folder doesn't.
+    let live = vec![PathBuf::from("/tmp/proj-put-back")];
+    let refused = put_back_checked(config.path(), main.path(), "Main", &stamp, &live, chrono::Utc::now());
+    assert_eq!(refused, Err("Close the sessions running on Main in this project first.".to_string()));
+    assert_eq!(std::fs::read(memory.join("MEMORY.md")).unwrap(), b"edited", "nothing changed");
+    let elsewhere = vec![PathBuf::from("/tmp/somewhere-else")];
+    let done = put_back_checked(config.path(), main.path(), "Main", &stamp, &elsewhere, chrono::Utc::now()).unwrap();
     assert_eq!(std::fs::read(memory.join("MEMORY.md")).unwrap(), b"before");
     assert!(safety_copies::list_in(config.path()).iter().any(|c| c.stamp == done.kept), "the new copy is listed");
 }
@@ -108,7 +115,7 @@ fn an_unknown_copy_is_not_put_back() {
     let config = tempfile::tempdir().unwrap();
     let main = tempfile::tempdir().unwrap();
     assert_eq!(
-        put_back_checked(config.path(), main.path(), "Main", "20261203-104200000", chrono::Utc::now()),
+        put_back_checked(config.path(), main.path(), "Main", "20261203-104200000", &[], chrono::Utc::now()),
         Err(NOT_PUT_BACK.to_string())
     );
 }

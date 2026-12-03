@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CBtn,
   Group,
@@ -26,7 +26,7 @@ import {
   aiAccountUseForNew,
 } from "../../lib/claudeAccountsIpc";
 import { useSetupRun } from "../../store/setupRunStore";
-import { useClaudeAccounts } from "../../store/claudeAccountsStore";
+import { followAccountChanges, useClaudeAccounts } from "../../store/claudeAccountsStore";
 import { platform } from "../../lib/platform";
 import {
   ADD_BODY,
@@ -45,6 +45,7 @@ import {
   SECONDARY_MARK,
   SECTION_TITLE,
   addNote,
+  asksToUseMain,
   introLine,
   isPrimary,
   mainNameOf,
@@ -133,6 +134,18 @@ export function ClaudeAccountsSection() {
   }, [rows]);
 
   const refresh = () => setReadAgain((n) => n + 1);
+
+  // 1.180.0 (E4): a change of the accounts made elsewhere (the launch pass,
+  // another window) reads the rows again.
+  const changes = useClaudeAccounts((s) => s.changes);
+  const seenChanges = useRef(changes);
+  useEffect(() => followAccountChanges(), []);
+  useEffect(() => {
+    if (changes === seenChanges.current) return;
+    seenChanges.current = changes;
+    refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [changes]);
 
   /** Setup's sign-in for one account, in the guided terminal. One run at a
    *  time is Rust's rule: a refusal comes back as the store's `error`, which
@@ -242,7 +255,7 @@ export function ClaudeAccountsSection() {
               hint={rowDetail(account, main, withSecondaries)}
               chips={rowMarks(account, withSecondaries)}
               action={
-                account.id !== null && !isPrimary(account) && !account.usesMain ? (
+                asksToUseMain(account) ? (
                   <CBtn
                     disabled={busy}
                     onClick={() => setOpen({ kind: "use-main", row: { ...account, id: account.id! }, on: true })}
@@ -334,7 +347,8 @@ export function ClaudeAccountsSection() {
 function rowDetail(row: ClaudeAccountRow, main: string, withSecondaries: boolean) {
   if (isPrimary(row)) return withSecondaries ? `${MAIN_DETAIL} ${PRIMARY_DETAIL}` : MAIN_DETAIL;
   const shares = sharesLine(main, row.sharedProjects ?? 0);
-  if (!row.usesMain) return [ownThingsLine(row.name, main), shares].filter(Boolean).join(" ");
+  if (row.usesMain === false) return shares || undefined;
+  if (row.usesMain !== true) return [ownThingsLine(row.name, main), shares].filter(Boolean).join(" ");
   return (
     <>
       {[usesMainDetail(main), shares].filter(Boolean).join(" ")}

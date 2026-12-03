@@ -677,3 +677,38 @@ fn repair_never_follows_a_secondary_s_link_into_the_primary() {
     assert_eq!(std::fs::read(main.join("skills/tidy/SKILL.md")).unwrap(), b"tidy");
     assert!(main.join("projects/-p/s1.jsonl").is_file());
 }
+
+/// 1.180.0 (E4), Windows: a secondary whose links into the primary are
+/// junctions (`platform::link`). Repair never removes the account folder as
+/// a whole, and never removes a file reached through one of those junctions.
+#[cfg(windows)]
+#[test]
+fn repair_never_follows_a_secondary_s_junction_into_the_primary_on_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::platform::canonicalize(dir.path()).unwrap();
+    let main = root.join(".claude");
+    std::fs::create_dir_all(main.join("skills").join("tidy")).unwrap();
+    std::fs::write(main.join("skills").join("tidy").join("SKILL.md"), b"tidy").unwrap();
+    std::fs::create_dir_all(main.join("projects").join("-p")).unwrap();
+    std::fs::write(main.join("projects").join("-p").join("s1.jsonl"), b"{}").unwrap();
+
+    let config = root.join("AppData").join("Roaming").join("plyloft-test");
+    let account = crate::ai_accounts::create_folder_in(&config, "a1b2c3d4").unwrap();
+    std::fs::create_dir_all(account.join("skills")).unwrap();
+    std::fs::create_dir_all(account.join("projects")).unwrap();
+    crate::platform::link(&main.join("skills").join("tidy"), &account.join("skills").join("tidy")).unwrap();
+    crate::platform::link(&main.join("projects").join("-p"), &account.join("projects").join("-p")).unwrap();
+    let mut protected = vec![main.clone(), root.join(".codex")];
+    protected.extend(crate::ai_accounts::protected_dirs_in(&config));
+    let roots = Roots { windows: true, home: root.clone(), install_dir: Some(root.join(".local").join("bin")), protected };
+
+    let removal = |p: &Path| check_removal(CliTool::Claude, &s(p), Removal::Payload, &roots).unwrap_err();
+    assert_eq!(removal(&account), PathRefusal::Protected);
+    assert_eq!(removal(&crate::ai_accounts::claude_accounts_root(&config)), PathRefusal::Protected);
+    for file in [account.join("skills").join("tidy").join("SKILL.md"), account.join("projects").join("-p").join("s1.jsonl")] {
+        assert!(check_removal(CliTool::Claude, &s(&file), Removal::Payload, &roots).is_err(), "{}", file.display());
+    }
+
+    assert_eq!(std::fs::read(main.join("skills").join("tidy").join("SKILL.md")).unwrap(), b"tidy");
+    assert!(main.join("projects").join("-p").join("s1.jsonl").is_file());
+}

@@ -562,8 +562,48 @@ fn rel_path(rel: &str) -> PathBuf {
 /// refresh runs: one at a time.
 static LOCK: Mutex<()> = Mutex::new(());
 
+/// The engine's lock: [`LOCK`], or in a test the thread's own
+/// ([`test_lock`]).
+fn engine() -> &'static Mutex<()> {
+    #[cfg(test)]
+    if let Some(own) = test_lock::own() {
+        return own;
+    }
+    &LOCK
+}
+
 fn lock() -> MutexGuard<'static, ()> {
-    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    engine().lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Tests: a test thread can take an engine lock of its own, so what the app
+/// does with a free or a busy lock is tested on the app's own path, and never
+/// decided by another test holding [`LOCK`] at the same time.
+#[cfg(test)]
+pub(crate) mod test_lock {
+    use std::cell::Cell;
+    use std::sync::Mutex;
+
+    thread_local! {
+        static OWN: Cell<Option<&'static Mutex<()>>> = const { Cell::new(None) };
+    }
+
+    /// From now on this thread's engine changes use a lock of their own,
+    /// given back so a test can hold it (a busy engine).
+    pub(crate) fn own_for_this_thread() -> &'static Mutex<()> {
+        OWN.with(|cell| match cell.get() {
+            Some(own) => own,
+            None => {
+                let own: &'static Mutex<()> = Box::leak(Box::new(Mutex::new(())));
+                cell.set(Some(own));
+                own
+            }
+        })
+    }
+
+    pub(super) fn own() -> Option<&'static Mutex<()>> {
+        OWN.with(|cell| cell.get())
+    }
 }
 
 // ── Test hooks: a failure or a "quit" before any step ──────────────────
@@ -1386,6 +1426,21 @@ impl SharePair {
     /// account (S33).
     pub fn use_main(&self, on: bool) -> Result<(), ShareError> {
         let _guard = lock();
+        self.use_main_locked(on)
+    }
+
+    /// [`Self::use_main`], with `still_free` asked first while the engine's
+    /// lock is held (E4 counts the account's sessions there again). `Ok(false)`
+    /// when it says no: nothing changed.
+    pub fn use_main_when(&self, on: bool, still_free: impl FnOnce() -> bool) -> Result<bool, ShareError> {
+        let _guard = lock();
+        if !still_free() {
+            return Ok(false);
+        }
+        self.use_main_locked(on).map(|()| true)
+    }
+
+    fn use_main_locked(&self, on: bool) -> Result<(), ShareError> {
         self.account_there()?;
         not_pending(&self.journal, &self.account)?;
         if on {
@@ -1780,7 +1835,7 @@ impl SharePair {
     /// from the lock: it records its hash and sets an edited copy aside in
     /// the account's record, which a change under way may be rewriting.
     pub fn try_before_session(&self) -> Option<Vec<String>> {
-        let _guard = match LOCK.try_lock() {
+        let _guard = match engine().try_lock() {
             Ok(guard) => guard,
             Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
             Err(std::sync::TryLockError::WouldBlock) => return None,

@@ -622,6 +622,10 @@ pub struct PtyRegistry {
     /// reaped flag), for [`Self::sessions_on_account`]. In memory only;
     /// pruned as sessions end.
     accounts: Arc<Mutex<HashMap<String, (String, Arc<std::sync::atomic::AtomicBool>)>>>,
+    /// 1.180.0 (E4): each live Claude session's working folder (PTY id →
+    /// folder, and the session's reaped flag), on any account, for
+    /// [`Self::claude_session_cwds`]. In memory only; pruned as sessions end.
+    claude_cwds: Arc<Mutex<HashMap<String, (std::path::PathBuf, Arc<std::sync::atomic::AtomicBool>)>>>,
     /// Unix: the sessions (their ids, = the child's pid: portable-pty calls
     /// `setsid`) a tile close is still ending on its own thread, so the
     /// quit's `kill_all` waits for them too. Pruned as each ends.
@@ -1163,6 +1167,19 @@ pub(crate) fn account_env(account: Option<&str>) -> Result<Vec<(String, String)>
     crate::ai_accounts::spawn_env(account).ok_or_else(|| crate::ai_accounts::UNKNOWN_ACCOUNT.to_string())
 }
 
+/// 1.180.0 (E4): a Claude session's working folder, kept while it runs
+/// ([`PtyRegistry::claude_session_cwds`]); `None` for any other provider.
+fn claude_session_cwd(
+    intent: &crate::coordination::SpawnIntent,
+    cwd: Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    if intent.provider == crate::coordination::Provider::Claude {
+        cwd
+    } else {
+        None
+    }
+}
+
 /// 1.179.0: the Claude folder a collected session on `account` writes its
 /// transcript in. Tests point Main at a temporary folder
 /// ([`TEST_CLAUDE_CONFIG_DIR`]); an account's folder comes from
@@ -1270,6 +1287,10 @@ impl PtyRegistry {
         // can't be told.
         let account = intent.account.clone();
         let account_vars = account_env(account.as_deref())?;
+        // 1.180.0 (E4): on a secondary, the primary's cleanup period in its
+        // settings; and the folder a Put back looks for live sessions in.
+        let args = crate::claude_theme::account_session_args(cmd, args, &intent);
+        let claude_cwd = claude_session_cwd(&intent, cwd.as_deref().map(std::path::PathBuf::from));
         let id = crate::pty_tile_id::tile_pty_id(requested_id.as_deref())?;
         if self.sessions.lock().contains_key(&id) {
             return Err(crate::pty_tile_id::PTY_ID_IN_USE.into());
@@ -1396,7 +1417,7 @@ impl PtyRegistry {
             Self::fail_coordination(&mut reservation, &error);
             return Err(error);
         }
-        self.note_account(&id, account.as_deref(), &reaped);
+        self.note_account(&id, account.as_deref(), claude_cwd, &reaped);
         if let Some(dir) = shell_tile_cwd {
             self.shell_tile_cwds.lock().insert(id.clone(), dir);
         }
@@ -1766,10 +1787,32 @@ impl PtyRegistry {
 
     /// 1.179.0: a session started on another Claude account than Main
     /// counts for that account ([`Self::sessions_on_account`]) until it ends.
-    fn note_account(&self, id: &str, account: Option<&str>, reaped: &Arc<std::sync::atomic::AtomicBool>) {
+    /// 1.180.0 (E4): a Claude session's working folder, on any account, is
+    /// kept too ([`Self::claude_session_cwds`]).
+    fn note_account(
+        &self,
+        id: &str,
+        account: Option<&str>,
+        claude_cwd: Option<std::path::PathBuf>,
+        reaped: &Arc<std::sync::atomic::AtomicBool>,
+    ) {
         if let Some(account) = account {
             self.accounts.lock().insert(id.to_string(), (account.to_string(), Arc::clone(reaped)));
         }
+        if let Some(cwd) = claude_cwd {
+            self.claude_cwds.lock().insert(id.to_string(), (cwd, Arc::clone(reaped)));
+        }
+    }
+
+    /// 1.180.0 (E4): the working folder of each Claude session Plyloft
+    /// started that still runs (registered, child not reaped), on any
+    /// account. A Put back reads it beside Claude's own session files
+    /// (`safety_copy_commands`). The ended ones are forgotten on the way.
+    pub fn claude_session_cwds(&self) -> Vec<std::path::PathBuf> {
+        let sessions = self.sessions.lock();
+        let mut cwds = self.claude_cwds.lock();
+        cwds.retain(|id, (_, reaped)| sessions.contains_key(id) && !reaped.load(Ordering::SeqCst));
+        cwds.values().map(|(cwd, _)| cwd.clone()).collect()
     }
 
     /// 1.179.0: how many sessions run on Claude account `account` now — a
@@ -1829,6 +1872,10 @@ impl PtyRegistry {
         // 1.179.0: see spawn_tile — refused before anything starts.
         let account = intent.account.clone();
         let account_vars = account_env(account.as_deref())?;
+        // 1.180.0 (E4): on a secondary, the primary's cleanup period in its
+        // settings; and the folder a Put back looks for live sessions in.
+        let args = crate::claude_theme::account_session_args(cmd, args, &intent);
+        let claude_cwd = claude_session_cwd(&intent, cwd.as_deref().map(std::path::PathBuf::from));
         let pty_system = pty_system();
         let pair = pty_system
             .openpty(PtySize {
@@ -1928,7 +1975,7 @@ impl PtyRegistry {
             Self::fail_coordination(&mut reservation, &error);
             return Err(error);
         }
-        self.note_account(&id, account.as_deref(), &reaped);
+        self.note_account(&id, account.as_deref(), claude_cwd, &reaped);
         drop(spawning);
         let tracking = match reservation.take() {
             Some(reservation) => match reservation.mark_spawned(id.clone(), process_id) {
@@ -2170,6 +2217,10 @@ impl PtyRegistry {
         // 1.179.0: the chat's Claude account (see spawn_tile).
         let account = intent.account.clone();
         let account_vars = account_env(account.as_deref())?;
+        // 1.180.0 (E4): on a secondary, the primary's cleanup period in its
+        // settings; and the folder a Put back looks for live sessions in.
+        let args = crate::claude_theme::account_session_args(cmd, args, &intent);
+        let claude_cwd = claude_session_cwd(&intent, Some(cwd.to_path_buf()));
         let env = shell_env::get();
         let mut command = pty_command(cmd, &args, &env.path)?;
         command.cwd(cwd);
@@ -2231,7 +2282,7 @@ impl PtyRegistry {
             Self::fail_coordination(&mut reservation, &error);
             return Err(error);
         }
-        self.note_account(&id, account.as_deref(), &reaped);
+        self.note_account(&id, account.as_deref(), claude_cwd, &reaped);
         drop(spawning);
         let tracking = match reservation.take() {
             Some(reservation) => match reservation.mark_spawned(id.clone(), process_id) {
@@ -2320,6 +2371,10 @@ impl PtyRegistry {
         // folder its transcript is read from.
         let account = intent.account.clone();
         let account_vars = account_env(account.as_deref())?;
+        // 1.180.0 (E4): on a secondary, the primary's cleanup period in its
+        // settings; and the folder a Put back looks for live sessions in.
+        let args = crate::claude_theme::account_session_args(cmd, args, &intent);
+        let claude_cwd = claude_session_cwd(&intent, cwd.as_deref().map(std::path::PathBuf::from));
         // A collected Claude session under the session root runs in a plain
         // folder, which inherits the root's trust; a git root there would
         // stop at Claude's trust question again.
@@ -2427,7 +2482,7 @@ impl PtyRegistry {
             Self::fail_coordination(&mut reservation, &error);
             return Err(error);
         }
-        self.note_account(&id, account.as_deref(), &reaped);
+        self.note_account(&id, account.as_deref(), claude_cwd, &reaped);
         drop(spawning);
         let tracking = match reservation.take() {
             Some(reservation) => match reservation.mark_spawned(id.clone(), process_id) {

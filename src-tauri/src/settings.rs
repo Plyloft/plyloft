@@ -596,13 +596,16 @@ pub struct AiAccountEntry {
     pub id: String,
     pub name: String,
     pub added_at: String,
-    /// 1.180.0 (E4): this secondary uses the primary's (Main's) skills,
-    /// settings and the rest (`claude_share::SharePair::use_main`). Written
-    /// only when true. Absent (every 1.179.0 account) reads false: its row
-    /// asks once (S27, S28). New accounts are written true. A 1.179.0
-    /// Plyloft keeps it in its `extra`, so it survives a downgrade.
-    #[serde(default, skip_serializing_if = "is_false", deserialize_with = "lenient")]
-    pub uses_main: bool,
+    /// 1.180.0 (E4): whether this secondary uses the primary's (Main's)
+    /// skills, settings and the rest (`claude_share::SharePair::use_main`).
+    /// Three states: absent (`None`, every 1.179.0 account: nobody chose yet,
+    /// so its row asks once, S27 and S28), `true`, and an explicit `false`
+    /// (the member chose its own, or the launch pass found it detached: no
+    /// S27 offer, the ⋯ menu still has S28). New accounts are written true.
+    /// A value that isn't a bool reads as absent. A 1.179.0 Plyloft keeps it
+    /// in its `extra`, so it survives a downgrade.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_opt")]
+    pub uses_main: Option<bool>,
     /// Fields a later Plyloft adds to an account survive a save here.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -5205,10 +5208,10 @@ mod tests {
     }
 
     /// 1.180.0 (E4) Tier 2: a 1.179.0 settings.json, whose accounts have no
-    /// `usesMain`, loads each as `false` (its row asks once) and a save
+    /// `usesMain`, loads each as absent (its row asks once) and a save
     /// writes the file back unchanged apart from the change asked for.
     #[test]
-    fn a_1179_account_without_uses_main_reads_false_and_saves_back_unchanged() {
+    fn a_1179_account_without_uses_main_reads_absent_and_saves_back_unchanged() {
         let dir = tempfile::tempdir().unwrap();
         let mut value = serde_json::to_value(Settings::default()).unwrap();
         value["aiAccounts"] = serde_json::json!({
@@ -5222,7 +5225,7 @@ mod tests {
 
         let store = SettingsStore::new(dir.path().to_path_buf()).unwrap();
         let loaded = store.snapshot();
-        assert!(!loaded.ai_accounts.claude.accounts[0].uses_main, "absent reads false");
+        assert_eq!(loaded.ai_accounts.claude.accounts[0].uses_main, None, "absent reads absent");
         assert!(loaded.ai_accounts.claude.accounts[0].extra.is_empty());
 
         store.update(|s| s.appearance.theme = ThemePref::Light).unwrap();
@@ -5230,18 +5233,53 @@ mod tests {
             serde_json::from_slice(&std::fs::read(dir.path().join(SETTINGS_FILE)).unwrap()).unwrap();
         let mut expected = value.clone();
         expected["appearance"]["theme"] = serde_json::json!("light");
-        assert_eq!(on_disk, expected, "no usesMain written while false, nothing else changed");
+        assert_eq!(on_disk, expected, "no usesMain written while absent, nothing else changed");
 
-        // Turned on, it is written; a value that isn't a bool reads false
+        // Turned on, it is written; a value that isn't a bool reads absent
         // and never drops the account.
-        store.update(|s| s.ai_accounts.claude.accounts[0].uses_main = true).unwrap();
+        store.update(|s| s.ai_accounts.claude.accounts[0].uses_main = Some(true)).unwrap();
         let on_disk: serde_json::Value =
             serde_json::from_slice(&std::fs::read(dir.path().join(SETTINGS_FILE)).unwrap()).unwrap();
         assert_eq!(on_disk["aiAccounts"]["claude"]["accounts"][0]["usesMain"], true);
         let odd: AiAccountEntry =
             serde_json::from_value(serde_json::json!({ "id": "a1b2c3d4", "name": "Work", "usesMain": "yes" })).unwrap();
-        assert!(!odd.uses_main);
+        assert_eq!(odd.uses_main, None);
         assert_eq!(odd.name, "Work");
+    }
+
+    /// 1.180.0 (E4) Tier 2: absent and an explicit `false` are different
+    /// states and each survives a save: absent stays out of the file, `false`
+    /// is written as `false`, and each reads back as it was.
+    #[test]
+    fn uses_main_absent_and_false_stay_apart_through_a_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(dir.path().to_path_buf()).unwrap();
+        let entry = |id: &str, uses_main: Option<bool>| AiAccountEntry {
+            id: id.into(),
+            name: id.into(),
+            added_at: "2026-12-03T10:00:00.000Z".into(),
+            uses_main,
+            extra: serde_json::Map::new(),
+        };
+        store
+            .update(|s| {
+                s.ai_accounts.claude.accounts =
+                    vec![entry("aaaa0001", None), entry("aaaa0002", Some(false)), entry("aaaa0003", Some(true))];
+            })
+            .unwrap();
+        let on_disk: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join(SETTINGS_FILE)).unwrap()).unwrap();
+        let accounts = &on_disk["aiAccounts"]["claude"]["accounts"];
+        assert!(accounts[0].get("usesMain").is_none(), "absent is not written");
+        assert_eq!(accounts[1]["usesMain"], false, "an explicit false is written");
+        assert_eq!(accounts[2]["usesMain"], true);
+
+        let again = SettingsStore::new(dir.path().to_path_buf()).unwrap().snapshot();
+        let read: Vec<Option<bool>> = again.ai_accounts.claude.accounts.iter().map(|a| a.uses_main).collect();
+        assert_eq!(read, vec![None, Some(false), Some(true)]);
+        let null: AiAccountEntry =
+            serde_json::from_value(serde_json::json!({ "id": "a1b2c3d4", "name": "Work", "usesMain": null })).unwrap();
+        assert_eq!(null.uses_main, None, "null reads absent");
     }
 
     /// 1.180.0 (E4) Tier 2: a 1.180.0 file read by 1.179.0 (its
@@ -5263,7 +5301,7 @@ mod tests {
             id: "a1b2c3d4".into(),
             name: "Work".into(),
             added_at: "2026-12-03T10:00:00.000Z".into(),
-            uses_main: true,
+            uses_main: Some(true),
             extra: serde_json::Map::new(),
         };
         let written = serde_json::to_value(&now).unwrap();

@@ -111,6 +111,16 @@ pub fn live_sessions_in_project(claudes: &[PathBuf], keys: &[String]) -> usize {
     count
 }
 
+/// How many of `cwds`, the working folders of the Claude sessions Plyloft
+/// started that still run (`PtyRegistry::claude_session_cwds`), are in the
+/// project of `keys`. A session Claude hasn't written its own session file
+/// for yet is still seen here.
+pub fn plyloft_sessions_in_project(cwds: &[PathBuf], keys: &[String]) -> usize {
+    cwds.iter()
+        .filter(|cwd| in_project(&crate::terminal_sessions::claude_project_key(&cwd.to_string_lossy()), keys))
+        .count()
+}
+
 /// The primary's folder and every secondary's, for [`live_sessions_in_project`].
 fn every_claude(config_dir: &Path, main: &Path) -> Vec<PathBuf> {
     let mut all = vec![main.to_path_buf()];
@@ -118,14 +128,17 @@ fn every_claude(config_dir: &Path, main: &Path) -> Vec<PathBuf> {
     all
 }
 
-/// Put copy `stamp` back, refused while sessions run in its project (S33,
+/// Put copy `stamp` back, refused while sessions run in its project (S52,
 /// with the primary's name): Claude would write the memory while it is
-/// swapped. `Ok` holds the new copy of what was replaced.
+/// swapped. Both are asked: Claude's own session files, and the sessions
+/// Plyloft started (`plyloft_cwds`). `Ok` holds the new copy of what was
+/// replaced.
 pub fn put_back_checked(
     config_dir: &Path,
     main: &Path,
     main_name: &str,
     stamp: &str,
+    plyloft_cwds: &[PathBuf],
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<PutBackDone, String> {
     let copy = safety_copies::list_in(config_dir)
@@ -134,7 +147,8 @@ pub fn put_back_checked(
         .ok_or_else(|| NOT_PUT_BACK.to_string())?;
     let mut keys = copy.manifest.keys.clone();
     keys.extend(copy.manifest.memory.iter().filter(|k| !copy.manifest.keys.contains(*k)).cloned());
-    let running = live_sessions_in_project(&every_claude(config_dir, main), &keys);
+    let running = live_sessions_in_project(&every_claude(config_dir, main), &keys)
+        + plyloft_sessions_in_project(plyloft_cwds, &keys);
     if running > 0 {
         return Err(sessions_in_project(main_name));
     }
@@ -187,11 +201,15 @@ pub async fn safety_copies_list() -> Result<Vec<SafetyCopy>, String> {
 #[tauri::command]
 pub async fn safety_copy_put_back(app: AppHandle, stamp: String) -> Result<PutBackDone, String> {
     let name = main_name(&app);
+    let cwds = app
+        .try_state::<crate::pty::PtyRegistry>()
+        .map(|registry| registry.claude_session_cwds())
+        .unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
         let (Some(config), Some(main)) = (crate::ai_accounts::config_root(), crate::ai_accounts::primary_dir()) else {
             return Err(NOT_PUT_BACK.to_string());
         };
-        put_back_checked(&config, &main, &name, &stamp, chrono::Utc::now())
+        put_back_checked(&config, &main, &name, &stamp, &cwds, chrono::Utc::now())
     })
     .await
     .map_err(|_| NOT_PUT_BACK.to_string())?
