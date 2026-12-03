@@ -34,8 +34,13 @@
 //! copy that holds the state before. What a Put back replaced is never
 //! deleted: it moves into the new copy, under `replaced/`. If Plyloft stops
 //! in the middle, [`recover_in`] at the next launch finishes or undoes it
-//! from the journal. Skills that exist now but are not in the copy are left
-//! alone.
+//! from the journal; an undo never deletes what it finds in Main's places,
+//! it moves it into the new copy under `rolled-back/`. A journal that can't
+//! be read, or names anything but Put back's own places, is renamed to
+//! `put-back.rejected-<stamp>.json` and Main is not touched. While a
+//! journal stays (something couldn't be moved), Put back refuses with
+//! [`Error::PutBackPartial`]. Skills that exist now but are not in the copy
+//! are left alone.
 //!
 //! Copies older than [`KEEP_DAYS`] are deleted ([`prune_in`]), at each
 //! [`make_in`] and once at launch; the newest [`KEEP_NEWEST`] are always
@@ -55,7 +60,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 /// The folder under `<app-config>/ai-accounts` that holds the copies.
@@ -84,6 +89,10 @@ const SKILLS: &str = "skills";
 const PROJECTS: &str = "projects";
 /// Where a copy made by Put back keeps what Put back replaced.
 const REPLACED: &str = "replaced";
+/// Where it keeps what a recovery took out of Main's places: never deleted.
+const ROLLED_BACK: &str = "rolled-back";
+/// A journal that didn't fit is renamed to `put-back.rejected-<stamp>.json`.
+const REJECTED_PREFIX: &str = "put-back.rejected-";
 /// Main's `skills/` children that are not personal skills (besides dot names).
 const NOT_PERSONAL: [&str; 1] = ["synced"];
 /// Never read, copied or listed, at any depth.
@@ -146,6 +155,27 @@ pub struct Manifest {
     /// `replaced/`.
     #[serde(default)]
     pub replaced: Vec<String>,
+    /// In a copy made by Put back: what a recovery of that Put back found at
+    /// Main's places and took out (it may hold memory written meanwhile),
+    /// now kept under `rolled-back/`.
+    #[serde(default)]
+    pub rolled_back: Vec<String>,
+}
+
+/// What [`recover_report_in`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recovered {
+    /// No journal: nothing to do.
+    Nothing,
+    /// A Put back stopped before every item was in place: undone.
+    Undone,
+    /// A Put back stopped after: finished.
+    Finished,
+    /// The journal couldn't be parsed or named paths that are not Put back's
+    /// own: renamed to `put-back.rejected-<stamp>.json`, Main untouched.
+    /// The caller shows or logs this as a warning that names the copy
+    /// holding the state before ([`rejected_kept_in`]).
+    Rejected,
 }
 
 fn continue_on() -> String {
@@ -245,6 +275,11 @@ pub fn put_back_in(config_dir: &Path, main_dir: &Path, stamp: &str, now: DateTim
     }
     recover_locked(config_dir, main_dir)?;
     let root = root_in(config_dir);
+    if exists(&root.join(JOURNAL)) {
+        // An earlier Put back could not be finished; never write over its journal.
+        let kept = read_journal(&root).map(|journal| journal.kept).unwrap_or_default();
+        return Err(Error::PutBackPartial { kept });
+    }
     let copy_dir = root.join(stamp);
     if is_link(&copy_dir) {
         return Err(Error::NotFound);
@@ -301,8 +336,9 @@ pub fn put_back_in(config_dir: &Path, main_dir: &Path, stamp: &str, now: DateTim
     if crash("crash-finish") {
         return Err(Error::PutBack("stopped (test)".to_string()));
     }
-    finish(&root, &journal);
-    Ok(kept)
+    finish(&root, &mut journal);
+    // Normally `kept`; `finish` names a fresh copy only if that one vanished.
+    Ok(journal.kept)
 }
 
 /// Finishes or undoes a Put back that Plyloft stopped in the middle, from
@@ -311,6 +347,11 @@ pub fn put_back_in(config_dir: &Path, main_dir: &Path, stamp: &str, now: DateTim
 /// journal names are touched. `Ok(false)` when there was nothing to do.
 /// Call it at launch, before [`prune_in`].
 pub fn recover_in(config_dir: &Path, main_dir: &Path) -> Result<bool, Error> {
+    recover_report_in(config_dir, main_dir).map(|found| found != Recovered::Nothing)
+}
+
+/// [`recover_in`], saying what it found.
+pub fn recover_report_in(config_dir: &Path, main_dir: &Path) -> Result<Recovered, Error> {
     let _guard = lock();
     recover_locked(config_dir, main_dir)
 }
@@ -369,6 +410,7 @@ fn make_copy(config_dir: &Path, main_dir: &Path, of: &CopyOf, reason: &str, now:
             links: std::mem::take(&mut fill.links),
             bytes: fill.bytes,
             replaced: Vec::new(),
+            rolled_back: Vec::new(),
         };
         crate::atomic::write_atomic_json(&building.join(MANIFEST), &manifest)?;
         crate::platform::rename(&building, &root.join(&stamp)).map_err(|e| format!("finish the copy: {e}"))?;
@@ -465,17 +507,18 @@ fn copy_entry(src: &Path, dst: &Path, rel: &str, fill: &mut Fill) -> io::Result<
 }
 
 /// Copies one file and flushes it to the disk, keeping its modified time
-/// and permissions. When `previous` is the same file unchanged (same size
-/// and modified time), it is hard-linked instead; any error there falls
-/// back to a copy. Returns the file's size.
+/// and permissions. When `previous` has the same size and modified time and
+/// holds exactly the same bytes, it is hard-linked instead; any error there
+/// falls back to a copy. Returns the file's size.
 fn copy_file(src: &Path, dst: &Path, previous: Option<&Path>) -> io::Result<u64> {
     let meta = fs::metadata(src)?;
     let size = meta.len();
     let modified = meta.modified().ok();
     if let (Some(previous), Some(modified)) = (previous, modified) {
+        // Bytes are compared only when size and modified time already match.
         let same = fs::symlink_metadata(previous).is_ok_and(|p| {
             p.file_type().is_file() && p.len() == size && p.modified().ok() == Some(modified)
-        });
+        }) && same_bytes(src, previous).unwrap_or(false);
         if same && fs::hard_link(previous, dst).is_ok() {
             return Ok(size);
         }
@@ -492,6 +535,33 @@ fn copy_file(src: &Path, dst: &Path, previous: Option<&Path>) -> io::Result<u64>
     // Last: a read-only file can't be opened for writing afterwards.
     fs::set_permissions(dst, meta.permissions())?;
     Ok(size)
+}
+
+/// Whether two files hold the same bytes, read side by side.
+fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {
+    fn fill(file: &mut fs::File, buf: &mut [u8]) -> io::Result<usize> {
+        use std::io::Read;
+        let mut total = 0;
+        while total < buf.len() {
+            let n = file.read(&mut buf[total..])?;
+            if n == 0 {
+                break;
+            }
+            total += n;
+        }
+        Ok(total)
+    }
+    let (mut x, mut y) = (fs::File::open(a)?, fs::File::open(b)?);
+    let (mut bx, mut by) = (vec![0u8; 64 * 1024], vec![0u8; 64 * 1024]);
+    loop {
+        let (n, m) = (fill(&mut x, &mut bx)?, fill(&mut y, &mut by)?);
+        if n != m || bx[..n] != by[..m] {
+            return Ok(false);
+        }
+        if n == 0 {
+            return Ok(true);
+        }
+    }
 }
 
 // ── Putting a copy back ────────────────────────────────────────────────
@@ -666,14 +736,19 @@ fn swap(copy_dir: &Path, links: &[LinkEntry], journal: &Journal) -> SwapEnd {
         Err(error) => error.to_string(),
     };
     let mut clean = true;
+    // An item whose placed copy couldn't be taken out keeps its set-aside
+    // one aside: never moved onto (or into) what is at its place.
+    let mut stuck: Vec<usize> = Vec::new();
     for step in done.iter().rev() {
-        let (from, to) = match *step {
-            Step::Placed(i) => (&items[i].live, &items[i].staged),
-            Step::Aside(i) => (&items[i].aside, &items[i].live),
+        let (i, from, to) = match *step {
+            Step::Placed(i) => (i, &items[i].live, &items[i].staged),
+            Step::Aside(i) if stuck.contains(&i) => continue,
+            Step::Aside(i) => (i, &items[i].aside, &items[i].live),
         };
         if let Err(e) = hook("undo").and_then(|()| crate::platform::rename(from, to)) {
             log::error!("safety copies: undoing a Put back step failed: {e}");
             clean = false;
+            stuck.push(i);
         }
     }
     if !clean {
@@ -721,133 +796,327 @@ fn build(copy_dir: &Path, links: &[LinkEntry], item: &Item) -> io::Result<()> {
 /// copy, under `replaced/`, and records it there; then removes the journal.
 /// Something that can't be moved stays where it is, and so does the
 /// journal, for the next try.
-fn finish(root: &Path, journal: &Journal) {
-    let kept_dir = root.join(&journal.kept);
-    let mut moved = Vec::new();
+fn finish(root: &Path, journal: &mut Journal) {
+    let items = journal.items.clone();
+    let mut keeper = Keeper { root, journal: &mut *journal };
     let mut left = false;
-    for item in &journal.items {
+    for item in &items {
         if exists(&item.staged) {
             let _ = remove_tree(&item.staged);
         }
         if !exists(&item.aside) {
             continue;
         }
-        let to = kept_dir.join(REPLACED).join(rel_path(&item.rel));
-        let moving = if kept_dir.is_dir() && !exists(&to) {
-            to.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| crate::platform::rename(&item.aside, &to))
-        } else {
-            Err(io::Error::other("the new copy is missing, or already holds it"))
-        };
-        match moving {
-            Ok(()) => moved.push(item.rel.clone()),
-            Err(e) => {
-                log::warn!("safety copies: couldn't keep {} in copy {}: {e}", item.aside.display(), journal.kept);
-                left = true;
-            }
+        if let Err(e) = keeper.keep(REPLACED, &item.rel, &item.aside) {
+            log::warn!("safety copies: couldn't keep {} in copy {}: {e}", item.aside.display(), keeper.journal.kept);
+            left = true;
         }
     }
-    if !moved.is_empty() {
-        if let Some(mut manifest) = read_manifest(&kept_dir) {
-            manifest.replaced.extend(moved);
-            if let Err(e) = crate::atomic::write_atomic_json(&kept_dir.join(MANIFEST), &manifest) {
-                log::warn!("safety copies: couldn't record what copy {} keeps: {e}", journal.kept);
-            }
-        }
-    }
+    record(&root.join(&journal.kept), |_| {});
     if !left {
         let _ = fs::remove_file(root.join(JOURNAL));
     }
 }
 
-fn recover_locked(config_dir: &Path, main_dir: &Path) -> Result<bool, Error> {
+/// Moves what Put back or its recovery takes out of Main into the copy the
+/// journal names (`kept`). When that copy is missing or can't be read, a
+/// fresh one is made to take it (reason `putBack`, with its manifest) and
+/// the journal names it from then on, so a Put back is never stuck for
+/// want of a place to keep things.
+struct Keeper<'a> {
+    root: &'a Path,
+    journal: &'a mut Journal,
+}
+
+impl Keeper<'_> {
+    fn keep(&mut self, under: &str, rel: &str, from: &Path) -> io::Result<String> {
+        hook("keep")?;
+        let dir = self.dir()?;
+        keep_in(&dir, under, rel, from)
+    }
+
+    fn dir(&mut self) -> io::Result<PathBuf> {
+        let dir = self.root.join(&self.journal.kept);
+        if !is_link(&dir) && dir.is_dir() && read_manifest(&dir).is_some() {
+            return Ok(dir);
+        }
+        let stamp = fresh_copy(self.root, &self.journal.source)?;
+        log::warn!("safety copies: copy {} is missing; copy {stamp} keeps what Put back takes out instead", self.journal.kept);
+        self.journal.kept = stamp;
+        if let Err(e) = write_journal(self.root, self.journal) {
+            log::warn!("safety copies: couldn't name copy {} in the journal: {e}", self.journal.kept);
+        }
+        Ok(self.root.join(&self.journal.kept))
+    }
+}
+
+/// An empty copy made by Put back, described like the copy `source` it puts
+/// back (when that can be read). Returns its stamp.
+fn fresh_copy(root: &Path, source: &str) -> io::Result<String> {
+    let like = read_manifest(&root.join(source));
+    let now = Utc::now();
+    let stamp = new_stamp(root, now);
+    let building = root.join(format!("{MAKING_PREFIX}{stamp}"));
+    fs::create_dir(&building)?;
+    let manifest = Manifest {
+        version: VERSION,
+        workspace_id: like.as_ref().map(|m| m.workspace_id.clone()).unwrap_or_default(),
+        project_name: like.as_ref().map(|m| m.project_name.clone()).unwrap_or_default(),
+        keys: like.as_ref().map(|m| m.keys.clone()).unwrap_or_default(),
+        account: like.as_ref().and_then(|m| m.account.clone()),
+        made_at: now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        reason: REASON_PUT_BACK.to_string(),
+        memory: Vec::new(),
+        skills: Vec::new(),
+        links: Vec::new(),
+        bytes: 0,
+        replaced: Vec::new(),
+        rolled_back: Vec::new(),
+    };
+    let made = crate::atomic::write_atomic_json(&building.join(MANIFEST), &manifest)
+        .map_err(io::Error::other)
+        .and_then(|()| crate::platform::rename(&building, &root.join(&stamp)));
+    match made {
+        Ok(()) => Ok(stamp),
+        Err(e) => {
+            let _ = remove_tree(&building);
+            Err(e)
+        }
+    }
+}
+
+/// Moves `from` into `<kept_dir>/<under>/<rel>` (with `-2`, `-3`… when that
+/// is taken) and returns the path it got there, from `<under>`.
+fn keep_in(kept_dir: &Path, under: &str, rel: &str, from: &Path) -> io::Result<String> {
+    let mut name = rel.to_string();
+    let mut n = 1;
+    while exists(&kept_dir.join(under).join(rel_path(&name))) {
+        n += 1;
+        name = format!("{rel}-{n}");
+    }
+    let to = kept_dir.join(under).join(rel_path(&name));
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    crate::platform::rename(from, &to)?;
+    Ok(name)
+}
+
+/// Brings the manifest of the copy at `kept_dir` up to date with what is
+/// really in its `replaced/` and `rolled-back/` folders, so an earlier
+/// manifest write that failed loses nothing.
+fn record(kept_dir: &Path, change: impl FnOnce(&mut Manifest)) {
+    let Some(mut manifest) = read_manifest(kept_dir) else { return };
+    let before = manifest.clone();
+    change(&mut manifest);
+    for (under, list) in [(REPLACED, &mut manifest.replaced), (ROLLED_BACK, &mut manifest.rolled_back)] {
+        for rel in held_under(&kept_dir.join(under)) {
+            if !list.contains(&rel) {
+                list.push(rel);
+            }
+        }
+    }
+    if manifest != before {
+        if let Err(e) = crate::atomic::write_atomic_json(&kept_dir.join(MANIFEST), &manifest) {
+            log::warn!("safety copies: couldn't record what {} keeps: {e}", kept_dir.display());
+        }
+    }
+}
+
+/// What a `replaced/` or `rolled-back/` folder holds, as `memory/<key>` and
+/// `skills/<name>`, sorted.
+fn held_under(dir: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for kind in [MEMORY, SKILLS] {
+        let Ok(entries) = fs::read_dir(dir.join(kind)) else { continue };
+        for entry in entries.flatten() {
+            if let Some(name) = entry.file_name().to_str() {
+                found.push(format!("{kind}/{name}"));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+fn recover_locked(config_dir: &Path, main_dir: &Path) -> Result<Recovered, Error> {
     let root = root_in(config_dir);
     let path = root.join(JOURNAL);
     let text = match fs::read_to_string(&path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Recovered::Nothing),
+        // Maybe only for now (a disk, a lock): left for the next launch.
         Err(e) => return Err(Error::PutBack(format!("read the journal: {e}"))),
         Ok(text) => text,
     };
-    let journal: Journal =
-        serde_json::from_str(&text).map_err(|e| Error::PutBack(format!("read the journal: {e}")))?;
+    let mut journal: Journal = match serde_json::from_str(&text) {
+        Ok(journal) => journal,
+        Err(e) => return reject(&root, &format!("could not be parsed ({e})")),
+    };
     if !journal_is_ours(main_dir, &journal) {
-        return Err(Error::PutBack("the journal names paths that are not Put back's own in Main".to_string()));
+        return reject(&root, "names paths that are not Put back's own");
     }
     if journal.phase == PHASE_PLACED {
-        finish(&root, &journal);
-        return Ok(true);
+        finish(&root, &mut journal);
+        return Ok(Recovered::Finished);
     }
+    let items = journal.items.clone();
+    let mut keeper = Keeper { root: &root, journal: &mut journal };
     let mut clean = true;
-    for item in journal.items.iter().rev() {
-        if let Err(e) = roll_back(item) {
+    for item in items.iter().rev() {
+        if let Err(e) = roll_back(item, &mut keeper) {
             log::error!("safety copies: couldn't undo {} at launch: {e}", item.rel);
             clean = false;
         }
     }
+    record(&root.join(&journal.kept), |_| {});
     for dir in journal.created.iter().rev() {
+        // Only an empty folder: never anything in it.
         let _ = fs::remove_dir(dir);
     }
     if !clean {
         return Err(Error::PutBackPartial { kept: journal.kept });
     }
     let _ = fs::remove_file(&path);
-    Ok(true)
+    Ok(Recovered::Undone)
 }
 
-/// Puts one item back as it was before Put back started.
-fn roll_back(item: &Item) -> io::Result<()> {
-    if exists(&item.aside) {
-        // Moved aside; anything at `live` now is the copy's, put there.
-        if exists(&item.live) {
-            remove_tree(&item.live)?;
-        }
-        crate::platform::rename(&item.aside, &item.live)?;
-    } else if !item.had_live && !exists(&item.staged) && exists(&item.live) {
-        // Nothing was there before, and the built one was put in place.
-        remove_tree(&item.live)?;
+/// A journal that can't be parsed or doesn't fit: renamed out of the way so
+/// it never blocks Put back, and Main is not touched.
+fn reject(root: &Path, why: &str) -> Result<Recovered, Error> {
+    let base = format!("{REJECTED_PREFIX}{}", Utc::now().format("%Y%m%d-%H%M%S%3f"));
+    let mut name = format!("{base}.json");
+    let mut n = 1;
+    while exists(&root.join(&name)) {
+        n += 1;
+        name = format!("{base}-{n}.json");
     }
+    crate::platform::rename(&root.join(JOURNAL), &root.join(&name))
+        .map_err(|e| Error::PutBack(format!("set aside a journal that {why}: {e}")))?;
+    log::warn!("safety copies: a Put back journal {why}; set aside as {name}, nothing in Main touched");
+    Ok(Recovered::Rejected)
+}
+
+/// The journals set aside, newest first, that can be parsed.
+fn rejected_journals(root: &Path) -> Vec<Journal> {
+    let Ok(entries) = fs::read_dir(root) else { return Vec::new() };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+        .filter(|name| name.starts_with(REJECTED_PREFIX))
+        .collect();
+    names.sort();
+    names.reverse();
+    names
+        .iter()
+        .filter_map(|name| serde_json::from_str(&fs::read_to_string(root.join(name)).ok()?).ok())
+        .collect()
+}
+
+/// The copy named by the newest set-aside journal: the one that holds the
+/// state from before that Put back. `None` when no set-aside journal names
+/// one (or none can be parsed). For the warning after [`Recovered::Rejected`].
+pub fn rejected_kept_in(config_dir: &Path) -> Option<String> {
+    rejected_journals(&root_in(config_dir))
+        .into_iter()
+        .map(|journal| journal.kept)
+        .find(|kept| valid_stamp(kept))
+}
+
+/// Puts one item back as it was before Put back started. Nothing at its
+/// place is ever deleted: what is there (the copy's, or memory written into
+/// it since) moves into the new copy, under `rolled-back/`.
+fn roll_back(item: &Item, keeper: &mut Keeper) -> io::Result<()> {
+    let set_aside = exists(&item.aside);
+    let placed = exists(&item.live) && (set_aside || (!item.had_live && !exists(&item.staged)));
+    if placed {
+        keeper.keep(ROLLED_BACK, &item.rel, &item.live)?;
+    }
+    if set_aside {
+        crate::platform::rename(&item.aside, &item.live)?;
+    }
+    // Put back's own build, never at Main's place: a copy of the copy.
     if exists(&item.staged) {
         remove_tree(&item.staged)?;
     }
     Ok(())
 }
 
-/// Every path the journal names is Put back's own: inside Main, with no
-/// `..`, and the built and set-aside ones carry Put back's prefix.
+/// The one place in Main that `rel` names: `memory/<key>` is
+/// `<main>/projects/<key>/memory`, `skills/<name>` is `<main>/skills/<name>`.
+fn place_of(main_dir: &Path, rel: &str) -> Option<PathBuf> {
+    let (kind, name) = rel.split_once('/')?;
+    match kind {
+        MEMORY if valid_key(name) => Some(main_dir.join(PROJECTS).join(name).join(MEMORY)),
+        SKILLS if is_personal_skill(name) && valid_name(name) => Some(main_dir.join(SKILLS).join(name)),
+        _ => None,
+    }
+}
+
+/// The journal is Put back's own: each item's place is exactly where its
+/// `rel` points, its built and set-aside folders sit beside it with Put
+/// back's prefix, the folders it creates are the ones above those places,
+/// and nothing on the way (`projects`, `projects/<key>`, `skills`) is a
+/// link today.
 fn journal_is_ours(main_dir: &Path, journal: &Journal) -> bool {
-    let inside = |path: &Path| {
-        path != main_dir
-            && !path.components().any(|c| c == Component::ParentDir)
-            && crate::platform::is_within(path, main_dir)
+    let beside = |path: &Path, live: &Path| {
+        path.parent() == live.parent()
+            && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(PUT_BACK_PREFIX))
     };
-    let ours = |path: &Path| {
-        inside(path) && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(PUT_BACK_PREFIX))
-    };
+    let mut parents: Vec<PathBuf> = Vec::new();
+    for item in &journal.items {
+        let Some(place) = place_of(main_dir, &item.rel) else { return false };
+        if item.live != place || !beside(&item.staged, &item.live) || !beside(&item.aside, &item.live) {
+            return false;
+        }
+        let mut at = place.parent();
+        while let Some(dir) = at {
+            if dir == main_dir {
+                break;
+            }
+            if is_link(dir) {
+                return false;
+            }
+            parents.push(dir.to_path_buf());
+            at = dir.parent();
+        }
+    }
     valid_stamp(&journal.source)
         && valid_stamp(&journal.kept)
-        && journal.items.iter().all(|item| {
-            valid_rel(&item.rel) && inside(&item.live) && ours(&item.staged) && ours(&item.aside)
-        })
-        && journal.created.iter().all(|dir| inside(dir))
+        && journal.created.iter().all(|dir| parents.contains(dir))
 }
 
 // ── Old copies ─────────────────────────────────────────────────────────
 
 fn prune_locked(config_dir: &Path, now: DateTime<Utc>) -> usize {
     let root = root_in(config_dir);
+    let old = |at: Option<DateTime<Utc>>| at.is_some_and(|at| now - at > chrono::Duration::days(KEEP_DAYS));
+    let modified_of = |entry: &fs::DirEntry| entry.metadata().ok().and_then(|m| m.modified().ok()).map(DateTime::<Utc>::from);
+    // First, set-aside journals older than a copy may be are deleted; the
+    // ones left keep the copies they name.
+    if let Ok(entries) = fs::read_dir(&root) {
+        for entry in entries.flatten() {
+            let is_rejected = entry.file_type().is_ok_and(|kind| kind.is_file())
+                && entry.file_name().to_string_lossy().starts_with(REJECTED_PREFIX);
+            if is_rejected && old(modified_of(&entry)) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
     let Ok(entries) = fs::read_dir(&root) else { return 0 };
     let mut kept: Vec<String> = list_in(config_dir).into_iter().take(KEEP_NEWEST).map(|copy| copy.stamp).collect();
-    if let Some(journal) = read_journal(&root) {
+    for journal in read_journal(&root).into_iter().chain(rejected_journals(&root)) {
         kept.push(journal.source);
         kept.push(journal.kept);
     }
     let mut removed = 0;
     for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let modified = modified_of(&entry);
         if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             continue;
         }
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let modified = entry.metadata().ok().and_then(|m| m.modified().ok()).map(DateTime::<Utc>::from);
         if name.starts_with(MAKING_PREFIX) {
             if modified.is_some_and(|at| now - at > chrono::Duration::hours(LEFTOVER_HOURS)) {
                 let _ = remove_tree(&path);
@@ -858,7 +1127,7 @@ fn prune_locked(config_dir: &Path, now: DateTime<Utc>) -> usize {
             continue;
         }
         let made = read_manifest(&path).and_then(|m| parse_time(&m.made_at)).or(modified);
-        if made.is_some_and(|at| now - at > chrono::Duration::days(KEEP_DAYS)) {
+        if old(made) {
             match remove_tree(&path) {
                 Ok(()) => removed += 1,
                 Err(e) => log::warn!("safety copies: couldn't delete old copy {name}: {e}"),

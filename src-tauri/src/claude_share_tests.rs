@@ -36,6 +36,11 @@ impl Fx {
         snapshot(self.base(), self.base())
     }
 
+    /// Everything but the journal and what a set-aside journal leaves.
+    fn all_but_journal(&self) -> Vec<String> {
+        self.all().into_iter().filter(|l| !l.contains("moves.json")).collect()
+    }
+
     fn main_view(&self) -> Vec<String> {
         snapshot(&self.main, self.base())
     }
@@ -62,7 +67,16 @@ impl Fx {
 
     /// The texts of the edited copies set aside.
     fn edited(&self) -> Vec<String> {
-        snapshot(&self.mine(".plyloft-own/edited"), self.base())
+        self.texts_in(".plyloft-own/edited")
+    }
+
+    /// The texts of the account's own items moved out of the way.
+    fn in_the_way(&self) -> Vec<String> {
+        self.texts_in(".plyloft-own/in-the-way")
+    }
+
+    fn texts_in(&self, rel: &str) -> Vec<String> {
+        snapshot(&self.mine(rel), self.base())
             .into_iter()
             .filter_map(|l| l.split_once(" = ").map(|(_, text)| text.to_string()))
             .collect()
@@ -440,6 +454,8 @@ fn the_journal_keeps_its_shape_and_reads_unknown_keys() {
         moves: vec![Move { from: "/b/projects/k/x".into(), to: "/m/projects/k/x".into(), aside: false }],
         was_folder: true,
         linked_before: false,
+        memory_aside: false,
+        aside_dir: None,
     };
     let json = serde_json::to_value(Journal { version: 1, steps: vec![step.clone()] }).unwrap();
     assert_eq!(json["steps"][0]["op"], "share");
@@ -955,4 +971,225 @@ fn skills_are_junctions_and_turning_off_leaves_the_primary_whole_on_windows() {
     assert!(is_real_file(&fx.mine("CLAUDE.md")), "a file is copied: Windows can't link one");
     pair.use_main(false).unwrap();
     assert_eq!(fx.main_hash(), main_hash);
+}
+
+// ── Second review: never stuck, per account, never through the primary ──
+
+/// A second account folder next to the fixture's own.
+fn second_account(fx: &Fx) -> SharePair {
+    let account = crate::ai_accounts::claude_accounts_root(&fx.config).join("b2c3d4e5");
+    fs::create_dir_all(&account).unwrap();
+    SharePair::new(&fx.main, &account, &fx.journal)
+}
+
+#[test]
+fn a_file_written_into_the_folder_mid_share_goes_too() {
+    let fx = Fx::new();
+    conversations(&fx);
+    test_hooks::arm(AFTER_FIRST_MOVE_IN, true);
+    assert!(fx.pair().link_projects(&keys(&ALL_KEYS)).is_err());
+    test_hooks::disarm();
+    // Claude on the secondary wrote one more file before the quit.
+    write(&fx.mine("projects/-k1/late.jsonl"), "written late");
+    let recovered = fx.recover().unwrap();
+    assert_eq!(recovered[0], Recovered::Finished { at: fx.mine("projects/-k1") });
+    assert_eq!(read(&fx.primary("projects/-k1/late.jsonl")), "written late", "listed again and moved");
+    assert_eq!(fx.pair().project_state("-k1"), KeyState::Linked, "never stuck");
+}
+
+#[test]
+fn a_name_the_primary_gets_while_a_share_waits_is_set_aside_not_shared() {
+    let fx = Fx::new();
+    conversations(&fx);
+    test_hooks::arm(AFTER_FIRST_MOVE_IN, true);
+    assert!(fx.pair().link_projects(&keys(&ALL_KEYS)).is_err());
+    test_hooks::disarm();
+    write(&fx.primary("projects/-k1/b.jsonl"), "the primary's");
+    let recovered = fx.recover().unwrap();
+    let aside = fx.mine(".plyloft-own/projects/-k1/not-shared/b.jsonl");
+    assert_eq!(recovered[0], Recovered::FinishedWith { at: fx.mine("projects/-k1"), set_aside: vec![aside.clone()] });
+    assert_eq!(read(&fx.primary("projects/-k1/b.jsonl")), "the primary's", "the primary's file is never touched");
+    assert_eq!(read(&aside), "mine b", "the secondary's is kept apart");
+    assert_eq!(fx.pair().project_state("-k1"), KeyState::Linked, "the link is made anyway");
+    assert!(!fx.journal.exists());
+}
+
+#[test]
+fn one_accounts_pending_step_never_blocks_another_account() {
+    let fx = Fx::new();
+    conversations(&fx);
+    test_hooks::arm(AFTER_FIRST_MOVE_IN, true);
+    assert!(fx.pair().link_projects(&keys(&ALL_KEYS)).is_err());
+    test_hooks::disarm();
+    let other = second_account(&fx);
+    write(&other.account.join("projects/-k9/z.jsonl"), "z");
+    assert!(!has_pending(&fx.journal, &other.account));
+    assert!(other.refresh().is_empty() && other.before_session().is_empty(), "not blocked");
+    other.link_projects(&keys(&["-k9"])).unwrap();
+    assert_eq!(other.project_state("-k9"), KeyState::Linked);
+    assert!(has_pending(&fx.journal, &fx.account), "the first account's step is still there");
+    assert!(!has_pending(&fx.journal, &other.account));
+    let recovered = fx.recover().unwrap();
+    assert_eq!(recovered[0], Recovered::Finished { at: fx.mine("projects/-k1") });
+    assert!(!fx.journal.exists());
+}
+
+#[test]
+fn a_projects_folder_that_is_a_link_into_the_primary_is_refused() {
+    let fx = Fx::new();
+    write(&fx.primary("projects/-k1/memory/MEMORY.md"), "the primary's memory");
+    platform::link(&fx.primary("projects"), &fx.mine("projects")).unwrap();
+    let before = fx.all();
+    assert_eq!(fx.pair().link_projects(&keys(&["-k1"])), Err(ShareError::LinkedElsewhere(fx.mine("projects"))));
+    assert_eq!(fx.all(), before, "the primary's memory is untouched");
+    assert_eq!(read(&fx.primary("projects/-k1/memory/MEMORY.md")), "the primary's memory");
+}
+
+#[test]
+fn a_whole_skills_link_into_the_primary_is_set_aside_as_a_link() {
+    let fx = Fx::new();
+    primary_things(&fx);
+    platform::link(&fx.primary("skills"), &fx.mine("skills")).unwrap();
+    let main_hash = fx.main_hash();
+    let pair = fx.pair();
+    pair.use_main(true).unwrap();
+    assert!(points_to(&fx.mine(".plyloft-own/skills"), &fx.primary("skills")), "the link itself is set aside");
+    assert!(is_real_dir(&fx.mine("skills")), "a real folder of the account's own");
+    assert!(points_to(&fx.mine("skills/s1"), &fx.primary("skills/s1")), "with one link per skill");
+    assert_eq!(fx.main_hash(), main_hash, "the primary is untouched");
+    pair.use_main(false).unwrap();
+    assert!(points_to(&fx.mine("skills"), &fx.primary("skills")), "the person's link comes back");
+    assert_eq!(fx.main_hash(), main_hash);
+}
+
+#[test]
+fn a_real_skills_folder_inside_the_primary_is_refused() {
+    let fx = Fx::new();
+    primary_things(&fx);
+    // An account folder whose real `skills/` lies inside the primary.
+    let inner = fx.primary("projects/inner-account");
+    fs::create_dir_all(inner.join("skills")).unwrap();
+    let other = SharePair::new(&fx.main, &inner, &fx.journal);
+    let before = fx.all();
+    assert!(matches!(other.use_main(true), Err(ShareError::LinkedElsewhere(_))));
+    assert_eq!(fx.all(), before);
+}
+
+#[test]
+fn an_own_item_moved_out_of_the_way_survives_a_later_edited_copy() {
+    let fx = Fx::new();
+    write(&fx.mine("agents/x.md"), "my own x");
+    let pair = fx.pair();
+    pair.use_main(true).unwrap();
+    // Made while on, where the account's own x.md comes back.
+    write(&fx.mine("agents/x.md"), "made meanwhile");
+    pair.off_inner(true).unwrap();
+    assert_eq!(read(&fx.mine("agents/x.md")), "my own x");
+    assert_eq!(fx.in_the_way(), vec!["made meanwhile".to_string()]);
+    // Later the primary has an x.md; its copy is edited and set aside.
+    write(&fx.primary("agents/x.md"), "main's x");
+    pair.use_main(true).unwrap();
+    write(&fx.mine("agents/x.md"), "edited copy");
+    assert!(pair.before_session().is_empty());
+    assert_eq!(fx.edited(), vec!["edited copy".to_string()]);
+    assert_eq!(fx.in_the_way(), vec!["made meanwhile".to_string()], "never pruned");
+}
+
+#[test]
+fn turning_off_at_launch_sets_aside_what_is_in_the_way() {
+    let mut tested = false;
+    let mut n = 0;
+    loop {
+        let fx = Fx::new();
+        primary_things(&fx);
+        own_things(&fx);
+        fx.pair().use_main(true).unwrap();
+        test_hooks::arm(n, true);
+        let _ = fx.pair().use_main(false);
+        let fired = test_hooks::fired();
+        test_hooks::disarm();
+        if !fired {
+            break;
+        }
+        n += 1;
+        // Only a quit that left `mine` set aside can clash on its way back.
+        if !exists_here(&fx.mine(".plyloft-own/skills/mine")) || exists_here(&fx.mine("skills/mine")) {
+            continue;
+        }
+        write(&fx.mine("skills/mine/SKILL.md"), "made meanwhile");
+        assert_eq!(fx.recover(), Ok(vec![Recovered::Detached { account: fx.account.clone() }]), "never stuck");
+        assert_eq!(read(&fx.mine("skills/mine/SKILL.md")), "my skill", "the set-aside one is back");
+        assert!(fx.in_the_way().contains(&"made meanwhile".to_string()), "the one in the way is kept");
+        tested = true;
+    }
+    assert!(tested, "a quit before the skills came back was tried");
+}
+
+#[test]
+fn after_a_damaged_journal_names_both_folders_hold_are_reported_and_left() {
+    let fx = Fx::new();
+    write(&fx.primary("projects/-k5/x.jsonl"), "the primary's x");
+    write(&fx.primary("projects/-k5/memory/MEMORY.md"), "m");
+    write(&fx.mine("projects/-k5/x.jsonl"), "my x");
+    write(&fx.mine("projects/-k5/memory/MEMORY.md"), "my m");
+    write(&fx.journal, "{ damaged");
+    let before = fx.all_but_journal();
+    let recovered = fx.recover().unwrap();
+    assert!(
+        recovered.contains(&Recovered::Overlap { at: fx.mine("projects/-k5"), names: vec!["x.jsonl".to_string()] }),
+        "{recovered:?}"
+    );
+    assert_eq!(fx.all_but_journal(), before, "nothing changed there");
+}
+
+#[test]
+fn settings_are_written_over_at_each_start_without_a_set_aside() {
+    let fx = Fx::new();
+    primary_things(&fx);
+    let pair = fx.pair();
+    pair.use_main(true).unwrap();
+    write(&fx.mine("settings.json"), r#"{"changedOnTheSecondary":true}"#);
+    assert!(pair.before_session().is_empty());
+    assert_eq!(read(&fx.mine("settings.json")), r#"{"cleanupPeriodDays":45}"#, "lasts until the next start (S34)");
+    assert!(fx.edited().is_empty());
+}
+
+#[test]
+fn only_the_newest_set_aside_of_a_file_is_kept() {
+    let fx = Fx::new();
+    primary_things(&fx);
+    let pair = fx.pair();
+    pair.use_main(true).unwrap();
+    write(&fx.mine("agents/a.md"), "first edit");
+    assert!(pair.before_session().is_empty());
+    write(&fx.mine("agents/a.md"), "second edit");
+    assert!(pair.before_session().is_empty());
+    assert_eq!(fx.edited(), vec!["second edit".to_string()]);
+}
+
+#[test]
+fn a_repair_removes_only_what_plyloft_recorded() {
+    let fx = Fx::new();
+    primary_things(&fx);
+    own_things(&fx);
+    // A quit after the first set-aside, before the record says on.
+    test_hooks::arm(1, true);
+    assert!(fx.pair().use_main(true).is_err());
+    test_hooks::disarm();
+    // Things the person made that look like Plyloft's.
+    platform::link(&fx.primary("skills/s1"), &fx.mine("skills/manual")).unwrap();
+    write(&fx.mine("agents/a.md"), "agent a");
+    write(&fx.journal, "{ damaged");
+    let recovered = fx.recover().unwrap();
+    assert!(recovered.contains(&Recovered::Repaired { account: fx.account.clone() }), "{recovered:?}");
+    assert!(
+        recovered.contains(&Recovered::Unrecorded {
+            account: fx.account.clone(),
+            paths: vec![fx.mine("skills/manual"), fx.mine("agents/a.md")],
+        }),
+        "{recovered:?}"
+    );
+    assert!(is_link(&fx.mine("skills/manual")), "left where it is");
+    assert_eq!(read(&fx.mine("agents/a.md")), "agent a", "left where it is");
+    assert_eq!(read(&fx.mine("skills/mine/SKILL.md")), "my skill", "the set-aside one is back");
 }

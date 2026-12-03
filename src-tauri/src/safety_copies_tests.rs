@@ -220,6 +220,24 @@ fn an_unchanged_file_is_hard_linked_to_the_newest_copy() {
     assert_ne!(fs::metadata(main_beta).unwrap().ino(), inode(&second, "skills/beta/SKILL.md"));
 }
 
+/// Same size and modified time but other bytes: copied, never linked.
+#[cfg(unix)]
+#[test]
+fn a_file_with_other_bytes_is_copied_even_with_the_same_size_and_time() {
+    use std::os::unix::fs::MetadataExt;
+    let s = setup(&[KEY]);
+    let beta = s.main.join("skills/beta/SKILL.md");
+    let first = make(&s, &[KEY], now()).unwrap();
+    let modified = fs::metadata(&beta).unwrap().modified().unwrap();
+    fs::write(&beta, "beta v9\n").unwrap();
+    fs::OpenOptions::new().write(true).open(&beta).unwrap().set_modified(modified).unwrap();
+    let second = make(&s, &[KEY], now() + chrono::Duration::hours(1)).unwrap();
+    let at = |stamp: &str| root_in(&s.config).join(stamp).join("skills/beta/SKILL.md");
+    assert_ne!(fs::metadata(at(&first)).unwrap().ino(), fs::metadata(at(&second)).unwrap().ino());
+    assert_eq!(fs::read_to_string(at(&second)).unwrap(), "beta v9\n");
+    assert_eq!(fs::read_to_string(at(&first)).unwrap(), "beta v1\n", "the older copy is untouched");
+}
+
 #[test]
 fn credentials_and_claude_json_are_never_copied() {
     let s = setup(&[KEY]);
@@ -767,40 +785,244 @@ fn an_unfinished_put_back_is_recovered_before_the_next_one() {
     assert_eq!(fs::read_to_string(s.main.join("skills/alpha/SKILL.md")).unwrap(), "alpha v1\n");
 }
 
-#[test]
-fn a_journal_naming_paths_outside_main_is_not_acted_on() {
-    let s = setup(&[KEY]);
-    let victim = s.outside.join("SKILL.md");
-    let journal = Journal {
+fn set_aside_count(s: &Setup) -> usize {
+    fs::read_dir(root_in(&s.config))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(REJECTED_PREFIX))
+        .count()
+}
+
+/// A journal for `items`, as a Put back of `stamp` would write it.
+fn journal_of(stamp: &str, items: Vec<Item>) -> Journal {
+    Journal {
         version: VERSION,
-        source: "20261203-100000000".into(),
+        source: stamp.into(),
         kept: "20261203-100000001".into(),
         phase: PHASE_SWAPPING.into(),
-        items: vec![Item {
-            rel: "skills/alpha".into(),
-            live: victim.clone(),
-            staged: s.main.join("skills").join(format!("{PUT_BACK_PREFIX}x-0")),
-            aside: s.main.join("skills").join(format!("{PUT_BACK_PREFIX}old-x-0")),
-            had_live: false,
-        }],
+        items,
         created: Vec::new(),
-    };
+    }
+}
+
+fn item_at(rel: &str, live: PathBuf) -> Item {
+    let parent = live.parent().unwrap().to_path_buf();
+    Item {
+        rel: rel.into(),
+        staged: parent.join(format!("{PUT_BACK_PREFIX}x-0")),
+        aside: parent.join(format!("{PUT_BACK_PREFIX}old-x-0")),
+        live,
+        had_live: false,
+    }
+}
+
+#[test]
+fn a_journal_that_does_not_fit_is_set_aside_and_main_is_not_touched() {
+    let s = setup(&[KEY]);
     fs::create_dir_all(root_in(&s.config)).unwrap();
-    write_journal(&root_in(&s.config), &journal).unwrap();
-    assert!(matches!(recover_in(&s.config, &s.main), Err(Error::PutBack(_))));
-    assert!(victim.exists(), "nothing outside Main is removed");
+    let stamp = make(&s, &[KEY], now()).unwrap();
+    let before = snapshot(&s.main);
+    let outside_before = snapshot(&s.outside);
+    let skills = s.main.join("skills");
+    let cases: Vec<(&str, Journal)> = vec![
+        ("a place outside Main", journal_of(&stamp, vec![item_at("skills/alpha", s.outside.join("SKILL.md"))])),
+        ("Main's whole projects folder", journal_of(&stamp, vec![item_at(&format!("memory/{KEY}"), s.main.join("projects"))])),
+        ("a place its rel doesn't name", journal_of(&stamp, vec![item_at("skills/alpha", skills.join("beta"))])),
+        ("a `..` in the place", journal_of(&stamp, vec![item_at("skills/alpha", skills.join("..").join("skills").join("alpha"))])),
+        ("a rel that steps out", journal_of(&stamp, vec![item_at("skills/..", skills.join(".."))])),
+        ("an aside without Put back's prefix", {
+            let mut item = item_at("skills/alpha", skills.join("alpha"));
+            item.aside = skills.join("beta");
+            journal_of(&stamp, vec![item])
+        }),
+        ("an aside somewhere else", {
+            let mut item = item_at("skills/alpha", skills.join("alpha"));
+            item.aside = s.main.join(format!("{PUT_BACK_PREFIX}old-x-0"));
+            journal_of(&stamp, vec![item])
+        }),
+        ("a created folder that is not above a place", {
+            let mut journal = journal_of(&stamp, vec![item_at("skills/alpha", skills.join("alpha"))]);
+            journal.created = vec![s.main.join("plans")];
+            journal
+        }),
+    ];
+    for (n, (what, journal)) in cases.into_iter().enumerate() {
+        write_journal(&root_in(&s.config), &journal).unwrap();
+        assert_eq!(recover_report_in(&s.config, &s.main), Ok(Recovered::Rejected), "{what}");
+        assert!(!journal_there(&s), "{what}: set aside");
+        assert_eq!(set_aside_count(&s), n + 1, "{what}: kept under a new name");
+        assert_eq!(snapshot(&s.main), before, "{what}: Main untouched");
+        assert_eq!(snapshot(&s.outside), outside_before, "{what}");
+    }
+    // And Put back is not blocked.
+    change_all(&s);
+    put_back_in(&s.config, &s.main, &stamp, now()).unwrap();
+    assert_eq!(fs::read_to_string(skills.join("alpha/SKILL.md")).unwrap(), "alpha v1\n");
+}
 
-    let mut journal = journal;
-    journal.items[0].live = s.main.join("skills").join("..").join("..").join("x");
-    write_journal(&root_in(&s.config), &journal).unwrap();
-    assert!(matches!(recover_in(&s.config, &s.main), Err(Error::PutBack(_))), "no `..`");
+#[test]
+fn a_journal_that_cant_be_read_is_set_aside() {
+    let s = setup(&[KEY]);
+    let stamp = make(&s, &[KEY], now()).unwrap();
+    fs::write(root_in(&s.config).join(JOURNAL), "{half a jour").unwrap();
+    change_all(&s);
+    put_back_in(&s.config, &s.main, &stamp, now()).unwrap();
+    assert_eq!(set_aside_count(&s), 1);
+    assert!(!journal_there(&s));
+    assert_eq!(fs::read_to_string(s.main.join("skills/alpha/SKILL.md")).unwrap(), "alpha v1\n");
+}
 
-    journal.items[0].live = s.main.join("skills").join("alpha");
-    journal.items[0].aside = s.main.join("skills").join("beta");
+#[test]
+fn a_journal_whose_skills_folder_became_a_link_is_set_aside() {
+    let s = setup(&[KEY]);
+    let stamp = make(&s, &[KEY], now()).unwrap();
+    let skills = s.main.join("skills");
+    let journal = journal_of(&stamp, vec![item_at("skills/alpha", skills.join("alpha"))]);
+    fs::rename(&skills, s.main.join("skills-real")).unwrap();
+    crate::platform::link(&s.main.join("skills-real"), &skills).unwrap();
     write_journal(&root_in(&s.config), &journal).unwrap();
     let before = snapshot(&s.main);
-    assert!(matches!(recover_in(&s.config, &s.main), Err(Error::PutBack(_))), "only Put back's own names");
+    assert_eq!(recover_report_in(&s.config, &s.main), Ok(Recovered::Rejected));
     assert_eq!(snapshot(&s.main), before);
+}
+
+#[test]
+fn recovery_never_deletes_memory_written_after_a_stuck_put_back() {
+    let s = setup(&[KEY]);
+    let stamp = make(&s, &[KEY], now()).unwrap();
+    change_all(&s);
+    let before = snapshot(&s.main);
+    // Renames: memory aside, memory placed, alpha aside, then alpha's place
+    // fails. Undo: alpha back (ok), then taking memory's placed copy out
+    // fails, so memory's own stays aside and the copy's stays in place.
+    fail_at::set("place", 3);
+    fail_at::set("undo", 1);
+    let result = put_back_in(&s.config, &s.main, &stamp, now() + chrono::Duration::hours(1));
+    fail_at::clear();
+    let Err(Error::PutBackPartial { kept }) = result else { panic!("{result:?}") };
+
+    // Claude goes on writing memory into the folder at the place.
+    let memory = s.main.join("projects").join(KEY).join("memory");
+    write(&memory.join("fresh.md"), "written after\n");
+
+    assert_eq!(recover_report_in(&s.config, &s.main), Ok(Recovered::Undone));
+    assert_eq!(snapshot(&s.main), before, "Main as it was before the Put back");
+    assert!(leftovers(&s.main).is_empty());
+    assert!(!journal_there(&s));
+    let kept_dir = root_in(&s.config).join(&kept);
+    let rolled = kept_dir.join("rolled-back").join("memory").join(KEY);
+    assert_eq!(fs::read_to_string(rolled.join("fresh.md")).unwrap(), "written after\n", "nothing lost");
+    assert_eq!(fs::read_to_string(rolled.join("rule.md")).unwrap(), "Always test first.\n");
+    let list = list_in(&s.config);
+    let manifest = &list.iter().find(|c| c.stamp == kept).unwrap().manifest;
+    assert_eq!(manifest.rolled_back, vec![format!("memory/{KEY}")]);
+}
+
+#[test]
+fn a_journal_left_after_recovery_blocks_the_next_put_back() {
+    let s = setup(&[KEY]);
+    let stamp = make(&s, &[KEY], now()).unwrap();
+    change_all(&s);
+    fail_at::set("crash-finish", 0);
+    let _ = put_back_in(&s.config, &s.main, &stamp, now() + chrono::Duration::hours(1));
+    // At the next try, moving the first replaced item fails, so the
+    // journal stays.
+    fail_at::set("keep", 0);
+    let result = put_back_in(&s.config, &s.main, &stamp, now() + chrono::Duration::hours(2));
+    fail_at::clear();
+    let kept = read_journal(&root_in(&s.config)).unwrap().kept;
+    assert_eq!(result, Err(Error::PutBackPartial { kept }), "no new journal over the old one");
+    assert!(journal_there(&s));
+    assert_eq!(list_in(&s.config).len(), 2, "no new copy: the source and the one the first try made");
+    // The launch after that finishes it.
+    assert_eq!(recover_report_in(&s.config, &s.main), Ok(Recovered::Finished));
+    assert!(!journal_there(&s));
+    assert!(leftovers(&s.main).is_empty());
+}
+
+#[test]
+fn a_missing_copy_is_replaced_by_a_fresh_one_so_put_back_finishes() {
+    let s = setup(&[KEY]);
+    let stamp = make(&s, &[KEY], now()).unwrap();
+    let restored = snapshot(&s.main);
+    change_all(&s);
+    fail_at::set("crash-finish", 0);
+    let _ = put_back_in(&s.config, &s.main, &stamp, now() + chrono::Duration::hours(1));
+    fail_at::clear();
+    let lost = read_journal(&root_in(&s.config)).unwrap().kept;
+    fs::remove_dir_all(root_in(&s.config).join(&lost)).unwrap();
+
+    assert_eq!(recover_report_in(&s.config, &s.main), Ok(Recovered::Finished));
+    assert!(!journal_there(&s));
+    assert_eq!(snapshot(&s.main), restored);
+    assert!(leftovers(&s.main).is_empty());
+    let list = list_in(&s.config);
+    let fresh = list.iter().find(|c| c.stamp != stamp).expect("a fresh copy");
+    assert_ne!(fresh.stamp, lost);
+    assert_eq!(fresh.manifest.reason, REASON_PUT_BACK);
+    assert_eq!(fresh.manifest.project_name, "App", "described like the copy it put back");
+    let mut replaced = fresh.manifest.replaced.clone();
+    replaced.sort();
+    assert_eq!(replaced, vec![format!("memory/{KEY}"), "skills/alpha".to_string(), "skills/beta".to_string()]);
+    let alpha = root_in(&s.config).join(&fresh.stamp).join("replaced/skills/alpha/SKILL.md");
+    assert_eq!(fs::read_to_string(alpha).unwrap(), "alpha v2\n", "nothing lost");
+}
+
+#[test]
+fn a_manifest_learns_what_its_folders_really_hold() {
+    let s = setup(&[KEY]);
+    let stamp = make(&s, &[KEY], now()).unwrap();
+    let dir = root_in(&s.config).join(&stamp);
+    write(&dir.join("replaced/skills/alpha/SKILL.md"), "x");
+    write(&dir.join("rolled-back/memory").join(KEY).join("fresh.md"), "y");
+    record(&dir, |_| {});
+    let manifest = read_manifest(&dir).unwrap();
+    assert_eq!(manifest.replaced, vec!["skills/alpha".to_string()]);
+    assert_eq!(manifest.rolled_back, vec![format!("memory/{KEY}")]);
+}
+
+#[test]
+fn a_journal_that_cant_be_read_right_now_is_left_for_the_next_launch() {
+    let s = setup(&[KEY]);
+    let stamp = make(&s, &[KEY], now()).unwrap();
+    // A folder where the file should be: reading it fails, but not as
+    // "not there" and not as text that can't be parsed.
+    fs::create_dir_all(root_in(&s.config).join(JOURNAL)).unwrap();
+    assert!(matches!(recover_report_in(&s.config, &s.main), Err(Error::PutBack(_))));
+    assert!(root_in(&s.config).join(JOURNAL).exists(), "left where it is");
+    assert_eq!(set_aside_count(&s), 0);
+    assert!(put_back_in(&s.config, &s.main, &stamp, now()).is_err(), "and Put back waits");
+}
+
+#[test]
+fn a_set_aside_journal_keeps_its_copies_until_it_is_deleted() {
+    let s = setup(&[KEY]);
+    let named = make(&s, &[KEY], now() - days(60)).unwrap();
+    for n in 0..KEEP_NEWEST as i64 {
+        make(&s, &[KEY], now() - days(n)).unwrap();
+    }
+    assert!(!stamps(&s).contains(&named), "old and not among the newest: pruned");
+
+    let s = setup(&[KEY]);
+    let named = make(&s, &[KEY], now() - days(60)).unwrap();
+    let mut journal = journal_of(&named, Vec::new());
+    journal.kept = named.clone();
+    // A journal with a path outside Main, so it is set aside.
+    journal.items = vec![item_at("skills/alpha", s.outside.join("SKILL.md"))];
+    write_journal(&root_in(&s.config), &journal).unwrap();
+    assert_eq!(recover_report_in(&s.config, &s.main), Ok(Recovered::Rejected));
+    assert_eq!(rejected_kept_in(&s.config), Some(named.clone()), "named for the warning");
+    for n in 0..KEEP_NEWEST as i64 {
+        make(&s, &[KEY], now() - days(n)).unwrap();
+    }
+    assert!(stamps(&s).contains(&named), "kept while the set-aside journal names it");
+    // Once the set-aside journal is older than a copy may be, it goes, and
+    // so does the copy.
+    // (The set-aside file has this computer's real time; the copies the
+    // test's fixed one.)
+    prune_in(&s.config, Utc::now().max(now()) + days(KEEP_DAYS + 1));
+    assert_eq!(set_aside_count(&s), 0);
+    assert!(!stamps(&s).contains(&named));
 }
 
 #[test]
