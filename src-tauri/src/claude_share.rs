@@ -576,6 +576,12 @@ fn lock() -> MutexGuard<'static, ()> {
     engine().lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Whether a change holds the engine right now (E4: a session waits for one
+/// only while it is really running).
+pub fn engine_busy() -> bool {
+    matches!(engine().try_lock(), Err(std::sync::TryLockError::WouldBlock))
+}
+
 /// Tests: a test thread can take an engine lock of its own, so what the app
 /// does with a free or a busy lock is tested on the app's own path, and never
 /// decided by another test holding [`LOCK`] at the same time.
@@ -1301,6 +1307,13 @@ impl SharePair {
     pub fn is_using_main(&self) -> bool {
         let _guard = lock();
         self.read_state().is_ok_and(|s| s.on)
+    }
+
+    /// [`Self::is_using_main`], or `None` when the record can't be read
+    /// (the launch pass then keeps `usesMain` as it was).
+    pub fn using_main_state(&self) -> Option<bool> {
+        let _guard = lock();
+        self.read_state().ok().map(|s| s.on)
     }
 
     /// What the secondary has for project `key`.

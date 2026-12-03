@@ -625,7 +625,7 @@ fn put_back_puts_a_linked_skill_back_as_a_link() {
 fn a_junction_skill_is_put_back_as_a_junction() {
     let s = setup(&[KEY]);
     let at = s.main.join("skills").join("junction");
-    let made = std::process::Command::new("cmd")
+    let made = crate::platform::new_command("cmd")
         .args(["/C", "mklink", "/J"])
         .arg(&at)
         .arg(&s.outside)

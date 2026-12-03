@@ -8,7 +8,7 @@ fn key_of(cwd: &str) -> String {
 
 /// A pid that has ended: a child that already exited and was waited on.
 fn ended_pid() -> u32 {
-    let mut child = std::process::Command::new(if cfg!(windows) { "cmd" } else { "true" })
+    let mut child = crate::platform::new_command(if cfg!(windows) { "cmd" } else { "true" })
         .args(if cfg!(windows) { vec!["/C", "exit"] } else { vec![] })
         .spawn()
         .unwrap();

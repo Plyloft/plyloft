@@ -744,7 +744,7 @@ fn the_launch_pass_sets_an_unreadable_journal_aside_and_names_what_it_turned_off
     std::fs::write(&journal, b"{ broken").unwrap();
     let pass = launch_pass_in(config.path(), main.path(), chrono::Utc::now());
     assert!(pass.detached.is_empty());
-    assert_eq!(pass.folders, vec![("a1b2c3d4".to_string(), false)]);
+    assert_eq!(pass.folders, vec![("a1b2c3d4".to_string(), Some(false))]);
     assert!(!journal.exists(), "set aside, so the next change can run");
     let set_aside = std::fs::read_dir(journal.parent().unwrap())
         .unwrap()
@@ -757,7 +757,7 @@ fn the_launch_pass_sets_an_unreadable_journal_aside_and_names_what_it_turned_off
     std::fs::write(&journal, step.to_string()).unwrap();
     let pass = launch_pass_in(config.path(), main.path(), chrono::Utc::now());
     assert_eq!(pass.detached, vec!["a1b2c3d4".to_string()]);
-    assert_eq!(pass.folders, vec![("a1b2c3d4".to_string(), false)]);
+    assert_eq!(pass.folders, vec![("a1b2c3d4".to_string(), Some(false))]);
     assert!(!journal.exists());
     // Nothing left: the next launch turns nothing off.
     assert!(launch_pass_in(config.path(), main.path(), chrono::Utc::now()).detached.is_empty());
@@ -825,11 +825,13 @@ fn nothing_is_read_again_while_nothing_changed() {
 }
 
 /// Off the window's thread, a session waits a moment for a change of its
-/// account's folders to finish, then starts brought up to date.
+/// account's folders while that change really runs (it holds the engine),
+/// then starts brought up to date. A step left in the journal with the
+/// engine free waits for the launch: no wait at all.
 #[cfg(unix)]
 #[test]
 fn off_the_window_s_thread_a_session_waits_a_moment_for_a_change_to_finish() {
-    crate::claude_share::test_lock::own_for_this_thread();
+    let own = crate::claude_share::test_lock::own_for_this_thread();
     let config = tempfile::tempdir().unwrap();
     let main = fake_main();
     let on = create_folder_in(config.path(), "a1b2c3d4").unwrap();
@@ -839,16 +841,65 @@ fn off_the_window_s_thread_a_session_waits_a_moment_for_a_change_to_finish() {
     let pending = serde_json::json!({ "version": 1, "steps": [{ "op": "useMain", "main": main.path(), "account": &on, "on": true }] });
     std::fs::write(&journal, pending.to_string()).unwrap();
 
+    // Left for the launch, engine free: skipped at once.
+    let started = Instant::now();
+    before_session_in(config.path(), main.path(), "a1b2c3d4");
+    assert!(started.elapsed() < Duration::from_millis(500), "no wait for a step left for the launch");
+    assert!(std::fs::symlink_metadata(on.join("skills").join("late")).is_err());
+
+    // A change that runs (holding the engine), then finishes.
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
     let finishing = journal.clone();
     let change = std::thread::spawn(move || {
+        let _running = own.lock().unwrap();
+        held_tx.send(()).unwrap();
         std::thread::sleep(Duration::from_millis(200));
         std::fs::remove_file(&finishing).unwrap();
     });
+    held_rx.recv().unwrap();
     let started = Instant::now();
     before_session_in(config.path(), main.path(), "a1b2c3d4");
     change.join().unwrap();
-    assert!(started.elapsed() < CHANGE_WAIT, "waited only until the change finished");
+    assert!(started.elapsed() < CHANGE_WAIT + Duration::from_millis(500), "waited only a moment");
     assert!(is_link(&on.join("skills").join("late")), "then brought up to date");
+}
+
+/// The primary's `settings.json` is a link into a dotfiles repository:
+/// editing the target is seen, and the secondary gets the new copy.
+#[cfg(unix)]
+#[test]
+fn an_edit_behind_a_linked_primary_file_is_seen() {
+    crate::claude_share::test_lock::own_for_this_thread();
+    let config = tempfile::tempdir().unwrap();
+    let dotfiles = tempfile::tempdir().unwrap();
+    let main = fake_main();
+    let target = dotfiles.path().join("settings.json");
+    std::fs::write(&target, br#"{"cleanupPeriodDays":45}"#).unwrap();
+    std::fs::remove_file(main.path().join("settings.json")).unwrap();
+    std::os::unix::fs::symlink(&target, main.path().join("settings.json")).unwrap();
+    let on = create_folder_in(config.path(), "a1b2c3d4").unwrap();
+    use_main_for_new(config.path(), Some(main.path()), "a1b2c3d4").unwrap();
+    before_session_in(config.path(), main.path(), "a1b2c3d4");
+
+    std::fs::write(&target, br#"{"cleanupPeriodDays":60}"#).unwrap();
+    before_session_in(config.path(), main.path(), "a1b2c3d4");
+    assert_eq!(std::fs::read(on.join("settings.json")).unwrap(), br#"{"cleanupPeriodDays":60}"#);
+}
+
+/// A folder whose sharing record can't be read (a newer Plyloft's): its
+/// state is unknown and `usesMain` is kept as it was.
+#[test]
+fn a_folder_whose_record_can_t_be_read_keeps_uses_main() {
+    let config = tempfile::tempdir().unwrap();
+    let main = fake_main();
+    let dir = create_folder_in(config.path(), "a1b2c3d4").unwrap();
+    std::fs::write(dir.join(crate::claude_share::STATE_FILE), br#"{"version":99,"on":false}"#).unwrap();
+    let pass = launch_pass_in(config.path(), main.path(), chrono::Utc::now());
+    assert_eq!(pass.folders, vec![("a1b2c3d4".to_string(), None)]);
+    let mut list = accounts(&[("a1b2c3d4", "Work")]);
+    list.accounts[0].uses_main = Some(true);
+    assert!(!settle_uses_main(&mut list, &pass), "nothing changed");
+    assert_eq!(list.accounts[0].uses_main, Some(true));
 }
 
 /// S33 under the engine's lock: none at the first count, one started before

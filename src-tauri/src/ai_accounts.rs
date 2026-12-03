@@ -336,6 +336,8 @@ pub fn before_session_in(config_dir: &Path, main: &Path, id: &str) {
         log::info!("ai_accounts: before a session on {id}: a sharing change is under way; nothing refreshed");
         return;
     };
+    // Accepted race: the fingerprint is taken after the refresh, so a file
+    // changed in between is only seen once it changes again.
     let clean = problems.is_empty();
     for problem in problems {
         log::warn!("ai_accounts: before a session on {id}: {problem}");
@@ -359,9 +361,11 @@ fn change_finished(pair: &crate::claude_share::SharePair, id: &str) -> bool {
     if !pending() {
         return true;
     }
+    // Waited for only while a change really runs (it holds the engine); a
+    // step left in the journal with the engine free waits for the launch.
     if !on_ui_thread() {
         let until = Instant::now() + CHANGE_WAIT;
-        while Instant::now() < until {
+        while Instant::now() < until && crate::claude_share::engine_busy() {
             std::thread::sleep(CHANGE_POLL);
             if !pending() {
                 return true;
@@ -389,35 +393,42 @@ struct Fingerprint(Vec<(PathBuf, Option<(u64, Option<SystemTime>, bool, bool)>)>
 
 impl Fingerprint {
     fn of(pair: &crate::claude_share::SharePair) -> Self {
-        let stat = |path: &Path| {
-            std::fs::symlink_metadata(path)
-                .ok()
-                .map(|m| (m.len(), m.modified().ok(), m.is_dir(), m.file_type().is_symlink()))
+        let stat = |meta: std::io::Result<std::fs::Metadata>| {
+            meta.ok().map(|m| (m.len(), m.modified().ok(), m.is_dir(), m.file_type().is_symlink()))
         };
         let mut seen = Vec::new();
         let mut note = |path: PathBuf| {
-            let found = stat(&path);
+            let found = stat(std::fs::symlink_metadata(&path));
             seen.push((path, found));
+        };
+        // The primary's side is also read through its links: a
+        // `settings.json` linked into a dotfiles repository changes when its
+        // target is edited.
+        let mut primary_seen = Vec::new();
+        let mut note_primary = |path: PathBuf| {
+            primary_seen.push((path.clone(), stat(std::fs::metadata(&path))));
+            primary_seen.push((path.clone(), stat(std::fs::symlink_metadata(&path))));
         };
         for kind in crate::claude_share::LINKED_KINDS {
             let primary = pair.main.join(kind);
             let own = pair.account.join(kind);
-            note(primary.clone());
+            note_primary(primary.clone());
             note(own.clone());
             let mut names: Vec<std::ffi::OsString> = std::fs::read_dir(&primary)
                 .map(|entries| entries.flatten().map(|e| e.file_name()).collect())
                 .unwrap_or_default();
             names.sort();
             for name in names {
-                note(primary.join(&name));
+                note_primary(primary.join(&name));
                 note(own.join(&name));
             }
         }
         for file in crate::claude_share::COPIED_FILES {
-            note(pair.main.join(file));
+            note_primary(pair.main.join(file));
             note(pair.account.join(file));
         }
         note(pair.account.join(crate::claude_share::STATE_FILE));
+        seen.extend(primary_seen);
         Fingerprint(seen)
     }
 }
@@ -1170,8 +1181,9 @@ pub struct LaunchPass {
     /// `Repaired`): each is saved with `usesMain` false.
     pub detached: Vec<String>,
     /// Each account folder on disk, by id, and whether it uses the primary's
-    /// things, as the folder says after the pass (`is_using_main`).
-    pub folders: Vec<(String, bool)>,
+    /// things, as the folder says after the pass (`None`: its record can't
+    /// be read, so it isn't known).
+    pub folders: Vec<(String, Option<bool>)>,
 }
 
 /// 1.180.0 (E4): the launch pass, under `config_dir` with the primary's
@@ -1212,7 +1224,7 @@ pub fn launch_pass_in(config_dir: &Path, main: &Path, now: chrono::DateTime<chro
     }
     for (id, dir) in folders {
         let Some(id) = id else { continue };
-        let using = crate::claude_share::SharePair::new(main, &dir, &journal).is_using_main();
+        let using = crate::claude_share::SharePair::new(main, &dir, &journal).using_main_state();
         pass.folders.push((id, using));
     }
     pass
@@ -1221,12 +1233,13 @@ pub fn launch_pass_in(config_dir: &Path, main: &Path, now: chrono::DateTime<chro
 /// `usesMain` set from what the launch pass found: `false` for each account
 /// it turned off; otherwise the folder's state wins where the two disagree.
 /// An absent `usesMain` (a 1.179.0 account nobody chose for yet) on a folder
-/// that doesn't use the primary's things stays absent: they agree. Gives
-/// back whether anything changed.
+/// that doesn't use the primary's things stays absent: they agree. A folder
+/// whose record can't be read leaves `usesMain` as it was. Gives back
+/// whether anything changed.
 pub fn settle_uses_main(accounts: &mut ClaudeAccountsSettings, pass: &LaunchPass) -> bool {
     let mut changed = false;
     for account in accounts.accounts.iter_mut() {
-        let folder = pass.folders.iter().find(|(id, _)| *id == account.id).map(|(_, on)| *on);
+        let folder = pass.folders.iter().find(|(id, _)| *id == account.id).and_then(|(_, on)| *on);
         let next = if pass.detached.contains(&account.id) {
             Some(false)
         } else {

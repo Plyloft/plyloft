@@ -1169,6 +1169,9 @@ pub(crate) fn account_env(account: Option<&str>) -> Result<Vec<(String, String)>
 
 /// 1.180.0 (E4): a Claude session's working folder, kept while it runs
 /// ([`PtyRegistry::claude_session_cwds`]); `None` for any other provider.
+/// A session started with no folder isn't counted by Put back here (Claude's
+/// own session file still names its folder); and one that starts between
+/// `spawn_env` and `note_account` is an accepted small race.
 fn claude_session_cwd(
     intent: &crate::coordination::SpawnIntent,
     cwd: Option<std::path::PathBuf>,
