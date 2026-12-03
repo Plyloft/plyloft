@@ -815,6 +815,11 @@ pub(crate) struct EndTarget {
     reaped: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(unix)]
     sid: Option<i32>,
+    /// Windows: the account's Claude `sessions/` folder. The session counts
+    /// as gone only once `sessions/<pid>.json` no longer names a live
+    /// process (plan E5 step 3).
+    #[cfg(windows)]
+    sessions: Option<std::path::PathBuf>,
     killer: Box<dyn ChildKiller + Send + Sync>,
 }
 
@@ -828,11 +833,29 @@ impl EndTarget {
         {
             leader_gone && self.sid.is_none_or(|sid| !session_alive(sid, &session_members(&[sid])))
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            leader_gone
+                && self.sessions.as_deref().zip(self.pid).is_none_or(|(dir, pid)| !claude_session_file_live(dir, pid))
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             leader_gone
         }
     }
+}
+
+/// 1.180.0 (E5): Claude's own `sessions/<pid>.json` in `dir` is there and
+/// names a process that is still alive. Read, never written.
+#[cfg(any(windows, test))]
+pub(crate) fn claude_session_file_live(dir: &std::path::Path, pid: u32) -> bool {
+    let Ok(bytes) = std::fs::read(dir.join(format!("{pid}.json"))) else { return false };
+    let named = serde_json::from_slice::<serde_json::Value>(&bytes)
+        .ok()
+        .and_then(|v| v.get("pid").and_then(serde_json::Value::as_u64))
+        .and_then(|p| u32::try_from(p).ok())
+        .unwrap_or(pid);
+    crate::terminal_sessions::pid_alive(named)
 }
 
 /// The real way to end it: Unix's hangup, TERM, KILL; Windows' Job Object.
@@ -1711,8 +1734,10 @@ impl PtyRegistry {
     /// thread still tells the tile, as for every exit). Still alive after
     /// [`END_GRACE`] plus [`END_WAIT_EXTRA`]: `StillRunning`, and nothing of
     /// the session is closed — it keeps running in its tile (S16).
-    pub fn end_and_wait(&self, id: &str) -> Ended {
-        self.end_and_wait_with(id, END_GRACE, END_WAIT_EXTRA, end_target)
+    /// `sessions` is the account's Claude `sessions/` folder (used on
+    /// Windows: see [`EndTarget`]).
+    pub fn end_and_wait(&self, id: &str, sessions: Option<std::path::PathBuf>) -> Ended {
+        self.end_and_wait_with(id, sessions, END_GRACE, END_WAIT_EXTRA, end_target)
     }
 
     /// [`Self::end_and_wait`] with its waits and its way of ending given
@@ -1720,10 +1745,13 @@ impl PtyRegistry {
     pub(crate) fn end_and_wait_with(
         &self,
         id: &str,
+        sessions: Option<std::path::PathBuf>,
         grace: Duration,
         extra: Duration,
         end: impl FnOnce(&mut EndTarget, Duration),
     ) -> Ended {
+        #[cfg(not(windows))]
+        let _ = sessions;
         let started = Instant::now();
         let mut target = {
             let guard = self.sessions.lock();
@@ -1733,6 +1761,8 @@ impl PtyRegistry {
                 reaped: Arc::clone(&session.reaped),
                 #[cfg(unix)]
                 sid: live_session_id(session),
+                #[cfg(windows)]
+                sessions,
                 killer: session.killer.clone_killer(),
             }
         };
@@ -3597,7 +3627,7 @@ mod tests {
         thread::sleep(Duration::from_millis(300));
         let grace = Duration::from_millis(800);
         let started = Instant::now();
-        let ended = registry.end_and_wait_with("stubborn", grace, Duration::from_secs(2), end_target);
+        let ended = registry.end_and_wait_with("stubborn", None, grace, Duration::from_secs(2), end_target);
         assert_eq!(ended, Ended::Gone);
         // Both halves of the grace went by: the hangup and TERM didn't do it.
         assert!(started.elapsed() >= grace - Duration::from_millis(100), "{:?}", started.elapsed());
@@ -3615,7 +3645,7 @@ mod tests {
         reaped_session(&registry, "quick", "/bin/sleep 60");
         thread::sleep(Duration::from_millis(200));
         let started = Instant::now();
-        assert_eq!(registry.end_and_wait_with("quick", Duration::from_secs(4), Duration::from_secs(2), end_target), Ended::Gone);
+        assert_eq!(registry.end_and_wait_with("quick", None, Duration::from_secs(4), Duration::from_secs(2), end_target), Ended::Gone);
         assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
         assert!(!registry.sessions.lock().contains_key("quick"));
     }
@@ -3629,7 +3659,7 @@ mod tests {
         let registry = PtyRegistry::default();
         let sid = reaped_session(&registry, "unkillable", "/bin/sleep 60");
         thread::sleep(Duration::from_millis(200));
-        let ended = registry.end_and_wait_with("unkillable", Duration::from_millis(300), Duration::from_millis(200), |_, _| {});
+        let ended = registry.end_and_wait_with("unkillable", None, Duration::from_millis(300), Duration::from_millis(200), |_, _| {});
         assert_eq!(ended, Ended::StillRunning);
         assert!(registry.sessions.lock().contains_key("unkillable"), "the session must stay");
         assert!(registry.ending.lock().is_empty(), "nothing is left listed as ending");
@@ -3642,7 +3672,7 @@ mod tests {
     #[test]
     fn end_and_wait_of_an_unknown_session_is_not_found() {
         let registry = PtyRegistry::default();
-        assert_eq!(registry.end_and_wait("nope"), Ended::NotFound);
+        assert_eq!(registry.end_and_wait("nope", None), Ended::NotFound);
     }
 
     /// 1.180.0 (E5, Windows): the session's Job Object is ended, then the
@@ -3677,10 +3707,66 @@ mod tests {
         };
         thread::sleep(Duration::from_millis(300));
         assert!(crate::terminal_sessions::pid_alive(pid));
-        assert_eq!(registry.end_and_wait("job"), Ended::Gone);
+        assert_eq!(registry.end_and_wait("job", None), Ended::Gone);
         assert!(!crate::terminal_sessions::pid_alive(pid));
         assert!(!registry.sessions.lock().contains_key("job"));
         waiter.join().unwrap();
+    }
+
+    /// 1.180.0 (E5): Claude's `sessions/<pid>.json` counts as live only
+    /// while it is there and its process is alive.
+    #[test]
+    fn a_claude_session_file_is_live_only_while_its_process_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let me = std::process::id();
+        assert!(!claude_session_file_live(dir.path(), me), "no file: not live");
+        std::fs::write(dir.path().join(format!("{me}.json")), format!(r#"{{"pid":{me},"sessionId":"s"}}"#)).unwrap();
+        assert!(claude_session_file_live(dir.path(), me));
+        let dead = u32::MAX - 7;
+        std::fs::write(dir.path().join(format!("{dead}.json")), format!(r#"{{"pid":{dead}}}"#)).unwrap();
+        assert!(!claude_session_file_live(dir.path(), dead), "a file whose process ended is not live");
+    }
+
+    /// 1.180.0 (E5, Windows): with the process ended but its Claude session
+    /// file still naming a live process, the session isn't gone yet.
+    #[cfg(windows)]
+    #[test]
+    fn end_and_wait_on_windows_waits_for_the_claude_session_file() {
+        let registry = PtyRegistry::default();
+        let pair = native_pty_system()
+            .openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 })
+            .unwrap();
+        let mut command = CommandBuilder::new("cmd.exe");
+        command.args(["/c", "exit 0"]);
+        let mut child = pair.slave.spawn_command(command).unwrap();
+        let pid = child.process_id().unwrap();
+        let _ = child.wait();
+        let session = PtySession {
+            killer: session_killer(child.as_ref()),
+            writer: pair.master.take_writer().unwrap(),
+            master: pair.master,
+            activity: None,
+            process_id: Some(pid),
+            reaped: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+        assert_eq!(registry.register("file".into(), session), Ok(()));
+        let dir = tempfile::tempdir().unwrap();
+        // The file names this test's own (live) process.
+        let me = std::process::id();
+        std::fs::write(dir.path().join(format!("{pid}.json")), format!(r#"{{"pid":{me}}}"#)).unwrap();
+        let ended = registry.end_and_wait_with(
+            "file",
+            Some(dir.path().to_path_buf()),
+            Duration::from_millis(200),
+            Duration::from_millis(100),
+            |_, _| {},
+        );
+        assert_eq!(ended, Ended::StillRunning);
+        std::fs::remove_file(dir.path().join(format!("{pid}.json"))).unwrap();
+        assert_eq!(
+            registry.end_and_wait_with("file", Some(dir.path().to_path_buf()), Duration::from_millis(200), Duration::from_millis(100), |_, _| {}),
+            Ended::Gone
+        );
     }
 
     /// 1.180.0 (E5, Windows, S16): a test double that ends nothing leaves the
@@ -3704,7 +3790,7 @@ mod tests {
             reaped: Default::default(),
         };
         assert_eq!(registry.register("stays".into(), session), Ok(()));
-        let ended = registry.end_and_wait_with("stays", Duration::from_millis(300), Duration::from_millis(200), |_, _| {});
+        let ended = registry.end_and_wait_with("stays", None, Duration::from_millis(300), Duration::from_millis(200), |_, _| {});
         assert_eq!(ended, Ended::StillRunning);
         assert!(registry.sessions.lock().contains_key("stays"));
         registry.kill_all();

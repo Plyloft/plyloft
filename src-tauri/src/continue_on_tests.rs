@@ -18,6 +18,15 @@ struct Fake {
     open_after_end: bool,
     keys: HashMap<String, KeyState>,
     others: HashMap<String, usize>,
+    /// Secondaries whose `plans/` and `file-history/` aren't linked yet.
+    side_unlinked: Vec<String>,
+    /// Sessions on a secondary in any project.
+    anywhere: HashMap<String, usize>,
+    /// Sessions on a secondary that start after the end (seen only by the
+    /// count under the engine's lock).
+    started_after_end: HashMap<String, usize>,
+    /// When set, `transcript_on` reads this real folder (any account).
+    folder: Option<PathBuf>,
     copy_fails: bool,
     end: Ended,
     link_fails: Option<String>,
@@ -36,6 +45,10 @@ impl Default for Fake {
             open_after_end: false,
             keys: HashMap::new(),
             others: HashMap::new(),
+            side_unlinked: Vec::new(),
+            anywhere: HashMap::new(),
+            started_after_end: HashMap::new(),
+            folder: None,
             copy_fails: false,
             end: Ended::Gone,
             link_fails: None,
@@ -52,11 +65,22 @@ impl Fake {
     fn calls(&self) -> Vec<String> {
         self.calls.borrow().clone()
     }
+    fn ended(&self) -> bool {
+        self.calls().iter().any(|c| c.starts_with("end"))
+    }
+    /// Sessions that started after the end, on `secondary`.
+    fn late(&self, secondary: &str) -> usize {
+        if self.ended() {
+            *self.started_after_end.get(secondary).unwrap_or(&0)
+        } else {
+            0
+        }
+    }
     /// The steps that change something, in order.
     fn steps(&self) -> Vec<String> {
         self.calls()
             .into_iter()
-            .filter(|c| c.starts_with("copy") || c.starts_with("end") || c.starts_with("link"))
+            .filter(|c| c.starts_with("copy") || c.starts_with("end") || c.starts_with("link") || c.starts_with("refused"))
             .collect()
     }
 }
@@ -84,7 +108,10 @@ impl World for Fake {
     fn live_conversation(&self, _pty: &str, _pid: u32) -> Option<(Option<String>, Option<String>)> {
         self.live.as_ref().map(|(_, id, account)| (id.clone(), account.clone()))
     }
-    fn transcript_on(&self, account: Option<&str>, _id: &str) -> bool {
+    fn transcript_on(&self, account: Option<&str>, id: &str) -> bool {
+        if let Some(folder) = &self.folder {
+            return crate::claude_session::find_transcript(folder, id).is_some();
+        }
         let account = account.map(str::to_string);
         if *self.linked.borrow() {
             self.transcript_after_link.contains(&account)
@@ -94,7 +121,7 @@ impl World for Fake {
     }
     fn open_elsewhere(&self, _id: &str, _cwd: &Path, except_pty: Option<&str>, except_pid: Option<u32>) -> bool {
         self.note(format!("open?{}:{}", except_pty.unwrap_or("-"), except_pid.map_or("-".into(), |p| p.to_string())));
-        if self.calls().iter().any(|c| c.starts_with("end")) {
+        if self.ended() {
             self.open_after_end
         } else {
             self.open_elsewhere
@@ -103,8 +130,14 @@ impl World for Fake {
     fn key_state(&self, secondary: &str, _key: &str) -> KeyState {
         *self.keys.get(secondary).unwrap_or(&KeyState::Linked)
     }
+    fn side_linked(&self, secondary: &str) -> bool {
+        !self.side_unlinked.iter().any(|s| s == secondary)
+    }
     fn others_in_project(&self, secondary: &str, _keys: &[String], _except_pty: Option<&str>, _except_pid: Option<u32>) -> usize {
-        *self.others.get(secondary).unwrap_or(&0)
+        *self.others.get(secondary).unwrap_or(&0) + self.late(secondary)
+    }
+    fn sessions_on(&self, secondary: &str, _except_pty: Option<&str>, _except_pid: Option<u32>) -> usize {
+        *self.anywhere.get(secondary).unwrap_or(&0) + self.late(secondary)
     }
     fn safety_copy(&self, _workspace_id: &str, _keys: &[String], secondary: &str) -> Result<(), String> {
         self.note(format!("copy {secondary}"));
@@ -114,17 +147,21 @@ impl World for Fake {
             Ok(())
         }
     }
-    fn end(&self, pty: &str) -> Ended {
-        self.note(format!("end {pty}"));
+    fn end(&self, pty: &str, from: Option<&str>) -> Ended {
+        self.note(format!("end {pty} on {}", from.unwrap_or("main")));
         self.end
     }
-    fn link(&self, secondary: &str, _keys: &[String]) -> Result<(), ShareError> {
+    fn link(&self, secondary: &str, _keys: &[String], still_free: &dyn Fn() -> bool) -> Result<bool, ShareError> {
+        if !still_free() {
+            self.note(format!("refused link {secondary}"));
+            return Ok(false);
+        }
         self.note(format!("link {secondary}"));
         if self.link_fails.as_deref() == Some(secondary) {
             return Err(ShareError::Clash(PathBuf::from("projects/x/conv.jsonl")));
         }
         *self.linked.borrow_mut() = true;
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -160,9 +197,9 @@ fn main_to_a_secondary_checks_copies_ends_then_links_in_that_order() {
     assert!(world.steps().is_empty(), "a check changes nothing");
     let closed = close(&world, &req).unwrap();
     assert_eq!(closed.conversation_id, "conv-1", "the conversation the live tile is in now, not the one it opened");
-    assert_eq!(world.steps(), ["copy work0001", "end pty-a"]);
+    assert_eq!(world.steps(), ["copy work0001", "end pty-a on main"]);
     link(&world, &after_close(&req, &closed)).unwrap();
-    assert_eq!(world.steps(), ["copy work0001", "end pty-a", "link work0001"]);
+    assert_eq!(world.steps(), ["copy work0001", "end pty-a on main", "link work0001"]);
     // The pressed session itself is never "somewhere else".
     assert!(world.calls().contains(&"open?pty-a:4242".to_string()));
 }
@@ -179,7 +216,7 @@ fn going_back_to_the_primary_makes_no_copy_and_links_the_source() {
     assert_eq!(closed.from.as_deref(), Some("work0001"));
     assert!(!closed.first_time, "Work already links this project");
     link(&world, &after_close(&req, &closed)).unwrap();
-    assert_eq!(world.steps(), ["end pty-a", "link work0001"], "no safety copy toward the primary");
+    assert_eq!(world.steps(), ["end pty-a on work0001", "link work0001"], "no safety copy toward the primary");
 }
 
 #[test]
@@ -192,7 +229,7 @@ fn a_secondary_to_another_links_both_and_copies_for_the_target() {
     let req = press(Some("work0001"), Some("othr0002"));
     let closed = close(&world, &req).unwrap();
     link(&world, &after_close(&req, &closed)).unwrap();
-    assert_eq!(world.steps(), ["copy othr0002", "end pty-a", "link work0001", "link othr0002"]);
+    assert_eq!(world.steps(), ["copy othr0002", "end pty-a on work0001", "link work0001", "link othr0002"]);
 }
 
 #[test]
@@ -281,6 +318,28 @@ fn other_sessions_on_the_secondary_in_this_project_refuse_the_first_link_with_s4
 }
 
 #[test]
+fn a_session_anywhere_on_a_secondary_whose_plans_are_not_linked_yet_refuses_with_s45() {
+    // The project is linked, but `plans/` and `file-history/` aren't: they
+    // hold every project's, so a session in another project counts.
+    let world = Fake {
+        side_unlinked: vec!["work0001".into()],
+        anywhere: HashMap::from([("work0001".into(), 1)]),
+        ..Fake::default()
+    };
+    assert_eq!(
+        close(&world, &press(None, Some("work0001"))),
+        Err("Close the other sessions running on Work in this project first.".to_string())
+    );
+    assert!(world.steps().is_empty(), "refused before anything is ended");
+    // No session anywhere: it goes on, as a first time.
+    let world = Fake { side_unlinked: vec!["work0001".into()], ..Fake::default() };
+    assert!(check(&world, &press(None, Some("work0001"))).unwrap().first_time);
+    // Already linked: sessions elsewhere don't matter.
+    let world = Fake { anywhere: HashMap::from([("work0001".into(), 4)]), ..Fake::default() };
+    assert!(close(&world, &press(None, Some("work0001"))).is_ok());
+}
+
+#[test]
 fn s45_names_the_source_when_the_source_is_the_secondary_that_moves() {
     let world = Fake {
         live: Some((7, Some("conv-1".into()), Some("work0001".into()))),
@@ -293,6 +352,34 @@ fn s45_names_the_source_when_the_source_is_the_secondary_that_moves() {
         check(&world, &press(Some("work0001"), None)),
         Err("Close the other sessions running on Work in this project first.".to_string())
     );
+}
+
+#[test]
+fn a_tile_on_a_removed_account_goes_on_from_the_primary() {
+    // Q3 (owner): the tile ran on an account since removed from Plyloft; its
+    // conversation is reachable from the primary's folder.
+    let world = Fake { live: Some((7, Some("conv-1".into()), Some("gone0003".into()))), ..Fake::default() };
+    let req = press(Some("gone0003"), Some("work0001"));
+    let closed = close(&world, &req).unwrap();
+    assert_eq!(closed.from, None, "it leaves from the primary");
+    link(&world, &after_close(&req, &closed)).unwrap();
+    assert_eq!(world.steps(), ["copy work0001", "end pty-a on main", "link work0001"]);
+    // Pressing the primary resumes it there: nothing to link.
+    let world = Fake { live: Some((7, Some("conv-1".into()), Some("gone0003".into()))), ..Fake::default() };
+    let req = press(Some("gone0003"), Some("main"));
+    let closed = close(&world, &req).unwrap();
+    // The window sends the tile's own account again; the link maps it the same way.
+    link(&world, &ContinueRequest { from: Some("gone0003".into()), ..after_close(&req, &closed) }).unwrap();
+    assert_eq!(world.steps(), ["end pty-a on main"]);
+    // An ended tile on a removed account: the same.
+    let world = Fake { live: None, ..Fake::default() };
+    let req = ContinueRequest { pty_id: None, ..press(Some("gone0003"), Some("main")) };
+    assert!(close(&world, &req).is_ok());
+    assert!(has_conversation(&world, &req), "its menu offers the move");
+    // Not reachable from the primary: refused, nothing changed.
+    let world = Fake { live: None, transcript: vec![], ..Fake::default() };
+    assert_eq!(close(&world, &req), Err(UNKNOWN_ACCOUNT.to_string()));
+    assert!(world.steps().is_empty());
 }
 
 #[test]
@@ -322,15 +409,43 @@ fn a_session_that_will_not_end_stops_everything_with_s16() {
         close(&world, &press(None, Some("work0001"))),
         Err("Plyloft couldn't close the session on Main, so nothing changed. It is still running here.".to_string())
     );
-    assert_eq!(world.steps(), ["copy work0001", "end pty-a"], "nothing is linked");
+    assert_eq!(world.steps(), ["copy work0001", "end pty-a on main"], "nothing is linked");
 }
 
 #[test]
 fn a_claude_that_took_the_conversation_up_meanwhile_stops_after_the_end() {
     let world = Fake { open_after_end: true, ..Fake::default() };
-    assert_eq!(close(&world, &press(None, Some("work0001"))), Err(OPEN_IN_ANOTHER_SESSION.to_string()));
+    // Not "nothing changed": the session is ended. The close says so with
+    // its own result, and the tile offers the way back.
+    let closed = close(&world, &press(None, Some("work0001"))).unwrap();
+    assert_eq!(closed.stopped.as_deref(), Some(OPEN_IN_ANOTHER_SESSION));
+    assert_eq!(closed.from, None, "the way back is on Main");
+    assert_eq!(world.steps(), ["copy work0001", "end pty-a on main"], "nothing is linked");
     // The second look leaves the old tile's own record out, and no pid.
     assert!(world.calls().contains(&"open?pty-a:-".to_string()));
+    // A close that went through says nothing of the kind.
+    let world = Fake::default();
+    assert_eq!(close(&world, &press(None, Some("work0001"))).unwrap().stopped, None);
+}
+
+#[test]
+fn sessions_started_on_the_secondary_since_the_check_refuse_the_link_with_s45() {
+    let world = Fake {
+        keys: HashMap::from([("work0001".into(), KeyState::Absent)]),
+        started_after_end: HashMap::from([("work0001".into(), 1)]),
+        ..Fake::default()
+    };
+    let req = press(None, Some("work0001"));
+    let closed = close(&world, &req).unwrap();
+    assert_eq!(
+        link(&world, &after_close(&req, &closed)),
+        Err("Close the other sessions running on Work in this project first.".to_string())
+    );
+    assert_eq!(world.steps(), ["copy work0001", "end pty-a on main", "refused link work0001"], "nothing moved");
+    // Once the project and the side are linked, nothing moves: they don't matter.
+    let world = Fake { started_after_end: HashMap::from([("work0001".into(), 2)]), ..Fake::default() };
+    let closed = close(&world, &req).unwrap();
+    assert!(link(&world, &after_close(&req, &closed)).is_ok());
 }
 
 #[test]
@@ -430,14 +545,35 @@ fn only_live_sessions_in_exactly_this_project_count_and_never_the_pressed_one() 
     };
     let cwd_text = cwd.to_string_lossy().into_owned();
     write("a.json", me, &cwd_text);
-    assert_eq!(live_in_folder(claude.path(), &keys, None), 1, "a live session in this project");
-    assert_eq!(live_in_folder(claude.path(), &keys, Some(me)), 0, "the pressed session is not one of the others");
+    assert_eq!(live_in_folder(claude.path(), Some(&keys), None), 1, "a live session in this project");
+    assert_eq!(live_in_folder(claude.path(), Some(&keys), Some(me)), 0, "the pressed session is not one of the others");
     // A card copy of the project is another folder: its folder isn't moved.
     std::fs::remove_file(sessions.join("a.json")).unwrap();
     let copy = cwd.join(".plyloft-worktrees").join("card-1");
     write("b.json", me, &copy.to_string_lossy());
-    assert_eq!(live_in_folder(claude.path(), &keys, None), 0);
+    assert_eq!(live_in_folder(claude.path(), Some(&keys), None), 0);
+    // …but it is a session on the account, in some project.
+    assert_eq!(live_in_folder(claude.path(), None, None), 1);
     // A file left by a process that is gone.
+    std::fs::remove_file(sessions.join("b.json")).unwrap();
     write("c.json", 0, &cwd_text);
-    assert_eq!(live_in_folder(claude.path(), &keys, None), 0);
+    assert_eq!(live_in_folder(claude.path(), Some(&keys), None), 0);
+    assert_eq!(live_in_folder(claude.path(), None, None), 0);
+}
+
+#[test]
+fn a_transcript_whose_last_line_was_cut_short_is_left_as_it_is_and_the_switch_goes_on() {
+    // Plyloft never edits a transcript: a last line cut short (Claude stopped
+    // mid-write) is Claude's own to read at `--resume`.
+    let claude = tempfile::tempdir().unwrap();
+    let transcript = claude.path().join("projects").join("-Users-someone-code-lyra").join("conv-1.jsonl");
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    let bytes = b"{\"type\":\"user\",\"message\":{\"content\":\"hi\"}}\n{\"type\":\"assistant\",\"mess";
+    std::fs::write(&transcript, bytes).unwrap();
+    let world = Fake { folder: Some(claude.path().to_path_buf()), ..Fake::default() };
+    let req = press(None, Some("work0001"));
+    let closed = close(&world, &req).unwrap();
+    link(&world, &after_close(&req, &closed)).unwrap();
+    assert_eq!(world.steps(), ["copy work0001", "end pty-a on main", "link work0001"]);
+    assert_eq!(std::fs::read(&transcript).unwrap(), bytes, "not a byte changed");
 }

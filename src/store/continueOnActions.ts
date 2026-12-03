@@ -14,8 +14,11 @@
 //      keyboard, and S14 says so. Plyloft types nothing into Claude.
 //   6. If Claude on the target ends within `QUICK_EXIT_MS`, the tile says
 //      S18 with Continue on {from} and Try {to} again.
-// The tile is marked ended by its PTY's exit, never on a timer while the
-// process may still run: the backend confirmed it gone before step 4.
+// The tile is marked ended by its PTY's exit; the backend confirmed the
+// process gone before step 4 (the 3 s fallback below is a recorded
+// deviation). A press on the side the tile already ran on (the way back
+// after S17, Try {to} again after S18) resumes it there: no move.
+// Two presses for one project run one after the other, never together.
 import { create } from "zustand";
 import type { ClaudeAccountRow } from "../ipc";
 import {
@@ -65,6 +68,8 @@ export interface ContinueState {
     from: ContinueSide;
     /** S18 offers Try {to} again; S17 (nothing moved) doesn't. */
     retry?: ContinueSide;
+    /** The conversation the way back resumes (read at the press). */
+    conversationId?: string;
   };
 }
 
@@ -88,6 +93,22 @@ export const useContinueOn = create<ContinueOnStore>((set) => ({
 export function useTileContinueOn(tileId: string): ContinueState | undefined {
   return useContinueOn((s) => s.byTile[tileId]);
 }
+
+/** The tile is moving to another account right now (S13): Compare treats
+ *  its state as unknown and pastes nothing into it. */
+export function tileSwitching(tileId: string): boolean {
+  return !!useContinueOn.getState().byTile[tileId]?.working;
+}
+
+// A closed tile's line goes with it.
+useTiles.subscribe((s) => {
+  const byTile = useContinueOn.getState().byTile;
+  const ids = Object.keys(byTile);
+  if (ids.length === 0) return;
+  const open = new Set<string>();
+  for (const ws of Object.values(s.byWorkspace)) for (const t of ws.tiles) open.add(t.id);
+  for (const id of ids) if (!open.has(id)) useContinueOn.getState().set(id, null);
+});
 
 const ended = (t: Tile | undefined) => t != null && (t.status === "done" || t.status === "crashed");
 
@@ -121,6 +142,24 @@ export function sideOf(rows: readonly ClaudeAccountRow[], account: string | null
 /** The tiles a press is under way for (one press at a time per tile). */
 const running = new Set<string>();
 
+/** Per project (workspace and folder): the press under way. A second press
+ *  waits for it, so two tiles never link the same project at once. */
+const projectTurns = new Map<string, Promise<unknown>>();
+
+function inTurn<T>(key: string, step: () => Promise<T>): Promise<T> {
+  const before = projectTurns.get(key) ?? Promise.resolve();
+  const mine = before.then(step, step);
+  const tail = mine.then(
+    () => undefined,
+    () => undefined,
+  );
+  projectTurns.set(key, tail);
+  void tail.then(() => {
+    if (projectTurns.get(key) === tail) projectTurns.delete(key);
+  });
+  return mine;
+}
+
 /**
  * Continue the tile's conversation on account `to`. Resolves to the new
  * tile's id, or null when nothing started (a toast or the tile's line said
@@ -130,10 +169,33 @@ export async function continueOn(tile: Tile, to: ContinueSide, rows: readonly Cl
   if (tile.kind !== "claude" || running.has(tile.id)) return null;
   running.add(tile.id);
   try {
-    return await run(tile, to, rows);
+    // Read again when its turn comes: the other press may have changed it.
+    return await inTurn(`${tile.workspaceId}\u0000${tile.cwd}`, () => run(tileNow(tile.id) ?? tile, to, rows));
   } finally {
     running.delete(tile.id);
   }
+}
+
+/**
+ * A button on the tile's line: on the account the tile already ran on, the
+ * conversation is resumed there (nothing to move: the way back after S17,
+ * Try {to} again after S18); on another, it is a Continue on.
+ */
+export async function continueOrResume(
+  tile: Tile,
+  side: ContinueSide,
+  rows: readonly ClaudeAccountRow[],
+  conversationId?: string,
+): Promise<string | null> {
+  const now = tileNow(tile.id) ?? tile;
+  if (sideOf(rows, now.account).account !== side.account) return continueOn(now, side, rows);
+  if (now.kind !== "claude" || running.has(now.id)) return null;
+  useContinueOn.getState().set(now.id, null);
+  const newId = useTiles.getState().restartTile(now.id, "continue", conversationId ? { cliSessionId: conversationId } : undefined);
+  if (!newId) return null;
+  useCompare.getState().follow(now.workspaceId, now.id, newId);
+  focusTile(newId);
+  return newId;
 }
 
 async function run(start: Tile, to: ContinueSide, rows: readonly ClaudeAccountRow[]): Promise<string | null> {
@@ -183,9 +245,16 @@ async function run(start: Tile, to: ContinueSide, rows: readonly ClaudeAccountRo
     return null;
   }
   if (live && !(await waitForEnded(start.id, EXIT_EVENT_WAIT_MS))) {
-    // The backend saw the process gone; only its exit event is late (a
-    // hidden terminal). The tile says so now.
+    // Recorded deviation (review round 1, item 9): the backend confirmed the
+    // process gone; only its exit event is late (a hidden terminal). Only
+    // the OLD tile is marked, and only after that confirmation.
     useTiles.getState().markExited(start.id, null);
+  }
+  if (closed.stopped) {
+    // The session was ended, but something else took the conversation up
+    // meanwhile (S15): the tile offers the way back.
+    store.set(start.id, { failed: { words: closed.stopped, from, conversationId: closed.conversationId } });
+    return null;
   }
 
   // 4. The links.
@@ -200,7 +269,7 @@ async function run(start: Tile, to: ContinueSide, rows: readonly ClaudeAccountRo
     await continueOnLink(linkRequest);
   } catch (e) {
     const named = to.account === MAIN_ACCOUNT_ID ? from.name : to.name;
-    store.set(start.id, { failed: { words: refusalWords(e, notSharedWords(named)), from } });
+    store.set(start.id, { failed: { words: refusalWords(e, notSharedWords(named)), from, conversationId: closed.conversationId } });
     return null;
   }
 
@@ -216,13 +285,13 @@ async function run(start: Tile, to: ContinueSide, rows: readonly ClaudeAccountRo
   pushToast({ kind: "info", ...nowOnToast(to.name) });
 
   // 6. Claude on the target ended at once: it didn't open the conversation.
-  void watchQuickExit(newId, from, to);
+  void watchQuickExit(newId, from, to, closed.conversationId);
   return newId;
 }
 
-async function watchQuickExit(tileId: string, from: ContinueSide, to: ContinueSide): Promise<void> {
+async function watchQuickExit(tileId: string, from: ContinueSide, to: ContinueSide, conversationId: string): Promise<void> {
   const startedAt = Date.now();
   const endedSoon = await waitForEnded(tileId, QUICK_EXIT_MS);
   if (!endedSoon || Date.now() - startedAt > QUICK_EXIT_MS) return;
-  useContinueOn.getState().set(tileId, { failed: { words: didNotOpenWords(to.name), from, retry: to } });
+  useContinueOn.getState().set(tileId, { failed: { words: didNotOpenWords(to.name), from, retry: to, conversationId } });
 }

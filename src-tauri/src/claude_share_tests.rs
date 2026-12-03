@@ -256,6 +256,20 @@ fn sharing_again_leaves_the_primary_unchanged() {
 }
 
 #[test]
+fn link_when_asks_first_under_the_lock_and_a_no_changes_nothing() {
+    let fx = Fx::new();
+    conversations(&fx);
+    write(&fx.mine("plans/p.md"), "plan");
+    let before = fx.all();
+    assert_eq!(fx.pair().link_when(&keys(&["-k1"]), || false), Ok(false));
+    assert_eq!(fx.all(), before, "a no moves nothing");
+    assert!(!fx.pair().conversation_side_linked());
+    assert_eq!(fx.pair().link_when(&keys(&["-k1"]), || true), Ok(true));
+    assert_eq!(fx.pair().project_state("-k1"), KeyState::Linked);
+    assert!(fx.pair().conversation_side_linked(), "plans/ and file-history/ link with the project");
+}
+
+#[test]
 fn a_set_aside_memory_never_replaces_an_earlier_one() {
     let fx = Fx::new();
     write(&fx.primary("projects/-k1/a.jsonl"), "a");

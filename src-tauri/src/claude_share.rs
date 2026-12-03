@@ -1342,6 +1342,7 @@ impl SharePair {
     /// anywhere else is refused, and so is a `projects/` that is itself a
     /// link or lies inside the primary. Every name is checked first: one
     /// clash moves nothing at all.
+    #[cfg_attr(not(test), allow(dead_code))] // Continue on uses link_when
     pub fn link_projects(&self, keys: &[String]) -> Result<(), ShareError> {
         self.link_projects_report(keys).map(|_| ())
     }
@@ -1349,8 +1350,13 @@ impl SharePair {
     /// [`Self::link_projects`], returning the children set aside in
     /// `.plyloft-own/projects/<key>/not-shared/` because the primary got the
     /// same name between the check and the move.
+    #[cfg_attr(not(test), allow(dead_code))] // Continue on uses link_when
     pub fn link_projects_report(&self, keys: &[String]) -> Result<Vec<PathBuf>, ShareError> {
         let _guard = lock();
+        self.link_projects_locked(keys)
+    }
+
+    fn link_projects_locked(&self, keys: &[String]) -> Result<Vec<PathBuf>, ShareError> {
         self.account_there()?;
         not_pending(&self.journal, &self.account)?;
         let mine = self.account.join(PROJECTS);
@@ -1381,14 +1387,20 @@ impl SharePair {
     /// transcript names its plan by path, and rewind needs the history).
     /// The same way as [`Self::link_projects`]; kept when the account stops
     /// using the primary's skills and settings.
+    #[cfg_attr(not(test), allow(dead_code))] // Continue on uses link_when
     pub fn link_conversation_side(&self) -> Result<(), ShareError> {
         self.link_conversation_side_report().map(|_| ())
     }
 
     /// [`Self::link_conversation_side`], returning what was set aside in
     /// `.plyloft-own/<folder>/not-shared/`.
+    #[cfg_attr(not(test), allow(dead_code))] // Continue on uses link_when
     pub fn link_conversation_side_report(&self) -> Result<Vec<PathBuf>, ShareError> {
         let _guard = lock();
+        self.link_conversation_side_locked()
+    }
+
+    fn link_conversation_side_locked(&self) -> Result<Vec<PathBuf>, ShareError> {
         self.account_there()?;
         not_pending(&self.journal, &self.account)?;
         let mut steps = Vec::new();
@@ -1400,6 +1412,26 @@ impl SharePair {
             }
         }
         run_batch(&self.journal, &self.account, steps)
+    }
+
+    /// Whether `plans/` and `file-history/` are already links to the
+    /// primary's (E5 refuses a first link of them while any session runs on
+    /// the account, in any project).
+    pub fn conversation_side_linked(&self) -> bool {
+        CONVERSATION_SIDE.iter().all(|name| points_to(&self.account.join(name), &self.main.join(name)))
+    }
+
+    /// [`Self::link_projects`] for `keys`, then
+    /// [`Self::link_conversation_side`], with `still_free` asked first while
+    /// the engine's lock is held (E5 counts the account's sessions there
+    /// again). `Ok(false)` when it says no: nothing changed.
+    pub fn link_when(&self, keys: &[String], still_free: impl FnOnce() -> bool) -> Result<bool, ShareError> {
+        let _guard = lock();
+        if !still_free() {
+            return Ok(false);
+        }
+        self.link_projects_locked(keys)?;
+        self.link_conversation_side_locked().map(|_| true)
     }
 
     /// How many projects the secondary shares with the primary (S20): its

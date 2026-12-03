@@ -103,6 +103,10 @@ export interface ContinueOnChecked {
   firstTime: boolean;
   /** The account the session is on (null: the primary). */
   from: string | null;
+  /** Only from the close: the old session was ended, but the move stops
+   *  here (S15 or S45 found after the end). These are the words; the tile
+   *  offers the way back. */
+  stopped?: string;
 }
 
 /** Whether the tile's conversation has a transcript yet (S4 when not). */

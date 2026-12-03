@@ -1,14 +1,15 @@
 // 1.180.0 (E5): Continue on {name} on a Claude tile — the chip's menu
 // (S2, S3, S4), the first-time sheet (S5–S8), the steps in order on an
-// ended tile, the tile's lines when a step fails (S17, S18), the Compare
+// ended tile, the tile's lines when a step fails (S17, S18, S15 after the
+// end) and their buttons pressed, two presses on one project, the Compare
 // pair following the tile, and `restartTile` with an account.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TileGrid } from "../components/TileGrid";
 import { useTiles } from "../store/tileStore";
 import { useWorkspaces, type Workspace } from "../store/workspaceStore";
 import { useCompare } from "../store/compareStore";
-import { useContinueOn } from "../store/continueOnActions";
-import type { ShellEnvInfo } from "../ipc";
+import { continueOn, useContinueOn } from "../store/continueOnActions";
+import type { ClaudeAccountRow, ShellEnvInfo } from "../ipc";
 import { act, fireEvent, renderUi, screen, waitFor, within } from "./render";
 
 // The terminal body is xterm and a PTY: only what the tile hands it matters.
@@ -95,6 +96,24 @@ afterEach(() => {
 });
 
 const CHECKED = { conversationId: "conv-1", firstTime: false, from: null };
+const S15 = "This conversation is open in another session. Close it there first.";
+
+/** Press Continue on Work in the chip's menu. */
+async function pressWork() {
+  const menu = await openMenu();
+  const work = within(menu).getByRole("menuitem", { name: "Continue on Work" });
+  await waitFor(() => expect((work as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(work);
+}
+
+/** The tile's line after a step failed. */
+function failedLine() {
+  return waitFor(() => {
+    const el = document.querySelector<HTMLElement>('[data-ply-continue-on="failed"]');
+    expect(el).toBeTruthy();
+    return el!;
+  });
+}
 
 describe("the account chip's menu", () => {
   it("offers every other account, with S2 on top and S3 under one not signed in", async () => {
@@ -224,6 +243,123 @@ describe("a press", () => {
     expect(within(line).getByRole("button", { name: "Continue on Main" })).toBeTruthy();
   });
 
+  it("after S17, pressing Continue on Main resumes the conversation on Main in the same place, with no new move", async () => {
+    const old = claudeTile();
+    const r = grid({
+      continue_on_check: CHECKED,
+      continue_on_close: { ...CHECKED, conversationId: "conv-3" },
+      continue_on_link: () => Promise.reject("Plyloft couldn't share this project's conversations with Work. Nothing was moved."),
+    });
+    await pressWork();
+    const line = await failedLine();
+    fireEvent.click(within(line).getByRole("button", { name: "Continue on Main" }));
+    await waitFor(() => expect(tiles()[0].id).not.toBe(old));
+    expect(tiles()[0].account).toBe("main");
+    expect(tiles()[0].args).toEqual(["--resume", "conv-3"]);
+    expect(r.tauri.callsOf("continue_on_check")).toHaveLength(1);
+    expect(r.tauri.callsOf("continue_on_close")).toHaveLength(1);
+    expect(document.querySelector("[data-ply-continue-on]")).toBeNull();
+  });
+
+  it("after S18, pressing Try Work again resumes it on Work; Continue on Main moves it back", async () => {
+    claudeTile();
+    const r = grid({ continue_on_check: CHECKED, continue_on_close: CHECKED, continue_on_link: null });
+    await pressWork();
+    await waitFor(() => expect(tiles()[0].account).toBe("acct0001"));
+    const onWork = tiles()[0].id;
+    act(() => {
+      useTiles.getState().setPtyId(onWork, "pty-2");
+      useTiles.getState().markExited(onWork, 1);
+    });
+    let line = await failedLine();
+    fireEvent.click(within(line).getByRole("button", { name: "Try Work again" }));
+    await waitFor(() => expect(tiles()[0].id).not.toBe(onWork));
+    expect(tiles()[0].account).toBe("acct0001");
+    expect(tiles()[0].args).toEqual(["--resume", "conv-1"]);
+    expect(r.tauri.callsOf("continue_on_check")).toHaveLength(1);
+    // It ends at once again; this time the way back.
+    const again = tiles()[0].id;
+    act(() => {
+      useTiles.getState().setPtyId(again, "pty-3");
+      useTiles.getState().markExited(again, 1);
+      useContinueOn.getState().set(again, {
+        failed: {
+          words: "Claude didn't open this conversation on Work. It is still kept, and you can go back.",
+          from: { account: "main", name: "Main" },
+          retry: { account: "acct0001", name: "Work" },
+          conversationId: "conv-1",
+        },
+      });
+    });
+    line = await failedLine();
+    fireEvent.click(within(line).getByRole("button", { name: "Continue on Main" }));
+    await waitFor(() => expect(r.tauri.callsOf("continue_on_check")).toHaveLength(2));
+    expect(r.tauri.callsOf("continue_on_check")[1].args.request).toMatchObject({ from: "acct0001", to: "main" });
+  });
+
+  it("S15 found once the session was ended is said on the tile, with the way back, and nothing is linked", async () => {
+    claudeTile();
+    const r = grid({ continue_on_check: CHECKED, continue_on_close: { ...CHECKED, stopped: S15 }, continue_on_link: null });
+    await pressWork();
+    const line = await failedLine();
+    expect(line.textContent).toContain(S15);
+    expect(within(line).getByRole("button", { name: "Continue on Main" })).toBeTruthy();
+    expect(r.tauri.callsOf("continue_on_link")).toHaveLength(0);
+    expect(tiles()[0].account).toBe("main");
+  });
+
+  it("two tiles pressed at once in one project shared for the first time: the second waits, never two links at once", async () => {
+    const a = claudeTile();
+    const b = claudeTile();
+    const log: string[] = [];
+    let releaseLink: () => void = () => {};
+    let checks = 0;
+    grid({
+      continue_on_check: () => {
+        log.push("check");
+        checks += 1;
+        return { ...CHECKED, firstTime: checks === 1 };
+      },
+      continue_on_close: () => {
+        log.push("close");
+        return CHECKED;
+      },
+      continue_on_link: () => {
+        log.push("link");
+        return new Promise((resolve) => {
+          releaseLink = () => {
+            log.push("linked");
+            resolve(null);
+          };
+        });
+      },
+    });
+    const rows = [MAIN, WORK, MAX] as unknown as ClaudeAccountRow[];
+    const work = { account: "acct0001", name: "Work" };
+    const tileA = tiles().find((t) => t.id === a)!;
+    const tileB = tiles().find((t) => t.id === b)!;
+    let first: Promise<string | null> = Promise.resolve(null);
+    let second: Promise<string | null> = Promise.resolve(null);
+    act(() => {
+      first = continueOn(tileA, work, rows);
+      second = continueOn(tileB, work, rows);
+    });
+    // The first time: S5–S8, then yes.
+    fireEvent.click(await screen.findByRole("button", { name: "Continue on Work" }));
+    await waitFor(() => expect(log).toContain("link"));
+    expect(log).toEqual(["check", "close", "link"]);
+    act(() => releaseLink());
+    await act(async () => {
+      await first;
+    });
+    await waitFor(() => expect(log.filter((l) => l === "link")).toHaveLength(2));
+    act(() => releaseLink());
+    await act(async () => {
+      await second;
+    });
+    expect(log).toEqual(["check", "close", "link", "linked", "check", "close", "link", "linked"]);
+  });
+
   it("shows S13 while a live session is closed, and sends its PTY", async () => {
     const id = claudeTile("live");
     let release: (v: unknown) => void = () => {};
@@ -265,6 +401,13 @@ describe("the stores", () => {
     expect(t.account).toBe("main");
     expect(t.args).toEqual(["--resume", "conv-7"]);
     expect(t.cliSessionId).toBe("conv-7");
+  });
+
+  it("a closed tile's line goes with it", () => {
+    const id = claudeTile();
+    act(() => useContinueOn.getState().set(id, { working: "Opening it on Work…" }));
+    act(() => useTiles.getState().removeTile(id));
+    expect(useContinueOn.getState().byTile[id]).toBeUndefined();
   });
 
   it("follow moves a pair to the tile's new id and drops only that tile's held answers", () => {

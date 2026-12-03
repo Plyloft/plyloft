@@ -5,17 +5,31 @@
 //! The order at the press (plan D2), each step stopping everything after it:
 //! 1. [`check`]: the target is signed in (S3), the conversation has a
 //!    transcript (S4), nothing else has it open (S15), no secondary involved
-//!    links somewhere else (S17), and no other session runs on a secondary
-//!    whose project folder isn't linked yet (S45). Says whether this is the
-//!    first time (the window then shows S5–S8).
+//!    links somewhere else (S17), no other session runs on a secondary
+//!    whose project folder isn't linked yet (S45), and no session at all
+//!    runs on a secondary whose `plans/` and `file-history/` aren't linked
+//!    yet (S45: they hold every project's). Says whether this is the first
+//!    time (the window then shows S5–S8).
 //! 2. [`close`]: the checks again, then the safety copy when the target is a
 //!    secondary (S44: nothing more happens), then the session on the old
 //!    account is ended and **waited for** (`PtyRegistry::end_and_wait`;
-//!    S16: nothing changed, it keeps running).
+//!    S16: nothing changed, it keeps running). Something that took the
+//!    conversation up meanwhile (S15) stops the move *after* the end:
+//!    [`Checked::stopped`], and the tile offers the way back.
 //! 3. [`link`]: the project's conversations (and plans and file history) of
 //!    every secondary involved become links into the primary's folder
 //!    (S17: nothing was moved), and the transcript must then be found from
-//!    the target's folder.
+//!    the target's folder. The sessions are counted again under the sharing
+//!    engine's lock first (S45).
+//!
+//! `todos/` is not linked, on purpose: Claude 2.1.335 no longer writes it
+//! (E0/T7, `claude_share::CONVERSATION_SIDE`).
+//!
+//! Q3 (owner): a tile whose account was since removed from Plyloft goes on
+//! from the primary, when the primary's folder reaches its transcript.
+//!
+//! Plyloft never edits a transcript: a last line cut short (Claude stopped
+//! mid-write) is Claude's to read at `--resume`.
 //! 4. The window starts the same tile again with `claude --resume <id>` on
 //!    the target (`pty_spawn`, which honours the account asked for with a
 //!    resume, injects the cached PATH and registers the child in
@@ -91,6 +105,10 @@ pub struct Checked {
     /// The account the session is on (`None`: the primary), as this step
     /// read it.
     pub from: Option<String>,
+    /// Only from [`close`]: the old session was ended, but the move stops
+    /// here. These are the words (S15); the tile offers the way back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<String>,
 }
 
 /// `None`: the primary.
@@ -140,14 +158,22 @@ pub(crate) trait World {
     /// Another tile, a Builder, or a Claude on any account has it open.
     fn open_elsewhere(&self, id: &str, cwd: &Path, except_pty: Option<&str>, except_pid: Option<u32>) -> bool;
     fn key_state(&self, secondary: &str, key: &str) -> KeyState;
+    /// `secondary`'s `plans/` and `file-history/` already link to the
+    /// primary's.
+    fn side_linked(&self, secondary: &str) -> bool;
     /// Live sessions on `secondary` whose folder is one of `keys`, the
     /// pressed one left out.
     fn others_in_project(&self, secondary: &str, keys: &[String], except_pty: Option<&str>, except_pid: Option<u32>) -> usize;
+    /// Live sessions on `secondary` in any project, the pressed one left out.
+    fn sessions_on(&self, secondary: &str, except_pty: Option<&str>, except_pid: Option<u32>) -> usize;
     /// The safety copy before a move to `secondary`; `Err` holds S44.
     fn safety_copy(&self, workspace_id: &str, keys: &[String], secondary: &str) -> Result<(), String>;
-    fn end(&self, pty: &str) -> Ended;
-    /// `projects/<key>` for each key, then `plans/` and `file-history/`.
-    fn link(&self, secondary: &str, keys: &[String]) -> Result<(), ShareError>;
+    /// Ends the session on account `from` and waits for it.
+    fn end(&self, pty: &str, from: Option<&str>) -> Ended;
+    /// `projects/<key>` for each key, then `plans/` and `file-history/`,
+    /// with `still_free` asked first under the sharing engine's lock.
+    /// `Ok(false)`: it said no, nothing changed.
+    fn link(&self, secondary: &str, keys: &[String], still_free: &dyn Fn() -> bool) -> Result<bool, ShareError>;
 }
 
 /// What a press is about, read once per step.
@@ -177,6 +203,21 @@ impl Press {
     }
 }
 
+/// The account the conversation leaves from. Pressing the account it is
+/// already on is refused. Q3 (owner): an account since removed from
+/// Plyloft counts as the primary when the primary's folder reaches the
+/// transcript (its links led there); then "Continue on" the primary simply
+/// resumes it there.
+fn source(world: &dyn World, from: Option<String>, to: &Option<String>, conversation: Option<&str>) -> Result<Option<String>, String> {
+    if world.known(from.as_deref()) {
+        return if from == *to { Err(UNKNOWN_ACCOUNT.into()) } else { Ok(from) };
+    }
+    if conversation.is_some_and(|id| world.transcript_on(None, id)) {
+        return Ok(None);
+    }
+    Err(UNKNOWN_ACCOUNT.into())
+}
+
 /// The press as it stands now: S3, then S4.
 fn read_press(world: &dyn World, req: &ContinueRequest) -> Result<Press, String> {
     let to = account_of(req.to.as_deref());
@@ -185,21 +226,19 @@ fn read_press(world: &dyn World, req: &ContinueRequest) -> Result<Press, String>
     }
     let live = req.pty_id.as_deref().and_then(|pty| world.live_pid(pty).map(|pid| (pty.to_string(), pid)));
     let read = live.as_ref().and_then(|(pty, pid)| world.live_conversation(pty, *pid));
-    let from = match &read {
+    let tile_from = match &read {
         Some((_, account)) => account.clone(),
         None => account_of(req.from.as_deref()),
     };
-    if from == to || !world.known(from.as_deref()) {
-        return Err(UNKNOWN_ACCOUNT.into());
-    }
-    if world.signed_in(to.as_deref()) == SignedIn::No {
-        return Err(not_signed_in(&world.name(to.as_deref())));
-    }
     let conversation = read
         .and_then(|(id, _)| id)
         .or_else(|| req.conversation_id.clone())
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| NO_CONVERSATION_YET.to_string())?;
+        .filter(|id| !id.is_empty());
+    let from = source(world, tile_from, &to, conversation.as_deref())?;
+    if world.signed_in(to.as_deref()) == SignedIn::No {
+        return Err(not_signed_in(&world.name(to.as_deref())));
+    }
+    let conversation = conversation.ok_or_else(|| NO_CONVERSATION_YET.to_string())?;
     if !world.transcript_on(from.as_deref(), &conversation) {
         return Err(NO_CONVERSATION_YET.into());
     }
@@ -239,8 +278,16 @@ fn check_press(world: &dyn World, req: &ContinueRequest) -> Result<(Press, Check
                 return Err(others_running(&world.name(Some(secondary))));
             }
         }
+        if !world.side_linked(secondary) {
+            first_time = true;
+            // Its own `plans/` and `file-history/` are about to move, and
+            // they hold every project's: no session of it may run anywhere.
+            if world.sessions_on(secondary, press.pty.as_deref(), press.pid) > 0 {
+                return Err(others_running(&world.name(Some(secondary))));
+            }
+        }
     }
-    let checked = Checked { conversation_id: press.conversation.clone(), first_time, from: press.from.clone() };
+    let checked = Checked { conversation_id: press.conversation.clone(), first_time, from: press.from.clone(), stopped: None };
     Ok((press, checked))
 }
 
@@ -252,14 +299,16 @@ pub(crate) fn close(world: &dyn World, req: &ContinueRequest) -> Result<Checked,
         world.safety_copy(&req.workspace_id, &press.keys, to)?;
     }
     if let Some(pty) = press.pty.as_deref() {
-        match world.end(pty) {
+        match world.end(pty, press.from.as_deref()) {
             Ended::Gone | Ended::NotFound => {}
             Ended::StillRunning => return Err(not_closed(&world.name(press.from.as_deref()))),
         }
         // Ended: a Claude that took the conversation up meanwhile (the old
-        // tile's own record row is left out until its exit is written).
+        // tile's own record row is left out until its exit is written). The
+        // session is gone already, so this is not "nothing changed": the
+        // tile says it and offers the way back.
         if world.open_elsewhere(&press.conversation, &press.cwd, Some(pty), None) {
-            return Err(OPEN_IN_ANOTHER_SESSION.into());
+            return Ok(Checked { stopped: Some(OPEN_IN_ANOTHER_SESSION.into()), ..checked });
         }
     }
     Ok(checked)
@@ -271,13 +320,13 @@ pub(crate) fn close(world: &dyn World, req: &ContinueRequest) -> Result<Checked,
 /// may run while it writes.
 pub(crate) fn link(world: &dyn World, req: &ContinueRequest) -> Result<(), String> {
     let to = account_of(req.to.as_deref());
-    let from = account_of(req.from.as_deref());
     let Some(conversation) = req.conversation_id.clone().filter(|id| !id.is_empty()) else {
         return Err(NO_CONVERSATION_YET.into());
     };
-    if from == to || !world.known(to.as_deref()) || !world.known(from.as_deref()) {
+    if !world.known(to.as_deref()) {
         return Err(UNKNOWN_ACCOUNT.into());
     }
+    let from = source(world, account_of(req.from.as_deref()), &to, Some(&conversation))?;
     let press = Press {
         keys: project_keys(Path::new(&req.cwd)),
         cwd: PathBuf::from(&req.cwd),
@@ -288,9 +337,22 @@ pub(crate) fn link(world: &dyn World, req: &ContinueRequest) -> Result<(), Strin
         pid: None,
     };
     for secondary in press.secondaries() {
-        if let Err(error) = world.link(secondary, &press.keys) {
-            log::warn!("continue on: sharing {secondary}'s project folder: {error}");
-            return Err(not_shared(&world.name(Some(secondary))));
+        // Counted again under the engine's lock: a session started on the
+        // secondary since the check (the old one is ended: none left out).
+        let keys = &press.keys;
+        let still_free = || {
+            let project_free = keys.iter().all(|key| world.key_state(secondary, key) == KeyState::Linked)
+                || world.others_in_project(secondary, keys, None, None) == 0;
+            let side_free = world.side_linked(secondary) || world.sessions_on(secondary, None, None) == 0;
+            project_free && side_free
+        };
+        match world.link(secondary, keys, &still_free) {
+            Ok(true) => {}
+            Ok(false) => return Err(others_running(&world.name(Some(secondary)))),
+            Err(error) => {
+                log::warn!("continue on: sharing {secondary}'s project folder: {error}");
+                return Err(not_shared(&world.name(Some(secondary))));
+            }
         }
     }
     if !world.transcript_on(press.to.as_deref(), &press.conversation) {
@@ -311,10 +373,12 @@ pub(crate) fn has_conversation(world: &dyn World, req: &ContinueRequest) -> bool
         Some((_, account)) => account.clone(),
         None => account_of(req.from.as_deref()),
     };
+    // Q3: an account since removed reads from the primary's folder.
+    let removed = !world.known(from.as_deref());
     read.and_then(|(id, _)| id)
         .or_else(|| req.conversation_id.clone())
         .filter(|id| !id.is_empty())
-        .is_some_and(|id| world.transcript_on(from.as_deref(), &id))
+        .is_some_and(|id| world.transcript_on(from.as_deref(), &id) || (removed && world.transcript_on(None, &id)))
 }
 
 // ── The app's world ───────────────────────────────────────────────────
@@ -345,9 +409,9 @@ impl<R: Runtime> Real<R> {
 }
 
 /// The live Claude sessions in `claude`'s `sessions/` (pid still alive,
-/// other than `except_pid`) whose folder is exactly one of `keys`. Claude's
-/// own per-process files: read, never written.
-fn live_in_folder(claude: &Path, keys: &[String], except_pid: Option<u32>) -> usize {
+/// other than `except_pid`) whose folder is exactly one of `keys` (`None`:
+/// any folder). Claude's own per-process files: read, never written.
+fn live_in_folder(claude: &Path, keys: Option<&[String]>, except_pid: Option<u32>) -> usize {
     let Ok(entries) = std::fs::read_dir(claude.join("sessions")) else { return 0 };
     entries
         .flatten()
@@ -361,8 +425,11 @@ fn live_in_folder(claude: &Path, keys: &[String], except_pid: Option<u32>) -> us
                 .and_then(serde_json::Value::as_u64)
                 .and_then(|p| u32::try_from(p).ok())
                 .or_else(|| path.file_stem().and_then(|s| s.to_str()).and_then(|s| s.parse().ok()));
-            let Some(cwd) = v.get("cwd").and_then(serde_json::Value::as_str) else { return false };
-            in_keys(Path::new(cwd), keys)
+            let in_folder = match keys {
+                None => true,
+                Some(keys) => v.get("cwd").and_then(serde_json::Value::as_str).is_some_and(|cwd| in_keys(Path::new(cwd), keys)),
+            };
+            in_folder
                 && pid.is_some_and(|p| Some(p) != except_pid && crate::terminal_sessions::pid_alive(p))
         })
         .count()
@@ -421,16 +488,16 @@ impl<R: Runtime> World for Real<R> {
         crate::ai_accounts::share_pair(secondary).map_or(KeyState::Elsewhere, |pair| pair.project_state(key))
     }
 
+    fn side_linked(&self, secondary: &str) -> bool {
+        crate::ai_accounts::share_pair(secondary).is_some_and(|pair| pair.conversation_side_linked())
+    }
+
     fn others_in_project(&self, secondary: &str, keys: &[String], except_pty: Option<&str>, except_pid: Option<u32>) -> usize {
-        let in_files = crate::ai_accounts::claude_dir(Some(secondary)).map_or(0, |dir| live_in_folder(&dir, keys, except_pid));
-        let plyloft = self.registry().map_or(0, |registry| {
-            registry
-                .claude_sessions_on(secondary)
-                .into_iter()
-                .filter(|(pty, cwd)| Some(pty.as_str()) != except_pty && in_keys(cwd, keys))
-                .count()
-        });
-        in_files + plyloft
+        self.sessions_in(secondary, Some(keys), except_pty, except_pid)
+    }
+
+    fn sessions_on(&self, secondary: &str, except_pty: Option<&str>, except_pid: Option<u32>) -> usize {
+        self.sessions_in(secondary, None, except_pty, except_pid)
     }
 
     fn safety_copy(&self, workspace_id: &str, keys: &[String], secondary: &str) -> Result<(), String> {
@@ -443,14 +510,31 @@ impl<R: Runtime> World for Real<R> {
         crate::safety_copy_commands::make_before_continue(&of).map(|_| ())
     }
 
-    fn end(&self, pty: &str) -> Ended {
-        self.registry().map_or(Ended::NotFound, |registry| registry.end_and_wait(pty))
+    fn end(&self, pty: &str, from: Option<&str>) -> Ended {
+        let sessions = self.homes.claude_for(from).map(|dir| dir.join("sessions"));
+        self.registry().map_or(Ended::NotFound, |registry| registry.end_and_wait(pty, sessions))
     }
 
-    fn link(&self, secondary: &str, keys: &[String]) -> Result<(), ShareError> {
+    fn link(&self, secondary: &str, keys: &[String], still_free: &dyn Fn() -> bool) -> Result<bool, ShareError> {
         let pair = crate::ai_accounts::share_pair(secondary).ok_or_else(|| ShareError::BadName(secondary.to_string()))?;
-        pair.link_projects(keys)?;
-        pair.link_conversation_side()
+        pair.link_when(keys, still_free)
+    }
+}
+
+impl<R: Runtime> Real<R> {
+    /// Sessions on `secondary` (its `sessions/` files, and the ones Plyloft
+    /// started on it), in `keys`' folder or any (`None`); the pressed one
+    /// left out. One process may be counted twice: only "none" matters.
+    fn sessions_in(&self, secondary: &str, keys: Option<&[String]>, except_pty: Option<&str>, except_pid: Option<u32>) -> usize {
+        let in_files = crate::ai_accounts::claude_dir(Some(secondary)).map_or(0, |dir| live_in_folder(&dir, keys, except_pid));
+        let plyloft = self.registry().map_or(0, |registry| {
+            registry
+                .claude_sessions_on(secondary)
+                .into_iter()
+                .filter(|(pty, cwd)| Some(pty.as_str()) != except_pty && keys.is_none_or(|keys| in_keys(cwd, keys)))
+                .count()
+        });
+        in_files + plyloft
     }
 }
 
