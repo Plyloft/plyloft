@@ -138,6 +138,10 @@ export interface TileStatusInput {
   /** An agent-run tile: when its run ended. A finished run says how long it
    *  took ("Done · 7s"), not the time since it started. */
   endedAt?: number | null;
+  /** 1.180.1 (Windows walk): a Claude tile Continue on {name} is moving
+   *  (its line says "Closing…" / "Opening…"). The old session's end is the
+   *  move's own: it reads "Ended", muted, never a crash. */
+  moving?: boolean;
   now: number;
 }
 
@@ -177,6 +181,8 @@ export function tileStatusLine(input: TileStatusInput): TileStatusLine {
   if (isRestartableKind(kind) && (status === "done" || status === "crashed")) {
     const code = input.exitCode ?? (status === "done" ? 0 : null);
     const windows = input.windows ?? false;
+    // 1.180.1: Continue on ended it (Windows: code 1) and is moving it.
+    if (input.moving) return { text: exitedLabel("done", 0), tone: "exited", live: false };
     // R7: its CLI didn't start (the line under the header says why).
     if (input.startFailed && (kind === "claude" || kind === "codex")) {
       return { text: DIDNT_START, tone: "crashed", title: exitedTitle(code, kind, windows), live: false };

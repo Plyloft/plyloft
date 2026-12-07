@@ -12,6 +12,8 @@ import { continueOn, continueOrResume, useContinueOn } from "../store/continueOn
 import type { ClaudeAccountRow, ShellEnvInfo } from "../ipc";
 import { registerTileScreen, type TileScreenNow } from "../lib/tileScreen";
 import { act, fireEvent, renderUi, screen, waitFor, within } from "./render";
+import { setPlatformForTests } from "../lib/platform";
+import { sessionRows } from "../lib/sessionRows";
 
 // The terminal body is xterm and a PTY: only what the tile hands it matters.
 const seen = vi.hoisted(() => ({ props: [] as Array<{ args?: string[]; account?: string }> }));
@@ -705,6 +707,81 @@ describe("a press", () => {
       release(CHECKED);
     });
     await waitFor(() => expect(tiles()[0].account).toBe("acct0001"));
+  });
+});
+
+// 1.180.1 (Windows walk): on Windows the old session, ended by Continue on,
+// exits with code 1. Until the tile restarts (or the move fails) that end is
+// the move's own: no "Stopped unexpectedly", no Continue / Start fresh.
+describe("the old session's end while Continue on moves the tile", () => {
+  afterEach(() => setPlatformForTests(null));
+
+  const restartButtons = () => [
+    screen.queryByRole("button", { name: "Continue" }),
+    screen.queryByRole("button", { name: "Start fresh" }),
+  ];
+
+  /** A live tile pressed onto Work, held in S13 "Closing…" until `release`. */
+  async function holdInClose(link: unknown = null) {
+    setPlatformForTests("windows");
+    const id = claudeTile("live");
+    let release: (v: unknown) => void = () => {};
+    grid({
+      continue_on_check: CHECKED,
+      continue_on_close: () => new Promise((resolve) => (release = resolve)),
+      continue_on_link: link,
+    });
+    await pressWork();
+    await waitFor(() => {
+      const sheet = screen.queryByText("Claude is still working. Continue on Work now?");
+      if (sheet) fireEvent.click(screen.getByRole("button", { name: "Continue on Work" }));
+      expect(document.body.textContent).toContain("Closing the session on Main…");
+    });
+    return { id, release: (v: unknown) => release(v) };
+  }
+
+  it("shows no crash and no Continue / Start fresh while the move is at work, then the tile restarts on Work", async () => {
+    const { id, release } = await holdInClose();
+    act(() => useTiles.getState().markExited(id, 1));
+    expect(tiles()[0].status).toBe("crashed");
+    expect(document.body.textContent).not.toContain("Stopped unexpectedly");
+    expect(restartButtons()).toEqual([null, null]);
+    // The sidebar row reads as the header does.
+    const row = sessionRows([{ ...tiles()[0], moving: true }], [])[0];
+    expect(row.state).not.toContain("stopped unexpectedly");
+    expect(row.dot).not.toBe("crashed");
+    act(() => release(CHECKED));
+    await waitFor(() => expect(tiles()[0].account).toBe("acct0001"));
+    expect(document.body.textContent).not.toContain("Stopped unexpectedly");
+  });
+
+  it("gives the ended tile its ways back, as today, once the move failed (S17)", async () => {
+    const { id, release } = await holdInClose(() =>
+      Promise.reject("Plyloft couldn't share this project's conversations with Work. Nothing was moved."),
+    );
+    act(() => useTiles.getState().markExited(id, 1));
+    expect(document.body.textContent).not.toContain("Stopped unexpectedly");
+    act(() => release(CHECKED));
+    const line = await failedLine();
+    expect(within(line).getByRole("button", { name: "Continue on Main" })).toBeTruthy();
+    await waitFor(() => expect(document.body.textContent).toContain("Stopped unexpectedly"));
+    const [cont, fresh] = restartButtons();
+    expect(cont).not.toBeNull();
+    expect(fresh).not.toBeNull();
+    expect(tiles()[0].id).toBe(id);
+  });
+
+  it("an ordinary crash, with no move, still says Stopped unexpectedly with Continue and Start fresh", async () => {
+    setPlatformForTests("windows");
+    const id = claudeTile("live");
+    grid();
+    act(() => useTiles.getState().markExited(id, 1));
+    await waitFor(() => expect(document.body.textContent).toContain("Stopped unexpectedly"));
+    const [cont, fresh] = restartButtons();
+    expect(cont).not.toBeNull();
+    expect(fresh).not.toBeNull();
+    const row = sessionRows([tiles()[0]], [])[0];
+    expect(row.state).toBe("stopped unexpectedly");
   });
 });
 

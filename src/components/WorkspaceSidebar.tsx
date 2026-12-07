@@ -6,6 +6,7 @@ import { useTiles } from "../store/tileStore";
 import { showTile } from "../store/tileActions";
 import { useKanban } from "../store/kanbanStore";
 import { useBuilder } from "../store/builderStore";
+import { useContinueOn } from "../store/continueOnActions";
 import type { KanbanCard, ShellEnvInfo } from "../ipc";
 import { useNeedsYou, useNow } from "../hooks/useNeedsYou";
 import { EMPTY_ARRAY } from "../lib/empties";
@@ -247,6 +248,8 @@ function WorkspaceSection({
   const sentAt = useBuilder((s) => s.sentAt);
   const submittedAt = useBuilder((s) => s.submittedAt);
   const doneAt = useBuilder((s) => s.doneAt);
+  // 1.180.1: a tile Continue on is moving reads as its header does (no crash).
+  const continueOn = useContinueOn((s) => s.byTile);
   // P-A (UX P1 point 2): a Builder row's card says what its Board card says.
   const presenter = useCardPresenter();
   const rows = useMemo(() => {
@@ -258,8 +261,9 @@ function WorkspaceSection({
     // the tile header does (`Date.now()` at render) — a store change (a
     // ConPTY scan saying Ready) redraws both, and a ticker that paused or
     // lags must not leave the row on an older verdict than its header.
-    return sessionRows(tiles, cards, Math.max(now, Date.now()), { byKey, sentAt, submittedAt, doneAt, presentOf });
-  }, [tiles, cards, now, byKey, sentAt, submittedAt, doneAt, presenter]);
+    const rowTiles = tiles.map((t) => (continueOn[t.id]?.working ? { ...t, moving: true } : t));
+    return sessionRows(rowTiles, cards, Math.max(now, Date.now()), { byKey, sentAt, submittedAt, doneAt, presentOf });
+  }, [tiles, cards, now, byKey, sentAt, submittedAt, doneAt, presenter, continueOn]);
   // GH #117: the count is the rows listed beneath, Builders included.
   const liveCount = terminalsCount(rows);
   return (

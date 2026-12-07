@@ -250,6 +250,12 @@ export function Tile({ tile, env, workspaceCwd, hidden, span, comparePair = null
   const now = Date.now();
   const effectiveStatus =
     tile.kind === "agent-run" && liveRun ? liveRun.status : tile.status;
+  // 1.180.0 (E5): Continue on {name} at work for this tile, or why it stopped.
+  const continueState = useTileContinueOn(tile.id);
+  // 1.180.1 (Windows walk): from the press past its sheets until the restart
+  // (or a failure), the old session's end is the move's own, not a crash
+  // (Windows ends it with code 1): no red chip, no Continue / Start fresh.
+  const moving = !!continueState?.working;
   // UX-8.2: the header's right-hand words and their tone (lib/tileStatusLine).
   const statusLine = tileStatusLine({
     kind: tile.kind,
@@ -267,6 +273,7 @@ export function Tile({ tile, env, workspaceCwd, hidden, span, comparePair = null
     question: tile.question ?? null,
     questionResetsAt: tile.questionResetsAt ?? null,
     windows: isWindows(),
+    moving,
     now,
   });
   // 1.172.0 B3 (walk 2026-10-27): "Starting…" ends by time alone
@@ -290,13 +297,14 @@ export function Tile({ tile, env, workspaceCwd, hidden, span, comparePair = null
   const exited =
     isRestartableKind(tile.kind) &&
     (tile.status === "done" || tile.status === "crashed");
+  // 1.180.1: no way to start it again while Continue on is moving it.
+  const offersRestart = exited && !moving;
 
   // 1.180.0 (E5): the account chip opens Continue on {name}, one line per
   // other Claude account; it works on an ended tile too.
   const chipRef = useRef<HTMLButtonElement | null>(null);
   const [accountMenu, setAccountMenu] = useState<DOMRect | null>(null);
   const [hasConversation, setHasConversation] = useState<boolean | null>(null);
-  const continueState = useTileContinueOn(tile.id);
   const closeAccountMenu = useCallback((refocus: boolean) => {
     setAccountMenu(null);
     if (refocus) chipRef.current?.focus();
@@ -792,7 +800,7 @@ export function Tile({ tile, env, workspaceCwd, hidden, span, comparePair = null
         )}
         <TileStatus line={statusLine} />
         <div className="tile-actions">
-          {exited && canContinue(tile) && !tile.tryOf && (
+          {offersRestart && canContinue(tile) && !tile.tryOf && (
             <>
               {/* QoL 1.168 (block 4, D2): Continue picks the conversation up
                   again; Start fresh is the other way. */}
@@ -824,7 +832,7 @@ export function Tile({ tile, env, workspaceCwd, hidden, span, comparePair = null
               </button>
             </>
           )}
-          {exited && !(canContinue(tile) && !tile.tryOf) && (
+          {offersRestart && !(canContinue(tile) && !tile.tryOf) && (
             <button
               type="button"
               className="tile-restart"
