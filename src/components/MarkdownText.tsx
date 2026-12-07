@@ -19,13 +19,16 @@ export function MarkdownText({ text }: { text: string }) {
 
   useEffect(() => {
     let cancelled = false;
-    setHtml(null);
+    // 1.180.1: new text keeps the last rendering until its own is ready (a
+    // module already loaded: a moment), so a reading panel following a file
+    // being edited doesn't flash the raw text or lose its place.
     import("../lib/markdown")
       .then(({ renderAgentMarkdown }) => {
         if (!cancelled) setHtml(renderAgentMarkdown(text));
       })
       .catch(() => {
-        // The text as written stays: still readable.
+        // The text as written: still readable.
+        if (!cancelled) setHtml(null);
       });
     return () => {
       cancelled = true;

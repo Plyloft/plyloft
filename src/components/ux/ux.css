@@ -7092,3 +7092,152 @@ h3.ux-card-field-label {
 .ux-relay-text {
   min-width: 0;
 }
+
+/* ── 1.180.1: a file beside the chat ─────────────────────────────────
+   A workspace's Terminals area as a row: the tiles and, on their right, the
+   reading panel a link opened (`ReadingPanel.tsx`). The tiles' element is
+   always the row's first child (never remounted). Under a 900 px area the
+   panel lies over the whole area and the tiles stay mounted underneath at
+   their size, hidden by visibility (AGENTS.md). Calm: a neutral row mark,
+   no coloured edge, no tinted box. */
+.ux-reading-split {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: row;
+}
+.ux-reading-split--resizing {
+  user-select: none;
+  cursor: col-resize;
+}
+.ux-reading-split-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ux-reading-split-main--under {
+  visibility: hidden;
+  pointer-events: none;
+}
+.ux-reading-grip {
+  flex: none;
+  width: 5px;
+  cursor: col-resize;
+}
+.ux-reading-grip:hover,
+.ux-reading-grip:focus-visible,
+.ux-reading-split--resizing .ux-reading-grip {
+  background: linear-gradient(to right, transparent 2px, var(--border-strong) 2px, var(--border-strong) 4px, transparent 4px);
+  outline: none;
+}
+.ux-reading-panel {
+  flex: none;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--raised);
+  border-left: 1px solid var(--border-strong);
+  color: var(--fg);
+}
+.ux-reading-panel:focus {
+  outline: none;
+}
+.ux-reading-panel--whole {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-pane-overlay-top);
+  border-left: 0;
+}
+.ux-reading-head {
+  flex: none;
+  min-width: 0;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: 0 var(--space-sm) 0 var(--space-md);
+  border-bottom: 1px solid var(--border);
+}
+.ux-reading-crumb {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  /* The end of a long trail (the folder nearest the file) stays in view. */
+  direction: rtl;
+  text-align: left;
+  color: var(--muted);
+  font-size: var(--type-small);
+}
+.ux-reading-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--type-small);
+  font-weight: 600;
+}
+.ux-reading-gap {
+  flex: 1 1 auto;
+}
+.ux-reading-head .cbtn,
+.ux-reading-head .cicon {
+  flex: none;
+}
+.ux-reading-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+.ux-reading-body:focus {
+  outline: none;
+}
+.ux-reading-body:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.ux-reading-md {
+  padding: var(--space-lg) var(--space-xl);
+}
+.ux-reading-code {
+  min-width: max-content;
+  padding: var(--space-sm) 0;
+  font-family: var(--page-font-mono);
+  font-size: var(--text-sm);
+  line-height: var(--type-small-lh);
+}
+.ux-reading-row {
+  display: flex;
+  padding-right: var(--space-md);
+}
+.ux-reading-row--at {
+  background: var(--hover);
+}
+.ux-reading-ln {
+  flex: none;
+  width: 48px;
+  padding-right: var(--space-md);
+  text-align: right;
+  color: var(--muted);
+  user-select: none;
+}
+.ux-reading-text {
+  white-space: pre;
+}
+.ux-reading-note {
+  flex: none;
+  padding: var(--space-xs) var(--space-md);
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.ux-reading-cant {
+  margin: 0;
+  padding: var(--space-lg) var(--space-xl);
+  color: var(--muted);
+}

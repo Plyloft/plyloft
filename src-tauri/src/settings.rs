@@ -843,6 +843,11 @@ pub struct WindowSizes {
     /// untouched, so a file that never used it reads as it always did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sidebar: Option<SidebarLayout>,
+    /// 1.180.1: the reading panel beside Terminals' tiles, its width in CSS
+    /// px. `None` = never dragged: 45% of the Terminals area. Left out of the
+    /// file while unset, like the sidebar layout.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reading_panel_width: Option<u32>,
 }
 
 /// UX-3.4: the shell's sidebar, remembered on this Mac.
@@ -3201,6 +3206,46 @@ mod tests {
             parsed.windows.sidebar,
             Some(SidebarLayout { width: 210, collapsed: false })
         );
+    }
+
+    /// 1.180.1 Tier 2: a settings.json written before the reading panel beside
+    /// Terminals remembered its width loads with none (45% of the area) and
+    /// keeps the sidebar and the Settings size; an unset width stays out of the
+    /// file, a saved one round-trips, and a `null` from the window reads as
+    /// unset.
+    #[test]
+    fn legacy_settings_loads_without_reading_panel_width() {
+        let pre_card = br#"{
+            "schemaVersion": 1,
+            "windows": {
+                "settings": { "width": 960, "height": 700 },
+                "sidebar": { "width": 280, "collapsed": false }
+            }
+        }"#;
+        let parsed: Settings = serde_json::from_slice(pre_card).expect("parse");
+        assert_eq!(parsed.windows.reading_panel_width, None);
+        assert_eq!(
+            parsed.windows.sidebar,
+            Some(SidebarLayout { width: 280, collapsed: false })
+        );
+        assert_eq!(
+            parsed.windows.settings,
+            Some(SurfaceSize { width: 960, height: 700 })
+        );
+        let json = serde_json::to_string(&parsed).expect("serialize");
+        assert!(!json.contains("readingPanelWidth"));
+
+        let saved = br#"{ "schemaVersion": 1, "windows": { "readingPanelWidth": 512 } }"#;
+        let parsed: Settings = serde_json::from_slice(saved).expect("parse");
+        assert_eq!(parsed.windows.reading_panel_width, Some(512));
+        let json = serde_json::to_string(&parsed).expect("serialize");
+        assert!(json.contains(r#""readingPanelWidth":512"#));
+        let back: Settings = serde_json::from_str(&json).expect("round-trip");
+        assert_eq!(back.windows, parsed.windows);
+
+        let cleared = br#"{ "schemaVersion": 1, "windows": { "readingPanelWidth": null } }"#;
+        let parsed: Settings = serde_json::from_slice(cleared).expect("parse");
+        assert_eq!(parsed.windows.reading_panel_width, None);
     }
 
     /// GH #100 Tier 2: a settings.json written before `Keep both` existed loads

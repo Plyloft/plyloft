@@ -13,6 +13,7 @@ import {
 } from "../lib/sidebarLayout";
 import { openOnOf, type SidebarLayout } from "../lib/settingsShape";
 import { loopbackUrl } from "../lib/tryAddress";
+import { withReadingPanelWidth } from "../lib/readingPanel";
 import type { HistoryFilter, HistoryTab } from "../lib/historyView";
 
 export type BrowserMode = "localhost" | "generic";
@@ -339,6 +340,12 @@ interface UiStore {
    *  Session-only, like `centerMode` (this store does not persist). */
   codePreviewOpen: Record<string, true>;
   setCodePreviewOpen: (wsId: string, open: boolean) => void;
+  /** 1.180.1: per workspace, the file a Terminals tile's link opened in the
+   *  reading panel beside the tiles — one file at a time. Session-only, like
+   *  `centerMode`: kept across modes and workspaces, not across launches. */
+  readingPanel: Record<string, ReadingTarget>;
+  openReadingPanel: (wsId: string, path: string, line?: number, col?: number) => void;
+  closeReadingPanel: (wsId: string) => void;
   /** Try it TI-3: per workspace, the address the strip boots on (a Try
    *  session's found address), set by `openCodePreview`. Session-only. The
    *  nonce changes on every set, so asking again for the same address boots
@@ -547,6 +554,15 @@ interface UiStore {
  * the workspace the member is looking at needs nothing, and the app-wide pages
  * (Build & release, Dictation, …) are about no workspace at all.
  */
+/** 1.180.1: what the reading panel shows. The nonce changes on every open,
+ *  so clicking the same path again scrolls back to its line. */
+export interface ReadingTarget {
+  path: string;
+  line?: number;
+  col?: number;
+  nonce: number;
+}
+
 export interface CodePreviewTarget {
   address: string;
   nonce: number;
@@ -616,6 +632,24 @@ export const useUi = create<UiStore>((set, get) => ({
       if (open) next[wsId] = true;
       else delete next[wsId];
       return { codePreviewOpen: next };
+    }),
+  readingPanel: {},
+  openReadingPanel: (wsId, path, line, col) =>
+    set((state) => ({
+      readingPanel: {
+        ...state.readingPanel,
+        [wsId]: {
+          path,
+          ...(line ? { line } : {}),
+          ...(col ? { col } : {}),
+          nonce: (state.readingPanel[wsId]?.nonce ?? 0) + 1,
+        },
+      },
+    })),
+  closeReadingPanel: (wsId) =>
+    set((state) => {
+      const next = withoutKey(state.readingPanel, wsId);
+      return next === state.readingPanel ? state : { readingPanel: next };
     }),
   codePreviewTarget: {},
   setCodePreviewTarget: (wsId, address) =>
@@ -872,6 +906,15 @@ export function saveSidebarLayout(next: SidebarLayout): void {
   void settings
     .update((latest) => withSidebarLayout(latest, next))
     .catch((e) => console.warn("sidebar layout not saved:", e));
+}
+
+/** 1.180.1: the reading panel's width, remembered on this Mac. */
+export function saveReadingPanelWidth(width: number): void {
+  const settings = useSettings.getState();
+  if (!settings.loaded) return;
+  void settings
+    .update((latest) => withReadingPanelWidth(latest, width))
+    .catch((e) => console.warn("reading panel width not saved:", e));
 }
 
 /** UX-3.4: ⌘\ and the stage header's sidebar button. Hides or shows the

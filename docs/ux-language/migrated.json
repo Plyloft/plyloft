@@ -135,7 +135,8 @@
     "src/components/settings/AdoptDirectionSheet.tsx",
     "src/components/settings/AreasPage.tsx",
     "src/components/settings/ShippingPage.tsx",
-    "src/components/ReadAgainButton.tsx"
+    "src/components/ReadAgainButton.tsx",
+    "src/components/ReadingPanel.tsx"
   ],
   "pending": {
     "src/components/AreaNotice.tsx": 10,

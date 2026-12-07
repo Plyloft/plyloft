@@ -338,8 +338,9 @@ export function Terminal({
       shell: readinessKind === "shell",
     });
     // QoL 1.168 (block 4, D6): web addresses and the workspace's file paths
-    // in the output are links (⌘-click / Ctrl-click). A tile only: it knows
-    // its workspace and folder.
+    // in the output are links (one click from 1.180.1; a path opens in the
+    // reading panel beside the tiles). A tile only: it knows its workspace
+    // and folder.
     const links = workspaceId && cwd ? installTerminalLinks(term, () => ({ workspaceId, cwd })) : null;
     fit.fit();
     setTermInst(term);

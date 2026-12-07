@@ -1419,10 +1419,21 @@ ends in one of three ways:
 
 **Links in a session.** Web addresses a session prints
 (`http://localhost:5173`, a pull request, a sign-in page) and the paths of
-your project's files (`src/app.ts:12:5`) are links: **⌘-click** (on Windows
-**Ctrl-click**) opens an address in your browser and a file in Code, at its
-line. A plain click still selects text. Only files inside the project are
-links.
+your project's files (`src/app.ts:12:5`) are links, underlined when the
+pointer is on them. One click opens an address in your browser, and a file in
+a reading panel on the right of Terminals, beside the chat: Markdown is shown
+formatted, any other text file as read-only text scrolled to the line the
+session named, with that line marked. The panel follows the file while the
+session changes it. **Open in Code** opens the same file in Code to edit it;
+**×**, or Esc while the panel has the focus, closes it. Clicking another path
+replaces what it shows: one file at a time for each project, kept while you
+move between modes and projects. Drag the edge between the tiles and the
+panel to change its width; Plyloft remembers it. In a narrow window the panel
+takes the whole Terminals area, and the sessions keep running underneath
+until you close it. A file the panel can't show (an image, a binary, over
+1 MB) says **Plyloft can't show this file here.**, with **Open in Code**
+still there. Dragging over a link selects its text and opens nothing. Only
+files inside the project are links.
 
 **What to write on a card.** One result you could check in a few minutes,
 written the way you'd ask a person: what you want to have when it's done,
