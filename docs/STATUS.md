@@ -18,8 +18,11 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - A new account shares its plans and file history with the primary from the start. Before each Claude session on a secondary account, Plyloft shares what is still missing while nothing of that account can be writing there; a session's start is never refused or delayed by it. Plans and file history that already hold items are shared when Plyloft opens.
 - The sheet that explains Continue on shows once for each secondary account, at the first Continue on to or from it, and each time a conversation goes on alone on a busy account. It says so, and that the conversation uses that account's own memory for the project until its other sessions are closed.
 - Fixed: the refusal for sessions open in another project said "in this project".
+- Fixed: while a tile moves to another account, the tile and its sidebar row read Ended, with no restart buttons, instead of Stopped unexpectedly (seen on Windows, where the session Plyloft ends exits with code 1).
 
-**Verified.** Focused Rust tests for accounts, sharing, Continue on, safety copies and PTYs; the interface tests for the tile and the card. Tier 4 on macOS with real Claude sessions on two accounts: a conversation moved to a busy account and back, written to and rewound while there (one file in the primary's folder throughout), a conversation brought from a busy account, and the whole-folder share once the account was free; quit with no process left.
+**Verified.** Focused Rust tests for accounts, sharing, Continue on, safety copies and PTYs; the interface tests for the tile and the card. Tier 4 on macOS with real Claude sessions on two accounts: a conversation moved to a busy account and back, written to and rewound while there (one file in the primary's folder throughout), a conversation brought from a busy account, and the whole-folder share once the account was free; quit with no process left. The same walk on Windows 11 (hard link and junctions instead of symlinks), with the focused Rust tests run there. Full gate on macOS: vitest and PPVP 11/11.
+
+**Known limits.** On Windows, a Claude session that restarted itself as a child process (after its "fullscreen renderer" choice) reads as having no conversation yet, so Continue on is greyed for that session; a new session is not affected. A conversation shared alone with a busy account uses that account's own project memory until its other sessions are closed.
 
 ## v1.180.0 — Continue a Claude conversation on another of your Claude accounts
 
