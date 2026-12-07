@@ -41,6 +41,11 @@ const ALLOWED: Allowed[] = [
   },
   {
     file: "components/ux/ux.css",
+    selector: ".ux-reading-panel",
+    reason: "the pane divider between Terminals' tiles and the reading panel",
+  },
+  {
+    file: "components/ux/ux.css",
     selector: ".ux-segment + .ux-segment",
     reason: "the hairline between two segments of one control",
   },
