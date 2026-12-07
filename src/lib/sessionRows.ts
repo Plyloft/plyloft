@@ -105,6 +105,8 @@ export type SessionTileInput = {
   /** Terminals block P3: what the session waits on the member for. */
   question?: TileQuestion | null;
   questionResetsAt?: string | null;
+  /** 1.180.1: Continue on {name} is moving it (`tileStatusLine`'s). */
+  moving?: boolean;
 };
 
 /** The fields read from a card. CL-7: the Builder's vendor and the facts
@@ -272,6 +274,7 @@ function tileLine(tile: SessionTileInput, now: number) {
     readiness: tile.readiness,
     lastOutputAt: tile.lastOutputAt,
     question: tile.question,
+    moving: tile.moving,
     now,
   });
 }

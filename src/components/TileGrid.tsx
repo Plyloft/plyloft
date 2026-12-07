@@ -25,6 +25,7 @@ import { useSettings } from "../store/settingsStore";
 import { noSessionsOpenWords, resumableKinds } from "../lib/terminalConversations";
 import { terminalConversations } from "../ipc";
 import { ModeHeader } from "./ModeHeader";
+import { ReadingSplit } from "./ReadingPanel";
 import { EmptyState, MenuButton, MoreMenu, type MenuItem } from "./ux";
 import { CBtn } from "./ui/primitives";
 import { shortcutKeys, type ShortcutId } from "../lib/shortcuts";
@@ -692,6 +693,10 @@ export function TileGrid({ env, workspace }: Props) {
     <main className="tile-grid-wrap">
       {header}
       <ReopenSessionsOffer workspaceId={ws.id} variant="bar" offer={reopenOffer} />
+      {/* 1.180.1: a file a tile's link opened sits on the right of the
+          tiles; the body below is always the split's first child, so no
+          terminal is ever remounted by it. */}
+      <ReadingSplit workspaceId={ws.id} cwd={ws.cwd}>
       <div className="tile-grid-body">
       {/* 1.173.0 A3: Copies is drawn over the grid, which stays mounted and
           only hidden — a terminal is never unmounted to show it. */}
@@ -733,6 +738,7 @@ export function TileGrid({ env, workspace }: Props) {
         <CompareBars workspaceId={ws.id} projectName={ws.name} expandedTileId={expandedTileId} onPairHover={setHoverSlot} />
       )}
       </div>
+      </ReadingSplit>
       {layoutPicker}
       {resumeSheet}
       {newCopySheet}

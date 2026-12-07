@@ -12,6 +12,8 @@ import { continueOn, continueOrResume, useContinueOn } from "../store/continueOn
 import type { ClaudeAccountRow, ShellEnvInfo } from "../ipc";
 import { registerTileScreen, type TileScreenNow } from "../lib/tileScreen";
 import { act, fireEvent, renderUi, screen, waitFor, within } from "./render";
+import { setPlatformForTests } from "../lib/platform";
+import { sessionRows } from "../lib/sessionRows";
 
 // The terminal body is xterm and a PTY: only what the tile hands it matters.
 const seen = vi.hoisted(() => ({ props: [] as Array<{ args?: string[]; account?: string }> }));
@@ -50,7 +52,10 @@ const env: ShellEnvInfo = {
 };
 
 const MAIN = { id: null, name: "Main", signedIn: "unknown", isCurrent: true, folder: null, primary: true };
-const WORK = { id: "acct0001", name: "Work", signedIn: "yes", isCurrent: false, folder: "/w", primary: false };
+// Work's first-time sheet was confirmed before (1.180.1), so a press asks
+// nothing of its own; `WORK_NEW` is the same account before that.
+const WORK = { id: "acct0001", name: "Work", signedIn: "yes", isCurrent: false, folder: "/w", primary: false, continueOnExplained: true };
+const WORK_NEW = { ...WORK, continueOnExplained: false };
 const MAX = { id: "acct0002", name: "Second Max", signedIn: "no", isCurrent: false, folder: "/m", primary: false };
 
 const tiles = () => useTiles.getState().byWorkspace[ws.id]?.tiles ?? [];
@@ -149,7 +154,7 @@ describe("the account chip's menu", () => {
 describe("a press", () => {
   it("asks S5–S8 the first time, and Cancel changes nothing", async () => {
     claudeTile();
-    const r = grid({ continue_on_check: { ...CHECKED, firstTime: true } });
+    const r = grid({ ai_accounts_list: [MAIN, WORK_NEW, MAX], continue_on_check: { ...CHECKED, firstTime: true } });
     const menu = await openMenu();
     const work = within(menu).getByRole("menuitem", { name: "Continue on Work" });
     await waitFor(() => expect((work as HTMLButtonElement).disabled).toBe(false));
@@ -159,9 +164,107 @@ describe("a press", () => {
       "Plyloft closes this session and opens the same conversation on Work, here. From then on it uses Work's subscription.",
     );
     expect(document.body.textContent).toContain("Plyloft keeps a safety copy before each switch.");
+    // S57 (1.180.1).
+    expect(document.body.textContent).toContain(
+      "For this, Main and Work share the conversations of the projects you use Work in: they are kept in Main's folder.",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByText("Continue this conversation on Work?")).toBeNull());
     expect(r.tauri.callsOf("continue_on_close")).toHaveLength(0);
+    expect(r.tauri.callsOf("continue_on_mark_explained")).toHaveLength(0);
+  });
+
+  it("adds S56 to the first-time sheet when the check says the conversation goes on alone, and not otherwise", async () => {
+    const S56 =
+      "Work has other sessions open, so only this conversation is shared for now; until they are closed, it uses Work's own memory for this project.";
+    claudeTile();
+    grid({ continue_on_check: { ...CHECKED, firstTime: true, alone: true } });
+    await pressWork();
+    await waitFor(() => expect(screen.getByText("Continue this conversation on Work?")).toBeTruthy());
+    expect(document.body.textContent).toContain(S56);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByText("Continue this conversation on Work?")).toBeNull());
+  });
+
+  it("leaves S56 out of the first-time sheet when the conversation doesn't go on alone", async () => {
+    claudeTile();
+    grid({ ai_accounts_list: [MAIN, WORK_NEW, MAX], continue_on_check: { ...CHECKED, firstTime: true, alone: false } });
+    await pressWork();
+    await waitFor(() => expect(screen.getByText("Continue this conversation on Work?")).toBeTruthy());
+    expect(document.body.textContent).toContain("Plyloft keeps a safety copy before each switch.");
+    expect(document.body.textContent).not.toContain("only this conversation is shared for now");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByText("Continue this conversation on Work?")).toBeNull());
+  });
+
+  describe("1.180.1: the first-time sheet once per secondary", () => {
+    const SHEET = "Continue this conversation on Work?";
+    const moved = (r: ReturnType<typeof grid>) =>
+      waitFor(() => expect(r.tauri.callsOf("continue_on_link")).toHaveLength(1));
+
+    it("shows for a secondary not explained yet even when its folders are already linked, and records it on confirm", async () => {
+      claudeTile();
+      const r = grid({
+        ai_accounts_list: [MAIN, WORK_NEW, MAX],
+        continue_on_check: CHECKED,
+        continue_on_close: CHECKED,
+        continue_on_link: null,
+        continue_on_mark_explained: [MAIN, WORK, MAX],
+      });
+      await pressWork();
+      await waitFor(() => expect(screen.getByText(SHEET)).toBeTruthy());
+      fireEvent.click(screen.getByRole("button", { name: "Continue on Work" }));
+      await moved(r);
+      expect(r.tauri.callsOf("continue_on_mark_explained").map((c) => c.args)).toEqual([{ accounts: ["acct0001"] }]);
+      await waitFor(() => expect(document.body.textContent).toContain("Now on Work"));
+    });
+
+    it("doesn't show once the secondary is explained, even for a first link", async () => {
+      claudeTile();
+      const r = grid({
+        continue_on_check: { ...CHECKED, firstTime: true },
+        continue_on_close: CHECKED,
+        continue_on_link: null,
+      });
+      await pressWork();
+      await moved(r);
+      expect(screen.queryByText(SHEET)).toBeNull();
+      expect(r.tauri.callsOf("continue_on_mark_explained")).toHaveLength(0);
+    });
+
+    it("shows when the conversation goes on alone (S56), even for a secondary explained before", async () => {
+      claudeTile();
+      const r = grid({ continue_on_check: { ...CHECKED, alone: true }, continue_on_close: CHECKED, continue_on_link: null });
+      await pressWork();
+      await waitFor(() => expect(screen.getByText(SHEET)).toBeTruthy());
+      expect(document.body.textContent).toContain("Work has other sessions open, so only this conversation is shared for now");
+      fireEvent.click(screen.getByRole("button", { name: "Continue on Work" }));
+      await moved(r);
+      // Already explained: nothing more to record.
+      expect(r.tauri.callsOf("continue_on_mark_explained")).toHaveLength(0);
+    });
+
+    it("a mark that fails doesn't stop the move", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        claudeTile();
+        const r = grid({
+          ai_accounts_list: [MAIN, WORK_NEW, MAX],
+          continue_on_check: CHECKED,
+          continue_on_close: CHECKED,
+          continue_on_link: null,
+          continue_on_mark_explained: () => Promise.reject("settings not saved"),
+        });
+        await pressWork();
+        await waitFor(() => expect(screen.getByText(SHEET)).toBeTruthy());
+        fireEvent.click(screen.getByRole("button", { name: "Continue on Work" }));
+        await moved(r);
+        await waitFor(() => expect(tiles()[0].account).toBe("acct0001"));
+        await waitFor(() => expect(warn).toHaveBeenCalled());
+      } finally {
+        warn.mockRestore();
+      }
+    });
   });
 
   it("checks, closes, links, then resumes the same conversation on the target in the same place", async () => {
@@ -412,7 +515,9 @@ describe("a press", () => {
         });
       },
     });
-    const rows = [MAIN, WORK, MAX] as unknown as ClaudeAccountRow[];
+    // Not explained yet: the first press asks; once confirmed, the second
+    // doesn't (1.180.1: once per secondary).
+    const rows = [MAIN, WORK_NEW, MAX] as unknown as ClaudeAccountRow[];
     const work = { account: "acct0001", name: "Work" };
     const tileA = tiles().find((t) => t.id === a)!;
     const tileB = tiles().find((t) => t.id === b)!;
@@ -602,6 +707,81 @@ describe("a press", () => {
       release(CHECKED);
     });
     await waitFor(() => expect(tiles()[0].account).toBe("acct0001"));
+  });
+});
+
+// 1.180.1 (Windows walk): on Windows the old session, ended by Continue on,
+// exits with code 1. Until the tile restarts (or the move fails) that end is
+// the move's own: no "Stopped unexpectedly", no Continue / Start fresh.
+describe("the old session's end while Continue on moves the tile", () => {
+  afterEach(() => setPlatformForTests(null));
+
+  const restartButtons = () => [
+    screen.queryByRole("button", { name: "Continue" }),
+    screen.queryByRole("button", { name: "Start fresh" }),
+  ];
+
+  /** A live tile pressed onto Work, held in S13 "Closing…" until `release`. */
+  async function holdInClose(link: unknown = null) {
+    setPlatformForTests("windows");
+    const id = claudeTile("live");
+    let release: (v: unknown) => void = () => {};
+    grid({
+      continue_on_check: CHECKED,
+      continue_on_close: () => new Promise((resolve) => (release = resolve)),
+      continue_on_link: link,
+    });
+    await pressWork();
+    await waitFor(() => {
+      const sheet = screen.queryByText("Claude is still working. Continue on Work now?");
+      if (sheet) fireEvent.click(screen.getByRole("button", { name: "Continue on Work" }));
+      expect(document.body.textContent).toContain("Closing the session on Main…");
+    });
+    return { id, release: (v: unknown) => release(v) };
+  }
+
+  it("shows no crash and no Continue / Start fresh while the move is at work, then the tile restarts on Work", async () => {
+    const { id, release } = await holdInClose();
+    act(() => useTiles.getState().markExited(id, 1));
+    expect(tiles()[0].status).toBe("crashed");
+    expect(document.body.textContent).not.toContain("Stopped unexpectedly");
+    expect(restartButtons()).toEqual([null, null]);
+    // The sidebar row reads as the header does.
+    const row = sessionRows([{ ...tiles()[0], moving: true }], [])[0];
+    expect(row.state).not.toContain("stopped unexpectedly");
+    expect(row.dot).not.toBe("crashed");
+    act(() => release(CHECKED));
+    await waitFor(() => expect(tiles()[0].account).toBe("acct0001"));
+    expect(document.body.textContent).not.toContain("Stopped unexpectedly");
+  });
+
+  it("gives the ended tile its ways back, as today, once the move failed (S17)", async () => {
+    const { id, release } = await holdInClose(() =>
+      Promise.reject("Plyloft couldn't share this project's conversations with Work. Nothing was moved."),
+    );
+    act(() => useTiles.getState().markExited(id, 1));
+    expect(document.body.textContent).not.toContain("Stopped unexpectedly");
+    act(() => release(CHECKED));
+    const line = await failedLine();
+    expect(within(line).getByRole("button", { name: "Continue on Main" })).toBeTruthy();
+    await waitFor(() => expect(document.body.textContent).toContain("Stopped unexpectedly"));
+    const [cont, fresh] = restartButtons();
+    expect(cont).not.toBeNull();
+    expect(fresh).not.toBeNull();
+    expect(tiles()[0].id).toBe(id);
+  });
+
+  it("an ordinary crash, with no move, still says Stopped unexpectedly with Continue and Start fresh", async () => {
+    setPlatformForTests("windows");
+    const id = claudeTile("live");
+    grid();
+    act(() => useTiles.getState().markExited(id, 1));
+    await waitFor(() => expect(document.body.textContent).toContain("Stopped unexpectedly"));
+    const [cont, fresh] = restartButtons();
+    expect(cont).not.toBeNull();
+    expect(fresh).not.toBeNull();
+    const row = sessionRows([tiles()[0]], [])[0];
+    expect(row.state).toBe("stopped unexpectedly");
   });
 });
 

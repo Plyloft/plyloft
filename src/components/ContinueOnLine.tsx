@@ -7,7 +7,7 @@ import { continueOnLabel, tryAgainLabel } from "../lib/continueOn";
 /**
  * 1.180.0 (E5): under a Claude tile's header, what Continue on {name} is
  * doing (S13) or why it stopped part way: S17 (nothing was moved; the tile
- * offers Continue on {from}; also S15 or S45 found once the old session
+ * offers Continue on {from}; also S15, S45 or S55 found once the old session
  * was already ended) or S18 (Claude on the target didn't open the
  * conversation; Try {to} again, or Continue on {from}). Gone with the next
  * press or a restart (a new tile has none).

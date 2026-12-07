@@ -71,7 +71,7 @@ pub fn init(config_dir: &Path) {
     let _ = UI_THREAD.set(std::thread::current().id());
 }
 
-fn on_ui_thread() -> bool {
+pub(crate) fn on_ui_thread() -> bool {
     UI_THREAD.get() == Some(&std::thread::current().id())
 }
 
@@ -684,6 +684,10 @@ pub struct AccountRow {
     /// its own, or found detached) or `None` (a 1.179.0 account nobody chose
     /// for yet: its row asks once). Always `None` on the primary's row.
     pub uses_main: Option<bool>,
+    /// 1.180.1: Continue on's first-time sheet was confirmed for a move
+    /// involving this secondary (`continueOnExplained`). Always false on the
+    /// primary's row.
+    pub continue_on_explained: bool,
     /// 1.180.0 (E4, S20): how many projects this secondary shares
     /// conversations in with the primary. 0 on the primary's row.
     pub shared_projects: usize,
@@ -706,6 +710,7 @@ pub fn rows_with(
         folder: folder(None),
         primary: true,
         uses_main: None,
+        continue_on_explained: false,
         shared_projects: 0,
     }];
     rows.extend(accounts.accounts.iter().map(|a| AccountRow {
@@ -716,6 +721,7 @@ pub fn rows_with(
         folder: folder(Some(a.id.as_str())),
         primary: false,
         uses_main: a.uses_main,
+        continue_on_explained: a.continue_on_explained,
         shared_projects: 0,
     }));
     rows
@@ -972,13 +978,21 @@ pub fn add_in(store: &SettingsStore, config: &Path, main: Option<&Path>, name: &
                 name,
                 added_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
                 uses_main: Some(!half_done),
+                continue_on_explained: false,
                 extra: serde_json::Map::new(),
             }),
             Err(words) => refused = Some(words),
         }
     });
     match (saved, refused) {
-        (Ok(saved), None) => Ok(Added { saved, id, name, half_done }),
+        (Ok(saved), None) => {
+            // 1.180.1: its plans and file history go with the primary's from
+            // the start, so a first Continue on has nothing of them to move.
+            if let (false, Some(main)) = (half_done, main) {
+                link_side_for_new(config, main, &id);
+            }
+            Ok(Added { saved, id, name, half_done })
+        }
         (Ok(_), Some(words)) | (Err(words), _) => {
             // A half-done link is never deleted under the journal.
             if !half_done {
@@ -1075,6 +1089,52 @@ pub fn use_main_for_new(config_dir: &Path, main: Option<&Path>, id: &str) -> Res
     })
 }
 
+/// 1.180.1: a new account's `plans/` and `file-history/` made links to the
+/// primary's at once. Its folder is new, so nothing moves, and no session
+/// can run on it yet. Never fails the add: what didn't work is logged, and
+/// the share before its first session tries again
+/// (`continue_on::share_ahead`).
+pub fn link_side_for_new(config_dir: &Path, main: &Path, id: &str) {
+    if let Err(error) = share_pair_in(config_dir, main, id).link_conversation_side() {
+        log::warn!("ai_accounts: a new account's plans and file history not shared yet: {}", crate::continue_on::share_error_kind(&error));
+    }
+}
+
+/// 1.180.1: at launch, off the window's thread, each listed secondary
+/// (`ids`) whose `plans/` and `file-history/` aren't links to the primary's
+/// yet gets them linked, when no session runs on it (`sessions`, the count
+/// Continue on uses: `continue_on::sessions_on_secondary`), counted again
+/// under the engine's lock, which is never waited for. So a secondary used
+/// before 1.180.1 has its items moved here, not by a tile's start on the
+/// window's thread (`continue_on::share_ahead` leaves a side holding items
+/// there). One with a change waiting in the journal is left. Never fails:
+/// what didn't happen is logged by kind and left for the next launch or a
+/// start. Gives back how many were linked.
+pub fn link_sides_in(config_dir: &Path, main: &Path, ids: &[String], sessions: impl Fn(&str) -> usize) -> usize {
+    let journal = crate::claude_share::journal_path(config_dir);
+    let mut linked = 0;
+    for id in ids.iter().filter(|id| valid_id(id)) {
+        let pair = share_pair_in(config_dir, main, id);
+        if !pair.account.is_dir()
+            || pair.conversation_side_linked()
+            || crate::claude_share::has_pending(&journal, &pair.account)
+            || sessions(id) > 0
+        {
+            continue;
+        }
+        match pair.try_link_side_when(|| sessions(id) == 0) {
+            Some(Ok(true)) => linked += 1,
+            Some(Ok(false)) => {}
+            None => log::info!("ai_accounts: at launch, {id}'s plans and file history not shared: the engine is busy"),
+            Some(Err(error)) => log::warn!(
+                "ai_accounts: at launch, {id}'s plans and file history not shared: {}",
+                crate::claude_share::error_kind(&error)
+            ),
+        }
+    }
+    linked
+}
+
 /// A new account's folder deleted after S32. One that can't be is logged
 /// and left: it is never listed, and nothing else deletes unlisted folders.
 fn remove_new_folder(config_dir: &Path, id: &str) {
@@ -1124,6 +1184,38 @@ pub fn ai_account_use_main(app: AppHandle, id: String, on: bool) -> Result<Vec<A
     Ok(rows(&saved.ai_accounts.claude))
 }
 
+/// 1.180.1: the person confirmed Continue on's first-time sheet (S5–S8) for
+/// a move involving these secondaries, so it isn't shown for them again
+/// (except with S56). Ids no account has, and `main`, are ignored. Every row
+/// back.
+#[tauri::command(async)]
+pub fn continue_on_mark_explained(app: AppHandle, accounts: Vec<String>) -> Result<Vec<AccountRow>, String> {
+    let store = store(&app)?;
+    let before = store.snapshot();
+    if !mark_explained(&mut before.ai_accounts.claude.clone(), &accounts) {
+        // Nothing to mark: no write.
+        return Ok(rows(&before.ai_accounts.claude));
+    }
+    let saved = store.update(|s| {
+        mark_explained(&mut s.ai_accounts.claude, &accounts);
+    })?;
+    changed(&app, &saved);
+    Ok(rows(&saved.ai_accounts.claude))
+}
+
+/// [`continue_on_mark_explained`]'s core: sets the flag on each listed
+/// account that exists. Gives back whether anything changed.
+pub fn mark_explained(accounts: &mut ClaudeAccountsSettings, ids: &[String]) -> bool {
+    let mut changed = false;
+    for entry in accounts.accounts.iter_mut().filter(|a| ids.iter().any(|id| *id == a.id)) {
+        if !entry.continue_on_explained {
+            entry.continue_on_explained = true;
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// [`ai_account_use_main`] on a given settings store and engine (`pair`:
 /// `None` when the folders can't be told). `running` counts the account's
 /// sessions: once before anything, and again while the engine's lock is held
@@ -1153,7 +1245,7 @@ pub fn use_main_in(
         Ok(true) => {}
         Ok(false) => return Err(sessions_running(started, &entry.name)),
         Err(error) => {
-            log::warn!("ai_accounts: use_main({on}) on {id}: {error}");
+            log::warn!("ai_accounts: use_main({on}) on {id}: {}", crate::claude_share::error_kind(&error));
             return Err(share_refusal(on, &error, &entry.name, &main));
         }
     }
@@ -1167,7 +1259,7 @@ pub fn use_main_in(
         match pair.use_main(!on) {
             Ok(()) => use_main_refusal(on, &entry.name, &main),
             Err(undo) => {
-                log::error!("ai_accounts: use_main({}) on {id} after a failed save: {undo}", !on);
+                log::error!("ai_accounts: use_main({}) on {id} after a failed save: {}", !on, crate::claude_share::error_kind(&undo));
                 share_refusal(on, &undo, &entry.name, &main)
             }
         }
@@ -1202,7 +1294,7 @@ pub fn launch_pass_in(config_dir: &Path, main: &Path, now: chrono::DateTime<chro
     match crate::claude_share::recover(&journal, main, &dirs) {
         Ok(done) => {
             for step in done {
-                log::info!("ai_accounts: launch pass: {step:?}");
+                log::info!("ai_accounts: launch pass: {}", crate::claude_share::recovered_log(&step));
                 if let Recovered::Detached { account } | Recovered::Repaired { account } = step {
                     let id = account.file_name().and_then(|n| n.to_str()).filter(|id| valid_id(id));
                     if let Some(id) = id {
@@ -1211,7 +1303,7 @@ pub fn launch_pass_in(config_dir: &Path, main: &Path, now: chrono::DateTime<chro
                 }
             }
         }
-        Err(error) => log::warn!("ai_accounts: launch pass left for the next launch: {error}"),
+        Err(error) => log::warn!("ai_accounts: launch pass left for the next launch: {}", crate::claude_share::error_kind(&error)),
     }
     match crate::safety_copies::recover_in(config_dir, main) {
         Ok(true) => log::info!("ai_accounts: a stopped Put back was put right"),
@@ -1292,6 +1384,17 @@ pub fn launch_pass<R: Runtime>(app: &AppHandle<R>) {
             }
             Ok(None) => {}
             Err(error) => log::warn!("ai_accounts: usesMain after the launch pass not saved: {error}"),
+        }
+        // 1.180.1: the sides a tile's start on the window's thread leaves
+        // (they hold items), after the journal was put right above.
+        let ids: Vec<String> = store.snapshot().ai_accounts.claude.accounts.iter().map(|a| a.id.clone()).collect();
+        let sessions = |id: &str| {
+            let registry = app.try_state::<crate::pty::PtyRegistry>();
+            crate::continue_on::sessions_on_secondary(registry.as_deref(), id, None, None, None, None)
+        };
+        let linked = link_sides_in(&config, &main, &ids, sessions);
+        if linked > 0 {
+            log::info!("ai_accounts: at launch, {linked} accounts' plans and file history shared");
         }
     });
     if let Err(error) = started {

@@ -1419,10 +1419,21 @@ ends in one of three ways:
 
 **Links in a session.** Web addresses a session prints
 (`http://localhost:5173`, a pull request, a sign-in page) and the paths of
-your project's files (`src/app.ts:12:5`) are links: **⌘-click** (on Windows
-**Ctrl-click**) opens an address in your browser and a file in Code, at its
-line. A plain click still selects text. Only files inside the project are
-links.
+your project's files (`src/app.ts:12:5`) are links, underlined when the
+pointer is on them. One click opens an address in your browser, and a file in
+a reading panel on the right of Terminals, beside the chat: Markdown is shown
+formatted, any other text file as read-only text scrolled to the line the
+session named, with that line marked. The panel follows the file while the
+session changes it. **Open in Code** opens the same file in Code to edit it;
+**×**, or Esc while the panel has the focus, closes it. Clicking another path
+replaces what it shows: one file at a time for each project, kept while you
+move between modes and projects. Drag the edge between the tiles and the
+panel to change its width; Plyloft remembers it. In a narrow window the panel
+takes the whole Terminals area, and the sessions keep running underneath
+until you close it. A file the panel can't show (an image, a binary, over
+1 MB) says **Plyloft can't show this file here.**, with **Open in Code**
+still there. Dragging over a link selects its text and opens nothing. Only
+files inside the project are links.
 
 **What to write on a card.** One result you could check in a few minutes,
 written the way you'd ask a person: what you want to have when it's done,
@@ -2419,9 +2430,11 @@ terminal and a card's Builder say which one they run on.
 **Primary** (it is called Main until you rename it). Plyloft doesn't change
 which subscription that is: to change it, sign in with Claude's own login.
 Every account you add in Plyloft is a **Secondary**. A secondary uses the
-primary's skills, agents, commands, instructions and settings; once you
-continue a conversation on it, it also uses the primary's plans and file
-history, which go with conversations. Three things stay its own: its sign-in, the folders it
+primary's skills, agents, commands, instructions and settings, and its
+plans and file history, which go with conversations. Usually from its first
+session in a project, its conversations there are kept in the primary's
+folder too, so you can continue them on either account. Three things stay
+its own: its sign-in, the folders it
 trusts (Claude asks again, on that account, the first time it opens a
 folder; Plyloft never answers that question for you) and the skills
 claude.ai keeps in sync for that account. It never works the other way
@@ -2444,8 +2457,20 @@ Claude is still working, Plyloft asks first (*Claude is still working.
 Continue on Work now?*): the answer being written stops. If Claude has
 finished but you typed something you haven't sent, it asks *Continue this
 conversation on Work?*. Either way, *What you typed in the box isn't sent.*
-The first time, a sheet says what is shared: from then on the two accounts
-share that project's conversations, which are kept in the primary's folder.
+Plyloft usually shares a project's conversations ahead, when a session
+starts on the secondary there. The first Continue on with each secondary
+account, to it or from it, shows a sheet that says what is shared: the
+primary and that account share the conversations of the projects you use it
+in, which are kept in the primary's folder. Once you continue, the sheet
+isn't shown for that account again.
+If other sessions run on that account, Plyloft doesn't ask you to close
+them: it shares only the conversation you moved, and the sheet says so each
+time (*Work has other sessions open, so only this conversation is shared for
+now; until they are closed, it uses Work's own memory for this project.*).
+The whole project is shared later, once those sessions have closed. Moving
+a conversation back to the primary from a busy secondary moves only that
+conversation into the primary's folder; Plyloft never replaces anything
+there, and if the primary already has a file of the same name, nothing moves.
 The first time Claude runs on an account on this computer, Claude may show
 its own first-run screens before the conversation: answer them in the tile.
 If something goes wrong, nothing moves: the session keeps running where it
@@ -2457,17 +2482,18 @@ the card's copy, Start fresh starts a new conversation in the same copy.
 Both offer only accounts that are signed in. After it, the card builds and
 resumes on the account you picked. Neither ever happens by itself.
 
-**What Plyloft does, and never does.** It acts only when you press. It
-never reads or copies a login: each account signs in with Claude's own
-login and keeps it. It types nothing into Claude and answers no screen of
+**What Plyloft does, and never does.** It moves a conversation only when
+you press. It never reads or copies a login: each account signs in with
+Claude's own login and keeps it. It types nothing into Claude and answers no screen of
 Claude's (a question, a menu, a trust or permission prompt): you do. What
 you do while on a secondary is written in the primary's folder: the
 conversation, its plans and the project's memory, as if you had worked on
 the primary.
 
 **Safety copies.** Before each Continue on to a secondary, Plyloft keeps a
-copy of that project's memory and of the primary's skills. If it can't make
-the copy, nothing moves. **Safety copies…**, in the ⋯ menu of the primary's
+copy of that project's memory and of the primary's skills, and so it does
+before a secondary's own conversations in a project join the primary's. If
+it can't make the copy, nothing moves. **Safety copies…**, in the ⋯ menu of the primary's
 row, lists them by project and date. **Put back…** puts that project's
 memory and the skills in the copy back as they were; what they hold now is
 kept as a new safety copy first. Close the Claude sessions running in

@@ -1,4 +1,4 @@
-// QoL 1.168 (block 4, D6): links in terminal output.
+// QoL 1.168 (block 4, D6): links in terminal output; 1.180.1: one click.
 // Run: node --experimental-strip-types src/lib/terminalLinks.test.ts
 import assert from "node:assert/strict";
 import { fileUrlPath, findPaths, findUrls, isWebUrl, linkHint, opensLink, osc8Hint } from "./terminalLinks.ts";
@@ -74,17 +74,27 @@ assert.equal(fileUrlPath("https://a.dev", false), null);
 assert.equal(isWebUrl("https://a.dev"), true);
 assert.equal(isWebUrl("javascript:alert(1)"), false);
 
-// ⌘-click on the Mac, Ctrl-click on Windows; a plain click selects.
-assert.equal(opensLink({ metaKey: true, ctrlKey: false }, false), true);
-assert.equal(opensLink({ metaKey: false, ctrlKey: false }, false), false);
-assert.equal(opensLink({ metaKey: false, ctrlKey: true }, false), false);
-assert.equal(opensLink({ metaKey: false, ctrlKey: true }, true), true);
-assert.equal(linkHint("url", false), "⌘-click to open in the browser");
-assert.equal(linkHint("path", true), "Ctrl-click to open in Code");
+// 1.180.1: one plain click opens (⌘- or Ctrl-click too); the end of a drag
+// that selected text, or another button, opens nothing.
+assert.equal(opensLink({ button: 0 }, false), true);
+assert.equal(opensLink({}, false), true);
+assert.equal(opensLink({ button: 0 }, true), false);
+assert.equal(opensLink({ button: 2 }, false), false);
+{
+  const cmdClick = { metaKey: true, ctrlKey: false, button: 0 };
+  const ctrlClick = { metaKey: false, ctrlKey: true, button: 0 };
+  assert.equal(opensLink(cmdClick, false), true);
+  assert.equal(opensLink(ctrlClick, false), true);
+}
+// The same words on the Mac and on Windows.
+assert.equal(linkHint("url"), "Click to open in the browser");
+assert.equal(linkHint("path"), "Click to open beside the chat");
 
 // A hover hint only where a click would open something.
-assert.equal(osc8Hint("https://a.dev", false), "⌘-click to open in the browser");
-assert.equal(osc8Hint("file:///w/a.ts", false), "⌘-click to open in Code");
+assert.equal(osc8Hint("https://a.dev", false), "Click to open in the browser");
+assert.equal(osc8Hint("https://a.dev", true), "Click to open in the browser");
+assert.equal(osc8Hint("file:///w/a.ts", false), "Click to open beside the chat");
+assert.equal(osc8Hint("file:///C:/app/a.ts", true), "Click to open beside the chat");
 assert.equal(osc8Hint("mailto:me@x.dev", false), null);
 assert.equal(osc8Hint("vscode://file/x", false), null);
 

@@ -4,7 +4,9 @@
  * file paths (`src/app.ts:12:5`, `./notes.md`, `C:\app\main.rs(3,1)`). Found
  * here, in plain text; a path is a link only once the backend says it is a
  * file inside the workspace (`terminal_link_target`). Pure, so node runs its
- * tests (`terminalLinks.test.ts`).
+ * tests (`terminalLinks.test.ts`). From 1.180.1 one plain click opens a link:
+ * a web address in the browser, a path in the reading panel beside the
+ * Terminals tiles (`ReadingPanel`).
  */
 
 export interface FoundLink {
@@ -146,21 +148,22 @@ export function isWebUrl(url: string): boolean {
   return /^https?:\/\//i.test(url);
 }
 
-/** A link opens on ⌘-click on the Mac and Ctrl-click on Windows, as in the
- *  terminals people know, so a plain click can still select and focus. */
-export function opensLink(e: { metaKey: boolean; ctrlKey: boolean }, windows: boolean): boolean {
-  return windows ? e.ctrlKey : e.metaKey;
+/** 1.180.1: one plain click opens a link (a ⌘- or Ctrl-click too). Only
+ *  the primary button, and never the end of a drag that selected text: a
+ *  press that leaves a selection was selecting, not clicking. */
+export function opensLink(e: { button?: number }, selecting: boolean): boolean {
+  return (e.button ?? 0) === 0 && !selecting;
 }
 
 /** What hovering an OSC 8 link says, or null where nothing would open it
  *  (`mailto:`, `vscode:`, a share). */
 export function osc8Hint(url: string, windows: boolean): string | null {
-  if (isWebUrl(url)) return linkHint("url", windows);
-  return fileUrlPath(url, windows) ? linkHint("path", windows) : null;
+  if (isWebUrl(url)) return linkHint("url");
+  return fileUrlPath(url, windows) ? linkHint("path") : null;
 }
 
-/** What hovering a link says. */
-export function linkHint(kind: "url" | "path", windows: boolean): string {
-  const key = windows ? "Ctrl-click" : "⌘-click";
-  return kind === "url" ? `${key} to open in the browser` : `${key} to open in Code`;
+/** What hovering a link says, the same on the Mac and on Windows (1.180.1):
+ *  a path opens in the reading panel beside the tiles. */
+export function linkHint(kind: "url" | "path"): string {
+  return kind === "url" ? "Click to open in the browser" : "Click to open beside the chat";
 }

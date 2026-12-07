@@ -14,16 +14,21 @@ import {
 } from "../lib/terminalLinks";
 import { pushToast } from "../store/toastStore";
 import { linkDidNotOpen } from "../lib/linkToast";
-import { openCenterMode } from "../store/uiStore";
+import { openCenterMode, useUi } from "../store/uiStore";
 
 /**
  * QoL 1.168 (block 4, D6): clickable links in a Terminals tile. A web address
  * opens in the browser through `open_web_link` (http and https only, as
  * every other link in Plyloft); a file path — relative to the tile's folder,
- * or absolute, with the line and column a tool printed — opens in Code at
- * that line, only when the backend says it is a file inside the workspace
- * (`terminal_link_target`). ⌘-click on the Mac, Ctrl-click on Windows; a plain
- * click still selects. OSC 8 hyperlinks (`linkHandler`) follow the same rules.
+ * or absolute, with the line and column a tool printed — opens at that line
+ * (in Code before 1.180.1), only when the backend says it is a file inside the workspace
+ * (`terminal_link_target`). OSC 8 hyperlinks (`linkHandler`) follow the
+ * same rules.
+ *
+ * 1.180.1 (a file beside the chat): one plain click opens a link (⌘- or
+ * Ctrl-click too), and a path opens in the reading panel on the right of
+ * that workspace's tiles (`ReadingPanel`), not in Code: the chat stays in
+ * view. A drag that selected text is not a click: nothing opens.
  */
 
 /** A path's answer is kept this long: a file the session creates becomes a
@@ -48,7 +53,8 @@ function linkTarget(workspaceId: string, cwd: string, path: string): Promise<str
   return target;
 }
 
-/** Open `path` in Code, on its line (and column) when one was printed. */
+/** Open `path` in Code, on its line (and column) when one was printed: the
+ *  reading panel's Open in Code. */
 export async function openFileAtLine(workspaceId: string, path: string, line?: number, col?: number): Promise<void> {
   if (!(await openInEditor(workspaceId, path))) return;
   openCenterMode(workspaceId, "code");
@@ -66,6 +72,12 @@ export async function openFileAtLine(workspaceId: string, path: string, line?: n
  *  the browser; one it didn't take is E10's one form (TX6). */
 function openUrl(url: string): void {
   void openWebLink(url).catch((e: unknown) => pushToast(linkDidNotOpen(url, e)));
+}
+
+/** 1.180.1: a workspace file in the reading panel beside that workspace's
+ *  tiles, at the line (and column) a tool printed. */
+function openBeside(workspaceId: string, path: string, line?: number, col?: number): void {
+  useUi.getState().openReadingPanel(workspaceId, path, line, col);
 }
 
 /** The text of the logical line through buffer row `row0` (0-based), with
@@ -112,8 +124,11 @@ export function installTerminalLinks(
 ): IDisposable {
   const windows = isWindows();
   const hint = (kind: "url" | "path") => {
-    if (term.element) term.element.title = linkHint(kind, windows);
+    if (term.element) term.element.title = linkHint(kind);
   };
+  // The press that ends a drag over a link activates it too: a selection
+  // there means the person was selecting text.
+  const selecting = () => term.hasSelection?.() ?? false;
   const unhint = () => {
     if (term.element) term.element.title = "";
   };
@@ -139,7 +154,7 @@ export function installTerminalLinks(
           text: u.text,
           decorations: { underline: true, pointerCursor: true },
           activate: (e, url) => {
-            if (opensLink(e, windows)) openUrl(url);
+            if (opensLink(e, selecting())) openUrl(url);
           },
           hover: () => hint("url"),
           leave: unhint,
@@ -160,7 +175,7 @@ export function installTerminalLinks(
             text: p.text,
             decorations: { underline: true, pointerCursor: true },
             activate: (e) => {
-              if (opensLink(e, windows)) void openFileAtLine(workspaceId, target, p.line, p.col);
+              if (opensLink(e, selecting())) openBeside(workspaceId, target, p.line, p.col);
             },
             hover: () => hint("path"),
             leave: unhint,
@@ -175,14 +190,14 @@ export function installTerminalLinks(
   term.options.linkHandler = {
     allowNonHttpProtocols: true,
     activate: (e, url) => {
-      if (!opensLink(e, windows)) return;
+      if (!opensLink(e, selecting())) return;
       if (isWebUrl(url)) return openUrl(url);
       const path = fileUrlPath(url, windows);
       if (!path) return;
       const { workspaceId, cwd } = ctx();
       if (!workspaceId) return;
       void linkTarget(workspaceId, cwd, path).then((target) => {
-        if (target) void openFileAtLine(workspaceId, target);
+        if (target) openBeside(workspaceId, target);
       });
     },
     hover: (_e, url) => {
@@ -195,7 +210,7 @@ export function installTerminalLinks(
   // Lane-1 Mac walk: xterm asks the providers once per row the mouse is on
   // and keeps the answer until the mouse changes row. Output that lands
   // under a resting mouse (`echo https://…` printed on the row it sits on)
-  // was never asked about: no underline, ⌘-click did nothing. New output
+  // was never asked about: no underline, a click did nothing. New output
   // drops that answer, so the next move asks again.
   const parsed = term.onWriteParsed?.(() => forgetLinkRow(term));
 

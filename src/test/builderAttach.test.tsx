@@ -8,6 +8,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { BuilderSession } from "../components/BuilderSession";
 import { useBuilder } from "../store/builderStore";
+import { useBuilderContinueOn } from "../store/builderContinueOnActions";
 import { act, renderUi, waitFor } from "./render";
 
 const written: string[] = [];
@@ -140,6 +141,27 @@ describe("the Builder terminal's attach", () => {
     expect(closedLine()).toBeNull();
     // The new session's own end is.
     await act(async () => view.tauri.emit("pty://exit", { id: "pty-2", code: 0 }));
+    await waitFor(() => expect(closedLine()).not.toBeNull());
+  });
+
+  // 1.180.1 (Windows walk): the old session Continue on ends exits with code
+  // 1 on Windows. While the move is at work, that end is the move's own.
+  it("says no session closed and no exit code while Continue on moves the Builder; a failed move says it again", async () => {
+    const view = mount(() => body("", 0));
+    await waitFor(() => expect(view.tauri.callsOf("builder_read_capture")).toHaveLength(1));
+    const closedLine = () => view.queryByText(/Session closed\. Resume to continue/);
+    act(() => useBuilderContinueOn.getState().set("c1", { working: "Closing the session on Main…" }));
+    await act(async () => view.tauri.emit("pty://exit", { id: "pty-1", code: 1 }));
+    await waitFor(() => expect(written.join("")).toContain("[builder session ended]"));
+    expect(written.join("")).not.toContain("(code 1)");
+    expect(closedLine()).toBeNull();
+    // The move stopped (S17): the card's line offers the ways back, and the
+    // ended session says so again, as today.
+    act(() =>
+      useBuilderContinueOn.getState().set("c1", {
+        failed: { words: "Nothing was moved.", from: { account: "main", name: "Main" } },
+      }),
+    );
     await waitFor(() => expect(closedLine()).not.toBeNull());
   });
 

@@ -12,6 +12,7 @@ fn entry(id: &str, name: &str) -> AiAccountEntry {
         name: name.into(),
         added_at: "2026-11-27T10:00:00.000Z".into(),
         uses_main: None,
+        continue_on_explained: false,
         extra: serde_json::Map::new(),
     }
 }
@@ -277,6 +278,8 @@ fn rows_put_main_first_and_mark_where_new_sessions_start() {
             // A 1.179.0 account nobody chose for yet: absent, not `false`.
             "usesMain": null,
             "sharedProjects": 0,
+            // 1.180.1: the first-time sheet wasn't confirmed for it yet.
+            "continueOnExplained": false,
         })
     );
     assert_eq!(serde_json::to_value(&rows[0]).unwrap()["id"], serde_json::Value::Null);
@@ -763,6 +766,54 @@ fn the_launch_pass_sets_an_unreadable_journal_aside_and_names_what_it_turned_off
     assert!(launch_pass_in(config.path(), main.path(), chrono::Utc::now()).detached.is_empty());
 }
 
+/// 1.180.1 review: at launch (off the window's thread), each listed
+/// secondary whose plans and file history aren't linked yet gets them
+/// linked, items moved into the primary's, unless a session runs on it (also
+/// one counted only under the engine's lock); unlisted folders are left.
+#[test]
+fn the_launch_links_the_plans_and_file_history_of_secondaries_with_no_session() {
+    let own = crate::claude_share::test_lock::own_for_this_thread();
+    let config = tempfile::tempdir().unwrap();
+    let main = fake_main();
+    let ids: Vec<String> = ["a1b2c3d4", "b1b2c3d4", "c1b2c3d4"].iter().map(|s| s.to_string()).collect();
+    for id in ["a1b2c3d4", "b1b2c3d4", "c1b2c3d4", "d1b2c3d4"] {
+        let account = create_folder_in(config.path(), id).unwrap();
+        std::fs::create_dir_all(account.join("plans")).unwrap();
+        std::fs::write(account.join("plans").join(format!("plan-{id}.md")), id.as_bytes()).unwrap();
+        std::fs::create_dir_all(account.join("file-history").join(format!("conv-{id}"))).unwrap();
+    }
+    let linked = |id: &str| share_pair_in(config.path(), main.path(), id).conversation_side_linked();
+    // b has a session; c gets one between the first count and the lock's.
+    let looks_c = std::cell::Cell::new(0);
+    let sessions = |id: &str| match id {
+        "b1b2c3d4" => 1,
+        "c1b2c3d4" => {
+            looks_c.set(looks_c.get() + 1);
+            usize::from(looks_c.get() > 1)
+        }
+        _ => 0,
+    };
+    let only_listed = &ids[..];
+    assert_eq!(link_sides_in(config.path(), main.path(), only_listed, sessions), 1);
+    assert!(linked("a1b2c3d4"));
+    assert_eq!(std::fs::read_to_string(main.path().join("plans").join("plan-a1b2c3d4.md")).unwrap(), "a1b2c3d4");
+    assert!(main.path().join("file-history").join("conv-a1b2c3d4").is_dir());
+    assert!(!linked("b1b2c3d4"), "a session runs on it");
+    assert!(!linked("c1b2c3d4"), "counted again under the lock");
+    assert!(!linked("d1b2c3d4"), "not listed");
+    let b = claude_accounts_root(config.path()).join("b1b2c3d4");
+    assert!(b.join("plans").join("plan-b1b2c3d4.md").is_file(), "nothing of b moved");
+    // A busy engine is never waited for: nothing done.
+    {
+        let _busy = own.lock().unwrap();
+        assert_eq!(link_sides_in(config.path(), main.path(), only_listed, |_| 0), 0);
+    }
+    // The next launch, with no session: the rest; one already linked is left.
+    assert_eq!(link_sides_in(config.path(), main.path(), only_listed, |_| 0), 2);
+    assert!(linked("b1b2c3d4") && linked("c1b2c3d4"));
+    assert_eq!(link_sides_in(config.path(), main.path(), only_listed, |_| 0), 0);
+}
+
 // ── 1.180.0 (E4), review round 4 ───────────────────────────────────────
 
 /// A settings store in `dir` listing `accounts`.
@@ -973,6 +1024,44 @@ fn an_add_that_can_t_link_leaves_no_folder_and_no_account() {
     assert!(store.snapshot().ai_accounts.claude.accounts.is_empty(), "nothing listed");
 }
 
+/// 1.180.1: a new account's `plans/` and `file-history/` link to the
+/// primary's when it is added, so a first Continue on has nothing of them to
+/// move (and no session elsewhere on it can refuse it).
+#[test]
+fn an_added_account_shares_plans_and_file_history_at_once() {
+    crate::claude_share::test_lock::own_for_this_thread();
+    let config = tempfile::tempdir().unwrap();
+    let settings = tempfile::tempdir().unwrap();
+    let main = fake_main();
+    let store = store_with(settings.path(), Vec::new());
+    let added = add_in(&store, config.path(), Some(main.path()), "Work").unwrap();
+    assert!(!added.half_done);
+    let pair = share_pair_in(config.path(), main.path(), &added.id);
+    assert!(pair.conversation_side_linked(), "plans/ and file-history/ link to the primary's");
+    assert!(main.path().join("plans").is_dir() && main.path().join("file-history").is_dir());
+    assert_eq!(pair.project_state("-tmp-proj"), crate::claude_share::KeyState::Absent, "no project is linked by an add");
+}
+
+/// The side's link failing never fails the add: logged, left for the share
+/// ahead of its first session.
+#[test]
+fn an_add_whose_plans_can_t_be_linked_still_adds_the_account() {
+    crate::claude_share::test_lock::own_for_this_thread();
+    let config = tempfile::tempdir().unwrap();
+    let settings = tempfile::tempdir().unwrap();
+    let main = fake_main();
+    // The primary's `plans` is a file: that half can't be linked.
+    std::fs::write(main.path().join("plans"), b"not a folder").unwrap();
+    let store = store_with(settings.path(), Vec::new());
+    let added = add_in(&store, config.path(), Some(main.path()), "Work").unwrap();
+    assert!(find(&store.snapshot().ai_accounts.claude, &added.id).is_some(), "listed");
+    assert!(!share_pair_in(config.path(), main.path(), &added.id).conversation_side_linked());
+    assert!(!crate::claude_share::has_pending(
+        &crate::claude_share::journal_path(config.path()),
+        &claude_accounts_root(config.path()).join(&added.id)
+    ));
+}
+
 /// The launch pass saves `usesMain`: false for the account it turned off
 /// (written to the file), the folder's state where the two disagree, and
 /// an absent one on its own things stays absent. A second launch saves
@@ -1038,4 +1127,24 @@ fn removing_a_secondary_with_junctions_leaves_the_primary_as_it_was_on_windows()
     remove_folder_in(config.path(), "a1b2c3d4").unwrap();
     assert!(!dir.exists());
     assert_eq!(snapshot(main.path()), before, "nothing of the primary's went");
+}
+
+/// 1.180.1: Continue on's first-time sheet confirmed marks only the listed
+/// accounts that exist; `main` and unknown ids are ignored, and a second
+/// mark changes nothing.
+#[test]
+fn mark_explained_sets_only_listed_existing_accounts() {
+    let mut list = accounts(&[("a1b2c3d4", "Work"), ("b1b2c3d4", "Home")]);
+    let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert!(!mark_explained(&mut list, &ids(&["main", "ffffffff"])), "nothing to mark");
+    assert!(list.accounts.iter().all(|a| !a.continue_on_explained));
+
+    assert!(mark_explained(&mut list, &ids(&["main", "a1b2c3d4", "ffffffff"])));
+    assert!(list.accounts[0].continue_on_explained);
+    assert!(!list.accounts[1].continue_on_explained, "an account not listed is left");
+    assert!(!mark_explained(&mut list, &ids(&["a1b2c3d4"])), "already marked: no change");
+
+    let rows = rows_with(&list, |_: Option<&str>| None::<std::path::PathBuf>, |_: Option<&str>| SignedIn::No);
+    let flags: Vec<bool> = rows.iter().map(|r| r.continue_on_explained).collect();
+    assert_eq!(flags, vec![false, true, false], "the primary's row is never marked");
 }

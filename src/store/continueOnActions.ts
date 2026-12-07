@@ -1,9 +1,11 @@
 // 1.180.0 (E5): Continue on {name} on a Claude terminal tile — the steps, in
 // the order the plan fixes (PLAN-1180 E5, D2), each only on the person's
 // press:
-//   1. `continue_on_check` (S3, S4, S15, S17, S45: a toast, nothing changed);
-//   2. the sheets: S5–S8 the first time a secondary shares this project,
-//      S9–S12 when Claude is working or text is typed;
+//   1. `continue_on_check` (S3, S4, S15, S17: a toast, nothing
+//      changed);
+//   2. the sheets: S5–S8 at the first Continue on involving a secondary
+//      (once per secondary, recorded on confirm; always with S56), S9–S12
+//      when Claude is working or text is typed;
 //   3. S13 "Closing the session on {from}…", `continue_on_close`: the safety
 //      copy, then the old session ended and waited for (S44, S16: a toast,
 //      nothing changed and it keeps running);
@@ -41,12 +43,14 @@ import {
   draftKnown,
   draftSheet,
   firstTimeSheet,
+  involvedSecondaries,
   notClosedWords,
   notSharedWords,
   nowOnToast,
   openingWords,
   refusalWords,
   sheetsFor,
+  showsFirstTimeSheet,
   workingSheet,
   type ScreenDraft,
 } from "../lib/continueOn";
@@ -57,6 +61,7 @@ import { useTiles, type Tile } from "./tileStore";
 import { focusTile, tileAsksOnlyForDraft, tileCloseAsks } from "./tileActions";
 import { tileNow } from "./tileRestart";
 import { useCompare } from "./compareStore";
+import { markContinueOnExplained, useClaudeAccounts } from "./claudeAccountsStore";
 
 /** W2 (owner 2026-12-03): what the tile's live screen says of its box now,
  *  read the way Compare reads it. Only two flags are kept, never the text;
@@ -349,7 +354,10 @@ async function run(start: Tile, to: ContinueSide, rows: readonly ClaudeAccountRo
   const draftOnly = asks && !asking && tileAsksOnlyForDraft(latest, latest.status);
   const main = accountName(rows, null) ?? "Main";
   const secondary = to.account === MAIN_ACCOUNT_ID ? from.name : to.name;
-  const sheets = sheetsFor({ firstTime: checked.firstTime, live, asks });
+  // 1.180.1: the first-time sheet once per secondary (and always with S56).
+  const secondaries = involvedSecondaries(rows, checked.from, to.account, useClaudeAccounts.getState().explainedHere);
+  const first = showsFirstTimeSheet({ firstTime: checked.firstTime, alone: checked.alone === true, secondaries });
+  const sheets = sheetsFor({ first, live, asks });
   if (sheets.length > 0 && useConfirmSheet.getState().hosts === 0) {
     // No sheet can be asked: that is not the member saying no. Nothing
     // changed, and the toast says so.
@@ -360,11 +368,12 @@ async function run(start: Tile, to: ContinueSide, rows: readonly ClaudeAccountRo
   for (const sheet of sheets) {
     const words =
       sheet === "first"
-        ? firstTimeSheet(to.name, main, secondary)
+        ? firstTimeSheet(to.name, main, secondary, checked.alone === true)
         : draftOnly
           ? draftSheet(to.name)
           : workingSheet(to.name, draftKnown(latest.inputDraft, liveScreen, asking));
     if (!(await confirmSheet({ ...words, asIs: true }))) return null;
+    if (sheet === "first") markContinueOnExplained(secondaries.filter((s) => !s.explained).map((s) => s.id));
   }
 
   // 3. Safety copy, then the session on the old account ended and waited for.

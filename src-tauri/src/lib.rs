@@ -2148,6 +2148,7 @@ pub fn run() {
             ai_accounts::ai_account_remove_blocked,
             ai_accounts::ai_account_show_folder,
             ai_accounts::ai_account_use_main,
+            ai_accounts::continue_on_mark_explained,
             safety_copy_commands::safety_copies_list,
             safety_copy_commands::safety_copy_put_back,
             continue_on::continue_on_has_conversation,

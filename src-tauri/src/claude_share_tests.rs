@@ -443,9 +443,10 @@ fn a_journal_that_cant_be_read_is_set_aside_and_the_launch_goes_on() {
 #[test]
 fn a_journal_from_a_newer_plyloft_that_parses_is_left_as_it_is() {
     let fx = Fx::new();
-    let text = r#"{"version":2,"steps":[],"later":true}"#;
+    // 1.180.1 reads versions 1 and 2; 3 is a newer Plyloft's.
+    let text = r#"{"version":3,"steps":[],"later":true}"#;
     write(&fx.journal, text);
-    assert_eq!(fx.recover(), Ok(vec![Recovered::JournalNewer { version: 2 }]));
+    assert_eq!(fx.recover(), Ok(vec![Recovered::JournalNewer { version: 3 }]));
     assert_eq!(read(&fx.journal), text, "untouched");
     assert!(has_pending(&fx.journal, &fx.account), "E4 refuses Remove while it is there");
     assert_eq!(fx.pair().link_projects(&keys(&["-k1"])), Err(ShareError::Pending));
@@ -1217,4 +1218,544 @@ fn a_repair_removes_only_what_plyloft_recorded() {
     assert!(is_link(&fx.mine("skills/manual")), "left where it is");
     assert_eq!(read(&fx.mine("agents/a.md")), "agent a", "left where it is");
     assert_eq!(read(&fx.mine("skills/mine/SKILL.md")), "my skill", "the set-aside one is back");
+}
+
+// ── 1.180.1: one conversation alone ───────────────────────────────────
+
+const ID: &str = "conv-a1";
+const PLAN: &str = "plans/brave-fox-of-conv-a1.md";
+
+/// The conversation `ID` in the primary's folder: its transcript, its own
+/// folder, its file history and its plan; and a plan of another one.
+fn conversation_in_main(fx: &Fx) {
+    write(&fx.primary("projects/-k1/conv-a1.jsonl"), "line 1\n");
+    write(&fx.primary("projects/-k1/conv-a1/subagents/s.jsonl"), "sub");
+    write(&fx.primary("file-history/conv-a1/f@v1"), "v1");
+    write(&fx.primary(PLAN), "the plan");
+    write(&fx.primary("plans/other-plan.md"), "not this one");
+}
+
+/// A secondary busy in the project: its own conversation, memory and plan.
+fn busy_secondary(fx: &Fx) {
+    write(&fx.mine("projects/-k1/own.jsonl"), "its own");
+    write(&fx.mine("projects/-k1/memory/MEMORY.md"), "its own memory");
+    write(&fx.mine("plans/its-plan.md"), "its own plan");
+}
+
+fn alone_names(fx: &Fx) -> usize {
+    fx.pair().read_state().unwrap().alone_entries().count()
+}
+
+fn record_version(fx: &Fx) -> u64 {
+    let v: serde_json::Value = serde_json::from_slice(&fs::read(fx.mine(STATE_FILE)).unwrap()).unwrap();
+    v["version"].as_u64().unwrap()
+}
+
+#[test]
+fn d1_a_busy_secondary_reaches_one_conversation_by_names_of_its_own() {
+    let fx = Fx::new();
+    conversation_in_main(&fx);
+    busy_secondary(&fx);
+    let main_before = fx.main_view();
+    fx.pair().link_alone(&keys(&["-k1"]), ID).unwrap();
+    // Claude on the secondary finds it, and everything that goes with it.
+    let found = crate::claude_session::find_transcript(&fx.account, ID).expect("reached from the secondary");
+    assert_eq!(read(&found), "line 1\n");
+    assert!(reaches(&fx.mine("projects/-k1/conv-a1.jsonl"), &fx.primary("projects/-k1/conv-a1.jsonl")));
+    assert!(points_to(&fx.mine("projects/-k1/conv-a1"), &fx.primary("projects/-k1/conv-a1")));
+    assert!(points_to(&fx.mine("file-history/conv-a1"), &fx.primary("file-history/conv-a1")));
+    assert!(reaches(&fx.mine(PLAN), &fx.primary(PLAN)));
+    assert_eq!(read(&fx.mine("projects/-k1/conv-a1/subagents/s.jsonl")), "sub");
+    assert!(!exists_here(&fx.mine("plans/other-plan.md")), "another conversation's plan isn't reached");
+    // Its own stays its own: its folder for the project isn't moved.
+    assert_eq!(fx.pair().project_state("-k1"), KeyState::Own);
+    assert_eq!(read(&fx.mine("projects/-k1/memory/MEMORY.md")), "its own memory");
+    assert_eq!(read(&fx.mine("projects/-k1/own.jsonl")), "its own");
+    assert_eq!(read(&fx.mine("plans/its-plan.md")), "its own plan");
+    assert!(!fx.pair().conversation_side_linked());
+    // The primary: not a thing changed (its folders were there already).
+    assert_eq!(fx.main_view(), main_before);
+    // Claude appending through the secondary's name writes the primary's file.
+    fs::OpenOptions::new()
+        .append(true)
+        .open(fx.mine("projects/-k1/conv-a1.jsonl"))
+        .unwrap()
+        .write_all(b"line 2\n")
+        .unwrap();
+    assert_eq!(read(&fx.primary("projects/-k1/conv-a1.jsonl")), "line 1\nline 2\n");
+    // Recorded, as a version-2 record (1.180.0 leaves it as a newer one's).
+    assert_eq!(alone_names(&fx), 4);
+    assert_eq!(record_version(&fx), 2);
+    assert!(!fx.journal.exists(), "no journal: the record is written before the names");
+}
+
+#[test]
+fn d1_makes_the_primarys_empty_folders_only_when_absent() {
+    let fx = Fx::new();
+    write(&fx.primary("projects/-k1/conv-a1.jsonl"), "line 1\n");
+    fx.pair().link_alone(&keys(&["-k1"]), ID).unwrap();
+    assert!(fx.primary("projects/-k1/conv-a1").is_dir());
+    assert!(fx.primary("file-history/conv-a1").is_dir());
+    assert!(points_to(&fx.mine("file-history/conv-a1"), &fx.primary("file-history/conv-a1")));
+}
+
+#[test]
+fn d1_the_names_are_recorded_before_they_are_made() {
+    let fx = Fx::new();
+    conversation_in_main(&fx);
+    busy_secondary(&fx);
+    // A quit at the first step after the record (0 is the record's write).
+    test_hooks::arm(1, true);
+    assert!(fx.pair().link_alone(&keys(&["-k1"]), ID).is_err());
+    test_hooks::disarm();
+    assert_eq!(alone_names(&fx), 4, "recorded");
+    assert!(!exists_here(&fx.mine("projects/-k1/conv-a1")), "none made yet");
+    assert!(!exists_here(&fx.mine("projects/-k1/conv-a1.jsonl")));
+    // The launch pass lets go of the names that aren't there.
+    let main_before = fx.main_view();
+    let recovered = fx.recover().unwrap();
+    assert_eq!(recovered, vec![Recovered::NamesDropped { account: fx.account.clone(), count: 4 }]);
+    assert_eq!(alone_names(&fx), 0);
+    assert_eq!(fx.main_view(), main_before);
+}
+
+#[test]
+fn d1_a_failure_part_way_removes_the_names_made_and_their_record() {
+    let mut n = 1;
+    loop {
+        let fx = Fx::new();
+        conversation_in_main(&fx);
+        busy_secondary(&fx);
+        let main_before = fx.main_view();
+        let account_before = fx.account_view();
+        test_hooks::arm(n, false);
+        let result = fx.pair().link_alone(&keys(&["-k1"]), ID);
+        let fired = test_hooks::fired();
+        test_hooks::disarm();
+        if !fired {
+            assert_eq!(result, Ok(()));
+            break;
+        }
+        assert!(matches!(result, Err(ShareError::Failed(_))), "step {n}: {result:?}");
+        assert_eq!(alone_names(&fx), 0, "step {n}");
+        let account_now: Vec<String> = fx.account_view().into_iter().filter(|l| !l.contains(STATE_FILE)).collect();
+        let account_then: Vec<String> = account_before.into_iter().filter(|l| !l.contains(STATE_FILE)).collect();
+        // Folders made for the names (`file-history/`) may stay, empty.
+        let made_folders = |l: &String| l.ends_with("file-history/");
+        assert_eq!(
+            account_now.iter().filter(|l| !made_folders(l)).collect::<Vec<_>>(),
+            account_then.iter().filter(|l| !made_folders(l)).collect::<Vec<_>>(),
+            "step {n}"
+        );
+        assert_eq!(fx.main_view(), main_before, "step {n}");
+        n += 1;
+    }
+    assert!(n > 3, "every step was tried ({n})");
+}
+
+#[test]
+fn d1_a_name_already_taken_refuses_it_all_and_leaves_nothing() {
+    let fx = Fx::new();
+    conversation_in_main(&fx);
+    busy_secondary(&fx);
+    // The secondary has a file history of its own for this conversation.
+    write(&fx.mine("file-history/conv-a1/f@v0"), "its own");
+    let before = fx.all();
+    assert_eq!(
+        fx.pair().link_alone(&keys(&["-k1"]), ID),
+        Err(ShareError::Clash(fx.mine("file-history/conv-a1")))
+    );
+    assert_eq!(fx.all(), before, "nothing made, nothing recorded");
+}
+
+#[test]
+fn d1_a_press_again_is_harmless() {
+    let fx = Fx::new();
+    conversation_in_main(&fx);
+    busy_secondary(&fx);
+    fx.pair().link_alone(&keys(&["-k1"]), ID).unwrap();
+    let all = fx.all();
+    fx.pair().link_alone(&keys(&["-k1"]), ID).unwrap();
+    assert_eq!(fx.all(), all);
+    assert_eq!(alone_names(&fx), 4);
+}
+
+/// 1.180.1 review: a name recorded toward a target since gone (another key
+/// of the primary's) is replaced by the new one, not kept beside it, so the
+/// record says what the name reaches and a later whole-folder share goes
+/// through.
+#[test]
+fn d1_a_name_recorded_toward_another_target_is_replaced_in_the_record() {
+    let fx = Fx::new();
+    conversation_in_main(&fx);
+    busy_secondary(&fx);
+    let rel = "projects/-k1/conv-a1.jsonl";
+    let old = AloneEntry { rel: rel.into(), target: "projects/-old/conv-a1.jsonl".into(), kind: EntryKind::File };
+    let state = State {
+        conversations: vec![Alone { key: "-old".into(), id: ID.into(), entries: vec![old] }],
+        ..State::default()
+    };
+    fx.pair().write_state(&state).unwrap();
+    fx.pair().link_alone(&keys(&["-k1"]), ID).unwrap();
+    let state = fx.pair().read_state().unwrap();
+    let at_rel: Vec<&AloneEntry> = state.alone_entries().filter(|e| e.rel == rel).collect();
+    assert_eq!(at_rel.len(), 1, "one record for one name");
+    assert_eq!(at_rel[0].target, rel);
+    assert!(state.conversations.iter().all(|c| c.key != "-old"), "the old conversation's record went with its only name");
+    assert_eq!(alone_names(&fx), 4);
+    // The whole-folder share takes the names back and doesn't clash.
+    assert_eq!(fx.pair().link_when(&keys(&["-k1"]), || true), Ok(true));
+    assert_eq!(fx.pair().project_state("-k1"), KeyState::Linked);
+    assert_eq!(alone_names(&fx), 0);
+}
+
+#[test]
+fn d1_only_the_side_that_isnt_linked_gets_names() {
+    let fx = Fx::new();
+    conversation_in_main(&fx);
+    // The project's folder is linked already; plans and file history aren't.
+    fx.pair().link_projects(&keys(&["-k1"])).unwrap();
+    write(&fx.mine("plans/its-plan.md"), "its own plan");
+    fx.pair().link_alone(&keys(&["-k1"]), ID).unwrap();
+    assert_eq!(alone_names(&fx), 2, "file history and the plan only");
+    assert!(crate::claude_session::find_transcript(&fx.account, ID).is_some());
+}
+
+#[test]
+fn the_launch_pass_drops_a_name_that_is_no_longer_plyloft_s_and_never_touches_it() {
+    let fx = Fx::new();
+    conversation_in_main(&fx);
+    busy_secondary(&fx);
+    fx.pair().link_alone(&keys(&["-k1"]), ID).unwrap();
+    // Something else at the plan's name now (Claude wrote it anew).
+    remove_name(&fx.mine(PLAN)).unwrap();
+    write(&fx.mine(PLAN), "written on the secondary");
+    let main_before = fx.main_view();
+    let recovered = fx.recover().unwrap();
+    assert_eq!(recovered, vec![Recovered::NamesDropped { account: fx.account.clone(), count: 1 }]);
+    assert_eq!(read(&fx.mine(PLAN)), "written on the secondary", "never touched");
+    assert_eq!(read(&fx.primary(PLAN)), "the plan");
+    assert_eq!(alone_names(&fx), 3, "the others are still Plyloft's");
+    assert_eq!(fx.main_view(), main_before);
+    // Nothing more the next time.
+    assert_eq!(fx.recover(), Ok(Vec::new()));
+}
+
+#[test]
+fn d2_a_busy_secondary_brings_one_conversation_home_and_leaves_the_rest() {
+    let fx = Fx::new();
+    write(&fx.mine("projects/-k1/conv-a1.jsonl"), "mine 1\n");
+    write(&fx.mine("projects/-k1/conv-a1/subagents/s.jsonl"), "sub");
+    write(&fx.mine("file-history/conv-a1/f@v1"), "v1");
+    write(&fx.mine(PLAN), "the plan");
+    write(&fx.mine("projects/-k1/other.jsonl"), "another session's");
+    write(&fx.mine("projects/-k1/memory/MEMORY.md"), "its own memory");
+    write(&fx.mine("plans/other-plan.md"), "another plan");
+    write(&fx.mine("file-history/other/f@v1"), "another history");
+    write(&fx.primary("projects/-k1/main.jsonl"), "main's");
+    let main_before = fx.main_view();
+    fx.pair().bring_home(&keys(&["-k1"]), ID).unwrap();
+    assert_eq!(read(&fx.primary("projects/-k1/conv-a1.jsonl")), "mine 1\n");
+    assert_eq!(read(&fx.primary("projects/-k1/conv-a1/subagents/s.jsonl")), "sub");
+    assert_eq!(read(&fx.primary("file-history/conv-a1/f@v1")), "v1");
+    assert_eq!(read(&fx.primary(PLAN)), "the plan");
+    for gone in ["projects/-k1/conv-a1.jsonl", "projects/-k1/conv-a1", "file-history/conv-a1", PLAN] {
+        assert!(!exists_here(&fx.mine(gone)), "{gone} moved");
+    }
+    // The rest of the secondary is as it was.
+    assert_eq!(read(&fx.mine("projects/-k1/other.jsonl")), "another session's");
+    assert_eq!(read(&fx.mine("projects/-k1/memory/MEMORY.md")), "its own memory");
+    assert_eq!(read(&fx.mine("plans/other-plan.md")), "another plan");
+    assert_eq!(read(&fx.mine("file-history/other/f@v1")), "another history");
+    assert_eq!(fx.pair().project_state("-k1"), KeyState::Own);
+    nothing_left(&main_before, &fx.main_view(), "D2");
+    assert!(!fx.journal.exists());
+    // The primary reaches it now.
+    assert!(crate::claude_session::find_transcript(&fx.main, ID).is_some());
+    assert!(crate::claude_session::find_transcript(&fx.account, ID).is_none());
+}
+
+#[test]
+fn d2_a_name_the_primary_also_has_refuses_it_all_and_changes_nothing() {
+    let fx = Fx::new();
+    write(&fx.mine("projects/-k1/conv-a1.jsonl"), "mine 1\n");
+    write(&fx.mine("file-history/conv-a1/f@v1"), "v1");
+    write(&fx.mine(PLAN), "my plan");
+    write(&fx.primary(PLAN), "main's plan");
+    let before = fx.all();
+    assert_eq!(fx.pair().bring_home(&keys(&["-k1"]), ID), Err(ShareError::Clash(fx.primary(PLAN))));
+    assert_eq!(fx.all(), before);
+}
+
+fn conversation_in_secondary(fx: &Fx) {
+    write(&fx.mine("projects/-k1/conv-a1.jsonl"), "mine 1\n");
+    write(&fx.mine("projects/-k1/conv-a1/subagents/s.jsonl"), "sub");
+    write(&fx.mine("file-history/conv-a1/f@v1"), "v1");
+    write(&fx.mine(PLAN), "the plan");
+}
+
+#[test]
+fn d2_a_failure_before_anything_reached_the_primary_changes_nothing() {
+    let fx = Fx::new();
+    conversation_in_secondary(&fx);
+    let before = fx.all();
+    test_hooks::arm(0, false);
+    let result = fx.pair().bring_home(&keys(&["-k1"]), ID);
+    test_hooks::disarm();
+    assert!(matches!(result, Err(ShareError::Failed(_))), "{result:?}");
+    assert_eq!(fx.all(), before);
+}
+
+#[test]
+fn d2_a_quit_after_the_first_rename_is_finished_at_launch() {
+    let fx = Fx::new();
+    conversation_in_secondary(&fx);
+    // 0: the conversation's own folder is renamed; 1: a quit.
+    test_hooks::arm(1, true);
+    assert!(fx.pair().bring_home(&keys(&["-k1"]), ID).is_err());
+    test_hooks::disarm();
+    assert!(fx.primary("projects/-k1/conv-a1").is_dir(), "one item in the primary");
+    assert!(exists_here(&fx.mine("projects/-k1/conv-a1.jsonl")), "the transcript last: still here");
+    assert!(has_pending(&fx.journal, &fx.account), "Remove waits");
+    let journal: serde_json::Value = serde_json::from_slice(&fs::read(&fx.journal).unwrap()).unwrap();
+    assert_eq!(journal["version"], 2, "1.180.0 leaves it as a newer Plyloft's");
+    assert_eq!(journal["steps"][0]["op"], "bringHome");
+    assert_eq!(fx.pair().bring_home(&keys(&["-k1"]), ID), Err(ShareError::Pending));
+    let main_before = fx.main_view();
+    let recovered = fx.recover().unwrap();
+    assert_eq!(recovered, vec![Recovered::BroughtHome { account: fx.account.clone(), finished: true }]);
+    nothing_left(&main_before, &fx.main_view(), "after the launch");
+    assert_eq!(read(&fx.primary("projects/-k1/conv-a1.jsonl")), "mine 1\n");
+    assert_eq!(read(&fx.primary(PLAN)), "the plan");
+    assert!(!exists_here(&fx.mine("projects/-k1/conv-a1.jsonl")));
+    assert!(!fx.journal.exists());
+}
+
+/// 1.180.1 review: a journaled bring-home whose secondary folder became a
+/// link into the primary before the launch pass: its moves would reach the
+/// primary's own items through that link. Nothing of the primary's is
+/// touched, and the step stays for a later launch.
+#[test]
+fn d2_a_recovery_never_moves_through_a_folder_that_became_a_link_into_the_primary() {
+    let fx = Fx::new();
+    // Part of it had reached the primary (its file history)…
+    write(&fx.primary("file-history/conv-a1/f@v1"), "v1");
+    fs::create_dir_all(fx.mine("file-history")).unwrap();
+    // …and the transcript at the primary's name is the primary's.
+    write(&fx.primary("projects/-k1/conv-a1.jsonl"), "main's line\n");
+    fs::create_dir_all(fx.mine(PROJECTS)).unwrap();
+    platform::link(&fx.primary("projects/-k1"), &fx.mine("projects/-k1")).unwrap();
+    let step = Step::BringHome {
+        account: fx.account.clone(),
+        key: Some("-k1".into()),
+        id: ID.into(),
+        moves: vec![
+            Move { from: fx.mine("file-history/conv-a1"), to: fx.primary("file-history/conv-a1"), aside: false },
+            Move { from: fx.mine("projects/-k1/conv-a1.jsonl"), to: fx.primary("projects/-k1/conv-a1.jsonl"), aside: false },
+        ],
+        unlinks: Vec::new(),
+    };
+    fs::create_dir_all(fx.journal.parent().unwrap()).unwrap();
+    write_journal(&fx.journal, &[step]).unwrap();
+    let main_before = fx.main_view();
+    let result = fx.recover();
+    assert!(matches!(result, Err(ShareError::LeftForLaunch(_))), "{result:?}");
+    assert_eq!(fx.main_view(), main_before, "the primary is as it was");
+    assert_eq!(read(&fx.primary("projects/-k1/conv-a1.jsonl")), "main's line\n");
+    assert!(!exists_here(&fx.mine(".plyloft-own")), "nothing set aside out of the primary");
+    assert!(has_pending(&fx.journal, &fx.account), "kept for a later launch");
+    // The same at the next launch.
+    assert!(fx.recover().is_err());
+    assert_eq!(fx.main_view(), main_before);
+    // A move whose two ends are one place is never run either.
+    let same = Move { from: fx.primary("plans/x.md"), to: fx.primary("plans/x.md"), aside: false };
+    assert!(!own_move(&fx.main, &same));
+}
+
+#[test]
+fn d2_a_quit_before_the_first_rename_is_dropped_at_launch() {
+    let fx = Fx::new();
+    conversation_in_secondary(&fx);
+    let before = fx.all_but_journal();
+    test_hooks::arm(0, true);
+    assert!(fx.pair().bring_home(&keys(&["-k1"]), ID).is_err());
+    test_hooks::disarm();
+    let recovered = fx.recover().unwrap();
+    assert_eq!(recovered, vec![Recovered::BroughtHome { account: fx.account.clone(), finished: false }]);
+    assert_eq!(fx.all_but_journal(), before, "nothing had moved");
+    assert!(!fx.journal.exists());
+}
+
+#[test]
+fn d2_over_d1_removes_the_names_and_renames_nothing() {
+    let fx = Fx::new();
+    conversation_in_main(&fx);
+    busy_secondary(&fx);
+    fx.pair().link_alone(&keys(&["-k1"]), ID).unwrap();
+    let main_before = fx.main_view();
+    fx.pair().bring_home(&keys(&["-k1"]), ID).unwrap();
+    assert_eq!(fx.main_view(), main_before, "the primary is as it was");
+    for gone in ["projects/-k1/conv-a1.jsonl", "projects/-k1/conv-a1", "file-history/conv-a1", PLAN] {
+        assert!(!exists_here(&fx.mine(gone)), "{gone}: the name went");
+    }
+    assert_eq!(read(&fx.mine("projects/-k1/own.jsonl")), "its own");
+    assert_eq!(alone_names(&fx), 0, "the record let go of them");
+    assert!(!fx.journal.exists());
+}
+
+#[test]
+fn convergence_takes_the_names_back_and_the_whole_folder_share_goes_through() {
+    let fx = Fx::new();
+    conversation_in_main(&fx);
+    busy_secondary(&fx);
+    fx.pair().link_alone(&keys(&["-k1"]), ID).unwrap();
+    // The other sessions closed: the whole folders, at a press or ahead of a
+    // session.
+    assert_eq!(fx.pair().link_when(&keys(&["-k1"]), || true), Ok(true));
+    assert_eq!(fx.pair().project_state("-k1"), KeyState::Linked);
+    assert!(fx.pair().conversation_side_linked());
+    assert_eq!(read(&fx.primary("projects/-k1/conv-a1.jsonl")), "line 1\n", "the primary's own, untouched");
+    assert_eq!(read(&fx.primary("projects/-k1/own.jsonl")), "its own", "its own conversations moved in");
+    assert_eq!(read(&fx.primary("plans/its-plan.md")), "its own plan");
+    assert_eq!(read(&fx.primary(PLAN)), "the plan");
+    assert_eq!(alone_names(&fx), 0);
+    assert!(crate::claude_session::find_transcript(&fx.account, ID).is_some());
+}
+
+#[test]
+fn a_projects_folder_holding_only_plyloft_s_names_and_memory_needs_no_safety_copy() {
+    let fx = Fx::new();
+    conversation_in_main(&fx);
+    write(&fx.mine("projects/-k1/memory/MEMORY.md"), "its own memory");
+    fx.pair().link_alone(&keys(&["-k1"]), ID).unwrap();
+    assert!(!fx.pair().project_holds_own(&keys(&["-k1"])));
+    write(&fx.mine("projects/-k1/own.jsonl"), "its own");
+    assert!(fx.pair().project_holds_own(&keys(&["-k1"])));
+}
+
+#[test]
+fn a_changed_name_is_never_removed_and_the_whole_folder_share_refuses_on_it() {
+    let fx = Fx::new();
+    conversation_in_main(&fx);
+    busy_secondary(&fx);
+    fx.pair().link_alone(&keys(&["-k1"]), ID).unwrap();
+    remove_name(&fx.mine(PLAN)).unwrap();
+    write(&fx.mine(PLAN), "written on the secondary");
+    let main_before = fx.main_view();
+    assert_eq!(fx.pair().link_conversation_side(), Err(ShareError::Clash(fx.primary(PLAN))));
+    assert_eq!(read(&fx.mine(PLAN)), "written on the secondary", "never removed");
+    assert!(points_to(&fx.mine("file-history/conv-a1"), &fx.primary("file-history/conv-a1")), "the others stay too");
+    assert_eq!(fx.main_view(), main_before);
+}
+
+#[test]
+fn a_whole_folder_share_that_fails_makes_the_names_again() {
+    let fx = Fx::new();
+    conversation_in_main(&fx);
+    busy_secondary(&fx);
+    fx.pair().link_alone(&keys(&["-k1"]), ID).unwrap();
+    let account_before = fx.account_view();
+    // 0: the conversation's folder link removed; 1: its transcript's name;
+    // 2: the share's first step, which fails.
+    test_hooks::arm(2, false);
+    let result = fx.pair().link_projects(&keys(&["-k1"]));
+    assert!(test_hooks::fired());
+    test_hooks::disarm();
+    assert!(matches!(result, Err(ShareError::Failed(_))), "{result:?}");
+    assert_eq!(fx.account_view(), account_before, "the names are back");
+    assert_eq!(alone_names(&fx), 4);
+}
+
+#[test]
+fn a_record_from_before_1_180_1_still_reads_and_keeps_what_it_had() {
+    let fx = Fx::new();
+    conversation_in_main(&fx);
+    write(&fx.primary("settings.json"), "{}");
+    let old = r#"{"version":1,"on":true,"copies":[{"path":"settings.json","sha256":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"}],"links":[],"madeDirs":[]}"#;
+    write(&fx.mine(STATE_FILE), old);
+    let state = fx.pair().read_state().unwrap();
+    assert!(state.on);
+    assert!(state.conversations.is_empty(), "no names: none");
+    assert_eq!(state.copies.len(), 1);
+    fx.pair().link_alone(&keys(&["-k1"]), ID).unwrap();
+    let state = fx.pair().read_state().unwrap();
+    assert!(state.on && state.copies.len() == 1, "what it had stays");
+    assert_eq!(record_version(&fx), 2);
+    // A record with no names is still written as 1.
+    let fx = Fx::new();
+    fx.pair().write_state(&State { on: true, ..State::default() }).unwrap();
+    assert_eq!(record_version(&fx), 1);
+}
+
+#[test]
+fn a_record_entry_naming_another_conversation_or_place_is_never_followed() {
+    let state: State = serde_json::from_str(
+        r#"{"version":2,"conversations":[{"key":"-k1","id":"conv-a1","entries":[
+            {"rel":"projects/-k1/conv-a1.jsonl","target":"projects/-k1/conv-a1.jsonl","kind":"file"},
+            {"rel":"projects/-k1/other.jsonl","target":"projects/-k1/other.jsonl","kind":"file"},
+            {"rel":"settings.json","target":"settings.json","kind":"file"},
+            {"rel":"plans/../../x-of-conv-a1.md","target":"plans/x-of-conv-a1.md","kind":"file"},
+            {"rel":"file-history/conv-a1","target":"plans/conv-a1","kind":"folder"}
+        ]}]}"#,
+    )
+    .unwrap();
+    let state = state.sanitized();
+    let rels: Vec<&str> = state.alone_entries().map(|e| e.rel.as_str()).collect();
+    assert_eq!(rels, ["projects/-k1/conv-a1.jsonl"]);
+}
+
+#[test]
+fn turning_the_primarys_things_off_keeps_the_names_recorded() {
+    let fx = Fx::new();
+    conversation_in_main(&fx);
+    primary_things(&fx);
+    fx.pair().link_alone(&keys(&["-k1"]), ID).unwrap();
+    fx.pair().use_main(true).unwrap();
+    fx.pair().use_main(false).unwrap();
+    assert_eq!(alone_names(&fx), 4, "the record stays for them");
+    assert!(!fx.pair().read_state().unwrap().on);
+}
+
+#[test]
+fn an_older_journal_still_recovers() {
+    let fx = Fx::new();
+    conversations(&fx);
+    test_hooks::arm(AFTER_FIRST_MOVE_IN, true);
+    assert!(fx.pair().link_projects(&keys(&ALL_KEYS)).is_err());
+    test_hooks::disarm();
+    let journal: serde_json::Value = serde_json::from_slice(&fs::read(&fx.journal).unwrap()).unwrap();
+    assert_eq!(journal["version"], 1, "a journal without a bring-home is still written as 1.180.0 reads it");
+    // As 1.180.0 wrote it.
+    let text = fs::read_to_string(&fx.journal).unwrap();
+    assert!(!text.contains("bringHome"));
+    let recovered = fx.recover().unwrap();
+    assert_eq!(recovered[0], Recovered::Finished { at: fx.mine("projects/-k1") });
+    assert!(!fx.journal.exists());
+}
+
+#[test]
+fn removing_an_account_with_per_conversation_names_leaves_the_primary_whole() {
+    let fx = Fx::new();
+    conversation_in_main(&fx);
+    busy_secondary(&fx);
+    fx.pair().link_alone(&keys(&["-k1"]), ID).unwrap();
+    let main_before = fx.main_view();
+    crate::ai_accounts::remove_folder_in(&fx.config, "a1b2c3d4").unwrap();
+    assert!(!fx.account.exists());
+    assert_eq!(fx.main_view(), main_before, "nothing of the primary's went with it");
+    assert_eq!(read(&fx.primary("projects/-k1/conv-a1.jsonl")), "line 1\n");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_rename_never_replaces_what_is_there() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
+    write(&a, "a");
+    write(&b, "b");
+    let error = platform::rename_no_replace(&a, &b).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(read(&b), "b");
+    platform::rename_no_replace(&a, &tmp.path().join("c")).unwrap();
+    assert_eq!(read(&tmp.path().join("c")), "a");
 }

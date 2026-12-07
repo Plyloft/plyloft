@@ -221,6 +221,14 @@ impl World for Fake {
         }
         Ok(true)
     }
+    fn bring_home(&self, secondary: &str, _keys: &[String], id: &str) -> Result<(), ShareError> {
+        self.note(format!("bring home {id} from {secondary}"));
+        Ok(())
+    }
+    fn link_alone(&self, secondary: &str, _keys: &[String], id: &str) -> Result<(), ShareError> {
+        self.note(format!("alone {id} on {secondary}"));
+        Ok(())
+    }
 }
 
 impl Steps for Fake {
@@ -276,10 +284,6 @@ fn refusals_before_the_end_change_nothing() {
     let fake = Fake { open_elsewhere: true, ..Fake::default() };
     assert_eq!(run(&fake, &fake, &press(None, WORK)), Err(crate::continue_on::OPEN_IN_ANOTHER_SESSION.to_string()));
     assert!(fake.steps().is_empty());
-    // S45: another session on Work in this project, before its first link.
-    let fake = Fake { work_key: KeyState::Absent, others: 1, ..Fake::default() };
-    assert_eq!(run(&fake, &fake, &press(None, WORK)), Err(crate::continue_on::others_running("Work")));
-    assert!(fake.steps().is_empty());
     // S17 at the check: Work's folder for the project links elsewhere.
     let fake = Fake { work_key: KeyState::Elsewhere, ..Fake::default() };
     assert_eq!(run(&fake, &fake, &press(None, WORK)), Err(crate::continue_on::not_shared("Work")));
@@ -288,6 +292,25 @@ fn refusals_before_the_end_change_nothing() {
     let fake = Fake { copy_fails: true, ..Fake::default() };
     assert_eq!(run(&fake, &fake, &press(None, WORK)), Err(crate::safety_copy_commands::NOT_MADE.to_string()));
     assert_eq!(fake.steps(), ["copy work0001"]);
+}
+
+/// 1.180.1: another session on Work in this project, before its first link,
+/// no longer refuses (S45 before): the card's conversation alone is shared
+/// with Work, and the first-time sheet adds S56 (`alone`).
+#[test]
+fn a_busy_target_takes_the_conversation_alone_instead_of_refusing() {
+    let fake = Fake { work_key: KeyState::Absent, others: 1, ..Fake::default() };
+    let checked = crate::continue_on::check(&fake, &press(None, WORK)).unwrap();
+    assert!(checked.first_time && checked.alone, "{checked:?}");
+    let moved = run(&fake, &fake, &press(None, WORK)).unwrap();
+    assert!(matches!(moved, Continued::Moved { .. }), "{moved:?}");
+    assert_eq!(
+        fake.steps(),
+        ["copy work0001", "end pty-a on main", "opening", "alone conv-old on work0001", "resume on work0001 in conv-old"]
+    );
+    // Free: the whole folder, as before, and no S56.
+    let fake = Fake { work_key: KeyState::Absent, ..Fake::default() };
+    assert!(!crate::continue_on::check(&fake, &press(None, WORK)).unwrap().alone);
 }
 
 #[test]

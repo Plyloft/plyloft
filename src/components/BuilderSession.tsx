@@ -56,6 +56,7 @@ import {
   writeBuilderInput,
   forgetUnscannedKeys,
 } from "../store/builderStore";
+import { useBuilderContinueOn } from "../store/builderContinueOnActions";
 
 type Props = {
   workspaceId: string;
@@ -114,6 +115,10 @@ export function BuilderSession({ workspaceId, cardId, ptyId, vendor }: Props) {
   // must not be said beside the new live one.
   const [exitedPty, setExited] = useState<{ ptyId: string; code: number | null } | null>(null);
   const exited = exitedPty?.ptyId === ptyId ? exitedPty : null;
+  // 1.180.1 (Windows walk): while Continue on moves the Builder, the old
+  // session's end is the move's own: no "Session closed. Resume…" (the
+  // card's line says "Closing…" / "Opening…").
+  const moving = useBuilderContinueOn((s) => Boolean(s.byCard[cardId]?.working));
   const holdNotice = useBuilder((s) =>
     draftHoldNotice(s.byCard[cardId], Boolean(s.selfCheck[cardId] && s.selfCheck[cardId]?.deliveredAt == null)),
   );
@@ -341,9 +346,11 @@ export function BuilderSession({ workspaceId, cardId, ptyId, vendor }: Props) {
     const pendingExit: Array<number | null> = [];
     const onExit = (code: number | null) => {
       batcher.flush();
+      // 1.180.1: an end Continue on caused (Windows: code 1) says no code.
+      const moved = Boolean(useBuilderContinueOn.getState().byCard[cardId]?.working);
       term.writeln(
         "\r\n\x1b[2m[builder session ended" +
-          (code != null ? ` (code ${code})` : "") +
+          (code != null && !moved ? ` (code ${code})` : "") +
           "]\x1b[0m",
       );
       setExited({ ptyId, code });
@@ -490,7 +497,7 @@ export function BuilderSession({ workspaceId, cardId, ptyId, vendor }: Props) {
           <span>{holdNotice}</span>
         </div>
       )}
-      {exited && (
+      {exited && !moving && (
         <div className="builder-session-exit-banner">
           {/* 1.171.0 C2 (CF8): the session word; no exit code. */}
           Session closed. Resume to continue in the card's copy.

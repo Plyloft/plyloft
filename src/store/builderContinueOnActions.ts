@@ -1,9 +1,10 @@
 // 1.180.0 (E6): Continue on {name} for a card's Builder — the steps, in the
 // tile's order (PLAN-1180 E5/E6), each only on the person's press:
-//   1. `builder_continue_on_check` (S3, S4, S15, S17, S45: a toast, nothing
+//   1. `builder_continue_on_check` (S3, S4, S15, S17: a toast, nothing
 //      changed);
-//   2. the sheets: S5–S8 the first time a secondary shares this project,
-//      S9–S12 when Claude is working or text is typed;
+//   2. the sheets: S5–S8 at the first Continue on involving a secondary
+//      (once per secondary, recorded on confirm; always with S56), S9–S12
+//      when Claude is working or text is typed;
 //   3. `builder_continue_on`: S13 "Closing the session on {from}…" while the
 //      safety copy is made and the Builder is ended and waited for (S44,
 //      S16: a toast, nothing changed and it keeps running); "Opening it on
@@ -34,11 +35,13 @@ import {
   didNotOpenWords,
   draftSheet,
   firstTimeSheet,
+  involvedSecondaries,
   notClosedWords,
   nowOnToast,
   openingWords,
   refusalWords,
   continueOnLabel,
+  showsFirstTimeSheet,
   workingSheet,
 } from "../lib/continueOn";
 import { NOT_ON_THIS_CARD, cardAsksFirst, cardSideOf, type CardSide } from "../lib/builderContinueOn";
@@ -47,6 +50,7 @@ import { confirmSheet } from "./confirmStore";
 import { pushToast } from "./toastStore";
 import { builderResumedIdle, noteBuilderResumed, useBuilder } from "./builderStore";
 import { useKanban } from "./kanbanStore";
+import { markContinueOnExplained, useClaudeAccounts } from "./claudeAccountsStore";
 
 /** What a card's line shows while, or after, a Continue on. */
 export interface CardContinueState {
@@ -170,7 +174,12 @@ async function run(card: KanbanCard, to: CardSide, rows: readonly ClaudeAccountR
   // 2. The sheets.
   const main = accountName(rows, null) ?? "Main";
   const secondary = to.account === MAIN_ACCOUNT_ID ? from.name : to.name;
-  if (checked.firstTime && !(await confirmSheet({ ...firstTimeSheet(to.name, main, secondary), asIs: true }))) return false;
+  // 1.180.1: once per secondary (and always with S56), recorded on confirm.
+  const secondaries = involvedSecondaries(rows, checked.from, to.account, useClaudeAccounts.getState().explainedHere);
+  if (showsFirstTimeSheet({ firstTime: checked.firstTime, alone: checked.alone === true, secondaries })) {
+    if (!(await confirmSheet({ ...firstTimeSheet(to.name, main, secondary, checked.alone === true), asIs: true }))) return false;
+    markContinueOnExplained(secondaries.filter((s) => !s.explained).map((s) => s.id));
+  }
   const rt = useBuilder.getState().byCard[card.id];
   const live = Boolean(card.builder?.ptyId) && rt?.ptyId === card.builder?.ptyId;
   const { asks, typed, working } = live

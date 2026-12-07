@@ -4,12 +4,13 @@
 //!
 //! The order at the press (plan D2), each step stopping everything after it:
 //! 1. [`check`]: the target is signed in (S3), the conversation has a
-//!    transcript (S4), nothing else has it open (S15), no secondary involved
-//!    links somewhere else (S17), no other session runs on a secondary
-//!    whose project folder isn't linked yet (S45), and no session at all
-//!    runs on a secondary whose `plans/` and `file-history/` aren't linked
-//!    yet (S45: they hold every project's). Says whether this is the first
-//!    time (the window then shows S5–S8).
+//!    transcript (S4), nothing else has it open (S15), and no secondary
+//!    involved links somewhere else (S17). Says whether this is the first
+//!    time (the window then shows S5–S8), and whether the conversation goes
+//!    on **alone** on the target ([`Checked::alone`], S56 in the sheet).
+//!    Until 1.180.1's second half, a secondary whose folders weren't linked
+//!    yet while other sessions of it ran refused the press (S45, S55); now
+//!    only the pressed conversation moves (see below).
 //! 2. [`close`]: the checks again, then the safety copy when the target is a
 //!    secondary (S44: nothing more happens), then the session on the old
 //!    account is ended and **waited for** (`PtyRegistry::end_and_wait`;
@@ -20,7 +21,29 @@
 //!    every secondary involved become links into the primary's folder
 //!    (S17: nothing was moved), and the transcript must then be found from
 //!    the target's folder. The sessions are counted again under the sharing
-//!    engine's lock first (S45).
+//!    engine's lock first. When that whole-folder share would move a folder
+//!    other sessions of the secondary write in (the counts S45 and S55 were
+//!    said on), only the pressed conversation goes, its own session ended
+//!    already: from a busy source it is brought into the primary's folder
+//!    (`SharePair::bring_home`); a busy target gets names of its own for it
+//!    alone (`SharePair::link_alone`), and its own project memory stays its
+//!    own until it is free. The next whole-folder share of that secondary
+//!    (at a later press, or ahead of a session) takes those names back first.
+//!    S17 when that is refused (nothing moved); S54 when a bring-home stopped
+//!    after part of it reached the primary (the launch pass finishes it).
+//!
+//! 1.180.1: the links are usually there before the press. A new account's
+//! `plans/` and `file-history/` are linked when it is added
+//! (`ai_accounts::link_side_for_new`), and before each Claude session on a
+//! secondary is spawned, [`share_ahead`] links what is still missing while
+//! no other session of that account could be writing there: the side when
+//! none runs anywhere, the session's project folder when none runs in that
+//! project (a safety copy first when its own conversations would move into
+//! the primary's; off the window's thread only). It never waits for the
+//! engine and never stops the session; what it leaves is left for a later
+//! start or for the press, where the refusals above remain the last line.
+//! Both count sessions the same way ([`sessions_on_secondary`]), including
+//! the ones starting but not yet registered (`PtyRegistry::claude_starts_on`).
 //!
 //! `todos/` is not linked, on purpose: Claude 2.1.335 no longer writes it
 //! (E0/T7, `claude_share::CONVERSATION_SIDE`).
@@ -39,7 +62,8 @@
 //! Plyloft types nothing into Claude. Conversations always live in the
 //! primary's folder; links are made only for the side that is a secondary.
 //! The words are the approved ones (STRINGS-1180 S3, S4, S15–S17, S45; S44
-//! from `safety_copy_commands`).
+//! from `safety_copy_commands`; S55 from 1.180.1; S56, the sheet's, in
+//! `src/lib/continueOn.ts`).
 
 use std::path::{Path, PathBuf};
 
@@ -71,9 +95,20 @@ pub fn not_shared(name: &str) -> String {
 pub fn not_finished(name: &str) -> String {
     format!("Plyloft couldn't finish sharing this project's conversations with {name}. Nothing was lost.")
 }
-/// S45.
+/// S45: a session of `name` in this project, while its folder for the
+/// project isn't linked yet. 1.180.1 (second half): no press refuses with
+/// it any more (the conversation goes on alone instead); kept with its
+/// approved words.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn others_running(name: &str) -> String {
     format!("Close the other sessions running on {name} in this project first.")
+}
+/// S55 (1.180.1): a session of `name` in any project, while its `plans/`
+/// and `file-history/` aren't linked yet (they hold every project's). Since
+/// the second half of 1.180.1 no press refuses with it (as S45).
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn sessions_running_on(name: &str) -> String {
+    format!("Close the sessions running on {name} first.")
 }
 
 /// What the window sends at each step. Accounts are ids (`"main"` or
@@ -110,6 +145,12 @@ pub struct Checked {
     /// The account the session is on (`None`: the primary), as this step
     /// read it.
     pub from: Option<String>,
+    /// 1.180.1: the target is a secondary with other sessions open whose
+    /// folders aren't linked yet: only this conversation is shared with it
+    /// for now, and it uses that account's own project memory until those
+    /// sessions are closed. The first-time sheet adds S56. Always with
+    /// `first_time`.
+    pub alone: bool,
     /// Only from [`close`]: the old session was ended, but the move stops
     /// here. These are the words (S15); the tile offers the way back.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -180,6 +221,12 @@ pub(crate) trait World {
     /// `Ok(false)`: it said no, nothing changed. An error says which half
     /// stopped.
     fn link(&self, secondary: &str, keys: &[String], still_free: &dyn Fn() -> bool) -> Result<bool, (LinkPart, ShareError)>;
+    /// 1.180.1 (D2): only conversation `id` of `secondary` (its session
+    /// ended) goes into the primary's folder (`SharePair::bring_home`).
+    fn bring_home(&self, secondary: &str, keys: &[String], id: &str) -> Result<(), ShareError>;
+    /// 1.180.1 (D1): `secondary` reaches only conversation `id` in the
+    /// primary's folder, by names of its own (`SharePair::link_alone`).
+    fn link_alone(&self, secondary: &str, keys: &[String], id: &str) -> Result<(), ShareError>;
 }
 
 /// What a press is about, read once per step.
@@ -288,29 +335,33 @@ fn check_press(world: &dyn World, req: &ContinueRequest) -> Result<(Press, Check
         return Err(OPEN_IN_ANOTHER_SESSION.into());
     }
     let mut first_time = false;
+    let mut alone = false;
     for secondary in press.secondaries() {
         let states: Vec<KeyState> = press.keys.iter().map(|key| world.key_state(secondary, key)).collect();
         if states.contains(&KeyState::Elsewhere) {
             return Err(not_shared(&world.name(Some(secondary))));
         }
+        // Q5 (owner): its own folder for the project would move; and its
+        // `plans/` and `file-history/` hold every project's. While another
+        // session of it writes there (the counts S45 and S55 were said on),
+        // only this conversation goes (1.180.1): no refusal.
+        let mut busy = false;
         if states.iter().any(|s| *s != KeyState::Linked) {
             first_time = true;
-            // Q5 (owner): its own folder for the project is about to move;
-            // nothing else of that account may be writing there.
-            if world.others_in_project(secondary, &press.keys, press.pty.as_deref(), press.pid) > 0 {
-                return Err(others_running(&world.name(Some(secondary))));
-            }
+            busy |= world.others_in_project(secondary, &press.keys, press.pty.as_deref(), press.pid) > 0;
         }
         if !world.side_linked(secondary) {
             first_time = true;
-            // Its own `plans/` and `file-history/` are about to move, and
-            // they hold every project's: no session of it may run anywhere.
-            if world.sessions_on(secondary, press.pty.as_deref(), press.pid) > 0 {
-                return Err(others_running(&world.name(Some(secondary))));
-            }
+            busy |= world.sessions_on(secondary, press.pty.as_deref(), press.pid) > 0;
+        }
+        // S56 speaks of the target's own memory: a busy source only brings
+        // the conversation home.
+        if busy && press.to.as_deref() == Some(secondary) {
+            alone = true;
         }
     }
-    let checked = Checked { conversation_id: press.conversation.clone(), first_time, from: press.from.clone(), stopped: None };
+    let checked =
+        Checked { conversation_id: press.conversation.clone(), first_time, from: press.from.clone(), alone, stopped: None };
     Ok((press, checked))
 }
 
@@ -363,6 +414,57 @@ pub(crate) fn link(world: &dyn World, req: &ContinueRequest) -> Result<(), Strin
         pty: None,
         pid: None,
     };
+    // The source whose conversation this call brought into the primary's
+    // folder (D2). Once there, a later failure isn't "Nothing was moved":
+    // S54, and the source reaches it again by names of its own, so the
+    // tile's way back resumes it there.
+    let mut brought_home: Option<&str> = None;
+    let result = link_press(world, &press, &mut brought_home);
+    match (result, brought_home) {
+        (Ok(()), _) => Ok(()),
+        (Err(failure), None) => Err(failure.words(world)),
+        (Err(failure), Some(source)) => {
+            match world.link_alone(source, &press.keys, &press.conversation) {
+                Ok(()) => log::info!("continue on: the conversation alone is shared again with {source} after a failure"),
+                Err(error) => {
+                    log::warn!("continue on: sharing the conversation alone again with {source}: {}", share_error_kind(&error))
+                }
+            }
+            Err(not_finished(&world.name(failure.named.as_deref())))
+        }
+    }
+}
+
+/// Why [`link_press`] stopped: the words and the account they name.
+struct LinkFailure {
+    /// S54 when true, else S17.
+    unfinished: bool,
+    named: Option<String>,
+}
+
+impl LinkFailure {
+    /// S17: nothing was moved.
+    fn s17(named: Option<&str>) -> Self {
+        LinkFailure { unfinished: false, named: named.map(str::to_string) }
+    }
+
+    /// S54: part of it was shared.
+    fn s54(named: Option<&str>) -> Self {
+        LinkFailure { unfinished: true, named: named.map(str::to_string) }
+    }
+
+    fn words(&self, world: &dyn World) -> String {
+        let name = world.name(self.named.as_deref());
+        if self.unfinished {
+            not_finished(&name)
+        } else {
+            not_shared(&name)
+        }
+    }
+}
+
+/// [`link`]'s steps; `brought_home` is set once a bring-home succeeded.
+fn link_press<'a>(world: &dyn World, press: &'a Press, brought_home: &mut Option<&'a str>) -> Result<(), LinkFailure> {
     for secondary in press.secondaries() {
         // Counted again under the engine's lock: a session started on the
         // secondary since the check (the old one is ended: none left out).
@@ -375,10 +477,41 @@ pub(crate) fn link(world: &dyn World, req: &ContinueRequest) -> Result<(), Strin
         };
         match world.link(secondary, keys, &still_free) {
             Ok(true) => {}
-            Ok(false) => return Err(others_running(&world.name(Some(secondary)))),
+            // 1.180.1: other sessions of it write in the folders the share
+            // would move (S45, S55 before). Only this conversation goes: the
+            // source brings it into the primary's folder, the target reaches
+            // it by names of its own. The source first (`secondaries`), so
+            // from one busy secondary to another it is in the primary's
+            // folder when the target's names are made.
+            Ok(false) => {
+                let source = press.link_from && press.from.as_deref() == Some(secondary);
+                if source {
+                    if let Err(error) = world.bring_home(secondary, keys, &press.conversation) {
+                        log::warn!("continue on: bringing the conversation home from {secondary}: {}", share_error_kind(&error));
+                        return Err(match error {
+                            // Part of it reached the primary's folder: not
+                            // "Nothing was moved" (S54); the launch pass
+                            // finishes it.
+                            ShareError::Unfinished { .. } | ShareError::LeftForLaunch(_) => {
+                                LinkFailure::s54(Some(secondary))
+                            }
+                            _ => LinkFailure::s17(Some(secondary)),
+                        });
+                    }
+                    *brought_home = Some(secondary);
+                    log::info!("continue on: the conversation alone was brought home from {secondary}");
+                }
+                if press.to.as_deref() == Some(secondary) {
+                    if let Err(error) = world.link_alone(secondary, keys, &press.conversation) {
+                        log::warn!("continue on: sharing the conversation alone with {secondary}: {}", share_error_kind(&error));
+                        return Err(LinkFailure::s17(Some(secondary)));
+                    }
+                    log::info!("continue on: the conversation alone is shared with {secondary}");
+                }
+            }
             Err((LinkPart::Projects, error)) => {
-                log::warn!("continue on: sharing {secondary}'s project folder: {error}");
-                return Err(not_shared(&world.name(Some(secondary))));
+                log::warn!("continue on: sharing {secondary}'s project folder: {}", share_error_kind(&error));
+                return Err(LinkFailure::s17(Some(secondary)));
             }
             // The project folders are linked already, so S17's "Nothing was
             // moved" isn't true: S54. The move stops here even though the
@@ -387,8 +520,8 @@ pub(crate) fn link(world: &dyn World, req: &ContinueRequest) -> Result<(), Strin
             // primary's, and rewind would miss them. The tile offers the way
             // back.
             Err((LinkPart::ConversationSide, error)) => {
-                log::warn!("continue on: sharing {secondary}'s plans and file history: {error}");
-                return Err(not_finished(&world.name(Some(secondary))));
+                log::warn!("continue on: sharing {secondary}'s plans and file history: {}", share_error_kind(&error));
+                return Err(LinkFailure::s54(Some(secondary)));
             }
         }
     }
@@ -396,7 +529,7 @@ pub(crate) fn link(world: &dyn World, req: &ContinueRequest) -> Result<(), Strin
         // The secondary named is the one whose folder had to reach it.
         let named = press.to.as_deref().or(press.from.as_deref());
         log::warn!("continue on: the conversation isn't reachable from the target after the links");
-        return Err(not_shared(&world.name(named)));
+        return Err(LinkFailure::s17(named));
     }
     Ok(())
 }
@@ -465,16 +598,21 @@ impl<R: Runtime> Real<R> {
             .try_state::<crate::settings::SettingsStore>()
             .map(|store| store.snapshot().ai_accounts.claude)
             .unwrap_or_default();
-        let project_name = app
-            .try_state::<crate::workspace::WorkspaceStore>()
-            .and_then(|store| store.snapshot().workspaces.into_iter().find(|w| w.id == workspace_id).map(|w| w.name))
-            .unwrap_or_default();
+        let project_name = project_name(app, workspace_id);
         Real { app: app.clone(), accounts, homes: crate::terminal_sessions::CliHomes::real(), project_name }
     }
 
     fn registry(&self) -> Option<tauri::State<'_, crate::pty::PtyRegistry>> {
         self.app.try_state::<crate::pty::PtyRegistry>()
     }
+}
+
+/// The name of project `workspace_id`, for a safety copy's list; empty when
+/// it can't be told.
+fn project_name<R: Runtime>(app: &AppHandle<R>, workspace_id: &str) -> String {
+    app.try_state::<crate::workspace::WorkspaceStore>()
+        .and_then(|store| store.snapshot().workspaces.into_iter().find(|w| w.id == workspace_id).map(|w| w.name))
+        .unwrap_or_default()
 }
 
 /// The live Claude sessions in `claude`'s `sessions/` (pid still alive,
@@ -589,22 +727,300 @@ impl<R: Runtime> World for Real<R> {
             .ok_or_else(|| (LinkPart::Projects, ShareError::BadName(secondary.to_string())))?;
         pair.link_when(keys, still_free)
     }
+
+    fn bring_home(&self, secondary: &str, keys: &[String], id: &str) -> Result<(), ShareError> {
+        let pair = crate::ai_accounts::share_pair(secondary).ok_or_else(|| ShareError::BadName(secondary.to_string()))?;
+        pair.bring_home(keys, id)
+    }
+
+    fn link_alone(&self, secondary: &str, keys: &[String], id: &str) -> Result<(), ShareError> {
+        let pair = crate::ai_accounts::share_pair(secondary).ok_or_else(|| ShareError::BadName(secondary.to_string()))?;
+        pair.link_alone(keys, id)
+    }
 }
 
 impl<R: Runtime> Real<R> {
-    /// Sessions on `secondary` (its `sessions/` files, and the ones Plyloft
-    /// started on it), in `keys`' folder or any (`None`); the pressed one
-    /// left out. One process may be counted twice: only "none" matters.
+    /// [`sessions_on_secondary`] with the app's registry; nothing of the
+    /// press is starting.
     fn sessions_in(&self, secondary: &str, keys: Option<&[String]>, except_pty: Option<&str>, except_pid: Option<u32>) -> usize {
-        let in_files = crate::ai_accounts::claude_dir(Some(secondary)).map_or(0, |dir| live_in_folder(&dir, keys, except_pid));
-        let plyloft = self.registry().map_or(0, |registry| {
-            registry
-                .claude_sessions_on(secondary)
-                .into_iter()
-                .filter(|(pty, cwd)| Some(pty.as_str()) != except_pty && keys.is_none_or(|keys| in_keys(cwd, keys)))
-                .count()
-        });
-        in_files + plyloft
+        let registry = self.registry();
+        sessions_on_secondary(registry.as_deref(), secondary, keys, except_pty, except_pid, None)
+    }
+}
+
+/// Sessions on `secondary`, in `keys`' folder or any (`None`): its own
+/// `sessions/` files (a Claude outside Plyloft too), the ones Plyloft
+/// started on it, and the ones starting on it now (past their share ahead,
+/// not yet registered: `PtyRegistry::claude_starts_on`; one with no folder
+/// counts in every project). The pressed session (`except_pty`,
+/// `except_pid`) and the starting one asking (`except_start`) are left out.
+/// One process may be counted twice: only "none" matters.
+///
+/// 1.180.1: the one counting for whether Continue on shares the whole
+/// folders or the conversation alone, and for the share ahead of a session
+/// ([`share_ahead`]).
+pub(crate) fn sessions_on_secondary(
+    registry: Option<&crate::pty::PtyRegistry>,
+    secondary: &str,
+    keys: Option<&[String]>,
+    except_pty: Option<&str>,
+    except_pid: Option<u32>,
+    except_start: Option<u64>,
+) -> usize {
+    let in_files = crate::ai_accounts::claude_dir(Some(secondary)).map_or(0, |dir| live_in_folder(&dir, keys, except_pid));
+    let plyloft = registry.map_or(0, |registry| {
+        let running = registry
+            .claude_sessions_on(secondary)
+            .into_iter()
+            .filter(|(pty, cwd)| Some(pty.as_str()) != except_pty && keys.is_none_or(|keys| in_keys(cwd, keys)))
+            .count();
+        let starting = registry
+            .claude_starts_on(secondary, except_start)
+            .into_iter()
+            .filter(|cwd| keys.is_none_or(|keys| cwd.as_deref().is_none_or(|cwd| in_keys(cwd, keys))))
+            .count();
+        running + starting
+    });
+    in_files + plyloft
+}
+
+// ── 1.180.1: shared ahead of a session ─────────────────────────────────
+
+/// What the share ahead of a session did with one half, for the log and
+/// the tests. Only [`Ahead::Linked`] changed anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ahead {
+    /// Linked now.
+    Linked,
+    /// Linked already: nothing to do.
+    Already,
+    /// A session of the secondary would see its folders move: left for a
+    /// later start, or for Continue on (which then shares the conversation
+    /// alone).
+    NotFree,
+    /// Another change holds the engine, or one waits for the launch.
+    Busy,
+    /// The project's folder links somewhere else: left alone (Continue on
+    /// refuses it with S17).
+    Elsewhere,
+    /// Its own conversations would move into the primary's, and no safety
+    /// copy could be made first: not linked.
+    NoCopy,
+    /// The engine refused or stopped (logged); not tried again this run.
+    Failed,
+    /// `plans/` or `file-history/` hold items, and linking them would move
+    /// each one on the window's thread: left for the launch pass or a start
+    /// off that thread.
+    Later,
+    /// No project to link: not a project's session, or no folder.
+    NoProject,
+}
+
+/// Both halves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SharedAhead {
+    /// `plans/` and `file-history/`.
+    pub side: Ahead,
+    /// `projects/<key>` for the session's folder.
+    pub project: Ahead,
+}
+
+/// What [`share_ahead`] reads and calls; the app's in
+/// [`share_ahead_of_session`], throwaway folders in the tests.
+pub(crate) struct AheadOf<'a> {
+    pub pair: crate::claude_share::SharePair,
+    /// Other live sessions on the secondary, in these keys' folder or any
+    /// (`None`), the one starting left out ([`sessions_on_secondary`]).
+    pub others: &'a dyn Fn(Option<&[String]>) -> usize,
+    /// The safety copy before its own conversations move into the
+    /// primary's; `None` where none may be made (on the window's thread: it
+    /// blocks). `Err` holds S44, for the log only.
+    pub copy: Option<&'a dyn Fn(&[String]) -> Result<(), String>>,
+    /// `plans/` and `file-history/` holding items may be linked here, which
+    /// moves each item; false on the window's thread (`pty_spawn` runs
+    /// there): only an absent or empty one is linked.
+    pub move_side: bool,
+}
+
+/// The kind of a sharing error, for the log: never a path (a clash names a
+/// conversation's file).
+pub(crate) fn share_error_kind(error: &ShareError) -> &'static str {
+    crate::claude_share::error_kind(error)
+}
+
+/// Shares that stopped with an error this run (the account's folder, and
+/// `None` for the side or the keys), so a session start doesn't try (and
+/// copy) again each time: Continue on still can, on the press.
+fn failed_ahead() -> &'static std::sync::Mutex<Vec<(PathBuf, Option<Vec<String>>)>> {
+    static FAILED: std::sync::OnceLock<std::sync::Mutex<Vec<(PathBuf, Option<Vec<String>>)>>> = std::sync::OnceLock::new();
+    FAILED.get_or_init(Default::default)
+}
+
+fn failed_before(account: &Path, what: &Option<Vec<String>>) -> bool {
+    failed_ahead().lock().unwrap_or_else(|p| p.into_inner()).iter().any(|(a, w)| a == account && w == what)
+}
+
+fn note_failed(account: &Path, what: Option<Vec<String>>) {
+    failed_ahead().lock().unwrap_or_else(|p| p.into_inner()).push((account.to_path_buf(), what));
+}
+
+/// One half's link through the engine: `None` (busy) and `Pending` read as
+/// [`Ahead::Busy`]; an error is logged by kind and remembered.
+fn settle(account: &Path, what: Option<Vec<String>>, done: Option<Result<bool, ShareError>>) -> Ahead {
+    match done {
+        None | Some(Err(ShareError::Pending)) => Ahead::Busy,
+        Some(Ok(true)) => Ahead::Linked,
+        Some(Ok(false)) => Ahead::NotFree,
+        Some(Err(error)) => {
+            let half = if what.is_some() { "project folder" } else { "plans and file history" };
+            log::warn!("continue on: sharing ahead of a session, its {half}: {}", share_error_kind(&error));
+            note_failed(account, what);
+            Ahead::Failed
+        }
+    }
+}
+
+/// 1.180.1: before a session starts on a secondary, its links into the
+/// primary's folder made while nothing of it can be writing there, so a
+/// later Continue on has nothing left to move (and isn't refused):
+///
+/// - `plans/` and `file-history/`, when no other session of the secondary
+///   runs anywhere; on the window's thread (`move_side` false) only while
+///   they are absent or empty, the rest left for the launch pass
+///   (`ai_accounts::link_sides_in`);
+/// - `projects/<key>` for the session's folder (`keys`; `None`: none), when
+///   no other session of it runs in this project and the folder doesn't
+///   link somewhere else. When its own conversations would move into the
+///   primary's, the safety copy is made first; without one, no link.
+///
+/// The sessions are counted again under the engine's lock, which is never
+/// waited for (busy: nothing done). Never stops the session: whatever
+/// didn't happen is left for the next start, or for the press.
+pub(crate) fn share_ahead(of: &AheadOf, keys: Option<&[String]>) -> SharedAhead {
+    let pair = &of.pair;
+    let side = if pair.conversation_side_linked() {
+        Ahead::Already
+    } else if failed_before(&pair.account, &None) {
+        Ahead::Failed
+    } else if (of.others)(None) > 0 {
+        Ahead::NotFree
+    } else if !of.move_side && pair.side_holds_own() {
+        Ahead::Later
+    } else {
+        settle(&pair.account, None, pair.try_link_side_when(|| (of.others)(None) == 0))
+    };
+    let Some(keys) = keys.filter(|keys| !keys.is_empty()) else {
+        return SharedAhead { side, project: Ahead::NoProject };
+    };
+    let states: Vec<KeyState> = keys.iter().map(|key| pair.project_state(key)).collect();
+    let what = Some(keys.to_vec());
+    let project = if states.iter().all(|s| *s == KeyState::Linked) {
+        Ahead::Already
+    } else if states.contains(&KeyState::Elsewhere) {
+        Ahead::Elsewhere
+    } else if failed_before(&pair.account, &what) {
+        Ahead::Failed
+    } else if (of.others)(Some(keys)) > 0 {
+        Ahead::NotFree
+    } else if pair.project_holds_own(keys) && !copied(of, keys) {
+        Ahead::NoCopy
+    } else {
+        settle(&pair.account, what, pair.try_link_projects_when(keys, || (of.others)(Some(keys)) == 0))
+    };
+    SharedAhead { side, project }
+}
+
+/// Safety copies made this run by a share ahead (the account's folder and
+/// the project's keys), so a start whose link then didn't happen (busy, or a
+/// session started meanwhile) doesn't copy again at each next start.
+fn copied_ahead() -> &'static std::sync::Mutex<Vec<(PathBuf, Vec<String>)>> {
+    static COPIED: std::sync::OnceLock<std::sync::Mutex<Vec<(PathBuf, Vec<String>)>>> = std::sync::OnceLock::new();
+    COPIED.get_or_init(Default::default)
+}
+
+/// The safety copy before a share ahead moves the secondary's own
+/// conversations; false when none may be made here or it failed (logged).
+/// At most one per account and project keys per run: one made earlier in
+/// this run counts.
+///
+/// What it holds (`safety_copies::make_in`) is the primary's, not the
+/// secondary's: the primary's `projects/<key>/memory` for these keys and the
+/// primary's personal skills (the direct children of its `skills/` but
+/// `synced` and dot names), links written down, never followed, and files
+/// unchanged since the newest copy hard-linked to it. No conversation is
+/// copied, so its size is bounded by that project memory and those skills,
+/// whatever the conversations weigh. Copies older than 30 days go, the
+/// newest three always stay.
+fn copied(of: &AheadOf, keys: &[String]) -> bool {
+    // None may be made here (the window's thread): nothing moves here
+    // either, even on an earlier copy.
+    let Some(copy) = of.copy else { return false };
+    let account = of.pair.account.clone();
+    let done = |list: &Vec<(PathBuf, Vec<String>)>| list.iter().any(|(a, k)| *a == account && k == keys);
+    if done(&copied_ahead().lock().unwrap_or_else(|p| p.into_inner())) {
+        return true;
+    }
+    match copy(keys) {
+        Ok(()) => {
+            let mut list = copied_ahead().lock().unwrap_or_else(|p| p.into_inner());
+            if !done(&list) {
+                list.push((account, keys.to_vec()));
+            }
+            true
+        }
+        Err(_) => {
+            log::warn!("continue on: sharing ahead of a session: no safety copy, so the project folder isn't shared yet");
+            false
+        }
+    }
+}
+
+/// 1.180.1: [`share_ahead`] for a Claude session about to start on
+/// `secondary` (`pty.rs`, after `account_env` and before the spawn). `start`
+/// is its own entry among the sessions starting, left out of the count.
+/// The project's folder is linked only for a project's session
+/// (`workspace_id`) with a folder (`cwd`); the safety copy is made only off
+/// the window's thread. Logs the account id and what happened; never a
+/// folder or a conversation.
+pub(crate) fn share_ahead_of_session<R: Runtime>(
+    registry: &crate::pty::PtyRegistry,
+    secondary: &str,
+    start: u64,
+    cwd: Option<&Path>,
+    workspace_id: Option<&str>,
+    app: Option<&AppHandle<R>>,
+) {
+    let Some(pair) = crate::ai_accounts::share_pair(secondary) else { return };
+    if !pair.account.is_dir() {
+        return;
+    }
+    let keys = workspace_id.and(cwd).map(project_keys);
+    let others: &dyn Fn(Option<&[String]>) -> usize =
+        &|keys| sessions_on_secondary(Some(registry), secondary, keys, None, None, Some(start));
+    let copy: &dyn Fn(&[String]) -> Result<(), String> = &|keys| {
+        let (Some(app), Some(workspace_id)) = (app, workspace_id) else { return Err(String::new()) };
+        let project_name = project_name(app, workspace_id);
+        let of = crate::safety_copies::CopyOf { workspace_id, project_name: &project_name, keys, account: Some(secondary) };
+        crate::safety_copy_commands::make_before_continue(&of).map(|_| ())
+    };
+    // A copy blocks: never on the window's thread, and only where the list
+    // can name the project.
+    let on_ui = crate::ai_accounts::on_ui_thread();
+    let may_copy = !on_ui && app.is_some() && workspace_id.is_some();
+    // Nor a side whose items would each be renamed (on Windows each may be
+    // retried for a moment): the launch pass links it.
+    let of = AheadOf { pair, others, copy: may_copy.then_some(copy), move_side: !on_ui };
+    let started = std::time::Instant::now();
+    let done = share_ahead(&of, keys.as_deref());
+    if done.side == Ahead::Linked || done.project == Ahead::Linked {
+        log::info!(
+            "continue on: shared ahead of a session on {secondary}: side {:?}, project {:?} ({} ms)",
+            done.side,
+            done.project,
+            started.elapsed().as_millis()
+        );
+    } else if matches!(done.side, Ahead::NotFree | Ahead::Busy | Ahead::Later) || matches!(done.project, Ahead::NotFree | Ahead::Busy | Ahead::NoCopy) {
+        log::info!("continue on: not shared ahead of a session on {secondary} yet: side {:?}, project {:?}", done.side, done.project);
     }
 }
 
@@ -674,8 +1090,8 @@ pub async fn continue_on_close(app: AppHandle, request: ContinueRequest) -> Resu
     result
 }
 
-/// Step 3: the links for the secondaries involved. `Err` holds S17, S54
-/// or S45.
+/// Step 3: the links for the secondaries involved (or, while other sessions
+/// of one run, the conversation alone). `Err` holds S17 or S54.
 #[tauri::command]
 pub async fn continue_on_link(app: AppHandle, request: ContinueRequest) -> Result<(), String> {
     trace_start("link", &request);

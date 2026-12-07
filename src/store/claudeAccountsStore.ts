@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import type { ClaudeAccountRow } from "../ipc";
-import { aiAccountsList } from "../lib/claudeAccountsIpc";
+import { aiAccountsList, continueOnMarkExplained } from "../lib/claudeAccountsIpc";
 
 /**
  * 1.179.0 (C2): the window's copy of the Claude accounts (`ai_accounts_list`,
@@ -26,6 +26,10 @@ interface ClaudeAccountsState {
   /** Counts the changes of the accounts heard from `settings://changed`, so
    *  Settings › Claude accounts reads its own rows again. */
   changes: number;
+  /** 1.180.1: the secondaries whose Continue on first-time sheet was
+   *  confirmed since launch, so the next press skips it even before the
+   *  rows read the saved flag (or when its save failed). */
+  explainedHere: string[];
 }
 
 export const useClaudeAccounts = create<ClaudeAccountsState>((set) => ({
@@ -42,6 +46,7 @@ export const useClaudeAccounts = create<ClaudeAccountsState>((set) => ({
   },
   setRows: (rows) => set({ rows }),
   changes: 0,
+  explainedHere: [],
 }));
 
 let listening: Promise<UnlistenFn> | null = null;
@@ -82,4 +87,19 @@ export function useClaudeAccountRows(): ClaudeAccountRow[] | null {
     return followAccountChanges();
   }, []);
   return rows;
+}
+
+/** 1.180.1: the person confirmed Continue on's first-time sheet for these
+ *  secondaries: kept for this run (`explainedHere`) and saved
+ *  (`continue_on_mark_explained`), the rows it gives back kept. Never awaited
+ *  by the move, and a failure only logs: the sheet then shows once more after
+ *  the next launch. */
+export function markContinueOnExplained(ids: readonly string[]): void {
+  if (ids.length === 0) return;
+  useClaudeAccounts.setState((s) => ({ explainedHere: [...new Set([...s.explainedHere, ...ids])] }));
+  void continueOnMarkExplained([...ids])
+    .then((rows) => {
+      if (Array.isArray(rows)) useClaudeAccounts.getState().setRows(rows);
+    })
+    .catch((e) => console.warn("continue on: the first-time sheet wasn't recorded", e));
 }

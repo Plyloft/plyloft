@@ -57,6 +57,10 @@ export interface Settings {
     /** UX-3.4: absent or null = never touched (240 px, shown). Written
      *  before the card, a file has no key at all. */
     sidebar?: SidebarLayout | null;
+    /** 1.180.1: the reading panel beside Terminals' tiles, its width in CSS
+     *  px. Absent or null = never dragged (45% of the Terminals area); a
+     *  file written before 1.180.1 has no key at all (`lib/readingPanel`). */
+    readingPanelWidth?: number | null;
   };
   appearance: {
     theme: ThemePref;

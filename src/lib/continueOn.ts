@@ -88,19 +88,70 @@ export interface SheetWords {
   cautious?: boolean;
 }
 
-/** S5–S8 (plus STRINGS-1180 §4's added sentence): the first time a
- *  secondary shares this project. `secondary` is the secondary involved
- *  (the source when the target is the primary, plan §3.8). */
-export function firstTimeSheet(to: string, main: string, secondary: string): SheetWords {
+/** S56 (1.180.1): the target has other sessions open, so only this
+ *  conversation is shared with it for now (`ContinueOnChecked.alone`).
+ *  Added to the first-time sheet's hint, on a tile and on a card. */
+export function aloneSentence(secondary: string): string {
+  return `${secondary} has other sessions open, so only this conversation is shared for now; until they are closed, it uses ${secondary}'s own memory for this project.`;
+}
+
+/** S5–S8 (plus STRINGS-1180 §4's added sentence, and S57's wording,
+ *  1.180.1): the first Continue on involving a secondary
+ *  ([`showsFirstTimeSheet`]). `secondary` is the secondary involved
+ *  (the source when the target is the primary, plan §3.8). `alone`: the
+ *  check's `alone`, which adds S56 ([`aloneSentence`]). */
+export function firstTimeSheet(to: string, main: string, secondary: string, alone = false): SheetWords {
   return {
     title: continueThisTitle(to),
     body: `Plyloft closes this session and opens the same conversation on ${to}, here. From then on it uses ${to}'s subscription.`,
     hint:
-      `For this, ${main} and ${secondary} share the conversations of each project you continue this way: they are kept in ${main}'s folder. Sign-ins stay separate, and Plyloft never reads or copies a login.` +
-      ` While you work on ${secondary}, Claude writes this project's memory and plans in ${main}'s folder, as it would on ${main}. Plyloft keeps a safety copy before each switch.`,
+      `For this, ${main} and ${secondary} share the conversations of the projects you use ${secondary} in: they are kept in ${main}'s folder. Sign-ins stay separate, and Plyloft never reads or copies a login.` +
+      ` While you work on ${secondary}, Claude writes this project's memory and plans in ${main}'s folder, as it would on ${main}. Plyloft keeps a safety copy before each switch.` +
+      (alone ? ` ${aloneSentence(secondary)}` : ""),
     confirmLabel: continueOnLabel(to),
     cancelLabel: CANCEL,
   };
+}
+
+/** A secondary a Continue on involves (its source or its target), and
+ *  whether the person already confirmed the first-time sheet for it. */
+export interface InvolvedSecondary {
+  id: string;
+  explained: boolean;
+}
+
+/** The secondaries a move from `from` to `to` involves (ids; `"main"`, null
+ *  or absent: the primary, never listed), each once, with its
+ *  `continueOnExplained` from `rows`, or listed in `alsoExplained` (confirmed
+ *  since launch). An id the rows don't list reads as not explained. */
+export function involvedSecondaries(
+  rows: readonly ClaudeAccountRow[] | null | undefined,
+  from: string | null | undefined,
+  to: string | null | undefined,
+  alsoExplained: readonly string[] = [],
+): InvolvedSecondary[] {
+  const out: InvolvedSecondary[] = [];
+  for (const raw of [from, to]) {
+    const id = accountIdOf(raw);
+    if (id === null || out.some((s) => s.id === id)) continue;
+    const row = rows?.find((r) => r.id === id);
+    out.push({ id, explained: row?.continueOnExplained === true || alsoExplained.includes(id) });
+  }
+  return out;
+}
+
+/** 1.180.1 (owner, 2026-12-07): the first-time sheet shows once per
+ *  secondary: while any secondary the move involves hasn't had it confirmed,
+ *  whether or not its folders are linked yet; and always when `alone` (S56
+ *  must be read each time it applies). The check's `firstTime` no longer
+ *  decides: a first link for secondaries all explained is made without a
+ *  sheet, as at a session's start. */
+export function showsFirstTimeSheet(facts: {
+  firstTime?: boolean;
+  alone?: boolean;
+  secondaries: readonly InvolvedSecondary[];
+}): boolean {
+  return facts.alone === true || facts.secondaries.some((s) => !s.explained);
 }
 
 /** S5's title. */
@@ -168,11 +219,12 @@ export function draftSheet(to: string): SheetWords {
   };
 }
 
-/** Which sheets a press asks, in order. `asks`: closing the tile would ask
- *  (Claude working, text typed: `tileCloseAsks`); an ended tile never does. */
-export function sheetsFor(facts: { firstTime: boolean; live: boolean; asks: boolean }): ("first" | "working")[] {
+/** Which sheets a press asks, in order. `first`: [`showsFirstTimeSheet`].
+ *  `asks`: closing the tile would ask (Claude working, text typed:
+ *  `tileCloseAsks`); an ended tile never does. */
+export function sheetsFor(facts: { first: boolean; live: boolean; asks: boolean }): ("first" | "working")[] {
   const out: ("first" | "working")[] = [];
-  if (facts.firstTime) out.push("first");
+  if (facts.first) out.push("first");
   if (facts.live && facts.asks) out.push("working");
   return out;
 }

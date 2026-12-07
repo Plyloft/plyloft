@@ -754,6 +754,8 @@ export const NOT_A_FIELD: Record<string, string> = {
     "the sidebar's remembered width — dragged, never typed. `Reset all settings on this Mac` puts it back.",
   "windows.sidebar.collapsed":
     "whether ⌘\\ hid the sidebar — toggled by ⌘\\ or Appearance's `Show the sidebar` switch, never typed, and kept out of that page's reset. `Reset all settings on this Mac` shows it again.",
+  "windows.readingPanelWidth":
+    "the reading panel's remembered width beside Terminals' tiles (1.180.1) — dragged, never typed. `Reset all settings on this Mac` puts it back.",
   "onboarding.firstRunCompletedAt":
     "a record that the welcome screen was completed. Resetting it would show the welcome screen again.",
   // Onboarding (ONBOARDING_SPEC §8). Setup's own records: written by Setup,
@@ -1061,7 +1063,7 @@ export type DeepRequired<T> = T extends readonly unknown[]
 
 export const EVERY_FIELD_SAMPLE: DeepRequired<Settings> = {
   schemaVersion: 1,
-  windows: { settings: { width: 1100, height: 800 }, settingsPage: "appearance", sidebar: { width: 240, collapsed: false } },
+  windows: { settings: { width: 1100, height: 800 }, settingsPage: "appearance", sidebar: { width: 240, collapsed: false }, readingPanelWidth: 540 },
   appearance: { theme: "system", accent: "violet", screenReader: true },
   terminals: { defaultNewPaneKind: "shell", newTileKind: "codex", scrollbackLines: 5000, textSize: 15 },
   shell: { pathOverride: "/usr/bin", tileShell: "/bin/zsh" },
