@@ -65,6 +65,10 @@ export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
         text: "An account you add shares its conversations, plans and file history with your primary account from the start, so Continue on has nothing left to prepare. Its sheet now shows once for each account.",
         action: { nav: { settings: "claude-codex" }, label: "Open AI and models" },
       },
+      {
+        text: "Click a file path a session prints in Terminals to read that file beside the chat, at the line it names; Markdown shows formatted. A web address opens in the browser with one click.",
+        action: { nav: { mode: "terminals" }, label: "Open Terminals" },
+      },
     ],
   },
   {
