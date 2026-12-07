@@ -585,6 +585,16 @@ fn lock() -> MutexGuard<'static, ()> {
     engine().lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// The engine's lock when it is free now; `None` while a change holds it.
+/// Never waits (a session start on the window's thread uses it).
+fn try_lock() -> Option<MutexGuard<'static, ()>> {
+    match engine().try_lock() {
+        Ok(guard) => Some(guard),
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    }
+}
+
 /// Whether a change holds the engine right now (E4: a session waits for one
 /// only while it is really running).
 pub fn engine_busy() -> bool {
@@ -1395,15 +1405,14 @@ impl SharePair {
     /// Share `plans/` and `file-history/` (they go with conversations: a
     /// transcript names its plan by path, and rewind needs the history).
     /// The same way as [`Self::link_projects`]; kept when the account stops
-    /// using the primary's skills and settings.
-    #[cfg_attr(not(test), allow(dead_code))] // Continue on uses link_when
+    /// using the primary's skills and settings. 1.180.1: Add calls it on a
+    /// new account's folder (`ai_accounts::link_side_for_new`).
     pub fn link_conversation_side(&self) -> Result<(), ShareError> {
         self.link_conversation_side_report().map(|_| ())
     }
 
     /// [`Self::link_conversation_side`], returning what was set aside in
     /// `.plyloft-own/<folder>/not-shared/`.
-    #[cfg_attr(not(test), allow(dead_code))] // Continue on uses link_when
     pub fn link_conversation_side_report(&self) -> Result<Vec<PathBuf>, ShareError> {
         let _guard = lock();
         self.link_conversation_side_locked()
@@ -1443,6 +1452,42 @@ impl SharePair {
         }
         self.link_projects_locked(keys).map_err(|e| (LinkPart::Projects, e))?;
         self.link_conversation_side_locked().map(|_| true).map_err(|e| (LinkPart::ConversationSide, e))
+    }
+
+    /// 1.180.1: [`Self::link_conversation_side`] ahead of a session
+    /// (`continue_on::share_ahead`), with `still_free` asked first under the
+    /// engine's lock, which is never waited for. `None`: another change holds
+    /// the engine, nothing done. `Ok(false)`: `still_free` said no, nothing
+    /// changed.
+    pub fn try_link_side_when(&self, still_free: impl FnOnce() -> bool) -> Option<Result<bool, ShareError>> {
+        let _guard = try_lock()?;
+        if !still_free() {
+            return Some(Ok(false));
+        }
+        Some(self.link_conversation_side_locked().map(|_| true))
+    }
+
+    /// 1.180.1: [`Self::link_projects`] for `keys` ahead of a session, the
+    /// same way as [`Self::try_link_side_when`].
+    pub fn try_link_projects_when(&self, keys: &[String], still_free: impl FnOnce() -> bool) -> Option<Result<bool, ShareError>> {
+        let _guard = try_lock()?;
+        if !still_free() {
+            return Some(Ok(false));
+        }
+        Some(self.link_projects_locked(keys).map(|_| true))
+    }
+
+    /// 1.180.1: whether the secondary's own folder for one of `keys` holds
+    /// something a link would move into the primary's: anything but its
+    /// `memory/`, which is set aside instead. A key that is a link, or has
+    /// no folder, holds nothing of its own.
+    pub fn project_holds_own(&self, keys: &[String]) -> bool {
+        let projects = self.account.join(PROJECTS);
+        keys.iter().any(|key| {
+            let Some(name) = find_child(&projects, key) else { return false };
+            let at = projects.join(name);
+            is_real_dir(&at) && entries(&at).is_ok_and(|names| names.iter().any(|n| n != MEMORY))
+        })
     }
 
     /// How many projects the secondary shares with the primary (S20): its
@@ -1885,11 +1930,7 @@ impl SharePair {
     /// from the lock: it records its hash and sets an edited copy aside in
     /// the account's record, which a change under way may be rewriting.
     pub fn try_before_session(&self) -> Option<Vec<String>> {
-        let _guard = match engine().try_lock() {
-            Ok(guard) => guard,
-            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => return None,
-        };
+        let _guard = try_lock()?;
         if has_pending(&self.journal, &self.account) {
             return None;
         }

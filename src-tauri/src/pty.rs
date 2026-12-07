@@ -626,6 +626,14 @@ pub struct PtyRegistry {
     /// folder, and the session's reaped flag), on any account, for
     /// [`Self::claude_session_cwds`]. In memory only; pruned as sessions end.
     claude_cwds: Arc<Mutex<HashMap<String, (std::path::PathBuf, Arc<std::sync::atomic::AtomicBool>)>>>,
+    /// 1.180.1: each Claude session on a secondary from its share ahead
+    /// (`continue_on::share_ahead_of_session`) until its spawn returns, by
+    /// then registered or failed: (its entry's number, the account, its
+    /// folder). So a share ahead of another session counts one that started
+    /// but isn't registered yet ([`Self::claude_starts_on`]). In memory only.
+    starting: Mutex<Vec<(u64, String, Option<std::path::PathBuf>)>>,
+    /// The next entry's number in `starting`.
+    next_start: std::sync::atomic::AtomicU64,
     /// Unix: the sessions (their ids, = the child's pid: portable-pty calls
     /// `setsid`) a tile close is still ending on its own thread, so the
     /// quit's `kill_all` waits for them too. Pruned as each ends.
@@ -1267,6 +1275,21 @@ fn claude_session_cwd(
     }
 }
 
+/// 1.180.1: a Claude session on a secondary, listed among the sessions
+/// starting ([`PtyRegistry::claude_starts_on`]) from its share ahead until
+/// this is dropped: at the end of its spawn, after `note_account`
+/// registered it (or the spawn failed).
+pub(crate) struct Starting<'a> {
+    registry: &'a PtyRegistry,
+    number: u64,
+}
+
+impl Drop for Starting<'_> {
+    fn drop(&mut self) {
+        self.registry.starting.lock().retain(|(number, ..)| *number != self.number);
+    }
+}
+
 /// 1.179.0: the Claude folder a collected session on `account` writes its
 /// transcript in. Tests point Main at a temporary folder
 /// ([`TEST_CLAUDE_CONFIG_DIR`]); an account's folder comes from
@@ -1385,6 +1408,10 @@ impl PtyRegistry {
         if try_target.is_some() && intent.execution_kind != crate::coordination::ExecutionKind::ShellTile {
             return Err("a Try session is a shell tile".into());
         }
+        // 1.180.1: on a secondary, its links into the primary's folder made
+        // ahead while nothing of it writes there; kept as starting until
+        // this returns, registered.
+        let _starting = self.share_ahead(&intent, claude_cwd.as_deref(), Some(&app));
         // #378: a person's tile — a shell, or a Claude/Codex tile (never a
         // card's Builder, which carries its card and which a delete ends).
         // TI-2: never a Try session, which a removal stops instead.
@@ -1823,6 +1850,47 @@ impl PtyRegistry {
             .collect()
     }
 
+    /// 1.180.1: the folder of each Claude session starting on account
+    /// `account` now (past its share ahead, its spawn not returned yet),
+    /// entry `except` left out. Counted by `continue_on::sessions_on_secondary`.
+    pub fn claude_starts_on(&self, account: &str, except: Option<u64>) -> Vec<Option<std::path::PathBuf>> {
+        self.starting
+            .lock()
+            .iter()
+            .filter(|(number, on, _)| on == account && Some(*number) != except)
+            .map(|(_, _, cwd)| cwd.clone())
+            .collect()
+    }
+
+    /// 1.180.1: before a Claude session on a secondary is spawned (after
+    /// `account_env`, which brought its links up to date): it is listed as
+    /// starting, then its `plans/`, `file-history/` and project folder are
+    /// linked into the primary's while nothing of it can be writing there
+    /// (`continue_on::share_ahead_of_session`). Never refuses or waits: the
+    /// engine's lock is only tried. Keep the guard until the spawn returns,
+    /// so another session's share ahead counts this one meanwhile. `None`
+    /// for Main and for any other AI.
+    pub(crate) fn share_ahead<R: tauri::Runtime>(
+        &self,
+        intent: &crate::coordination::SpawnIntent,
+        claude_cwd: Option<&std::path::Path>,
+        app: Option<&AppHandle<R>>,
+    ) -> Option<Starting<'_>> {
+        if intent.provider != crate::coordination::Provider::Claude {
+            return None;
+        }
+        let secondary = intent.account.as_deref()?;
+        let number = self.next_start.fetch_add(1, Ordering::SeqCst);
+        self.starting.lock().push((number, secondary.to_string(), claude_cwd.map(std::path::Path::to_path_buf)));
+        let starting = Starting { registry: self, number };
+        let workspace_id = match &intent.project {
+            crate::coordination::SpawnProject::Project { workspace_id, .. } => Some(workspace_id.as_str()),
+            crate::coordination::SpawnProject::NonProject { .. } => None,
+        };
+        crate::continue_on::share_ahead_of_session(self, secondary, number, claude_cwd, workspace_id, app);
+        Some(starting)
+    }
+
     /// OB-3: let go of a session whose child has already exited and been
     /// reaped — close its terminal, signal nothing (the pid may belong to
     /// another process by now). False when there was no such session.
@@ -2061,6 +2129,8 @@ impl PtyRegistry {
         // settings; and the folder a Put back looks for live sessions in.
         let args = crate::claude_theme::account_session_args(cmd, args, &intent);
         let claude_cwd = claude_session_cwd(&intent, cwd.as_deref().map(std::path::PathBuf::from));
+        // 1.180.1: see spawn_tile.
+        let _starting = self.share_ahead(&intent, claude_cwd.as_deref(), Some(&app));
         let pty_system = pty_system();
         let pair = pty_system
             .openpty(PtySize {
@@ -2406,6 +2476,8 @@ impl PtyRegistry {
         // settings; and the folder a Put back looks for live sessions in.
         let args = crate::claude_theme::account_session_args(cmd, args, &intent);
         let claude_cwd = claude_session_cwd(&intent, Some(cwd.to_path_buf()));
+        // 1.180.1: see spawn_tile.
+        let _starting = self.share_ahead(&intent, claude_cwd.as_deref(), Some(&app));
         let env = shell_env::get();
         let mut command = pty_command(cmd, &args, &env.path)?;
         command.cwd(cwd);
@@ -2574,6 +2646,9 @@ impl PtyRegistry {
                 ));
             }
         }
+        // 1.180.1: see spawn_tile (no window here: no safety copy, so a
+        // project whose own conversations would move waits for another start).
+        let _starting = self.share_ahead(&intent, claude_cwd.as_deref(), None::<&AppHandle>);
         let pty_system = pty_system();
         let pair = pty_system
             .openpty(PtySize {

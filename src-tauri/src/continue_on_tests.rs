@@ -25,6 +25,9 @@ struct Fake {
     /// Sessions on a secondary that start after the end (seen only by the
     /// count under the engine's lock).
     started_after_end: HashMap<String, usize>,
+    /// Sessions on a secondary that start after the end in another project
+    /// (seen only by the count of sessions anywhere, under the lock).
+    elsewhere_after_end: HashMap<String, usize>,
     /// When set, `transcript_on` reads this real folder (any account).
     folder: Option<PathBuf>,
     copy_fails: bool,
@@ -50,6 +53,7 @@ impl Default for Fake {
             side_unlinked: Vec::new(),
             anywhere: HashMap::new(),
             started_after_end: HashMap::new(),
+            elsewhere_after_end: HashMap::new(),
             folder: None,
             copy_fails: false,
             end: Ended::Gone,
@@ -140,7 +144,8 @@ impl World for Fake {
         *self.others.get(secondary).unwrap_or(&0) + self.late(secondary)
     }
     fn sessions_on(&self, secondary: &str, _except_pty: Option<&str>, _except_pid: Option<u32>) -> usize {
-        *self.anywhere.get(secondary).unwrap_or(&0) + self.late(secondary)
+        let elsewhere = if self.ended() { *self.elsewhere_after_end.get(secondary).unwrap_or(&0) } else { 0 };
+        *self.anywhere.get(secondary).unwrap_or(&0) + self.late(secondary) + elsewhere
     }
     fn safety_copy(&self, _workspace_id: &str, _keys: &[String], secondary: &str) -> Result<(), String> {
         self.note(format!("copy {secondary}"));
@@ -324,18 +329,16 @@ fn other_sessions_on_the_secondary_in_this_project_refuse_the_first_link_with_s4
 }
 
 #[test]
-fn a_session_anywhere_on_a_secondary_whose_plans_are_not_linked_yet_refuses_with_s45() {
+fn a_session_anywhere_on_a_secondary_whose_plans_are_not_linked_yet_refuses_with_s55() {
     // The project is linked, but `plans/` and `file-history/` aren't: they
-    // hold every project's, so a session in another project counts.
+    // hold every project's, so a session in another project counts. 1.180.1:
+    // S55, which doesn't say "in this project".
     let world = Fake {
         side_unlinked: vec!["work0001".into()],
         anywhere: HashMap::from([("work0001".into(), 1)]),
         ..Fake::default()
     };
-    assert_eq!(
-        close(&world, &press(None, Some("work0001"))),
-        Err("Close the other sessions running on Work in this project first.".to_string())
-    );
+    assert_eq!(close(&world, &press(None, Some("work0001"))), Err("Close the sessions running on Work first.".to_string()));
     assert!(world.steps().is_empty(), "refused before anything is ended");
     // No session anywhere: it goes on, as a first time.
     let world = Fake { side_unlinked: vec!["work0001".into()], ..Fake::default() };
@@ -564,6 +567,7 @@ fn the_words_are_the_approved_ones() {
     assert_eq!(not_closed("Main"), "Plyloft couldn't close the session on Main, so nothing changed. It is still running here.");
     assert_eq!(not_shared("Work"), "Plyloft couldn't share this project's conversations with Work. Nothing was moved.");
     assert_eq!(others_running("Work"), "Close the other sessions running on Work in this project first.");
+    assert_eq!(sessions_running_on("Work"), "Close the sessions running on Work first.");
 }
 
 // ── Keys and the session files ─────────────────────────────────────────
@@ -646,4 +650,322 @@ fn a_transcript_whose_last_line_was_cut_short_is_left_as_it_is_and_the_switch_go
     link(&world, &after_close(&req, &closed)).unwrap();
     assert_eq!(world.steps(), ["copy work0001", "end pty-a on main", "link work0001"]);
     assert_eq!(std::fs::read(&transcript).unwrap(), bytes, "not a byte changed");
+}
+
+// ── 1.180.1: S55 or S45 ────────────────────────────────────────────────
+
+#[test]
+fn the_check_says_s45_for_the_project_and_s55_for_plans_and_file_history() {
+    // The project's folder isn't linked and a session of Work runs in it:
+    // S45, even when `plans/` aren't linked either.
+    let world = Fake {
+        keys: HashMap::from([("work0001".into(), KeyState::Absent)]),
+        others: HashMap::from([("work0001".into(), 1)]),
+        side_unlinked: vec!["work0001".into()],
+        anywhere: HashMap::from([("work0001".into(), 1)]),
+        ..Fake::default()
+    };
+    assert_eq!(check(&world, &press(None, Some("work0001"))), Err(others_running("Work")));
+    // The owner's case: one session of Work in another project, and Work's
+    // `plans/` and `file-history/` not linked yet: S55, not "in this project".
+    let world = Fake {
+        keys: HashMap::from([("work0001".into(), KeyState::Absent)]),
+        side_unlinked: vec!["work0001".into()],
+        anywhere: HashMap::from([("work0001".into(), 1)]),
+        ..Fake::default()
+    };
+    assert_eq!(check(&world, &press(None, Some("work0001"))), Err("Close the sessions running on Work first.".to_string()));
+}
+
+#[test]
+fn the_link_says_which_half_was_not_free() {
+    let req = press(None, Some("work0001"));
+    // Only `plans/` and `file-history/` aren't free: a session started in
+    // another project since the check. S55.
+    let world = Fake {
+        side_unlinked: vec!["work0001".into()],
+        elsewhere_after_end: HashMap::from([("work0001".into(), 1)]),
+        ..Fake::default()
+    };
+    let closed = close(&world, &req).unwrap();
+    assert_eq!(link(&world, &after_close(&req, &closed)), Err(sessions_running_on("Work")));
+    assert_eq!(world.steps(), ["copy work0001", "end pty-a on main", "refused link work0001"], "nothing moved");
+    // Both aren't free (a session started in this project): the project's
+    // half is the cause, S45.
+    let world = Fake {
+        keys: HashMap::from([("work0001".into(), KeyState::Absent)]),
+        side_unlinked: vec!["work0001".into()],
+        started_after_end: HashMap::from([("work0001".into(), 1)]),
+        ..Fake::default()
+    };
+    let closed = close(&world, &req).unwrap();
+    assert_eq!(link(&world, &after_close(&req, &closed)), Err(others_running("Work")));
+}
+
+// ── 1.180.1: shared ahead of a session ─────────────────────────────────
+
+/// A primary's folder and a secondary's, throwaway.
+struct Dirs {
+    _tmp: tempfile::TempDir,
+    main: PathBuf,
+    account: PathBuf,
+    journal: PathBuf,
+}
+
+fn dirs() -> Dirs {
+    let tmp = tempfile::tempdir().unwrap();
+    let main = tmp.path().join("main");
+    let config = tmp.path().join("config");
+    let account = crate::ai_accounts::claude_accounts_root(&config).join("a1b2c3d4");
+    std::fs::create_dir_all(main.join("projects")).unwrap();
+    std::fs::create_dir_all(&account).unwrap();
+    let journal = crate::claude_share::journal_path(&config);
+    Dirs { _tmp: tmp, main, account, journal }
+}
+
+impl Dirs {
+    fn pair(&self) -> crate::claude_share::SharePair {
+        crate::claude_share::SharePair::new(&self.main, &self.account, &self.journal)
+    }
+    fn write(&self, rel: &str, text: &str) {
+        let path = self.account.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+}
+
+const KEY: &str = "-Users-someone-code-lyra";
+
+fn the_key() -> Vec<String> {
+    vec![KEY.to_string()]
+}
+
+/// No other session on the secondary, anywhere.
+fn none(_keys: Option<&[String]>) -> usize {
+    0
+}
+
+#[test]
+fn plans_and_file_history_are_linked_ahead_when_no_session_of_the_secondary_runs() {
+    crate::claude_share::test_lock::own_for_this_thread();
+    let d = dirs();
+    d.write("plans/old-plan.md", "a plan of its own");
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: None }, None);
+    assert_eq!(done, SharedAhead { side: Ahead::Linked, project: Ahead::NoProject });
+    assert!(d.pair().conversation_side_linked());
+    assert_eq!(std::fs::read_to_string(d.main.join("plans").join("old-plan.md")).unwrap(), "a plan of its own");
+    // Once linked, nothing more to do.
+    let again = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: None }, None);
+    assert_eq!(again.side, Ahead::Already);
+}
+
+#[test]
+fn plans_and_file_history_are_not_linked_ahead_while_another_session_of_the_secondary_runs() {
+    crate::claude_share::test_lock::own_for_this_thread();
+    let d = dirs();
+    d.write("plans/old-plan.md", "a plan of its own");
+    // A session in another project.
+    let elsewhere = |keys: Option<&[String]>| usize::from(keys.is_none());
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &elsewhere, copy: None }, None);
+    assert_eq!(done.side, Ahead::NotFree);
+    assert!(!d.pair().conversation_side_linked());
+    assert!(d.account.join("plans").join("old-plan.md").is_file(), "nothing moved");
+    // None at the first look, one started before the engine's lock was
+    // taken: counted again under the lock, nothing moves.
+    let looks = std::cell::Cell::new(0);
+    let late = |_keys: Option<&[String]>| {
+        looks.set(looks.get() + 1);
+        usize::from(looks.get() > 1)
+    };
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &late, copy: None }, None);
+    assert_eq!(done.side, Ahead::NotFree);
+    assert_eq!(looks.get(), 2, "counted again under the lock");
+    assert!(!d.pair().conversation_side_linked());
+}
+
+#[test]
+fn the_project_folder_is_linked_ahead_when_no_session_of_the_secondary_runs_in_it() {
+    crate::claude_share::test_lock::own_for_this_thread();
+    let d = dirs();
+    let copies = std::cell::Cell::new(0);
+    let copy = |_keys: &[String]| -> Result<(), String> {
+        copies.set(copies.get() + 1);
+        Ok(())
+    };
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: Some(&copy) }, Some(&the_key()));
+    assert_eq!(done, SharedAhead { side: Ahead::Linked, project: Ahead::Linked });
+    assert_eq!(d.pair().project_state(KEY), KeyState::Linked);
+    assert_eq!(copies.get(), 0, "nothing of its own to move: no copy");
+}
+
+#[test]
+fn the_project_folder_is_not_linked_ahead_while_a_session_of_the_secondary_runs_in_it() {
+    crate::claude_share::test_lock::own_for_this_thread();
+    let d = dirs();
+    d.write(&format!("projects/{KEY}/s1.jsonl"), "its own conversation");
+    let in_project = |keys: Option<&[String]>| usize::from(keys.is_some());
+    let copy = |_keys: &[String]| -> Result<(), String> { panic!("no copy when nothing will move") };
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &in_project, copy: Some(&copy) }, Some(&the_key()));
+    // Only the project's count says a session runs: the side links, the
+    // project's folder doesn't.
+    assert_eq!(done, SharedAhead { side: Ahead::Linked, project: Ahead::NotFree });
+    assert_eq!(d.pair().project_state(KEY), KeyState::Own);
+    assert!(d.account.join("projects").join(KEY).join("s1.jsonl").is_file());
+}
+
+#[test]
+fn a_project_folder_that_links_somewhere_else_is_left_alone() {
+    crate::claude_share::test_lock::own_for_this_thread();
+    let d = dirs();
+    let elsewhere = d._tmp.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::create_dir_all(d.account.join("projects")).unwrap();
+    crate::platform::link(&elsewhere, &d.account.join("projects").join(KEY)).unwrap();
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: None }, Some(&the_key()));
+    assert_eq!(done.project, Ahead::Elsewhere);
+    assert_eq!(d.pair().project_state(KEY), KeyState::Elsewhere);
+}
+
+#[test]
+fn its_own_conversations_move_only_after_a_safety_copy() {
+    crate::claude_share::test_lock::own_for_this_thread();
+    let d = dirs();
+    d.write(&format!("projects/{KEY}/s1.jsonl"), "its own conversation");
+    let order = RefCell::new(Vec::new());
+    let pair = d.pair();
+    let copy = |keys: &[String]| -> Result<(), String> {
+        assert_eq!(keys, the_key().as_slice());
+        order.borrow_mut().push(format!("copy, still {:?}", pair.project_state(KEY)));
+        Ok(())
+    };
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: Some(&copy) }, Some(&the_key()));
+    assert_eq!(done.project, Ahead::Linked);
+    assert_eq!(*order.borrow(), ["copy, still Own"], "the copy first, then the link");
+    assert_eq!(std::fs::read_to_string(d.main.join("projects").join(KEY).join("s1.jsonl")).unwrap(), "its own conversation");
+}
+
+#[test]
+fn without_a_safety_copy_its_own_conversations_stay_and_the_session_still_starts() {
+    crate::claude_share::test_lock::own_for_this_thread();
+    // The copy fails.
+    let d = dirs();
+    d.write(&format!("projects/{KEY}/s1.jsonl"), "its own conversation");
+    let fails = |_keys: &[String]| -> Result<(), String> { Err(crate::safety_copy_commands::NOT_MADE.to_string()) };
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: Some(&fails) }, Some(&the_key()));
+    // `share_ahead` has no error to stop a start with: what didn't happen
+    // is only said here.
+    assert_eq!(done, SharedAhead { side: Ahead::Linked, project: Ahead::NoCopy });
+    assert_eq!(d.pair().project_state(KEY), KeyState::Own);
+    assert!(d.account.join("projects").join(KEY).join("s1.jsonl").is_file(), "nothing moved");
+    assert!(!d.main.join("projects").join(KEY).exists());
+    // None may be made here (the window's thread): the same.
+    let d = dirs();
+    d.write(&format!("projects/{KEY}/s1.jsonl"), "its own conversation");
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: None }, Some(&the_key()));
+    assert_eq!(done.project, Ahead::NoCopy);
+    assert_eq!(d.pair().project_state(KEY), KeyState::Own);
+}
+
+#[test]
+fn a_project_folder_holding_only_its_memory_needs_no_copy() {
+    crate::claude_share::test_lock::own_for_this_thread();
+    let d = dirs();
+    d.write(&format!("projects/{KEY}/memory/MEMORY.md"), "its own memory");
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: None }, Some(&the_key()));
+    assert_eq!(done.project, Ahead::Linked, "the memory is set aside, not merged");
+    assert!(d.account.join(".plyloft-own").join("projects").join(KEY).join("memory").join("MEMORY.md").is_file());
+}
+
+#[test]
+fn a_busy_engine_is_never_waited_for() {
+    let own = crate::claude_share::test_lock::own_for_this_thread();
+    let d = dirs();
+    let _busy = own.lock().unwrap();
+    let started = std::time::Instant::now();
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: None }, Some(&the_key()));
+    assert!(started.elapsed() < std::time::Duration::from_millis(500));
+    assert_eq!(done, SharedAhead { side: Ahead::Busy, project: Ahead::Busy });
+    assert!(!d.pair().conversation_side_linked());
+    assert_eq!(d.pair().project_state(KEY), KeyState::Absent);
+}
+
+#[test]
+fn after_a_share_ahead_continue_on_is_neither_a_first_time_nor_refused() {
+    crate::claude_share::test_lock::own_for_this_thread();
+    let d = dirs();
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: None }, Some(&the_key()));
+    assert_eq!(done, SharedAhead { side: Ahead::Linked, project: Ahead::Linked });
+    // The press reads Work's folders as they are now, with sessions of Work
+    // open in this project and in another.
+    let pair = d.pair();
+    let world = Fake {
+        keys: HashMap::from([("work0001".into(), pair.project_state(KEY))]),
+        side_unlinked: if pair.conversation_side_linked() { vec![] } else { vec!["work0001".into()] },
+        others: HashMap::from([("work0001".into(), 2)]),
+        anywhere: HashMap::from([("work0001".into(), 3)]),
+        ..Fake::default()
+    };
+    let checked = check(&world, &press(None, Some("work0001"))).unwrap();
+    assert!(!checked.first_time, "no first-time sheet");
+    let req = press(None, Some("work0001"));
+    let closed = close(&world, &req).unwrap();
+    assert!(link(&world, &after_close(&req, &closed)).is_ok());
+}
+
+/// The app's path: a session starting on the secondary, past its share
+/// ahead and not registered yet, counts for another start's share ahead;
+/// the one starting is never counted for itself.
+#[test]
+fn a_session_still_starting_keeps_another_start_from_moving_anything() {
+    let own = crate::claude_share::test_lock::own_for_this_thread();
+    let config = tempfile::tempdir().unwrap();
+    let main = tempfile::tempdir().unwrap();
+    let account = crate::ai_accounts::create_folder_in(config.path(), "a1b2c3d4").unwrap();
+    std::fs::create_dir_all(account.join("plans")).unwrap();
+    std::fs::write(account.join("plans").join("old-plan.md"), "a plan of its own").unwrap();
+    crate::ai_accounts::test_root::set(Some(config.path().to_path_buf()));
+    crate::ai_accounts::test_root::set_main(Some(main.path().to_path_buf()));
+    let intent = crate::coordination::SpawnIntent {
+        provider: crate::coordination::Provider::Claude,
+        execution_kind: crate::coordination::ExecutionKind::ProviderTile,
+        attendance: crate::coordination::Attendance::HumanAttended,
+        write_intent: crate::coordination::WriteIntent::Unknown,
+        enforcement: crate::coordination::Enforcement::Exempt,
+        project: crate::coordination::SpawnProject::NonProject { reason: "share ahead test".into() },
+        capability: None,
+        card_id: None,
+        swarm_id: None,
+        role_id: None,
+        run_id: None,
+        retention_class: crate::coordination::RetentionClass::Ephemeral,
+        objective: None,
+        account: Some("a1b2c3d4".into()),
+    };
+    let registry = crate::pty::PtyRegistry::default();
+    let side_linked = || crate::ai_accounts::share_pair("a1b2c3d4").unwrap().conversation_side_linked();
+
+    // B starts while another change holds the engine: nothing done, but it
+    // is listed as starting until its spawn returns.
+    let b = {
+        let _busy = own.lock().unwrap();
+        registry.share_ahead(&intent, None, None::<&tauri::AppHandle>)
+    };
+    assert!(b.is_some());
+    assert_eq!(registry.claude_starts_on("a1b2c3d4", None).len(), 1);
+    // A starts now: B counts, so nothing moves.
+    let a = registry.share_ahead(&intent, None, None::<&tauri::AppHandle>);
+    assert!(!side_linked(), "B may be writing its plans");
+    drop(a);
+    drop(b);
+    assert!(registry.claude_starts_on("a1b2c3d4", None).is_empty(), "gone once their spawns returned");
+    // Alone, a start is not counted for itself: linked.
+    let c = registry.share_ahead(&intent, None, None::<&tauri::AppHandle>);
+    assert!(side_linked());
+    drop(c);
+    // Main's sessions and other AIs are never listed.
+    let on_main = crate::coordination::SpawnIntent { account: None, ..intent.clone() };
+    assert!(registry.share_ahead(&on_main, None, None::<&tauri::AppHandle>).is_none());
+
+    crate::ai_accounts::test_root::set(None);
+    crate::ai_accounts::test_root::set_main(None);
 }

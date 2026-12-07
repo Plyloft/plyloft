@@ -2419,9 +2419,11 @@ terminal and a card's Builder say which one they run on.
 **Primary** (it is called Main until you rename it). Plyloft doesn't change
 which subscription that is: to change it, sign in with Claude's own login.
 Every account you add in Plyloft is a **Secondary**. A secondary uses the
-primary's skills, agents, commands, instructions and settings; once you
-continue a conversation on it, it also uses the primary's plans and file
-history, which go with conversations. Three things stay its own: its sign-in, the folders it
+primary's skills, agents, commands, instructions and settings, and its
+plans and file history, which go with conversations. Usually from its first
+session in a project, its conversations there are kept in the primary's
+folder too, so you can continue them on either account. Three things stay
+its own: its sign-in, the folders it
 trusts (Claude asks again, on that account, the first time it opens a
 folder; Plyloft never answers that question for you) and the skills
 claude.ai keeps in sync for that account. It never works the other way
@@ -2444,8 +2446,12 @@ Claude is still working, Plyloft asks first (*Claude is still working.
 Continue on Work now?*): the answer being written stops. If Claude has
 finished but you typed something you haven't sent, it asks *Continue this
 conversation on Work?*. Either way, *What you typed in the box isn't sent.*
-The first time, a sheet says what is shared: from then on the two accounts
+Plyloft usually shares a project's conversations ahead, when a session
+starts on the secondary there; if it hasn't yet, the first Continue on in that
+project shows a sheet that says what is shared: from then on the two accounts
 share that project's conversations, which are kept in the primary's folder.
+If other sessions run on that account, Plyloft may ask you to close them
+first, since it can't share while they write.
 The first time Claude runs on an account on this computer, Claude may show
 its own first-run screens before the conversation: answer them in the tile.
 If something goes wrong, nothing moves: the session keeps running where it
@@ -2457,17 +2463,18 @@ the card's copy, Start fresh starts a new conversation in the same copy.
 Both offer only accounts that are signed in. After it, the card builds and
 resumes on the account you picked. Neither ever happens by itself.
 
-**What Plyloft does, and never does.** It acts only when you press. It
-never reads or copies a login: each account signs in with Claude's own
-login and keeps it. It types nothing into Claude and answers no screen of
+**What Plyloft does, and never does.** It moves a conversation only when
+you press. It never reads or copies a login: each account signs in with
+Claude's own login and keeps it. It types nothing into Claude and answers no screen of
 Claude's (a question, a menu, a trust or permission prompt): you do. What
 you do while on a secondary is written in the primary's folder: the
 conversation, its plans and the project's memory, as if you had worked on
 the primary.
 
 **Safety copies.** Before each Continue on to a secondary, Plyloft keeps a
-copy of that project's memory and of the primary's skills. If it can't make
-the copy, nothing moves. **Safety copies…**, in the ⋯ menu of the primary's
+copy of that project's memory and of the primary's skills, and so it does
+before a secondary's own conversations in a project join the primary's. If
+it can't make the copy, nothing moves. **Safety copies…**, in the ⋯ menu of the primary's
 row, lists them by project and date. **Put back…** puts that project's
 memory and the skills in the copy back as they were; what they hold now is
 kept as a new safety copy first. Close the Claude sessions running in

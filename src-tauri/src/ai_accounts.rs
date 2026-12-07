@@ -71,7 +71,7 @@ pub fn init(config_dir: &Path) {
     let _ = UI_THREAD.set(std::thread::current().id());
 }
 
-fn on_ui_thread() -> bool {
+pub(crate) fn on_ui_thread() -> bool {
     UI_THREAD.get() == Some(&std::thread::current().id())
 }
 
@@ -978,7 +978,14 @@ pub fn add_in(store: &SettingsStore, config: &Path, main: Option<&Path>, name: &
         }
     });
     match (saved, refused) {
-        (Ok(saved), None) => Ok(Added { saved, id, name, half_done }),
+        (Ok(saved), None) => {
+            // 1.180.1: its plans and file history go with the primary's from
+            // the start, so a first Continue on has nothing of them to move.
+            if let (false, Some(main)) = (half_done, main) {
+                link_side_for_new(config, main, &id);
+            }
+            Ok(Added { saved, id, name, half_done })
+        }
         (Ok(_), Some(words)) | (Err(words), _) => {
             // A half-done link is never deleted under the journal.
             if !half_done {
@@ -1073,6 +1080,17 @@ pub fn use_main_for_new(config_dir: &Path, main: Option<&Path>, id: &str) -> Res
         crate::claude_share::ShareError::LeftForLaunch(why) => NewNotLinked::LeftForLaunch(why),
         other => NewNotLinked::Refused(other.to_string()),
     })
+}
+
+/// 1.180.1: a new account's `plans/` and `file-history/` made links to the
+/// primary's at once. Its folder is new, so nothing moves, and no session
+/// can run on it yet. Never fails the add: what didn't work is logged, and
+/// the share before its first session tries again
+/// (`continue_on::share_ahead`).
+pub fn link_side_for_new(config_dir: &Path, main: &Path, id: &str) {
+    if let Err(error) = share_pair_in(config_dir, main, id).link_conversation_side() {
+        log::warn!("ai_accounts: a new account's plans and file history not shared yet: {}", crate::continue_on::share_error_kind(&error));
+    }
 }
 
 /// A new account's folder deleted after S32. One that can't be is logged

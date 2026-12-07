@@ -1,6 +1,6 @@
 // 1.180.0 (E6): Continue on {name} for a card's Builder — the steps, in the
 // tile's order (PLAN-1180 E5/E6), each only on the person's press:
-//   1. `builder_continue_on_check` (S3, S4, S15, S17, S45: a toast, nothing
+//   1. `builder_continue_on_check` (S3, S4, S15, S17, S45, S55: a toast, nothing
 //      changed);
 //   2. the sheets: S5–S8 the first time a secondary shares this project,
 //      S9–S12 when Claude is working or text is typed;

@@ -114,7 +114,7 @@ export function continueOnHasConversation(request: ContinueOnRequest) {
   return invoke<boolean>("continue_on_has_conversation", { request });
 }
 
-/** Step 1: checks only. Rejects with the words to show (S3, S4, S15, S17, S45). */
+/** Step 1: checks only. Rejects with the words to show (S3, S4, S15, S17, S45, S55). */
 export function continueOnCheck(request: ContinueOnRequest) {
   return invoke<ContinueOnChecked>("continue_on_check", { request });
 }
@@ -125,8 +125,8 @@ export function continueOnClose(request: ContinueOnRequest) {
   return invoke<ContinueOnChecked>("continue_on_close", { request });
 }
 
-/** Step 3: the links for the secondaries involved. Rejects with S17, S54
- *  or S45. */
+/** Step 3: the links for the secondaries involved. Rejects with S17, S54,
+ *  S45 or S55. */
 export function continueOnLink(request: ContinueOnRequest) {
   return invoke<null>("continue_on_link", { request });
 }
@@ -164,7 +164,7 @@ export type BuilderContinued =
 /** Heard when the card's old session is gone and the new one is opening. */
 export const BUILDER_CONTINUE_OPENING = "builder://continue-on-opening";
 
-/** Step 1 for a card: checks only (S3, S4, S15, S17, S45). */
+/** Step 1 for a card: checks only (S3, S4, S15, S17, S45, S55). */
 export function builderContinueOnCheck(request: BuilderContinueRequest) {
   return invoke<ContinueOnChecked>("builder_continue_on_check", { request });
 }

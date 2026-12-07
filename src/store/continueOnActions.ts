@@ -1,7 +1,8 @@
 // 1.180.0 (E5): Continue on {name} on a Claude terminal tile — the steps, in
 // the order the plan fixes (PLAN-1180 E5, D2), each only on the person's
 // press:
-//   1. `continue_on_check` (S3, S4, S15, S17, S45: a toast, nothing changed);
+//   1. `continue_on_check` (S3, S4, S15, S17, S45, S55: a toast, nothing
+//      changed);
 //   2. the sheets: S5–S8 the first time a secondary shares this project,
 //      S9–S12 when Claude is working or text is typed;
 //   3. S13 "Closing the session on {from}…", `continue_on_close`: the safety

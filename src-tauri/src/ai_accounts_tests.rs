@@ -973,6 +973,44 @@ fn an_add_that_can_t_link_leaves_no_folder_and_no_account() {
     assert!(store.snapshot().ai_accounts.claude.accounts.is_empty(), "nothing listed");
 }
 
+/// 1.180.1: a new account's `plans/` and `file-history/` link to the
+/// primary's when it is added, so a first Continue on has nothing of them to
+/// move (and no session elsewhere on it can refuse it).
+#[test]
+fn an_added_account_shares_plans_and_file_history_at_once() {
+    crate::claude_share::test_lock::own_for_this_thread();
+    let config = tempfile::tempdir().unwrap();
+    let settings = tempfile::tempdir().unwrap();
+    let main = fake_main();
+    let store = store_with(settings.path(), Vec::new());
+    let added = add_in(&store, config.path(), Some(main.path()), "Work").unwrap();
+    assert!(!added.half_done);
+    let pair = share_pair_in(config.path(), main.path(), &added.id);
+    assert!(pair.conversation_side_linked(), "plans/ and file-history/ link to the primary's");
+    assert!(main.path().join("plans").is_dir() && main.path().join("file-history").is_dir());
+    assert_eq!(pair.project_state("-tmp-proj"), crate::claude_share::KeyState::Absent, "no project is linked by an add");
+}
+
+/// The side's link failing never fails the add: logged, left for the share
+/// ahead of its first session.
+#[test]
+fn an_add_whose_plans_can_t_be_linked_still_adds_the_account() {
+    crate::claude_share::test_lock::own_for_this_thread();
+    let config = tempfile::tempdir().unwrap();
+    let settings = tempfile::tempdir().unwrap();
+    let main = fake_main();
+    // The primary's `plans` is a file: that half can't be linked.
+    std::fs::write(main.path().join("plans"), b"not a folder").unwrap();
+    let store = store_with(settings.path(), Vec::new());
+    let added = add_in(&store, config.path(), Some(main.path()), "Work").unwrap();
+    assert!(find(&store.snapshot().ai_accounts.claude, &added.id).is_some(), "listed");
+    assert!(!share_pair_in(config.path(), main.path(), &added.id).conversation_side_linked());
+    assert!(!crate::claude_share::has_pending(
+        &crate::claude_share::journal_path(config.path()),
+        &claude_accounts_root(config.path()).join(&added.id)
+    ));
+}
+
 /// The launch pass saves `usesMain`: false for the account it turned off
 /// (written to the file), the folder's state where the two disagree, and
 /// an absent one on its own things stays absent. A second launch saves
