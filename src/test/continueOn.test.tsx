@@ -164,6 +164,29 @@ describe("a press", () => {
     expect(r.tauri.callsOf("continue_on_close")).toHaveLength(0);
   });
 
+  it("adds S56 to the first-time sheet when the check says the conversation goes on alone, and not otherwise", async () => {
+    const S56 =
+      "Work has other sessions open, so only this conversation is shared for now; until they are closed, it uses Work's own memory for this project.";
+    claudeTile();
+    grid({ continue_on_check: { ...CHECKED, firstTime: true, alone: true } });
+    await pressWork();
+    await waitFor(() => expect(screen.getByText("Continue this conversation on Work?")).toBeTruthy());
+    expect(document.body.textContent).toContain(S56);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByText("Continue this conversation on Work?")).toBeNull());
+  });
+
+  it("leaves S56 out of the first-time sheet when the conversation doesn't go on alone", async () => {
+    claudeTile();
+    grid({ continue_on_check: { ...CHECKED, firstTime: true, alone: false } });
+    await pressWork();
+    await waitFor(() => expect(screen.getByText("Continue this conversation on Work?")).toBeTruthy());
+    expect(document.body.textContent).toContain("Plyloft keeps a safety copy before each switch.");
+    expect(document.body.textContent).not.toContain("only this conversation is shared for now");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByText("Continue this conversation on Work?")).toBeNull());
+  });
+
   it("checks, closes, links, then resumes the same conversation on the target in the same place", async () => {
     const old = claudeTile();
     act(() => useCompare.getState().choose(ws.id, "claude", old));

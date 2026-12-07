@@ -2664,6 +2664,94 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
     same_file::is_same_file(a, b).unwrap_or(false)
 }
 
+/// 1.180.1: a second name `at` for the file `target`, so a secondary Claude
+/// folder reaches one conversation's own files in the primary's
+/// (`claude_share`'s per-conversation links). On unix a symbolic link. On
+/// Windows a hard link: a file's symbolic link needs Developer Mode, a hard
+/// link no privilege, only the same volume. Either way never over a name
+/// already there, and removing `at` later never removes `target`'s data.
+pub fn link_file(target: &Path, at: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, at)
+    }
+    #[cfg(windows)]
+    {
+        std::fs::hard_link(target, at)
+    }
+}
+
+/// `op`, tried again for a moment (about 200 ms in all) while Windows answers
+/// with a sharing, lock or access error, as [`rename`] does: another process
+/// (antivirus, the indexer) has the file open. Once on unix.
+pub fn retry_shared<T>(mut op: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    #[cfg(unix)]
+    {
+        op()
+    }
+    #[cfg(windows)]
+    {
+        let mut attempt = 0u64;
+        loop {
+            match op() {
+                Err(e) if attempt < 5 && is_transient_share_error(&e) => {
+                    attempt += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(15 * attempt));
+                }
+                other => return other,
+            }
+        }
+    }
+}
+
+/// 1.180.1: rename `from` to `to`, never replacing anything at `to`
+/// (`AlreadyExists` then). On macOS `renamex_np` with `RENAME_EXCL`, which
+/// the filesystem refuses atomically. On Windows a file gets a hard link at
+/// `to` (refused when `to` is there) and then loses its name `from`; when the
+/// second half fails both names hold the same file, and the caller finishes
+/// it (`claude_share` checks for that). Elsewhere, and where those aren't
+/// supported (a volume without `RENAME_EXCL`, a Windows volume without hard
+/// links, a folder on Windows), `to` is checked first and then renamed: a
+/// name made in between could still be replaced on unix; Windows never
+/// renames a folder over an existing one. Sharing errors are retried as in
+/// [`rename`].
+pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let cstr = |p: &Path| {
+            std::ffi::CString::new(p.as_os_str().as_bytes())
+                .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))
+        };
+        let (f, t) = (cstr(from)?, cstr(to)?);
+        // SAFETY: two NUL-terminated paths that live for the call.
+        let rc = unsafe { libc::renamex_np(f.as_ptr(), t.as_ptr(), libc::RENAME_EXCL) };
+        if rc == 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        if !matches!(e.raw_os_error(), Some(code) if code == libc::ENOTSUP || code == libc::EOPNOTSUPP) {
+            return Err(e);
+        }
+    }
+    #[cfg(windows)]
+    {
+        let is_file = std::fs::symlink_metadata(from).is_ok_and(|m| m.is_file() && !m.file_type().is_symlink());
+        if is_file {
+            match retry_shared(|| std::fs::hard_link(from, to)) {
+                Ok(()) => return retry_shared(|| std::fs::remove_file(from)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(e),
+                // No hard links here (FAT, exFAT): the check and a rename.
+                Err(_) => {}
+            }
+        }
+    }
+    if std::fs::symlink_metadata(to).is_ok() {
+        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "already there"));
+    }
+    rename(from, to)
+}
+
 /// `path` relative to `root` when it lies inside it, for containment checks
 /// between canonical paths. On unix exactly `strip_prefix`. On Windows one
 /// side may carry the `\\?\` verbatim prefix and the other not (a path too

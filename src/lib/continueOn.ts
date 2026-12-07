@@ -88,16 +88,25 @@ export interface SheetWords {
   cautious?: boolean;
 }
 
+/** S56 (1.180.1): the target has other sessions open, so only this
+ *  conversation is shared with it for now (`ContinueOnChecked.alone`).
+ *  Added to the first-time sheet's hint, on a tile and on a card. */
+export function aloneSentence(secondary: string): string {
+  return `${secondary} has other sessions open, so only this conversation is shared for now; until they are closed, it uses ${secondary}'s own memory for this project.`;
+}
+
 /** S5–S8 (plus STRINGS-1180 §4's added sentence): the first time a
  *  secondary shares this project. `secondary` is the secondary involved
- *  (the source when the target is the primary, plan §3.8). */
-export function firstTimeSheet(to: string, main: string, secondary: string): SheetWords {
+ *  (the source when the target is the primary, plan §3.8). `alone`: the
+ *  check's `alone`, which adds S56 ([`aloneSentence`]). */
+export function firstTimeSheet(to: string, main: string, secondary: string, alone = false): SheetWords {
   return {
     title: continueThisTitle(to),
     body: `Plyloft closes this session and opens the same conversation on ${to}, here. From then on it uses ${to}'s subscription.`,
     hint:
       `For this, ${main} and ${secondary} share the conversations of each project you continue this way: they are kept in ${main}'s folder. Sign-ins stay separate, and Plyloft never reads or copies a login.` +
-      ` While you work on ${secondary}, Claude writes this project's memory and plans in ${main}'s folder, as it would on ${main}. Plyloft keeps a safety copy before each switch.`,
+      ` While you work on ${secondary}, Claude writes this project's memory and plans in ${main}'s folder, as it would on ${main}. Plyloft keeps a safety copy before each switch.` +
+      (alone ? ` ${aloneSentence(secondary)}` : ""),
     confirmLabel: continueOnLabel(to),
     cancelLabel: CANCEL,
   };

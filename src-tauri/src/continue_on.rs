@@ -4,12 +4,13 @@
 //!
 //! The order at the press (plan D2), each step stopping everything after it:
 //! 1. [`check`]: the target is signed in (S3), the conversation has a
-//!    transcript (S4), nothing else has it open (S15), no secondary involved
-//!    links somewhere else (S17), no other session runs on a secondary
-//!    whose project folder isn't linked yet (S45), and no session at all
-//!    runs on a secondary whose `plans/` and `file-history/` aren't linked
-//!    yet (S55, 1.180.1: they hold every project's). Says whether this is
-//!    the first time (the window then shows S5–S8).
+//!    transcript (S4), nothing else has it open (S15), and no secondary
+//!    involved links somewhere else (S17). Says whether this is the first
+//!    time (the window then shows S5–S8), and whether the conversation goes
+//!    on **alone** on the target ([`Checked::alone`], S56 in the sheet).
+//!    Until 1.180.1's second half, a secondary whose folders weren't linked
+//!    yet while other sessions of it ran refused the press (S45, S55); now
+//!    only the pressed conversation moves (see below).
 //! 2. [`close`]: the checks again, then the safety copy when the target is a
 //!    secondary (S44: nothing more happens), then the session on the old
 //!    account is ended and **waited for** (`PtyRegistry::end_and_wait`;
@@ -20,7 +21,16 @@
 //!    every secondary involved become links into the primary's folder
 //!    (S17: nothing was moved), and the transcript must then be found from
 //!    the target's folder. The sessions are counted again under the sharing
-//!    engine's lock first (S45 for the project's folder, else S55).
+//!    engine's lock first. When that whole-folder share would move a folder
+//!    other sessions of the secondary write in (the counts S45 and S55 were
+//!    said on), only the pressed conversation goes, its own session ended
+//!    already: from a busy source it is brought into the primary's folder
+//!    (`SharePair::bring_home`); a busy target gets names of its own for it
+//!    alone (`SharePair::link_alone`), and its own project memory stays its
+//!    own until it is free. The next whole-folder share of that secondary
+//!    (at a later press, or ahead of a session) takes those names back first.
+//!    S17 when that is refused (nothing moved); S54 when a bring-home stopped
+//!    after part of it reached the primary (the launch pass finishes it).
 //!
 //! 1.180.1: the links are usually there before the press. A new account's
 //! `plans/` and `file-history/` are linked when it is added
@@ -52,7 +62,8 @@
 //! Plyloft types nothing into Claude. Conversations always live in the
 //! primary's folder; links are made only for the side that is a secondary.
 //! The words are the approved ones (STRINGS-1180 S3, S4, S15–S17, S45; S44
-//! from `safety_copy_commands`; S55 from 1.180.1).
+//! from `safety_copy_commands`; S55 from 1.180.1; S56, the sheet's, in
+//! `src/lib/continueOn.ts`).
 
 use std::path::{Path, PathBuf};
 
@@ -85,12 +96,17 @@ pub fn not_finished(name: &str) -> String {
     format!("Plyloft couldn't finish sharing this project's conversations with {name}. Nothing was lost.")
 }
 /// S45: a session of `name` in this project, while its folder for the
-/// project isn't linked yet.
+/// project isn't linked yet. 1.180.1 (second half): no press refuses with
+/// it any more (the conversation goes on alone instead); kept with its
+/// approved words.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn others_running(name: &str) -> String {
     format!("Close the other sessions running on {name} in this project first.")
 }
 /// S55 (1.180.1): a session of `name` in any project, while its `plans/`
-/// and `file-history/` aren't linked yet (they hold every project's).
+/// and `file-history/` aren't linked yet (they hold every project's). Since
+/// the second half of 1.180.1 no press refuses with it (as S45).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn sessions_running_on(name: &str) -> String {
     format!("Close the sessions running on {name} first.")
 }
@@ -129,6 +145,12 @@ pub struct Checked {
     /// The account the session is on (`None`: the primary), as this step
     /// read it.
     pub from: Option<String>,
+    /// 1.180.1: the target is a secondary with other sessions open whose
+    /// folders aren't linked yet: only this conversation is shared with it
+    /// for now, and it uses that account's own project memory until those
+    /// sessions are closed. The first-time sheet adds S56. Always with
+    /// `first_time`.
+    pub alone: bool,
     /// Only from [`close`]: the old session was ended, but the move stops
     /// here. These are the words (S15); the tile offers the way back.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -199,6 +221,12 @@ pub(crate) trait World {
     /// `Ok(false)`: it said no, nothing changed. An error says which half
     /// stopped.
     fn link(&self, secondary: &str, keys: &[String], still_free: &dyn Fn() -> bool) -> Result<bool, (LinkPart, ShareError)>;
+    /// 1.180.1 (D2): only conversation `id` of `secondary` (its session
+    /// ended) goes into the primary's folder (`SharePair::bring_home`).
+    fn bring_home(&self, secondary: &str, keys: &[String], id: &str) -> Result<(), ShareError>;
+    /// 1.180.1 (D1): `secondary` reaches only conversation `id` in the
+    /// primary's folder, by names of its own (`SharePair::link_alone`).
+    fn link_alone(&self, secondary: &str, keys: &[String], id: &str) -> Result<(), ShareError>;
 }
 
 /// What a press is about, read once per step.
@@ -307,30 +335,33 @@ fn check_press(world: &dyn World, req: &ContinueRequest) -> Result<(Press, Check
         return Err(OPEN_IN_ANOTHER_SESSION.into());
     }
     let mut first_time = false;
+    let mut alone = false;
     for secondary in press.secondaries() {
         let states: Vec<KeyState> = press.keys.iter().map(|key| world.key_state(secondary, key)).collect();
         if states.contains(&KeyState::Elsewhere) {
             return Err(not_shared(&world.name(Some(secondary))));
         }
+        // Q5 (owner): its own folder for the project would move; and its
+        // `plans/` and `file-history/` hold every project's. While another
+        // session of it writes there (the counts S45 and S55 were said on),
+        // only this conversation goes (1.180.1): no refusal.
+        let mut busy = false;
         if states.iter().any(|s| *s != KeyState::Linked) {
             first_time = true;
-            // Q5 (owner): its own folder for the project is about to move;
-            // nothing else of that account may be writing there.
-            if world.others_in_project(secondary, &press.keys, press.pty.as_deref(), press.pid) > 0 {
-                return Err(others_running(&world.name(Some(secondary))));
-            }
+            busy |= world.others_in_project(secondary, &press.keys, press.pty.as_deref(), press.pid) > 0;
         }
         if !world.side_linked(secondary) {
             first_time = true;
-            // Its own `plans/` and `file-history/` are about to move, and
-            // they hold every project's: no session of it may run anywhere
-            // (S55: not "in this project").
-            if world.sessions_on(secondary, press.pty.as_deref(), press.pid) > 0 {
-                return Err(sessions_running_on(&world.name(Some(secondary))));
-            }
+            busy |= world.sessions_on(secondary, press.pty.as_deref(), press.pid) > 0;
+        }
+        // S56 speaks of the target's own memory: a busy source only brings
+        // the conversation home.
+        if busy && press.to.as_deref() == Some(secondary) {
+            alone = true;
         }
     }
-    let checked = Checked { conversation_id: press.conversation.clone(), first_time, from: press.from.clone(), stopped: None };
+    let checked =
+        Checked { conversation_id: press.conversation.clone(), first_time, from: press.from.clone(), alone, stopped: None };
     Ok((press, checked))
 }
 
@@ -387,22 +418,46 @@ pub(crate) fn link(world: &dyn World, req: &ContinueRequest) -> Result<(), Strin
         // Counted again under the engine's lock: a session started on the
         // secondary since the check (the old one is ended: none left out).
         let keys = &press.keys;
-        // Which half wasn't free, for the words: the project's first (S45),
-        // else `plans/` and `file-history/` (S55).
-        let project_busy = std::cell::Cell::new(false);
         let still_free = || {
             let project_free = keys.iter().all(|key| world.key_state(secondary, key) == KeyState::Linked)
                 || world.others_in_project(secondary, keys, None, None) == 0;
             let side_free = world.side_linked(secondary) || world.sessions_on(secondary, None, None) == 0;
-            project_busy.set(!project_free);
             project_free && side_free
         };
         match world.link(secondary, keys, &still_free) {
             Ok(true) => {}
-            Ok(false) if project_busy.get() => return Err(others_running(&world.name(Some(secondary)))),
-            Ok(false) => return Err(sessions_running_on(&world.name(Some(secondary)))),
+            // 1.180.1: other sessions of it write in the folders the share
+            // would move (S45, S55 before). Only this conversation goes: the
+            // source brings it into the primary's folder, the target reaches
+            // it by names of its own. The source first (`secondaries`), so
+            // from one busy secondary to another it is in the primary's
+            // folder when the target's names are made.
+            Ok(false) => {
+                let name = || world.name(Some(secondary));
+                let source = press.link_from && press.from.as_deref() == Some(secondary);
+                if source {
+                    if let Err(error) = world.bring_home(secondary, keys, &press.conversation) {
+                        log::warn!("continue on: bringing the conversation home from {secondary}: {}", share_error_kind(&error));
+                        return Err(match error {
+                            // Part of it reached the primary's folder: not
+                            // "Nothing was moved" (S54); the launch pass
+                            // finishes it.
+                            ShareError::Unfinished { .. } | ShareError::LeftForLaunch(_) => not_finished(&name()),
+                            _ => not_shared(&name()),
+                        });
+                    }
+                    log::info!("continue on: the conversation alone was brought home from {secondary}");
+                }
+                if press.to.as_deref() == Some(secondary) {
+                    if let Err(error) = world.link_alone(secondary, keys, &press.conversation) {
+                        log::warn!("continue on: sharing the conversation alone with {secondary}: {}", share_error_kind(&error));
+                        return Err(not_shared(&name()));
+                    }
+                    log::info!("continue on: the conversation alone is shared with {secondary}");
+                }
+            }
             Err((LinkPart::Projects, error)) => {
-                log::warn!("continue on: sharing {secondary}'s project folder: {error}");
+                log::warn!("continue on: sharing {secondary}'s project folder: {}", share_error_kind(&error));
                 return Err(not_shared(&world.name(Some(secondary))));
             }
             // The project folders are linked already, so S17's "Nothing was
@@ -412,7 +467,7 @@ pub(crate) fn link(world: &dyn World, req: &ContinueRequest) -> Result<(), Strin
             // primary's, and rewind would miss them. The tile offers the way
             // back.
             Err((LinkPart::ConversationSide, error)) => {
-                log::warn!("continue on: sharing {secondary}'s plans and file history: {error}");
+                log::warn!("continue on: sharing {secondary}'s plans and file history: {}", share_error_kind(&error));
                 return Err(not_finished(&world.name(Some(secondary))));
             }
         }
@@ -619,6 +674,16 @@ impl<R: Runtime> World for Real<R> {
             .ok_or_else(|| (LinkPart::Projects, ShareError::BadName(secondary.to_string())))?;
         pair.link_when(keys, still_free)
     }
+
+    fn bring_home(&self, secondary: &str, keys: &[String], id: &str) -> Result<(), ShareError> {
+        let pair = crate::ai_accounts::share_pair(secondary).ok_or_else(|| ShareError::BadName(secondary.to_string()))?;
+        pair.bring_home(keys, id)
+    }
+
+    fn link_alone(&self, secondary: &str, keys: &[String], id: &str) -> Result<(), ShareError> {
+        let pair = crate::ai_accounts::share_pair(secondary).ok_or_else(|| ShareError::BadName(secondary.to_string()))?;
+        pair.link_alone(keys, id)
+    }
 }
 
 impl<R: Runtime> Real<R> {
@@ -638,8 +703,9 @@ impl<R: Runtime> Real<R> {
 /// `except_pid`) and the starting one asking (`except_start`) are left out.
 /// One process may be counted twice: only "none" matters.
 ///
-/// 1.180.1: the one counting for Continue on's refusals (S45, S55) and for
-/// the share ahead of a session ([`share_ahead`]).
+/// 1.180.1: the one counting for whether Continue on shares the whole
+/// folders or the conversation alone, and for the share ahead of a session
+/// ([`share_ahead`]).
 pub(crate) fn sessions_on_secondary(
     registry: Option<&crate::pty::PtyRegistry>,
     secondary: &str,
@@ -676,7 +742,8 @@ pub(crate) enum Ahead {
     /// Linked already: nothing to do.
     Already,
     /// A session of the secondary would see its folders move: left for a
-    /// later start, or for Continue on (which refuses with S45 or S55).
+    /// later start, or for Continue on (which then shares the conversation
+    /// alone).
     NotFree,
     /// Another change holds the engine, or one waits for the launch.
     Busy,
@@ -717,18 +784,7 @@ pub(crate) struct AheadOf<'a> {
 /// The kind of a sharing error, for the log: never a path (a clash names a
 /// conversation's file).
 pub(crate) fn share_error_kind(error: &ShareError) -> &'static str {
-    match error {
-        ShareError::Clash(_) => "a name both folders hold",
-        ShareError::LinkedElsewhere(_) => "a link to somewhere else",
-        ShareError::NotAFolder(_) => "not a folder",
-        ShareError::BadName(_) => "not a folder name",
-        ShareError::OtherDisk => "the two folders are on different disks",
-        ShareError::Pending => "an earlier change waits to be put right",
-        ShareError::Newer(_) => "written by a newer Plyloft",
-        ShareError::Failed(_) => "failed, and undone",
-        ShareError::Unfinished { .. } => "half done; finished at the next launch",
-        ShareError::LeftForLaunch(_) => "left for the next launch",
-    }
+    crate::claude_share::error_kind(error)
 }
 
 /// Shares that stopped with an error this run (the account's folder, and
@@ -934,8 +990,8 @@ pub async fn continue_on_close(app: AppHandle, request: ContinueRequest) -> Resu
     result
 }
 
-/// Step 3: the links for the secondaries involved. `Err` holds S17, S54,
-/// S45 or S55.
+/// Step 3: the links for the secondaries involved (or, while other sessions
+/// of one run, the conversation alone). `Err` holds S17 or S54.
 #[tauri::command]
 pub async fn continue_on_link(app: AppHandle, request: ContinueRequest) -> Result<(), String> {
     trace_start("link", &request);

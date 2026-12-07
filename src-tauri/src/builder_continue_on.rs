@@ -5,7 +5,7 @@
 //!
 //! The steps are the tile's (`continue_on.rs`), in the same order, with the
 //! Builder's own [`World`]:
-//! 1. [`builder_continue_on_check`]: the checks (S3, S4, S15, S17, S45, S55)
+//! 1. [`builder_continue_on_check`]: the checks (S3, S4, S15, S17)
 //!    and whether it is the first time (the window then shows S5–S8).
 //! 2. [`builder_continue_on`]: the checks again, the safety copy when the
 //!    target is a secondary (S44), then the Builder's PTY ended and waited
@@ -13,7 +13,7 @@
 //!    running). Its exit is marked as the move's own
 //!    (`BuilderRegistry::mark_moving`), so the card isn't written "session
 //!    ended" meanwhile, and no clean-up after a session runs on its copy.
-//! 3. The links (S17, S54, S45, S55), then `builder::resume_with` on the
+//! 3. The links, or the conversation alone (S17, S54), then `builder::resume_with` on the
 //!    target: `claude --resume <id>` in the same copy, through the one Builder spawn
 //!    (cached PATH, `PtyRegistry`, so it is killed at exit). The card's new
 //!    PTY, account and conversation are written in one card write; its run,
@@ -310,6 +310,12 @@ impl<R: Runtime> World for BuilderWorld<R> {
     fn link(&self, secondary: &str, keys: &[String], still_free: &dyn Fn() -> bool) -> Result<bool, (LinkPart, ShareError)> {
         self.real.link(secondary, keys, still_free)
     }
+    fn bring_home(&self, secondary: &str, keys: &[String], id: &str) -> Result<(), ShareError> {
+        self.real.bring_home(secondary, keys, id)
+    }
+    fn link_alone(&self, secondary: &str, keys: &[String], id: &str) -> Result<(), ShareError> {
+        self.real.link_alone(secondary, keys, id)
+    }
 }
 
 /// The card's own steps in the app.
@@ -440,7 +446,7 @@ pub async fn builder_continue_on_resume_check(
 
 /// Steps 2 and 3: the checks again, the safety copy, the Builder ended and
 /// waited for, the links, the Builder resumed on the target. `Err`: refused,
-/// nothing changed (S3, S4, S15, S16, S17, S44, S45, S55).
+/// nothing changed (S3, S4, S15, S16, S17, S44).
 #[tauri::command]
 pub async fn builder_continue_on(app: AppHandle, request: BuilderContinueRequest) -> Result<Continued, String> {
     tauri::async_runtime::spawn_blocking(move || {

@@ -5978,6 +5978,25 @@ describe("Continue on {name} at Claude's usage limit (E6)", () => {
     await waitFor(() => expect(tauri.callsOf("builder_continue_on")).toHaveLength(1));
   });
 
+  const S56 =
+    "Work has other sessions open, so only this conversation is shared for now; until they are closed, it uses Work's own memory for this project.";
+  for (const alone of [true, false]) {
+    it(`the first-time sheet ${alone ? "says" : "leaves out"} S56 when the conversation ${alone ? "goes" : "doesn't go"} on alone`, async () => {
+      limited();
+      const card = liveCard();
+      const { user, tauri } = open(card, [], { ai_accounts_list: [MAIN, WORK] });
+      tauri.fixture("builder_continue_on_check", () => ({ ...checked, firstTime: true, alone }));
+      tauri.fixture("kanban_load", () => [card]);
+      await waitFor(() => expect(continueOn()).toHaveLength(1));
+      await user.click(continueOn()[0]);
+      const sheet = await screen.findByRole("dialog", { name: "Continue this conversation on Work?" });
+      expect(sheet.textContent?.includes(S56)).toBe(alone);
+      await user.click(within(sheet).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Continue this conversation on Work?" })).toBeNull());
+      expect(tauri.callsOf("builder_continue_on")).toHaveLength(0);
+    });
+  }
+
   it("a refusal says why and moves nothing", async () => {
     limited();
     const { user, tauri } = open(liveCard(), [], { ai_accounts_list: [MAIN, WORK] });

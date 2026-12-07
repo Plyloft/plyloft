@@ -9,6 +9,7 @@ import {
   CONTINUE_ON_HINT,
   NO_CONVERSATION_YET,
   accountIdOf,
+  aloneSentence,
   closingWords,
   continueOnChoices,
   continueOnLabel,
@@ -85,6 +86,17 @@ assert.deepEqual(firstTimeSheet("Work", "Main", "Work"), {
 });
 // Back to Main: S7's {name} is the secondary, the source.
 assert.ok(firstTimeSheet("Main", "Main", "Work").hint!.startsWith("For this, Main and Work share"));
+// S56 (1.180.1): the target has other sessions open; one sentence more,
+// only then.
+assert.equal(
+  aloneSentence("Work"),
+  "Work has other sessions open, so only this conversation is shared for now; until they are closed, it uses Work's own memory for this project.",
+);
+assert.equal(
+  firstTimeSheet("Work", "Main", "Work", true).hint,
+  `${firstTimeSheet("Work", "Main", "Work").hint} ${aloneSentence("Work")}`,
+);
+assert.ok(!firstTimeSheet("Work", "Main", "Work", false).hint!.includes("only this conversation"));
 
 // S9–S12; S11 only with typed text.
 assert.deepEqual(workingSheet("Work", false), {

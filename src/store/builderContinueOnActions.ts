@@ -1,6 +1,6 @@
 // 1.180.0 (E6): Continue on {name} for a card's Builder — the steps, in the
 // tile's order (PLAN-1180 E5/E6), each only on the person's press:
-//   1. `builder_continue_on_check` (S3, S4, S15, S17, S45, S55: a toast, nothing
+//   1. `builder_continue_on_check` (S3, S4, S15, S17: a toast, nothing
 //      changed);
 //   2. the sheets: S5–S8 the first time a secondary shares this project,
 //      S9–S12 when Claude is working or text is typed;
@@ -170,7 +170,7 @@ async function run(card: KanbanCard, to: CardSide, rows: readonly ClaudeAccountR
   // 2. The sheets.
   const main = accountName(rows, null) ?? "Main";
   const secondary = to.account === MAIN_ACCOUNT_ID ? from.name : to.name;
-  if (checked.firstTime && !(await confirmSheet({ ...firstTimeSheet(to.name, main, secondary), asIs: true }))) return false;
+  if (checked.firstTime && !(await confirmSheet({ ...firstTimeSheet(to.name, main, secondary, checked.alone === true), asIs: true }))) return false;
   const rt = useBuilder.getState().byCard[card.id];
   const live = Boolean(card.builder?.ptyId) && rt?.ptyId === card.builder?.ptyId;
   const { asks, typed, working } = live

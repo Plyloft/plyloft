@@ -2450,8 +2450,14 @@ Plyloft usually shares a project's conversations ahead, when a session
 starts on the secondary there; if it hasn't yet, the first Continue on in that
 project shows a sheet that says what is shared: from then on the two accounts
 share that project's conversations, which are kept in the primary's folder.
-If other sessions run on that account, Plyloft may ask you to close them
-first, since it can't share while they write.
+If other sessions run on that account, Plyloft doesn't ask you to close
+them: it shares only the conversation you moved, and the sheet says so
+(*Work has other sessions open, so only this conversation is shared for
+now; until they are closed, it uses Work's own memory for this project.*).
+The whole project is shared later, once those sessions have closed. Moving
+a conversation back to the primary from a busy secondary moves only that
+conversation into the primary's folder; Plyloft never replaces anything
+there, and if the primary already has a file of the same name, nothing moves.
 The first time Claude runs on an account on this computer, Claude may show
 its own first-run screens before the conversation: answer them in the tile.
 If something goes wrong, nothing moves: the session keeps running where it
