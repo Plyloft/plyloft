@@ -413,7 +413,7 @@ fn write_account_steps(journal: &Path, account: &Path, steps: &[Step]) -> Result
 /// Drop `account`'s steps from the journal (logged when it can't).
 fn clear_account_steps(journal: &Path, account: &Path) {
     if let Err(e) = write_account_steps(journal, account, &[]) {
-        log::warn!("claude_share: couldn't update {}: {e}", journal.display());
+        log::warn!("claude_share: couldn't update {}: {}", journal.display(), error_kind(&e));
     }
 }
 
@@ -485,7 +485,7 @@ pub fn recover(journal: &Path, main: &Path, accounts: &[PathBuf]) -> Result<Vec<
         }
         Err(e) => {
             for d in dropped {
-                log::info!("claude_share: launch pass: {d:?}");
+                log::info!("claude_share: launch pass: {}", recovered_log(&d));
             }
             Err(e)
         }
@@ -506,6 +506,38 @@ pub fn error_kind(error: &ShareError) -> &'static str {
         ShareError::Failed(_) => "failed, and undone",
         ShareError::Unfinished { .. } => "half done; finished at the next launch",
         ShareError::LeftForLaunch(_) => "left for the next launch",
+    }
+}
+
+/// What a launch pass step did, for the log: its kind, the account's folder
+/// name and counts only, never a path inside an account (a set-aside, an
+/// overlap or an unrecorded name can be a conversation's file).
+pub fn recovered_log(done: &Recovered) -> String {
+    // An account's folder, or a place inside one: the name right after
+    // `ai-accounts/claude/`. Anything else: no name at all.
+    let id = |path: &Path| -> String {
+        let parts: Vec<String> = path.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+        parts
+            .windows(3)
+            .find(|w| w[0] == crate::ai_accounts::ACCOUNTS_DIR && w[1] == crate::ai_accounts::CLAUDE_DIR)
+            .map(|w| w[2].clone())
+            .filter(|name| crate::ai_accounts::valid_id(name))
+            .unwrap_or_else(|| "an account".into())
+    };
+    match done {
+        Recovered::Kept { at } => format!("kept, on {}", id(at)),
+        Recovered::Finished { at } => format!("finished, on {}", id(at)),
+        Recovered::Undone { at } => format!("undone, on {}", id(at)),
+        Recovered::Detached { account } => format!("turned off, on {}", id(account)),
+        Recovered::AccountGone { account } => format!("account gone, {}", id(account)),
+        Recovered::JournalSetAside { .. } => "an unreadable journal set aside".into(),
+        Recovered::JournalNewer { version } => format!("a journal of a newer Plyloft (version {version}) left"),
+        Recovered::Repaired { account } => format!("repaired, on {}", id(account)),
+        Recovered::FinishedWith { at, set_aside } => format!("finished, {} set aside, on {}", set_aside.len(), id(at)),
+        Recovered::Overlap { at, names } => format!("{} names both folders hold, on {}", names.len(), id(at)),
+        Recovered::Unrecorded { account, paths } => format!("{} unrecorded names left, on {}", paths.len(), id(account)),
+        Recovered::BroughtHome { account, finished } => format!("a conversation brought home (finished: {finished}), on {}", id(account)),
+        Recovered::NamesDropped { account, count } => format!("{count} per-conversation names dropped, on {}", id(account)),
     }
 }
 
@@ -1533,8 +1565,17 @@ fn execute_bring_home(main: &Path, step: &Step) -> io::Result<()> {
     let Step::BringHome { account, id, moves, unlinks, .. } = step else {
         return Err(io::Error::other("not a bring-home"));
     };
+    // A move whose folder is no longer the secondary's own (it became a link
+    // into the primary since the step was written), or whose two ends are
+    // one place, would move or remove the primary's own item: skipped, and
+    // the step stays for the launch pass (only forward, never undone).
+    let mut skipped = false;
     for mv in moves {
         if !exists_here(&mv.from) {
+            continue;
+        }
+        if !own_move(main, mv) {
+            skipped = true;
             continue;
         }
         if exists_here(&mv.to) {
@@ -1576,7 +1617,18 @@ fn execute_bring_home(main: &Path, step: &Step) -> io::Result<()> {
         checkpoint()?;
         pair.write_state(&state)?;
     }
+    if skipped {
+        return Err(io::Error::other("a move's folder is no longer the account's own"));
+    }
     Ok(())
+}
+
+/// A bring-home's move may run: `from`'s folder is a real folder of the
+/// secondary's own (not reached through a link, not inside the primary), and
+/// `from` and `to` are not one place.
+fn own_move(main: &Path, mv: &Move) -> bool {
+    let own_folder = mv.from.parent().is_some_and(|p| is_real_dir(p) && !inside_primary(p, main));
+    own_folder && !same_path(&mv.from, &mv.to)
 }
 
 /// Put a bring-home that a quit stopped right: when nothing of it reached
@@ -2081,7 +2133,13 @@ impl SharePair {
             return Err(ShareError::OtherDisk);
         }
         if !to_make.is_empty() {
-            // Recorded before they are made, so none is ever unrecorded.
+            // Recorded before they are made, so none is ever unrecorded. An
+            // entry recorded at the same name (toward a target since gone,
+            // or under another key) is replaced: one name, one record.
+            for c in state.conversations.iter_mut() {
+                c.entries.retain(|x| !to_make.iter().any(|e| e.rel == x.rel));
+            }
+            state.conversations.retain(|c| !c.entries.is_empty() || (c.key == key && c.id == id));
             let at = match state.conversations.iter().position(|c| c.key == key && c.id == id) {
                 Some(at) => at,
                 None => {
@@ -2089,11 +2147,7 @@ impl SharePair {
                     state.conversations.len() - 1
                 }
             };
-            for e in &to_make {
-                if !state.conversations[at].entries.iter().any(|x| x.rel == e.rel) {
-                    state.conversations[at].entries.push(e.clone());
-                }
-            }
+            state.conversations[at].entries.extend(to_make.iter().cloned());
             checkpoint().map_err(failed)?;
             self.write_state(&state).map_err(failed)?;
         }
@@ -2281,6 +2335,18 @@ impl SharePair {
     /// the account, in any project).
     pub fn conversation_side_linked(&self) -> bool {
         CONVERSATION_SIDE.iter().all(|name| points_to(&self.account.join(name), &self.main.join(name)))
+    }
+
+    /// 1.180.1: whether linking `plans/` and `file-history/` would move
+    /// anything (one rename per item): one of them is a real folder of the
+    /// secondary's with something in it (Plyloft's own names included). An
+    /// absent or empty one is replaced by a link at once.
+    pub fn side_holds_own(&self) -> bool {
+        CONVERSATION_SIDE.iter().any(|name| {
+            let at = self.account.join(name);
+            // A folder that can't be read counts as holding items.
+            is_real_dir(&at) && !entries(&at).is_ok_and(|names| names.is_empty())
+        })
     }
 
     /// [`Self::link_projects`] for `keys`, then

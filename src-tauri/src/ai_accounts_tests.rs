@@ -766,6 +766,54 @@ fn the_launch_pass_sets_an_unreadable_journal_aside_and_names_what_it_turned_off
     assert!(launch_pass_in(config.path(), main.path(), chrono::Utc::now()).detached.is_empty());
 }
 
+/// 1.180.1 review: at launch (off the window's thread), each listed
+/// secondary whose plans and file history aren't linked yet gets them
+/// linked, items moved into the primary's, unless a session runs on it (also
+/// one counted only under the engine's lock); unlisted folders are left.
+#[test]
+fn the_launch_links_the_plans_and_file_history_of_secondaries_with_no_session() {
+    let own = crate::claude_share::test_lock::own_for_this_thread();
+    let config = tempfile::tempdir().unwrap();
+    let main = fake_main();
+    let ids: Vec<String> = ["a1b2c3d4", "b1b2c3d4", "c1b2c3d4"].iter().map(|s| s.to_string()).collect();
+    for id in ["a1b2c3d4", "b1b2c3d4", "c1b2c3d4", "d1b2c3d4"] {
+        let account = create_folder_in(config.path(), id).unwrap();
+        std::fs::create_dir_all(account.join("plans")).unwrap();
+        std::fs::write(account.join("plans").join(format!("plan-{id}.md")), id.as_bytes()).unwrap();
+        std::fs::create_dir_all(account.join("file-history").join(format!("conv-{id}"))).unwrap();
+    }
+    let linked = |id: &str| share_pair_in(config.path(), main.path(), id).conversation_side_linked();
+    // b has a session; c gets one between the first count and the lock's.
+    let looks_c = std::cell::Cell::new(0);
+    let sessions = |id: &str| match id {
+        "b1b2c3d4" => 1,
+        "c1b2c3d4" => {
+            looks_c.set(looks_c.get() + 1);
+            usize::from(looks_c.get() > 1)
+        }
+        _ => 0,
+    };
+    let only_listed = &ids[..];
+    assert_eq!(link_sides_in(config.path(), main.path(), only_listed, sessions), 1);
+    assert!(linked("a1b2c3d4"));
+    assert_eq!(std::fs::read_to_string(main.path().join("plans").join("plan-a1b2c3d4.md")).unwrap(), "a1b2c3d4");
+    assert!(main.path().join("file-history").join("conv-a1b2c3d4").is_dir());
+    assert!(!linked("b1b2c3d4"), "a session runs on it");
+    assert!(!linked("c1b2c3d4"), "counted again under the lock");
+    assert!(!linked("d1b2c3d4"), "not listed");
+    let b = claude_accounts_root(config.path()).join("b1b2c3d4");
+    assert!(b.join("plans").join("plan-b1b2c3d4.md").is_file(), "nothing of b moved");
+    // A busy engine is never waited for: nothing done.
+    {
+        let _busy = own.lock().unwrap();
+        assert_eq!(link_sides_in(config.path(), main.path(), only_listed, |_| 0), 0);
+    }
+    // The next launch, with no session: the rest; one already linked is left.
+    assert_eq!(link_sides_in(config.path(), main.path(), only_listed, |_| 0), 2);
+    assert!(linked("b1b2c3d4") && linked("c1b2c3d4"));
+    assert_eq!(link_sides_in(config.path(), main.path(), only_listed, |_| 0), 0);
+}
+
 // ── 1.180.0 (E4), review round 4 ───────────────────────────────────────
 
 /// A settings store in `dir` listing `accounts`.

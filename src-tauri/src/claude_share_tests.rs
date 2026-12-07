@@ -1380,6 +1380,35 @@ fn d1_a_press_again_is_harmless() {
     assert_eq!(alone_names(&fx), 4);
 }
 
+/// 1.180.1 review: a name recorded toward a target since gone (another key
+/// of the primary's) is replaced by the new one, not kept beside it, so the
+/// record says what the name reaches and a later whole-folder share goes
+/// through.
+#[test]
+fn d1_a_name_recorded_toward_another_target_is_replaced_in_the_record() {
+    let fx = Fx::new();
+    conversation_in_main(&fx);
+    busy_secondary(&fx);
+    let rel = "projects/-k1/conv-a1.jsonl";
+    let old = AloneEntry { rel: rel.into(), target: "projects/-old/conv-a1.jsonl".into(), kind: EntryKind::File };
+    let state = State {
+        conversations: vec![Alone { key: "-old".into(), id: ID.into(), entries: vec![old] }],
+        ..State::default()
+    };
+    fx.pair().write_state(&state).unwrap();
+    fx.pair().link_alone(&keys(&["-k1"]), ID).unwrap();
+    let state = fx.pair().read_state().unwrap();
+    let at_rel: Vec<&AloneEntry> = state.alone_entries().filter(|e| e.rel == rel).collect();
+    assert_eq!(at_rel.len(), 1, "one record for one name");
+    assert_eq!(at_rel[0].target, rel);
+    assert!(state.conversations.iter().all(|c| c.key != "-old"), "the old conversation's record went with its only name");
+    assert_eq!(alone_names(&fx), 4);
+    // The whole-folder share takes the names back and doesn't clash.
+    assert_eq!(fx.pair().link_when(&keys(&["-k1"]), || true), Ok(true));
+    assert_eq!(fx.pair().project_state("-k1"), KeyState::Linked);
+    assert_eq!(alone_names(&fx), 0);
+}
+
 #[test]
 fn d1_only_the_side_that_isnt_linked_gets_names() {
     let fx = Fx::new();
@@ -1500,6 +1529,47 @@ fn d2_a_quit_after_the_first_rename_is_finished_at_launch() {
     assert_eq!(read(&fx.primary(PLAN)), "the plan");
     assert!(!exists_here(&fx.mine("projects/-k1/conv-a1.jsonl")));
     assert!(!fx.journal.exists());
+}
+
+/// 1.180.1 review: a journaled bring-home whose secondary folder became a
+/// link into the primary before the launch pass: its moves would reach the
+/// primary's own items through that link. Nothing of the primary's is
+/// touched, and the step stays for a later launch.
+#[test]
+fn d2_a_recovery_never_moves_through_a_folder_that_became_a_link_into_the_primary() {
+    let fx = Fx::new();
+    // Part of it had reached the primary (its file history)…
+    write(&fx.primary("file-history/conv-a1/f@v1"), "v1");
+    fs::create_dir_all(fx.mine("file-history")).unwrap();
+    // …and the transcript at the primary's name is the primary's.
+    write(&fx.primary("projects/-k1/conv-a1.jsonl"), "main's line\n");
+    fs::create_dir_all(fx.mine(PROJECTS)).unwrap();
+    platform::link(&fx.primary("projects/-k1"), &fx.mine("projects/-k1")).unwrap();
+    let step = Step::BringHome {
+        account: fx.account.clone(),
+        key: Some("-k1".into()),
+        id: ID.into(),
+        moves: vec![
+            Move { from: fx.mine("file-history/conv-a1"), to: fx.primary("file-history/conv-a1"), aside: false },
+            Move { from: fx.mine("projects/-k1/conv-a1.jsonl"), to: fx.primary("projects/-k1/conv-a1.jsonl"), aside: false },
+        ],
+        unlinks: Vec::new(),
+    };
+    fs::create_dir_all(fx.journal.parent().unwrap()).unwrap();
+    write_journal(&fx.journal, &[step]).unwrap();
+    let main_before = fx.main_view();
+    let result = fx.recover();
+    assert!(matches!(result, Err(ShareError::LeftForLaunch(_))), "{result:?}");
+    assert_eq!(fx.main_view(), main_before, "the primary is as it was");
+    assert_eq!(read(&fx.primary("projects/-k1/conv-a1.jsonl")), "main's line\n");
+    assert!(!exists_here(&fx.mine(".plyloft-own")), "nothing set aside out of the primary");
+    assert!(has_pending(&fx.journal, &fx.account), "kept for a later launch");
+    // The same at the next launch.
+    assert!(fx.recover().is_err());
+    assert_eq!(fx.main_view(), main_before);
+    // A move whose two ends are one place is never run either.
+    let same = Move { from: fx.primary("plans/x.md"), to: fx.primary("plans/x.md"), aside: false };
+    assert!(!own_move(&fx.main, &same));
 }
 
 #[test]

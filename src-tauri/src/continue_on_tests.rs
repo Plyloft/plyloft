@@ -39,6 +39,8 @@ struct Fake {
     bring_home_fails: Option<ShareError>,
     /// 1.180.1: the conversation's own names can't be made.
     alone_fails: bool,
+    /// The conversation's own names can't be made on this account only.
+    alone_fails_on: Option<String>,
     linked: RefCell<bool>,
     calls: RefCell<Vec<String>>,
 }
@@ -65,6 +67,7 @@ impl Default for Fake {
             side_fails: None,
             bring_home_fails: None,
             alone_fails: false,
+            alone_fails_on: None,
             linked: RefCell::new(false),
             calls: RefCell::new(Vec::new()),
         }
@@ -192,7 +195,7 @@ impl World for Fake {
     }
     fn link_alone(&self, secondary: &str, _keys: &[String], id: &str) -> Result<(), ShareError> {
         self.note(format!("alone {id} on {secondary}"));
-        if self.alone_fails {
+        if self.alone_fails || self.alone_fails_on.as_deref() == Some(secondary) {
             return Err(ShareError::Clash(PathBuf::from("projects/x/conv.jsonl")));
         }
         *self.linked.borrow_mut() = true;
@@ -478,6 +481,64 @@ fn from_one_busy_secondary_to_another_brings_home_then_shares_alone() {
         world.steps(),
         ["copy othr0002", "end pty-a on work0001", "refused link work0001", "bring home conv-1 from work0001", "link othr0002"]
     );
+}
+
+/// 1.180.1 review: once the conversation was brought home, a failure after
+/// it is S54 (never S17's "Nothing was moved"), and the source reaches the
+/// conversation again by names of its own, so the tile's way back works.
+#[test]
+fn a_failure_after_the_bring_home_is_s54_and_the_source_reaches_the_conversation_again() {
+    let busy_source = || Fake {
+        live: Some((7, Some("conv-1".into()), Some("work0001".into()))),
+        transcript: vec![Some("work0001".into())],
+        keys: HashMap::from([("work0001".into(), KeyState::Own), ("othr0002".into(), KeyState::Absent)]),
+        others: HashMap::from([("work0001".into(), 1)]),
+        ..Fake::default()
+    };
+    let head = ["copy othr0002", "end pty-a on work0001", "refused link work0001", "bring home conv-1 from work0001"];
+    let to_other = press(Some("work0001"), Some("othr0002"));
+
+    // The busy target's own names can't be made.
+    let world = Fake {
+        others: HashMap::from([("work0001".into(), 1), ("othr0002".into(), 2)]),
+        alone_fails_on: Some("othr0002".into()),
+        ..busy_source()
+    };
+    let closed = close(&world, &to_other).unwrap();
+    assert_eq!(link(&world, &after_close(&to_other, &closed)), Err(not_finished("Second Max")));
+    let mut want: Vec<&str> = head.to_vec();
+    want.extend(["refused link othr0002", "alone conv-1 on othr0002", "alone conv-1 on work0001"]);
+    assert_eq!(world.steps(), want);
+
+    // The free target's whole-folder share fails.
+    let world = Fake { link_fails: Some("othr0002".into()), ..busy_source() };
+    let closed = close(&world, &to_other).unwrap();
+    assert_eq!(link(&world, &after_close(&to_other, &closed)), Err(not_finished("Second Max")));
+    let mut want: Vec<&str> = head.to_vec();
+    want.extend(["link othr0002", "alone conv-1 on work0001"]);
+    assert_eq!(world.steps(), want);
+
+    // Back to the primary, which doesn't reach it after the bring-home.
+    let world = Fake { transcript_after_link: vec![Some("work0001".into())], ..busy_source() };
+    let to_main = press(Some("work0001"), None);
+    let closed = close(&world, &to_main).unwrap();
+    assert_eq!(link(&world, &after_close(&to_main, &closed)), Err(not_finished("Work")));
+    assert_eq!(
+        world.steps(),
+        ["end pty-a on work0001", "refused link work0001", "bring home conv-1 from work0001", "alone conv-1 on work0001"]
+    );
+
+    // Without a bring-home, the same target failure stays S17 and nothing
+    // goes alone on the source.
+    let world = Fake {
+        transcript: vec![Some("work0001".into())],
+        live: Some((7, Some("conv-1".into()), Some("work0001".into()))),
+        link_fails: Some("othr0002".into()),
+        ..Fake::default()
+    };
+    let closed = close(&world, &to_other).unwrap();
+    assert_eq!(link(&world, &after_close(&to_other, &closed)), Err(not_shared("Second Max")));
+    assert!(!world.steps().iter().any(|s| s.starts_with("alone")));
 }
 
 #[test]
@@ -855,13 +916,34 @@ fn plans_and_file_history_are_linked_ahead_when_no_session_of_the_secondary_runs
     crate::claude_share::test_lock::own_for_this_thread();
     let d = dirs();
     d.write("plans/old-plan.md", "a plan of its own");
-    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: None }, None);
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: None, move_side: true }, None);
     assert_eq!(done, SharedAhead { side: Ahead::Linked, project: Ahead::NoProject });
     assert!(d.pair().conversation_side_linked());
     assert_eq!(std::fs::read_to_string(d.main.join("plans").join("old-plan.md")).unwrap(), "a plan of its own");
     // Once linked, nothing more to do.
-    let again = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: None }, None);
+    let again = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: None, move_side: true }, None);
     assert_eq!(again.side, Ahead::Already);
+}
+
+/// 1.180.1 review: on the window's thread (`move_side` false) the side is
+/// linked only while `plans/` and `file-history/` are absent or empty; one
+/// holding items would be moved item by item there, so it is left for the
+/// launch pass.
+#[test]
+fn on_the_windows_thread_only_an_empty_side_is_linked_ahead() {
+    crate::claude_share::test_lock::own_for_this_thread();
+    let d = dirs();
+    d.write("file-history/old/f@v1", "its own history");
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: None, move_side: false }, None);
+    assert_eq!(done.side, Ahead::Later);
+    assert!(!d.pair().conversation_side_linked());
+    assert!(d.account.join("file-history").join("old").join("f@v1").is_file(), "nothing moved");
+    // Empty (and absent) folders: linked at once, even there.
+    let d = dirs();
+    std::fs::create_dir_all(d.account.join("plans")).unwrap();
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: None, move_side: false }, None);
+    assert_eq!(done.side, Ahead::Linked);
+    assert!(d.pair().conversation_side_linked());
 }
 
 #[test]
@@ -871,7 +953,7 @@ fn plans_and_file_history_are_not_linked_ahead_while_another_session_of_the_seco
     d.write("plans/old-plan.md", "a plan of its own");
     // A session in another project.
     let elsewhere = |keys: Option<&[String]>| usize::from(keys.is_none());
-    let done = share_ahead(&AheadOf { pair: d.pair(), others: &elsewhere, copy: None }, None);
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &elsewhere, copy: None, move_side: true }, None);
     assert_eq!(done.side, Ahead::NotFree);
     assert!(!d.pair().conversation_side_linked());
     assert!(d.account.join("plans").join("old-plan.md").is_file(), "nothing moved");
@@ -882,7 +964,7 @@ fn plans_and_file_history_are_not_linked_ahead_while_another_session_of_the_seco
         looks.set(looks.get() + 1);
         usize::from(looks.get() > 1)
     };
-    let done = share_ahead(&AheadOf { pair: d.pair(), others: &late, copy: None }, None);
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &late, copy: None, move_side: true }, None);
     assert_eq!(done.side, Ahead::NotFree);
     assert_eq!(looks.get(), 2, "counted again under the lock");
     assert!(!d.pair().conversation_side_linked());
@@ -897,7 +979,7 @@ fn the_project_folder_is_linked_ahead_when_no_session_of_the_secondary_runs_in_i
         copies.set(copies.get() + 1);
         Ok(())
     };
-    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: Some(&copy) }, Some(&the_key()));
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: Some(&copy), move_side: true }, Some(&the_key()));
     assert_eq!(done, SharedAhead { side: Ahead::Linked, project: Ahead::Linked });
     assert_eq!(d.pair().project_state(KEY), KeyState::Linked);
     assert_eq!(copies.get(), 0, "nothing of its own to move: no copy");
@@ -910,7 +992,7 @@ fn the_project_folder_is_not_linked_ahead_while_a_session_of_the_secondary_runs_
     d.write(&format!("projects/{KEY}/s1.jsonl"), "its own conversation");
     let in_project = |keys: Option<&[String]>| usize::from(keys.is_some());
     let copy = |_keys: &[String]| -> Result<(), String> { panic!("no copy when nothing will move") };
-    let done = share_ahead(&AheadOf { pair: d.pair(), others: &in_project, copy: Some(&copy) }, Some(&the_key()));
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &in_project, copy: Some(&copy), move_side: true }, Some(&the_key()));
     // Only the project's count says a session runs: the side links, the
     // project's folder doesn't.
     assert_eq!(done, SharedAhead { side: Ahead::Linked, project: Ahead::NotFree });
@@ -926,7 +1008,7 @@ fn a_project_folder_that_links_somewhere_else_is_left_alone() {
     std::fs::create_dir_all(&elsewhere).unwrap();
     std::fs::create_dir_all(d.account.join("projects")).unwrap();
     crate::platform::link(&elsewhere, &d.account.join("projects").join(KEY)).unwrap();
-    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: None }, Some(&the_key()));
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: None, move_side: true }, Some(&the_key()));
     assert_eq!(done.project, Ahead::Elsewhere);
     assert_eq!(d.pair().project_state(KEY), KeyState::Elsewhere);
 }
@@ -943,10 +1025,45 @@ fn its_own_conversations_move_only_after_a_safety_copy() {
         order.borrow_mut().push(format!("copy, still {:?}", pair.project_state(KEY)));
         Ok(())
     };
-    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: Some(&copy) }, Some(&the_key()));
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: Some(&copy), move_side: true }, Some(&the_key()));
     assert_eq!(done.project, Ahead::Linked);
     assert_eq!(*order.borrow(), ["copy, still Own"], "the copy first, then the link");
     assert_eq!(std::fs::read_to_string(d.main.join("projects").join(KEY).join("s1.jsonl")).unwrap(), "its own conversation");
+}
+
+/// 1.180.1 review: a safety copy is made at most once per account and
+/// project per run; a link that then didn't happen doesn't copy again at the
+/// next start.
+#[test]
+fn two_starts_whose_link_is_not_free_make_one_safety_copy() {
+    crate::claude_share::test_lock::own_for_this_thread();
+    let d = dirs();
+    d.write(&format!("projects/{KEY}/s1.jsonl"), "its own conversation");
+    // Free at the first look, a session started by the time the lock is
+    // taken: each start's link says no.
+    let looks = std::cell::Cell::new(0);
+    let late = |keys: Option<&[String]>| {
+        if keys.is_none() {
+            return 0;
+        }
+        looks.set(looks.get() + 1);
+        usize::from(looks.get() % 2 == 0)
+    };
+    let copies = std::cell::Cell::new(0);
+    let copy = |_keys: &[String]| -> Result<(), String> {
+        copies.set(copies.get() + 1);
+        Ok(())
+    };
+    for _ in 0..2 {
+        let done = share_ahead(&AheadOf { pair: d.pair(), others: &late, copy: Some(&copy), move_side: true }, Some(&the_key()));
+        assert_eq!(done.project, Ahead::NotFree);
+    }
+    assert_eq!(copies.get(), 1, "the second start reuses this run's copy");
+    assert_eq!(d.pair().project_state(KEY), KeyState::Own);
+    // A third start, free now, links on that same copy.
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: Some(&copy), move_side: true }, Some(&the_key()));
+    assert_eq!(done.project, Ahead::Linked);
+    assert_eq!(copies.get(), 1);
 }
 
 #[test]
@@ -956,7 +1073,7 @@ fn without_a_safety_copy_its_own_conversations_stay_and_the_session_still_starts
     let d = dirs();
     d.write(&format!("projects/{KEY}/s1.jsonl"), "its own conversation");
     let fails = |_keys: &[String]| -> Result<(), String> { Err(crate::safety_copy_commands::NOT_MADE.to_string()) };
-    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: Some(&fails) }, Some(&the_key()));
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: Some(&fails), move_side: true }, Some(&the_key()));
     // `share_ahead` has no error to stop a start with: what didn't happen
     // is only said here.
     assert_eq!(done, SharedAhead { side: Ahead::Linked, project: Ahead::NoCopy });
@@ -966,7 +1083,7 @@ fn without_a_safety_copy_its_own_conversations_stay_and_the_session_still_starts
     // None may be made here (the window's thread): the same.
     let d = dirs();
     d.write(&format!("projects/{KEY}/s1.jsonl"), "its own conversation");
-    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: None }, Some(&the_key()));
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: None, move_side: true }, Some(&the_key()));
     assert_eq!(done.project, Ahead::NoCopy);
     assert_eq!(d.pair().project_state(KEY), KeyState::Own);
 }
@@ -976,7 +1093,7 @@ fn a_project_folder_holding_only_its_memory_needs_no_copy() {
     crate::claude_share::test_lock::own_for_this_thread();
     let d = dirs();
     d.write(&format!("projects/{KEY}/memory/MEMORY.md"), "its own memory");
-    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: None }, Some(&the_key()));
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: None, move_side: true }, Some(&the_key()));
     assert_eq!(done.project, Ahead::Linked, "the memory is set aside, not merged");
     assert!(d.account.join(".plyloft-own").join("projects").join(KEY).join("memory").join("MEMORY.md").is_file());
 }
@@ -987,7 +1104,7 @@ fn a_busy_engine_is_never_waited_for() {
     let d = dirs();
     let _busy = own.lock().unwrap();
     let started = std::time::Instant::now();
-    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: None }, Some(&the_key()));
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: None, move_side: true }, Some(&the_key()));
     assert!(started.elapsed() < std::time::Duration::from_millis(500));
     assert_eq!(done, SharedAhead { side: Ahead::Busy, project: Ahead::Busy });
     assert!(!d.pair().conversation_side_linked());
@@ -998,7 +1115,7 @@ fn a_busy_engine_is_never_waited_for() {
 fn after_a_share_ahead_continue_on_is_neither_a_first_time_nor_refused() {
     crate::claude_share::test_lock::own_for_this_thread();
     let d = dirs();
-    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: None }, Some(&the_key()));
+    let done = share_ahead(&AheadOf { pair: d.pair(), others: &none, copy: None, move_side: true }, Some(&the_key()));
     assert_eq!(done, SharedAhead { side: Ahead::Linked, project: Ahead::Linked });
     // The press reads Work's folders as they are now, with sessions of Work
     // open in this project and in another.

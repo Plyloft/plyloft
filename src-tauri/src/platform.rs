@@ -2711,7 +2711,8 @@ pub fn retry_shared<T>(mut op: impl FnMut() -> std::io::Result<T>) -> std::io::R
 /// second half fails both names hold the same file, and the caller finishes
 /// it (`claude_share` checks for that). Elsewhere, and where those aren't
 /// supported (a volume without `RENAME_EXCL`, a Windows volume without hard
-/// links, a folder on Windows), `to` is checked first and then renamed: a
+/// links — only that hard-link error falls through, any other is returned —
+/// a folder on Windows), `to` is checked first and then renamed: a
 /// name made in between could still be replaced on unix; Windows never
 /// renames a folder over an existing one. Sharing errors are retried as in
 /// [`rename`].
@@ -2740,9 +2741,13 @@ pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
         if is_file {
             match retry_shared(|| std::fs::hard_link(from, to)) {
                 Ok(()) => return retry_shared(|| std::fs::remove_file(from)),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(e),
-                // No hard links here (FAT, exFAT): the check and a rename.
-                Err(_) => {}
+                // No hard links on this volume (FAT, exFAT):
+                // ERROR_INVALID_FUNCTION (1) or ERROR_NOT_SUPPORTED (50). Only
+                // then the check and a rename below.
+                Err(e) if e.kind() == std::io::ErrorKind::Unsupported || matches!(e.raw_os_error(), Some(1 | 50)) => {}
+                // Anything else, `AlreadyExists` included: a file rename
+                // would replace what is at `to`, so never fall through.
+                Err(e) => return Err(e),
             }
         }
     }
