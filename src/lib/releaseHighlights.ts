@@ -53,6 +53,21 @@ export const FIRST_HIGHLIGHTS = "1.167.0";
 /** Newest first. Every release from 1.167.0 on has one. */
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
   {
+    version: "1.180.1",
+    date: "2026-12-07",
+    title: "Continue on no longer asks you to close other sessions",
+    points: [
+      {
+        text: "Continue on works while the other account has sessions open, in this project or another. Plyloft moves only the conversation you chose and shares the rest when that account is free.",
+        action: { nav: { mode: "terminals" }, label: "Open Terminals" },
+      },
+      {
+        text: "An account you add shares its conversations, plans and file history with your primary account from the start, so Continue on has nothing left to prepare. Its sheet now shows once for each account.",
+        action: { nav: { settings: "claude-codex" }, label: "Open AI and models" },
+      },
+    ],
+  },
+  {
     version: "1.180.0",
     date: "2026-12-03",
     title: "Continue a Claude conversation on another of your accounts",

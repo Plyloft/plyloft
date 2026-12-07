@@ -9,6 +9,18 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
+## v1.180.1 — Continue on no longer asks you to close other sessions
+
+**Why.** In 1.180.0 the first Continue on that involved a secondary account was refused while that account had other Claude sessions open: in the same project, or in any project until its plans and file history were shared. The refusal also named the wrong place ("in this project"). People keep sessions open for days, so the first move was often blocked.
+
+**What.**
+- Continue on works while the other account has sessions open. Towards a busy account, only the chosen conversation is shared with it; from a busy account, only that conversation's files are brought into the primary's folder. The other sessions are not touched, and the usual sharing of the whole project happens by itself once that account is free.
+- A new account shares its plans and file history with the primary from the start. Before each Claude session on a secondary account, Plyloft shares what is still missing while nothing of that account can be writing there; a session's start is never refused or delayed by it. Plans and file history that already hold items are shared when Plyloft opens.
+- The sheet that explains Continue on shows once for each secondary account, at the first Continue on to or from it, and each time a conversation goes on alone on a busy account. It says so, and that the conversation uses that account's own memory for the project until its other sessions are closed.
+- Fixed: the refusal for sessions open in another project said "in this project".
+
+**Verified.** Focused Rust tests for accounts, sharing, Continue on, safety copies and PTYs; the interface tests for the tile and the card. Tier 4 on macOS with real Claude sessions on two accounts: a conversation moved to a busy account and back, written to and rewound while there (one file in the primary's folder throughout), a conversation brought from a busy account, and the whole-folder share once the account was free; quit with no process left.
+
 ## v1.180.0 — Continue a Claude conversation on another of your Claude accounts
 
 **Why.** 1.179.0 let a person add a second Claude subscription, but a running conversation stayed on the account it started on. 1.180.0 lets the person move one Claude session to another of their own accounts and keep the same conversation, only on their press. Plyloft still uses no AI API key and signs nobody in (Hard rule 1): each account keeps Claude's own login, and Plyloft never reads or copies it.

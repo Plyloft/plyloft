@@ -1,6 +1,6 @@
 [package]
 name = "atelier"
-version = "1.180.0"
+version = "1.180.1"
 description = "Personal Mac workspace shell"
 license = "MIT"
 authors = ["matteo"]
