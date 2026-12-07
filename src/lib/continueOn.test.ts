@@ -17,12 +17,14 @@ import {
   draftKnown,
   draftSheet,
   firstTimeSheet,
+  involvedSecondaries,
   notClosedWords,
   notSharedWords,
   nowOnToast,
   openingWords,
   refusalWords,
   sheetsFor,
+  showsFirstTimeSheet,
   tryAgainLabel,
   workingSheet,
 } from "./continueOn.ts";
@@ -69,18 +71,48 @@ assert.equal(accountIdOf("acct0001"), "acct0001");
 
 // ── The sheets ────────────────────────────────────────────────────────
 
-assert.deepEqual(sheetsFor({ firstTime: false, live: true, asks: false }), [], "one click");
-assert.deepEqual(sheetsFor({ firstTime: true, live: true, asks: false }), ["first"]);
-assert.deepEqual(sheetsFor({ firstTime: false, live: true, asks: true }), ["working"]);
-assert.deepEqual(sheetsFor({ firstTime: true, live: true, asks: true }), ["first", "working"]);
-assert.deepEqual(sheetsFor({ firstTime: false, live: false, asks: true }), [], "an ended tile is never working");
+assert.deepEqual(sheetsFor({ first: false, live: true, asks: false }), [], "one click");
+assert.deepEqual(sheetsFor({ first: true, live: true, asks: false }), ["first"]);
+assert.deepEqual(sheetsFor({ first: false, live: true, asks: true }), ["working"]);
+assert.deepEqual(sheetsFor({ first: true, live: true, asks: true }), ["first", "working"]);
+assert.deepEqual(sheetsFor({ first: false, live: false, asks: true }), [], "an ended tile is never working");
 
-// S5–S8 and the sentence STRINGS-1180 §4 adds.
+// 1.180.1 (owner 2026-12-07): the first-time sheet once per secondary.
+const done = (id: string) => ({ id, explained: true });
+const fresh = (id: string) => ({ id, explained: false });
+for (const firstTime of [false, true]) {
+  // Not explained: shown, linked or not.
+  assert.equal(showsFirstTimeSheet({ firstTime, alone: false, secondaries: [fresh("a")] }), true);
+  // Explained: not shown, even for a first link (made without a sheet).
+  assert.equal(showsFirstTimeSheet({ firstTime, alone: false, secondaries: [done("a")] }), false);
+  // `alone` (S56): always shown, explained or not.
+  assert.equal(showsFirstTimeSheet({ firstTime, alone: true, secondaries: [done("a")] }), true);
+  assert.equal(showsFirstTimeSheet({ firstTime, alone: true, secondaries: [fresh("a")] }), true);
+  // Two secondaries (one to the other): shown while either isn't explained.
+  assert.equal(showsFirstTimeSheet({ firstTime, secondaries: [done("a"), fresh("b")] }), true);
+  assert.equal(showsFirstTimeSheet({ firstTime, secondaries: [fresh("a"), done("b")] }), true);
+  assert.equal(showsFirstTimeSheet({ firstTime, secondaries: [done("a"), done("b")] }), false);
+  assert.equal(showsFirstTimeSheet({ firstTime, secondaries: [] }), false, "no secondary involved");
+}
+
+// The secondaries a move involves: never the primary, each once, the flag
+// from the rows (a row not listed reads as not explained).
+const workSeen: ClaudeAccountRow = { ...work, continueOnExplained: true };
+assert.deepEqual(involvedSecondaries([main, workSeen, max], null, "acct0001"), [done("acct0001")]);
+assert.deepEqual(involvedSecondaries([main, workSeen, max], "acct0001", "main"), [done("acct0001")]);
+assert.deepEqual(involvedSecondaries([main, workSeen, max], "acct0002", "acct0001"), [fresh("acct0002"), done("acct0001")]);
+assert.deepEqual(involvedSecondaries([main, work], "main", "acct0001"), [fresh("acct0001")]);
+assert.deepEqual(involvedSecondaries(null, null, "acct0009"), [fresh("acct0009")]);
+assert.deepEqual(involvedSecondaries([main], "acct0001", "acct0001"), [fresh("acct0001")]);
+// Confirmed since launch counts as explained before the rows say so.
+assert.deepEqual(involvedSecondaries([main, work, max], "acct0002", "acct0001", ["acct0001"]), [fresh("acct0002"), done("acct0001")]);
+
+// S5–S8, the sentence STRINGS-1180 §4 adds and S57's wording (1.180.1).
 assert.deepEqual(firstTimeSheet("Work", "Main", "Work"), {
   title: "Continue this conversation on Work?",
   body: "Plyloft closes this session and opens the same conversation on Work, here. From then on it uses Work's subscription.",
   hint:
-    "For this, Main and Work share the conversations of each project you continue this way: they are kept in Main's folder. Sign-ins stay separate, and Plyloft never reads or copies a login. While you work on Work, Claude writes this project's memory and plans in Main's folder, as it would on Main. Plyloft keeps a safety copy before each switch.",
+    "For this, Main and Work share the conversations of the projects you use Work in: they are kept in Main's folder. Sign-ins stay separate, and Plyloft never reads or copies a login. While you work on Work, Claude writes this project's memory and plans in Main's folder, as it would on Main. Plyloft keeps a safety copy before each switch.",
   confirmLabel: "Continue on Work",
   cancelLabel: "Cancel",
 });

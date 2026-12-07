@@ -51,6 +51,13 @@ export function aiAccountUseMain(id: string, on: boolean) {
   return invoke<ClaudeAccountRow[]>("ai_account_use_main", { id, on });
 }
 
+/** 1.180.1: the person confirmed Continue on's first-time sheet for these
+ *  secondaries (ids; `"main"` and unknown ids are ignored), so it isn't
+ *  shown for them again (except with S56). Every row back. */
+export function continueOnMarkExplained(accounts: string[]) {
+  return invoke<ClaudeAccountRow[]>("continue_on_mark_explained", { accounts });
+}
+
 /** One safety copy (`safety_copies::SafetyCopy`: its stamp and manifest). */
 export interface SafetyCopy {
   stamp: string;

@@ -2452,6 +2452,9 @@ export interface ClaudeAccountRow {
   usesMain?: boolean | null;
   /** Projects this secondary shares conversations in with the primary (S20). */
   sharedProjects?: number;
+  /** 1.180.1: Continue on's first-time sheet was confirmed for this
+   *  secondary (`continue_on_mark_explained`); absent reads false. */
+  continueOnExplained?: boolean;
 }
 
 export interface ClaudeAccountRemoved {

@@ -12,6 +12,7 @@ fn entry(id: &str, name: &str) -> AiAccountEntry {
         name: name.into(),
         added_at: "2026-11-27T10:00:00.000Z".into(),
         uses_main: None,
+        continue_on_explained: false,
         extra: serde_json::Map::new(),
     }
 }
@@ -277,6 +278,8 @@ fn rows_put_main_first_and_mark_where_new_sessions_start() {
             // A 1.179.0 account nobody chose for yet: absent, not `false`.
             "usesMain": null,
             "sharedProjects": 0,
+            // 1.180.1: the first-time sheet wasn't confirmed for it yet.
+            "continueOnExplained": false,
         })
     );
     assert_eq!(serde_json::to_value(&rows[0]).unwrap()["id"], serde_json::Value::Null);
@@ -1076,4 +1079,24 @@ fn removing_a_secondary_with_junctions_leaves_the_primary_as_it_was_on_windows()
     remove_folder_in(config.path(), "a1b2c3d4").unwrap();
     assert!(!dir.exists());
     assert_eq!(snapshot(main.path()), before, "nothing of the primary's went");
+}
+
+/// 1.180.1: Continue on's first-time sheet confirmed marks only the listed
+/// accounts that exist; `main` and unknown ids are ignored, and a second
+/// mark changes nothing.
+#[test]
+fn mark_explained_sets_only_listed_existing_accounts() {
+    let mut list = accounts(&[("a1b2c3d4", "Work"), ("b1b2c3d4", "Home")]);
+    let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert!(!mark_explained(&mut list, &ids(&["main", "ffffffff"])), "nothing to mark");
+    assert!(list.accounts.iter().all(|a| !a.continue_on_explained));
+
+    assert!(mark_explained(&mut list, &ids(&["main", "a1b2c3d4", "ffffffff"])));
+    assert!(list.accounts[0].continue_on_explained);
+    assert!(!list.accounts[1].continue_on_explained, "an account not listed is left");
+    assert!(!mark_explained(&mut list, &ids(&["a1b2c3d4"])), "already marked: no change");
+
+    let rows = rows_with(&list, |_: Option<&str>| None::<std::path::PathBuf>, |_: Option<&str>| SignedIn::No);
+    let flags: Vec<bool> = rows.iter().map(|r| r.continue_on_explained).collect();
+    assert_eq!(flags, vec![false, true, false], "the primary's row is never marked");
 }

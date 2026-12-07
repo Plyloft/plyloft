@@ -50,7 +50,10 @@ const env: ShellEnvInfo = {
 };
 
 const MAIN = { id: null, name: "Main", signedIn: "unknown", isCurrent: true, folder: null, primary: true };
-const WORK = { id: "acct0001", name: "Work", signedIn: "yes", isCurrent: false, folder: "/w", primary: false };
+// Work's first-time sheet was confirmed before (1.180.1), so a press asks
+// nothing of its own; `WORK_NEW` is the same account before that.
+const WORK = { id: "acct0001", name: "Work", signedIn: "yes", isCurrent: false, folder: "/w", primary: false, continueOnExplained: true };
+const WORK_NEW = { ...WORK, continueOnExplained: false };
 const MAX = { id: "acct0002", name: "Second Max", signedIn: "no", isCurrent: false, folder: "/m", primary: false };
 
 const tiles = () => useTiles.getState().byWorkspace[ws.id]?.tiles ?? [];
@@ -149,7 +152,7 @@ describe("the account chip's menu", () => {
 describe("a press", () => {
   it("asks S5–S8 the first time, and Cancel changes nothing", async () => {
     claudeTile();
-    const r = grid({ continue_on_check: { ...CHECKED, firstTime: true } });
+    const r = grid({ ai_accounts_list: [MAIN, WORK_NEW, MAX], continue_on_check: { ...CHECKED, firstTime: true } });
     const menu = await openMenu();
     const work = within(menu).getByRole("menuitem", { name: "Continue on Work" });
     await waitFor(() => expect((work as HTMLButtonElement).disabled).toBe(false));
@@ -159,9 +162,14 @@ describe("a press", () => {
       "Plyloft closes this session and opens the same conversation on Work, here. From then on it uses Work's subscription.",
     );
     expect(document.body.textContent).toContain("Plyloft keeps a safety copy before each switch.");
+    // S57 (1.180.1).
+    expect(document.body.textContent).toContain(
+      "For this, Main and Work share the conversations of the projects you use Work in: they are kept in Main's folder.",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByText("Continue this conversation on Work?")).toBeNull());
     expect(r.tauri.callsOf("continue_on_close")).toHaveLength(0);
+    expect(r.tauri.callsOf("continue_on_mark_explained")).toHaveLength(0);
   });
 
   it("adds S56 to the first-time sheet when the check says the conversation goes on alone, and not otherwise", async () => {
@@ -178,13 +186,83 @@ describe("a press", () => {
 
   it("leaves S56 out of the first-time sheet when the conversation doesn't go on alone", async () => {
     claudeTile();
-    grid({ continue_on_check: { ...CHECKED, firstTime: true, alone: false } });
+    grid({ ai_accounts_list: [MAIN, WORK_NEW, MAX], continue_on_check: { ...CHECKED, firstTime: true, alone: false } });
     await pressWork();
     await waitFor(() => expect(screen.getByText("Continue this conversation on Work?")).toBeTruthy());
     expect(document.body.textContent).toContain("Plyloft keeps a safety copy before each switch.");
     expect(document.body.textContent).not.toContain("only this conversation is shared for now");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByText("Continue this conversation on Work?")).toBeNull());
+  });
+
+  describe("1.180.1: the first-time sheet once per secondary", () => {
+    const SHEET = "Continue this conversation on Work?";
+    const moved = (r: ReturnType<typeof grid>) =>
+      waitFor(() => expect(r.tauri.callsOf("continue_on_link")).toHaveLength(1));
+
+    it("shows for a secondary not explained yet even when its folders are already linked, and records it on confirm", async () => {
+      claudeTile();
+      const r = grid({
+        ai_accounts_list: [MAIN, WORK_NEW, MAX],
+        continue_on_check: CHECKED,
+        continue_on_close: CHECKED,
+        continue_on_link: null,
+        continue_on_mark_explained: [MAIN, WORK, MAX],
+      });
+      await pressWork();
+      await waitFor(() => expect(screen.getByText(SHEET)).toBeTruthy());
+      fireEvent.click(screen.getByRole("button", { name: "Continue on Work" }));
+      await moved(r);
+      expect(r.tauri.callsOf("continue_on_mark_explained").map((c) => c.args)).toEqual([{ accounts: ["acct0001"] }]);
+      await waitFor(() => expect(document.body.textContent).toContain("Now on Work"));
+    });
+
+    it("doesn't show once the secondary is explained, even for a first link", async () => {
+      claudeTile();
+      const r = grid({
+        continue_on_check: { ...CHECKED, firstTime: true },
+        continue_on_close: CHECKED,
+        continue_on_link: null,
+      });
+      await pressWork();
+      await moved(r);
+      expect(screen.queryByText(SHEET)).toBeNull();
+      expect(r.tauri.callsOf("continue_on_mark_explained")).toHaveLength(0);
+    });
+
+    it("shows when the conversation goes on alone (S56), even for a secondary explained before", async () => {
+      claudeTile();
+      const r = grid({ continue_on_check: { ...CHECKED, alone: true }, continue_on_close: CHECKED, continue_on_link: null });
+      await pressWork();
+      await waitFor(() => expect(screen.getByText(SHEET)).toBeTruthy());
+      expect(document.body.textContent).toContain("Work has other sessions open, so only this conversation is shared for now");
+      fireEvent.click(screen.getByRole("button", { name: "Continue on Work" }));
+      await moved(r);
+      // Already explained: nothing more to record.
+      expect(r.tauri.callsOf("continue_on_mark_explained")).toHaveLength(0);
+    });
+
+    it("a mark that fails doesn't stop the move", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        claudeTile();
+        const r = grid({
+          ai_accounts_list: [MAIN, WORK_NEW, MAX],
+          continue_on_check: CHECKED,
+          continue_on_close: CHECKED,
+          continue_on_link: null,
+          continue_on_mark_explained: () => Promise.reject("settings not saved"),
+        });
+        await pressWork();
+        await waitFor(() => expect(screen.getByText(SHEET)).toBeTruthy());
+        fireEvent.click(screen.getByRole("button", { name: "Continue on Work" }));
+        await moved(r);
+        await waitFor(() => expect(tiles()[0].account).toBe("acct0001"));
+        await waitFor(() => expect(warn).toHaveBeenCalled());
+      } finally {
+        warn.mockRestore();
+      }
+    });
   });
 
   it("checks, closes, links, then resumes the same conversation on the target in the same place", async () => {
@@ -435,7 +513,9 @@ describe("a press", () => {
         });
       },
     });
-    const rows = [MAIN, WORK, MAX] as unknown as ClaudeAccountRow[];
+    // Not explained yet: the first press asks; once confirmed, the second
+    // doesn't (1.180.1: once per secondary).
+    const rows = [MAIN, WORK_NEW, MAX] as unknown as ClaudeAccountRow[];
     const work = { account: "acct0001", name: "Work" };
     const tileA = tiles().find((t) => t.id === a)!;
     const tileB = tiles().find((t) => t.id === b)!;

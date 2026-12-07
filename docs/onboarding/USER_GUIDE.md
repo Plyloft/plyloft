@@ -2447,12 +2447,14 @@ Continue on Work now?*): the answer being written stops. If Claude has
 finished but you typed something you haven't sent, it asks *Continue this
 conversation on Work?*. Either way, *What you typed in the box isn't sent.*
 Plyloft usually shares a project's conversations ahead, when a session
-starts on the secondary there; if it hasn't yet, the first Continue on in that
-project shows a sheet that says what is shared: from then on the two accounts
-share that project's conversations, which are kept in the primary's folder.
+starts on the secondary there. The first Continue on with each secondary
+account, to it or from it, shows a sheet that says what is shared: the
+primary and that account share the conversations of the projects you use it
+in, which are kept in the primary's folder. Once you continue, the sheet
+isn't shown for that account again.
 If other sessions run on that account, Plyloft doesn't ask you to close
-them: it shares only the conversation you moved, and the sheet says so
-(*Work has other sessions open, so only this conversation is shared for
+them: it shares only the conversation you moved, and the sheet says so each
+time (*Work has other sessions open, so only this conversation is shared for
 now; until they are closed, it uses Work's own memory for this project.*).
 The whole project is shared later, once those sessions have closed. Moving
 a conversation back to the primary from a busy secondary moves only that

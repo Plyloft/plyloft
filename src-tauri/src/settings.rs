@@ -606,6 +606,12 @@ pub struct AiAccountEntry {
     /// in its `extra`, so it survives a downgrade.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_opt")]
     pub uses_main: Option<bool>,
+    /// 1.180.1: the person confirmed Continue on's first-time sheet for a
+    /// move involving this secondary, so it isn't shown for it again (except
+    /// with S56, `alone`). Absent in every earlier file → false, and left out
+    /// of the file while false. A value that isn't a bool reads as false.
+    #[serde(default, skip_serializing_if = "is_false", deserialize_with = "lenient")]
+    pub continue_on_explained: bool,
     /// Fields a later Plyloft adds to an account survive a save here.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -5259,6 +5265,7 @@ mod tests {
             name: id.into(),
             added_at: "2026-12-03T10:00:00.000Z".into(),
             uses_main,
+            continue_on_explained: false,
             extra: serde_json::Map::new(),
         };
         store
@@ -5302,6 +5309,7 @@ mod tests {
             name: "Work".into(),
             added_at: "2026-12-03T10:00:00.000Z".into(),
             uses_main: Some(true),
+            continue_on_explained: false,
             extra: serde_json::Map::new(),
         };
         let written = serde_json::to_value(&now).unwrap();
@@ -5314,6 +5322,70 @@ mod tests {
 
         let back: AiAccountEntry = serde_json::from_value(written_by_old).unwrap();
         assert_eq!(back, now);
+        assert!(back.extra.is_empty(), "read into the field, not kept twice");
+    }
+
+    /// 1.180.1 Tier 2: a 1.180.0 settings.json, whose accounts have no
+    /// `continueOnExplained`, loads each as false and a save writes the file
+    /// back unchanged; set, it is written and read back; a value that isn't a
+    /// bool reads as false and never drops the account; a 1.180.0 Plyloft
+    /// keeps it in its `extra`, so it survives a downgrade.
+    #[test]
+    fn a_1180_account_without_continue_on_explained_reads_false_and_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut value = serde_json::to_value(Settings::default()).unwrap();
+        value["aiAccounts"] = serde_json::json!({
+            "claude": {
+                "accounts": [{ "id": "a1b2c3d4", "name": "Work", "addedAt": "2026-12-03T10:00:00.000Z", "usesMain": true }]
+            }
+        });
+        let text = serde_json::to_string_pretty(&value).unwrap();
+        std::fs::write(dir.path().join(SETTINGS_FILE), &text).unwrap();
+
+        let store = SettingsStore::new(dir.path().to_path_buf()).unwrap();
+        let loaded = store.snapshot();
+        assert!(!loaded.ai_accounts.claude.accounts[0].continue_on_explained, "absent reads false");
+        assert!(loaded.ai_accounts.claude.accounts[0].extra.is_empty());
+
+        store.update(|s| s.appearance.theme = ThemePref::Light).unwrap();
+        let on_disk: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join(SETTINGS_FILE)).unwrap()).unwrap();
+        let mut expected = value.clone();
+        expected["appearance"]["theme"] = serde_json::json!("light");
+        assert_eq!(on_disk, expected, "no continueOnExplained written while false, nothing else changed");
+
+        store.update(|s| s.ai_accounts.claude.accounts[0].continue_on_explained = true).unwrap();
+        let on_disk: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join(SETTINGS_FILE)).unwrap()).unwrap();
+        assert_eq!(on_disk["aiAccounts"]["claude"]["accounts"][0]["continueOnExplained"], true);
+        let again = SettingsStore::new(dir.path().to_path_buf()).unwrap().snapshot();
+        assert!(again.ai_accounts.claude.accounts[0].continue_on_explained, "read back as set");
+        assert_eq!(again.ai_accounts.claude.accounts[0].uses_main, Some(true));
+
+        let odd: AiAccountEntry = serde_json::from_value(
+            serde_json::json!({ "id": "a1b2c3d4", "name": "Work", "continueOnExplained": "yes" }),
+        )
+        .unwrap();
+        assert!(!odd.continue_on_explained);
+        assert_eq!(odd.name, "Work");
+
+        // A 1.180.0 entry (no such field) keeps it as unknown and writes it back.
+        #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+        #[serde(default, rename_all = "camelCase")]
+        struct Entry1180 {
+            id: String,
+            name: String,
+            added_at: String,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            uses_main: Option<bool>,
+            #[serde(flatten)]
+            extra: serde_json::Map<String, serde_json::Value>,
+        }
+        let written = on_disk["aiAccounts"]["claude"]["accounts"][0].clone();
+        let old: Entry1180 = serde_json::from_value(written.clone()).unwrap();
+        assert_eq!(old.extra.get("continueOnExplained"), Some(&serde_json::json!(true)));
+        let back: AiAccountEntry = serde_json::from_value(serde_json::to_value(&old).unwrap()).unwrap();
+        assert!(back.continue_on_explained);
         assert!(back.extra.is_empty(), "read into the field, not kept twice");
     }
 }

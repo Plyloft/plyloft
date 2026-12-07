@@ -684,6 +684,10 @@ pub struct AccountRow {
     /// its own, or found detached) or `None` (a 1.179.0 account nobody chose
     /// for yet: its row asks once). Always `None` on the primary's row.
     pub uses_main: Option<bool>,
+    /// 1.180.1: Continue on's first-time sheet was confirmed for a move
+    /// involving this secondary (`continueOnExplained`). Always false on the
+    /// primary's row.
+    pub continue_on_explained: bool,
     /// 1.180.0 (E4, S20): how many projects this secondary shares
     /// conversations in with the primary. 0 on the primary's row.
     pub shared_projects: usize,
@@ -706,6 +710,7 @@ pub fn rows_with(
         folder: folder(None),
         primary: true,
         uses_main: None,
+        continue_on_explained: false,
         shared_projects: 0,
     }];
     rows.extend(accounts.accounts.iter().map(|a| AccountRow {
@@ -716,6 +721,7 @@ pub fn rows_with(
         folder: folder(Some(a.id.as_str())),
         primary: false,
         uses_main: a.uses_main,
+        continue_on_explained: a.continue_on_explained,
         shared_projects: 0,
     }));
     rows
@@ -972,6 +978,7 @@ pub fn add_in(store: &SettingsStore, config: &Path, main: Option<&Path>, name: &
                 name,
                 added_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
                 uses_main: Some(!half_done),
+                continue_on_explained: false,
                 extra: serde_json::Map::new(),
             }),
             Err(words) => refused = Some(words),
@@ -1140,6 +1147,38 @@ pub fn ai_account_use_main(app: AppHandle, id: String, on: bool) -> Result<Vec<A
     let saved = use_main_in(&store, pair.as_ref(), &id, on, || sessions_running_on(&app, &id))?;
     changed(&app, &saved);
     Ok(rows(&saved.ai_accounts.claude))
+}
+
+/// 1.180.1: the person confirmed Continue on's first-time sheet (S5–S8) for
+/// a move involving these secondaries, so it isn't shown for them again
+/// (except with S56). Ids no account has, and `main`, are ignored. Every row
+/// back.
+#[tauri::command(async)]
+pub fn continue_on_mark_explained(app: AppHandle, accounts: Vec<String>) -> Result<Vec<AccountRow>, String> {
+    let store = store(&app)?;
+    let before = store.snapshot();
+    if !mark_explained(&mut before.ai_accounts.claude.clone(), &accounts) {
+        // Nothing to mark: no write.
+        return Ok(rows(&before.ai_accounts.claude));
+    }
+    let saved = store.update(|s| {
+        mark_explained(&mut s.ai_accounts.claude, &accounts);
+    })?;
+    changed(&app, &saved);
+    Ok(rows(&saved.ai_accounts.claude))
+}
+
+/// [`continue_on_mark_explained`]'s core: sets the flag on each listed
+/// account that exists. Gives back whether anything changed.
+pub fn mark_explained(accounts: &mut ClaudeAccountsSettings, ids: &[String]) -> bool {
+    let mut changed = false;
+    for entry in accounts.accounts.iter_mut().filter(|a| ids.iter().any(|id| *id == a.id)) {
+        if !entry.continue_on_explained {
+            entry.continue_on_explained = true;
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// [`ai_account_use_main`] on a given settings store and engine (`pair`:

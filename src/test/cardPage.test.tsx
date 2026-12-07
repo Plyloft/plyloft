@@ -5882,7 +5882,10 @@ describe("Start fresh on {name} at Claude's usage limit (C3)", () => {
 // (`builder_continue_on.rs`).
 describe("Continue on {name} at Claude's usage limit (E6)", () => {
   const MAIN = { id: null, name: "Main", signedIn: "yes", isCurrent: true, folder: null };
-  const WORK = { id: "acct0001", name: "Work", signedIn: "yes", isCurrent: false, folder: "/Users/someone/work" };
+  // Work's first-time sheet was confirmed before (1.180.1); `WORK_NEW` is the
+  // same account before that.
+  const WORK = { id: "acct0001", name: "Work", signedIn: "yes", isCurrent: false, folder: "/Users/someone/work", continueOnExplained: true };
+  const WORK_NEW = { ...WORK, continueOnExplained: false };
   const OUT = { id: "acct0002", name: "Second", signedIn: "no", isCurrent: false, folder: "/Users/someone/second" };
   const builderOn = (account: string | undefined, ptyId: string | null, claudeSessionId: string | null = "conv-1") => ({
     vendor: "claude" as const,
@@ -5962,7 +5965,7 @@ describe("Continue on {name} at Claude's usage limit (E6)", () => {
   it("the first time asks first (S5–S8); Cancel moves nothing, Continue on goes on", async () => {
     limited();
     const card = liveCard();
-    const { user, tauri } = open(card, [], { ai_accounts_list: [MAIN, WORK] });
+    const { user, tauri } = open(card, [], { ai_accounts_list: [MAIN, WORK_NEW] });
     tauri.fixture("builder_continue_on_check", () => ({ ...checked, firstTime: true }));
     tauri.fixture("builder_continue_on", () => ({ kind: "moved", ptyId: "pty-2", conversationId: "conv-1" }));
     tauri.fixture("kanban_load", () => [card]);
@@ -5972,10 +5975,67 @@ describe("Continue on {name} at Claude's usage limit (E6)", () => {
     await user.click(within(sheet).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Continue this conversation on Work?" })).toBeNull());
     expect(tauri.callsOf("builder_continue_on")).toHaveLength(0);
+    expect(tauri.callsOf("continue_on_mark_explained")).toHaveLength(0);
     await user.click(continueOn()[0]);
     sheet = await screen.findByRole("dialog", { name: "Continue this conversation on Work?" });
     await user.click(within(sheet).getByRole("button", { name: "Continue on Work" }));
     await waitFor(() => expect(tauri.callsOf("builder_continue_on")).toHaveLength(1));
+    // 1.180.1: confirmed, so it isn't asked for Work again.
+    expect(tauri.callsOf("continue_on_mark_explained").map((c) => c.args)).toEqual([{ accounts: ["acct0001"] }]);
+  });
+
+  it("1.180.1: asks for a secondary not explained yet even when nothing is linked at this press", async () => {
+    limited();
+    const card = liveCard();
+    const { user, tauri } = open(card, [], { ai_accounts_list: [MAIN, WORK_NEW] });
+    tauri.fixture("builder_continue_on_check", () => checked);
+    tauri.fixture("builder_continue_on", () => ({ kind: "moved", ptyId: "pty-2", conversationId: "conv-1" }));
+    tauri.fixture("kanban_load", () => [card]);
+    await waitFor(() => expect(continueOn()).toHaveLength(1));
+    await user.click(continueOn()[0]);
+    const sheet = await screen.findByRole("dialog", { name: "Continue this conversation on Work?" });
+    expect(sheet.textContent).toContain(
+      "For this, Main and Work share the conversations of the projects you use Work in: they are kept in Main's folder.",
+    );
+    await user.click(within(sheet).getByRole("button", { name: "Continue on Work" }));
+    await waitFor(() => expect(tauri.callsOf("builder_continue_on")).toHaveLength(1));
+    expect(tauri.callsOf("continue_on_mark_explained").map((c) => c.args)).toEqual([{ accounts: ["acct0001"] }]);
+  });
+
+  it("1.180.1: doesn't ask once the secondary is explained, even for a first link", async () => {
+    limited();
+    const card = liveCard();
+    const { user, tauri } = open(card, [], { ai_accounts_list: [MAIN, WORK] });
+    tauri.fixture("builder_continue_on_check", () => ({ ...checked, firstTime: true }));
+    tauri.fixture("builder_continue_on", () => ({ kind: "moved", ptyId: "pty-2", conversationId: "conv-1" }));
+    tauri.fixture("kanban_load", () => [card]);
+    await waitFor(() => expect(continueOn()).toHaveLength(1));
+    await user.click(continueOn()[0]);
+    await waitFor(() => expect(tauri.callsOf("builder_continue_on")).toHaveLength(1));
+    expect(screen.queryByRole("dialog", { name: "Continue this conversation on Work?" })).toBeNull();
+    expect(tauri.callsOf("continue_on_mark_explained")).toHaveLength(0);
+  });
+
+  it("1.180.1: a mark that fails doesn't stop the move", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      limited();
+      const card = liveCard();
+      const { user, tauri } = open(card, [], { ai_accounts_list: [MAIN, WORK_NEW] });
+      tauri.fixture("builder_continue_on_check", () => checked);
+      tauri.fixture("builder_continue_on", () => ({ kind: "moved", ptyId: "pty-2", conversationId: "conv-1" }));
+      tauri.fixture("continue_on_mark_explained", () => Promise.reject("settings not saved"));
+      tauri.fixture("kanban_load", () => [card]);
+      await waitFor(() => expect(continueOn()).toHaveLength(1));
+      await user.click(continueOn()[0]);
+      const sheet = await screen.findByRole("dialog", { name: "Continue this conversation on Work?" });
+      await user.click(within(sheet).getByRole("button", { name: "Continue on Work" }));
+      await waitFor(() => expect(tauri.callsOf("builder_continue_on")).toHaveLength(1));
+      await waitFor(() => expect(toastTitles()).toContain("Now on Work"));
+      await waitFor(() => expect(warn).toHaveBeenCalled());
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   const S56 =
@@ -5984,7 +6044,8 @@ describe("Continue on {name} at Claude's usage limit (E6)", () => {
     it(`the first-time sheet ${alone ? "says" : "leaves out"} S56 when the conversation ${alone ? "goes" : "doesn't go"} on alone`, async () => {
       limited();
       const card = liveCard();
-      const { user, tauri } = open(card, [], { ai_accounts_list: [MAIN, WORK] });
+      // With S56 the sheet shows even for a secondary explained before (1.180.1).
+      const { user, tauri } = open(card, [], { ai_accounts_list: [MAIN, alone ? WORK : WORK_NEW] });
       tauri.fixture("builder_continue_on_check", () => ({ ...checked, firstTime: true, alone }));
       tauri.fixture("kanban_load", () => [card]);
       await waitFor(() => expect(continueOn()).toHaveLength(1));
