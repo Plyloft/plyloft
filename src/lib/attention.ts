@@ -647,17 +647,23 @@ export function codexAwaitingDecision(tailText: string): boolean {
  *  typed in the input box is not a question. */
 const CLAUDE_CHEVRON_LINE = /^[\s│|]*❯/;
 const CLAUDE_CHOICE_LINE = /^[\s│|]*❯\s*\d+\.\s/;
-const CLAUDE_BOX_BOTTOM = /^[\s]*(?:[╰└][─━]{2,}|[─━]{8,})/;
+/** 1.181.0 (item 7): the input box's closing rule is a rule alone on its
+ *  row; a rule with text in it (`──────── walk-pair ─`, a named session's
+ *  rule) never closes the box (as `tileScreen.CLAUDE_BOTTOM_RULE`). */
+const CLAUDE_BOX_BOTTOM = /^\s*(?:[╰└][─━]{2,}[╯┘]?|[─━]{8,})\s*$/;
 const CLAUDE_DECISION_WORDS = /do you want to|would you like to/i;
 /** UX P-B Mac walk 2: Claude's own question to the person (its
  *  AskUserQuestion picker — "☐ Second line / Should I add a second line to
  *  note.txt? / ❯ 1. No, leave it / 2. Yes, add a line / 3. Type something.
  *  / Enter to select · ↑/↓ to navigate · Esc to cancel") asks in its own
  *  words, so it is told by the picker's footer under the marked choice. */
-const CLAUDE_PICKER_FOOTER = /enter to select/i;
+const CLAUDE_PICKER_FOOTER = /\benter to (?:select|confirm|continue)\b/i;
 /** 1.177.0 (walk round 4, Windows, Claude Code 2.1.332): the permission
- *  menu's own footer (`Esc to cancel · Tab to amend`), a row of its own. */
-const CLAUDE_MENU_FOOTER = /^\s*esc to cancel\b/i;
+ *  menu's own footer (`Esc to cancel · Tab to amend`), a row of its own.
+ *  1.181.0 (item 7): anywhere in its row (`Enter to save · Esc to cancel`),
+ *  and its other words (`Esc to go back`, `Esc to exit`). Never the running
+ *  turn's `esc to interrupt`. */
+const CLAUDE_MENU_FOOTER = /\besc to (?:cancel|go back|exit)\b/i;
 /**
  * Claude's menu is closed by its own footer under the marked choice, before
  * any input-box rule: then a rule under the footer is not the box's.
@@ -679,6 +685,34 @@ function numberedSibling(rows: readonly string[], chevron: number): boolean {
   }
   return false;
 }
+/** How far above the marked choice a narrow menu's first choice may be. */
+const MENU_ROWS_ABOVE = 12;
+/** The row of the menu's own footer under the marked choice (`Esc to
+ *  cancel`, `Enter to select`), before any closing rule of the input box;
+ *  -1 when there is none. */
+function claudeMenuFooterRow(rows: readonly string[], chevron: number): number {
+  for (let i = chevron + 1; i < rows.length; i++) {
+    if (CLAUDE_MENU_FOOTER.test(rows[i]) || CLAUDE_PICKER_FOOTER.test(rows[i])) return i;
+    if (CLAUDE_BOX_BOTTOM.test(rows[i])) return -1;
+  }
+  return -1;
+}
+/** 1.181.0 (item 7): on a narrow tile a menu's choices wrap far apart, out
+ *  of `numberedSibling`'s three rows. With the menu's own footer under the
+ *  marked choice, a sibling anywhere in the menu's rows counts — from the
+ *  rows above the marked choice (up to the previous rule) down to the
+ *  footer. Without a footer, the three rows as before. */
+function numberedSiblingInMenu(rows: readonly string[], chevron: number): boolean {
+  if (numberedSibling(rows, chevron)) return true;
+  const footer = claudeMenuFooterRow(rows, chevron);
+  if (footer < 0) return false;
+  for (let i = chevron + 1; i < footer; i++) if (NUMBERED_CHOICE_ROW.test(rows[i])) return true;
+  for (let i = chevron - 1; i >= Math.max(0, chevron - MENU_ROWS_ABOVE); i--) {
+    if (CLAUDE_BOX_RULE.test(rows[i])) break;
+    if (NUMBERED_CHOICE_ROW.test(rows[i])) return true;
+  }
+  return false;
+}
 export function claudeAwaitingDecision(tailText: string): boolean {
   if (!tailText) return false;
   const rows = settledTail(tailText.split("\n"), 20);
@@ -694,7 +728,7 @@ export function claudeAwaitingDecision(tailText: string): boolean {
   // in the input box has the box's footer under it, never the picker's.
   if (rows.slice(chevron + 1).some((row) => CLAUDE_PICKER_FOOTER.test(row))) return true;
   // A numbered menu closed by its own footer asks, whatever rule is under it.
-  if (claudeMenuFooterBelow(rows, chevron) && numberedSibling(rows, chevron)) return true;
+  if (claudeMenuFooterBelow(rows, chevron) && numberedSiblingInMenu(rows, chevron)) return true;
   if (rows.slice(chevron + 1).some((row) => CLAUDE_BOX_BOTTOM.test(row))) return false;
   return rows.slice(0, chevron).some((row) => CLAUDE_DECISION_WORDS.test(row));
 }
@@ -735,7 +769,7 @@ export function choiceMenuInView(vendor: string, tailText: string): boolean {
   ) {
     return false;
   }
-  return numberedSibling(rows, chevron);
+  return vendor === "claude" ? numberedSiblingInMenu(rows, chevron) : numberedSibling(rows, chevron);
 }
 
 /** Codex's own turn-done line: `Worked for 21s • 11:22` (Codex 0.171, the

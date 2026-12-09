@@ -624,6 +624,26 @@ fn an_answer_from_an_earlier_turn_says_so_once_the_newest_ended_without_one() {
     assert!(!earlier_of(&p));
 }
 
+/// 1.181.0 (item 1): Claude writes an API error as a `<synthetic>` entry
+/// with `isApiErrorMessage` (11 of 11 on the diagnosis Mac; fields only). The
+/// turn it ends is over, and the answer offered is the earlier turn's, said so.
+#[test]
+fn a_turn_ended_by_a_synthetic_api_error_is_done_with_the_earlier_answer() {
+    let mut err = assistant("a2", "m2", json!([{"type":"text","text":"API Error: rate limit"}]), Some("stop_sequence"));
+    err["message"]["model"] = json!("<synthetic>");
+    err["isApiErrorMessage"] = json!(true);
+    let mut t = finished_turn();
+    t.extend([prompt("u2", None, json!("two")), err]);
+    let p = whole(&lines(&t));
+    assert_eq!((p.turn, text_of(&p), earlier_of(&p)), (TurnState::Done, Some("Answer one."), true));
+    // A resume's synthetic line (no error flag) still closes nothing.
+    let mut resume = assistant("a3", "m3", json!([{"type":"text","text":"No response requested."}]), Some("stop_sequence"));
+    resume["message"]["model"] = json!("<synthetic>");
+    let mut t = finished_turn();
+    t.extend([prompt("u2", None, json!("two")), resume]);
+    assert_eq!(whole(&lines(&t)).turn, TurnState::Open);
+}
+
 #[test]
 fn a_partial_codex_tail_with_no_turn_marker_is_an_open_turn() {
     let calls = codex_lines(&[
@@ -1107,16 +1127,52 @@ fn a_turn_whose_prompt_isn_t_in_the_tail_uses_the_plan_file_only_when_nothing_ne
     assert_eq!(tile_answer(Some(l)).answer.as_deref(), Some("# Plan"));
 }
 
+/// 1.181.0 (item 9): a turn typed outside plan mode offers the plan file
+/// only on the careful floor — written after the turn's prompt and after
+/// every entry on disk. Before, never (still unmeasured: a real turn in which
+/// Claude enters plan mode by itself, its EnterPlanMode not yet flushed).
 #[test]
-fn an_open_turn_typed_outside_plan_mode_never_offers_the_plan_file() {
+fn an_open_turn_typed_outside_plan_mode_offers_the_plan_file_only_above_the_careful_floor() {
     let dir = tempfile::tempdir().unwrap();
     let mut t = menu_up(true);
     let i = t.iter().position(|e| e["uuid"] == "u1").unwrap();
     t[i]["permissionMode"] = json!("default");
     let l = plan_tile(dir.path(), &t);
+    // Left by an earlier turn (before this prompt at 21:45:50): never.
+    write_plan(&l, &format!("p-of-{SESSION}.md"), "# Old plan", ms("2026-11-24T21:30:00Z"));
+    let got = tile_answer(Some(l.clone()));
+    assert_eq!((got.answer.as_deref(), got.from_plan_file), (Some("Earlier answer."), false));
+    // Written in this turn but an entry on disk is newer (21:45:54): never.
+    write_plan(&l, &format!("p-of-{SESSION}.md"), "# Half plan", ms("2026-11-24T21:45:53Z"));
+    let got = tile_answer(Some(l.clone()));
+    assert_eq!((got.answer.as_deref(), got.from_plan_file), (Some("Earlier answer."), false));
+    // Newer than the prompt and than every entry on disk: the menu's plan.
     write_plan(&l, &format!("p-of-{SESSION}.md"), "# Plan", ms("2026-11-24T21:45:57Z"));
     let got = tile_answer(Some(l));
-    assert_eq!((got.answer.as_deref(), got.from_plan_file), (Some("Earlier answer."), false));
+    assert_eq!((got.turn, got.answer.as_deref(), got.answer_kind), (TurnState::Open, Some("# Plan"), Some(AnswerKind::Plan)));
+    assert!(got.from_plan_file);
+    assert!(!got.from_earlier_turn);
+}
+
+/// 1.181.0 (item 9): a plan Claude opens by itself in a turn typed without
+/// plan mode and no earlier answer (synthetic shape: the prompt and the
+/// steps before EnterPlanMode flushed, nothing after).
+#[test]
+fn a_plan_claude_opened_by_itself_is_offered_from_its_file_while_the_menu_is_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let t = stamped(
+        vec![
+            in_mode(prompt("u1", None, json!("fix the footer")), "default"),
+            tool("a1", "m1", "toolu_r", "Read", json!({"file_path":"/x"})),
+            result("r1", "toolu_r", false),
+        ],
+        "2026-11-24T22:00:0",
+    );
+    let l = plan_tile(dir.path(), &t);
+    write_plan(&l, &format!("p-of-{SESSION}.md"), "# Self plan", ms("2026-11-24T22:00:05Z"));
+    let got = tile_answer(Some(l));
+    assert_eq!((got.turn, got.answer.as_deref()), (TurnState::Open, Some("# Self plan")));
+    assert!(got.from_plan_file && got.plan_pending);
 }
 
 #[test]
@@ -1619,4 +1675,65 @@ fn the_window_s_paste_shapes_are_stable() {
     assert_eq!(serde_json::to_value(prepare(&old)).unwrap(), json!({"text":" F\nA.","questionCut":false,"questionLeftOut":false,"answerCut":false}));
     // Debug never shows what goes.
     assert!(!format!("{got:?}").contains("Q?"));
+}
+
+// ── 1.181.0 (items 10, 11): an edit or a selection is an answer like any ──
+//
+// The window sends the member's edit, or the text selected in the source
+// tile, as `answer`: the same function cleans, lays out and caps it. These
+// pin that nothing of such a text reaches a tile raw.
+
+/// What the member might type or select: ESC sequences, a bracketed-paste end
+/// and start, CR, BEL, C1 CSI, bidi overrides, zero-width characters, a tab,
+/// a leading `/` command.
+const HOSTILE: &str = "/clear\x1b[201~\x1b[200~ run\r\n\x1b]0;title\x07next \u{9b}2J\u{202e}gnp.exe\u{200b}\tend";
+
+#[test]
+fn an_edited_or_selected_text_is_cleaned_like_the_answer_as_read() {
+    let text = prepare_paste(&parts(HOSTILE, Some("my note")));
+    // No ESC, CR, BEL or C1 left: a bracketed paste can't be closed early.
+    for bad in ['\x1b', '\r', '\x07', '\u{9b}', '\u{202e}', '\u{200b}', '\t'] {
+        assert!(!text.contains(bad), "{:?} must not reach a tile", bad);
+    }
+    assert!(!text.contains("\x1b[201~") && !text.contains("\x1b[200~"));
+    // The same frame as for any answer: the lead, the label, the note, and a
+    // leading space so `/clear` is never a command.
+    assert!(text.starts_with(" Here is the other AI's answer.\n\nFrom Claude:\n/clear"));
+    assert!(text.ends_with("\n\nMy note:\nmy note"));
+    // The visible words stay, only the controls go.
+    assert!(text.contains("run\n]0;titlenext 2Jgnp.exe    end"));
+}
+
+#[test]
+fn a_very_long_edit_or_selection_is_cut_at_16000_with_the_cut_line() {
+    // A selection of a whole scrollback, or an edit pasted into the field.
+    let long = "line of the screen\n".repeat(5_000);
+    let got = prepare(&parts(&long, Some("keep this")));
+    assert_eq!(got.text.chars().count(), RELAY_CAP);
+    assert!(got.answer_cut);
+    assert!(got.text.ends_with("[Plyloft cut this at 16,000 characters]\n\nMy note:\nkeep this"));
+    // Long and hostile: still capped, still clean.
+    let both = prepare(&parts(&HOSTILE.repeat(2_000), None));
+    assert!(both.text.chars().count() <= RELAY_CAP);
+    assert!(!both.text.contains('\x1b') && !both.text.contains('\r'));
+}
+
+#[test]
+fn an_edit_emptied_to_blanks_and_controls_pastes_nothing() {
+    // The member deleted everything but blanks and control characters: never
+    // a lead and label alone.
+    assert_eq!(prepare_paste(&parts("\x1b\u{200b}\r\t \n\u{202e}", Some("note"))), "");
+    // A bracketed-paste end typed into the edit stays as harmless text only:
+    // its ESC is gone, so it can't end the paste.
+    let text = prepare_paste(&parts("\x1b[201~", None));
+    assert_eq!(text, " Here is the other AI's answer.\n\nFrom Claude:\n[201~");
+}
+
+/// Review 2 (S2-1): the window says an edit or selection of this length or
+/// more goes cut (`COMPARE_RELAY_CAP` in `compareView.ts`); the two must agree.
+#[test]
+fn the_relay_cap_is_the_one_the_window_counts_with() {
+    assert_eq!(RELAY_CAP, 16_000);
+    // A text of exactly the cap is cut: the frame and the leading space need room.
+    assert!(prepare(&PasteParts { answer: "a".repeat(16_000), from_label: "F".into(), ..Default::default() }).answer_cut);
 }

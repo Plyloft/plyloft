@@ -45,6 +45,26 @@ export interface Composer {
   /** 1.179.0: the pair it was opened on (`SINGLE_PAIR` when absent). A press
    *  writes only into that pair's tiles. */
   place?: string;
+  /** 1.181.0 (item 10) Edit: the member's own version of the text to pass,
+   *  undefined while they haven't changed it. Memory only: never persisted,
+   *  never logged. It goes through `compare_prepare_paste` like any answer. */
+  edited?: string;
+  /** The answer is open as a field the member can change (Edit). */
+  editing?: boolean;
+  /** A press found a newer answer while the member's edit was there: the
+   *  composer asks (keep the edit, or show the new answer) and neither button
+   *  writes until they choose. `unhold`: it was a held answer that lapsed. */
+  newer?: { answer: CompareAnswer; unhold: boolean } | null;
+  /** 1.181.0 (item 11): the text selected in the source tile at the press
+   *  that opened the composer, tidied (`selectionText`); null or absent: none.
+   *  Never read again later: what goes is what the composer showed. */
+  selection?: string | null;
+  /** The switch "Only the text selected in …'s tile": off at each open
+   *  (owner, 2026-12-09). */
+  onlySelection?: boolean;
+  /** Opened again from a pass that carried an edit or a selection: the new
+   *  pass carries the same marks (its text is that one). */
+  marks?: { edited?: boolean; selected?: boolean };
 }
 
 /** 1.179.0 two pairs: the state of one pair. With one pair (single-pair

@@ -26,8 +26,7 @@ import { useSettings } from "../store/settingsStore";
 import { useUi } from "../store/uiStore";
 import { hasPathOverride } from "../lib/diagnostics";
 import { openProgramFolders } from "../lib/errorButtons";
-import { cliRepairPlan } from "../lib/cliRepairIpc";
-import { programFoldersSituation } from "../lib/repairView";
+import { readFoldersCause } from "../store/programFoldersCause";
 import { newCardBuilderVendor } from "../lib/settingsShape";
 import { useSetupRun } from "../store/setupRunStore";
 import { useSetup } from "../store/setupStore";
@@ -41,7 +40,6 @@ import {
   HAVE_OPTIONS,
   NEITHER_TEXT,
   PRO_WARNING,
-  pfCheckMs,
   SETUP_TRUST,
   TRUST_ACTION,
   aiStepReady,
@@ -174,28 +172,11 @@ export function AiToolsStep({
         setPfCause((c) => ({ ...c, [tool]: false }));
         continue;
       }
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const limit = new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), pfCheckMs());
+      // 1.181.0: the same bounded read the rest of the app follows
+      // (`store/programFoldersCause`).
+      void readFoldersCause(tool).then((cause) => {
+        if (live) setPfCause((c) => ({ ...c, [tool]: cause }));
       });
-      Promise.race([cliRepairPlan(tool, { quick: true }), limit]).then(
-        (plan) => {
-          clearTimeout(timer);
-          if (!live) return;
-          const cause = !plan
-            ? false
-            : programFoldersSituation(plan) !== null
-              ? true
-              : plan.block?.kind === "notSureYet"
-                ? "unsure"
-                : false;
-          setPfCause((c) => ({ ...c, [tool]: cause }));
-        },
-        () => {
-          clearTimeout(timer);
-          if (live) setPfCause((c) => ({ ...c, [tool]: false }));
-        },
-      );
     }
     return () => {
       live = false;

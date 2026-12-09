@@ -811,6 +811,38 @@ pub(crate) fn adds_system_dirs(action: ActionId) -> bool {
     evidence::program_tool(action).is_some()
 }
 
+/// 1.181.0: every Setup step whose program is `gh` — the sign-in, adding an
+/// account (`gh auth login … --git-protocol https`, which configures git),
+/// `gh auth setup-git`, the refresh and the clone (`gh repo clone`). Only
+/// these get [`gh_steps_env`]; installs, updates, other sign-ins and the
+/// trust question keep their PATH.
+pub(crate) fn gh_step(action: ActionId) -> bool {
+    matches!(
+        action,
+        ActionId::LoginGh | ActionId::AddAccountGh | ActionId::SetupGitGh | ActionId::RefreshGh | ActionId::ProjectClone
+    )
+}
+
+/// Pure, 1.181.0: a gh step's environment with the Mac rule applied to its
+/// PATH — the last `PATH` the run already sets (else the cached snapshot's,
+/// which `pty::spawn_setup` would give it) goes through `rule`
+/// (`github_account::mac_rule_path`). When `rule` answers, every `PATH` is
+/// taken out and the new one goes last (the last one wins in the spawn);
+/// when it doesn't, `env` comes back unchanged.
+pub(crate) fn gh_steps_env(
+    mut env: Vec<(String, String)>,
+    snapshot_path: &str,
+    rule: impl Fn(&str) -> Option<String>,
+) -> Vec<(String, String)> {
+    let base = env.iter().rev().find(|(k, _)| k == "PATH").map(|(_, v)| v.clone()).unwrap_or_else(|| snapshot_path.to_string());
+    let Some(path) = rule(&base) else {
+        return env;
+    };
+    env.retain(|(k, _)| k != "PATH");
+    env.push(("PATH".into(), path));
+    env
+}
+
 /// 1.176.1: the [`crate::cli_seen::OwnChange`] for a step on `tool`: only
 /// Claude's or Codex's (a git, gh or Node step marks nothing).
 fn own_change(tool: Option<Tool>) -> Option<crate::cli_seen::OwnChange> {
@@ -1038,6 +1070,15 @@ impl SetupRunner {
                 cfg!(windows),
                 std::env::var("SystemRoot").ok().as_deref(),
             )
+        } else {
+            run_env
+        };
+        // 1.181.0: Setup's terminal `gh` steps get the Mac rule of Plyloft's
+        // own gh children (the probed working git's folder in front, only on
+        // a Mac without the Command Line Tools); Windows and any other Mac
+        // keep the PATH above exactly.
+        let run_env = if gh_step(plan.action) {
+            gh_steps_env(run_env, &crate::shell_env::get().path, crate::github_account::mac_rule_path)
         } else {
             run_env
         };

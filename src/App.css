@@ -3799,6 +3799,26 @@ button {
   white-space: normal;
   pointer-events: none;
 }
+/* 1.181.0 (Compare item 2): once the wrapper was measured (`placeReason` in
+   components/ui/primitives.tsx), the reason is placed from the wrapper's own
+   box, inside the window: the variables say where. Position only; the doubled
+   class outranks the relay bar's own placement rules (ux.css). */
+.cbtn-wrap.cbtn-wrap[data-reason-placed] > .cbtn-reason {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: auto;
+  height: auto;
+}
+.cbtn-wrap.cbtn-wrap[data-reason-placed]:hover > .cbtn:disabled ~ .cbtn-reason[data-reason]::after,
+.cbtn-wrap.cbtn-wrap[data-reason-placed] > .cbtn-reason[data-reason]:focus-visible::after {
+  top: var(--reason-top, auto);
+  right: var(--reason-right, auto);
+  bottom: var(--reason-bottom, auto);
+  left: var(--reason-left, auto);
+  max-width: var(--reason-max-w, 260px);
+}
 .cbtn-glyph {
   font-family: "SF Mono", Menlo, ui-monospace, "Cascadia Mono", Consolas, monospace;
   font-size: var(--text-sm);

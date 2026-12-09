@@ -17,7 +17,9 @@ import { registerTileScreen, type TileScreenNow } from "../lib/tileScreen";
 import { PROJECT_PLACE } from "../lib/compareView";
 import { TILE_SHOWN_EVENT } from "../store/tileActions";
 import type { CompareAnswer, ComparePreparedPaste } from "../lib/compareIpc";
-import type { CopyView, ShellEnvInfo } from "../ipc";
+import type { CopyView, CoordinationLiveWarning, CoordinationSession, ShellEnvInfo, WorkspaceCoordinationStatus } from "../ipc";
+import { useCoordination } from "../store/coordinationStore";
+import { useFolderChanges } from "../store/folderChanges";
 import { act, fireEvent, renderUi, screen, waitFor, within } from "./render";
 
 vi.mock("../components/Terminal", () => ({ Terminal: () => <div data-testid="terminal" /> }));
@@ -306,6 +308,57 @@ describe("Compare with two pairs", () => {
     expect(await screen.findByRole("region", { name: "Compare" })).toBeTruthy();
     await waitFor(() => expect(useCompare.getState().byWorkspace[WS].pairs).toEqual({}));
     expect(useCompare.getState().byWorkspace[WS].claudeId).toBe(t.ca.id);
+  });
+});
+
+// 1.181.0 (Compare item 5): the two tiles of a pair share their folder on
+// purpose: no "Same folder as …" between them while Compare is on; with
+// Compare off, the chip as before.
+describe("Same folder between the tiles of a pair", () => {
+  const sess = (id: string, ptyId: string, provider: "claude" | "codex"): CoordinationSession =>
+    ({
+      id,
+      ptyId,
+      runId: null,
+      provider,
+      executionKind: "provider-tile",
+      status: "running",
+      project: {
+        kind: "project",
+        workspaceId: WS,
+        git: true,
+        project: { displayPath: `${ws.cwd}/.git`, comparisonKey: `${ws.cwd}/.git` },
+        worktree: { displayPath: ws.cwd, comparisonKey: ws.cwd },
+        displayCwd: ws.cwd,
+      },
+    }) as unknown as CoordinationSession;
+  const sessions = [sess("s-ca", "pty-ca", "claude"), sess("s-xa", "pty-xa", "codex")];
+  const warnings: CoordinationLiveWarning[] = [
+    { sessionId: "s-ca", peerSessionId: "s-xa", code: "two-provider-tiles", summary: "" },
+    { sessionId: "s-xa", peerSessionId: "s-ca", code: "two-provider-tiles", summary: "" },
+  ];
+  const status: WorkspaceCoordinationStatus = {
+    trackingActive: true,
+    state: "active",
+    workspaceId: WS,
+    activeSessions: sessions,
+    liveWarnings: warnings,
+    recentInterruptedCount: 0,
+  } as WorkspaceCoordinationStatus;
+
+  it("hides the chip between pair A's two tiles while Compare is on, and shows it with Compare off", async () => {
+    const t = setup({ coordination_status: status, fs_ignored_paths: [] });
+    await barOf("orders-api");
+    act(() => {
+      useCoordination.setState({ byWorkspace: { [WS]: { status, loading: false, error: null } } });
+      // A file changed in the folder after both opened: the chip's own rule (E1).
+      useFolderChanges.getState().record(WS, `${ws.cwd}/src/app.ts`, Date.now() + 1000);
+    });
+    expect(within(tileEl(t.ca)).queryByRole("button", { name: /^Same folder/ })).toBeNull();
+    expect(within(tileEl(t.xa)).queryByRole("button", { name: /^Same folder/ })).toBeNull();
+    act(() => useCompare.getState().setOn(WS, false));
+    expect(await within(tileEl(t.ca)).findByRole("button", { name: /^Same folder as / })).toBeTruthy();
+    act(() => useCoordination.setState({ byWorkspace: {} }));
   });
 });
 

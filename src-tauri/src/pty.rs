@@ -626,6 +626,10 @@ pub struct PtyRegistry {
     /// folder, and the session's reaped flag), on any account, for
     /// [`Self::claude_session_cwds`]. In memory only; pruned as sessions end.
     claude_cwds: Arc<Mutex<HashMap<String, (std::path::PathBuf, Arc<std::sync::atomic::AtomicBool>)>>>,
+    /// 1.181.0 (review S2-2): when each Claude session was registered (ms):
+    /// a `sessions/<pid>.json` that says it started before is a stale one.
+    /// In memory only; pruned with `claude_cwds`.
+    claude_spawned: Mutex<HashMap<String, i64>>,
     /// 1.180.1: each Claude session on a secondary from its share ahead
     /// (`continue_on::share_ahead_of_session`) until its spawn returns, by
     /// then registered or failed: (its entry's number, the account, its
@@ -710,6 +714,34 @@ fn session_members(sids: &[i32]) -> HashMap<i32, Vec<i32>> {
         }
     }
     members
+}
+
+/// 1.181.0 (Windows walk): every process of the tile whose PTY child is
+/// `root` — on Windows the console processes of the tile's own Job Object
+/// (`platform::group_pids`: only what that tile started, never another
+/// tile's), on unix the members of the child's session (`setsid`: its pid is
+/// the session id). `root` among them while it runs. Empty when it can't be
+/// read. Never parent pids (a reused one could name a stranger).
+pub(crate) fn tile_pids_of(root: u32) -> Vec<u32> {
+    #[cfg(windows)]
+    {
+        crate::platform::group_pids(root as crate::platform::Pgid).unwrap_or_default()
+    }
+    #[cfg(unix)]
+    {
+        let Ok(sid) = i32::try_from(root) else { return Vec::new() };
+        // SAFETY: plain reads of this process's own ids.
+        let own = unsafe { [libc::getpid(), libc::getpgrp(), libc::getsid(0)] };
+        if sid <= 1 || own.contains(&sid) {
+            return Vec::new();
+        }
+        session_members(&[sid]).remove(&sid).unwrap_or_default().into_iter().map(|p| p as u32).collect()
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = root;
+        Vec::new()
+    }
 }
 
 /// Unix: whether anything of session `sid` is left (`members` from this
@@ -828,6 +860,11 @@ pub(crate) struct EndTarget {
     /// process (plan E5 step 3).
     #[cfg(windows)]
     sessions: Option<std::path::PathBuf>,
+    /// Windows, 1.181.0: the pid whose file that is — the PTY child, or the
+    /// one process of the tile's job that is Claude in its folder
+    /// (`PtyRegistry::claude_pid`'s rule); `None`: the child's, as before.
+    #[cfg(windows)]
+    session_pid: Option<u32>,
     killer: Box<dyn ChildKiller + Send + Sync>,
 }
 
@@ -844,7 +881,11 @@ impl EndTarget {
         #[cfg(windows)]
         {
             leader_gone
-                && self.sessions.as_deref().zip(self.pid).is_none_or(|(dir, pid)| !claude_session_file_live(dir, pid))
+                && self
+                    .sessions
+                    .as_deref()
+                    .zip(self.session_pid.or(self.pid))
+                    .is_none_or(|(dir, pid)| !claude_session_file_live(dir, pid))
         }
         #[cfg(not(any(unix, windows)))]
         {
@@ -1618,6 +1659,45 @@ impl PtyRegistry {
         self.sessions.lock().get(id).and_then(|s| s.process_id)
     }
 
+    /// 1.181.0 (Windows walk): every process of session `id` ([`tile_pids_of`]);
+    /// empty once its child was reaped (its pid may be another's) or when it
+    /// can't be read.
+    pub(crate) fn tile_pids(&self, id: &str) -> Vec<u32> {
+        let root = {
+            let guard = self.sessions.lock();
+            match guard.get(id) {
+                Some(s) if !s.reaped.load(Ordering::SeqCst) => s.process_id,
+                _ => None,
+            }
+        };
+        root.map(tile_pids_of).unwrap_or_default()
+    }
+
+    /// 1.181.0 (Windows walk): the pid of the Claude of session `id` — the one
+    /// whose `sessions/<pid>.json` Claude keeps in the folder of the account
+    /// it runs on (`terminal_sessions::claude_session_pid`): its PTY child, or
+    /// the one process under it that is Claude in the session's folder. The
+    /// PTY child when that can't be told. `None` when there is no such
+    /// session or its child was reaped.
+    pub(crate) fn claude_pid(&self, id: &str) -> Option<u32> {
+        let root = {
+            let guard = self.sessions.lock();
+            let s = guard.get(id)?;
+            if s.reaped.load(Ordering::SeqCst) {
+                return None;
+            }
+            s.process_id?
+        };
+        let cwd = self.claude_cwds.lock().get(id).map(|(cwd, _)| cwd.clone());
+        let account = self.accounts.lock().get(id).map(|(on, _)| on.clone());
+        let Some(cwd) = cwd else { return Some(root) };
+        let Some(dir) = crate::terminal_sessions::CliHomes::real().claude_for(account.as_deref()) else {
+            return Some(root);
+        };
+        let since = self.claude_spawned.lock().get(id).copied();
+        Some(crate::terminal_sessions::resolve_claude_pid(&dir.join("sessions"), root, &cwd, since, || self.tile_pids(id)))
+    }
+
     /// 1.176.2 (review F4): whether `id`'s child has ended — waited for, or
     /// its session gone. A read: nothing is signalled or closed. (A Builder's
     /// PTY is registered here before its `BuilderRegistry` entry, so a live
@@ -1780,6 +1860,15 @@ impl PtyRegistry {
         #[cfg(not(windows))]
         let _ = sessions;
         let started = Instant::now();
+        // Windows, 1.181.0: the file to wait on is that of the tile's Claude,
+        // which may run under the PTY child (a launcher, a relaunch).
+        #[cfg(windows)]
+        let session_pid = sessions.as_deref().and_then(|dir| {
+            let root = self.process_id(id)?;
+            let cwd = self.claude_cwds.lock().get(id).map(|(cwd, _)| cwd.clone())?;
+            let since = self.claude_spawned.lock().get(id).copied();
+            Some(crate::terminal_sessions::resolve_claude_pid(dir, root, &cwd, since, || self.tile_pids(id)))
+        });
         let mut target = {
             let guard = self.sessions.lock();
             let Some(session) = guard.get(id) else { return Ended::NotFound };
@@ -1790,6 +1879,8 @@ impl PtyRegistry {
                 sid: live_session_id(session),
                 #[cfg(windows)]
                 sessions,
+                #[cfg(windows)]
+                session_pid,
                 killer: session.killer.clone_killer(),
             }
         };
@@ -2054,6 +2145,7 @@ impl PtyRegistry {
         }
         if let Some(cwd) = claude_cwd {
             self.claude_cwds.lock().insert(id.to_string(), (cwd, Arc::clone(reaped)));
+            self.claude_spawned.lock().insert(id.to_string(), crate::terminal_sessions::now_ms());
         }
     }
 
@@ -2065,6 +2157,7 @@ impl PtyRegistry {
         let sessions = self.sessions.lock();
         let mut cwds = self.claude_cwds.lock();
         cwds.retain(|id, (_, reaped)| sessions.contains_key(id) && !reaped.load(Ordering::SeqCst));
+        self.claude_spawned.lock().retain(|id, _| cwds.contains_key(id));
         cwds.values().map(|(cwd, _)| cwd.clone()).collect()
     }
 
@@ -3413,6 +3506,32 @@ mod tests {
         (pid, child)
     }
 
+    /// 1.181.0 (Windows walk): a tile's processes are its Job Object's
+    /// console processes — a command its child started included (Claude
+    /// under a launcher) — and never a process outside the tile.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_tile_s_pids_are_its_job_s_and_nothing_outside() {
+        use crate::platform::process_tests::{image_name, tree_of};
+        let registry = PtyRegistry::default();
+        let (pid, child) = spawn_windows_tile(&registry, "pids");
+        registry.write("pids", b"ping -n 30 127.0.0.1\r\n").unwrap();
+        let tree = tree_of(pid as i32);
+        let ping: Vec<u32> = tree.iter().copied().filter(|p| image_name(*p).as_deref() == Some("ping.exe")).collect();
+        assert!(!ping.is_empty(), "{tree:?}");
+        let mut outside = crate::platform::new_command("cmd").args(["/d", "/c", "ping -n 30 127.0.0.1 >nul"]).spawn().unwrap();
+        let pids = registry.tile_pids("pids");
+        assert_eq!(pids.first(), Some(&pid), "the child first: {pids:?}");
+        assert!(ping.iter().all(|p| pids.contains(p)), "the command under the child: {pids:?}");
+        assert!(!pids.contains(&outside.id()), "a process outside the tile: {pids:?}");
+        assert!(!pids.contains(&std::process::id()), "never Plyloft itself");
+        assert!(registry.tile_pids("nope").is_empty());
+        registry.kill("pids").unwrap();
+        let _ = outside.kill();
+        let _ = outside.wait();
+        drop(child);
+    }
+
     /// A tile's shell and the command it runs share a Job Object: the
     /// header sees the command as running, and killing the tile ends it.
     #[cfg(windows)]
@@ -3589,6 +3708,34 @@ mod tests {
         };
         assert_eq!(registry.register(id.into(), session), Ok(()));
         (child, pid)
+    }
+
+    /// 1.181.0 (Windows walk): a tile's processes are its PTY child's
+    /// session — a command the child started without `exec` included — and
+    /// never a process outside it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_tile_s_pids_are_its_session_s_and_nothing_outside() {
+        let registry = PtyRegistry::default();
+        let (mut child, pid) = stubborn(&registry, "pids", "sleep 60 & wait");
+        let mut outside = crate::platform::new_command("/bin/sleep").arg("60").spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let pids = loop {
+            let pids = registry.tile_pids("pids");
+            if pids.len() >= 2 {
+                break pids;
+            }
+            assert!(Instant::now() < deadline, "the sleep never showed in the session: {pids:?}");
+            thread::sleep(Duration::from_millis(25));
+        };
+        assert!(pids.contains(&(pid as u32)), "the child itself: {pids:?}");
+        assert!(!pids.contains(&outside.id()), "a process outside the tile: {pids:?}");
+        assert!(!pids.contains(&std::process::id()), "never Plyloft itself");
+        assert!(registry.tile_pids("nope").is_empty());
+        registry.kill("pids").unwrap();
+        let _ = outside.kill();
+        let _ = outside.wait();
+        let _ = child.wait();
     }
 
     /// Whether anything of session `sid` is left.

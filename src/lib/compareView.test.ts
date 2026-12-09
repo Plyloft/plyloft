@@ -25,6 +25,7 @@ import { liveWorking } from "./tileScreen.ts";
 import { questionFor, questionReasonWords, type QuestionState } from "./compareView.ts";
 import type { CompareTurnAsks } from "./compareIpc.ts";
 import { PROJECT_PLACE, pairTileOrder, pairsOf, placeOfCwd, placesOf } from "./compareView.ts";
+import { COMPARE_RELAY_CAP, blankPass, editBase, passedAnswer, selectionOn, selectionText } from "./compareView.ts";
 import { STALE_OPEN_QUIET_MS, answerToPass, heldIsProvisional, heldLapsed, heldOffered, nextHeld, openTurnStale, passDropped, type ReturnHeld } from "./compareView.ts";
 
 const NOW = 10_000_000;
@@ -392,8 +393,12 @@ assert.equal(deliveryGate("codex", tile("x1", "codex"), ans("codex", { conversat
     "                         ✔ Update installed · /restart to apply",
   ];
   const probe = readinessProbe("claude", rows);
-  assert.equal(probe.idle, null);
-  assert.equal(liveWorking(probe), null, "unknown on its own: the backend's known, not-open turn settles it");
+  // 1.181.0 (item 8): the start is off the page, but the screen proves the
+  // idle box (its idle footer, one row, nothing running) — the proof
+  // Compare's row and its writes take — so the header reads it idle too
+  // (before: unknown, left to the backend's word).
+  assert.equal(probe.idle, true);
+  assert.equal(liveWorking(probe), false);
   assert.equal(liveWorking({ running: true, idle: null }), true);
   assert.equal(liveWorking({ running: false, idle: false }), true);
   const tail = settledTail(rows, 20).join("\n");
@@ -490,19 +495,45 @@ console.log("compareView ok");
   // proof of its end: the proof decides.
   assert.equal(openTurnStale(still({ working: null })), true);
   assert.equal(deliveryGate("claude", still({ working: null }), orphan, "send"), null, "the turn's start scrolled off");
-  // No proof, or something asks: the open turn stands.
+  // No proof, or something asks: the open turn stands. (1.181.0, item 1:
+  // the idle box with nothing working is a proof too — so these have none.)
   for (const f of [
     still({ question: null }),
     still({ question: true }),
-    still({ turnOverOnScreen: false }),
-    still({ turnOverOnScreen: null }),
-    still({ turnOverOnScreen: undefined }),
+    still({ turnOverOnScreen: false, readyBox: false }),
+    still({ turnOverOnScreen: null, readyBox: null }),
+    still({ turnOverOnScreen: undefined, readyBox: undefined }),
     still({ turnOverOnScreen: false, working: null }),
+    still({ turnOverOnScreen: false, readyBox: true, working: null }),
+    still({ turnOverOnScreen: false, readyBox: true, working: true }),
   ]) {
     assert.equal(openTurnStale(f), false, JSON.stringify(f));
     assert.notEqual(deliveryGate("claude", f, orphan, "send"), null, `never sends: ${JSON.stringify(f)}`);
     const b = bar(input({ tiles: [f, tile("x1", "codex")], answers: { claude: orphan, codex: fresh("codex") } }));
     assert.equal(b.line, "Claude is working. This is its last finished answer.", JSON.stringify(f));
+  }
+  // 1.181.0 (item 1): no end row above the box (Send + Esc whose rows read
+  // otherwise, an error that wraps or reads differently), but the idle box
+  // proven, nothing working, nothing asking, still for 5 s: the open turn is
+  // not running — Send and Put go. Never sooner, never with "working" unknown.
+  {
+    const idleBox = still({ turnOverOnScreen: false, readyBox: true, working: false, promptLast: false });
+    assert.equal(openTurnStale(idleBox), true);
+    assert.equal(deliveryGate("claude", idleBox, orphan, "send"), null);
+    assert.equal(deliveryGate("claude", idleBox, orphan, "put"), null);
+    const soon = still({ turnOverOnScreen: false, readyBox: true, working: false, promptLast: false, quietMs: STALE_OPEN_QUIET_MS - 1 });
+    assert.equal(openTurnStale(soon), false);
+    assert.equal(deliveryGate("claude", soon, orphan, "send"), "Claude is working. You can pass this when it's done.");
+    assert.equal(deliveryGate("claude", soon, orphan, "put"), "Claude is working. You can pass this when it's done.");
+    assert.equal(openTurnStale(still({ turnOverOnScreen: false, readyBox: true, working: false, promptLast: false, question: null })), false);
+    // The member's prompt last above the box (a turn just started, review B1), or not known: never.
+    for (const promptLast of [true, null, undefined]) {
+      const f = still({ turnOverOnScreen: false, readyBox: true, working: false, promptLast });
+      assert.equal(openTurnStale(f), false, String(promptLast));
+      assert.equal(deliveryGate("claude", f, orphan, "send"), "Claude is working. You can pass this when it's done.");
+    }
+    // Never Codex.
+    assert.equal(openTurnStale(tile("x1", "codex", { readyBox: true, working: false, question: false, quietMs: 60_000 })), false);
   }
   // No positive proof of the ready box: nothing is written, Put or Send (item 18).
   for (const readyBox of [false, null, undefined]) {
@@ -1059,3 +1090,64 @@ console.log("compareView include my question: ok");
   assert.equal(W.COMPARE_CROSS_PLACE, "To compare two pairs, keep each pair's Claude and Codex tiles in one place: the project folder or a copy.");
 }
 console.log("compareView two pairs: ok");
+
+// ── 1.181.0 (items 10, 11): Edit, and only the selection ─────────────────
+{
+  // What goes: the edit, else the selection with its switch on, else the answer.
+  const c = { answer: "The answer", selection: "A piece", onlySelection: false };
+  assert.equal(passedAnswer(c), "The answer");
+  assert.equal(passedAnswer({ ...c, onlySelection: true }), "A piece");
+  assert.equal(passedAnswer({ ...c, onlySelection: true, edited: "My piece" }), "My piece");
+  assert.equal(passedAnswer({ ...c, edited: "" }), "", "an edit emptied is still the edit (the backend gives nothing to paste)");
+  // The switch counts only with a selection to pass.
+  assert.equal(selectionOn({ selection: null, onlySelection: true }), false);
+  assert.equal(selectionOn({ selection: "", onlySelection: true }), false);
+  assert.equal(editBase({ answer: "A", selection: null, onlySelection: true }), "A");
+
+  // The selection, tidied the least: markers made blank, the shared indent
+  // and trailing spaces off, blank lines at the ends dropped, CRLF as LF.
+  assert.equal(selectionText(null), null);
+  assert.equal(selectionText(""), null);
+  assert.equal(selectionText("  \r\n \n"), null);
+  assert.equal(
+    selectionText("⏺ Review of src/export/csv.ts   \r\n\r\n  Two problems, one note.\r\n"),
+    "Review of src/export/csv.ts\n\nTwo problems, one note.",
+  );
+  assert.equal(
+    selectionText("  1. Titles with a comma break the row: wrap\n     every field in quotes\n  2. An empty board"),
+    "1. Titles with a comma break the row: wrap\n   every field in quotes\n2. An empty board",
+  );
+  assert.equal(selectionText("  ⎿  Read 12 lines\n● Done"), "   Read 12 lines\nDone");
+  // A marker inside a line is text: only a line's start is tidied.
+  assert.equal(selectionText("a ⏺ b"), "a ⏺ b");
+  // Control characters are the backend's to take out: kept here as read.
+  assert.equal(selectionText("x\u001b[201~y"), "x\u001b[201~y");
+
+  // The words (S70–S79), exactly as approved.
+  assert.equal(W.COMPARE_EDIT, "Edit");
+  assert.equal(W.COMPARE_UNDO_EDIT, "Undo my changes");
+  assert.equal(W.COMPARE_EDITED, "edited");
+  assert.equal(W.answeredAgainEditedWords("claude"), "You changed this answer, and Claude answered again. Keep your changes, or show the new answer.");
+  assert.equal(W.COMPARE_KEEP_EDIT, "Keep my changes");
+  assert.equal(W.COMPARE_SHOW_NEW, "Show the new answer");
+  assert.equal(W.onlySelectionWords("claude"), "Only the text selected in Claude's tile");
+  assert.equal(W.selectedCharsWords(171), "171 characters selected");
+  assert.equal(W.selectedCharsWords(1102), "1,102 characters selected");
+  assert.equal(W.COMPARE_NO_QUESTION_WITH_SELECTION, "Your question isn't added to a selection.");
+  assert.equal(W.COMPARE_SELECTED_TEXT, "selected text");
+}
+{
+  // Review 2, S3-2: a whole scrollback selected (more lines than a call takes
+  // arguments) is tidied, not thrown on.
+  const many = Array.from({ length: 120_000 }, (_, i) => `  line ${i}`).join("\n");
+  const got = selectionText(many);
+  assert.ok(got !== null && got.startsWith("line 0\nline 1\n"));
+  // S3-1: blanks, control and format characters only: nothing to pass.
+  assert.equal(blankPass(""), true);
+  assert.equal(blankPass(" \n\t\u001b[\u200b"), false, "a visible `[` is text");
+  assert.equal(blankPass(" \n\t\u001b\u200b\u202e\r"), true);
+  assert.equal(blankPass(" a "), false);
+  // S2-1: the frontend's cap is the backend's RELAY_CAP.
+  assert.equal(COMPARE_RELAY_CAP, 16_000);
+}
+console.log("compareView edit and selection: ok");

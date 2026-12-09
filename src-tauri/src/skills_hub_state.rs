@@ -85,6 +85,15 @@ pub(crate) struct HubState {
     /// written before it, and left out of the file while empty.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub copy_origins: std::collections::BTreeMap<String, String>,
+    /// 1.181.0: per My library (`library:<owner>/<repo>`, [`my_library_key`]),
+    /// the *Add to My library* press under way there — written before the
+    /// press touches the clone, taken off when it ends with the clone clean.
+    /// One left behind (Plyloft quit in the middle) lets the next press put
+    /// back exactly what that press left half-written (`my_library`).
+    /// Absent from files written before 1.181.0, and left out of the file
+    /// while empty.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub my_library_press: std::collections::BTreeMap<String, LibraryPress>,
     /// Keys a later phase writes; kept as they are.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -101,9 +110,37 @@ impl Default for HubState {
             my_library_bases: std::collections::BTreeMap::new(),
             local_links: std::collections::BTreeMap::new(),
             copy_origins: std::collections::BTreeMap::new(),
+            my_library_press: std::collections::BTreeMap::new(),
             extra: serde_json::Map::new(),
         }
     }
+}
+
+/// 1.181.0: one *Add to My library* press, as [`HubState::my_library_press`]
+/// records it. Every field defaults, so a record missing any of them loads;
+/// a record from a later build keeps its unknown fields.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LibraryPress {
+    /// The skill pressed.
+    #[serde(default)]
+    pub skill: String,
+    /// The clone's `HEAD` when the press began.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    /// The clone's `HEAD` after the press's pull, just before it wrote the
+    /// skill (absent until then).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetched: Option<String>,
+    /// Path in the clone → the blob id (as `git hash-object --path` gives it,
+    /// nothing written) of each file the press was about to write.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub intended: std::collections::BTreeMap<String, String>,
+    /// Unix ms.
+    #[serde(default)]
+    pub started_ms: i64,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// H2 (§5.2): what this Mac knows about pulling one library. Every field is
@@ -627,5 +664,66 @@ mod tests {
         assert_eq!(raw["myLibraryBases"]["library:matteo/plyloft-skills/my-review"], "abc");
         // An H2 team record never gains the field.
         assert!(raw["libraries"]["team:acme/team"].get("goneAt").is_none());
+    }
+
+    /// 1.181.0 (migration): a file from before the press record — no
+    /// `myLibraryPress` — loads without one, and a write that adds none keeps
+    /// it out of the file; a record round-trips, keeps a later build's
+    /// unknown field, and a record missing fields loads with their defaults.
+    #[test]
+    fn a_file_from_before_the_press_record_loads_without_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = state_path(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            r#"{"schemaVersion":1,"myLibraryBases":{"library:matteo/plyloft-skills/my-review":"abc"},"later":{"x":1}}"#,
+        )
+        .unwrap();
+        let state = load(dir.path());
+        assert!(state.my_library_press.is_empty());
+        assert_eq!(state.my_library_bases["library:matteo/plyloft-skills/my-review"], "abc");
+        update(dir.path(), 3, |_| {}).unwrap();
+        let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(raw.get("myLibraryPress").is_none(), "left out while empty");
+        assert_eq!(raw["later"]["x"], 1);
+
+        let key = my_library_key("Matteo/plyloft-skills");
+        update(dir.path(), 4, |state| {
+            state.my_library_press.insert(
+                key.clone(),
+                LibraryPress {
+                    skill: "my-review".into(),
+                    before: Some("b".into()),
+                    fetched: None,
+                    intended: [("library/claude/mine/skills/my-review/SKILL.md".to_string(), "blob".to_string())].into(),
+                    started_ms: 4,
+                    extra: serde_json::Map::new(),
+                },
+            );
+        })
+        .unwrap();
+        let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let press = &raw["myLibraryPress"]["library:matteo/plyloft-skills"];
+        assert_eq!(press["skill"], "my-review");
+        assert_eq!(press["before"], "b");
+        assert!(press.get("fetched").is_none());
+        assert_eq!(press["intended"]["library/claude/mine/skills/my-review/SKILL.md"], "blob");
+        assert_eq!(press["startedMs"], 4);
+        assert_eq!(load(dir.path()).my_library_press[&key].skill, "my-review");
+
+        // A record with only some fields, and one from a later build.
+        std::fs::write(
+            &path,
+            r#"{"schemaVersion":1,"myLibraryPress":{"library:a/b":{"skill":"x","newer":true}}}"#,
+        )
+        .unwrap();
+        let state = load(dir.path());
+        let press = &state.my_library_press["library:a/b"];
+        assert_eq!((press.skill.as_str(), press.before.as_deref(), press.started_ms), ("x", None, 0));
+        assert!(press.intended.is_empty());
+        update(dir.path(), 5, |_| {}).unwrap();
+        let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(raw["myLibraryPress"]["library:a/b"]["newer"], true);
     }
 }

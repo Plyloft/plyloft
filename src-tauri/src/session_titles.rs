@@ -41,6 +41,11 @@ pub struct Found {
     /// Claude: the folder the conversation ran in (its first lines' `cwd`),
     /// so Resume… lists a project's own only.
     pub cwd: Option<String>,
+    /// 1.181.0: Claude: the file's first `user` line is Claude's own summary
+    /// of an earlier conversation (`isCompactSummary`) — a copy that goes on
+    /// with that conversation (Continue on another account), not a new one.
+    /// The summary is never a title. In memory only.
+    pub continued: bool,
 }
 
 impl Found {
@@ -149,6 +154,18 @@ pub fn read_claude(path: &Path) -> Found {
                 if v.get("isMeta").and_then(Value::as_bool) == Some(true)
                     || v.get("isSidechain").and_then(Value::as_bool) == Some(true)
                 {
+                    return;
+                }
+                // 1.181.0: Claude's summary of a compacted conversation is
+                // Claude's, not the member's (as `chat_transcript.rs` and
+                // `compare.rs` read it). Before any message the member typed
+                // (this arm runs only until one is found): a copy that goes
+                // on with an earlier conversation.
+                if v.get("isCompactSummary").and_then(Value::as_bool) == Some(true) {
+                    found.continued = true;
+                    return;
+                }
+                if v.get("isVisibleInTranscriptOnly").and_then(Value::as_bool) == Some(true) {
                     return;
                 }
                 if let Some(t) = v.pointer("/message/content").and_then(content_text).and_then(|t| typed(&t)) {

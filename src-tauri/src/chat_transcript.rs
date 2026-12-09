@@ -21,7 +21,8 @@
 //!   turn too, or a stopped chat would never be Ready again.
 //! - **A resume** (`claude --resume`) after an interrupt writes an assistant
 //!   entry with `message.model:"<synthetic>"` ("No response requested."):
-//!   skipped.
+//!   skipped. **An API error** (rate limit, server error) is a `<synthetic>`
+//!   entry too, with `isApiErrorMessage:true`: kept, as a finished error.
 //! - **A `!` shell command** (should one ever reach the composer — Plyloft's
 //!   own sends always start with a space, `chat::composer_text`) is a user entry
 //!   `<bash-input>…</bash-input>`, then `<bash-stdout>…</bash-stdout>
@@ -471,8 +472,11 @@ impl ClaudeFold {
     fn assistant_entry(&mut self, entry: &serde_json::Value, uuid: String) {
         let message = &entry["message"];
         // Written by a resume after an interrupt ("No response requested."):
-        // nobody's answer.
-        if str_of(message, "model") == Some("<synthetic>") {
+        // nobody's answer. 1.181.0: Claude writes an API error (a rate limit,
+        // a server error) as a `<synthetic>` entry too, with
+        // `isApiErrorMessage`: that one is the turn's last word, kept so the
+        // turn closes (it is never an answer: `is_error`).
+        if str_of(message, "model") == Some("<synthetic>") && !flag(entry, "isApiErrorMessage") {
             return;
         }
         self.prompt_chain = None;
@@ -828,6 +832,28 @@ mod tests {
         let fold = read_chat(&lines(&[prompt("u1", None, json!("hi")), err]));
         assert!(matches!(&fold.items()[1], ChatItem::Assistant { done: true, is_error: true, .. }));
         assert_eq!(fold.state(), ChatState::Ready);
+    }
+
+    /// 1.181.0: Claude writes an API error as a `<synthetic>` entry with
+    /// `isApiErrorMessage` (field shape only, synthetic text): it closes the
+    /// turn as an error, never an answer, and a resume's synthetic line is
+    /// still skipped.
+    #[test]
+    fn a_synthetic_api_error_closes_the_turn_as_an_error() {
+        let mut err = assistant("a1", "msg_e", json!([{"type":"text","text":"API Error: rate limit"}]), Some("stop_sequence"));
+        err["message"]["model"] = json!("<synthetic>");
+        err["isApiErrorMessage"] = json!(true);
+        let fold = read_chat(&lines(&[prompt("u1", None, json!("hi")), err]));
+        assert_eq!(fold.items().len(), 2);
+        assert!(matches!(&fold.items()[1], ChatItem::Assistant { done: true, is_error: true, .. }));
+        assert_eq!(fold.state(), ChatState::Ready);
+
+        // Without the error flag a synthetic line is still nobody's answer.
+        let mut resume = assistant("a2", "msg_s", json!([{"type":"text","text":"No response requested."}]), Some("stop_sequence"));
+        resume["message"]["model"] = json!("<synthetic>");
+        let fold = read_chat(&lines(&[prompt("u1", None, json!("hi")), resume]));
+        assert_eq!(fold.items().len(), 1);
+        assert_eq!(fold.state(), ChatState::Working);
     }
 
     #[test]

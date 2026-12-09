@@ -14,6 +14,7 @@ import { registerTileScreen, type TileScreenNow } from "../lib/tileScreen";
 import { act, fireEvent, renderUi, screen, waitFor, within } from "./render";
 import { setPlatformForTests } from "../lib/platform";
 import { sessionRows } from "../lib/sessionRows";
+import { lookForTileTitles, passNameAfterContinueOn, stopTileTitlesForTests } from "../store/tileTitles";
 
 // The terminal body is xterm and a PTY: only what the tile hands it matters.
 const seen = vi.hoisted(() => ({ props: [] as Array<{ args?: string[]; account?: string }> }));
@@ -270,11 +271,16 @@ describe("a press", () => {
   it("checks, closes, links, then resumes the same conversation on the target in the same place", async () => {
     const old = claudeTile();
     act(() => useCompare.getState().choose(ws.id, "claude", old));
+    stopTileTitlesForTests();
     const r = grid({
       continue_on_check: CHECKED,
       continue_on_close: { ...CHECKED, conversationId: "conv-2" },
       continue_on_link: null,
+      // 1.181.0: Claude goes on in its copy; the tile kept its title.
+      terminal_tile_title: { rowId: "r-copy", title: "Lyra PPC", titleSource: "first-message", cliSessionId: "conv-3", followed: true, conversationNamed: false, continued: true, account: "acct0001" },
+      terminal_tile_rename: null,
     });
+    act(() => useTiles.getState().setTitleLabel(old, "Lyra PPC", "auto"));
     const menu = await openMenu();
     const work = within(menu).getByRole("menuitem", { name: "Continue on Work" });
     await waitFor(() => expect((work as HTMLButtonElement).disabled).toBe(false));
@@ -294,6 +300,15 @@ describe("a press", () => {
     await waitFor(() => expect(document.body.textContent).toContain("Now on Work"));
     expect(document.body.textContent).toContain("The same conversation, on your Claude account Work. Tell Claude to continue.");
     await waitFor(() => expect(seen.props.some((p) => p.account === "acct0001" && p.args?.[1] === "conv-2")).toBe(true));
+    // 1.181.0 (owner, 2026-12-09): the name it had, one the conversation gave,
+    // is passed to Claude's copy (`/rename`, typed by the guarded path).
+    act(() => useTiles.getState().setPtyId(now.id, "pty-9"));
+    await act(async () => {
+      await lookForTileTitles();
+    });
+    const after = tiles()[0];
+    expect([after.label, after.labelSource, after.pendingCliRename]).toEqual(["Lyra PPC", "auto", "Lyra PPC"]);
+    stopTileTitlesForTests();
   });
 
   it("shows a refusal's own words and goes no further", async () => {
@@ -821,6 +836,155 @@ describe("the stores", () => {
     const before = useCompare.getState().byWorkspace;
     act(() => useCompare.getState().follow(ws.id, "nope", "other"));
     expect(useCompare.getState().byWorkspace).toBe(before);
+  });
+});
+
+// 1.181.0: Claude goes on in a copy of the conversation (a new id that
+// starts with its summary) on the other account. The backend follows the
+// tile into it and keeps its title (`terminal_sessions::refresh_title`):
+// the tile keeps its name, there and back, whoever gave it.
+describe("the name after Continue on", () => {
+  const NAME = "Filone 1 - Lyra PPC";
+  afterEach(() => stopTileTitlesForTests());
+
+  for (const source of ["auto", "user"] as const) {
+    it(`stays the same over several moves there and back (${source === "auto" ? "given by itself" : "given by the person"})`, async () => {
+      stopTileTitlesForTests();
+      let id = "";
+      act(() => {
+        const t = useTiles.getState().addClaudeTile(ws.id, ws.cwd, { cliSessionId: "conv-1", account: "main" });
+        id = t.id;
+        useTiles.getState().setTitleLabel(t.id, NAME, source);
+        useTiles.getState().markExited(t.id, 0);
+      });
+      let look: Record<string, unknown> = {};
+      const { tauri } = renderUi(<div />, { fixtures: { terminal_tile_title: () => look, terminal_tile_rename: null } });
+      tauri.allowUnhandled();
+      const hops = [
+        { account: "acct0001", from: "conv-1", copy: "conv-2" },
+        { account: "main", from: "conv-2", copy: "conv-3" },
+        { account: "acct0001", from: "conv-3", copy: "conv-4" },
+      ];
+      for (const [i, hop] of hops.entries()) {
+        let next = "";
+        act(() => {
+          next = useTiles.getState().restartTile(id, "continue", { account: hop.account, cliSessionId: hop.from })!;
+          // As Continue on's own restart does (`continueOnActions`).
+          passNameAfterContinueOn(next);
+          useTiles.getState().setPtyId(next, `pty-${i}`);
+        });
+        expect(tiles().find((x) => x.id === next)?.label).toBe(NAME);
+        look = {
+          rowId: `row-${i}`,
+          title: NAME,
+          titleSource: source === "user" ? "user" : "first-message",
+          cliSessionId: hop.copy,
+          followed: true,
+          conversationNamed: false,
+          continued: true,
+          account: hop.account === "main" ? null : hop.account,
+        };
+        await act(async () => {
+          await lookForTileTitles();
+        });
+        const t = tiles().find((x) => x.id === next)!;
+        expect([t.label, t.labelSource, t.cliSessionId]).toEqual([NAME, source, hop.copy]);
+        // The name is passed to the copy (`/rename`, once idle), so Claude's
+        // own list shows it too — owner, 2026-12-09: a name the conversation
+        // gave as well, after Continue on only.
+        expect(t.pendingCliRename).toBe(NAME);
+        expect(t.labelSource).toBe(source);
+        act(() => {
+          useTiles.getState().takePendingCliRename(`pty-${i}`);
+          useTiles.getState().markExited(next, 0);
+        });
+        id = next;
+      }
+      expect(tauri.callsOf("terminal_tile_title")).toHaveLength(hops.length);
+      // Passed by Plyloft, never recorded as a name the person gave.
+      expect(tauri.callsOf("terminal_tile_rename")).toHaveLength(0);
+    });
+  }
+
+  it("passes a name the conversation gave only into Claude's copy after Continue on, never otherwise", async () => {
+    stopTileTitlesForTests();
+    const ids: string[] = [];
+    act(() => {
+      for (const [i, cli] of ["conv-a", "conv-b", "conv-c"].entries()) {
+        const t = useTiles.getState().addClaudeTile(ws.id, ws.cwd, { cliSessionId: cli, account: "main" });
+        useTiles.getState().setTitleLabel(t.id, `${NAME} ${i}`, "auto");
+        useTiles.getState().setPtyId(t.id, `pty-n${i}`);
+        ids.push(t.id);
+      }
+    });
+    // a: moved by Continue on, but Claude's next conversation is a /clear (not a copy).
+    // b: moved, Claude kept the same conversation (no follow) — then, later, a copy.
+    // c: never moved; a /resume inside Claude into a copy.
+    passNameAfterContinueOn(ids[0]);
+    passNameAfterContinueOn(ids[1]);
+    const looks: Record<string, Record<string, unknown>> = {
+      "pty-n0": { rowId: "r0", title: "Fresh work", titleSource: "first-message", followed: true, conversationNamed: false, continued: false },
+      "pty-n1": { rowId: "r1", title: `${NAME} 1`, titleSource: "first-message" },
+      "pty-n2": { rowId: "r2", title: `${NAME} 2`, titleSource: "first-message", followed: true, conversationNamed: false, continued: true },
+    };
+    const { tauri } = renderUi(<div />, {
+      fixtures: { terminal_tile_title: ({ ptyId }: Record<string, unknown>) => looks[ptyId as string], terminal_tile_rename: null },
+    });
+    tauri.allowUnhandled();
+    let clock = Date.now();
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    const pending = () => ids.map((id) => tiles().find((t) => t.id === id)?.pendingCliRename ?? null);
+    await act(async () => {
+      await lookForTileTitles();
+    });
+    expect(pending()).toEqual([null, null, null]);
+    // b's copy shows up at a later look: its name goes to it, once.
+    looks["pty-n1"] = { ...looks["pty-n1"], followed: true, conversationNamed: false, continued: true };
+    looks["pty-n0"] = { ...looks["pty-n0"], followed: true, continued: true };
+    clock += 60_000;
+    await act(async () => {
+      await lookForTileTitles();
+    });
+    expect(pending()).toEqual([null, `${NAME} 1`, null]);
+    act(() => {
+      useTiles.getState().takePendingCliRename("pty-n1");
+    });
+    clock += 60_000;
+    await act(async () => {
+      await lookForTileTitles();
+    });
+    expect(pending()).toEqual([null, null, null]);
+    spy.mockRestore();
+  });
+
+  it("drops an automatic name still waiting when Claude moves to a conversation that isn't the copy (/clear)", async () => {
+    stopTileTitlesForTests();
+    let id = "";
+    act(() => {
+      const t = useTiles.getState().addClaudeTile(ws.id, ws.cwd, { cliSessionId: "conv-1", account: "acct0001" });
+      id = t.id;
+      useTiles.getState().setTitleLabel(t.id, NAME, "auto");
+      useTiles.getState().setPtyId(t.id, "pty-w");
+      passNameAfterContinueOn(t.id);
+    });
+    let look: Record<string, unknown> = { rowId: "r1", title: NAME, titleSource: "first-message", cliSessionId: "conv-2", followed: true, conversationNamed: false, continued: true };
+    const { tauri } = renderUi(<div />, { fixtures: { terminal_tile_title: () => look, terminal_tile_rename: null } });
+    tauri.allowUnhandled();
+    let clock = Date.now();
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    await act(async () => {
+      await lookForTileTitles();
+    });
+    // Queued; the member is typing, so it waits.
+    expect(tiles().find((t) => t.id === id)?.pendingCliRename).toBe(NAME);
+    // They send `/clear`: a new conversation, not the copy.
+    look = { rowId: "r2", title: null, titleSource: null, cliSessionId: "conv-3", followed: true, conversationNamed: false, continued: false };
+    clock += 60_000;
+    await act(async () => {
+      await lookForTileTitles();
+    });
+    expect(tiles().find((t) => t.id === id)?.pendingCliRename).toBeUndefined();
+    spy.mockRestore();
   });
 });
 

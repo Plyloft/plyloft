@@ -2,16 +2,30 @@
 // two ways to hand over. One filled primary: "Send to {B}". Its own file, so
 // the bar at rest (whose one primary is "Pass to {B} →") and this are two
 // views, never drawn together.
-import { useEffect, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { useCompare, type Composer } from "../store/compareStore";
-import { closeComposer, deliver, refreshPreview } from "../store/compareActions";
-import { questionReasonWords } from "../lib/compareView";
+import {
+  closeComposer,
+  deliver,
+  editAnswer,
+  keepEdit,
+  refreshPreview,
+  setOnlySelection,
+  showNewAnswer,
+  startEdit,
+  undoEdit,
+} from "../store/compareActions";
+import { COMPARE_RELAY_CAP, blankPass, editBase, passedAnswer, questionReasonWords, selectionOn } from "../lib/compareView";
 import {
   COMPARE_ASKS,
   COMPARE_ASK_LABEL,
   COMPARE_CANCEL,
   COMPARE_CUT_WORDS,
+  COMPARE_EDIT,
+  COMPARE_EDITED,
   COMPARE_HIDE,
+  COMPARE_KEEP_EDIT,
+  COMPARE_NO_QUESTION_WITH_SELECTION,
   COMPARE_INCLUDE_QUESTION,
   COMPARE_NOTE_MAX,
   COMPARE_NOTE_PLACEHOLDER,
@@ -19,11 +33,16 @@ import {
   COMPARE_QUESTION_CUT,
   COMPARE_QUESTION_LEFT_OUT,
   COMPARE_SHOW,
+  COMPARE_SHOW_NEW,
+  COMPARE_UNDO_EDIT,
+  answeredAgainEditedWords,
   askHeading,
   charsWords,
   composerTitleWords,
   includeQuestionHint,
+  onlySelectionWords,
   questionLabelWords,
+  selectedCharsWords,
   sendWords,
 } from "../lib/compareWords";
 import { formatKeys, mod } from "../lib/platform";
@@ -63,21 +82,54 @@ export function CompareComposer({
   // F2: why a button is off, as soon as it is — Send's, else Put's (only Put
   // off: its own reason, under it) — never while a press is under way (its
   // own paste makes the box read typed for a moment).
-  const shownReason = composer.busy ? null : (sendReason ?? putReason);
+  // 1.181.0: a press found a newer answer while the member's edit was there:
+  // the composer asks, and neither button writes until they choose.
+  const choosing = !!composer.newer;
+  const shownReason = composer.busy || choosing || blankPass(passedAnswer(composer)) ? null : (sendReason ?? putReason);
+  // 1.181.0 (item 11): the source tile's selection, read when the composer
+  // opened; offered only when there was one. Its switch starts off.
+  const selection = !answerGone && !composer.fromHistory ? (composer.selection ?? null) : null;
+  const selectedOn = selectionOn(composer);
+  // 1.181.0 (item 10): what goes (the edit, else the selection with its
+  // switch on, else the answer as read) and whether the member changed it.
+  const edited = composer.edited !== undefined;
+  const passed = passedAnswer(composer);
+  const passedChars = edited || selectedOn ? [...passed].length : composer.chars;
+  const marked = edited || composer.marks?.edited === true;
+  const countWords = `${selectedOn || composer.marks?.selected ? selectedCharsWords(passedChars) : charsWords(passedChars)}${marked ? ` · ${COMPARE_EDITED}` : ""}`;
+  const editing = composer.expanded && (composer.editing === true || edited);
+  // Review 2 (S2-1): the cut words follow what goes. The member's own text
+  // (an edit or a selection) is cut at the cap whatever its frame, or when
+  // the backend said so (the preview, or a press it stopped); the answer as
+  // read keeps its own flag.
+  const ownText = edited || selectedOn;
+  const cutShown = ownText
+    ? passedChars >= COMPARE_RELAY_CAP || composer.preview?.answerCut === true || composer.cutKnown === true
+    : composer.cut;
+  // Review 2 (S3-1): nothing left to pass once cleaned: both buttons stay off.
+  const blank = blankPass(passed);
+  const editRef = useRef<HTMLTextAreaElement | null>(null);
+  const editingNow = composer.editing === true;
+  useEffect(() => {
+    if (editingNow) editRef.current?.focus();
+  }, [editingNow]);
   // 1.179.0 "Include my question": null when the switch isn't offered (a
-  // pass from the history that went without one).
+  // pass from the history that went without one). 1.181.0: never with a
+  // selection (its turn isn't known): off, with its reason.
   const question = composer.question ?? null;
-  const questionOn = composer.includeQuestion === true && question?.state === "ok";
+  const questionOn = composer.includeQuestion === true && question?.state === "ok" && !selectedOn;
   const questionText = question?.state === "ok" ? question.text : null;
   // The preview comes from the backend, from the parts a press sends: asked
   // again (debounced) when they change, only with the switch on.
   useEffect(() => {
     refreshPreview(workspaceId);
-  }, [workspaceId, composer.answer, composer.ask, composer.note, composer.includeQuestion, questionText]);
+  }, [workspaceId, passed, composer.ask, composer.note, composer.includeQuestion, questionText]);
   const preview = questionOn ? (composer.preview ?? null) : null;
   // The question as it goes when the backend has said, else as it was read.
   const questionChars = preview?.question !== undefined ? [...preview.question].length : questionText !== null ? [...questionText].length : 0;
   const onKeyDown = (e: React.KeyboardEvent) => {
+    // A key that ends an input method's composition is the IME's, not ours.
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
@@ -110,11 +162,27 @@ export function CompareComposer({
         </RelayWho>
         {!answerGone && (
           <>
-            <span className="ux-relay-muted">{charsWords(composer.chars)}</span>
-            <CBtn size="sm" tone="quiet" disabled={composer.busy} onClick={() => store.patchComposer(workspaceId, { expanded: !composer.expanded })}>
+            <span className="ux-relay-muted">{countWords}</span>
+            <CBtn
+              size="sm"
+              tone="quiet"
+              disabled={composer.busy}
+              onClick={() => store.patchComposer(workspaceId, composer.expanded ? { expanded: false, editing: false } : { expanded: true })}
+            >
               {composer.expanded ? COMPARE_HIDE : COMPARE_SHOW}
             </CBtn>
-            {composer.cut && <span className="ux-relay-muted">{COMPARE_CUT_WORDS}</span>}
+            {edited ? (
+              <CBtn size="sm" tone="quiet" disabled={composer.busy || choosing} onClick={() => undoEdit(workspaceId)}>
+                {COMPARE_UNDO_EDIT}
+              </CBtn>
+            ) : (
+              !editing && (
+                <CBtn size="sm" tone="quiet" disabled={composer.busy || choosing} onClick={() => startEdit(workspaceId)}>
+                  {COMPARE_EDIT}
+                </CBtn>
+              )
+            )}
+            {cutShown && <span className="ux-relay-muted">{COMPARE_CUT_WORDS}</span>}
           </>
         )}
         <span className="ux-relay-spacer" />
@@ -123,7 +191,41 @@ export function CompareComposer({
           <kbd>esc</kbd>
         </CBtn>
       </div>
-      {composer.expanded && !answerGone && (
+      {choosing && (
+        <div className="ux-relay-line">
+          <span>{answeredAgainEditedWords(composer.from)}</span>
+          <CBtn size="sm" tone="strong" disabled={composer.busy} onClick={() => keepEdit(workspaceId)}>
+            {COMPARE_KEEP_EDIT}
+          </CBtn>
+          <CBtn size="sm" disabled={composer.busy} onClick={() => showNewAnswer(workspaceId)}>
+            {COMPARE_SHOW_NEW}
+          </CBtn>
+        </div>
+      )}
+      {composer.expanded && !answerGone && !choosing && editing && (
+        // 1.181.0 (item 10): the text that goes, as a field like the note.
+        // Memory only; a press prepares it like any answer.
+        <textarea
+          ref={editRef}
+          className="ux-chat-input ux-relay-edit"
+          aria-label={COMPARE_EDIT}
+          rows={8}
+          disabled={composer.busy}
+          value={composer.edited ?? editBase(composer)}
+          onChange={(e) => editAnswer(workspaceId, e.target.value)}
+          onKeyDown={(e) => {
+            // Review 2 (S3-4): Esc in the field with changes in it closes the
+            // field, not the composer: the edit stays ("edited", Undo my
+            // changes) and the note has the keyboard; Esc there closes it.
+            if (e.key !== "Escape" || e.nativeEvent.isComposing || !edited) return;
+            e.preventDefault();
+            e.stopPropagation();
+            store.patchComposer(workspaceId, { expanded: false, editing: false });
+            noteRef.current?.focus();
+          }}
+        />
+      )}
+      {composer.expanded && !answerGone && !choosing && !editing && (
         <div className="ux-relay-answer">
           {/* The question exactly as the backend prepared it, plain text. */}
           {preview?.question !== undefined && (
@@ -132,7 +234,20 @@ export function CompareComposer({
               <p>{preview.question}</p>
             </>
           )}
-          <MarkdownText text={composer.answer} />
+          <MarkdownText text={passed} />
+        </div>
+      )}
+      {selection !== null && (
+        <div className="ux-relay-line">
+          <span className="ux-relay-reason">
+            <Toggle
+              checked={selectedOn}
+              disabled={composer.busy || choosing || edited}
+              label={onlySelectionWords(composer.from)}
+              onChange={(next) => setOnlySelection(workspaceId, next)}
+            />
+            <span>{onlySelectionWords(composer.from)}</span>
+          </span>
         </div>
       )}
       <div className="ux-relay-line">
@@ -168,13 +283,15 @@ export function CompareComposer({
           <span className="ux-relay-reason" title={includeQuestionHint(composer.from)}>
             <Toggle
               checked={questionOn}
-              disabled={composer.busy || question.state !== "ok"}
+              disabled={composer.busy || question.state !== "ok" || selectedOn}
               label={COMPARE_INCLUDE_QUESTION}
               onChange={(next) => store.patchComposer(workspaceId, { includeQuestion: next })}
             />
-            <span>{COMPARE_INCLUDE_QUESTION}</span>
+            <span className={selectedOn ? "ux-relay-muted" : undefined}>{COMPARE_INCLUDE_QUESTION}</span>
           </span>
-          {questionOn ? (
+          {selectedOn ? (
+            <span className="ux-relay-muted">{COMPARE_NO_QUESTION_WITH_SELECTION}</span>
+          ) : questionOn ? (
             <>
               <span className="ux-relay-muted">{charsWords(questionChars)}</span>
               {preview?.questionLeftOut ? (
@@ -203,16 +320,16 @@ export function CompareComposer({
         <div className="ux-relay-buttons">
           <CBtn
             tone="accent"
-            disabled={composer.busy || sendReason !== null}
-            reason={sendReason}
+            disabled={composer.busy || choosing || blank || sendReason !== null}
+            reason={choosing || blank ? null : sendReason}
             onClick={() => void deliver(workspaceId, "send")}
           >
             {sendWords(composer.to)}
             <kbd>{formatKeys("⌘↩")}</kbd>
           </CBtn>
           <CBtn
-            disabled={composer.busy || putReason !== null}
-            reason={putReason}
+            disabled={composer.busy || choosing || blank || putReason !== null}
+            reason={choosing || blank ? null : putReason}
             onClick={() => void deliver(workspaceId, "put")}
           >
             {COMPARE_PUT_IN_BOX}

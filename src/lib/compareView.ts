@@ -100,6 +100,9 @@ export interface TileFacts {
   /** Round 9, Claude: its box and mode line, nothing running on screen
    *  (`BoxProof.boxMode`), whatever sits above the box. */
   boxMode?: boolean | null;
+  /** 1.181.0, Claude: the member's prompt row is the last thing above the
+   *  box (`BoxProof.promptLast`); absent or null: not known. */
+  promptLast?: boolean | null;
   /** Round 7: the tile printed nothing since the member's last keys — their
    *  echo may not be drawn yet. */
   echoPending?: boolean | null;
@@ -142,9 +145,20 @@ export function claudeTurnEnded(f: TileFacts): boolean {
 /** `claudeTurnEnded`, and the tile printed nothing but its own resize
  *  redraws for `STALE_OPEN_QUIET_MS`: what a Send into that open turn needs
  *  (a prompt whose drawing is held back draws nothing for a moment). The
- *  line's words take `claudeTurnEnded` alone. */
+ *  line's words take `claudeTurnEnded` alone.
+ *  1.181.0 (item 1): or, in place of the turn's end row, Claude's idle box
+ *  proven on screen (`readyBox`: its idle footer, nothing running anywhere,
+ *  nothing asks) with the same quiet — after Send + Esc, or an error that
+ *  wraps or reads otherwise, the row above the box can be anything. A turn
+ *  just started shows its idle footer only for a moment: the quiet covers it. */
 export function openTurnStale(f: TileFacts): boolean {
-  return claudeTurnEnded(f) && f.quietMs != null && f.quietMs >= STALE_OPEN_QUIET_MS;
+  if (f.vendor !== "claude" || f.working === true || f.question !== false) return false;
+  if (f.quietMs == null || f.quietMs < STALE_OPEN_QUIET_MS) return false;
+  // The idle box alone also needs the screen's word that nothing works
+  // (`working === false`, the same proof read the other way: item 8), and
+  // something other than the member's own prompt as the last row above the
+  // box: a turn just started shows only that (review B1), so it never counts.
+  return f.turnOverOnScreen === true || (f.readyBox === true && f.working === false && f.promptLast === false);
 }
 
 /** What Compare knows of a tile's answer: a Codex tile whose screen says it
@@ -182,6 +196,67 @@ export interface Pass {
   /** A Put: when its tile first finished an answer after it, so the turn
    *  that took it is known (`questionFor`, an edited Put). */
   answeredAt?: number;
+  /** 1.181.0 (item 10): `answer` is the member's own edit of what was read. */
+  edited?: boolean;
+  /** 1.181.0 (item 11): `answer` is the text selected in the source tile. */
+  selected?: boolean;
+}
+
+/** 1.181.0: what a composer passes as the answer — the member's edit, else
+ *  the selection with its switch on, else the answer as read. Always handed
+ *  to `compare_prepare_paste`, never written as is. */
+export function passedAnswer(c: { answer: string; edited?: string; selection?: string | null; onlySelection?: boolean }): string {
+  if (c.edited !== undefined) return c.edited;
+  return editBase(c);
+}
+
+/** The text an edit starts from (and Undo goes back to). */
+export function editBase(c: { answer: string; selection?: string | null; onlySelection?: boolean }): string {
+  return selectionOn(c) ? (c.selection as string) : c.answer;
+}
+
+/** The "Only the text selected" switch is on, with a selection to pass. */
+export function selectionOn(c: { selection?: string | null; onlySelection?: boolean }): boolean {
+  return c.onlySelection === true && typeof c.selection === "string" && c.selection !== "";
+}
+
+/** A Claude or Codex screen's own markers at a line's start (the answer's
+ *  `⏺`, Windows' `●`, a tool result's `⎿`). */
+const SELECTION_MARK = /^([ \t]*)[⏺●⎿](?: |$)/u;
+
+/**
+ * 1.181.0 (item 11): the text selected in a tile, tidied the least: new lines
+ * as `\n`, the screen's own markers at a line's start made blank (so the
+ * indent stays aligned), the indent every line shares and the spaces at the
+ * lines' ends taken off, blank lines at either end dropped. Hard line breaks
+ * of the screen stay (Edit fixes the rest). Null when nothing is left. The
+ * control characters are the backend's to take out (`compare_prepare_paste`).
+ */
+export function selectionText(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const lines = raw
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((l) => l.replace(SELECTION_MARK, (m: string, lead: string) => lead + " ".repeat([...m].length - lead.length)).replace(/[ \t]+$/u, ""));
+  while (lines.length > 0 && lines[0].trim() === "") lines.shift();
+  while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop();
+  if (lines.length === 0) return null;
+  const lead = (l: string) => l.length - l.trimStart().length;
+  // A loop, not `Math.min(...)`: a whole scrollback selected is more lines
+  // than a call takes arguments (review 2, S3-2).
+  let indent = Number.POSITIVE_INFINITY;
+  for (const l of lines) if (l.trim() !== "") indent = Math.min(indent, lead(l));
+  return lines.map((l) => l.slice(Math.min(indent, lead(l)))).join("\n");
+}
+
+/** The relay's cap, as `compare.rs` (`RELAY_CAP`) holds it: a text this long
+ *  or longer is cut whatever its frame. */
+export const COMPARE_RELAY_CAP = 16_000;
+
+/** Nothing would be left to pass once the backend cleans it (blanks and
+ *  control or format characters only): the buttons stay off (review 2, S3-1). */
+export function blankPass(text: string): boolean {
+  return text.replace(/[\p{Cc}\p{Cf}\s]/gu, "") === "";
 }
 
 export type GateAction = "send" | "put";
@@ -219,7 +294,14 @@ export function deliveryGate(
   // Review round 6 (M1): Claude's transcript turn open is work for a Put too,
   // unless the screen proves that turn over (Esc's orphan entry, a turn an
   // error ended: their end row over the box). A plan on its menu asked above.
-  if (to === "claude" && answer?.conversation === "known" && answer.turn === "open" && f.turnOverOnScreen !== true) {
+  // 1.181.0 (item 1): or the screen's idle box, still for a while (`openTurnStale`).
+  if (
+    to === "claude" &&
+    answer?.conversation === "known" &&
+    answer.turn === "open" &&
+    f.turnOverOnScreen !== true &&
+    !openTurnStale(f)
+  ) {
     return targetWorkingWords(to);
   }
   if (f.overlay === true) return COMPARE_CODEX_SEARCH_OPEN;

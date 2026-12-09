@@ -441,13 +441,54 @@ fn tools_gh_children_get_the_mac_rule_only() {
         .contains("apply_mac_rule_to_gh_with(cmd, crate::shell_env::try_get().as_deref())"));
 }
 
+/// 1.181.0: Setup's terminal `gh` steps get the same Mac rule as a PATH
+/// string (`mac_rule_path`): the probed working git's folder in front, only
+/// on a Mac whose probe found no Command Line Tools and only when `/usr/bin`
+/// would come first; everything else, and every other platform, `None`.
+#[test]
+fn mac_rule_path_is_the_same_mac_rule_on_a_path_string() {
+    let dir = tempfile::tempdir().unwrap();
+    let git = dir.path().join("git").to_string_lossy().into_owned();
+    let folder = dir.path().to_string_lossy().into_owned();
+    let cached = "/usr/bin:/bin:/usr/sbin:/sbin";
+    let probe = |clt| crate::shell_env::ShellEnv {
+        git_path: Some(git.clone()),
+        git_version: Some("2.47.0".into()),
+        clt_installed: clt,
+        ..Default::default()
+    };
+    // No Command Line Tools: in front on a Mac; nowhere else.
+    let want = cfg!(target_os = "macos").then(|| format!("{folder}:{cached}"));
+    assert_eq!(mac_rule_path_with(cached, Some(&probe(Some(false)))), want);
+    // The tools there, an unknown answer, or no probe: nothing changes.
+    assert_eq!(mac_rule_path_with(cached, Some(&probe(Some(true)))), None);
+    assert_eq!(mac_rule_path_with(cached, Some(&probe(None))), None);
+    assert_eq!(mac_rule_path_with(cached, None), None);
+    // A git that doesn't work: nothing changes.
+    let broken = crate::shell_env::ShellEnv { git_version: None, ..probe(Some(false)) };
+    assert_eq!(mac_rule_path_with(cached, Some(&broken)), None);
+    // Already first, or no `/usr/bin` to answer: nothing changes.
+    let first = format!("{folder}:{cached}");
+    assert_eq!(mac_rule_path_with(&first, Some(&probe(Some(false)))), None);
+    assert_eq!(mac_rule_path_with("/bin:/sbin", Some(&probe(Some(false)))), None);
+    // It agrees with the Command chokepoint for the same PATH.
+    let mut gh = crate::platform::new_command("gh");
+    gh.env("PATH", cached);
+    apply_mac_rule_to_gh_with(&mut gh, Some(&probe(Some(false))));
+    let from_cmd = env_of(&gh, "PATH").flatten().filter(|p| p != cached);
+    assert_eq!(mac_rule_path_with(cached, Some(&probe(Some(false)))), from_cmd);
+    // Production reads the cached probe.
+    assert!(body_of("github_account.rs", "mac_rule_path")
+        .contains("mac_rule_path_with(base, crate::shell_env::try_get().as_deref())"));
+}
+
 /// 1.176.4: deciding gh's PATH spawns nothing and re-probes nothing — it
 /// reads the probe's cached `clt_installed`, whose only question is
 /// `/usr/bin/xcode-select -p` (it fails without a dialog). A source-text
 /// guard: a spawn through a helper not listed here would pass it.
 #[test]
 fn deciding_ghs_path_spawns_and_re_probes_nothing() {
-    for name in ["apply_to_gh_with", "gh_path_for", "gh_git_facts", "apply_mac_rule_to_gh_with"] {
+    for name in ["apply_to_gh_with", "gh_path_for", "gh_git_facts", "apply_mac_rule_to_gh_with", "mac_rule_path_with"] {
         let body = body_of("github_account.rs", name);
         // REV gh-shim S4: also no re-probe, whose git probe would run a git.
         for spawn in [
@@ -458,7 +499,7 @@ fn deciding_ghs_path_spawns_and_re_probes_nothing() {
         }
     }
     assert!(body_of("github_account.rs", "gh_git_facts").contains("clt_installed == Some(false)"));
-    for name in ["apply_to_gh_with", "apply_mac_rule_to_gh_with"] {
+    for name in ["apply_to_gh_with", "apply_mac_rule_to_gh_with", "mac_rule_path_with"] {
         assert!(body_of("github_account.rs", name).contains("gh_git_facts(probed)"), "{name}");
     }
     let first = body_of("registry_path.rs", "with_folder_first");

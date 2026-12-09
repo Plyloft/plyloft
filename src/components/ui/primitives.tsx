@@ -1,4 +1,4 @@
-import { useId, type ButtonHTMLAttributes, type ReactNode, type Ref } from "react";
+import { useId, useRef, type ButtonHTMLAttributes, type ReactNode, type Ref } from "react";
 import { Icon, type IconName } from "../ux/Icon";
 
 /**
@@ -14,6 +14,61 @@ import { Icon, type IconName } from "../ux/Icon";
  */
 
 type BtnTone = "ghost" | "strong" | "accent" | "danger" | "quiet";
+
+/** The reason's widest, as `.cbtn-reason::after` draws it (App.css). */
+const REASON_MAX_W = 260;
+/** Room kept between the reason and the window's edge. */
+const REASON_EDGE = 8;
+/** Room under the button below which the reason opens above it instead. */
+const REASON_ROOM_BELOW = 120;
+/** Between the button and its reason. */
+const REASON_GAP = 4;
+
+/**
+ * 1.181.0 (Compare item 2): where a disabled button's reason opens, measured
+ * from the button's place in the window when it is shown (hover of the
+ * wrapper, focus of the marker), so it stays inside the window: it opens
+ * under the button, or above it with too little room below; from the
+ * button's left edge, or from its right edge when the button sits in the
+ * window's right half; never wider than the room on that side. In the
+ * composer's column of buttons (`.ux-relay-buttons`) it opens to the
+ * button's left, as before, growing up near the window's bottom. Written as
+ * CSS variables and two attributes on the wrapper that `.cbtn-reason::after`
+ * reads (App.css); only position, never a new look.
+ */
+export function placeReason(wrap: HTMLElement): void {
+  const r = wrap.getBoundingClientRect();
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const px = (n: number) => `${Math.round(n)}px`;
+  const up = vh - r.bottom < REASON_ROOM_BELOW && r.top > vh - r.bottom;
+  if (up) wrap.setAttribute("data-reason-up", "");
+  else wrap.removeAttribute("data-reason-up");
+  if (wrap.closest(".ux-relay-buttons")) {
+    // To the button's left, its top (or bottom, near the window's bottom) at the button's.
+    wrap.style.setProperty("--reason-top", up ? "auto" : "0px");
+    wrap.style.setProperty("--reason-bottom", up ? "0px" : "auto");
+    wrap.style.setProperty("--reason-left", "auto");
+    wrap.style.setProperty("--reason-right", px(r.width + REASON_GAP));
+    wrap.style.setProperty("--reason-max-w", px(Math.max(0, Math.min(REASON_MAX_W, r.left - REASON_GAP - REASON_EDGE))));
+  } else {
+    wrap.style.setProperty("--reason-top", up ? "auto" : px(r.height + REASON_GAP));
+    wrap.style.setProperty("--reason-bottom", up ? px(r.height + REASON_GAP) : "auto");
+    if ((r.left + r.right) / 2 > vw / 2) {
+      // Its right edge at the button's, pulled in when the button leaves the window.
+      const edge = Math.min(r.right, vw - REASON_EDGE);
+      wrap.style.setProperty("--reason-left", "auto");
+      wrap.style.setProperty("--reason-right", px(r.right - edge));
+      wrap.style.setProperty("--reason-max-w", px(Math.max(0, Math.min(REASON_MAX_W, edge - REASON_EDGE))));
+    } else {
+      const edge = Math.max(r.left, REASON_EDGE);
+      wrap.style.setProperty("--reason-left", px(edge - r.left));
+      wrap.style.setProperty("--reason-right", "auto");
+      wrap.style.setProperty("--reason-max-w", px(Math.max(0, Math.min(REASON_MAX_W, vw - REASON_EDGE - edge))));
+    }
+  }
+  wrap.setAttribute("data-reason-placed", "");
+}
 
 export function CBtn({
   tone = "ghost",
@@ -44,6 +99,10 @@ export function CBtn({
     .filter(Boolean)
     .join(" ");
   const reasonId = useId();
+  const wrapRef = useRef<HTMLSpanElement>(null);
+  const place = () => {
+    if (wrapRef.current) placeReason(wrapRef.current);
+  };
   const button = (
     <button
       type="button"
@@ -68,7 +127,7 @@ export function CBtn({
   // is disabled and there is a reason; the reason is drawn under the button on
   // hover of the wrapper and on focus of the marker.
   return (
-    <span className="cbtn-wrap">
+    <span className="cbtn-wrap" ref={wrapRef} onMouseEnter={place}>
       {button}
       <span
         id={reasonId}
@@ -78,6 +137,7 @@ export function CBtn({
         aria-hidden={showing ? undefined : true}
         data-reason={showing ? reason : undefined}
         tabIndex={showing ? 0 : -1}
+        onFocus={place}
       />
     </span>
   );

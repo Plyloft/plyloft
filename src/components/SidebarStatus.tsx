@@ -13,6 +13,7 @@ import { useShip } from "../store/shipStore";
 import { useWorkspaces } from "../store/workspaceStore";
 import { useSetup } from "../store/setupStore";
 import { useSetupRequired } from "../store/setupFinishStore";
+import { aiFoldersCause, useProgramFoldersCause } from "../store/programFoldersCause";
 import type { FinishRowView } from "../lib/setupSteps";
 import { openCenterMode, useUi } from "../store/uiStore";
 import { PENDING_RELEASE_CHANGED, type DoctorReport, type ShellEnvInfo } from "../ipc";
@@ -431,6 +432,8 @@ export function useNeedsAttention(env: ShellEnvInfo | null): AttentionItem[] {
   const codexUpdating = useDoctor((s) => s.codexUpdating);
   const chosen = useSettings((s) => s.settings.behavior.builderVendor);
   const folders = useSettings((s) => hasPathOverride(s.settings.shell.pathOverride));
+  // 1.181.0: Repair's own check on Claude and Codex (null until it answers).
+  const aiFolders = useProgramFoldersCause((s) => aiFoldersCause(s.cause));
   const facts = useTiles(tileFacts);
   // The project's own use of GitHub: a GitHub Issues board, or shipping set
   // to pull requests. (A GitHub origin alone isn't known here.)
@@ -468,6 +471,7 @@ export function useNeedsAttention(env: ShellEnvInfo | null): AttentionItem[] {
     report,
     env,
     programFolders: folders,
+    aiProgramFolders: aiFolders,
     chosen,
     tileKinds: kinds ? kinds.split(",") : [],
     gone: (gone ? gone.split(",") : []) as TileCli[],

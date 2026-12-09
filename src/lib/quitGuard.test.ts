@@ -5,9 +5,11 @@ import assert from "node:assert/strict";
 import { NOTHING_RUNNING } from "./closeChoice.ts";
 import {
   fileNames,
+  limitLine,
   quitAsks,
   quitSheetWords,
   saveFailedLine,
+  waitingLine,
   workingLine,
   type QuitLoss,
 } from "./quitGuard.ts";
@@ -130,4 +132,61 @@ console.log("quitGuard.test.ts: ok");
     assert.equal(quitSheetWords(nothing, "quit", opts).lede, "Nothing is running, so nothing stops.");
   }
   console.log("quitGuard: M1 ok");
+}
+
+// 1.181.0 (owner, 2026-12-09, S60): a session at its usage limit asks
+// nothing; the quit sheet names it apart, singular and plural.
+{
+  const w = (over: Partial<typeof NOTHING_RUNNING>) => ({ ...NOTHING_RUNNING, ...over });
+  assert.equal(limitLine(w({ waiting: 1, limited: 1 })), "1 session is at its usage limit");
+  assert.equal(limitLine(w({ waiting: 2, limited: 2 })), "2 sessions are at their usage limit");
+  assert.equal(limitLine(w({ waiting: 1 })), null);
+  // Never more than wait: a stray count is held to `waiting`.
+  assert.equal(limitLine(w({ waiting: 1, limited: 3 })), "1 session is at its usage limit");
+  assert.equal(waitingLine(w({ waiting: 1, limited: 1 })), null);
+  assert.equal(waitingLine(w({ waiting: 3, limited: 1 })), "2 sessions ask you something");
+  // The sheet: a limit alone, and a limit beside a session that asks.
+  const lede = (over: Parameters<typeof w>[0]) => quitSheetWords({ files: [], working: w(over) }, "quit", ask).lede;
+  assert.equal(lede({ waiting: 1, limited: 1 }), "1 session is at its usage limit.");
+  assert.equal(lede({ waiting: 2, limited: 2 }), "2 sessions are at their usage limit.");
+  assert.equal(lede({ waiting: 2, limited: 1 }), "1 session asks you something · 1 session is at its usage limit.");
+  assert.equal(lede({ waiting: 1 }), "1 session asks you something.");
+  assert.equal(
+    lede({ sessions: 1, waiting: 3, limited: 2 }),
+    "1 session is working · 1 session asks you something · 2 sessions are at their usage limit.",
+  );
+  // A limit still makes the quit ask, as before.
+  assert.equal(quitAsks({ files: [], working: w({ waiting: 1, limited: 1 }) }, ask), true);
+  console.log("quitGuard: usage limit ok");
+}
+
+// 1.181.0 (owner, 2026-12-09, S80): sessions only at their usage limit leave
+// no question unanswered; mixed cases keep today's sentence.
+{
+  const w = (over: Partial<typeof NOTHING_RUNNING>) => ({ ...NOTHING_RUNNING, ...over });
+  const note = (over: Parameters<typeof w>[0], reason: "quit" | "update" = "quit") =>
+    quitSheetWords({ files: [], working: w(over) }, reason, ask).workingNote;
+  assert.equal(
+    note({ waiting: 1, limited: 1 }),
+    "Quitting changes nothing about the limit. A Claude or Codex conversation can be resumed afterwards.",
+  );
+  assert.equal(
+    note({ waiting: 2, limited: 2 }, "update"),
+    "Restarting changes nothing about the limit. A Claude or Codex conversation can be resumed afterwards.",
+  );
+  // A session that really asks, beside a limit: the question's sentence.
+  assert.equal(
+    note({ waiting: 2, limited: 1 }),
+    "Quitting leaves the question unanswered. A Claude or Codex conversation can be resumed afterwards; the turn that asked is lost.",
+  );
+  assert.equal(
+    note({ waiting: 1 }),
+    "Quitting leaves the question unanswered. A Claude or Codex conversation can be resumed afterwards; the turn that asked is lost.",
+  );
+  // Work in flight beside a limit: the work's sentence.
+  assert.equal(
+    note({ sessions: 1, waiting: 1, limited: 1 }),
+    "Quitting stops that work halfway. A Claude or Codex conversation can be resumed afterwards; the turn in progress is lost.",
+  );
+  console.log("quitGuard: usage limit note ok");
 }

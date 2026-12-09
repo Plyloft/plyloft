@@ -2,6 +2,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { onNotificationSent } from "../ipc";
 import { armTarget, dropTarget, personAway, takeOnFocus, type NotifyTarget } from "../lib/notifyTarget";
 import { nativeDialogOpen } from "../lib/nativeDialog";
+import { visibleModalOpen } from "../lib/visibleModal";
 import { useWorkspaces } from "./workspaceStore";
 import { openCenterMode, useUi } from "./uiStore";
 import { showTile } from "./tileActions";
@@ -33,12 +34,21 @@ export function openNotifyTarget(t: NotifyTarget): void {
   }
 }
 
+/** Something the person has open covers the window: Settings, or a sheet. */
+function somethingOpenOnTop(): boolean {
+  if (useUi.getState().settingsOverlayOpen) return true;
+  return typeof document !== "undefined" && visibleModalOpen(document);
+}
+
 /** Plyloft came to the front: the click opens its target; a later return
- *  is offered it in a toast (`lib/notifyTarget.ts::decideOnFocus`). */
+ *  is offered it in a toast (`lib/notifyTarget.ts::decideOnFocus`).
+ *  1.181.0 (Windows walk): while Settings or a sheet is open, the click is
+ *  offered in the same toast too — the target never opens (a tile never
+ *  takes the whole grid) behind what the person is in. */
 export function onWindowFront(now: number): void {
   const decision = takeOnFocus(now);
   if (!decision) return;
-  if (decision.kind === "open") {
+  if (decision.kind === "open" && !somethingOpenOnTop()) {
     openNotifyTarget(decision.target);
     return;
   }

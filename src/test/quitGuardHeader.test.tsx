@@ -164,6 +164,59 @@ describe("the quit guard and a turn the live screen proves over", () => {
   });
 });
 
+// 1.181.0 (Compare item 3): the quit sheet said "1 session is working" while
+// every header said Your turn. Background work counts only from Claude's mode
+// line under its box (a real capture's `· 1 shell`); a word in a menu or a
+// row Claude wrote doesn't. The log says which tiles and why, states only.
+describe("the quit guard and Claude's background work", () => {
+  const rowsOf = (name: string) =>
+    readFileSync(`${process.cwd()}/src-tauri/src/compare_fixtures/screens/${name}`, "utf8").split(/^# ----\n/m)[1].replace(/\n$/, "").split("\n");
+  const now = Date.now();
+  const idleTile = (background: boolean) =>
+    ({
+      id: "bg1",
+      kind: "claude",
+      status: "running",
+      startedAt: now - 60_000,
+      lastOutputAt: now - 30_000,
+      readiness: { lastOutputAt: now - 30_000, matcherIdle: true, leftReadyAt: now - 40_000, background },
+    }) as Tile;
+  it("a shell in the mode line counts; the same word elsewhere does not", () => {
+    const shell = readinessProbe("claude", rowsOf("claude-35-turn-closed-bg-shell.txt"));
+    expect(shell.background).toBe(true);
+    expect(sessionQuitState(idleTile(shell.background), now)).toBe("working");
+    const menu = readinessProbe("claude", [
+      "⏺ Bash(sleep 20)",
+      "",
+      " Do you want to run this command?",
+      " ❯ 1. Yes",
+      "   2. Yes, and run it in the background",
+      "   3. No",
+    ]);
+    expect(menu.background).toBe(false);
+    const after = readinessProbe("claude", rowsOf("claude-35-after-bg-shell.txt"));
+    expect(after.background).toBe(false);
+    expect(sessionQuitState(idleTile(after.background), now)).toBe(null);
+  });
+  it("says why a tile counts as working, in states only", async () => {
+    const { sessionWorkingWhy, tilesWorkingWhy } = await import("../store/quitGuardStore");
+    expect(sessionWorkingWhy(idleTile(true))).toBe("background");
+    expect(sessionWorkingWhy({ ...idleTile(false), readiness: { ...idleTile(false).readiness!, running: true } })).toBe("running");
+    expect(sessionWorkingWhy({ ...idleTile(false), readiness: undefined })).toBe("attention");
+    expect(sessionWorkingWhy({ ...idleTile(false), readiness: { lastOutputAt: now, matcherIdle: false, leftReadyAt: now } })).toBe("notReady");
+    useTiles.setState({
+      byWorkspace: { wbg: { tiles: [{ ...idleTile(true), label: "Secret title", cwd: "/secret/path" } as Tile], expandedTileId: null, detailTileId: null } },
+    } as never);
+    try {
+      workingNow(now);
+      expect(tilesWorkingWhy()).toBe("tile bg1 claude background");
+      expect(tilesWorkingWhy()).not.toMatch(/Secret|secret/);
+    } finally {
+      useTiles.setState({ byWorkspace: {} } as never);
+    }
+  });
+});
+
 describe("quit guard, Reviewer", () => {
   const now = Date.now();
   const base = {
@@ -442,6 +495,12 @@ describe("1.176.2: a Builder no terminal shows", () => {
     );
     const counts = workingNow(now);
     expect(counts.waiting).toBe(4);
+    // 1.181.0 (owner, S60): the Builder at its usage limit is one of them,
+    // named apart in the quit sheet — it asks nothing.
+    expect(counts.limited).toBe(1);
+    expect(quitSheetWords({ files: [], working: counts }, "quit", { askWorking: true, workingAcknowledged: false }).lede).toBe(
+      "3 sessions ask you something · 1 session is at its usage limit.",
+    );
     // Stopped, not at work, though the trust screen was drawn a second ago.
     expect(counts.sessions).toBe(0);
     expect(busyForUpdate(counts)).toBeGreaterThan(0);

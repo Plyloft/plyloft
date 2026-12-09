@@ -166,7 +166,24 @@ export function questionNotYoursWords(from: CompareVendor): string {
 }
 export const QUESTION_EDITED_WORDS = "Can't tell your words from the text you passed, so your question is left out.";
 export const QUESTION_PLAN_FEEDBACK_WORDS = "Can't read your answer to Claude's plan menu, so your question is left out.";
-export const COMPARE_QUESTION_CUT = "Your question is cut to fit 16,000 characters.";
+// 1.181.0 (item 10) Edit before sending, and (item 11) only the selection.
+export const COMPARE_EDIT = "Edit";
+export const COMPARE_UNDO_EDIT = "Undo my changes";
+export const COMPARE_EDITED = "edited";
+export function answeredAgainEditedWords(from: CompareVendor): string {
+  return `You changed this answer, and ${compareVendorName(from)} answered again. Keep your changes, or show the new answer.`;
+}
+export const COMPARE_KEEP_EDIT = "Keep my changes";
+export const COMPARE_SHOW_NEW = "Show the new answer";
+export function onlySelectionWords(from: CompareVendor): string {
+  return `Only the text selected in ${compareVendorName(from)}'s tile`;
+}
+export function selectedCharsWords(n: number): string {
+  return `${n.toLocaleString("en-US")} characters selected`;
+}
+export const COMPARE_NO_QUESTION_WITH_SELECTION = "Your question isn't added to a selection.";
+export const COMPARE_SELECTED_TEXT = "selected text";
+export const COMPARE_QUESTION_CUT ="Your question is cut to fit 16,000 characters.";
 export const COMPARE_QUESTION_LEFT_OUT = "Your question is left out: the answer takes the 16,000 characters.";
 
 // History.

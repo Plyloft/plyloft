@@ -2,12 +2,13 @@
 // in one line where it waits — the sidebar's row and Settings › Updates —
 // in the quit sheet's words, with the way to the session that asks. The line
 // follows the work: it goes when the reason does.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { UpdateStatusRow, setUpdateFlowForTests } from "../components/UpdatePrompt";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { UpdateStatusRow, setUpdateFlowForTests, setWaitFactsForTests } from "../components/UpdatePrompt";
 import { UpdatesRow } from "../components/settings/ProfilePage";
 import { UpdateFlow, type UpdateHandle } from "../lib/updateFlow";
 import { useTiles, type Tile } from "../store/tileStore";
 import { useUi } from "../store/uiStore";
+import { useQuitGuard } from "../store/quitGuardStore";
 import { freshBuilderScreens, pollSessionBlocks, useBuilder } from "../store/builderStore";
 import type { BuilderSessionScreen } from "../lib/builderScreensIpc";
 import type { KanbanCard } from "../ipc";
@@ -66,9 +67,16 @@ async function backendSays(blocks: unknown[], screens: BuilderSessionScreen[]) {
 beforeEach(() => {
   tauri().allowUnhandled();
   seedBoard([]);
+  // jsdom's window is never in front; Plyloft's is, in these lines (1.181.0:
+  // otherwise the line says so).
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  act(() => useUi.setState({ settingsOverlayOpen: false, palette: { open: false, scope: "commands" } } as never));
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
+  setWaitFactsForTests({ lastInputAt: 0, shellCommands: [] });
+  act(() => useQuitGuard.setState({ ask: null }));
   setUpdateFlowForTests(null);
   act(() => useTiles.setState({ byWorkspace: {} }));
   useBuilder.setState({ byCard: {}, trustAsking: {}, sessionBlocks: {} });
@@ -126,7 +134,8 @@ describe("the update's waiting line", () => {
     act(() => useUi.getState().setSettingsOverlayOpen(true));
     const r = renderUi(<UpdatesRow />);
     expect(screen.getByText("1.177.0 installs when your work is done")).toBeTruthy();
-    expect(screen.getByText(/Waiting: 1 session asks you something\./)).toBeTruthy();
+    // 1.181.0 (S64): Settings open holds the install too, and is named.
+    expect(screen.getByText(/Waiting: 1 session asks you something · Settings is open\./)).toBeTruthy();
     await r.user.click(screen.getByRole("button", { name: "Open session: t1" }));
     expect(useUi.getState().settingsOverlayOpen).toBe(false);
     expect(useTiles.getState().byWorkspace[TILE_WS]?.expandedTileId).toBe("t1");
@@ -199,7 +208,7 @@ describe("the update's waiting line", () => {
     await waitFor(() => expect(screen.queryByText(/^Waiting:/)).toBeNull(), { timeout: 3_000 });
   });
 
-  it("a session at its usage limit is opened last, and alone it has the grey dot", async () => {
+  it("a session at its usage limit is named apart (S60), opened last, and alone it has the grey dot", async () => {
     await scheduled();
     buildOn("c1");
     await backendSays(
@@ -208,7 +217,7 @@ describe("the update's waiting line", () => {
     );
     tilesAre([asking()]);
     const r = renderUi(<UpdateStatusRow />);
-    expect(screen.getByText("Waiting: 2 sessions ask you something.")).toBeTruthy();
+    expect(screen.getByText("Waiting: 1 session asks you something · 1 session is at its usage limit.")).toBeTruthy();
     // The tile's real question comes before the Builder's limit.
     await r.user.click(screen.getByRole("button", { name: "Open session: t1" }));
     expect(useTiles.getState().byWorkspace[TILE_WS]?.expandedTileId).toBe("t1");
@@ -216,7 +225,8 @@ describe("the update's waiting line", () => {
     // Only the limit: still named and openable, but not in the asks ink.
     tilesAre([]);
     const { container } = renderUi(<UpdateStatusRow />);
-    expect(screen.getByText("Waiting: 1 session asks you something.")).toBeTruthy();
+    expect(screen.getByText("Waiting: 1 session is at its usage limit.")).toBeTruthy();
+    expect(screen.queryByText(/asks you something/)).toBeNull();
     expect(screen.getByRole("button", { name: "Open the Builder: c1" })).toBeTruthy();
     expect(container.querySelector(".shell-dot--warn")).toBeNull();
     expect(container.querySelector(".shell-dot--empty")).toBeTruthy();
@@ -262,5 +272,71 @@ describe("the update's waiting line", () => {
     } finally {
       setHidden(false);
     }
+  });
+  // 1.181.0 (owner, 2026-12-09, S60–S69): every reason the install waits on
+  // has its words, with the grey dot when it isn't work.
+  it("a tile at its usage limit is named as such, not as a question", async () => {
+    await scheduled();
+    tilesAre([claudeTile("t1", { question: "usageLimit" } as Partial<Tile>), claudeTile("t2", { question: "usageLimit" } as Partial<Tile>)]);
+    const { container } = renderUi(<UpdateStatusRow />);
+    expect(screen.getByText("Waiting: 2 sessions are at their usage limit.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open session: t1" })).toBeTruthy();
+    expect(container.querySelector(".shell-dot--empty")).toBeTruthy();
+  });
+
+  it("a command in a terminal, as the last idle look read it", async () => {
+    await scheduled();
+    setWaitFactsForTests({ shellCommands: [true] });
+    const r = renderUi(<UpdateStatusRow />);
+    expect(screen.getByText("Waiting: a command is running in a terminal.")).toBeTruthy();
+    r.unmount();
+    setWaitFactsForTests({ shellCommands: [true, null] });
+    renderUi(<UpdateStatusRow />);
+    expect(screen.getByText("Waiting: commands are running in 2 terminals.")).toBeTruthy();
+  });
+
+  it("text not sent in a session's box", async () => {
+    await scheduled();
+    tilesAre([claudeTile("t1", { inputEmpty: false } as Partial<Tile>)]);
+    const { container } = renderUi(<UpdateStatusRow />);
+    expect(screen.getByText("Waiting: 1 session has text you haven't sent.")).toBeTruthy();
+    expect(container.querySelector(".shell-dot--empty")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Open/ })).toBeNull();
+  });
+
+  it("the quit sheet open is a sheet like the others", async () => {
+    await scheduled();
+    act(() =>
+      useQuitGuard.setState({
+        ask: { id: 1, reason: "quit", loss: { files: [], working: { sessions: 0, terminals: 0, runs: 0, reviews: 0, swarms: 0, builds: 0, shipping: false } }, workingAcknowledged: false, screensRead: true, resolve: () => {} },
+      }),
+    );
+    renderUi(<UpdateStatusRow />);
+    expect(screen.getByText("Waiting: a sheet is open.")).toBeTruthy();
+    expect(screen.queryByText(/quit sheet/)).toBeNull();
+  });
+
+  it("the command palette, and the window not in front", async () => {
+    await scheduled();
+    act(() => useUi.setState({ palette: { open: true, scope: "commands" } } as never));
+    const r = renderUi(<UpdateStatusRow />);
+    expect(screen.getByText("Waiting: the command palette is open.")).toBeTruthy();
+    r.unmount();
+    act(() => useUi.setState({ palette: { open: false, scope: "commands" } } as never));
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    renderUi(<UpdateStatusRow />);
+    expect(screen.getByText("Waiting: Plyloft's window isn't in front.")).toBeTruthy();
+  });
+
+  it("used in the last 2 minutes: said only when nothing else holds it", async () => {
+    await scheduled();
+    setWaitFactsForTests({ lastInputAt: Date.now() - 1_000 });
+    const r = renderUi(<UpdateStatusRow />);
+    expect(screen.getByText("Waiting: you used Plyloft in the last 2 minutes.")).toBeTruthy();
+    r.unmount();
+    tilesAre([working()]);
+    renderUi(<UpdateStatusRow />);
+    expect(screen.getByText("Waiting: 1 session is working.")).toBeTruthy();
+    expect(screen.queryByText(/last 2 minutes/)).toBeNull();
   });
 });

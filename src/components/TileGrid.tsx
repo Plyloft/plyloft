@@ -33,7 +33,7 @@ import type { WorkspaceTemplate } from "../lib/workspaceTemplates";
 import { NewCopySheet } from "./NewCopySheet";
 import { CopiesView } from "./CopiesView";
 import { CompareBars, useComparePairs } from "./CompareBar";
-import { pairState, useCompare, useWsCompare } from "../store/compareStore";
+import { SINGLE_PAIR, pairState, useCompare, useWsCompare } from "../store/compareStore";
 import { COMPARE_NEW_COPY_HINT, COMPARE_NEW_COPY_MENU, COMPARE_TOGGLE, COMPARE_TOGGLE_TITLE } from "../lib/compareWords";
 import { closeComposer, tilePlace } from "../store/compareActions";
 import { PROJECT_PLACE, pairTileOrder, resolvePair } from "../lib/compareView";
@@ -398,6 +398,27 @@ export function TileGrid({ env, workspace }: Props) {
     const p = paired.find((x) => x.claudeId === id || x.codexId === id);
     return p ? { slot: p.slot, name: p.name, inProject: p.place === PROJECT_PLACE, linked: hoverSlot === p.slot, onHover: setHoverSlot } : null;
   };
+  // 1.181.0 (Compare item 5): with Compare on, each tile of a whole pair
+  // knows its partner (single-pair mode: the bar's own pair, as CompareBar
+  // resolves it), so its Same folder chip leaves the partner out. Compare
+  // off: none, everything as before.
+  const singlePair =
+    compareOn && !twoPairs
+      ? resolvePair(
+          tiles
+            .filter((t) => (t.kind === "claude" || t.kind === "codex") && !t.pendingClose)
+            .map((t) => ({ id: t.id, vendor: t.kind === "codex" ? ("codex" as const) : ("claude" as const) })),
+          pairState(compareState, SINGLE_PAIR)?.claudeId ?? null,
+          pairState(compareState, SINGLE_PAIR)?.codexId ?? null,
+        )
+      : null;
+  const wholePairs: Array<{ claudeId: string; codexId: string }> = [];
+  if (singlePair?.claude && singlePair.codex) wholePairs.push({ claudeId: singlePair.claude.id, codexId: singlePair.codex.id });
+  for (const p of paired) if (p.claudeId && p.codexId) wholePairs.push({ claudeId: p.claudeId, codexId: p.codexId });
+  const comparePartnerOf = (id: string): string | null => {
+    const p = wholePairs.find((x) => x.claudeId === id || x.codexId === id);
+    return p ? (p.claudeId === id ? p.codexId : p.claudeId) : null;
+  };
   const visualOrder =
     twoPairs && (ws.layoutPreset ?? "auto") === "auto" && !expandedTileId
       ? pairTileOrder(tiles.map((t) => ({ id: t.id, place: tilePlace(ws.id, t.cwd) })), paired)
@@ -725,6 +746,7 @@ export function TileGrid({ env, workspace }: Props) {
               hidden={Boolean(expandedTileId) && tile.id !== expandedTileId}
               span={tile.id === lastShown ? span : undefined}
               comparePair={pairMarkOf(tile.id)}
+              comparePartnerId={comparePartnerOf(tile.id)}
               order={visualOrder?.get(tile.id)}
             />
           </CentreErrorBoundary>

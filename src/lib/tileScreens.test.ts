@@ -715,7 +715,7 @@ assert.equal(bad.length, 0, "\n" + bad.join("\n"));
   // Real (Mac capture walk 2026-11-26, cap 3, Claude Code 2.1.332): a NAMED
   // session idle — the name inside the rule above the box, right-aligned.
   const namedIdle = screenRowsOf("claude-named-idle-after-turn.txt");
-  assert.deepEqual(claudeBoxProof(namedIdle), { drawn: true, ready: true, turnOver: true, idleShape: true, askedShape: false, boxMode: true, running: false }, "named session at idle");
+  assert.deepEqual(claudeBoxProof(namedIdle), { drawn: true, ready: true, turnOver: true, idleShape: true, askedShape: false, boxMode: true, running: false, asks: false, promptLast: false }, "named session at idle");
   assert.equal(deliveryGate("claude", factsOf("claude", namedIdle, false), open, "send"), null, "named, idle, turn over: Send goes");
   // Real (step 7): Claude's grey suggestion in the named box is no draft; the
   // same words drawn plain are.
@@ -744,7 +744,7 @@ assert.equal(bad.length, 0, "\n" + bad.join("\n"));
     W,
     "  ⏸ plan mode on (shift+tab to cycle)",
   ];
-  assert.deepEqual(claudeBoxProof(loginEnded), { drawn: true, ready: true, turnOver: true, idleShape: true, askedShape: false, boxMode: true, running: false }, "a turn a sign-in error ended");
+  assert.deepEqual(claudeBoxProof(loginEnded), { drawn: true, ready: true, turnOver: true, idleShape: true, askedShape: false, boxMode: true, running: false, asks: false, promptLast: false }, "a turn a sign-in error ended");
   const lf = factsOf("claude", loginEnded, false, 0);
   assert.equal(claudeTurnEnded(lf), true, "the line leaves 'working' at once");
   assert.equal(deliveryGate("claude", lf, open, "put"), null, "Put at once");
@@ -1076,6 +1076,136 @@ assert.equal(bad.length, 0, "\n" + bad.join("\n"));
   } finally {
     setPlatformForTests(null);
   }
+}
+
+// 1.181.0 (Compare items 1, 4, 7, 8). SYNTHETIC rows in the shapes of the
+// captures above (no real capture of these yet: the walk must bring one —
+// an error wrapped at a narrow width, a sign-in error on a `⎿` row, the first
+// second of a permission menu drawn over the box, a menu in a named session
+// at 35 columns).
+setPlatformForTests("mac");
+try {
+  const W35 = "─".repeat(35);
+  const box = [W35, "❯ ", W35, "  ⏵⏵ auto mode on (shift+tab to cycle)"];
+  const echo = ["❯ Say OK in one word.", ""];
+  const factsOf = (rows: string[], plain: boolean, quietMs = 60_000): TileFacts => {
+    const live = liveScreenFacts("claude", rows, cellsOf("claude", rows, plain));
+    return {
+      id: "t", vendor: "claude", label: "t", live: true, ended: false,
+      question: live.decision, draft: live.draft, promptIdle: live.promptIdle, working: live.working,
+      quietMs, turnOverOnScreen: live.turnOver, readyBox: live.readyBox, boxDrawn: live.boxDrawn, boxMode: live.boxMode,
+      promptLast: live.promptLast,
+    };
+  };
+  const open: CompareAnswer = { vendor: "claude", conversation: "known", turn: "open", answer: "x", answerKind: "text", cut: false };
+  const ASKS = "Claude is asking you something. Answer it in its tile first.";
+  const WORKING = "Claude is working. You can pass this when it's done.";
+
+  // Item 1: an API error wrapped over four rows at a narrow width ends the turn.
+  const wrapped = [
+    ...echo,
+    "  ⎿  API Error: 529",
+    '     {"type":"error","error":',
+    '     {"type":"overloaded_error",',
+    '     "message":"Overloaded"}}',
+    "",
+    ...box,
+  ];
+  assert.equal(claudeTurnOver(wrapped), true, "a wrapped API error");
+  assert.equal(deliveryGate("claude", factsOf(wrapped, false), open, "send"), null, "its open turn takes a Send once still");
+  // …but not past six continuation rows (no proof: the open turn stands).
+  const tooLong = [...echo, "  ⎿  API Error: 529", ...Array(7).fill("     more of the error"), "", ...box];
+  assert.equal(claudeTurnOver(tooLong), false, "an error wrapped past six rows proves nothing by its row");
+  // A sign-in error on a `⎿` row, and an API error on the answer's own row.
+  assert.equal(claudeTurnOver([...echo, "  ⎿  Not logged in · Please run /login", "", ...box]), true, "a sign-in error");
+  assert.equal(claudeTurnOver([...echo, "⏺ API Error: 500 Internal server error", "", ...box]), true, "an API error row");
+  // A tool's own error is no turn's end, nor is a retry, nor an answer that says "error".
+  assert.equal(claudeTurnOver([...echo, "⏺ Read(missing.txt)", "  ⎿  Error: File does not exist.", "", ...box]), false, "a tool's error");
+  assert.equal(
+    claudeTurnOver([...echo, "  ⎿  API Error (Connection error.) · Retrying in 4 seconds… (attempt 2/10)", "", ...box]),
+    false,
+    "a retry",
+  );
+  assert.equal(claudeTurnOver([...echo, "⏺ The error is fixed now.", "", ...box]), false, "an answer");
+
+  // Item 1: no end row above the box (the prompt's echo after Send + Esc
+  // whose rows read otherwise), the idle box proven: Send waits 5 s of quiet.
+  const echoOnly = [...echo, "  ⎿  Something Claude printed", "", ...box];
+  assert.equal(claudeTurnOver(echoOnly), false);
+  assert.equal(deliveryGate("claude", factsOf(echoOnly, false, 1_000), open, "send"), WORKING, "printed a moment ago");
+  assert.equal(liveScreenFacts("claude", echoOnly, null).promptLast, false);
+  assert.equal(deliveryGate("claude", factsOf(echoOnly, false), open, "send"), null, "still for a minute, the idle box under something not the prompt");
+  // The member's own prompt the last thing above the box: a turn just started
+  // looks so (review B1) — never the idle box's proof, however still.
+  const promptOnly = [...echo, ...box];
+  assert.equal(liveScreenFacts("claude", promptOnly, null).promptLast, true);
+  assert.notEqual(deliveryGate("claude", factsOf(promptOnly, false), open, "send"), null, "a prompt row last");
+
+  // Item 4: the first moments of a permission menu, drawn over the box still
+  // there — asking, never "text you typed" or ready.
+  const menuOverBox = [
+    "⏺ Bash(rm -rf build)",
+    "",
+    " Bash command",
+    "   rm -rf build",
+    "",
+    " Do you want to proceed?",
+    " ❯ 1. Yes",
+    "   2. Yes, and don't ask again for rm commands",
+    "   3. No, and tell Claude what to do differently (esc)",
+    "",
+    ...box,
+  ];
+  assert.equal(claudeBoxProof(menuOverBox).asks, true, "a menu over the box");
+  assert.equal(claudeBoxProof(menuOverBox).ready, false);
+  assert.equal(deliveryGate("claude", factsOf(menuOverBox, true), answer("claude"), "put"), ASKS);
+  // Its words alone ("Would you like to…" in an answer) never ask.
+  const words = ["✻ Worked for 2s · done 9:20 AM", "", "⏺ Would you like to add a test too?", "", "✻ Brewed for 1s · done 9:21 AM", "", ...box];
+  assert.equal(claudeBoxProof(words).asks, false);
+  assert.equal(deliveryGate("claude", factsOf(words, false), answer("claude"), "put"), null);
+  // A prompt the member typed as a numbered list, then stopped: its echo, with the turn's rows after it.
+  const typedList = ["❯ 1. fix the footer", "  2. add a test", "", "⏺ I'll start with the footer.", "  ⎿  Interrupted · What should Claude do instead?", "", ...box];
+  assert.equal(claudeBoxProof(typedList).asks, false, "a typed list's echo is no menu");
+
+  // Item 7: a menu in a named session — the name's rule under it is no box.
+  const named = "─".repeat(20) + " walk-pair ─";
+  const namedMenu = [
+    " Do you want to make this edit to notes.js?",
+    " ❯ 1. Yes",
+    "   2. Yes, allow all edits this session",
+    "   3. No",
+    "",
+    " Esc to cancel · Tab to amend",
+    named,
+  ];
+  assert.equal(liveScreenFacts("claude", namedMenu, null).decision, true, "a named session's menu");
+  // A narrow /model: choices wrapped far apart, the footer's words anywhere in its row.
+  const narrowModel = [
+    "  Select model",
+    "    1.  Default",
+    "        (recommended)",
+    "        Opus 5.5 for",
+    "        complex work",
+    "        and everyday",
+    "        tasks",
+    "  ❯ 2.  Fable 5.2 ✔",
+    "        For your",
+    "        toughest",
+    "        challenges",
+    "",
+    "  Enter to save · Esc to go back",
+  ];
+  assert.equal(liveScreenFacts("claude", narrowModel, null).decision, true, "a narrow picker");
+  // Without a menu footer the three rows stand: a numbered draft in the box is no menu.
+  const draftInBox = ["✻ Brewed for 2s · done 9:20 AM", "", named, "❯ 1. first", "", "", "", "  2. second", W35, "  ⏵⏵ auto mode on (shift+tab to cycle)"];
+  assert.equal(liveScreenFacts("claude", draftInBox, null).decision, false, "a numbered draft");
+
+  // Item 8: the turn's start off the page but the screen proves the box idle
+  // (the turn's end right above it): not working, as the row reads it.
+  const offPage = ["  more of the answer", "", "✻ Worked for 9s · done 9:30 AM", "", ...box];
+  assert.equal(liveScreenFacts("claude", offPage, null).working, false, "the header and the row read one proof");
+} finally {
+  setPlatformForTests(null);
 }
 
 console.log("tileScreens: all verdicts as expected\n" + got.join("\n"));

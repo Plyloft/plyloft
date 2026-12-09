@@ -886,3 +886,64 @@ describe("Same folder only after a write (E1)", () => {
     }
   });
 });
+
+// 1.181.0 (Compare item 5): the two tiles of a Compare pair share their
+// folder on purpose — the chip leaves the partner out; another tile in the
+// folder is still named. Without a partner, everything as before.
+describe("Same folder and the Compare pair", () => {
+  it("names no partner: with the partner its only peer, no chip", () => {
+    const { claude, codex, sessions, warnings } = seed();
+    renderUi(
+      <SameFolderChip
+        tile={claude}
+        session={sessions[0]}
+        hidden={false}
+        warnings={warnings.filter((w) => w.sessionId === "s-a")}
+        sessions={sessions}
+        comparePartnerId={codex.id}
+      />,
+      { fixtures: ON_GITHUB },
+    );
+    expect(screen.queryByRole("button", { name: /^Same folder/ })).toBeNull();
+  });
+
+  it("still names a third tile in the folder, and only it", () => {
+    const { claude, codex, sessions, warnings } = seed();
+    act(() => {
+      const s = useTiles.getState();
+      s.addClaudeTile(WS, "/p");
+      const third = useTiles.getState().byWorkspace[WS].tiles[2];
+      s.setPtyId(third.id, "pty-c");
+      s.setTitleLabel(third.id, "Third one", "auto");
+    });
+    const all = [...sessions, session("s-c", "pty-c", "claude")];
+    renderUi(
+      <SameFolderChip
+        tile={claude}
+        session={all[0]}
+        hidden={false}
+        warnings={[...warnings.filter((w) => w.sessionId === "s-a"), { sessionId: "s-a", peerSessionId: "s-c", code: "two-provider-tiles", summary: "" }]}
+        sessions={all}
+        comparePartnerId={codex.id}
+      />,
+      { fixtures: ON_GITHUB },
+    );
+    expect(screen.getByRole("button", { name: "Same folder as Third one" })).toBeTruthy();
+  });
+
+  it("with no partner (Compare off) names the other tile as before", () => {
+    const { claude, sessions, warnings } = seed();
+    renderUi(
+      <SameFolderChip
+        tile={claude}
+        session={sessions[0]}
+        hidden={false}
+        warnings={warnings.filter((w) => w.sessionId === "s-a")}
+        sessions={sessions}
+        comparePartnerId={null}
+      />,
+      { fixtures: ON_GITHUB },
+    );
+    expect(screen.getByRole("button", { name: "Same folder as Codex" })).toBeTruthy();
+  });
+});

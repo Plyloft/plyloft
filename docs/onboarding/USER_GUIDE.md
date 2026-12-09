@@ -62,9 +62,13 @@ bottom of the sidebar says so, with **Install**. Before it installs, Plyloft
 says what restarting stops (the open sessions and terminals, and any work
 still in progress). **Install when my work is done** waits instead: it
 installs once nothing is working and you haven't used Plyloft for two
-minutes, with its window in front — a command still running in a terminal
-(a dev server, a build), an unsent message in a session, an unsaved file or
-an open sheet keeps it waiting — or, on the Mac, when you quit. Open
+minutes, with its window in front, or, on the Mac, when you quit. The
+*Waiting:* line under it says each thing it waits for: a session that is
+working, asks you something or is at its usage limit, a command still
+running in a terminal (a dev server, a build), text you haven't sent in a
+session, an unsaved file, Settings, Setup, the command palette or another
+sheet open, Plyloft's window not in front, or, when nothing else is left,
+your use of Plyloft in the last two minutes. Open
 sessions and terminals still close when it restarts; Claude and Codex keep
 their conversations.
 To look for a new version yourself, choose **Check for updates…** in the
@@ -2072,7 +2076,15 @@ follow the project you're in, not your first card's.
   own if you want, then **Send** it, or **Put it in its box** and press
   Enter there yourself. **Include my question** adds what you asked in that
   turn before the answer; it is left out when the turn holds only text you
-  passed, or when Plyloft can't tell which words are yours. A plan Claude wrote in plan mode can be passed while
+  passed, or when Plyloft can't tell which words are yours. **Edit** opens
+  the answer as a field: change what you want before you send it, and
+  **Undo my changes** brings back the answer as it was read. If Claude or
+  Codex answers again while you have changes, Plyloft asks whether to **Keep
+  my changes** or **Show the new answer**. To pass only part of an answer,
+  select it with the mouse in its session first: the bar then offers **Only
+  the text selected in Claude's tile** (or Codex's), off until you turn it
+  on; your question isn't added to a selection. The list of passes marks
+  them **edited** and **selected text**. A plan Claude wrote in plan mode can be passed while
   Claude still waits for your answer; to send something to Claude while it
   waits there, press Esc in its session first. Nothing goes by itself: every
   pass is your press. While the other session is working, asks you something or
@@ -2452,7 +2464,10 @@ checks first that the other account is signed in, that the session already
 has a conversation, and that the conversation isn't open in another tile or
 in Claude outside Plyloft. Then it closes the session, waits until it has
 really stopped, and opens the same conversation in the same tile on the
-other account. *Now on Work* says it worked; tell Claude to continue. If
+other account. *Now on Work* says it worked; tell Claude to continue. The
+chat keeps its name when it moves: in the tile's header, the sidebar,
+**Resume…** and History, and in Claude's own `/resume` list, where Plyloft
+types `/rename` with that name once, only when Claude's box is empty. If
 Claude is still working, Plyloft asks first (*Claude is still working.
 Continue on Work now?*): the answer being written stops. If Claude has
 finished but you typed something you haven't sent, it asks *Continue this

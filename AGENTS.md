@@ -17,12 +17,13 @@ agent configurations and prompts. Source lives in `src/` and `src-tauri/`.
    startup files. Use `shell_env::init()` and the `pty.rs::spawn` pattern.
    Plyloft's own Setup and Repair install, update and removal steps get the
    system folders appended after their PATH, and its own `gh` children built by
-   `github_account::apply_to_gh` or `project_setup::Tools::gh` the probed
-   working git's folder: on Windows appended, through `apply_to_gh` only, when
-   their PATH lacks it, and on a Mac whose probe found no Command Line Tools,
-   through either, in front when `/usr/bin` would come first (Setup's terminal
-   `gh` steps, such as the clone and `gh auth setup-git`, get neither); tiles
-   and agents get the cached PATH as it is, with none of these additions.
+   `github_account::apply_to_gh` or `project_setup::Tools::gh`, and Setup's
+   terminal `gh` steps (`setup_run`: the sign-in, adding an account, `gh auth
+   setup-git`, the refresh and the clone), the probed working git's folder: on
+   Windows appended, through `apply_to_gh` only, when their PATH lacks it, and
+   on a Mac whose probe found no Command Line Tools, through any of the three,
+   in front when `/usr/bin` would come first; tiles and agents get the cached
+   PATH as it is, with none of these additions.
 3. **Persist JSON atomically:** tempfile plus rename, never an in-place write.
    This covers workspace/settings/board/agent/prompt/template/snapshot state.
 4. **Kill children on app exit.** `ExitRequested` kills AgentRegistry then
@@ -74,11 +75,14 @@ touching live state; an implementation request does not authorize resetting it.
 - Compare (Terminals' relay bar: `compare.rs`, `CompareBar`, `CompareComposer`,
   `compareActions`)
   writes into a Claude or Codex tile only on the member's press, only the
-  text `compare_prepare_paste` returned, and never while a guard is unknown:
-  not into a question, a menu, a turn in progress or a box holding the
-  member's typing. Plyloft answers no screen of an AI. The answers it reads
-  from the CLIs' own conversation files stay in memory: never logged,
-  never persisted. With two pairs, the shortcut and every write act on the
+  text `compare_prepare_paste` returned — from the answer as read, or as the
+  member edited or selected it in the composer — and never while a guard is
+  unknown: not into a question, a menu, a turn in progress or a box holding
+  the member's typing. A selection is read from the source tile once, at the
+  press that opens the composer, and what goes is what the composer showed.
+  Plyloft answers no screen of an AI. The answers it reads from the CLIs' own
+  conversation files, the member's edits and selections stay in memory: never
+  logged, never persisted. With two pairs, the shortcut and every write act on the
   pair the member is in, and *Include my question* adds only the member's
   own words from the same in-memory read, never logged or persisted.
 - Tauri plugin permissions are opt-in through `src-tauri/capabilities/default.json`.
@@ -399,7 +403,12 @@ cargo test --workspace --lib
     aside on this computer (a `refs/ply/backup/…` ref) and the clone goes back
     to GitHub's copy; a press that finds a tracked file in the clone edited
     beyond its line endings (in the working copy or staged) does nothing at
-    all (1.176.4, owner 2026-11-23). `gh repo create --private`
+    all (1.176.4, owner 2026-11-23) — except the files an earlier press of
+    Plyloft's own left half-written or deleted when Plyloft quit (recorded in
+    its press record, each file still as that press would have left it,
+    nothing outside the skill's own folders), which that next press puts back
+    first, removing an `index.lock` that earlier press left (1.181.0, owner
+    2026-12-09). `gh repo create --private`
     creates only that repository. Nothing else of My library is ever written to
     GitHub.
   - **Copies, areas and claims.** Approved by the owner (2026-10-30, 1.173.0):

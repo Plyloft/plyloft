@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { info as logInfo } from "@tauri-apps/plugin-log";
 import { deriveTileAttention, type AttentionTile } from "../lib/attention";
 import { offScreenJudgement } from "../lib/builderScreenState";
 import { READY_QUIET_MS, tileHeaderStatusFor, type Readiness } from "../lib/tileHeaderStatus";
@@ -74,6 +75,36 @@ export function sessionQuitState(
   return "working";
 }
 
+/** 1.181.0 (Compare item 3): which of `sessionQuitState`'s reasons made a
+ *  tile count as working — states only, never a screen's text, a title or a
+ *  path: `chat` (a Codex chat's session busy), `attention` (no scan yet:
+ *  the tile's attention), `running`, `background`, `notReady` (its header
+ *  not Ready, and no proof the turn is over). */
+export function sessionWorkingWhy(t: Parameters<typeof sessionQuitState>[0]): string {
+  if (t.kind === "codex-chat") return "chat";
+  if (!t.readiness) return "attention";
+  if (t.readiness.running) return "running";
+  if (t.readiness.background) return "background";
+  return "notReady";
+}
+
+/** The tiles the last `workingNow` counted as working and why: ids and
+ *  states only. */
+let lastTilesWhy = "";
+export function tilesWorkingWhy(): string {
+  return lastTilesWhy;
+}
+/** Written to the log when the quit sheet opens on work in a tile: which
+ *  tiles and why, never their text. */
+function logTilesWhy(): void {
+  if (!lastTilesWhy) return;
+  try {
+    logInfo(`quit guard: tiles working: ${lastTilesWhy}`).catch(() => {});
+  } catch {
+    // Logging never stands in the way of a quit.
+  }
+}
+
 /** Whether `t` is mid-turn (`sessionQuitState`). */
 export function tileWorkingNow(t: Parameters<typeof sessionQuitState>[0], now: number): boolean {
   return sessionQuitState(t, now) === "working";
@@ -120,8 +151,12 @@ export function workingNow(now = Date.now(), opts: { unsure?: boolean } = {}): R
   const tiles = placed.map((p) => p.t);
   const states = tiles.map((t) => sessionQuitState(t, now));
   const workingTiles = tiles.filter((_, i) => states[i] === "working");
+  lastTilesWhy = workingTiles.map((t) => `tile ${t.id} ${t.kind} ${sessionWorkingWhy(t)}`).join("; ");
   let waiting = states.filter((s) => s === "waiting").length;
   const tileLimited = (t: (typeof tiles)[number]) => (t as { question?: string | null }).question === "usageLimit";
+  /** 1.181.0 (owner, S60): the waiting sessions that wait only on their
+   *  usage limit — part of `waiting`, named apart. */
+  let limitedCount = tiles.filter((t, i) => states[i] === "waiting" && tileLimited(t)).length;
   const waitingTile =
     placed.find((p, i) => states[i] === "waiting" && !tileLimited(p.t)) ?? placed.find((_, i) => states[i] === "waiting");
   let builderSessions = 0;
@@ -130,8 +165,13 @@ export function workingNow(now = Date.now(), opts: { unsure?: boolean } = {}): R
    *  first one waiting only on its usage limit, for the update's line. */
   let waitingBuilder: WaitingPlace | null = null;
   let limitedBuilder: WaitingPlace | null = null;
+  const builderLimited = (key: string) =>
+    builders.sessionBlocks[key]?.kind === "usageLimit" && !builders.trustAsking[key];
+  /** One more Builder waits for the person: counted, and placed. */
   const builderWaits = (key: string) => {
-    const limited = builders.sessionBlocks[key]?.kind === "usageLimit" && !builders.trustAsking[key];
+    waiting += 1;
+    const limited = builderLimited(key);
+    if (limited) limitedCount += 1;
     if (limited ? limitedBuilder : waitingBuilder) return;
     const ws =
       builders.byCard[key]?.workspaceId ?? builders.trustAsking[key]?.workspaceId ?? builders.sessionBlocks[key]?.workspaceId;
@@ -158,7 +198,6 @@ export function workingNow(now = Date.now(), opts: { unsure?: boolean } = {}): R
   const offScreen = (key: string, screen: ReturnType<typeof builderScreenOf>, vendor: string) => {
     if (screen?.exited) return;
     if (blocked.has(key)) {
-      waiting += 1;
       builderWaits(key);
       why.push(`Builder ${key} ${vendor} waiting: stopped at a question`);
       return;
@@ -170,10 +209,8 @@ export function workingNow(now = Date.now(), opts: { unsure?: boolean } = {}): R
     }
     const judged = offScreenJudgement(screen, now);
     if (judged.state === "working") builderSessions += 1;
-    else if (judged.state === "waiting") {
-      waiting += 1;
-      builderWaits(key);
-    } else return;
+    else if (judged.state === "waiting") builderWaits(key);
+    else return;
     why.push(`Builder ${key} ${vendor} ${judged.state}: ${judged.why}`);
   };
   for (const [key, b] of Object.entries(builders.byCard)) {
@@ -184,7 +221,6 @@ export function workingNow(now = Date.now(), opts: { unsure?: boolean } = {}): R
       continue;
     }
     if (blocked.has(key)) {
-      waiting += 1;
       builderWaits(key);
       continue;
     }
@@ -202,10 +238,7 @@ export function workingNow(now = Date.now(), opts: { unsure?: boolean } = {}): R
     // 1.174.3: as Now says it: a resumed session that received nothing isn't at work.
     if (a === "working" && !b.turnIdleSettled && !builderResumedIdle(key)) builderSessions += 1;
     // Challenger: a Builder asking the member waits for an answer too.
-    else if (a === "asking-you" && b.questionInView === true) {
-      waiting += 1;
-      builderWaits(key);
-    }
+    else if (a === "asking-you" && b.questionInView === true) builderWaits(key);
   }
   // A live Builder with no runtime in this window (built from the Board,
   // its card never opened).
@@ -216,7 +249,6 @@ export function workingNow(now = Date.now(), opts: { unsure?: boolean } = {}): R
   }
   for (const key of blocked) {
     if (counted.has(key)) continue;
-    waiting += 1;
     builderWaits(key);
   }
   lastOffScreenWhy = why.join("; ");
@@ -245,7 +277,7 @@ export function workingNow(now = Date.now(), opts: { unsure?: boolean } = {}): R
     verifyJobs: useVerify.getState().inflight.length,
     shipping: useShip.getState().shipping,
   });
-  return { ...counts, waiting, terminals: 0 };
+  return { ...counts, waiting, limited: limitedCount, terminals: 0 };
 }
 
 export function quitLossNow(opts: { unsure?: boolean } = {}): QuitLoss {
@@ -334,6 +366,8 @@ function askQuit(reason: QuitReason, workingAcknowledged: boolean, screensRead: 
   // update's restart sheet) is answered "no" at once — the open sheet is the
   // one question, and its answer never runs two endings at once.
   if (ask) return Promise.resolve(false);
+  // 1.181.0 (Compare item 3): the sheet opens; say which tiles count as at work, and why.
+  logTilesWhy();
   return new Promise<boolean>((resolve) => {
     useQuitGuard.setState({
       ask: { id: nextId++, reason, loss, workingAcknowledged, screensRead, resolve },

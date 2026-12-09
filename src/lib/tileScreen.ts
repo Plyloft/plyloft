@@ -51,6 +51,8 @@ export interface TileScreenNow {
   boxAsked?: boolean | null;
   /** Round 9: `BoxProof.boxMode`. */
   boxMode?: boolean | null;
+  /** 1.181.0: `BoxProof.promptLast` (Claude). */
+  promptLast?: boolean | null;
   /** When the tile last printed (epoch ms); null when not known. */
   lastOutputAt: number | null;
   /** When the tile's screen last changed by output that was not its own
@@ -106,6 +108,30 @@ export function registerTileScreen(
   };
 }
 
+const selectionReaders = new Map<string, () => string>();
+
+/** 1.181.0 Compare (item 11): the tile's terminal can say what text the
+ *  member selected in it (xterm's own selection, not the page's) until the
+ *  returned function is called. */
+export function registerTileSelection(tileId: string, read: () => string): () => void {
+  selectionReaders.set(tileId, read);
+  return () => {
+    if (selectionReaders.get(tileId) === read) selectionReaders.delete(tileId);
+  };
+}
+
+/** The text selected in the tile now, raw as xterm gives it; null when there
+ *  is none or no live terminal can say. Read only at the press that opens
+ *  Compare's composer; never kept here, never logged. */
+export function tileSelectionNow(tileId: string): string | null {
+  try {
+    const text = selectionReaders.get(tileId)?.() ?? "";
+    return text === "" ? null : text;
+  } catch {
+    return null;
+  }
+}
+
 /** When the tile last printed (epoch ms), or null when not known. */
 export function tileLastOutputAt(tileId: string): number | null {
   try {
@@ -151,7 +177,7 @@ export function liveScreenFacts(
   vendor: "claude" | "codex",
   rows: readonly string[],
   cells: readonly InputCell[] | null,
-): Pick<TileScreenNow, "tail" | "blockTail" | "promptIdle" | "draft" | "working" | "decision" | "turnOver" | "readyBox" | "boxDrawn" | "boxIdle" | "boxAsked" | "boxMode"> {
+): Pick<TileScreenNow, "tail" | "blockTail" | "promptIdle" | "draft" | "working" | "decision" | "turnOver" | "readyBox" | "boxDrawn" | "boxIdle" | "boxAsked" | "boxMode" | "promptLast"> {
   const tail = settledTail(rows, 20).join("\n");
   const probe = readinessProbe(vendor, rows);
   const emptyNow = promptInputEmpty(vendor, tail);
@@ -178,6 +204,7 @@ export function liveScreenFacts(
     boxIdle: box.idleShape,
     boxAsked: box.askedShape,
     boxMode: box.boxMode === true,
+    promptLast: vendor === "claude" ? (box.drawn ? box.promptLast === true : null) : null,
   };
 }
 
@@ -216,6 +243,11 @@ export interface BoxProof {
   /** Round 9, Claude: its box with one row and its mode line, nothing running
    *  anywhere on screen, whatever is above (see `claudeBoxProof`). */
   boxMode?: boolean;
+  /** 1.181.0, Claude: the last thing above the box is the member's own
+   *  prompt row (`❯ …`, with its wrapped rows) and nothing after it — a turn
+   *  just started looks so, as does a prompt Esc took back. Never proof that
+   *  the box is idle after a turn (`compareView.openTurnStale`). */
+  promptLast?: boolean;
   /** Round 9, Claude: its box is drawn and the screen shows a turn running
    *  (its footer's running words, cut short or not; a spinner after the last
    *  finished turn; `⎿ Running…`). */
@@ -279,8 +311,16 @@ const CLAUDE_FOOTER_MAX = 4;
 /** How a turn ends, as the last row above the box: its `· done` line
  *  (`✻ Brewed for 2s · done 9:20 AM`), Esc's `⎿ Interrupted · What should
  *  Claude do instead?`, or an error that ended it (`● Login reached its time
- *  limit · Please run /login`, Windows walk 2026-11-24; `API Error`). */
-const CLAUDE_TURN_ERROR_END = /^\s*⎿\s+API Error\b|^\s*[⏺●]\s.*·\s*Please run \/login\b/i;
+ *  limit · Please run /login`, Windows walk 2026-11-24; `API Error`).
+ *  1.181.0 (item 1): wider — `API Error` at the head of a `⏺`/`●` row too,
+ *  and a sign-in error on a `⎿` row (`⎿ … · Please run /login`). A bare
+ *  `Error` (a tool's `⎿ Error: …`, which the turn goes on after) is not one. */
+const CLAUDE_TURN_ERROR_END =
+  /^\s*⎿\s+API Error\b|^\s*⎿\s.*·\s*(?:please )?run \/login\b|^\s*[⏺●]\s+API Error\b|^\s*[⏺●]\s.*·\s*(?:please )?run \/login\b/i;
+/** 1.181.0 (item 1): how many continuation rows of a wrapped error row are
+ *  joined to it (a long error at a narrow width); a done line, two. */
+const CLAUDE_ERROR_WRAP_ROWS = 6;
+const CLAUDE_DONE_WRAP_ROWS = 2;
 /** Review round 1 (M1): Claude's retry row (`⎿  API Error (Connection
  *  error.) · Retrying in 4 seconds… (attempt 2/10)`) is printed while the
  *  turn goes on: never its end. */
@@ -343,11 +383,19 @@ function claudeTurnEndRow(rows: readonly string[], top: number): boolean {
   // up to two are joined to the row that starts it. A joined done line must
   // start with the done glyph at the first column, so an answer's wrapped prose
   // ("…ran for 4s · done") is never one.
+  // 1.181.0 (item 1): an error's row (its head `⎿`, `⏺` or `●`) up to six.
   let head = i;
-  while (head > 0 && i - head < 2 && CLAUDE_CONTINUATION_ROW.test(rows[head]) && rows[head - 1].trim() !== "") head--;
+  while (
+    head > 0 &&
+    i - head < CLAUDE_ERROR_WRAP_ROWS &&
+    CLAUDE_CONTINUATION_ROW.test(rows[head]) &&
+    rows[head - 1].trim() !== ""
+  ) {
+    head--;
+  }
   if (head < i && !CLAUDE_CONTINUATION_ROW.test(rows[head])) {
     const joined = [rows[head], ...rows.slice(head + 1, i + 1).map((x) => x.trim())].join(" ");
-    if (CLAUDE_DONE_HEAD.test(rows[head]) && CLAUDE_TURN_DONE.test(joined)) return true;
+    if (i - head <= CLAUDE_DONE_WRAP_ROWS && CLAUDE_DONE_HEAD.test(rows[head]) && CLAUDE_TURN_DONE.test(joined)) return true;
     if (/^\s*⎿/.test(rows[head]) || /^\s*[⏺●]\s/.test(rows[head])) {
       r = joined;
       i = head;
@@ -431,6 +479,9 @@ export function claudeBoxProof(screen: readonly string[]): BoxProof {
     claudeSpinnerAfterLastDone(rows, top);
   const quiet = !running && !CLAUDE_FOOTER_ESC.test(footerText);
   const turnOver = quiet && claudeTurnEndRow(rows, top);
+  // 1.181.0 (item 4): a menu drawn over the box still there (the first
+  // moments of a permission question), on every platform.
+  const asks = !turnOver && claudeMenuAboveBox(rows, top);
   // Round 7 (final walk 2, step 15, real 35-column frame): a narrow tile's
   // footer loses its hint (`  ⏵⏵ auto mode on`) — the same footer a box with
   // text in it has, and, unmeasured, perhaps a running turn's. It proves the
@@ -440,6 +491,7 @@ export function claudeBoxProof(screen: readonly string[]): BoxProof {
   const bareMode = CLAUDE_BARE_MODE_FOOTER.test(footerText.trim());
   const ready =
     quiet &&
+    !asks &&
     top + 2 === bottom &&
     (CLAUDE_IDLE_FOOTER.test(footerText) || (bareMode && (turnOver || claudeCommandResultAbove(rows, top))));
   // Round 9: the box itself — one row between its rules, Claude's mode line
@@ -447,8 +499,57 @@ export function claudeBoxProof(screen: readonly string[]): BoxProof {
   // above it (the plan Esc left there, a background shell's turn closed with
   // its done line wrapped). Proof only with the transcript's word that no turn
   // is open, or the screen's that the last one ended (`deliveryGate`).
-  const boxMode = quiet && top + 2 === bottom && CLAUDE_MODE_FOOTER.test(footerText.trim());
-  return { drawn: true, ready, turnOver, idleShape: ready, askedShape: false, boxMode, running };
+  const boxMode = quiet && !asks && top + 2 === bottom && CLAUDE_MODE_FOOTER.test(footerText.trim());
+  return { drawn: true, ready, turnOver, idleShape: ready, askedShape: false, boxMode, running, asks, promptLast: claudePromptLast(rows, top) };
+}
+
+/** 1.181.0: whether the member's own prompt row is the last thing above the
+ *  box (blank and wrapped rows skipped). No row that starts it found: true
+ *  (can't tell, so never the proof). */
+function claudePromptLast(rows: readonly string[], top: number): boolean {
+  for (let i = top - 1; i >= 0; i--) {
+    const r = rows[i];
+    if (r.trim() === "" || CLAUDE_CONTINUATION_ROW.test(r)) continue;
+    return CLAUDE_PROMPT_ECHO.test(r);
+  }
+  return true;
+}
+
+/** A row of a numbered choice, marked or not. */
+const CLAUDE_NUMBERED_ROW = /^[\s│|]*(?:❯\s*)?\d+\.\s/;
+/** A marked numbered choice (`❯ 1. Yes`). */
+const CLAUDE_MARKED_CHOICE = /^[\s│|]*❯\s*\d+\.\s/;
+/** A row of the turn's own output: an answer or tool row, its result, a
+ *  spinner, a turn's end. */
+const CLAUDE_TURN_OUTPUT_ROW = /^\s*[⏺●⎿]/;
+
+/**
+ * 1.181.0 (item 4): the check `claudeFooterLostProof` makes on Windows, on
+ * every platform, without its words alone: between the screen's last `·
+ * done` line and the box, a marked numbered choice (`❯ 1. Yes`) with another
+ * numbered choice within three rows of it — and nothing of a turn's output
+ * after it (a prompt the member typed as `1. …` is echoed `❯ 1. …`, and the
+ * turn's rows follow it). "Do you want to" / "Would you like to" alone,
+ * which Claude often writes in its answers, is never one.
+ */
+function claudeMenuAboveBox(rows: readonly string[], top: number): boolean {
+  let from = 0;
+  for (let i = top - 1; i >= 0; i--) {
+    if (CLAUDE_TURN_DONE.test(rows[i])) {
+      from = i + 1;
+      break;
+    }
+  }
+  for (let m = top - 1; m >= from; m--) {
+    if (!CLAUDE_MARKED_CHOICE.test(rows[m])) continue;
+    const after = rows.slice(m + 1, top);
+    if (after.some((r) => CLAUDE_TURN_OUTPUT_ROW.test(r) || CLAUDE_SPINNER.test(r))) return false;
+    for (let j = Math.max(from, m - 3); j <= Math.min(top - 1, m + 3); j++) {
+      if (j !== m && CLAUDE_NUMBERED_ROW.test(rows[j])) return true;
+    }
+    return false;
+  }
+  return false;
 }
 
 /**
@@ -651,7 +752,8 @@ export function claudePickerOpen(screen: readonly string[]): boolean {
     .filter((r) => r.trim() !== "")
     .join(" ")
     .replace(/\s+/g, " ");
-  return /\besc to cancel\b/i.test(lastRows);
+  // 1.181.0 (item 7): the menu footer's other words too.
+  return /\besc to (?:cancel|go back|exit)\b/i.test(lastRows);
 }
 
 /** `BoxProof` for a vendor. */

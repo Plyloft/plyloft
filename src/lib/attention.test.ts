@@ -41,6 +41,7 @@ import {
   settledTail,
   codexAwaitingDecision,
   claudeAwaitingDecision,
+  choiceMenuInView,
   decisionMatcherFor,
 } from "./attention.ts";
 import type { AttentionTile } from "./attention.ts";
@@ -1229,6 +1230,62 @@ describe("a decision in view (CL-11)", () => {
     expect(claudeAwaitingDecision(typedDraft)).toBe(false);
     const answered = ["⏺ User answered Claude's questions:", "  ⎿ · Should I add a second line? → No, leave it", "", "────────────────", "❯ ", "────────────────", "  ? for shortcuts"].join("\n");
     expect(claudeAwaitingDecision(answered)).toBe(false);
+  });
+
+  // 1.181.0 (Compare item 7): menus in a named session, with other footer
+  // words, and on a narrow tile (synthetic rows in the captures' shapes).
+  it("reads a menu over a named session's rule, never that rule as the box", () => {
+    const named = "──────────────────── walk-pair ─";
+    const menu = [
+      " Do you want to make this edit to notes.js?",
+      " ❯ 1. Yes",
+      "   2. Yes, allow all edits this session",
+      "   3. No",
+      "",
+      named,
+    ].join("\n");
+    expect(claudeAwaitingDecision(menu)).toBe(true);
+    // A usage-limit menu in a named session: no "Do you want to", its footer's other words.
+    const limit = [
+      " You've hit your limit · resets 5pm",
+      "",
+      " ❯ 1. Stop and wait for limit to reset",
+      "   2. Upgrade your plan",
+      "",
+      " Enter to confirm · Esc to exit",
+      named,
+    ].join("\n");
+    expect(claudeAwaitingDecision(limit)).toBe(true);
+    expect(choiceMenuInView("claude", limit)).toBe(true);
+    // A numbered draft in a named session's box still closes with the box's own rule.
+    const draft = ["✻ Worked for 2s · done 9:20 AM", "", named, "❯ 1. keep it", "  2. drop it", "────────────────────────────────", "  ⏵⏵ auto mode on (shift+tab to cycle)"].join("\n");
+    expect(claudeAwaitingDecision(draft)).toBe(false);
+    expect(choiceMenuInView("claude", draft)).toBe(false);
+  });
+
+  it("on a narrow tile finds a far sibling only inside a menu that has its own footer", () => {
+    const narrow = [
+      "  Select model",
+      "    1.  Default",
+      "        (recommended)",
+      "        Opus 5.5 for",
+      "        complex work",
+      "        and everyday",
+      "        tasks",
+      "  ❯ 2.  Fable 5.2 ✔",
+      "        For your",
+      "        toughest",
+      "        challenges",
+      "",
+      "  Enter to save · Esc to cancel",
+    ].join("\n");
+    expect(choiceMenuInView("claude", narrow)).toBe(true);
+    expect(claudeAwaitingDecision(narrow)).toBe(true);
+    // The same far rows with no menu footer: no menu (never on the words alone).
+    const noFooter = narrow.split("\n").slice(0, -2).join("\n");
+    expect(choiceMenuInView("claude", noFooter)).toBe(false);
+    // "Would you like to" alone, with no marked choice, never asks.
+    expect(claudeAwaitingDecision("⏺ Would you like to add a test?\n\n────────\n❯ \n────────\n  ? for shortcuts")).toBe(false);
   });
 
   it("picks the matcher by vendor", () => {

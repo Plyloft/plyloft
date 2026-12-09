@@ -342,7 +342,7 @@ impl Store {
     }
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
@@ -442,6 +442,8 @@ pub fn record_start_on(
         (true, ())
     })?;
     guard.live.insert(pty_id.to_string(), (path, id.clone()));
+    // 1.181.0 (review S2-2): its Claude's session file is no older.
+    spawned().lock().entry(pty_id.to_string()).or_insert_with(now_ms);
     Ok(id)
 }
 
@@ -449,6 +451,7 @@ pub fn record_start_on(
 /// the PTY was not a recorded tile.
 pub fn record_end(pty_id: &str) {
     entered().lock().remove(pty_id);
+    spawned().lock().remove(pty_id);
     let mut guard = store().lock();
     let Some((path, row_id)) = guard.live.remove(pty_id) else { return };
     let at = now_ms();
@@ -640,7 +643,9 @@ fn has_conversation(homes: &CliHomes, kind: SessionKind, account: Option<&str>, 
             crate::session_titles::read_codex(&path, index.as_deref(), id)
         }
     };
-    found.first_message.is_some() || found.renamed.is_some()
+    // 1.181.0: a copy that goes on with an earlier conversation (Continue on)
+    // holds that conversation, even before a new message.
+    found.first_message.is_some() || found.renamed.is_some() || found.continued
 }
 
 /// The offer was taken or put away: no row of the workspace is offered
@@ -717,6 +722,10 @@ pub struct TileTitle {
     /// title (a fresh one after `/clear` never has).
     #[serde(default)]
     pub conversation_named: bool,
+    /// 1.181.0: that conversation goes on with the one before (Claude's copy
+    /// of it, Continue on): the tile kept its title. Response only.
+    #[serde(default)]
+    pub continued: bool,
     /// 1.179.0: the Claude account the tile runs on (`None`: Main), for its
     /// header ("Claude · Work").
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -732,6 +741,7 @@ impl TileTitle {
             cli_session_id: row.cli_session_id.clone(),
             followed: false,
             conversation_named: false,
+            continued: false,
             account: row.account.clone(),
         }
     }
@@ -776,10 +786,112 @@ impl CliHomes {
 /// Code's own per-process file (`sessions/<pid>.json`, undocumented: only a
 /// hint — absent or unreadable means "unchanged"), in the folder of the
 /// account the tile runs on.
-fn claude_current_session(homes: &CliHomes, account: Option<&str>, pid: Option<u32>) -> Option<String> {
-    let path = homes.claude_for(account)?.join("sessions").join(format!("{}.json", pid?));
-    let v: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+///
+/// 1.181.0: `pid` is the PTY's own child; when Claude runs as a process under
+/// it (a launcher on Windows, a relaunch), the file is that process's
+/// ([`resolve_claude_pid`], the tile's folder `cwd`).
+fn claude_current_session(homes: &CliHomes, account: Option<&str>, pid: Option<u32>, cwd: &Path, since: Option<i64>) -> Option<String> {
+    let sessions = homes.claude_for(account)?.join("sessions");
+    let root = pid?;
+    // Only a file that is this tile's Claude's (review S2-2: never a stale
+    // one whose pid was reused).
+    let pid = claude_session_pid_with(&sessions, root, cwd, since, || crate::pty::tile_pids_of(root))?;
+    let v = session_file(&sessions, pid)?;
     v.get("sessionId").and_then(Value::as_str).map(str::to_string)
+}
+
+/// 1.181.0 (review S2-2): how long before the tile's spawn a Claude may
+/// say it started (its `startedAt`, ms) and still be the tile's: the spawn
+/// is noted a moment after the process exists.
+pub(crate) const SESSION_FILE_SLACK_MS: i64 = 2_000;
+
+/// `sessions/<pid>.json`, parsed.
+fn session_file(sessions: &Path, pid: u32) -> Option<Value> {
+    serde_json::from_slice(&std::fs::read(sessions.join(format!("{pid}.json"))).ok()?).ok()
+}
+
+/// Claude's `startedAt` (ms since the epoch) in a session file.
+fn started_at(v: &Value) -> Option<i64> {
+    v.get("startedAt").and_then(Value::as_i64)
+}
+
+/// The PTY child's own file counts unless it says it started before the
+/// tile was spawned (`since`): then it is a file left by an earlier process
+/// with the same pid. A file with no `startedAt`, or no `since` known,
+/// counts, as before.
+fn root_file_fresh(v: &Value, since: Option<i64>) -> bool {
+    match (started_at(v), since) {
+        (Some(at), Some(since)) => at >= since - SESSION_FILE_SLACK_MS,
+        _ => true,
+    }
+}
+
+/// 1.181.0 (Windows walk): the pid whose `sessions/<pid>.json` Claude keeps
+/// for a tile whose PTY child is `root`, among `members` (the tile's own
+/// processes: `pty::tile_pids_of`), the tile spawned at `since` (ms):
+/// - `root` when its own file is there and isn't older than the tile (as
+///   before; a file with no `startedAt` counts);
+/// - else the one member, other than `root`, whose file names that same
+///   pid, ran in the tile's folder `cwd`, says it started no earlier than
+///   the tile (review S2-2: `startedAt` and `since` both needed — a stale
+///   file whose pid Windows gave to another process never counts), and
+///   whose process is alive;
+/// - none, or several (a `claude` started inside Claude's own shell): `None`.
+///   Never a pid outside `members`.
+///
+/// Claude's own files: read, never written.
+pub(crate) fn claude_session_pid(sessions: &Path, root: u32, members: &[u32], cwd: &Path, since: Option<i64>) -> Option<u32> {
+    claude_session_pid_with(sessions, root, cwd, since, || members.to_vec())
+}
+
+/// [`claude_session_pid`], `members` asked for only when `root` has no
+/// file of its own that counts.
+fn claude_session_pid_with(
+    sessions: &Path,
+    root: u32,
+    cwd: &Path,
+    since: Option<i64>,
+    members: impl FnOnce() -> Vec<u32>,
+) -> Option<u32> {
+    if session_file(sessions, root).is_some_and(|v| root_file_fresh(&v, since)) {
+        return Some(root);
+    }
+    let since = since?;
+    let want = crate::codex_sessions::normalized(cwd);
+    let mut found = members().into_iter().filter(|&p| p != root).filter(|&p| {
+        let Some(v) = session_file(sessions, p) else { return false };
+        v.get("pid").and_then(Value::as_u64) == Some(u64::from(p))
+            && started_at(&v).is_some_and(|at| at >= since - SESSION_FILE_SLACK_MS)
+            && v.get("cwd").and_then(Value::as_str).is_some_and(|c| crate::codex_sessions::normalized(Path::new(c)) == want)
+            && pid_alive(p)
+    });
+    let one = found.next()?;
+    found.next().is_none().then_some(one)
+}
+
+/// [`claude_session_pid`], or `root` when it says nothing (the pid a press
+/// leaves out of its counts, the one an end waits on). `members` is only
+/// asked for when `root` has no file of its own that counts.
+pub(crate) fn resolve_claude_pid(
+    sessions: &Path,
+    root: u32,
+    cwd: &Path,
+    since: Option<i64>,
+    members: impl FnOnce() -> Vec<u32>,
+) -> u32 {
+    claude_session_pid_with(sessions, root, cwd, since, members).unwrap_or(root)
+}
+
+/// 1.181.0 (review S2-2): when each recorded tile's PTY was spawned (ms; in
+/// memory only, gone with the PTY).
+fn spawned() -> &'static Mutex<HashMap<String, i64>> {
+    static SPAWNED: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
+    SPAWNED.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// When PTY `pty_id`'s tile was spawned, if it is a recorded tile.
+pub(crate) fn spawned_at(pty_id: &str) -> Option<i64> {
+    spawned().lock().get(pty_id).copied()
 }
 
 /// What the CLI's files say about a conversation (a Claude one in the
@@ -1035,7 +1147,7 @@ pub fn refresh_title(pty_id: &str, pid: Option<u32>, homes: &CliHomes) -> Option
     let mut follow: Option<String> = None;
     let mut adopt: Option<String> = None;
     if row.kind == SessionKind::Claude {
-        if let Some(now_in) = claude_current_session(homes, row.account.as_deref(), pid) {
+        if let Some(now_in) = claude_current_session(homes, row.account.as_deref(), pid, Path::new(&row.cwd), spawned_at(pty_id)) {
             match row.cli_session_id.as_deref() {
                 Some(id) if id != now_in => follow = Some(now_in),
                 // Started with `--continue`/`-r` and no id: the one it is in.
@@ -1058,6 +1170,20 @@ pub fn refresh_title(pty_id: &str, pid: Option<u32>, homes: &CliHomes) -> Option
         }
     }
     let conversation_named = found.as_ref().is_some_and(|f| f.renamed.is_some());
+    // 1.181.0: a conversation that goes on with the one before — Claude's copy
+    // of it (Continue on another account) — keeps the tile's title, whatever
+    // gave it: its file starts with Claude's summary of the earlier one, or,
+    // at a follow, it opens with the very message the earlier one did (a
+    // whole copy; a `/clear` starts empty). In memory only.
+    let continued = found.as_ref().is_some_and(|f| {
+        f.continued
+            || (follow.is_some()
+                && f.first_message.is_some()
+                && row.cli_session_id.as_deref().is_some_and(|before| {
+                    read_title(homes, row.kind, row.account.as_deref(), before)
+                        .is_some_and(|b| b.first_message == f.first_message)
+                }))
+    });
     let found = found.and_then(|f| f.best());
 
     // Apply, under the lock.
@@ -1080,10 +1206,23 @@ pub fn refresh_title(pty_id: &str, pid: Option<u32>, homes: &CliHomes) -> Option
             next.cli_session_id = Some(now_in);
             next.started_at = now;
             next.ended_at = None;
-            // A name the member gave goes with the tile.
-            if next.title_source != Some(TitleSource::User) {
+            // A name the member gave goes with the tile; 1.181.0: so does any
+            // title, into a conversation that goes on with this one.
+            if next.title_source != Some(TitleSource::User) && !continued {
                 next.title = None;
                 next.title_source = None;
+            }
+            // A `/resume` inside Claude into an earlier copy the record
+            // already named: that copy's own name, not this tile's.
+            if continued && next.title_source != Some(TitleSource::User) {
+                if let Some(known) = rows
+                    .iter()
+                    .filter(|r| r.kind == next.kind && r.cli_session_id == next.cli_session_id && r.title.is_some())
+                    .max_by_key(|r| r.started_at)
+                {
+                    next.title = known.title.clone();
+                    next.title_source = known.title_source;
+                }
             }
             next.resumed_from = None;
             next.open_at_quit = None;
@@ -1107,12 +1246,19 @@ pub fn refresh_title(pty_id: &str, pid: Option<u32>, homes: &CliHomes) -> Option
         }
         if rows[i].cli_session_id == session {
             if let Some((title, source)) = &found {
-                changed |= set_title(&mut rows[i], title, *source);
+                // 1.181.0: a continued conversation's title is the one it
+                // came with; only a name the member gives it (a `/rename`
+                // inside Claude) replaces it.
+                let kept = continued && rows[i].title.is_some() && *source != TitleSource::User;
+                if !kept {
+                    changed |= set_title(&mut rows[i], title, *source);
+                }
             }
         }
         let mut view = TileTitle::of(&rows[i]);
         view.followed = followed;
         view.conversation_named = conversation_named;
+        view.continued = followed && continued;
         (changed, Some(view))
     });
     match applied {
@@ -1284,6 +1430,18 @@ fn listable(found: &crate::session_titles::Found) -> Option<(String, TitleSource
     Some((clean_title(&title)?, source))
 }
 
+/// 1.181.0: the title the record keeps for conversation `id` (its newest
+/// row that has one) — what a continued copy with no message of its own yet
+/// is listed under. `None`: the record names it nowhere, and it isn't listed.
+fn recorded_title(record: &[ListedSession], kind: SessionKind, id: &str) -> Option<(String, TitleSource)> {
+    let row = &record
+        .iter()
+        .filter(|s| s.row.kind == kind && s.row.cli_session_id.as_deref() == Some(id) && s.row.title.is_some())
+        .max_by_key(|s| s.row.started_at)?
+        .row;
+    Some((row.title.clone()?, row.title_source.unwrap_or(TitleSource::FirstMessage)))
+}
+
 /// The project's copies' folders (A2: `.plyloft-worktrees/copy-<id>`):
 /// those on disk now, and those the record has a session in — a copy thrown
 /// away since, whose conversation still lists (and says so on Resume).
@@ -1399,7 +1557,12 @@ pub fn conversations(config_dir: &Path, workspace_id: &str, cwd: &Path, homes: &
                 }
                 None => i,
             };
-            let Some((title, source)) = listable(&found) else { continue };
+            // 1.181.0: a copy that goes on with an earlier conversation, with
+            // no message of its own yet, lists under the name the record
+            // kept for it.
+            let listed = listable(&found)
+                .or_else(|| found.continued.then(|| recorded_title(&record, SessionKind::Claude, &id)).flatten());
+            let Some((title, source)) = listed else { continue };
             kept += 1;
             let on = resume_account_in(&record_rows, homes, &claude_homes, &folders[at_folder].0, &id);
             out.push(Conversation {
@@ -1822,7 +1985,7 @@ pub(crate) fn live_conversation(pty_id: &str, pid: Option<u32>, homes: &CliHomes
     let file = id.as_deref().and_then(|id| transcript_from(homes, row.kind, account, Path::new(&row.cwd), id));
     let pid_names_it = match row.kind {
         SessionKind::Claude => {
-            claude_current_session(homes, account, pid).map(|now_in| id.as_deref() == Some(now_in.as_str()))
+            claude_current_session(homes, account, pid, Path::new(&row.cwd), spawned_at(pty_id)).map(|now_in| id.as_deref() == Some(now_in.as_str()))
         }
         SessionKind::Codex => None,
     };
@@ -2003,4 +2166,5 @@ pub fn link_for_tests(path: &Path, pty_id: &str, row_id: &str) {
 pub fn reset_for_tests() {
     store().lock().live.clear();
     entered().lock().clear();
+    spawned().lock().clear();
 }

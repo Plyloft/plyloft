@@ -13,7 +13,7 @@ import { openWebLink, ptyCommandRunning } from "../ipc";
 import { isFileDirty, useEditor } from "../store/editorStore";
 import { useUi } from "../store/uiStore";
 import { setupIsOpen } from "../store/setupStore";
-import { visibleModalOpen } from "../lib/visibleModal";
+import { sheetAbove, visibleModalOpen } from "../lib/visibleModal";
 import { pushToast } from "../store/toastStore";
 import {
   ACTIVITY_EVENTS,
@@ -34,6 +34,7 @@ import {
   updateFailedError,
   updateWaitLine,
   whenDoneHint,
+  type WaitFacts,
 } from "../lib/updateWords";
 import { usePageVisible } from "../hooks/usePageVisible";
 import { isTestBuild } from "../testBridge/isTestBuild";
@@ -133,12 +134,27 @@ export function useUpdateState(): UpdateState {
  *  work again (the update sheet's counts follow the work as often). */
 export const UPDATE_WAIT_EVERY_MS = 2000;
 
+/** 1.181.0 (owner, S69): the last key, click, wheel or scroll in Plyloft
+ *  while an update is scheduled (scheduling it counts as one), for the idle
+ *  look and the "Waiting: …" line alike. 0: none seen. */
+let inputSeenAt = 0;
+/** 1.181.0 (S61): what the last idle look read of the shells (it asks each
+ *  one every 15 s), for the "Waiting: …" line read every 2 s. */
+let lastShellCommands: readonly (boolean | null)[] = [];
+
+/** Test seam: the input and shell facts the line reads. */
+export function setWaitFactsForTests(facts: { lastInputAt?: number; shellCommands?: readonly (boolean | null)[] }): void {
+  if (facts.lastInputAt !== undefined) inputSeenAt = facts.lastInputAt;
+  if (facts.shellCommands !== undefined) lastShellCommands = facts.shellCommands;
+}
+
 /** Why a scheduled update waits, and the way to the session that asks. */
 export interface UpdateWait {
   /** `Waiting: 1 session asks you something.` (`updateWaitLine`). */
   line: string;
   /** The dot: the asks ink when a session waits for the person; grey when
-   *  the only ones waiting are at their usage limit (nothing to answer). */
+   *  the only ones waiting are at their usage limit (nothing to answer), and
+   *  for every reason that isn't work (1.181.0). */
   tone: "warn" | "running" | "empty";
   /** The first session that asks (a card's Builder, then a tile, then one
    *  at its usage limit), opened the way the Inbox opens it; null when none
@@ -160,7 +176,7 @@ function openWaitingNow(): void {
  *  shown: when the update installs is `lookForIdle`'s. */
 export function updateWaitNow(now = Date.now()): UpdateWait | null {
   const counts = workingNow(now, { unsure: builderScreensReadFailing() });
-  const line = updateWaitLine(counts);
+  const line = updateWaitLine(counts, waitFactsNow(now));
   if (!line) return null;
   const asking = (counts.waiting ?? 0) > 0;
   const place = asking ? firstWaitingPlace() : null;
@@ -224,6 +240,44 @@ export function UpdateStatusRow() {
   );
 }
 
+/** The facts the idle look reads without asking the backend: the open
+ *  files, the unsent text, what is on screen, the window. */
+function screenFactsNow(): Omit<IdleFacts, "now" | "lastInputAt" | "working" | "shellCommands"> {
+  const tiles = Object.values(useTiles.getState().byWorkspace).flatMap((w) => w.tiles);
+  const drafts = tiles.filter(
+    (t) =>
+      !t.pendingClose &&
+      (t.kind === "claude" || t.kind === "codex" || t.kind === "codex-chat") &&
+      t.inputEmpty === false,
+  ).length;
+  const dirtyFiles = Object.values(useEditor.getState().byWorkspace)
+    .flatMap((w) => w.openFiles)
+    .filter((f) => isFileDirty(f)).length;
+  const ui = useUi.getState();
+  return {
+    dirtyFiles,
+    drafts,
+    quitAsk: useQuitGuard.getState().ask !== null,
+    modalOpen: typeof document !== "undefined" && visibleModalOpen(),
+    settingsOpen: ui.settingsOverlayOpen,
+    setupOpen: setupIsOpen(),
+    paletteOpen: ui.palette.open,
+    windowInFront:
+      typeof document !== "undefined" && document.visibilityState === "visible" && document.hasFocus(),
+  };
+}
+
+/** 1.181.0 (owner, S60–S69): what the "Waiting: …" line names beside the
+ *  work — the idle look's own facts, the shells as its last look read them.
+ *  A sheet is one other than the Settings shell: with Settings open, only a
+ *  sheet drawn over it. */
+function waitFactsNow(now: number): WaitFacts {
+  const facts = screenFactsNow();
+  const modalOpen =
+    facts.settingsOpen && typeof document !== "undefined" ? sheetAbove(document) : facts.modalOpen;
+  return { ...facts, modalOpen, now, lastInputAt: inputSeenAt, shellCommands: lastShellCommands };
+}
+
 /** QoL 1.168 G1 (Challenger round 1): what the idle check reads, now. Every
  *  live shell tile is asked whether a command runs in it (`npm run dev`, a
  *  build, ssh, a REPL); an answer Plyloft can't get counts as running. */
@@ -242,32 +296,16 @@ export async function idleFactsNow(lastInputAt: number, now = Date.now()): Promi
   const shellCommands = await Promise.all(
     shells.map((t) => ptyCommandRunning(t.ptyId!).catch(() => null)),
   );
-  const drafts = tiles.filter(
-    (t) =>
-      !t.pendingClose &&
-      (t.kind === "claude" || t.kind === "codex" || t.kind === "codex-chat") &&
-      t.inputEmpty === false,
-  ).length;
-  const dirtyFiles = Object.values(useEditor.getState().byWorkspace)
-    .flatMap((w) => w.openFiles)
-    .filter((f) => isFileDirty(f)).length;
-  const ui = useUi.getState();
+  // 1.181.0 (S61): kept for the "Waiting: …" line.
+  lastShellCommands = shellCommands;
   return {
+    ...screenFactsNow(),
     now,
     lastInputAt,
-    dirtyFiles,
     // Challenger: a session waiting for an answer is not idle either — no
     // restart over a pending approval.
     working: busyForUpdate(workingNow(now, { unsure: !screensRead })),
     shellCommands,
-    drafts,
-    quitAsk: useQuitGuard.getState().ask !== null,
-    modalOpen: typeof document !== "undefined" && visibleModalOpen(),
-    settingsOpen: ui.settingsOverlayOpen,
-    setupOpen: setupIsOpen(),
-    paletteOpen: ui.palette.open,
-    windowInFront:
-      typeof document !== "undefined" && document.visibilityState === "visible" && document.hasFocus(),
   };
 }
 
@@ -338,17 +376,18 @@ export function UpdatePrompt() {
   // reads idle for a moment).
   useEffect(() => {
     if (!scheduled) return;
-    let lastInputAt = Date.now();
+    inputSeenAt = Date.now();
+    lastShellCommands = [];
     let idleLooks = 0;
     let looking = false;
     const onInput = () => {
-      lastInputAt = Date.now();
+      inputSeenAt = Date.now();
     };
     for (const ev of ACTIVITY_EVENTS) window.addEventListener(ev, onInput, { capture: true, passive: true });
     const timer = window.setInterval(() => {
       if (looking) return;
       looking = true;
-      void lookForIdle(flow, lastInputAt, idleLooks)
+      void lookForIdle(flow, inputSeenAt, idleLooks)
         .then((n) => {
           idleLooks = n;
         })

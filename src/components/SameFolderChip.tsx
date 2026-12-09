@@ -54,6 +54,10 @@ type Props = {
   /** The tile is hidden behind an expanded one. With it, another workspace
    *  or mode in front closes the popover. */
   hidden: boolean;
+  /** 1.181.0 (Compare item 5): this tile's partner in a Compare pair, or
+   *  null. Two tiles paired on purpose share their folder on purpose: the
+   *  chip never names the partner (another tile in the folder still is). */
+  comparePartnerId?: string | null;
 };
 
 function samePeer(session: CoordinationSession | undefined, t: Tile): boolean {
@@ -78,7 +82,7 @@ function place(anchor: DOMRect, height: number): { top: number; left: number } {
   return { top, left };
 }
 
-export function SameFolderChip({ tile, session, warnings, sessions, hidden }: Props) {
+export function SameFolderChip({ tile, session, warnings, sessions, hidden, comparePartnerId = null }: Props) {
   const tiles = useTiles((s) => s.byWorkspace[tile.workspaceId]?.tiles);
   const expandedTileId = useTiles((s) => s.byWorkspace[tile.workspaceId]?.expandedTileId ?? null);
   const chipRef = useRef<HTMLButtonElement | null>(null);
@@ -114,6 +118,7 @@ export function SameFolderChip({ tile, session, warnings, sessions, hidden }: Pr
     const peerSession = sessions.find((s) => s.id === warning.peerSessionId);
     const peerTile =
       (tiles ?? []).find((t) => t.id !== tile.id && !t.pendingClose && samePeer(peerSession, t)) ?? null;
+    if (comparePartnerId !== null && peerTile?.id === comparePartnerId) continue;
     peers.push({
       name: folderPeerName(peerTile, peerSession?.provider, tile),
       tile: peerTile,

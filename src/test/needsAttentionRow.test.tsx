@@ -73,6 +73,15 @@ async function renderFoot(r: DoctorReport | null) {
 }
 const rows = () => [...document.querySelectorAll(".shell-status")].map((r) => r.textContent);
 
+// 1.181.0: Repair's quick check, as `cli_repair_plan` answers it.
+const outside = { kind: "outsideProgramFolders", copy: "/Users/me/.local/bin/claude", folder: "/Users/me/.local/bin", problems: [] };
+function repairPlans(claudeOutside: boolean) {
+  tauri().fixture("cli_repair_plan", ({ tool }: Record<string, unknown>) => ({
+    tool, situations: tool === "claude" && claudeOutside ? [outside] : [], notes: [], steps: [], block: null,
+    nextStep: null, manual: [], quick: true, updateBlocked: false,
+  }));
+}
+
 describe("the sidebar's one needs-you row", () => {
   beforeEach(() => setting({ vendor: "claude", folders: "" }));
 
@@ -123,6 +132,7 @@ describe("the sidebar's one needs-you row", () => {
   });
 
   it("says no AI tool in Program folders first, with its Fix to Diagnostics", async () => {
+    repairPlans(true);
     setting({ folders: "~/.local/bin/claude" });
     const view = await renderFoot(report([tool("git"), tool("claude", { found: false, versionOk: false }), tool("codex", { found: false, versionOk: false })]));
     expect(rows()).toEqual(["Program folders find no AI tool · Fix"]);
@@ -133,6 +143,7 @@ describe("the sidebar's one needs-you row", () => {
   });
 
   it("walk 3: emptying Program folders keeps the row as it was until the new report arrives", async () => {
+    repairPlans(true);
     setting({ folders: "~/.local/bin/claude" });
     const stale = report([tool("git"), tool("claude", { found: false, versionOk: false }), tool("codex", { found: false, versionOk: false })]);
     await renderFoot(stale);
@@ -144,6 +155,25 @@ describe("the sidebar's one needs-you row", () => {
     act(() => useDoctor.setState({ report: report(healthy()) }));
     await nextFrame();
     expect(rows()).toEqual([]);
+  });
+
+  it("1.181.0: Program folders set, but Repair's own check doesn't blame it: no AI tool is installed", async () => {
+    repairPlans(false);
+    setting({ folders: "~/.local/bin/claude" });
+    await renderFoot(report([tool("git"), tool("claude", { found: false, versionOk: false }), tool("codex", { found: false, versionOk: false })]));
+    await waitFor(() => expect(rows()).toEqual(["No AI tool is installed · Fix"]));
+    // One quick read per tool, never a full one.
+    const calls = tauri().callsOf("cli_repair_plan");
+    expect(calls.map((c) => c.args.tool).sort()).toEqual(["claude", "codex"]);
+    expect(calls.every((c) => (c.args.request as { quick?: boolean }).quick === true)).toBe(true);
+  });
+
+  it("1.181.0: with an AI tool found nothing is asked of Repair", async () => {
+    repairPlans(true);
+    setting({ folders: "~/.local/bin/claude" });
+    await renderFoot(report(healthy()));
+    expect(rows()).toEqual([]);
+    expect(tauri().callsOf("cli_repair_plan")).toHaveLength(0);
   });
 
   it("with no AI found the backend's probe error adds no second row", async () => {

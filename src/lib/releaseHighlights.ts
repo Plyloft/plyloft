@@ -52,6 +52,33 @@ export const FIRST_HIGHLIGHTS = "1.167.0";
 
 /** Newest first. Every release from 1.167.0 on has one. */
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
+  // 1.181.0: approved by the owner, 2026-12-09.
+  {
+    version: "1.181.0",
+    date: "2026-12-09",
+    title: "A chat keeps its name on another account, and Compare lets you edit",
+    points: [
+      {
+        text: "A chat keeps its name when you continue it on another of your Claude accounts, and when you move it back: in the tile, the sidebar, Resume… and History, and in Claude's own list of conversations.",
+        action: { nav: { mode: "terminals" }, label: "Open Terminals" },
+      },
+      {
+        text: "In Compare, Edit lets you change an answer before you send it, and Undo my changes brings it back. Select part of an answer with the mouse first to pass only that part.",
+        action: { nav: { mode: "terminals" }, label: "Open Terminals" },
+      },
+      {
+        text: "When an update waits for your work to be done, the line under it says what it is waiting for: a session at its usage limit, a command still running, text you haven't sent, an open sheet, and more.",
+      },
+      {
+        text: "On Windows, Continue on now works for a Claude session that restarted itself. In Compare, the line no longer stays on \"Claude is working\" after an error.",
+        action: { nav: { mode: "terminals" }, label: "Open Terminals" },
+      },
+      {
+        text: "Setting up a new Mac is clearer: on Your AI the button to press next is the only one filled in, with the reason Continue waits beside it, and signing in to GitHub no longer asks to install Apple's developer tools.",
+        action: { nav: { settings: "setup" }, label: "Open Setup" },
+      },
+    ],
+  },
   {
     version: "1.180.1",
     date: "2026-12-07",

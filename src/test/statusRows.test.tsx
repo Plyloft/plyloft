@@ -115,8 +115,19 @@ describe("the sidebar's status rows", () => {
     act(() =>
       useSettings.setState((st) => ({ settings: { ...st.settings, shell: { ...st.settings.shell, pathOverride: "~/.local/bin/claude" } } })),
     );
+    // 1.181.0: the AI rows follow Repair's own check; here it blames the setting.
+    tauri().fixture("cli_repair_plan", ({ tool }: Record<string, unknown>) => ({
+      tool,
+      situations:
+        tool === "claude"
+          ? [{ kind: "outsideProgramFolders", copy: "/Users/me/.local/bin/claude", folder: "/Users/me/.local/bin", problems: [] }]
+          : [],
+      notes: [], steps: [], block: null, nextStep: null, manual: [], quick: true, updateBlocked: false,
+    }));
     const env = { claudePath: null, codexPath: null } as unknown as ShellEnvInfo;
     await renderFoot({ env, missing: ["claude"], codex: false });
+    await waitFor(() => expect(tauri().callsOf("cli_repair_plan").length).toBe(2));
+    await nextFrame();
     expect(rows()).toEqual(["Program folders find no AI tool · Fix"]);
   });
 

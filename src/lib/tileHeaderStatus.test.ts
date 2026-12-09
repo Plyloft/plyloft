@@ -1068,6 +1068,66 @@ describe("readinessProbe › waiting and background (QoL 1.168)", () => {
     ]);
     expect(readinessProbe("claude", done).background).toBe(false);
   });
+  // 1.181.0 (Compare item 3): Claude's background work is read only in its
+  // mode line under the box — the quit sheet said "1 session is working"
+  // while every header said Your turn.
+  it("Claude: background work only in the footer under the box", () => {
+    // A menu whose rows mention the background: none (it read as background before).
+    const menu = trimmedRows([
+      ...CLAUDE_TRANSCRIPT,
+      " Do you want to run this command?",
+      "   sleep 20",
+      " ❯ 1. Yes",
+      "   2. Yes, and run it in the background",
+      "   3. No",
+    ]);
+    expect(readinessProbe("claude", menu).background).toBe(false);
+    // Review S2-3: another footer row under the rule counts (the safe side).
+    const otherRow = trimmedRows([
+      ...CLAUDE_TRANSCRIPT,
+      CLAUDE_RULE,
+      "❯ ",
+      CLAUDE_RULE,
+      "  ⏵⏵ auto mode on (shift+tab to cycle)",
+      "                                   3 tasks · ctrl+t to show",
+    ]);
+    expect(readinessProbe("claude", otherRow).background).toBe(true);
+    // The default mode: no "… mode on" line, the background task in the footer: counts.
+    const defaultMode = trimmedRows([...CLAUDE_TRANSCRIPT, CLAUDE_RULE, "❯ ", CLAUDE_RULE, "  ? for shortcuts · 1 background task"]);
+    expect(readinessProbe("claude", defaultMode).background).toBe(true);
+    const defaultShell = trimmedRows([...CLAUDE_TRANSCRIPT, CLAUDE_RULE, "❯ ", CLAUDE_RULE, "  ? for shortcuts", "  1 shell · ↓ to view"]);
+    expect(readinessProbe("claude", defaultShell).background).toBe(true);
+    // A summary above the box naming the background or counting tasks: none.
+    const summary = trimmedRows([
+      ...CLAUDE_TRANSCRIPT,
+      "⏺ Done. The server runs in the background; 3 tasks are left.",
+      "",
+      CLAUDE_RULE,
+      "❯ ",
+      CLAUDE_RULE,
+      "  ? for shortcuts",
+    ]);
+    expect(readinessProbe("claude", summary).background).toBe(false);
+    const summaryAuto = trimmedRows([...CLAUDE_TRANSCRIPT, "  2 shells were started in the background", CLAUDE_RULE, "❯ ", CLAUDE_RULE, "  ⏵⏵ auto mode on (shift+tab to cycle)"]);
+    expect(readinessProbe("claude", summaryAuto).background).toBe(false);
+    // The mode line's own count, at a narrow width too (real capture's shape).
+    const narrow = trimmedRows([...CLAUDE_TRANSCRIPT, "─".repeat(35), "❯ ", "─".repeat(35), "  ⏵⏵ auto mode on · 1 shell · ↓ …"]);
+    expect(readinessProbe("claude", narrow).background).toBe(true);
+    // Codex keeps its rule: anything under its composer.
+    expect(readinessProbe("codex", trimmedRows(["› Ask Codex to do anything", "", "  1 background terminal running"])).background).toBe(true);
+  });
+  // 1.181.0 (Compare item 8): the turn's start off the page, the box proven
+  // idle (the turn's end right above it): idle, as Compare's row reads it;
+  // a running sign keeps it busy, and no proof keeps it unknown.
+  it("Claude: the box proof decides when the turn's start is off the page", () => {
+    const box = [CLAUDE_RULE, "❯", CLAUDE_RULE, "  ⏵⏵ auto mode on (shift+tab to cycle)"];
+    const over = trimmedRows(["  …the end of a long answer.", "", "✻ Worked for 9s · done 9:30 AM", "", ...box]);
+    expect(readinessProbe("claude", over).idle).toBe(true);
+    const noProof = trimmedRows(["  …the end of a long answer.", "", ...box.slice(0, 3), "  ⏵⏵ auto mode on"]);
+    expect(readinessProbe("claude", noProof).idle).toBe(null);
+    const running = trimmedRows(["  …the end of a long answer.", "", "✻ Worked for 9s · done 9:30 AM", "", ...box.slice(0, 3), "  ⏵⏵ auto mode on · esc to interrupt"]);
+    expect(readinessProbe("claude", running).idle).toBe(false);
+  });
   it("nextReadiness carries the flags, and drops them when they clear", () => {
     const prev: Readiness = { lastOutputAt: T0, matcherIdle: true, leftReadyAt: T0 };
     const waiting = nextReadiness("claude", prev, { lastOutputAt: T0, matcherIdle: true, waiting: true }, T0 + 10);
@@ -1367,21 +1427,31 @@ describe("a verdict held through a redraw window is judged again when it ends", 
   });
   it("on the real frames: stuck without the scan at the window's end, Ready with it", () => {
     const T0 = 1_000_000;
-    const scan = (memory: ScanMemory, rows: string[], at: number, rebaselining: boolean, sawData = true) => {
+    // `asBefore`: the probe as it read the finished frame before 1.181.0
+    // (`idle: null`, the turn's start off the page), so the window-end rescan
+    // this test was written for keeps its coverage.
+    const scan = (memory: ScanMemory, rows: string[], at: number, rebaselining: boolean, sawData = true, asBefore = false) => {
       const p = readinessProbe("claude", rows);
-      return foldScan(memory, { idle: p.idle, status: p.status, signature: p.signature, sawData, dataAt: at, now: at, rebaselining, screen: true, running: p.running });
+      const idle = asBefore ? null : p.idle;
+      return foldScan(memory, { idle, status: p.status, signature: p.signature, sawData, dataAt: at, now: at, rebaselining, screen: true, running: p.running });
     };
     let m = scan({ ...FRESH_SCAN_MEMORY, activityAt: T0 - 60_000 }, working, T0, false);
     expect(m.lastVerdict).toBe(false);
-    // The last frame of the turn, drawn inside the refit window: held.
-    m = scan(m, finished, T0 + 1_000, true);
+    // 1.181.0 (item 8): the finished frame now proves the idle box itself, and
+    // a verdict turning idle counts inside the window: never stuck.
+    const proven = scan(m, finished, T0 + 1_000, true);
+    expect(proven.lastVerdict).toBe(true);
+    const provenH: Readiness = { lastOutputAt: proven.activityAt, matcherIdle: proven.lastVerdict ?? null, leftReadyAt: T0 };
+    expect(tileHeaderStatusFor("claude", provenH, 0, T0 + 1_000 + READY_QUIET_MS).ready).toBe(true);
+    // The last frame of the turn as the probe read it before, inside the refit window: held.
+    m = scan(m, finished, T0 + 1_000, true, true, true);
     expect(m.lastVerdict).toBe(false);
     const held: Readiness = { lastOutputAt: m.activityAt, matcherIdle: m.lastVerdict ?? null, leftReadyAt: T0 };
     expect(tileHeaderStatusFor("claude", held, 0, T0 + 22_000).ready).toBe(false);
     // The scan at the window's end, no output since: the screen can't say,
     // the busy verdict ends, Ready after the quiet window.
     const end = rebaselineEndsAt({ now: T0 + 1_000, ownUntil: T0 + 2_200, sizeChangedAt: 0, layoutAt: 0, windowMs: 1_500 })!;
-    m = scan(m, finished, end + 50, false, false);
+    m = scan(m, finished, end + 50, false, false, true);
     expect(m.lastVerdict).toBe(null);
     const after: Readiness = { lastOutputAt: m.activityAt, matcherIdle: m.lastVerdict ?? null, leftReadyAt: T0 };
     expect(tileHeaderStatusFor("claude", after, 0, end + 50 + READY_QUIET_MS).ready).toBe(true);

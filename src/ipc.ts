@@ -1585,6 +1585,9 @@ export type TileTitle = {
   followed?: boolean;
   /** The CLI's files give that conversation a title of its own. */
   conversationNamed?: boolean;
+  /** 1.181.0: that conversation goes on with the one before (Claude's copy
+   *  of it, Continue on): the tile kept its title. */
+  continued?: boolean;
   /** 1.179.0 (C2): the Claude account the tile runs on (an
    *  `ai_accounts_list` id); absent: Main. */
   account?: string;

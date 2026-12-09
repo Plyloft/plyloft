@@ -68,11 +68,26 @@ export function workingCounted(loss: QuitLoss, opts: QuitAskOptions): boolean {
 }
 
 /** `1 session asks you something`, `2 sessions ask you something` (1.171.0
- *  C2, CF8: the session word). */
+ *  C2, CF8: the session word). 1.181.0 (owner, S60): a session waiting only
+ *  on its usage limit asks nothing — `limitLine` names it. */
 export function waitingLine(c: RunningCounts): string | null {
-  const n = c.waiting ?? 0;
+  const n = (c.waiting ?? 0) - limitedOf(c);
   if (n <= 0) return null;
   return n === 1 ? "1 session asks you something" : `${n} sessions ask you something`;
+}
+
+/** The waiting sessions at their usage limit, never more than `waiting`. */
+function limitedOf(c: RunningCounts): number {
+  return Math.max(0, Math.min(c.limited ?? 0, c.waiting ?? 0));
+}
+
+/** 1.181.0 (owner, 2026-12-09, S60): `1 session is at its usage limit`,
+ *  `2 sessions are at their usage limit` — in the update's "Waiting: …"
+ *  line and the quit sheet alike. */
+export function limitLine(c: RunningCounts): string | null {
+  const n = limitedOf(c);
+  if (n <= 0) return null;
+  return n === 1 ? "1 session is at its usage limit" : `${n} sessions are at their usage limit`;
 }
 
 function counted(n: number, one: string, many: string): string | null {
@@ -168,21 +183,31 @@ export function quitSheetWords(
     unsavedLine(loss.files.length),
     inFlight ? workingLine(loss.working) : null,
     working ? waitingLine(loss.working) : null,
+    working ? limitLine(loss.working) : null,
   ].filter((l): l is string => l !== null);
   // Review M1: the file the sheet opened for was saved meanwhile, and the work
   // in flight wasn't to be asked about: the sheet still says what is true.
   if (lines.length === 0) {
-    lines = [workingLine(loss.working), waitingLine(loss.working)].filter((l): l is string => l !== null);
+    lines = [workingLine(loss.working), waitingLine(loss.working), limitLine(loss.working)].filter(
+      (l): l is string => l !== null,
+    );
   }
   const update = reason === "update";
+  // 1.181.0 (owner, 2026-12-09, S80): when every waiting session is only at
+  // its usage limit, no question is left unanswered; the note says so.
+  // Mixed cases keep the question's sentence.
+  const onlyLimited =
+    limitedOf(loss.working) > 0 && (loss.working.waiting ?? 0) - limitedOf(loss.working) === 0;
   return {
     title: update ? "Restart Plyloft to update?" : "Quit Plyloft?",
     lede: capitalized(`${lines.join(" · ")}.`),
     workingNote: inFlight
       ? `${update ? "Restarting" : "Quitting"} stops that work halfway. A Claude or Codex conversation can be resumed afterwards; the turn in progress is lost.`
-      : working
-        ? `${update ? "Restarting" : "Quitting"} leaves the question unanswered. A Claude or Codex conversation can be resumed afterwards; the turn that asked is lost.`
-        : null,
+      : working && onlyLimited
+        ? `${update ? "Restarting" : "Quitting"} changes nothing about the limit. A Claude or Codex conversation can be resumed afterwards.`
+        : working
+          ? `${update ? "Restarting" : "Quitting"} leaves the question unanswered. A Claude or Codex conversation can be resumed afterwards; the turn that asked is lost.`
+          : null,
     saveAll: loss.files.length > 0 ? (update ? "Save all and restart" : "Save all and quit") : null,
     anyway: update ? "Restart anyway" : "Quit anyway",
     cancel: "Cancel",
