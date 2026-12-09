@@ -41,31 +41,30 @@ export function placeReason(wrap: HTMLElement): void {
   const vw = window.innerWidth;
   const vh = window.innerHeight;
   const px = (n: number) => `${Math.round(n)}px`;
-  const set = (name: string, value: string) => wrap.style.setProperty(name, value);
   const up = vh - r.bottom < REASON_ROOM_BELOW && r.top > vh - r.bottom;
   if (up) wrap.setAttribute("data-reason-up", "");
   else wrap.removeAttribute("data-reason-up");
   if (wrap.closest(".ux-relay-buttons")) {
     // To the button's left, its top (or bottom, near the window's bottom) at the button's.
-    set("--reason-top", up ? "auto" : "0px");
-    set("--reason-bottom", up ? "0px" : "auto");
-    set("--reason-left", "auto");
-    set("--reason-right", px(r.width + REASON_GAP));
-    set("--reason-max-w", px(Math.max(0, Math.min(REASON_MAX_W, r.left - REASON_GAP - REASON_EDGE))));
+    wrap.style.setProperty("--reason-top", up ? "auto" : "0px");
+    wrap.style.setProperty("--reason-bottom", up ? "0px" : "auto");
+    wrap.style.setProperty("--reason-left", "auto");
+    wrap.style.setProperty("--reason-right", px(r.width + REASON_GAP));
+    wrap.style.setProperty("--reason-max-w", px(Math.max(0, Math.min(REASON_MAX_W, r.left - REASON_GAP - REASON_EDGE))));
   } else {
-    set("--reason-top", up ? "auto" : px(r.height + REASON_GAP));
-    set("--reason-bottom", up ? px(r.height + REASON_GAP) : "auto");
+    wrap.style.setProperty("--reason-top", up ? "auto" : px(r.height + REASON_GAP));
+    wrap.style.setProperty("--reason-bottom", up ? px(r.height + REASON_GAP) : "auto");
     if ((r.left + r.right) / 2 > vw / 2) {
       // Its right edge at the button's, pulled in when the button leaves the window.
       const edge = Math.min(r.right, vw - REASON_EDGE);
-      set("--reason-left", "auto");
-      set("--reason-right", px(r.right - edge));
-      set("--reason-max-w", px(Math.max(0, Math.min(REASON_MAX_W, edge - REASON_EDGE))));
+      wrap.style.setProperty("--reason-left", "auto");
+      wrap.style.setProperty("--reason-right", px(r.right - edge));
+      wrap.style.setProperty("--reason-max-w", px(Math.max(0, Math.min(REASON_MAX_W, edge - REASON_EDGE))));
     } else {
       const edge = Math.max(r.left, REASON_EDGE);
-      set("--reason-left", px(edge - r.left));
-      set("--reason-right", "auto");
-      set("--reason-max-w", px(Math.max(0, Math.min(REASON_MAX_W, vw - REASON_EDGE - edge))));
+      wrap.style.setProperty("--reason-left", px(edge - r.left));
+      wrap.style.setProperty("--reason-right", "auto");
+      wrap.style.setProperty("--reason-max-w", px(Math.max(0, Math.min(REASON_MAX_W, vw - REASON_EDGE - edge))));
     }
   }
   wrap.setAttribute("data-reason-placed", "");

@@ -3519,7 +3519,7 @@ mod tests {
         let tree = tree_of(pid as i32);
         let ping: Vec<u32> = tree.iter().copied().filter(|p| image_name(*p).as_deref() == Some("ping.exe")).collect();
         assert!(!ping.is_empty(), "{tree:?}");
-        let mut outside = std::process::Command::new("cmd").args(["/d", "/c", "ping -n 30 127.0.0.1 >nul"]).spawn().unwrap();
+        let mut outside = crate::platform::new_command("cmd").args(["/d", "/c", "ping -n 30 127.0.0.1 >nul"]).spawn().unwrap();
         let pids = registry.tile_pids("pids");
         assert_eq!(pids.first(), Some(&pid), "the child first: {pids:?}");
         assert!(ping.iter().all(|p| pids.contains(p)), "the command under the child: {pids:?}");
@@ -3718,7 +3718,7 @@ mod tests {
     fn a_tile_s_pids_are_its_session_s_and_nothing_outside() {
         let registry = PtyRegistry::default();
         let (mut child, pid) = stubborn(&registry, "pids", "sleep 60 & wait");
-        let mut outside = std::process::Command::new("/bin/sleep").arg("60").spawn().unwrap();
+        let mut outside = crate::platform::new_command("/bin/sleep").arg("60").spawn().unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         let pids = loop {
             let pids = registry.tile_pids("pids");

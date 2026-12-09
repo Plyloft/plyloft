@@ -1817,11 +1817,11 @@ fn resume_lists_claude_s_copy_under_the_name_its_tile_kept() {
 fn alive_process() -> std::process::Child {
     #[cfg(windows)]
     {
-        std::process::Command::new("cmd").args(["/d", "/c", "ping -n 30 127.0.0.1 >nul"]).spawn().unwrap()
+        crate::platform::new_command("cmd").args(["/d", "/c", "ping -n 30 127.0.0.1 >nul"]).spawn().unwrap()
     }
     #[cfg(not(windows))]
     {
-        std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap()
+        crate::platform::new_command("/bin/sleep").arg("30").spawn().unwrap()
     }
 }
 
@@ -1933,7 +1933,7 @@ fn a_live_claude_tile_follows_its_conversation_from_the_file_of_a_claude_under_i
     let claude = tempfile::tempdir().unwrap();
     let homes = CliHomes { claude: Some(claude.path().to_path_buf()), codex: None };
     // The PTY's child leads its own session, as portable-pty's does.
-    let mut command = std::process::Command::new("/bin/sh");
+    let mut command = crate::platform::new_command("/bin/sh");
     command.args(["-c", "sleep 60 & wait"]);
     // SAFETY: only `setsid` between fork and exec.
     unsafe {
