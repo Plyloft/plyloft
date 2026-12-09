@@ -14,6 +14,8 @@ import {
   plannedSincePass,
   pasteParts,
   pairsOf,
+  blankPass,
+  COMPARE_RELAY_CAP,
   editBase,
   passedAnswer,
   placeOfCwd,
@@ -30,6 +32,7 @@ import { comparePassTarget } from "../lib/tileChords";
 import {
   compareOtherVendor,
   conversationUnknownWords,
+  COMPARE_CUT_WORDS,
   COMPARE_NOTHING_YET,
   newerAnswerWords,
   noteCutsWords,
@@ -502,6 +505,9 @@ export async function deliver(workspaceId: string, mode: "send" | "put", byKey =
   // 1.181.0: while it asks about a newer answer (the member's edit is there),
   // neither button writes until the member chooses.
   if (!c0 || c0.busy || c0.newer) return;
+  // Review 2 (S3-1): an edit or selection with nothing left once cleaned is no
+  // press at all (the buttons are off for it, ⌘/Ctrl+Enter included).
+  if (blankPass(passedAnswer(c0))) return;
   // 1.179.0: bound to the pair it was opened on — a press in one bar never
   // writes into the other pair's tiles.
   const place = c0.place ?? SINGLE_PAIR;
@@ -619,6 +625,15 @@ export async function deliver(workspaceId: string, mode: "send" | "put", byKey =
   }
   if (!wanted()) return drop();
   if (prepared.text === "") return fail(notReachedWords(c.to));
+  // Review 2 (S2-1): the member's edit or selection that the backend cuts to
+  // fit 16,000 characters is never cut in silence: the composer says so (its
+  // cut words) and waits for another press, which passes it cut.
+  // A text at the cap or over it shows the cut words from the start: no stop.
+  const own = c.edited !== undefined || selectionOn(c);
+  if (own && prepared.answerCut && !c.cutKnown && [...passedAnswer(c)].length < COMPARE_RELAY_CAP) {
+    store.patchComposer(workspaceId, { busy: false, error: COMPARE_CUT_WORDS, cutKnown: true });
+    return;
+  }
   // The note can make the backend cut the answer further to fit its cap: the
   // composer says so and waits for another press. The backend says so itself
   // (`answerCut`): a long question is cut or left out, never the answer.
@@ -680,7 +695,8 @@ export async function deliver(workspaceId: string, mode: "send" | "put", byKey =
     // 1.181.0: the text that went (Pass it again passes it, not the original).
     answer: passedAnswer(c),
     answerKind: c.answerKind,
-    cut: selectionOn(c) ? false : c.cut,
+    // Review 2 (S2-1): cut as it went — the backend's cut, or an answer read cut.
+    cut: (!own && c.cut) || prepared.answerCut,
     ...(c.edited !== undefined || c.marks?.edited ? { edited: true } : {}),
     ...(selectionOn(c) || c.marks?.selected ? { selected: true } : {}),
     // What was given, before the backend's cut, so Pass it again sends the
@@ -716,14 +732,16 @@ export function startEdit(workspaceId: string): void {
 export function editAnswer(workspaceId: string, text: string): void {
   const c = idleComposer(workspaceId);
   if (!c || c.newer) return;
-  useCompare.getState().patchComposer(workspaceId, { edited: text === editBase(c) ? undefined : text });
+  // A changed text is a new one: whether it is cut is known again only from
+  // the backend (`cutKnown` goes).
+  useCompare.getState().patchComposer(workspaceId, { edited: text === editBase(c) ? undefined : text, cutKnown: false });
 }
 
 /** Undo my changes: back to the text as read (or as selected). */
 export function undoEdit(workspaceId: string): void {
   const c = idleComposer(workspaceId);
   if (!c || c.newer) return;
-  useCompare.getState().patchComposer(workspaceId, { edited: undefined });
+  useCompare.getState().patchComposer(workspaceId, { edited: undefined, cutKnown: false });
 }
 
 /** Keep my changes: the member's edit stays what goes; the newer answer only
@@ -775,7 +793,7 @@ export function showNewAnswer(workspaceId: string): void {
 export function setOnlySelection(workspaceId: string, on: boolean): void {
   const c = idleComposer(workspaceId);
   if (!c || c.edited !== undefined || c.newer || !c.selection) return;
-  useCompare.getState().patchComposer(workspaceId, { onlySelection: on });
+  useCompare.getState().patchComposer(workspaceId, { onlySelection: on, cutKnown: false });
 }
 
 /** The guard's own marker for "this press is no longer wanted": nothing is
@@ -794,6 +812,12 @@ const sameParts = (a: Composer, b: Composer) => {
   return passedAnswer(a) === passedAnswer(b) && a.ask === b.ask && a.note === b.note && a.from === b.from && qa?.text === qb?.text && qa?.cut === qb?.cut;
 };
 
+/** Review 2 (S2-1): the preview is asked for with the question on, and for
+ *  the member's own text (an edit or a selection), whose cut it tells. */
+function previewWanted(c: Composer): boolean {
+  return questionParts(c) !== null || c.edited !== undefined || selectionOn(c);
+}
+
 /** 1.179.0: the composer's preview of the question as it will go, from
  *  `compare_prepare_paste` with the same parts a press sends (debounced),
  *  only while the switch is on. The write prepares again; nothing here is
@@ -807,7 +831,7 @@ export function refreshPreview(workspaceId: string): void {
   previewSeq.set(workspaceId, seq);
   const c0 = useCompare.getState().byWorkspace[workspaceId]?.composer;
   if (!c0) return;
-  if (!questionParts(c0)) {
+  if (!previewWanted(c0)) {
     if (c0.preview) useCompare.getState().patchComposer(workspaceId, { preview: null });
     return;
   }
@@ -816,8 +840,8 @@ export function refreshPreview(workspaceId: string): void {
     setTimeout(() => {
       previewTimers.delete(workspaceId);
       const c = useCompare.getState().byWorkspace[workspaceId]?.composer;
+      if (!c || !previewWanted(c)) return;
       const question = questionParts(c);
-      if (!c || !question) return;
       comparePreparePaste(pasteParts(c.from, c.ask, passedAnswer(c), c.note, question)).then(
         (preview) => {
           if (previewSeq.get(workspaceId) !== seq) return;

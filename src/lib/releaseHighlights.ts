@@ -52,7 +52,7 @@ export const FIRST_HIGHLIGHTS = "1.167.0";
 
 /** Newest first. Every release from 1.167.0 on has one. */
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
-  // 1.181.0: proposed 2026-12-09, waiting for the owner's approval.
+  // 1.181.0: approved by the owner, 2026-12-09.
   {
     version: "1.181.0",
     date: "2026-12-09",

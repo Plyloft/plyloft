@@ -242,8 +242,21 @@ export function selectionText(raw: string | null | undefined): string | null {
   while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop();
   if (lines.length === 0) return null;
   const lead = (l: string) => l.length - l.trimStart().length;
-  const indent = Math.min(...lines.filter((l) => l.trim() !== "").map(lead));
+  // A loop, not `Math.min(...)`: a whole scrollback selected is more lines
+  // than a call takes arguments (review 2, S3-2).
+  let indent = Number.POSITIVE_INFINITY;
+  for (const l of lines) if (l.trim() !== "") indent = Math.min(indent, lead(l));
   return lines.map((l) => l.slice(Math.min(indent, lead(l)))).join("\n");
+}
+
+/** The relay's cap, as `compare.rs` (`RELAY_CAP`) holds it: a text this long
+ *  or longer is cut whatever its frame. */
+export const COMPARE_RELAY_CAP = 16_000;
+
+/** Nothing would be left to pass once the backend cleans it (blanks and
+ *  control or format characters only): the buttons stay off (review 2, S3-1). */
+export function blankPass(text: string): boolean {
+  return text.replace(/[\p{Cc}\p{Cf}\s]/gu, "") === "";
 }
 
 export type GateAction = "send" | "put";

@@ -25,7 +25,7 @@ import { liveWorking } from "./tileScreen.ts";
 import { questionFor, questionReasonWords, type QuestionState } from "./compareView.ts";
 import type { CompareTurnAsks } from "./compareIpc.ts";
 import { PROJECT_PLACE, pairTileOrder, pairsOf, placeOfCwd, placesOf } from "./compareView.ts";
-import { editBase, passedAnswer, selectionOn, selectionText } from "./compareView.ts";
+import { COMPARE_RELAY_CAP, blankPass, editBase, passedAnswer, selectionOn, selectionText } from "./compareView.ts";
 import { STALE_OPEN_QUIET_MS, answerToPass, heldIsProvisional, heldLapsed, heldOffered, nextHeld, openTurnStale, passDropped, type ReturnHeld } from "./compareView.ts";
 
 const NOW = 10_000_000;
@@ -1135,5 +1135,19 @@ console.log("compareView two pairs: ok");
   assert.equal(W.selectedCharsWords(1102), "1,102 characters selected");
   assert.equal(W.COMPARE_NO_QUESTION_WITH_SELECTION, "Your question isn't added to a selection.");
   assert.equal(W.COMPARE_SELECTED_TEXT, "selected text");
+}
+{
+  // Review 2, S3-2: a whole scrollback selected (more lines than a call takes
+  // arguments) is tidied, not thrown on.
+  const many = Array.from({ length: 120_000 }, (_, i) => `  line ${i}`).join("\n");
+  const got = selectionText(many);
+  assert.ok(got !== null && got.startsWith("line 0\nline 1\n"));
+  // S3-1: blanks, control and format characters only: nothing to pass.
+  assert.equal(blankPass(""), true);
+  assert.equal(blankPass(" \n\t\u001b[\u200b"), false, "a visible `[` is text");
+  assert.equal(blankPass(" \n\t\u001b\u200b\u202e\r"), true);
+  assert.equal(blankPass(" a "), false);
+  // S2-1: the frontend's cap is the backend's RELAY_CAP.
+  assert.equal(COMPARE_RELAY_CAP, 16_000);
 }
 console.log("compareView edit and selection: ok");

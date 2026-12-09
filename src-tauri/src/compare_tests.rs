@@ -1728,3 +1728,12 @@ fn an_edit_emptied_to_blanks_and_controls_pastes_nothing() {
     let text = prepare_paste(&parts("\x1b[201~", None));
     assert_eq!(text, " Here is the other AI's answer.\n\nFrom Claude:\n[201~");
 }
+
+/// Review 2 (S2-1): the window says an edit or selection of this length or
+/// more goes cut (`COMPARE_RELAY_CAP` in `compareView.ts`); the two must agree.
+#[test]
+fn the_relay_cap_is_the_one_the_window_counts_with() {
+    assert_eq!(RELAY_CAP, 16_000);
+    // A text of exactly the cap is cut: the frame and the leading space need room.
+    assert!(prepare(&PasteParts { answer: "a".repeat(16_000), from_label: "F".into(), ..Default::default() }).answer_cut);
+}

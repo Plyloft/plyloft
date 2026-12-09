@@ -10,6 +10,7 @@ import { useWorkspaces, type Workspace } from "../store/workspaceStore";
 import { useUi } from "../store/uiStore";
 import { registerTileScreen, registerTileSelection, type TileScreenNow } from "../lib/tileScreen";
 import type { CompareAnswer, ComparePreparedPaste } from "../lib/compareIpc";
+import { editAnswer } from "../store/compareActions";
 import { act, renderUi, screen, waitFor } from "./render";
 
 vi.mock("../components/Terminal", () => ({ Terminal: () => <div data-testid="terminal" /> }));
@@ -96,7 +97,10 @@ function setup(read: () => CompareAnswer = () => answer) {
   }
   const fixtures = {
     compare_tile_answer: ({ ptyId }: { ptyId: string }) => (ptyId === "pty-claude" ? read() : none),
-    compare_prepare_paste: ({ parts }: { parts: Parts }) => prep(`PREPARED: ${parts.answer}${parts.question ? " +Q" : ""}`),
+    // The backend cuts an answer longer than 15,950 characters (its frame
+    // takes the rest of the 16,000).
+    compare_prepare_paste: ({ parts }: { parts: Parts }) =>
+      prep(`PREPARED: ${parts.answer}${parts.question ? " +Q" : ""}`, { answerCut: [...parts.answer].length > 15_950 }),
     tile_screen_block: () => null,
     pty_write: () => undefined,
   };
@@ -343,5 +347,112 @@ describe("memory only", () => {
     } finally {
       for (const s of spies) s.mockRestore();
     }
+  });
+});
+
+// ── Review 2: S2-1 (a cut is said), S3-1 (a blank edit), S3-4 (Esc in the field) ──
+
+describe("what goes is never cut in silence (review 2, S2-1)", () => {
+  const CUT = "Cut at 16,000 characters.";
+
+  it("a selection at or over the cap shows the cut words at once; the pass goes cut and the history says so", async () => {
+    const t = setup();
+    t.selected[t.claude.id] = "x".repeat(20_000);
+    await open(t);
+    expect(screen.queryByText(CUT)).toBeNull();
+    await t.user.click(screen.getByRole("switch", { name: "Only the text selected in Claude's tile" }));
+    expect(screen.getByText(CUT)).toBeTruthy();
+    expect(screen.getByText("20,000 characters selected")).toBeTruthy();
+    await t.user.click(screen.getByRole("button", { name: /Put it in its box/ }));
+    await waitFor(() => expect(t.written()).toHaveLength(1));
+    expect(useCompare.getState().byWorkspace[WS].history[0]).toMatchObject({ selected: true, cut: true });
+  });
+
+  it("a selection the frame makes the backend cut: the first press stops and says so, the next passes it cut", async () => {
+    const t = setup();
+    t.selected[t.claude.id] = "y".repeat(15_990);
+    await open(t);
+    await t.user.click(screen.getByRole("switch", { name: "Only the text selected in Claude's tile" }));
+    await t.user.click(screen.getByRole("button", { name: /Send to Codex/ }));
+    expect((await screen.findByRole("alert")).textContent).toBe(CUT);
+    expect(t.written()).toHaveLength(0);
+    // The words stay by the count, and the next press passes it.
+    expect(screen.getAllByText(CUT).length).toBeGreaterThanOrEqual(1);
+    await t.user.click(screen.getByRole("button", { name: /Send to Codex/ }));
+    await waitFor(() => expect(t.written()).toHaveLength(1));
+    expect(useCompare.getState().byWorkspace[WS].history[0]).toMatchObject({ selected: true, cut: true });
+  });
+
+  it("an edit over the cap shows the cut words and is recorded cut; a short one is not", async () => {
+    const t = setup();
+    await open(t);
+    await t.user.click(screen.getByRole("button", { name: "Edit" }));
+    act(() => editAnswer(WS, "z".repeat(17_000)));
+    expect(screen.getByText("17,000 characters · edited")).toBeTruthy();
+    expect(screen.getByText(CUT)).toBeTruthy();
+    act(() => editAnswer(WS, "short"));
+    expect(screen.queryByText(CUT)).toBeNull();
+    act(() => editAnswer(WS, "z".repeat(17_000)));
+    await t.user.click(screen.getByRole("button", { name: /Put it in its box/ }));
+    await waitFor(() => expect(t.written()).toHaveLength(1));
+    expect(useCompare.getState().byWorkspace[WS].history[0]).toMatchObject({ edited: true, cut: true });
+  });
+
+  it("a pass that isn't cut is recorded not cut", async () => {
+    const t = setup();
+    t.selected[t.claude.id] = "A short piece";
+    await open(t);
+    await t.user.click(screen.getByRole("switch", { name: "Only the text selected in Claude's tile" }));
+    await t.user.click(screen.getByRole("button", { name: /Put it in its box/ }));
+    await waitFor(() => expect(t.written()).toHaveLength(1));
+    expect(useCompare.getState().byWorkspace[WS].history[0].cut).toBe(false);
+  });
+});
+
+describe("a blank edit and Esc in the field (review 2, S3-1, S3-4)", () => {
+  it("an edit left blank, or blanks and control characters only, keeps Send and Put off, with no wrong sentence", async () => {
+    const t = setup();
+    await open(t);
+    await t.user.click(screen.getByRole("button", { name: "Edit" }));
+    await t.user.clear(screen.getByRole("textbox", { name: "Edit" }));
+    expect((screen.getByRole("button", { name: /Send to Codex/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: /Put it in its box/ }) as HTMLButtonElement).disabled).toBe(true);
+    act(() => editAnswer(WS, " \n\u001b\u200b\t "));
+    expect((screen.getByRole("button", { name: /Send to Codex/ }) as HTMLButtonElement).disabled).toBe(true);
+    // ⌘/Ctrl+Enter is no press either.
+    await t.user.keyboard("{Meta>}{Enter}{/Meta}{Control>}{Enter}{/Control}");
+    expect(t.written()).toHaveLength(0);
+    expect(screen.queryByText(/didn't reach/)).toBeNull();
+    await t.user.click(screen.getByRole("button", { name: "Undo my changes" }));
+    expect((screen.getByRole("button", { name: /Put it in its box/ }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("Esc in the field with changes closes the field and keeps the edit; Esc again closes the composer", async () => {
+    const t = setup();
+    await open(t);
+    await t.user.click(screen.getByRole("button", { name: "Edit" }));
+    await t.user.type(screen.getByRole("textbox", { name: "Edit" }), " (mine)");
+    await t.user.keyboard("{Escape}");
+    expect(screen.queryByRole("textbox", { name: "Edit" })).toBeNull();
+    expect(screen.getByText(/· edited/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Undo my changes" })).toBeTruthy();
+    const note = screen.getByPlaceholderText("Add a note of your own (optional)");
+    expect(document.activeElement).toBe(note);
+    // Shown again, the field holds the edit.
+    await t.user.click(screen.getByRole("button", { name: "Show" }));
+    expect((screen.getByRole("textbox", { name: "Edit" }) as HTMLTextAreaElement).value).toBe(`${ANSWER} (mine)`);
+    note.focus();
+    await t.user.keyboard("{Escape}");
+    expect(screen.queryByPlaceholderText("Add a note of your own (optional)")).toBeNull();
+    expect(t.written()).toHaveLength(0);
+  });
+
+  it("Esc in the field with no change closes the composer, as before", async () => {
+    const t = setup();
+    await open(t);
+    await t.user.click(screen.getByRole("button", { name: "Edit" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Edit" })));
+    await t.user.keyboard("{Escape}");
+    expect(screen.queryByPlaceholderText("Add a note of your own (optional)")).toBeNull();
   });
 });
