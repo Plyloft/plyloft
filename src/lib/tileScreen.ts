@@ -108,6 +108,30 @@ export function registerTileScreen(
   };
 }
 
+const selectionReaders = new Map<string, () => string>();
+
+/** 1.181.0 Compare (item 11): the tile's terminal can say what text the
+ *  member selected in it (xterm's own selection, not the page's) until the
+ *  returned function is called. */
+export function registerTileSelection(tileId: string, read: () => string): () => void {
+  selectionReaders.set(tileId, read);
+  return () => {
+    if (selectionReaders.get(tileId) === read) selectionReaders.delete(tileId);
+  };
+}
+
+/** The text selected in the tile now, raw as xterm gives it; null when there
+ *  is none or no live terminal can say. Read only at the press that opens
+ *  Compare's composer; never kept here, never logged. */
+export function tileSelectionNow(tileId: string): string | null {
+  try {
+    const text = selectionReaders.get(tileId)?.() ?? "";
+    return text === "" ? null : text;
+  } catch {
+    return null;
+  }
+}
+
 /** When the tile last printed (epoch ms), or null when not known. */
 export function tileLastOutputAt(tileId: string): number | null {
   try {

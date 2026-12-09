@@ -1,4 +1,5 @@
 import { ptyWrite, terminalTileNamePassed } from "../ipc";
+import { typableName } from "./renameGate";
 
 /**
  * Terminals block P2, walk of blocks A+B: the member's name typed into the
@@ -15,7 +16,8 @@ export async function passNameToCli(
   name: string,
   wait: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
 ): Promise<void> {
-  const clean = name.replace(/[\r\n]/g, " ");
+  const clean = typableName(name);
+  if (!clean) return;
   const enc = new TextEncoder();
   try {
     await ptyWrite(ptyId, enc.encode(`/rename ${clean}`));

@@ -25,6 +25,7 @@ import { liveWorking } from "./tileScreen.ts";
 import { questionFor, questionReasonWords, type QuestionState } from "./compareView.ts";
 import type { CompareTurnAsks } from "./compareIpc.ts";
 import { PROJECT_PLACE, pairTileOrder, pairsOf, placeOfCwd, placesOf } from "./compareView.ts";
+import { editBase, passedAnswer, selectionOn, selectionText } from "./compareView.ts";
 import { STALE_OPEN_QUIET_MS, answerToPass, heldIsProvisional, heldLapsed, heldOffered, nextHeld, openTurnStale, passDropped, type ReturnHeld } from "./compareView.ts";
 
 const NOW = 10_000_000;
@@ -1089,3 +1090,50 @@ console.log("compareView include my question: ok");
   assert.equal(W.COMPARE_CROSS_PLACE, "To compare two pairs, keep each pair's Claude and Codex tiles in one place: the project folder or a copy.");
 }
 console.log("compareView two pairs: ok");
+
+// ── 1.181.0 (items 10, 11): Edit, and only the selection ─────────────────
+{
+  // What goes: the edit, else the selection with its switch on, else the answer.
+  const c = { answer: "The answer", selection: "A piece", onlySelection: false };
+  assert.equal(passedAnswer(c), "The answer");
+  assert.equal(passedAnswer({ ...c, onlySelection: true }), "A piece");
+  assert.equal(passedAnswer({ ...c, onlySelection: true, edited: "My piece" }), "My piece");
+  assert.equal(passedAnswer({ ...c, edited: "" }), "", "an edit emptied is still the edit (the backend gives nothing to paste)");
+  // The switch counts only with a selection to pass.
+  assert.equal(selectionOn({ selection: null, onlySelection: true }), false);
+  assert.equal(selectionOn({ selection: "", onlySelection: true }), false);
+  assert.equal(editBase({ answer: "A", selection: null, onlySelection: true }), "A");
+
+  // The selection, tidied the least: markers made blank, the shared indent
+  // and trailing spaces off, blank lines at the ends dropped, CRLF as LF.
+  assert.equal(selectionText(null), null);
+  assert.equal(selectionText(""), null);
+  assert.equal(selectionText("  \r\n \n"), null);
+  assert.equal(
+    selectionText("⏺ Review of src/export/csv.ts   \r\n\r\n  Two problems, one note.\r\n"),
+    "Review of src/export/csv.ts\n\nTwo problems, one note.",
+  );
+  assert.equal(
+    selectionText("  1. Titles with a comma break the row: wrap\n     every field in quotes\n  2. An empty board"),
+    "1. Titles with a comma break the row: wrap\n   every field in quotes\n2. An empty board",
+  );
+  assert.equal(selectionText("  ⎿  Read 12 lines\n● Done"), "   Read 12 lines\nDone");
+  // A marker inside a line is text: only a line's start is tidied.
+  assert.equal(selectionText("a ⏺ b"), "a ⏺ b");
+  // Control characters are the backend's to take out: kept here as read.
+  assert.equal(selectionText("x\u001b[201~y"), "x\u001b[201~y");
+
+  // The words (S70–S79), exactly as approved.
+  assert.equal(W.COMPARE_EDIT, "Edit");
+  assert.equal(W.COMPARE_UNDO_EDIT, "Undo my changes");
+  assert.equal(W.COMPARE_EDITED, "edited");
+  assert.equal(W.answeredAgainEditedWords("claude"), "You changed this answer, and Claude answered again. Keep your changes, or show the new answer.");
+  assert.equal(W.COMPARE_KEEP_EDIT, "Keep my changes");
+  assert.equal(W.COMPARE_SHOW_NEW, "Show the new answer");
+  assert.equal(W.onlySelectionWords("claude"), "Only the text selected in Claude's tile");
+  assert.equal(W.selectedCharsWords(171), "171 characters selected");
+  assert.equal(W.selectedCharsWords(1102), "1,102 characters selected");
+  assert.equal(W.COMPARE_NO_QUESTION_WITH_SELECTION, "Your question isn't added to a selection.");
+  assert.equal(W.COMPARE_SELECTED_TEXT, "selected text");
+}
+console.log("compareView edit and selection: ok");

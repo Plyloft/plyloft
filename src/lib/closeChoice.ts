@@ -25,6 +25,11 @@ export interface RunningCounts {
    *  permission prompt, a question, a chat's approval. Only the quit guard
    *  counts them (`workingNow`); 0 or absent elsewhere. */
   waiting?: number;
+  /** 1.181.0 (owner, 2026-12-09, S60): how many of `waiting` wait only on
+   *  their usage limit — a tile at Claude's or Codex's limit, a Builder
+   *  stopped at it. Part of `waiting`, never on top of it: `busyForUpdate`
+   *  is unchanged. Only `workingNow` counts them. */
+  limited?: number;
   /** Live shell tiles. */
   terminals: number;
   /** Agent runs in flight. */

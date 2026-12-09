@@ -69,8 +69,9 @@ import { useCompare } from "../store/compareStore";
 import { tileSwitching } from "../store/continueOnActions";
 import { comparePassNow } from "../store/compareActions";
 import { effectiveCenterMode, useUi } from "../store/uiStore";
-import { codexScreenFacts, liveScreenFacts, noteTileInput, registerTileScreen, screenShape, workStamp } from "../lib/tileScreen";
+import { codexScreenFacts, liveScreenFacts, noteTileInput, registerTileScreen, registerTileSelection, screenShape, workStamp } from "../lib/tileScreen";
 import { inputRowCells } from "../lib/inputRow";
+import { renameMayType } from "../lib/renameGate";
 import { DictationController } from "../lib/dictationController";
 import {
   FRESH_SCAN_MEMORY,
@@ -602,6 +603,11 @@ export function Terminal({
             lastInputAt = Date.now();
           })
         : null;
+    // 1.181.0 Compare (item 11): the text the member selected in this tile,
+    // read only at the press that opens the composer (never stored or logged
+    // here).
+    const unregisterSelection =
+      screenTileId && vendor ? registerTileSelection(screenTileId, () => (term.hasSelection() ? term.getSelection() : "")) : null;
     const PROMPT_BOX_SETTLE_MS = 700;
     const PROMPT_BOX_TAIL_ROWS = 20;
     const schedulePromptBoxScan = () => {
@@ -662,11 +668,12 @@ export function Terminal({
             .catch(() => useTiles.getState().markQuestion(id, decision ? "decision" : null));
         }
         // 1.181.0: Claude's grey suggestion after a turn (or its `Try "…"`
-        // placeholder) is not the member's text: with the input row's cells
-        // read and nothing on it drawn plain, the name is typed now, not at
-        // the next restart. Where the cells can't be read, text alone
-        // decides, as before (`draftNow` is true then).
-        if (idleNow && !draftNow) {
+        // placeholder) is not the member's text: the name is typed over it
+        // now, not at the next restart. Only an empty row or one holding
+        // only that grey text (`renameMayType`, review S1-2): never a paste
+        // or image placeholder, a character under the cursor, or a row
+        // whose cells can't be read.
+        if (idleNow && renameMayType(emptyNow, cells)) {
           const name = useTiles.getState().takePendingCliRename(ptyId);
           if (name) {
             // Round 8 (review M2): the member's rename typed for them is their input.
@@ -1060,6 +1067,7 @@ export function Terminal({
       pty?.close();
       dictation?.dispose();
       unregisterScreen?.();
+      unregisterSelection?.();
       term.textarea?.removeEventListener("blur", onDictationBlur);
       if (promptBoxTimer) clearTimeout(promptBoxTimer);
       unsubPendingRename();

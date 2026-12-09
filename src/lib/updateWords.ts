@@ -9,7 +9,9 @@
  */
 
 import type { RunningCounts } from "./closeChoice.ts";
-import { NOTHING_STOPS, waitingLine, workingLine, workingTotal } from "./quitGuard.ts";
+import { NOTHING_STOPS, limitLine, unsavedLine, waitingLine, workingLine, workingTotal } from "./quitGuard.ts";
+import { IDLE_FOR_MS } from "./updateIdle.ts";
+import type { IdleFacts } from "./updateIdle.ts";
 import type { UxError } from "./uxError.ts";
 import type { UpdatePhase } from "./updateFlow.ts";
 
@@ -42,6 +44,9 @@ export function updateConfirmBody(working: RunningCounts, open: RunningCounts): 
   }
   const asking = waitingLine(working);
   if (asking) parts.push(`${asking.charAt(0).toUpperCase()}${asking.slice(1)}: the question is left unanswered.`);
+  // 1.181.0 (S60): a session at its usage limit asks nothing; it is named.
+  const limited = limitLine(working);
+  if (limited) parts.push(`${capitalized(limited)}.`);
   const closing = [
     counted(open.sessions, "open session", "open sessions"),
     counted(open.terminals, "terminal", "terminals"),
@@ -71,17 +76,56 @@ export function scheduledRowText(version: string): string {
   return `Plyloft ${version} installs when your work is done`;
 }
 
+/** What the "Waiting: …" line reads beside the work: the facts the idle
+ *  look reads (`IdleFacts`). `modalOpen` here is a sheet other than the
+ *  Settings shell (the caller tells them apart); `shellCommands` may be the
+ *  idle look's last answer (it is read every 15 s, not every 2 s). */
+export type WaitFacts = Partial<Omit<IdleFacts, "working">>;
+
+/** `a command is running in a terminal`, `commands are running in 2
+ *  terminals` (S61): a shell that can't say counts as running, as the idle
+ *  look counts it. */
+function shellLine(commands: readonly (boolean | null)[] | undefined): string | null {
+  const n = (commands ?? []).filter((c) => c !== false).length;
+  if (n <= 0) return null;
+  return n === 1 ? "a command is running in a terminal" : `commands are running in ${n} terminals`;
+}
+
+/** `1 session has text you haven't sent` (S62). */
+function draftLine(n: number | undefined): string | null {
+  if (!n || n <= 0) return null;
+  return n === 1 ? "1 session has text you haven't sent" : `${n} sessions have text you haven't sent`;
+}
+
 /**
  * 1.176.4 (owner, 2026-11-23): why a scheduled update still waits, in one
  * line — the quit sheet's own words for the same states (`workingLine`,
  * `waitingLine`, joined as its lede joins them), so the two never disagree.
- * Null when no work in flight and no session waiting holds it.
+ * 1.181.0 (owner, 2026-12-09, S60–S69): every reason the idle look waits on
+ * (`idleBlocker`) gets its words — a session at its usage limit apart from
+ * one that asks, the unsaved files, a shell running a command, text not sent,
+ * Settings, Setup, the command palette, a sheet (the quit sheet is one), the
+ * window not in front — and "you used Plyloft in the last 2 minutes" only
+ * when nothing else holds it. Null when nothing does.
  */
-export function updateWaitLine(working: RunningCounts): string | null {
+export function updateWaitLine(working: RunningCounts, facts: WaitFacts = {}): string | null {
+  const sheet = facts.quitAsk === true || facts.modalOpen === true;
   const lines = [
     workingTotal(working) > 0 ? workingLine(working) : null,
     waitingLine(working),
+    limitLine(working),
+    unsavedLine(facts.dirtyFiles ?? 0),
+    shellLine(facts.shellCommands),
+    draftLine(facts.drafts),
+    facts.settingsOpen ? "Settings is open" : null,
+    facts.setupOpen ? "Setup is open" : null,
+    facts.paletteOpen ? "the command palette is open" : null,
+    sheet ? "a sheet is open" : null,
+    facts.windowInFront === false ? "Plyloft's window isn't in front" : null,
   ].filter((l): l is string => l !== null);
+  if (lines.length === 0 && facts.now !== undefined && facts.lastInputAt !== undefined) {
+    if (facts.now - facts.lastInputAt < IDLE_FOR_MS) lines.push("you used Plyloft in the last 2 minutes");
+  }
   if (lines.length === 0) return null;
   return `Waiting: ${lines.join(" · ")}.`;
 }

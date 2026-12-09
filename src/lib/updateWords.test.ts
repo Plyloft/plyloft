@@ -12,6 +12,7 @@ import {
   whenDoneHint,
 } from "./updateWords.ts";
 import { quitSheetWords } from "./quitGuard.ts";
+import { IDLE_FOR_MS } from "./updateIdle.ts";
 
 const c = (over: Partial<RunningCounts>): RunningCounts => ({ ...NOTHING_RUNNING, ...over });
 
@@ -97,6 +98,65 @@ assert.equal(
 for (const counts of [c({ waiting: 1 }), c({ waiting: 3 }), c({ sessions: 1 }), c({ sessions: 2, waiting: 1, runs: 1 })]) {
   const lede = quitSheetWords({ files: [], working: counts }, "update", { askWorking: true, workingAcknowledged: false }).lede;
   assert.equal(updateWaitLine(counts), `Waiting: ${lede.charAt(0).toLowerCase()}${lede.slice(1)}`);
+}
+
+// 1.181.0 (owner, 2026-12-09, S60): a session at its usage limit is named
+// apart from one that asks — the same words as the quit sheet's.
+assert.equal(updateWaitLine(c({ waiting: 1, limited: 1 })), "Waiting: 1 session is at its usage limit.");
+assert.equal(updateWaitLine(c({ waiting: 2, limited: 2 })), "Waiting: 2 sessions are at their usage limit.");
+assert.equal(
+  updateWaitLine(c({ waiting: 2, limited: 1 })),
+  "Waiting: 1 session asks you something · 1 session is at its usage limit.",
+);
+for (const counts of [c({ waiting: 1, limited: 1 }), c({ waiting: 3, limited: 2 }), c({ sessions: 1, waiting: 2, limited: 1 })]) {
+  const lede = quitSheetWords({ files: [], working: counts }, "update", { askWorking: true, workingAcknowledged: false }).lede;
+  assert.equal(updateWaitLine(counts), `Waiting: ${lede.charAt(0).toLowerCase()}${lede.slice(1)}`);
+}
+// The update sheet names the limit too, and never as a question.
+{
+  const body = updateConfirmBody(c({ waiting: 1, limited: 1 }), c({ sessions: 1 }));
+  assert.match(body, / 1 session is at its usage limit\. /);
+  assert.doesNotMatch(body, /asks you something/);
+}
+
+// 1.181.0 (S61–S69): every other reason the idle look waits on, one each.
+{
+  const none = NOTHING_RUNNING;
+  const line = (facts: Parameters<typeof updateWaitLine>[1]) => updateWaitLine(none, facts);
+  assert.equal(line({ dirtyFiles: 1 }), "Waiting: 1 file has unsaved changes.");
+  assert.equal(line({ dirtyFiles: 2 }), "Waiting: 2 files have unsaved changes.");
+  assert.equal(line({ shellCommands: [true] }), "Waiting: a command is running in a terminal.");
+  // A shell that can't say counts as running; one at its prompt doesn't.
+  assert.equal(line({ shellCommands: [null, false] }), "Waiting: a command is running in a terminal.");
+  assert.equal(line({ shellCommands: [true, null, false] }), "Waiting: commands are running in 2 terminals.");
+  assert.equal(line({ shellCommands: [false] }), null);
+  assert.equal(line({ drafts: 1 }), "Waiting: 1 session has text you haven't sent.");
+  assert.equal(line({ drafts: 2 }), "Waiting: 2 sessions have text you haven't sent.");
+  assert.equal(line({ settingsOpen: true }), "Waiting: Settings is open.");
+  assert.equal(line({ setupOpen: true }), "Waiting: Setup is open.");
+  assert.equal(line({ paletteOpen: true }), "Waiting: the command palette is open.");
+  assert.equal(line({ modalOpen: true }), "Waiting: a sheet is open.");
+  // The quit sheet is a sheet like the others (owner: no words of its own),
+  // and a sheet is said once.
+  assert.equal(line({ quitAsk: true }), "Waiting: a sheet is open.");
+  assert.equal(line({ quitAsk: true, modalOpen: true }), "Waiting: a sheet is open.");
+  assert.equal(line({ windowInFront: false }), "Waiting: Plyloft's window isn't in front.");
+  assert.equal(line({ windowInFront: true }), null);
+  // S69: used in the last 2 minutes, only when nothing else holds it.
+  const now = 10_000_000;
+  assert.equal(line({ now, lastInputAt: now - 1_000 }), "Waiting: you used Plyloft in the last 2 minutes.");
+  assert.equal(line({ now, lastInputAt: now - IDLE_FOR_MS - 1 }), null);
+  assert.equal(line({ now, lastInputAt: now - 1_000, settingsOpen: true }), "Waiting: Settings is open.");
+  assert.equal(updateWaitLine(c({ sessions: 1 }), { now, lastInputAt: now - 1_000 }), "Waiting: 1 session is working.");
+  assert.equal(
+    updateWaitLine(c({ waiting: 1, limited: 1 }), { now, lastInputAt: now - 1_000 }),
+    "Waiting: 1 session is at its usage limit.",
+  );
+  // Several at once, in the idle look's order (the mockup's last row).
+  assert.equal(
+    updateWaitLine(c({ sessions: 1, waiting: 1, limited: 1 }), { shellCommands: [true], windowInFront: true }),
+    "Waiting: 1 session is working · 1 session is at its usage limit · a command is running in a terminal.",
+  );
 }
 
 console.log("updateWords tests passed");

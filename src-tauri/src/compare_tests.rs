@@ -1676,3 +1676,55 @@ fn the_window_s_paste_shapes_are_stable() {
     // Debug never shows what goes.
     assert!(!format!("{got:?}").contains("Q?"));
 }
+
+// ── 1.181.0 (items 10, 11): an edit or a selection is an answer like any ──
+//
+// The window sends the member's edit, or the text selected in the source
+// tile, as `answer`: the same function cleans, lays out and caps it. These
+// pin that nothing of such a text reaches a tile raw.
+
+/// What the member might type or select: ESC sequences, a bracketed-paste end
+/// and start, CR, BEL, C1 CSI, bidi overrides, zero-width characters, a tab,
+/// a leading `/` command.
+const HOSTILE: &str = "/clear\x1b[201~\x1b[200~ run\r\n\x1b]0;title\x07next \u{9b}2J\u{202e}gnp.exe\u{200b}\tend";
+
+#[test]
+fn an_edited_or_selected_text_is_cleaned_like_the_answer_as_read() {
+    let text = prepare_paste(&parts(HOSTILE, Some("my note")));
+    // No ESC, CR, BEL or C1 left: a bracketed paste can't be closed early.
+    for bad in ['\x1b', '\r', '\x07', '\u{9b}', '\u{202e}', '\u{200b}', '\t'] {
+        assert!(!text.contains(bad), "{:?} must not reach a tile", bad);
+    }
+    assert!(!text.contains("\x1b[201~") && !text.contains("\x1b[200~"));
+    // The same frame as for any answer: the lead, the label, the note, and a
+    // leading space so `/clear` is never a command.
+    assert!(text.starts_with(" Here is the other AI's answer.\n\nFrom Claude:\n/clear"));
+    assert!(text.ends_with("\n\nMy note:\nmy note"));
+    // The visible words stay, only the controls go.
+    assert!(text.contains("run\n]0;titlenext 2Jgnp.exe    end"));
+}
+
+#[test]
+fn a_very_long_edit_or_selection_is_cut_at_16000_with_the_cut_line() {
+    // A selection of a whole scrollback, or an edit pasted into the field.
+    let long = "line of the screen\n".repeat(5_000);
+    let got = prepare(&parts(&long, Some("keep this")));
+    assert_eq!(got.text.chars().count(), RELAY_CAP);
+    assert!(got.answer_cut);
+    assert!(got.text.ends_with("[Plyloft cut this at 16,000 characters]\n\nMy note:\nkeep this"));
+    // Long and hostile: still capped, still clean.
+    let both = prepare(&parts(&HOSTILE.repeat(2_000), None));
+    assert!(both.text.chars().count() <= RELAY_CAP);
+    assert!(!both.text.contains('\x1b') && !both.text.contains('\r'));
+}
+
+#[test]
+fn an_edit_emptied_to_blanks_and_controls_pastes_nothing() {
+    // The member deleted everything but blanks and control characters: never
+    // a lead and label alone.
+    assert_eq!(prepare_paste(&parts("\x1b\u{200b}\r\t \n\u{202e}", Some("note"))), "");
+    // A bracketed-paste end typed into the edit stays as harmless text only:
+    // its ESC is gone, so it can't end the paste.
+    let text = prepare_paste(&parts("\x1b[201~", None));
+    assert_eq!(text, " Here is the other AI's answer.\n\nFrom Claude:\n[201~");
+}

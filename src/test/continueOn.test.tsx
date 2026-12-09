@@ -956,6 +956,36 @@ describe("the name after Continue on", () => {
     expect(pending()).toEqual([null, null, null]);
     spy.mockRestore();
   });
+
+  it("drops an automatic name still waiting when Claude moves to a conversation that isn't the copy (/clear)", async () => {
+    stopTileTitlesForTests();
+    let id = "";
+    act(() => {
+      const t = useTiles.getState().addClaudeTile(ws.id, ws.cwd, { cliSessionId: "conv-1", account: "acct0001" });
+      id = t.id;
+      useTiles.getState().setTitleLabel(t.id, NAME, "auto");
+      useTiles.getState().setPtyId(t.id, "pty-w");
+      passNameAfterContinueOn(t.id);
+    });
+    let look: Record<string, unknown> = { rowId: "r1", title: NAME, titleSource: "first-message", cliSessionId: "conv-2", followed: true, conversationNamed: false, continued: true };
+    const { tauri } = renderUi(<div />, { fixtures: { terminal_tile_title: () => look, terminal_tile_rename: null } });
+    tauri.allowUnhandled();
+    let clock = Date.now();
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    await act(async () => {
+      await lookForTileTitles();
+    });
+    // Queued; the member is typing, so it waits.
+    expect(tiles().find((t) => t.id === id)?.pendingCliRename).toBe(NAME);
+    // They send `/clear`: a new conversation, not the copy.
+    look = { rowId: "r2", title: null, titleSource: null, cliSessionId: "conv-3", followed: true, conversationNamed: false, continued: false };
+    clock += 60_000;
+    await act(async () => {
+      await lookForTileTitles();
+    });
+    expect(tiles().find((t) => t.id === id)?.pendingCliRename).toBeUndefined();
+    spy.mockRestore();
+  });
 });
 
 describe("a press never ends in silence", () => {

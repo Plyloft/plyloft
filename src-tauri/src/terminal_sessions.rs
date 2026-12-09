@@ -342,7 +342,7 @@ impl Store {
     }
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
@@ -442,6 +442,8 @@ pub fn record_start_on(
         (true, ())
     })?;
     guard.live.insert(pty_id.to_string(), (path, id.clone()));
+    // 1.181.0 (review S2-2): its Claude's session file is no older.
+    spawned().lock().entry(pty_id.to_string()).or_insert_with(now_ms);
     Ok(id)
 }
 
@@ -449,6 +451,7 @@ pub fn record_start_on(
 /// the PTY was not a recorded tile.
 pub fn record_end(pty_id: &str) {
     entered().lock().remove(pty_id);
+    spawned().lock().remove(pty_id);
     let mut guard = store().lock();
     let Some((path, row_id)) = guard.live.remove(pty_id) else { return };
     let at = now_ms();
@@ -787,33 +790,78 @@ impl CliHomes {
 /// 1.181.0: `pid` is the PTY's own child; when Claude runs as a process under
 /// it (a launcher on Windows, a relaunch), the file is that process's
 /// ([`resolve_claude_pid`], the tile's folder `cwd`).
-fn claude_current_session(homes: &CliHomes, account: Option<&str>, pid: Option<u32>, cwd: &Path) -> Option<String> {
+fn claude_current_session(homes: &CliHomes, account: Option<&str>, pid: Option<u32>, cwd: &Path, since: Option<i64>) -> Option<String> {
     let sessions = homes.claude_for(account)?.join("sessions");
     let root = pid?;
-    let pid = resolve_claude_pid(&sessions, root, cwd, || crate::pty::tile_pids_of(root));
-    let v: Value = serde_json::from_slice(&std::fs::read(sessions.join(format!("{pid}.json"))).ok()?).ok()?;
+    // Only a file that is this tile's Claude's (review S2-2: never a stale
+    // one whose pid was reused).
+    let pid = claude_session_pid_with(&sessions, root, cwd, since, || crate::pty::tile_pids_of(root))?;
+    let v = session_file(&sessions, pid)?;
     v.get("sessionId").and_then(Value::as_str).map(str::to_string)
+}
+
+/// 1.181.0 (review S2-2): how long before the tile's spawn a Claude may
+/// say it started (its `startedAt`, ms) and still be the tile's: the spawn
+/// is noted a moment after the process exists.
+pub(crate) const SESSION_FILE_SLACK_MS: i64 = 2_000;
+
+/// `sessions/<pid>.json`, parsed.
+fn session_file(sessions: &Path, pid: u32) -> Option<Value> {
+    serde_json::from_slice(&std::fs::read(sessions.join(format!("{pid}.json"))).ok()?).ok()
+}
+
+/// Claude's `startedAt` (ms since the epoch) in a session file.
+fn started_at(v: &Value) -> Option<i64> {
+    v.get("startedAt").and_then(Value::as_i64)
+}
+
+/// The PTY child's own file counts unless it says it started before the
+/// tile was spawned (`since`): then it is a file left by an earlier process
+/// with the same pid. A file with no `startedAt`, or no `since` known,
+/// counts, as before.
+fn root_file_fresh(v: &Value, since: Option<i64>) -> bool {
+    match (started_at(v), since) {
+        (Some(at), Some(since)) => at >= since - SESSION_FILE_SLACK_MS,
+        _ => true,
+    }
 }
 
 /// 1.181.0 (Windows walk): the pid whose `sessions/<pid>.json` Claude keeps
 /// for a tile whose PTY child is `root`, among `members` (the tile's own
-/// processes: `pty::tile_pids_of`):
-/// - `root` when its own file is there (as before);
-/// - else the one member, other than `root`, whose file is there, names that
-///   same pid, is alive and ran in the tile's folder `cwd`;
-/// - none, or several (a `claude` started inside Claude's own shell): `None`,
-///   and the caller keeps `root`, as before. Never a pid outside `members`.
+/// processes: `pty::tile_pids_of`), the tile spawned at `since` (ms):
+/// - `root` when its own file is there and isn't older than the tile (as
+///   before; a file with no `startedAt` counts);
+/// - else the one member, other than `root`, whose file names that same
+///   pid, ran in the tile's folder `cwd`, says it started no earlier than
+///   the tile (review S2-2: `startedAt` and `since` both needed — a stale
+///   file whose pid Windows gave to another process never counts), and
+///   whose process is alive;
+/// - none, or several (a `claude` started inside Claude's own shell): `None`.
+///   Never a pid outside `members`.
 ///
 /// Claude's own files: read, never written.
-pub(crate) fn claude_session_pid(sessions: &Path, root: u32, members: &[u32], cwd: &Path) -> Option<u32> {
-    if sessions.join(format!("{root}.json")).is_file() {
+pub(crate) fn claude_session_pid(sessions: &Path, root: u32, members: &[u32], cwd: &Path, since: Option<i64>) -> Option<u32> {
+    claude_session_pid_with(sessions, root, cwd, since, || members.to_vec())
+}
+
+/// [`claude_session_pid`], `members` asked for only when `root` has no
+/// file of its own that counts.
+fn claude_session_pid_with(
+    sessions: &Path,
+    root: u32,
+    cwd: &Path,
+    since: Option<i64>,
+    members: impl FnOnce() -> Vec<u32>,
+) -> Option<u32> {
+    if session_file(sessions, root).is_some_and(|v| root_file_fresh(&v, since)) {
         return Some(root);
     }
+    let since = since?;
     let want = crate::codex_sessions::normalized(cwd);
-    let mut found = members.iter().copied().filter(|&p| p != root).filter(|&p| {
-        let Ok(bytes) = std::fs::read(sessions.join(format!("{p}.json"))) else { return false };
-        let Ok(v) = serde_json::from_slice::<Value>(&bytes) else { return false };
+    let mut found = members().into_iter().filter(|&p| p != root).filter(|&p| {
+        let Some(v) = session_file(sessions, p) else { return false };
         v.get("pid").and_then(Value::as_u64) == Some(u64::from(p))
+            && started_at(&v).is_some_and(|at| at >= since - SESSION_FILE_SLACK_MS)
             && v.get("cwd").and_then(Value::as_str).is_some_and(|c| crate::codex_sessions::normalized(Path::new(c)) == want)
             && pid_alive(p)
     });
@@ -821,13 +869,29 @@ pub(crate) fn claude_session_pid(sessions: &Path, root: u32, members: &[u32], cw
     found.next().is_none().then_some(one)
 }
 
-/// [`claude_session_pid`], or `root` when it says nothing. `members` is
-/// only asked for when `root` has no file of its own.
-pub(crate) fn resolve_claude_pid(sessions: &Path, root: u32, cwd: &Path, members: impl FnOnce() -> Vec<u32>) -> u32 {
-    if sessions.join(format!("{root}.json")).is_file() {
-        return root;
-    }
-    claude_session_pid(sessions, root, &members(), cwd).unwrap_or(root)
+/// [`claude_session_pid`], or `root` when it says nothing (the pid a press
+/// leaves out of its counts, the one an end waits on). `members` is only
+/// asked for when `root` has no file of its own that counts.
+pub(crate) fn resolve_claude_pid(
+    sessions: &Path,
+    root: u32,
+    cwd: &Path,
+    since: Option<i64>,
+    members: impl FnOnce() -> Vec<u32>,
+) -> u32 {
+    claude_session_pid_with(sessions, root, cwd, since, members).unwrap_or(root)
+}
+
+/// 1.181.0 (review S2-2): when each recorded tile's PTY was spawned (ms; in
+/// memory only, gone with the PTY).
+fn spawned() -> &'static Mutex<HashMap<String, i64>> {
+    static SPAWNED: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
+    SPAWNED.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// When PTY `pty_id`'s tile was spawned, if it is a recorded tile.
+pub(crate) fn spawned_at(pty_id: &str) -> Option<i64> {
+    spawned().lock().get(pty_id).copied()
 }
 
 /// What the CLI's files say about a conversation (a Claude one in the
@@ -1083,7 +1147,7 @@ pub fn refresh_title(pty_id: &str, pid: Option<u32>, homes: &CliHomes) -> Option
     let mut follow: Option<String> = None;
     let mut adopt: Option<String> = None;
     if row.kind == SessionKind::Claude {
-        if let Some(now_in) = claude_current_session(homes, row.account.as_deref(), pid, Path::new(&row.cwd)) {
+        if let Some(now_in) = claude_current_session(homes, row.account.as_deref(), pid, Path::new(&row.cwd), spawned_at(pty_id)) {
             match row.cli_session_id.as_deref() {
                 Some(id) if id != now_in => follow = Some(now_in),
                 // Started with `--continue`/`-r` and no id: the one it is in.
@@ -1921,7 +1985,7 @@ pub(crate) fn live_conversation(pty_id: &str, pid: Option<u32>, homes: &CliHomes
     let file = id.as_deref().and_then(|id| transcript_from(homes, row.kind, account, Path::new(&row.cwd), id));
     let pid_names_it = match row.kind {
         SessionKind::Claude => {
-            claude_current_session(homes, account, pid, Path::new(&row.cwd)).map(|now_in| id.as_deref() == Some(now_in.as_str()))
+            claude_current_session(homes, account, pid, Path::new(&row.cwd), spawned_at(pty_id)).map(|now_in| id.as_deref() == Some(now_in.as_str()))
         }
         SessionKind::Codex => None,
     };
@@ -2102,4 +2166,5 @@ pub fn link_for_tests(path: &Path, pty_id: &str, row_id: &str) {
 pub fn reset_for_tests() {
     store().lock().live.clear();
     entered().lock().clear();
+    spawned().lock().clear();
 }

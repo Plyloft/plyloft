@@ -495,6 +495,12 @@ describe("1.176.2: a Builder no terminal shows", () => {
     );
     const counts = workingNow(now);
     expect(counts.waiting).toBe(4);
+    // 1.181.0 (owner, S60): the Builder at its usage limit is one of them,
+    // named apart in the quit sheet — it asks nothing.
+    expect(counts.limited).toBe(1);
+    expect(quitSheetWords({ files: [], working: counts }, "quit", { askWorking: true, workingAcknowledged: false }).lede).toBe(
+      "3 sessions ask you something · 1 session is at its usage limit.",
+    );
     // Stopped, not at work, though the trust screen was drawn a second ago.
     expect(counts.sessions).toBe(0);
     expect(busyForUpdate(counts)).toBeGreaterThan(0);

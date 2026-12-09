@@ -14,10 +14,14 @@ import {
   plannedSincePass,
   pasteParts,
   pairsOf,
+  editBase,
+  passedAnswer,
   placeOfCwd,
   placesOf,
   questionFor,
   resolvePair,
+  selectionOn,
+  selectionText,
   type PairsView,
   type QuestionState,
   type TileFacts,
@@ -40,7 +44,7 @@ import { isWindows } from "../lib/platform";
 import { tileHeaderStatusFor } from "../lib/tileHeaderStatus";
 import { PASTE_SETTLE_MS_PER_CHAR, PASTE_SETTLE_QUIET_MS } from "../lib/builderInject";
 import { pasteIntoTile } from "../lib/pasteIntoTile";
-import { screenProvesTurnOver, tileLastOutputAt, tileScreenNow, type TileScreenNow } from "../lib/tileScreen";
+import { screenProvesTurnOver, tileLastOutputAt, tileScreenNow, tileSelectionNow, type TileScreenNow } from "../lib/tileScreen";
 import { pairState, SINGLE_PAIR, useCompare, type Composer, type PairCompare, type WsCompare } from "./compareStore";
 import { useTiles, type Tile } from "./tileStore";
 import { useCopies } from "./copiesStore";
@@ -361,6 +365,10 @@ export async function openComposer(workspaceId: string, from: CompareVendor, pla
   const open = () => useCompare.getState().byWorkspace[workspaceId]?.composer;
   if (open() && (open()!.place ?? SINGLE_PAIR) !== place) return;
   const returnTileId = tileWithKeyboard(workspaceId);
+  // 1.181.0 (item 11): the source tile's selection, read at the press that
+  // opens the composer, and never again: what goes is what the composer shows.
+  const pressedFrom = pairedTiles(workspaceId, place)[from];
+  const selectedAtPress = pressedFrom ? selectionText(tileSelectionNow(pressedFrom.id)) : null;
   await refreshAnswers(workspaceId, place);
   if (open() && (open()!.place ?? SINGLE_PAIR) !== place) return;
   const w = pairState(useCompare.getState().byWorkspace[workspaceId], place);
@@ -392,6 +400,10 @@ export async function openComposer(workspaceId: string, from: CompareVendor, pla
     returnTileId,
     ...questionOpening(questionOf(w, from, a)),
     ...(place !== SINGLE_PAIR ? { place } : {}),
+    // Only a selection in the tile the answer comes from (the same tile as at
+    // the press); the switch starts off (owner, 2026-12-09).
+    selection: fromTile && pressedFrom && fromTile.id === pressedFrom.id ? selectedAtPress : null,
+    onlySelection: false,
   };
   useCompare.getState().openComposer(workspaceId, composer);
 }
@@ -424,6 +436,8 @@ function questionAgain(workspaceId: string, c: Composer, a: CompareAnswer): Pick
  *  on and a question to include. */
 export function questionParts(c: Composer | null | undefined): { text: string; cut: boolean } | null {
   if (!c || c.includeQuestion !== true || c.question?.state !== "ok") return null;
+  // 1.181.0: a selection's turn isn't known, so no question goes with it.
+  if (selectionOn(c)) return null;
   return { text: c.question.text, cut: c.question.cut };
 }
 
@@ -451,6 +465,8 @@ export function reopenFromPass(workspaceId: string, passN: number, place: string
     // 1.179.0: it carries the question it went with, or none.
     ...questionOpening(p.question !== undefined ? { state: "ok", text: p.question, cut: p.questionCut === true } : null),
     ...(place !== SINGLE_PAIR ? { place } : {}),
+    // 1.181.0: its text is the one that went (edited or selected): so marked.
+    ...(p.edited || p.selected ? { marks: { ...(p.edited ? { edited: true } : {}), ...(p.selected ? { selected: true } : {}) } } : {}),
   });
   void refreshAnswers(workspaceId, place);
 }
@@ -483,7 +499,9 @@ export function outputActiveAfterPass(
 export async function deliver(workspaceId: string, mode: "send" | "put", byKey = false): Promise<void> {
   const store = useCompare.getState();
   const c0 = store.byWorkspace[workspaceId]?.composer;
-  if (!c0 || c0.busy) return;
+  // 1.181.0: while it asks about a newer answer (the member's edit is there),
+  // neither button writes until the member chooses.
+  if (!c0 || c0.busy || c0.newer) return;
   // 1.179.0: bound to the pair it was opened on — a press in one bar never
   // writes into the other pair's tiles.
   const place = c0.place ?? SINGLE_PAIR;
@@ -496,6 +514,27 @@ export async function deliver(workspaceId: string, mode: "send" | "put", byKey =
   };
   const fail = (error: string) => {
     if (useCompare.getState().byWorkspace[workspaceId]?.composer === mine) store.patchComposer(workspaceId, { busy: false, error });
+  };
+  /** The press found a newer answer `a`: it stops. With the member's edit
+   *  there, the composer asks (keep it, or show the new answer); otherwise it
+   *  shows the newer answer, as before. */
+  const stopForNewer = (a: CompareAnswer & { answer: string }, unhold: boolean) => {
+    if (c.edited !== undefined) {
+      store.patchComposer(workspaceId, { busy: false, error: null, newer: { answer: a, unhold } });
+      return;
+    }
+    store.patchComposer(workspaceId, {
+      busy: false,
+      error: newerAnswerWords(c.from),
+      answer: a.answer,
+      answerKind: a.answerKind,
+      chars: a.chars ?? a.answer.length,
+      cut: a.cut,
+      finishedAtMs: a.finishedAtMs,
+      cutKnown: false,
+      ...(unhold ? { held: false } : {}),
+      ...questionAgain(workspaceId, c, a),
+    });
   };
   const tiles = pairedTiles(workspaceId, place);
   const fromTile = tiles[c.from];
@@ -537,50 +576,17 @@ export async function deliver(workspaceId: string, mode: "send" | "put", byKey =
     // answer of the member's own, `heldLapsed`): the held text no longer goes;
     // the press stops and shows that newer answer, as an ordinary composer.
     if ((!h || h.from !== c.from) && src?.answer && src.answer.trim() !== "" && (src.answer !== c.answer || src.finishedAtMs !== c.finishedAtMs)) {
-      store.patchComposer(workspaceId, {
-        busy: false,
-        error: newerAnswerWords(c.from),
-        answer: src.answer,
-        answerKind: src.answerKind,
-        chars: src.chars ?? src.answer.length,
-        cut: src.cut,
-        finishedAtMs: src.finishedAtMs,
-        cutKnown: false,
-        held: false,
-        ...questionAgain(workspaceId, c, src),
-      });
-      return;
+      return stopForNewer({ ...src, answer: src.answer }, true);
     }
     if (h && h.from === c.from && (h.answer.answer !== c.answer || h.answer.finishedAtMs !== c.finishedAtMs)) {
-      store.patchComposer(workspaceId, {
-        busy: false,
-        error: newerAnswerWords(c.from),
-        answer: h.answer.answer,
-        answerKind: h.answer.answerKind,
-        chars: h.answer.chars ?? h.answer.answer.length,
-        cut: h.answer.cut,
-        finishedAtMs: h.answer.finishedAtMs,
-        cutKnown: false,
-        ...questionAgain(workspaceId, c, h.answer),
-      });
-      return;
+      return stopForNewer(h.answer, false);
     }
   }
   if (!c.fromHistory && !c.held) {
     if (!src?.answer || src.answer.trim() === "") return fail(COMPARE_NOTHING_YET);
+    // The answer as read is compared, never the member's edit or selection.
     if (src.answer !== c.answer || src.finishedAtMs !== c.finishedAtMs) {
-      store.patchComposer(workspaceId, {
-        busy: false,
-        error: newerAnswerWords(c.from),
-        answer: src.answer,
-        answerKind: src.answerKind,
-        chars: src.chars ?? src.answer.length,
-        cut: src.cut,
-        finishedAtMs: src.finishedAtMs,
-        cutKnown: false,
-        ...questionAgain(workspaceId, c, src),
-      });
-      return;
+      return stopForNewer({ ...src, answer: src.answer }, false);
     }
   }
   if (!dst) return fail(targetUnknownWords(c.to));
@@ -605,7 +611,9 @@ export async function deliver(workspaceId: string, mode: "send" | "put", byKey =
   const question = questionParts(c);
   let prepared: ComparePreparedPaste;
   try {
-    prepared = await comparePreparePaste(pasteParts(c.from, c.ask, c.answer, c.note, question));
+    // 1.181.0: the answer as read, or as the member edited or selected it in
+    // the composer: always through the same preparation (cleaning, cap).
+    prepared = await comparePreparePaste(pasteParts(c.from, c.ask, passedAnswer(c), c.note, question));
   } catch {
     return fail(notReachedWords(c.to));
   }
@@ -669,9 +677,12 @@ export async function deliver(workspaceId: string, mode: "send" | "put", byKey =
     at: Date.now(),
     mode,
     sent: prepared.text,
-    answer: c.answer,
+    // 1.181.0: the text that went (Pass it again passes it, not the original).
+    answer: passedAnswer(c),
     answerKind: c.answerKind,
-    cut: c.cut,
+    cut: selectionOn(c) ? false : c.cut,
+    ...(c.edited !== undefined || c.marks?.edited ? { edited: true } : {}),
+    ...(selectionOn(c) || c.marks?.selected ? { selected: true } : {}),
     // What was given, before the backend's cut, so Pass it again sends the
     // same question; whether the text held it. Memory only.
     ...(question ? { question: question.text, questionCut: question.cut } : {}),
@@ -681,6 +692,90 @@ export async function deliver(workspaceId: string, mode: "send" | "put", byKey =
   if (useCompare.getState().byWorkspace[workspaceId]?.composer === mine) closeComposer(workspaceId, byKey, toTile.id);
   // The target works now (Send) or holds the text (Put): read it again soon.
   void refreshAnswers(workspaceId, place);
+}
+
+// ── 1.181.0 (items 10, 11): Edit, and only the selection ─────────────────
+// Each one only changes the open composer, in memory: nothing is written into
+// a tile, logged or kept. A press passes what the composer then shows, through
+// `compare_prepare_paste` (`deliver`).
+
+/** The open composer, when no press is under way. */
+function idleComposer(workspaceId: string): Composer | null {
+  const c = useCompare.getState().byWorkspace[workspaceId]?.composer ?? null;
+  return c && !c.busy ? c : null;
+}
+
+/** Edit: the answer opens as a field the member can change. */
+export function startEdit(workspaceId: string): void {
+  if (!idleComposer(workspaceId)) return;
+  useCompare.getState().patchComposer(workspaceId, { expanded: true, editing: true });
+}
+
+/** The member's text in the field: an edit only while it differs from what
+ *  it started from (typed back to it, nothing is marked edited). */
+export function editAnswer(workspaceId: string, text: string): void {
+  const c = idleComposer(workspaceId);
+  if (!c || c.newer) return;
+  useCompare.getState().patchComposer(workspaceId, { edited: text === editBase(c) ? undefined : text });
+}
+
+/** Undo my changes: back to the text as read (or as selected). */
+export function undoEdit(workspaceId: string): void {
+  const c = idleComposer(workspaceId);
+  if (!c || c.newer) return;
+  useCompare.getState().patchComposer(workspaceId, { edited: undefined });
+}
+
+/** Keep my changes: the member's edit stays what goes; the newer answer only
+ *  becomes the one a later press compares against (so it passes once). The
+ *  question stays the one of the turn the edit was made from. */
+export function keepEdit(workspaceId: string): void {
+  const c = idleComposer(workspaceId);
+  const n = c?.newer;
+  if (!c || !n?.answer.answer) return;
+  useCompare.getState().patchComposer(workspaceId, {
+    answer: n.answer.answer,
+    answerKind: n.answer.answerKind,
+    chars: n.answer.chars ?? n.answer.answer.length,
+    cut: n.answer.cut,
+    finishedAtMs: n.answer.finishedAtMs,
+    cutKnown: false,
+    newer: null,
+    error: null,
+    ...(n.unhold ? { held: false } : {}),
+  });
+}
+
+/** Show the new answer: it replaces the member's edit (and the selection),
+ *  shown open, as after "answered again". */
+export function showNewAnswer(workspaceId: string): void {
+  const c = idleComposer(workspaceId);
+  const n = c?.newer;
+  if (!c || !n?.answer.answer) return;
+  useCompare.getState().patchComposer(workspaceId, {
+    answer: n.answer.answer,
+    answerKind: n.answer.answerKind,
+    chars: n.answer.chars ?? n.answer.answer.length,
+    cut: n.answer.cut,
+    finishedAtMs: n.answer.finishedAtMs,
+    cutKnown: false,
+    newer: null,
+    error: null,
+    edited: undefined,
+    editing: false,
+    expanded: true,
+    onlySelection: false,
+    ...(n.unhold ? { held: false } : {}),
+    ...questionAgain(workspaceId, c, n.answer),
+  });
+}
+
+/** The switch "Only the text selected in …'s tile". An edit belongs to the
+ *  text it was made on: the switch waits until it is undone. */
+export function setOnlySelection(workspaceId: string, on: boolean): void {
+  const c = idleComposer(workspaceId);
+  if (!c || c.edited !== undefined || c.newer || !c.selection) return;
+  useCompare.getState().patchComposer(workspaceId, { onlySelection: on });
 }
 
 /** The guard's own marker for "this press is no longer wanted": nothing is
@@ -696,7 +791,7 @@ const previewSeq = new Map<string, number>();
 const sameParts = (a: Composer, b: Composer) => {
   const qa = questionParts(a);
   const qb = questionParts(b);
-  return a.answer === b.answer && a.ask === b.ask && a.note === b.note && a.from === b.from && qa?.text === qb?.text && qa?.cut === qb?.cut;
+  return passedAnswer(a) === passedAnswer(b) && a.ask === b.ask && a.note === b.note && a.from === b.from && qa?.text === qb?.text && qa?.cut === qb?.cut;
 };
 
 /** 1.179.0: the composer's preview of the question as it will go, from
@@ -723,7 +818,7 @@ export function refreshPreview(workspaceId: string): void {
       const c = useCompare.getState().byWorkspace[workspaceId]?.composer;
       const question = questionParts(c);
       if (!c || !question) return;
-      comparePreparePaste(pasteParts(c.from, c.ask, c.answer, c.note, question)).then(
+      comparePreparePaste(pasteParts(c.from, c.ask, passedAnswer(c), c.note, question)).then(
         (preview) => {
           if (previewSeq.get(workspaceId) !== seq) return;
           const now = useCompare.getState().byWorkspace[workspaceId]?.composer;

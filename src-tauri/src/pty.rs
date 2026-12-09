@@ -626,6 +626,10 @@ pub struct PtyRegistry {
     /// folder, and the session's reaped flag), on any account, for
     /// [`Self::claude_session_cwds`]. In memory only; pruned as sessions end.
     claude_cwds: Arc<Mutex<HashMap<String, (std::path::PathBuf, Arc<std::sync::atomic::AtomicBool>)>>>,
+    /// 1.181.0 (review S2-2): when each Claude session was registered (ms):
+    /// a `sessions/<pid>.json` that says it started before is a stale one.
+    /// In memory only; pruned with `claude_cwds`.
+    claude_spawned: Mutex<HashMap<String, i64>>,
     /// 1.180.1: each Claude session on a secondary from its share ahead
     /// (`continue_on::share_ahead_of_session`) until its spawn returns, by
     /// then registered or failed: (its entry's number, the account, its
@@ -1690,7 +1694,8 @@ impl PtyRegistry {
         let Some(dir) = crate::terminal_sessions::CliHomes::real().claude_for(account.as_deref()) else {
             return Some(root);
         };
-        Some(crate::terminal_sessions::resolve_claude_pid(&dir.join("sessions"), root, &cwd, || self.tile_pids(id)))
+        let since = self.claude_spawned.lock().get(id).copied();
+        Some(crate::terminal_sessions::resolve_claude_pid(&dir.join("sessions"), root, &cwd, since, || self.tile_pids(id)))
     }
 
     /// 1.176.2 (review F4): whether `id`'s child has ended — waited for, or
@@ -1861,7 +1866,8 @@ impl PtyRegistry {
         let session_pid = sessions.as_deref().and_then(|dir| {
             let root = self.process_id(id)?;
             let cwd = self.claude_cwds.lock().get(id).map(|(cwd, _)| cwd.clone())?;
-            Some(crate::terminal_sessions::resolve_claude_pid(dir, root, &cwd, || self.tile_pids(id)))
+            let since = self.claude_spawned.lock().get(id).copied();
+            Some(crate::terminal_sessions::resolve_claude_pid(dir, root, &cwd, since, || self.tile_pids(id)))
         });
         let mut target = {
             let guard = self.sessions.lock();
@@ -2139,6 +2145,7 @@ impl PtyRegistry {
         }
         if let Some(cwd) = claude_cwd {
             self.claude_cwds.lock().insert(id.to_string(), (cwd, Arc::clone(reaped)));
+            self.claude_spawned.lock().insert(id.to_string(), crate::terminal_sessions::now_ms());
         }
     }
 
@@ -2150,6 +2157,7 @@ impl PtyRegistry {
         let sessions = self.sessions.lock();
         let mut cwds = self.claude_cwds.lock();
         cwds.retain(|id, (_, reaped)| sessions.contains_key(id) && !reaped.load(Ordering::SeqCst));
+        self.claude_spawned.lock().retain(|id, _| cwds.contains_key(id));
         cwds.values().map(|(cwd, _)| cwd.clone()).collect()
     }
 

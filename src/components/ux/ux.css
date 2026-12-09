@@ -6987,6 +6987,13 @@ h3.ux-card-field-label {
   resize: none;
   overflow-y: auto;
 }
+/* 1.181.0 Compare, Edit: the answer as a field that looks like the note. */
+.ux-relay-edit {
+  flex: 0 0 auto;
+  min-height: 0;
+  resize: vertical;
+  overflow-y: auto;
+}
 .ux-relay-buttons {
   display: flex;
   flex-direction: column;

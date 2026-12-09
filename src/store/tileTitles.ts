@@ -80,6 +80,11 @@ async function look(): Promise<void> {
         if (got.continued && !got.conversationNamed && !name && kept && current.labelSource === "auto") {
           queueCliRename(current.id, kept);
         }
+      } else if (got.followed && !got.continued && !name && current.pendingCliRename) {
+        // Review S3-10: the automatic name waited (the member was typing)
+        // and Claude moved to a conversation that isn't the copy (`/clear`):
+        // it never goes there.
+        queueCliRename(current.id, undefined);
       }
       if (!got.title) continue;
       // Renamed inside the CLI (`/rename`): the member's name too.
@@ -91,8 +96,9 @@ async function look(): Promise<void> {
 }
 
 /** 1.181.0: `name` to be passed to tile `tileId`'s CLI (`/rename`, once
- *  idle) — its label and where it came from stay as they are. */
-function queueCliRename(tileId: string, name: string): void {
+ *  idle; `undefined`: none any more) — its label and where it came from
+ *  stay as they are. */
+function queueCliRename(tileId: string, name: string | undefined): void {
   useTiles.setState((s) => {
     for (const [wsId, ws] of Object.entries(s.byWorkspace)) {
       const idx = ws.tiles.findIndex((t) => t.id === tileId);

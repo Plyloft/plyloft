@@ -196,6 +196,54 @@ export interface Pass {
   /** A Put: when its tile first finished an answer after it, so the turn
    *  that took it is known (`questionFor`, an edited Put). */
   answeredAt?: number;
+  /** 1.181.0 (item 10): `answer` is the member's own edit of what was read. */
+  edited?: boolean;
+  /** 1.181.0 (item 11): `answer` is the text selected in the source tile. */
+  selected?: boolean;
+}
+
+/** 1.181.0: what a composer passes as the answer — the member's edit, else
+ *  the selection with its switch on, else the answer as read. Always handed
+ *  to `compare_prepare_paste`, never written as is. */
+export function passedAnswer(c: { answer: string; edited?: string; selection?: string | null; onlySelection?: boolean }): string {
+  if (c.edited !== undefined) return c.edited;
+  return editBase(c);
+}
+
+/** The text an edit starts from (and Undo goes back to). */
+export function editBase(c: { answer: string; selection?: string | null; onlySelection?: boolean }): string {
+  return selectionOn(c) ? (c.selection as string) : c.answer;
+}
+
+/** The "Only the text selected" switch is on, with a selection to pass. */
+export function selectionOn(c: { selection?: string | null; onlySelection?: boolean }): boolean {
+  return c.onlySelection === true && typeof c.selection === "string" && c.selection !== "";
+}
+
+/** A Claude or Codex screen's own markers at a line's start (the answer's
+ *  `⏺`, Windows' `●`, a tool result's `⎿`). */
+const SELECTION_MARK = /^([ \t]*)[⏺●⎿](?: |$)/u;
+
+/**
+ * 1.181.0 (item 11): the text selected in a tile, tidied the least: new lines
+ * as `\n`, the screen's own markers at a line's start made blank (so the
+ * indent stays aligned), the indent every line shares and the spaces at the
+ * lines' ends taken off, blank lines at either end dropped. Hard line breaks
+ * of the screen stay (Edit fixes the rest). Null when nothing is left. The
+ * control characters are the backend's to take out (`compare_prepare_paste`).
+ */
+export function selectionText(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const lines = raw
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((l) => l.replace(SELECTION_MARK, (m: string, lead: string) => lead + " ".repeat([...m].length - lead.length)).replace(/[ \t]+$/u, ""));
+  while (lines.length > 0 && lines[0].trim() === "") lines.shift();
+  while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop();
+  if (lines.length === 0) return null;
+  const lead = (l: string) => l.length - l.trimStart().length;
+  const indent = Math.min(...lines.filter((l) => l.trim() !== "").map(lead));
+  return lines.map((l) => l.slice(Math.min(indent, lead(l)))).join("\n");
 }
 
 export type GateAction = "send" | "put";

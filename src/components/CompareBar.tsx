@@ -47,6 +47,8 @@ import {
   COMPARE_WITH_NOTE,
   COMPARE_WITH_QUESTION,
   COMPARE_CROSS_PLACE,
+  COMPARE_EDITED,
+  COMPARE_SELECTED_TEXT,
   conversationUnknownWords,
   historyDirection,
   pairRegionLabel,
@@ -485,7 +487,7 @@ export function CompareBar({
       <span>
         {historyDirection(p.from, p.to)}
         <span className="ux-relay-muted">
-          {` · ${COMPARE_ASK_LABEL[p.ask]}${p.withQuestion ? ` · ${COMPARE_WITH_QUESTION}` : ""}${p.withNote ? ` · ${COMPARE_WITH_NOTE}` : ""}`}
+          {` · ${COMPARE_ASK_LABEL[p.ask]}${p.withQuestion ? ` · ${COMPARE_WITH_QUESTION}` : ""}${p.withNote ? ` · ${COMPARE_WITH_NOTE}` : ""}${p.selected ? ` · ${COMPARE_SELECTED_TEXT}` : ""}${p.edited ? ` · ${COMPARE_EDITED}` : ""}`}
         </span>
       </span>
       <span className="ux-relay-pass-time">{clockWords(p.at)}</span>

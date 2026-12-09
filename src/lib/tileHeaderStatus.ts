@@ -654,29 +654,29 @@ export function readinessProbe(
     signature: textRowsAbove(rows, signatureEnd, SIGNATURE_ROWS).join("\n"),
     waiting,
     running,
-    // 1.181.0 (item 3): Claude says its background work in its mode line
-    // under the box (`⏵⏵ auto mode on · 1 shell · ↓ …`); anything else under
-    // its last chevron (a menu's rows, a summary it wrote) is not that.
+    // 1.181.0 (item 3, review S2-3): Claude says its background work in its
+    // footer under the box's closing rule (`⏵⏵ auto mode on · 1 shell · ↓ …`,
+    // or a footer row of its own in the default mode); anything above the
+    // rule (a menu's rows, a summary it wrote) is not that.
     background:
       kind === "claude"
-        ? claudeModeLineBackground(rows)
+        ? claudeFooterBackground(rows)
         : prompt >= 0 && rows.slice(prompt + 1).some((row) => BACKGROUND_WORK.test(row)),
   };
 }
 
 /** Claude's box closing rule (never one with the session's name in it). */
 const CLAUDE_BOX_CLOSE_RULE = /^\s*(?:╰[─━]{2,}╯|[─━]{8,})\s*$/;
-/** Claude's mode line, the first part of its footer at any width (`⏵⏵ auto
- *  mode on`, `⏸ manual mode on`, `⏸ plan mode on`, `⏵⏵ accept edits on`). */
-const CLAUDE_MODE_LINE = /^(?:⏵⏵|⏸)\s+[a-z][a-z ]*\bon\b/i;
 /** How many rows Claude's footer takes under its box at most. */
 const CLAUDE_FOOTER_ROWS = 4;
 
-/** 1.181.0 (item 3): background work in Claude's footer — its mode line
- *  under the box's closing rule only (`⏵⏵ auto mode on · 1 shell · ↓ …`; a
- *  narrow tile cuts it short with `…`, never wraps it): no other footer row,
- *  no row above the rule, no menu's rows. No mode line: none. */
-function claudeModeLineBackground(rows: readonly string[]): boolean {
+/** 1.181.0 (item 3, review S2-3): background work in Claude's footer — any
+ *  row under the box's closing rule (the mode line `⏵⏵ auto mode on · 1 shell
+ *  · ↓ …`, cut short with `…` in a narrow tile; in the default mode, with no
+ *  mode line, a footer row of its own), never a row above the rule (a
+ *  summary Claude wrote, a menu's rows: the false "1 session is working").
+ *  No closing rule in the footer's reach: none. */
+function claudeFooterBackground(rows: readonly string[]): boolean {
   let rule = -1;
   for (let i = rows.length - 1; i >= Math.max(0, rows.length - 1 - CLAUDE_FOOTER_ROWS); i--) {
     if (CLAUDE_BOX_CLOSE_RULE.test(rows[i])) {
@@ -685,9 +685,7 @@ function claudeModeLineBackground(rows: readonly string[]): boolean {
     }
   }
   if (rule < 0) return false;
-  const footer = rows.slice(rule + 1);
-  const mode = footer.find((r) => CLAUDE_MODE_LINE.test(r.trim()));
-  return mode !== undefined && BACKGROUND_WORK.test(mode);
+  return rows.slice(rule + 1).some((r) => BACKGROUND_WORK.test(r));
 }
 
 /** QoL 1.168 (M3): the CLI's footer, below its prompt, saying something it

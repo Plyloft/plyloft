@@ -1832,8 +1832,15 @@ fn claude_s_own_pid_is_the_pty_child_s_or_the_one_process_of_the_tile_that_is_cl
     let folder = tempfile::tempdir().unwrap();
     let cwd = folder.path();
     let elsewhere = tempfile::tempdir().unwrap();
-    let file = |pid: u32, named: u32, at: &std::path::Path| {
-        write(&sessions.join(format!("{pid}.json")), &[json!({"pid": named, "sessionId": format!("s-{pid}"), "cwd": at.to_string_lossy()})])
+    // The tile was spawned a minute ago; its Claude started just after.
+    let spawn = chrono::Utc::now().timestamp_millis() - 60_000;
+    let fresh = spawn + 500;
+    let file = |pid: u32, named: u32, at: &std::path::Path, started: Option<i64>| {
+        let mut v = json!({"pid": named, "sessionId": format!("s-{pid}"), "cwd": at.to_string_lossy()});
+        if let Some(started) = started {
+            v["startedAt"] = json!(started);
+        }
+        write(&sessions.join(format!("{pid}.json")), &[v])
     };
     // This test's own process and one it starts stand for live Claudes.
     let me = std::process::id();
@@ -1841,31 +1848,77 @@ fn claude_s_own_pid_is_the_pty_child_s_or_the_one_process_of_the_tile_that_is_cl
     let second = other.id();
     // The PTY's child: no live process of that number.
     let root = u32::MAX - 3;
+    let since = Some(spawn);
 
-    assert_eq!(claude_session_pid(&sessions, root, &[root, me], cwd), None, "no file at all");
+    assert_eq!(claude_session_pid(&sessions, root, &[root, me], cwd, since), None, "no file at all");
     // (b) only a process under the child has one, in the tile's folder.
-    file(me, me, cwd);
-    assert_eq!(claude_session_pid(&sessions, root, &[root, me], cwd), Some(me));
-    assert_eq!(resolve_claude_pid(&sessions, root, cwd, || vec![root, me]), me);
+    file(me, me, cwd, Some(fresh));
+    assert_eq!(claude_session_pid(&sessions, root, &[root, me], cwd, since), Some(me));
+    assert_eq!(resolve_claude_pid(&sessions, root, cwd, since, || vec![root, me]), me);
+    // When the tile's spawn isn't known, nothing proves it is the tile's.
+    assert_eq!(claude_session_pid(&sessions, root, &[root, me], cwd, None), None);
     // (c) a process that isn't the tile's never counts.
-    assert_eq!(claude_session_pid(&sessions, root, &[root], cwd), None);
-    assert_eq!(resolve_claude_pid(&sessions, root, cwd, || vec![root]), root, "as before");
+    assert_eq!(claude_session_pid(&sessions, root, &[root], cwd, since), None);
+    assert_eq!(resolve_claude_pid(&sessions, root, cwd, since, || vec![root]), root, "as before");
     // Nor one in another folder.
-    assert_eq!(claude_session_pid(&sessions, root, &[root, me], elsewhere.path()), None);
+    assert_eq!(claude_session_pid(&sessions, root, &[root, me], elsewhere.path(), since), None);
     // (d) two of them: can't tell, as before.
-    file(second, second, cwd);
-    assert_eq!(claude_session_pid(&sessions, root, &[root, me, second], cwd), None);
-    assert_eq!(resolve_claude_pid(&sessions, root, cwd, || vec![root, me, second]), root);
+    file(second, second, cwd, Some(fresh));
+    assert_eq!(claude_session_pid(&sessions, root, &[root, me, second], cwd, since), None);
+    assert_eq!(resolve_claude_pid(&sessions, root, cwd, since, || vec![root, me, second]), root);
     // (e) a file that names another pid than its own is no process's.
-    file(second, me, cwd);
-    assert_eq!(claude_session_pid(&sessions, root, &[root, me, second], cwd), Some(me));
-    // (a) the child's own file: the child, as before; the tile's processes
-    // are not even read.
-    file(root, root, cwd);
-    assert_eq!(claude_session_pid(&sessions, root, &[root, me], cwd), Some(root));
-    assert_eq!(resolve_claude_pid(&sessions, root, cwd, || -> Vec<u32> { panic!("not read") }), root);
+    file(second, me, cwd, Some(fresh));
+    assert_eq!(claude_session_pid(&sessions, root, &[root, me, second], cwd, since), Some(me));
+    // (f) review S2-2, as on Windows: a file left by a Claude killed before
+    // this tile started, whose pid now belongs to another live process of
+    // the tile (a `git.exe`, a `conhost`): stale, never taken.
+    file(second, second, cwd, Some(spawn - 3_600_000));
+    file(me, me, cwd, Some(spawn - 3_600_000));
+    assert_eq!(claude_session_pid(&sessions, root, &[root, me, second], cwd, since), None);
+    // A file with no `startedAt` doesn't prove it either.
+    file(me, me, cwd, None);
+    assert_eq!(claude_session_pid(&sessions, root, &[root, me], cwd, since), None);
+    // Within the slack of the spawn's note: the tile's.
+    file(me, me, cwd, Some(spawn - SESSION_FILE_SLACK_MS / 2));
+    assert_eq!(claude_session_pid(&sessions, root, &[root, me], cwd, since), Some(me));
+    // (a) the child's own file: the child, as before (with no `startedAt`,
+    // or a fresh one); the tile's processes are not even read.
+    file(root, root, cwd, None);
+    assert_eq!(claude_session_pid(&sessions, root, &[root, me], cwd, since), Some(root));
+    assert_eq!(resolve_claude_pid(&sessions, root, cwd, since, || -> Vec<u32> { panic!("not read") }), root);
+    file(root, root, cwd, Some(fresh));
+    assert_eq!(claude_session_pid(&sessions, root, &[root], cwd, since), Some(root));
+    // The child's own file, but older than the tile: a reused pid's.
+    file(root, root, cwd, Some(spawn - 3_600_000));
+    assert_eq!(claude_session_pid(&sessions, root, &[root], cwd, since), None);
+    assert_eq!(claude_session_pid(&sessions, root, &[root], cwd, None), Some(root), "no spawn known: as before");
     let _ = other.kill();
     let _ = other.wait();
+}
+
+/// Review S2-2 through the tile: a stale file under the PTY child's own pid
+/// is never read as the tile's conversation.
+#[test]
+fn a_tile_never_follows_a_stale_session_file_left_under_its_pid() {
+    let _serial = serial();
+    reset_for_tests();
+    let config = tempfile::tempdir().unwrap();
+    let claude = tempfile::tempdir().unwrap();
+    let homes = CliHomes { claude: Some(claude.path().to_path_buf()), codex: None };
+    record_start(config.path(), "ws", "pty-s", SessionKind::Claude, "/p", Some("s-mine".into())).unwrap();
+    write(&claude.path().join("projects/-p/s-mine.jsonl"), &[claude_line("/p", "fix the footer")]);
+    let long_ago = chrono::Utc::now().timestamp_millis() - 3_600_000;
+    write(&claude.path().join("sessions/4343.json"), &[json!({"pid": 4343, "sessionId": "s-old", "startedAt": long_ago})]);
+    write(&claude.path().join("projects/-p/s-old.jsonl"), &[claude_line("/p", "an old chat")]);
+    let v = refresh_title("pty-s", Some(4343), &homes).unwrap();
+    assert!(!v.followed);
+    assert_eq!((v.cli_session_id.as_deref(), v.title.as_deref()), (Some("s-mine"), Some("Fix the footer")));
+    // Claude writes its own file: followed.
+    let now = chrono::Utc::now().timestamp_millis();
+    write(&claude.path().join("sessions/4343.json"), &[json!({"pid": 4343, "sessionId": "s-new", "startedAt": now})]);
+    write(&claude.path().join("projects/-p/s-new.jsonl"), &[claude_line("/p", "header spacing")]);
+    assert!(refresh_title("pty-s", Some(4343), &homes).unwrap().followed);
+    reset_for_tests();
 }
 
 /// The whole way on the Mac: a tile whose Claude runs under a shell that
@@ -1901,7 +1954,11 @@ fn a_live_claude_tile_follows_its_conversation_from_the_file_of_a_claude_under_i
     };
     record_start(config.path(), "ws", "pty-u", SessionKind::Claude, "/p", Some("u-old".into())).unwrap();
     write(&claude.path().join("projects/-p/u-old.jsonl"), &[claude_line("/p", "fix the footer")]);
-    write(&claude.path().join("sessions").join(format!("{under}.json")), &[json!({"pid": under, "sessionId": "u-new", "cwd": "/p"})]);
+    let started = chrono::Utc::now().timestamp_millis();
+    write(
+        &claude.path().join("sessions").join(format!("{under}.json")),
+        &[json!({"pid": under, "sessionId": "u-new", "cwd": "/p", "startedAt": started})],
+    );
     write(&claude.path().join("projects/-p/u-new.jsonl"), &[claude_line("/p", "header spacing")]);
     let v = refresh_title("pty-u", Some(root), &homes).unwrap();
     assert!(v.followed, "the conversation named by Claude's own file");

@@ -154,6 +154,9 @@ export function workingNow(now = Date.now(), opts: { unsure?: boolean } = {}): R
   lastTilesWhy = workingTiles.map((t) => `tile ${t.id} ${t.kind} ${sessionWorkingWhy(t)}`).join("; ");
   let waiting = states.filter((s) => s === "waiting").length;
   const tileLimited = (t: (typeof tiles)[number]) => (t as { question?: string | null }).question === "usageLimit";
+  /** 1.181.0 (owner, S60): the waiting sessions that wait only on their
+   *  usage limit — part of `waiting`, named apart. */
+  let limitedCount = tiles.filter((t, i) => states[i] === "waiting" && tileLimited(t)).length;
   const waitingTile =
     placed.find((p, i) => states[i] === "waiting" && !tileLimited(p.t)) ?? placed.find((_, i) => states[i] === "waiting");
   let builderSessions = 0;
@@ -162,8 +165,13 @@ export function workingNow(now = Date.now(), opts: { unsure?: boolean } = {}): R
    *  first one waiting only on its usage limit, for the update's line. */
   let waitingBuilder: WaitingPlace | null = null;
   let limitedBuilder: WaitingPlace | null = null;
+  const builderLimited = (key: string) =>
+    builders.sessionBlocks[key]?.kind === "usageLimit" && !builders.trustAsking[key];
+  /** One more Builder waits for the person: counted, and placed. */
   const builderWaits = (key: string) => {
-    const limited = builders.sessionBlocks[key]?.kind === "usageLimit" && !builders.trustAsking[key];
+    waiting += 1;
+    const limited = builderLimited(key);
+    if (limited) limitedCount += 1;
     if (limited ? limitedBuilder : waitingBuilder) return;
     const ws =
       builders.byCard[key]?.workspaceId ?? builders.trustAsking[key]?.workspaceId ?? builders.sessionBlocks[key]?.workspaceId;
@@ -190,7 +198,6 @@ export function workingNow(now = Date.now(), opts: { unsure?: boolean } = {}): R
   const offScreen = (key: string, screen: ReturnType<typeof builderScreenOf>, vendor: string) => {
     if (screen?.exited) return;
     if (blocked.has(key)) {
-      waiting += 1;
       builderWaits(key);
       why.push(`Builder ${key} ${vendor} waiting: stopped at a question`);
       return;
@@ -202,10 +209,8 @@ export function workingNow(now = Date.now(), opts: { unsure?: boolean } = {}): R
     }
     const judged = offScreenJudgement(screen, now);
     if (judged.state === "working") builderSessions += 1;
-    else if (judged.state === "waiting") {
-      waiting += 1;
-      builderWaits(key);
-    } else return;
+    else if (judged.state === "waiting") builderWaits(key);
+    else return;
     why.push(`Builder ${key} ${vendor} ${judged.state}: ${judged.why}`);
   };
   for (const [key, b] of Object.entries(builders.byCard)) {
@@ -216,7 +221,6 @@ export function workingNow(now = Date.now(), opts: { unsure?: boolean } = {}): R
       continue;
     }
     if (blocked.has(key)) {
-      waiting += 1;
       builderWaits(key);
       continue;
     }
@@ -234,10 +238,7 @@ export function workingNow(now = Date.now(), opts: { unsure?: boolean } = {}): R
     // 1.174.3: as Now says it: a resumed session that received nothing isn't at work.
     if (a === "working" && !b.turnIdleSettled && !builderResumedIdle(key)) builderSessions += 1;
     // Challenger: a Builder asking the member waits for an answer too.
-    else if (a === "asking-you" && b.questionInView === true) {
-      waiting += 1;
-      builderWaits(key);
-    }
+    else if (a === "asking-you" && b.questionInView === true) builderWaits(key);
   }
   // A live Builder with no runtime in this window (built from the Board,
   // its card never opened).
@@ -248,7 +249,6 @@ export function workingNow(now = Date.now(), opts: { unsure?: boolean } = {}): R
   }
   for (const key of blocked) {
     if (counted.has(key)) continue;
-    waiting += 1;
     builderWaits(key);
   }
   lastOffScreenWhy = why.join("; ");
@@ -277,7 +277,7 @@ export function workingNow(now = Date.now(), opts: { unsure?: boolean } = {}): R
     verifyJobs: useVerify.getState().inflight.length,
     shipping: useShip.getState().shipping,
   });
-  return { ...counts, waiting, terminals: 0 };
+  return { ...counts, waiting, limited: limitedCount, terminals: 0 };
 }
 
 export function quitLossNow(opts: { unsure?: boolean } = {}): QuitLoss {

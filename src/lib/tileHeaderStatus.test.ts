@@ -1071,7 +1071,7 @@ describe("readinessProbe › waiting and background (QoL 1.168)", () => {
   // 1.181.0 (Compare item 3): Claude's background work is read only in its
   // mode line under the box — the quit sheet said "1 session is working"
   // while every header said Your turn.
-  it("Claude: background work only in the mode line under the box", () => {
+  it("Claude: background work only in the footer under the box", () => {
     // A menu whose rows mention the background: none (it read as background before).
     const menu = trimmedRows([
       ...CLAUDE_TRANSCRIPT,
@@ -1082,7 +1082,7 @@ describe("readinessProbe › waiting and background (QoL 1.168)", () => {
       "   3. No",
     ]);
     expect(readinessProbe("claude", menu).background).toBe(false);
-    // Another footer row that counts tasks: not the mode line, none.
+    // Review S2-3: another footer row under the rule counts (the safe side).
     const otherRow = trimmedRows([
       ...CLAUDE_TRANSCRIPT,
       CLAUDE_RULE,
@@ -1091,7 +1091,25 @@ describe("readinessProbe › waiting and background (QoL 1.168)", () => {
       "  ⏵⏵ auto mode on (shift+tab to cycle)",
       "                                   3 tasks · ctrl+t to show",
     ]);
-    expect(readinessProbe("claude", otherRow).background).toBe(false);
+    expect(readinessProbe("claude", otherRow).background).toBe(true);
+    // The default mode: no "… mode on" line, the background task in the footer: counts.
+    const defaultMode = trimmedRows([...CLAUDE_TRANSCRIPT, CLAUDE_RULE, "❯ ", CLAUDE_RULE, "  ? for shortcuts · 1 background task"]);
+    expect(readinessProbe("claude", defaultMode).background).toBe(true);
+    const defaultShell = trimmedRows([...CLAUDE_TRANSCRIPT, CLAUDE_RULE, "❯ ", CLAUDE_RULE, "  ? for shortcuts", "  1 shell · ↓ to view"]);
+    expect(readinessProbe("claude", defaultShell).background).toBe(true);
+    // A summary above the box naming the background or counting tasks: none.
+    const summary = trimmedRows([
+      ...CLAUDE_TRANSCRIPT,
+      "⏺ Done. The server runs in the background; 3 tasks are left.",
+      "",
+      CLAUDE_RULE,
+      "❯ ",
+      CLAUDE_RULE,
+      "  ? for shortcuts",
+    ]);
+    expect(readinessProbe("claude", summary).background).toBe(false);
+    const summaryAuto = trimmedRows([...CLAUDE_TRANSCRIPT, "  2 shells were started in the background", CLAUDE_RULE, "❯ ", CLAUDE_RULE, "  ⏵⏵ auto mode on (shift+tab to cycle)"]);
+    expect(readinessProbe("claude", summaryAuto).background).toBe(false);
     // The mode line's own count, at a narrow width too (real capture's shape).
     const narrow = trimmedRows([...CLAUDE_TRANSCRIPT, "─".repeat(35), "❯ ", "─".repeat(35), "  ⏵⏵ auto mode on · 1 shell · ↓ …"]);
     expect(readinessProbe("claude", narrow).background).toBe(true);

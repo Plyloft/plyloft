@@ -418,17 +418,20 @@ fn the_conversation_now_is_read_from_the_file_of_a_claude_under_the_builders_chi
     // This test's own process stands for the live Claude under the child.
     let claude = std::process::id();
     let root = u32::MAX - 7;
+    // The Builder was spawned a moment before its Claude started.
+    let since = chrono::Utc::now().timestamp_millis() - 1_000;
     std::fs::write(
         sessions.join(format!("{claude}.json")),
-        serde_json::json!({"pid": claude, "sessionId": "conv-child", "cwd": folder.path().to_string_lossy()}).to_string(),
+        serde_json::json!({"pid": claude, "sessionId": "conv-child", "cwd": folder.path().to_string_lossy(), "startedAt": since + 500})
+            .to_string(),
     )
     .unwrap();
     assert_eq!(current_conversation(dir.path(), root), None, "the PTY's own pid has no file");
-    let pid = crate::terminal_sessions::resolve_claude_pid(&sessions, root, folder.path(), || vec![root, claude]);
+    let pid = crate::terminal_sessions::resolve_claude_pid(&sessions, root, folder.path(), Some(since), || vec![root, claude]);
     assert_eq!(pid, claude);
     assert_eq!(current_conversation(dir.path(), pid).as_deref(), Some("conv-child"));
     // Not one of the session's processes: the PTY's own pid, as before.
-    assert_eq!(crate::terminal_sessions::resolve_claude_pid(&sessions, root, folder.path(), || vec![root]), root);
+    assert_eq!(crate::terminal_sessions::resolve_claude_pid(&sessions, root, folder.path(), Some(since), || vec![root]), root);
 }
 
 #[cfg(windows)]
