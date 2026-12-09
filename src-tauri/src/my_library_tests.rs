@@ -1235,3 +1235,214 @@ fn an_edit_beyond_line_endings_is_read_from_the_patch() {
     }
     assert!(!edited_beyond_line_endings(&a.dir).unwrap());
 }
+
+// ── 1.181.0: a press cut short by a quit ─────────────────────────────
+
+/// A press of `skill` that Plyloft's quit cut short right after it wrote
+/// `body` (both copies; the Claude one staged with `stage`): its record as
+/// the press writes it, then no `Drop` — the quit killed the thread.
+fn interrupted_press(w: &World, dir: &Path, repo: &str, skill: &str, body: &str, stage: bool) {
+    let written = files(body, skill);
+    let started = now_ms() - 10_000;
+    let record = PressRecord::begin(&w.mac_a, dir, repo, skill, started);
+    record.about_to_write(skill, &written, head(dir).as_deref(), started);
+    std::mem::forget(record);
+    ensure_layout(dir).unwrap();
+    for path in skill_paths(skill) {
+        write_skill(&dir.join(&path), &written).unwrap();
+    }
+    if stage {
+        run(dir, &["add", "--", &skill_paths(skill)[0]]);
+    }
+}
+
+/// The watchdog's run marker, saying this run started at `started_at`.
+fn write_marker(config_dir: &Path, started_at: i64) {
+    let marker = crate::watchdog::RunMarker { started_at, ..Default::default() };
+    std::fs::write(config_dir.join(crate::watchdog::MARKER_FILE), serde_json::to_vec(&marker).unwrap()).unwrap();
+}
+
+fn press_records(config_dir: &Path) -> usize {
+    crate::skills_hub_state::load(config_dir).my_library_press.len()
+}
+
+/// (a) A press cut short between writing the skill and its commit left
+/// tracked files changed (staged and not) — which today stops every later
+/// press. The next press finds them all exactly as that press wrote them:
+/// it puts them back, removes the untracked ones it wrote, and goes through;
+/// an untracked file of the member's elsewhere stays. Nothing is said.
+#[test]
+fn a_press_cut_short_by_a_quit_is_put_back_by_the_next_press() {
+    let w = world();
+    let hub = FakeHub::new(&w.remotes);
+    let a = create_with(&hub, &w.mac_a, "plyloft-skills", &[]).unwrap();
+    publish_with(&hub, &w.mac_a, &a.dir, &a.repo, "s", &files("v1", "s"), None, None, "a Mac", 1).unwrap();
+    let before = run(&a.dir, &["rev-parse", "HEAD"]);
+    assert_eq!(press_records(&w.mac_a), 0, "a press that ended takes its record off");
+
+    interrupted_press(&w, &a.dir, &a.repo, "s", "v2", true);
+    assert!(edited_beyond_line_endings(&a.dir).unwrap(), "what stopped the press before 1.181.0");
+    let notes = a.dir.join("notes.txt");
+    std::fs::write(&notes, "mine\n").unwrap();
+    let out = publish_with(&hub, &w.mac_a, &a.dir, &a.repo, "s", &files("v3", "s"), None, None, "a Mac", 2).unwrap();
+    assert!(matches!(out, Published::Published { set_aside: None, .. }), "{out:?}");
+    assert!(on_github(&hub, &a.repo, "library/claude/mine/skills/s/SKILL.md").contains("v3"));
+    assert!(on_github(&hub, &a.repo, "library/codex/plugins/mine/skills/s/SKILL.md").contains("v3"));
+    assert_ne!(run(&a.dir, &["rev-parse", "HEAD"]), before);
+    assert_eq!(press_records(&w.mac_a), 0);
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "mine\n", "an untracked file elsewhere stays");
+    std::fs::remove_file(&notes).unwrap();
+
+    // A new skill: one copy staged (added to the index), one untracked.
+    interrupted_press(&w, &a.dir, &a.repo, "fresh", "f1", true);
+    assert!(edited_beyond_line_endings(&a.dir).unwrap());
+    let out = publish_with(&hub, &w.mac_a, &a.dir, &a.repo, "other", &files("o", "other"), None, None, "a Mac", 3).unwrap();
+    assert!(matches!(out, Published::Published { .. }), "{out:?}");
+    assert!(!a.dir.join("library/claude/mine/skills/fresh").join("SKILL.md").exists(), "the staged copy went");
+    assert!(!a.dir.join("library/codex/plugins/mine/skills/fresh").join("SKILL.md").exists(), "the untracked copy went");
+    assert!(run(&hub.bare(&a.repo), &["ls-tree", "-r", "--name-only", "main"]).lines().all(|p| !p.contains("/fresh/")));
+    assert_eq!(run(&a.dir, &["status", "--porcelain"]), "");
+    assert_eq!(press_records(&w.mac_a), 0);
+}
+
+/// (a′) The same cut-short press, then the member's own edit: of a file it
+/// wrote, of a file outside the skill's folders, or an untracked file in
+/// them that it didn't write. Nothing is put back: the press stops as before,
+/// every edit stays, and so does the record.
+#[test]
+fn a_cut_short_press_with_an_edit_of_the_members_stops_as_before() {
+    let w = world();
+    let hub = FakeHub::new(&w.remotes);
+    let a = create_with(&hub, &w.mac_a, "plyloft-skills", &[]).unwrap();
+    publish_with(&hub, &w.mac_a, &a.dir, &a.repo, "s", &files("v1", "s"), None, None, "a Mac", 1).unwrap();
+    let before = run(&a.dir, &["rev-parse", "HEAD"]);
+    let claude = a.dir.join("library/claude/mine/skills/s/SKILL.md");
+    let codex = a.dir.join("library/codex/plugins/mine/skills/s/SKILL.md");
+    let readme = a.dir.join("README.md");
+    let readme_was = std::fs::read(&readme).unwrap();
+    let edits: [(&Path, Option<&[u8]>); 3] = [
+        (&codex, Some(b"edited by hand\n")),
+        (&readme, Some(b"my own words\n")),
+        (&a.dir.join("library/claude/mine/skills/s/extra.md"), Some(b"mine\n")),
+    ];
+    for (at, (path, bytes)) in edits.iter().enumerate() {
+        interrupted_press(&w, &a.dir, &a.repo, "s", "v2", false);
+        std::fs::write(path, bytes.unwrap()).unwrap();
+        let refused = publish_with(&hub, &w.mac_a, &a.dir, &a.repo, "s", &files("v3", "s"), None, None, "a Mac", 2 + at as i64)
+            .unwrap_err();
+        assert!(refused.contains("has changes to its files that aren't in a commit"), "{at}: {refused}");
+        assert_eq!(std::fs::read(path).unwrap(), bytes.unwrap(), "{at}: the edit stays");
+        assert!(std::fs::read_to_string(&claude).unwrap().contains("v2"), "{at}: nothing put back");
+        assert_eq!(run(&a.dir, &["rev-parse", "HEAD"]), before, "{at}");
+        assert_eq!(press_records(&w.mac_a), 1, "{at}: the record stays");
+        // Clean up by hand before the next case.
+        run(&a.dir, &["reset", "--quiet", "--hard", "HEAD"]);
+        std::fs::write(&readme, &readme_was).unwrap();
+        let _ = std::fs::remove_file(a.dir.join("library/claude/mine/skills/s/extra.md"));
+    }
+}
+
+/// (b) A press cut short inside git leaves `.git/index.lock`. It is removed
+/// only when it was made during that press and before this run of Plyloft
+/// started (the watchdog's run marker); a lock this run may have made — a
+/// git of the member's — stays, and nothing is put back.
+#[test]
+fn a_git_lock_is_removed_only_when_the_quit_left_it() {
+    let w = world();
+    let hub = FakeHub::new(&w.remotes);
+    let a = create_with(&hub, &w.mac_a, "plyloft-skills", &[]).unwrap();
+    publish_with(&hub, &w.mac_a, &a.dir, &a.repo, "s", &files("v1", "s"), None, None, "a Mac", 1).unwrap();
+    interrupted_press(&w, &a.dir, &a.repo, "s", "v2", true);
+    let lock = a.dir.join(".git").join("index.lock");
+    std::fs::write(&lock, b"").unwrap();
+    let claude = a.dir.join("library/claude/mine/skills/s/SKILL.md");
+
+    // No marker, or a run that started before the lock was made: kept.
+    for marker in [None, Some(now_ms() - 60_000)] {
+        if let Some(started) = marker {
+            write_marker(&w.mac_a, started);
+        }
+        let refused = publish_with(&hub, &w.mac_a, &a.dir, &a.repo, "s", &files("v3", "s"), None, None, "a Mac", 2);
+        assert!(refused.is_err(), "{refused:?}");
+        assert!(lock.exists(), "a lock that may be in use stays");
+        assert!(std::fs::read_to_string(&claude).unwrap().contains("v2"), "nothing put back");
+        assert_eq!(press_records(&w.mac_a), 1);
+    }
+
+    // This run started after it: the quit left it.
+    write_marker(&w.mac_a, now_ms() + 60_000);
+    let out = publish_with(&hub, &w.mac_a, &a.dir, &a.repo, "s", &files("v3", "s"), None, None, "a Mac", 3).unwrap();
+    assert!(matches!(out, Published::Published { .. }), "{out:?}");
+    assert!(!lock.exists());
+    assert!(on_github(&hub, &a.repo, "library/claude/mine/skills/s/SKILL.md").contains("v3"));
+    assert_eq!(press_records(&w.mac_a), 0);
+}
+
+/// (c) A press cut short after its commit (in its push): its commit is the
+/// kept one, as before 1.181.0 — the record goes, nothing is put back, and
+/// the next press carries it to GitHub.
+#[test]
+fn a_press_cut_short_after_its_commit_is_a_kept_commit_as_before() {
+    let w = world();
+    let hub = FakeHub::new(&w.remotes);
+    let a = create_with(&hub, &w.mac_a, "plyloft-skills", &[]).unwrap();
+    let before = run(&a.dir, &["rev-parse", "HEAD"]);
+    assert!(matches!(kept_press(&hub, &w, &a.dir, &a.repo, "k", "k", 1), Published::Kept { .. }));
+    let kept = run(&a.dir, &["rev-parse", "HEAD"]);
+    crate::skills_hub_state::update(&w.mac_a, 2, |state| {
+        state.my_library_press.insert(
+            my_library_key(&a.repo),
+            crate::skills_hub_state::LibraryPress {
+                skill: "k".into(),
+                before: Some(before.clone()),
+                fetched: Some(before.clone()),
+                started_ms: 1,
+                ..Default::default()
+            },
+        );
+    })
+    .unwrap();
+    let out = publish_with(&hub, &w.mac_a, &a.dir, &a.repo, "n", &files("n", "n"), None, None, "a Mac", 3).unwrap();
+    assert!(matches!(out, Published::Published { .. }), "{out:?}");
+    assert!(on_github(&hub, &a.repo, "library/claude/mine/skills/k/SKILL.md").contains("k"));
+    assert_eq!(run(&a.dir, &["rev-parse", "HEAD^"]), kept, "the kept commit went first, as it was");
+    assert_eq!(press_records(&w.mac_a), 0);
+}
+
+/// The paths a press writes: files inside the skill's two folders and the
+/// three manifests — never the folders themselves, another skill's, or
+/// anything else.
+#[test]
+fn a_press_writes_only_its_skills_folders_and_the_manifests() {
+    assert!(in_press_paths("s", "library/claude/mine/skills/s/SKILL.md"));
+    assert!(in_press_paths("s", "library/codex/plugins/mine/skills/s/scripts/run.sh"));
+    assert!(in_press_paths("s", "library/codex/.agents/plugins/marketplace.json"));
+    assert!(in_press_paths("s", "library/claude/mine/.claude-plugin/plugin.json"));
+    for outside in [
+        "library/claude/mine/skills/s",
+        "library/claude/mine/skills/s/",
+        "library/claude/mine/skills/st/SKILL.md",
+        "library/claude/mine/skills/other/SKILL.md",
+        "README.md",
+        "library/claude/mine/skills/SKILL.md",
+    ] {
+        assert!(!in_press_paths("s", outside), "{outside}");
+    }
+}
+
+/// The record is written with the store's atomic write, and the recovery
+/// writes nothing to GitHub: no network git, no gh.
+#[test]
+fn the_press_record_is_atomic_and_its_recovery_is_local() {
+    let source = include_str!("my_library.rs");
+    let body = source.split("#[cfg(test)]").next().unwrap();
+    let recover = body.split_once("fn recover_interrupted(").unwrap().1;
+    let recover = &recover[..recover.find("\n}\n").unwrap()];
+    for network in ["network_git", "\"push\"", "\"fetch\"", "push_branch", "push_and_read", "gh_run", "library_pull_in", "landed_on_github"] {
+        assert!(!recover.contains(network), "recover_interrupted runs no {network}");
+    }
+    let record = body.split_once("impl<'a> PressRecord<'a> {").unwrap().1;
+    let record = &record[..record.find("\n}\n").unwrap()];
+    assert!(record.contains("crate::skills_hub_state::update("), "the store's atomic write");
+    assert!(!record.contains("std::fs::write"), "never an in-place write");
+}

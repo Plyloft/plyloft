@@ -22,6 +22,12 @@ import { useWorkMode } from "./workModeStore";
 import { useWorkspaces } from "./workspaceStore";
 import { useUi } from "./uiStore";
 import { useProjectListTrouble } from "./projectListTrouble";
+import {
+  aiFoldersCause,
+  startProgramFoldersCause,
+  stopProgramFoldersCauseForTests,
+  useProgramFoldersCause,
+} from "./programFoldersCause";
 
 /**
  * OB-15 (onboarding §9): what Setup's required set looks like **outside**
@@ -75,6 +81,9 @@ export function startSetupFinishSubscription(): void {
   if (started) return;
   started = true;
   void useSetupFinish.getState().refresh();
+  // 1.181.0: Repair's own check on Claude and Codex, while Program folders
+  // is set (`programFoldersCause`).
+  startProgramFoldersCause();
   let ids = workspaceKey();
   let open = useSetup.getState().open;
   let settingsOpen = useUi.getState().settingsOverlayOpen;
@@ -121,6 +130,7 @@ export function stopSetupFinishForTests(): void {
   stops = [];
   started = false;
   generation += 1;
+  stopProgramFoldersCauseForTests();
 }
 
 function workspaceKey(): string {
@@ -157,6 +167,7 @@ export function useSetupRequired(): SetupRequiredView {
   const configuredIds = useSetupFinish((s) => s.configuredIds);
   const setupOpen = useSetup((s) => s.open);
   const listTrouble = useProjectListTrouble((s) => s.trouble);
+  const aiCause = useProgramFoldersCause((s) => aiFoldersCause(s.cause));
   const ids = new Set(workspaces.map((w) => w.id));
   const facts = setupFactsFrom({
     report,
@@ -172,7 +183,14 @@ export function useSetupRequired(): SetupRequiredView {
     configuredWorkspaceCount: configuredIds === null ? null : configuredIds.filter((id) => ids.has(id)).length,
   });
   const skipped = settings.onboarding?.skipped;
-  const words = { aiInstalled: aiInstalled(report), programFolders: hasPathOverride(settings.shell?.pathOverride) };
+  const programFolders = hasPathOverride(settings.shell?.pathOverride);
+  // 1.181.0: for Claude and Codex, Repair's own check says whether the
+  // setting is the cause; Git keeps the setting alone.
+  const words = {
+    aiInstalled: aiInstalled(report),
+    programFolders,
+    aiProgramFolders: programFolders ? aiCause : undefined,
+  };
   return {
     facts,
     steps: deriveSteps(facts, skipped),

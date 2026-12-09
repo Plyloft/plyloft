@@ -65,6 +65,11 @@ export interface AttentionInput {
   env: Pick<ShellEnvInfo, "claudePath" | "codexPath"> | null;
   /** A Program folders value is set (`hasPathOverride`). */
   programFolders: boolean;
+  /** 1.181.0: Repair's own quick check on Claude and Codex
+   *  (`store/programFoldersCause`): `true` the setting is why no AI tool is
+   *  found, `false` it isn't. `null` (not answered yet) or left out: the
+   *  setting alone decides, as before. Git and gh follow the setting. */
+  aiProgramFolders?: boolean | null;
   /** The person's AI (`behavior.builderVendor`). */
   chosen: TileCli | null | undefined;
   /** Kinds of the tiles open now, and tools a tile found gone. */
@@ -165,9 +170,12 @@ export function needsAttention(input: AttentionInput): AttentionItem[] {
 
   const noAi = noAiSentence(report);
   const noAiInstalled = noAi === "No AI tool is installed";
+  // 1.181.0: whether the setting is why no AI tool is found — Repair's
+  // answer once it has one, else the setting.
+  const aiFolders = input.programFolders && (input.aiProgramFolders ?? true);
 
   // 1. Program folders: set, and no AI tool in them (the probe says it too).
-  if (input.programFolders && (noAiInstalled || isNoAiProbeError(report.probeError))) {
+  if (aiFolders && (noAiInstalled || isNoAiProbeError(report.probeError))) {
     out.push({
       kind: "program-folders",
       id: "program-folders",
@@ -193,7 +201,7 @@ export function needsAttention(input: AttentionInput): AttentionItem[] {
       action: { label: "Repair", target: { to: "repair", tool }, title: `Repair ${AI_NAME[tool]}` },
     });
   }
-  if (noAi && !(input.programFolders && noAiInstalled)) {
+  if (noAi && !(aiFolders && noAiInstalled)) {
     out.push({
       kind: "ai-missing",
       id: "ai-missing",

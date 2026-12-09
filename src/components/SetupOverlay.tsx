@@ -538,6 +538,7 @@ export function SetupOverlay() {
   useDialogFocus({ containerRef: surface, initialFocusRef: surface, onDismiss: () => {}, canDismiss: false });
   const titleId = useId();
   const stepTitle = useRef<HTMLHeadingElement>(null);
+  const footNoteId = useId();
   const firstShown = useRef(true);
   useEffect(() => {
     if (firstShown.current) {
@@ -598,7 +599,11 @@ export function SetupOverlay() {
   let title = "";
   let why: string | null = null;
   let body: ReactNode = null;
-  let primary: { label: string; onClick: () => void; disabled?: boolean } | null = null;
+  // 1.181.0 (D-setup 2): `ghost` while a primary can't be pressed, so the
+  // one filled button on the screen is one that can (Install on Your AI).
+  let primary: { label: string; onClick: () => void; disabled?: boolean; tone?: "accent" | "ghost" } | null = null;
+  /** 1.181.0 (D-setup 3): why the primary is off, in the footer beside it. */
+  let footNote: string | null = null;
   /** UX P-C: Ready's quiet button beside the guided card's primary. */
   let quiet: { label: string; onClick: () => void } | null = null;
   // Spec §7: an install or sign-in lives as long as the step that started
@@ -979,12 +984,6 @@ export function SetupOverlay() {
       <>
         <AiToolsStep guided={!fast} onObserved={setAiObserved} autoAction={aiAuto ?? askedAiAction} />
         {teamWaiting && <p className="ux-setup-note">{TEAM_WAIT_LINE}</p>}
-        {/* 1.176.4 (b): why Continue is disabled. */}
-        {!teamWaiting && (facts.aiReady !== true || aiRunning !== null) && continueReason && (
-          <p className="ux-setup-note" data-ply-continue-reason="">
-            {continueReason}
-          </p>
-        )}
         {/* 1.176.4 (e): what skipping leaves undone, as GitHub's step says. */}
         {facts.aiReady !== true && (
           <p className="ux-setup-note">{`If you skip it, ${skipConsequence("ai", null)}`}</p>
@@ -995,9 +994,16 @@ export function SetupOverlay() {
     // A run of this step still going: not from the doctor's answer either.
     // Claude open on the review folder (`trust.claude`) never holds it:
     // Continue asks first and closes Claude (the footer's leave guard).
+    const continueDisabled = facts.aiReady !== true || aiRunning !== null || teamWaiting;
+    // 1.176.4 (b): why Continue is disabled; 1.181.0 (D-setup 3) in the
+    // footer, which stays in view where the body scrolls (Windows).
+    if (!teamWaiting && (facts.aiReady !== true || aiRunning !== null) && continueReason) footNote = continueReason;
     primary = {
       label: "Continue",
-      disabled: facts.aiReady !== true || aiRunning !== null || teamWaiting,
+      disabled: continueDisabled,
+      // D-setup 2: disabled = not filled, also when only the sign-in is
+      // missing (Sign in is bordered there, so nothing is filled).
+      tone: continueDisabled ? "ghost" : "accent",
       onClick: () => (answerPending ? setTeamWaiting(true) : onward()),
     };
   } else if (shown === "git") {
@@ -1165,6 +1171,11 @@ export function SetupOverlay() {
               )}
               <InstallUpdateButton />
               <span className="ux-setup-spacer" />
+              {footNote && (
+                <p id={footNoteId} className="ux-setup-note ux-setup-foot-reason" data-ply-continue-reason="">
+                  {footNote}
+                </p>
+              )}
               {/* 1.178.0 (A3): step 2's Continue is its skip. */}
               {canSkip && current?.id !== "team" && current?.id !== "account" && (
                 <CBtn
@@ -1193,7 +1204,12 @@ export function SetupOverlay() {
                 </CBtn>
               )}
               {primary && (
-                <CBtn tone="accent" onClick={guard(primary.onClick)} disabled={primary.disabled}>
+                <CBtn
+                  tone={primary.tone ?? "accent"}
+                  onClick={guard(primary.onClick)}
+                  disabled={primary.disabled}
+                  aria-describedby={footNote && primary.disabled ? footNoteId : undefined}
+                >
                   {primary.label}
                 </CBtn>
               )}

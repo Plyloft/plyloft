@@ -736,6 +736,99 @@ fn has_conversation_reads_the_live_tile_first() {
     assert!(!has_conversation(&world, &req));
 }
 
+/// 1.181.0 (Windows walk): Claude runs as a process under the PTY's child
+/// (a launcher, a relaunch): only its own pid names its conversation (its
+/// `sessions/<pid>.json`). `live_pid` gives `pid`; every count is told
+/// which pid it left out.
+struct UnderChild {
+    fake: Fake,
+    /// What `live_pid` answers: Claude's own (the fix) or the PTY's (before).
+    pid: u32,
+    /// Claude's own pid.
+    claude: u32,
+    except: RefCell<Vec<Option<u32>>>,
+}
+
+impl World for UnderChild {
+    fn known(&self, account: Option<&str>) -> bool {
+        self.fake.known(account)
+    }
+    fn name(&self, account: Option<&str>) -> String {
+        self.fake.name(account)
+    }
+    fn signed_in(&self, account: Option<&str>) -> SignedIn {
+        self.fake.signed_in(account)
+    }
+    fn live_pid(&self, _pty: &str) -> Option<u32> {
+        Some(self.pid)
+    }
+    fn live_conversation(&self, pty: &str, pid: u32) -> Option<(Option<String>, Option<String>)> {
+        // The tile's record is there; its conversation is read again only
+        // from Claude's own file.
+        let (id, account) = self.fake.live_conversation(pty, pid)?;
+        Some((if pid == self.claude { id } else { None }, account))
+    }
+    fn transcript_on(&self, account: Option<&str>, id: &str) -> bool {
+        self.fake.transcript_on(account, id)
+    }
+    fn open_elsewhere(&self, id: &str, cwd: &Path, except_pty: Option<&str>, except_pid: Option<u32>) -> bool {
+        self.except.borrow_mut().push(except_pid);
+        self.fake.open_elsewhere(id, cwd, except_pty, except_pid)
+    }
+    fn key_state(&self, secondary: &str, key: &str) -> KeyState {
+        self.fake.key_state(secondary, key)
+    }
+    fn side_linked(&self, secondary: &str) -> bool {
+        self.fake.side_linked(secondary)
+    }
+    fn others_in_project(&self, secondary: &str, keys: &[String], except_pty: Option<&str>, except_pid: Option<u32>) -> usize {
+        self.except.borrow_mut().push(except_pid);
+        self.fake.others_in_project(secondary, keys, except_pty, except_pid)
+    }
+    fn sessions_on(&self, secondary: &str, except_pty: Option<&str>, except_pid: Option<u32>) -> usize {
+        self.except.borrow_mut().push(except_pid);
+        self.fake.sessions_on(secondary, except_pty, except_pid)
+    }
+    fn safety_copy(&self, workspace_id: &str, keys: &[String], secondary: &str) -> Result<(), String> {
+        self.fake.safety_copy(workspace_id, keys, secondary)
+    }
+    fn end(&self, pty: &str, from: Option<&str>) -> Ended {
+        self.fake.end(pty, from)
+    }
+    fn link(&self, secondary: &str, keys: &[String], still_free: &dyn Fn() -> bool) -> Result<bool, (LinkPart, ShareError)> {
+        self.fake.link(secondary, keys, still_free)
+    }
+    fn bring_home(&self, secondary: &str, keys: &[String], id: &str) -> Result<(), ShareError> {
+        self.fake.bring_home(secondary, keys, id)
+    }
+    fn link_alone(&self, secondary: &str, keys: &[String], id: &str) -> Result<(), ShareError> {
+        self.fake.link_alone(secondary, keys, id)
+    }
+}
+
+#[test]
+fn a_claude_under_the_pty_s_child_is_found_and_left_out_of_every_count_by_its_own_pid() {
+    let unlinked = || Fake {
+        keys: HashMap::from([("work0001".into(), KeyState::Absent)]),
+        side_unlinked: vec!["work0001".into()],
+        ..Fake::default()
+    };
+    // The window knows no id yet (a fresh tile): the live read is all.
+    let req = ContinueRequest { conversation_id: None, ..press(None, Some("work0001")) };
+    // Before: the PTY's own pid has no file — S4, and the menu greyed.
+    let before = UnderChild { fake: unlinked(), pid: 4242, claude: 9001, except: RefCell::new(Vec::new()) };
+    assert_eq!(check(&before, &req), Err(NO_CONVERSATION_YET.to_string()));
+    assert!(!has_conversation(&before, &req));
+    // Now: `live_pid` gives Claude's own pid.
+    let world = UnderChild { fake: unlinked(), pid: 9001, claude: 9001, except: RefCell::new(Vec::new()) };
+    assert!(has_conversation(&world, &req));
+    let checked = check(&world, &req).unwrap();
+    assert_eq!(checked.conversation_id, "conv-1");
+    let except = world.except.borrow().clone();
+    assert_eq!(except.len(), 3, "open elsewhere, the project's sessions and every session: {except:?}");
+    assert!(except.iter().all(|p| *p == Some(9001)), "the tile's own Claude never counts as another: {except:?}");
+}
+
 // ── Words ──────────────────────────────────────────────────────────────
 
 #[test]

@@ -1643,3 +1643,273 @@ fn two_workspaces_on_one_folder_agree_on_the_account_a_conversation_last_ran_on(
     crate::ai_accounts::test_root::set(None);
     reset_for_tests();
 }
+
+// ── 1.181.0: Claude's copy of a conversation keeps the tile's name ───────
+
+/// Claude's summary of an earlier conversation, as the first `user` line of
+/// a copy (Continue on another account) or after a compaction.
+fn summary_line(cwd: &str) -> serde_json::Value {
+    json!({
+        "type": "user", "isCompactSummary": true, "cwd": cwd, "sessionId": "s",
+        "message": {"role": "user", "content": "This session is being continued from a previous conversation that ran out of context."}
+    })
+}
+
+#[test]
+fn claude_s_summary_of_an_earlier_conversation_is_never_a_title_and_marks_a_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let t = dir.path().join("copy.jsonl");
+    write(&t, &[summary_line("/p"), json!({"type": "assistant", "message": {"role": "assistant", "content": "ok"}})]);
+    let f = read_claude(&t);
+    assert!(f.continued, "a copy that starts with the summary");
+    assert_eq!((f.first_message.as_deref(), f.best()), (None, None), "the summary is Claude's, never a title");
+    // The member's next message is theirs; the file is still a copy.
+    write(&t, &[summary_line("/p"), claude_line("/p", "now add the tests")]);
+    let f = read_claude(&t);
+    assert!(f.continued);
+    assert_eq!(f.first_message.as_deref(), Some("now add the tests"));
+    // Compacted in the same file: the member's first message comes first.
+    write(&t, &[claude_line("/p", "fix the footer"), summary_line("/p"), claude_line("/p", "go on")]);
+    let f = read_claude(&t);
+    assert!(!f.continued, "the same conversation, compacted where it is");
+    assert_eq!(f.first_message.as_deref(), Some("fix the footer"));
+}
+
+#[test]
+fn a_tile_that_follows_claude_s_copy_of_its_conversation_keeps_its_title_whatever_gave_it() {
+    let _serial = serial();
+    reset_for_tests();
+    let config = tempfile::tempdir().unwrap();
+    let claude = tempfile::tempdir().unwrap();
+    let homes = CliHomes { claude: Some(claude.path().to_path_buf()), codex: None };
+    let projects = claude.path().join("projects/-p");
+    let now_in = |id: &str| write(&claude.path().join("sessions/4242.json"), &[json!({"pid": 4242, "sessionId": id})]);
+
+    // The owner's case: the name came by itself, from the first message.
+    let first = record_start(config.path(), "ws", "pty-k", SessionKind::Claude, "/p", Some("s-1".into())).unwrap();
+    write(&projects.join("s-1.jsonl"), &[claude_line("/p", "filone 1 - Lyra PPC")]);
+    let v = refresh_title("pty-k", Some(4242), &homes).unwrap();
+    assert_eq!((v.title.as_deref(), v.title_source), (Some("Filone 1 - Lyra PPC"), Some(TitleSource::FirstMessage)));
+    // Continue on: Claude goes on in a copy that starts with its summary.
+    now_in("s-2");
+    write(&projects.join("s-2.jsonl"), &[summary_line("/p")]);
+    let v = refresh_title("pty-k", Some(4242), &homes).unwrap();
+    assert!(v.followed && !v.conversation_named);
+    assert_ne!(v.row_id, first);
+    assert_eq!((v.title.as_deref(), v.title_source), (Some("Filone 1 - Lyra PPC"), Some(TitleSource::FirstMessage)));
+    // The member writes on in the copy: still the same name.
+    write(&projects.join("s-2.jsonl"), &[summary_line("/p"), claude_line("/p", "now the campaign report")]);
+    let v = refresh_title("pty-k", Some(4242), &homes).unwrap();
+    assert_eq!(v.title.as_deref(), Some("Filone 1 - Lyra PPC"));
+    // And back, and again: a copy of the copy, even with Claude's own title.
+    now_in("s-3");
+    write(&projects.join("s-3.jsonl"), &[
+        summary_line("/p"),
+        json!({"type": "ai-title", "sessionId": "s-3", "aiTitle": "Campaign report"}),
+    ]);
+    let v = refresh_title("pty-k", Some(4242), &homes).unwrap();
+    assert!(v.followed);
+    assert_eq!(v.title.as_deref(), Some("Filone 1 - Lyra PPC"));
+    now_in("s-4");
+    write(&projects.join("s-4.jsonl"), &[summary_line("/p")]);
+    assert_eq!(refresh_title("pty-k", Some(4242), &homes).unwrap().title.as_deref(), Some("Filone 1 - Lyra PPC"));
+    // A tile resumed on the copy (Resume…, History, the next Continue on)
+    // starts with that name.
+    record_start(config.path(), "ws", "pty-r", SessionKind::Claude, "/p", Some("s-4".into())).unwrap();
+    let resumed = list(config.path(), "ws").into_iter().find(|s| s.row.pty_id.as_deref() == Some("pty-r")).unwrap();
+    assert_eq!(resumed.row.title.as_deref(), Some("Filone 1 - Lyra PPC"));
+    record_end("pty-r");
+    // A name the member gives inside Claude still wins.
+    write(&projects.join("s-4.jsonl"), &[
+        summary_line("/p"),
+        json!({"type": "custom-title", "sessionId": "s-4", "customTitle": "Lyra PPC, phase 2"}),
+    ]);
+    let v = refresh_title("pty-k", Some(4242), &homes).unwrap();
+    assert_eq!((v.title.as_deref(), v.title_source), (Some("Lyra PPC, phase 2"), Some(TitleSource::User)));
+    reset_for_tests();
+}
+
+#[test]
+fn claude_s_own_title_and_the_member_s_name_go_with_the_copy_but_not_into_a_clear() {
+    let _serial = serial();
+    reset_for_tests();
+    let config = tempfile::tempdir().unwrap();
+    let claude = tempfile::tempdir().unwrap();
+    let homes = CliHomes { claude: Some(claude.path().to_path_buf()), codex: None };
+    let projects = claude.path().join("projects/-p");
+    let now_in = |id: &str| write(&claude.path().join("sessions/4242.json"), &[json!({"pid": 4242, "sessionId": id})]);
+
+    record_start(config.path(), "ws", "pty-c", SessionKind::Claude, "/p", Some("c-1".into())).unwrap();
+    write(&projects.join("c-1.jsonl"), &[
+        claude_line("/p", "plan the launch"),
+        json!({"type": "ai-title", "sessionId": "c-1", "aiTitle": "Launch plan"}),
+    ]);
+    assert_eq!(refresh_title("pty-c", Some(4242), &homes).unwrap().title.as_deref(), Some("Launch plan"));
+    // A whole copy, with no summary: it opens with the very same message.
+    now_in("c-2");
+    write(&projects.join("c-2.jsonl"), &[claude_line("/p", "plan the launch")]);
+    let v = refresh_title("pty-c", Some(4242), &homes).unwrap();
+    assert!(v.followed && v.continued, "the window passes the kept name to the copy (`/rename`)");
+    assert_eq!((v.title.as_deref(), v.title_source), (Some("Launch plan"), Some(TitleSource::Cli)));
+    // A copy of that, starting with the summary.
+    now_in("c-3");
+    write(&projects.join("c-3.jsonl"), &[summary_line("/p")]);
+    let v = refresh_title("pty-c", Some(4242), &homes).unwrap();
+    assert!(v.followed && v.continued);
+    // A look that doesn't move is no follow.
+    assert!(!refresh_title("pty-c", Some(4242), &homes).unwrap().continued);
+    assert_eq!((v.title.as_deref(), v.title_source), (Some("Launch plan"), Some(TitleSource::Cli)));
+    // A /clear: a new conversation, a title of its own (as before).
+    now_in("c-4");
+    write(&projects.join("c-4.jsonl"), &[claude_line("/p", "write the changelog")]);
+    let v = refresh_title("pty-c", Some(4242), &homes).unwrap();
+    assert!(v.followed && !v.continued);
+    assert_eq!((v.title.as_deref(), v.title_source), (Some("Write the changelog"), Some(TitleSource::FirstMessage)));
+    // The member's own name goes into the copy, and is passed to it again
+    // (`conversation_named` false: the window types `/rename`).
+    rename("pty-c", "Changelog").unwrap();
+    now_in("c-5");
+    write(&projects.join("c-5.jsonl"), &[summary_line("/p")]);
+    let v = refresh_title("pty-c", Some(4242), &homes).unwrap();
+    assert!(v.followed && !v.conversation_named);
+    assert_eq!((v.title.as_deref(), v.title_source), (Some("Changelog"), Some(TitleSource::User)));
+    reset_for_tests();
+}
+
+#[test]
+fn resume_lists_claude_s_copy_under_the_name_its_tile_kept() {
+    let _serial = serial();
+    reset_for_tests();
+    let config = tempfile::tempdir().unwrap();
+    let claude = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let folder = crate::platform::canonicalize(project.path()).unwrap();
+    let cwd = folder.to_string_lossy().to_string();
+    let homes = CliHomes { claude: Some(claude.path().to_path_buf()), codex: None };
+    let dir = claude.path().join("projects").join(claude_project_key(&cwd));
+
+    record_start(config.path(), "ws", "pty-l", SessionKind::Claude, &cwd, Some("k-orig".into())).unwrap();
+    write(&dir.join("k-orig.jsonl"), &[claude_line(&cwd, "filone 1 - Lyra PPC")]);
+    refresh_title("pty-l", Some(4242), &homes).unwrap();
+    // Continue on: the copy, with nothing of the member's yet.
+    write(&claude.path().join("sessions/4242.json"), &[json!({"pid": 4242, "sessionId": "k-copy"})]);
+    write(&dir.join("k-copy.jsonl"), &[summary_line(&cwd)]);
+    refresh_title("pty-l", Some(4242), &homes).unwrap();
+    // A copy the record knows nothing of: nothing to name it by.
+    write(&dir.join("k-stray.jsonl"), &[summary_line(&cwd)]);
+
+    let listed = conversations(config.path(), "ws", &folder, &homes);
+    let copy = listed.iter().find(|c| c.cli_session_id == "k-copy").expect("the copy is listed");
+    assert_eq!(copy.title.as_deref(), Some("Filone 1 - Lyra PPC"));
+    assert!(copy.live);
+    assert!(listed.iter().all(|c| c.cli_session_id != "k-stray"), "never under the summary's words");
+    assert!(listed.iter().all(|c| !c.title.as_deref().unwrap_or_default().starts_with("This session is being continued")));
+    // History names the copy's row the same.
+    let rows = list(config.path(), "ws");
+    let row = rows.iter().find(|s| s.row.cli_session_id.as_deref() == Some("k-copy")).unwrap();
+    assert_eq!(row.row.title.as_deref(), Some("Filone 1 - Lyra PPC"));
+    reset_for_tests();
+}
+
+// ── 1.181.0 (Windows walk): Claude under the PTY's child ────────────────
+
+/// A process that stays alive for the test.
+fn alive_process() -> std::process::Child {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("cmd").args(["/d", "/c", "ping -n 30 127.0.0.1 >nul"]).spawn().unwrap()
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap()
+    }
+}
+
+#[test]
+fn claude_s_own_pid_is_the_pty_child_s_or_the_one_process_of_the_tile_that_is_claude_in_its_folder() {
+    let claude = tempfile::tempdir().unwrap();
+    let sessions = claude.path().join("sessions");
+    let folder = tempfile::tempdir().unwrap();
+    let cwd = folder.path();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let file = |pid: u32, named: u32, at: &std::path::Path| {
+        write(&sessions.join(format!("{pid}.json")), &[json!({"pid": named, "sessionId": format!("s-{pid}"), "cwd": at.to_string_lossy()})])
+    };
+    // This test's own process and one it starts stand for live Claudes.
+    let me = std::process::id();
+    let mut other = alive_process();
+    let second = other.id();
+    // The PTY's child: no live process of that number.
+    let root = u32::MAX - 3;
+
+    assert_eq!(claude_session_pid(&sessions, root, &[root, me], cwd), None, "no file at all");
+    // (b) only a process under the child has one, in the tile's folder.
+    file(me, me, cwd);
+    assert_eq!(claude_session_pid(&sessions, root, &[root, me], cwd), Some(me));
+    assert_eq!(resolve_claude_pid(&sessions, root, cwd, || vec![root, me]), me);
+    // (c) a process that isn't the tile's never counts.
+    assert_eq!(claude_session_pid(&sessions, root, &[root], cwd), None);
+    assert_eq!(resolve_claude_pid(&sessions, root, cwd, || vec![root]), root, "as before");
+    // Nor one in another folder.
+    assert_eq!(claude_session_pid(&sessions, root, &[root, me], elsewhere.path()), None);
+    // (d) two of them: can't tell, as before.
+    file(second, second, cwd);
+    assert_eq!(claude_session_pid(&sessions, root, &[root, me, second], cwd), None);
+    assert_eq!(resolve_claude_pid(&sessions, root, cwd, || vec![root, me, second]), root);
+    // (e) a file that names another pid than its own is no process's.
+    file(second, me, cwd);
+    assert_eq!(claude_session_pid(&sessions, root, &[root, me, second], cwd), Some(me));
+    // (a) the child's own file: the child, as before; the tile's processes
+    // are not even read.
+    file(root, root, cwd);
+    assert_eq!(claude_session_pid(&sessions, root, &[root, me], cwd), Some(root));
+    assert_eq!(resolve_claude_pid(&sessions, root, cwd, || -> Vec<u32> { panic!("not read") }), root);
+    let _ = other.kill();
+    let _ = other.wait();
+}
+
+/// The whole way on the Mac: a tile whose Claude runs under a shell that
+/// didn't `exec` it follows a `/clear` from Claude's own file.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_live_claude_tile_follows_its_conversation_from_the_file_of_a_claude_under_its_child() {
+    use std::os::unix::process::CommandExt;
+    let _serial = serial();
+    reset_for_tests();
+    let config = tempfile::tempdir().unwrap();
+    let claude = tempfile::tempdir().unwrap();
+    let homes = CliHomes { claude: Some(claude.path().to_path_buf()), codex: None };
+    // The PTY's child leads its own session, as portable-pty's does.
+    let mut command = std::process::Command::new("/bin/sh");
+    command.args(["-c", "sleep 60 & wait"]);
+    // SAFETY: only `setsid` between fork and exec.
+    unsafe {
+        command.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut child = command.spawn().unwrap();
+    let root = child.id();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let under = loop {
+        if let Some(p) = crate::pty::tile_pids_of(root).into_iter().find(|p| *p != root) {
+            break p;
+        }
+        assert!(std::time::Instant::now() < deadline, "the sleep never showed in the child's session");
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    };
+    record_start(config.path(), "ws", "pty-u", SessionKind::Claude, "/p", Some("u-old".into())).unwrap();
+    write(&claude.path().join("projects/-p/u-old.jsonl"), &[claude_line("/p", "fix the footer")]);
+    write(&claude.path().join("sessions").join(format!("{under}.json")), &[json!({"pid": under, "sessionId": "u-new", "cwd": "/p"})]);
+    write(&claude.path().join("projects/-p/u-new.jsonl"), &[claude_line("/p", "header spacing")]);
+    let v = refresh_title("pty-u", Some(root), &homes).unwrap();
+    assert!(v.followed, "the conversation named by Claude's own file");
+    assert_eq!(v.cli_session_id.as_deref(), Some("u-new"));
+    // SAFETY: the session this test started.
+    unsafe {
+        libc::killpg(root as i32, libc::SIGKILL);
+    }
+    let _ = child.wait();
+    reset_for_tests();
+}

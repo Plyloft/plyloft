@@ -459,6 +459,24 @@ fn apply_mac_rule_to_gh_with(cmd: &mut Command, probed: Option<&crate::shell_env
     }
 }
 
+/// 1.181.0: the same Mac rule for a PATH that isn't on a `Command` — Setup's
+/// terminal `gh` steps (`setup_run`), whose PATH goes to a PTY as an env
+/// pair. `base` with the probed working git's folder in front, only on a Mac
+/// whose probe found no Command Line Tools and only when `/usr/bin` would come
+/// first ([`crate::registry_path::with_folder_first`]); `None` otherwise
+/// (any other Mac, Windows, no probe, no working git): the PATH stays as it is.
+pub(crate) fn mac_rule_path(base: &str) -> Option<String> {
+    mac_rule_path_with(base, crate::shell_env::try_get().as_deref())
+}
+
+fn mac_rule_path_with(base: &str, probed: Option<&crate::shell_env::ShellEnv>) -> Option<String> {
+    let (git, mac_shim) = gh_git_facts(probed);
+    if !mac_shim {
+        return None;
+    }
+    crate::registry_path::with_folder_first(base, git.as_deref()?)
+}
+
 /// The cached facts both gh chokepoints decide from: the probe's working git,
 /// and whether this is a Mac whose probe found no Command Line Tools — told
 /// by the probe's cached `xcode-select -p` answer (`clt_installed`), never by

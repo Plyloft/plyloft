@@ -851,31 +851,36 @@ fn write_json_if_absent(path: &Path, value: &serde_json::Value) -> Result<(), St
 /// The three manifests of My library, each written only when absent (a
 /// member who edited theirs keeps it).
 pub(crate) fn ensure_layout(clone: &Path) -> Result<(), String> {
+    for (path, value) in layout_manifests() {
+        write_json_if_absent(&clone.join(&path), &value)?;
+    }
+    Ok(())
+}
+
+/// The three manifests [`ensure_layout`] writes when absent: each one's path
+/// in the clone (`/`-separated, as [`publish_paths`] names them) and content.
+fn layout_manifests() -> [(String, serde_json::Value); 3] {
     let manifest = serde_json::json!({
         "name": PLUGIN,
         "description": PLUGIN_DESCRIPTION,
         "version": PLUGIN_VERSION,
     });
-    write_json_if_absent(
-        &clone.join("library/claude").join(PLUGIN).join(".claude-plugin/plugin.json"),
-        &manifest,
-    )?;
-    write_json_if_absent(
-        &clone.join("library/codex/plugins").join(PLUGIN).join(".codex-plugin/plugin.json"),
-        &manifest,
-    )?;
-    write_json_if_absent(
-        &clone.join("library/codex/.agents/plugins/marketplace.json"),
-        &serde_json::json!({
-            "name": MARKETPLACE,
-            "interface": { "displayName": MARKETPLACE_DISPLAY_NAME },
-            "plugins": [{
-                "name": PLUGIN,
-                "source": { "source": "local", "path": format!("./plugins/{PLUGIN}") },
-                "policy": { "installation": "AVAILABLE" },
-            }],
-        }),
-    )
+    [
+        (format!("library/claude/{PLUGIN}/.claude-plugin/plugin.json"), manifest.clone()),
+        (format!("library/codex/plugins/{PLUGIN}/.codex-plugin/plugin.json"), manifest),
+        (
+            "library/codex/.agents/plugins/marketplace.json".to_string(),
+            serde_json::json!({
+                "name": MARKETPLACE,
+                "interface": { "displayName": MARKETPLACE_DISPLAY_NAME },
+                "plugins": [{
+                    "name": PLUGIN,
+                    "source": { "source": "local", "path": format!("./plugins/{PLUGIN}") },
+                    "policy": { "installation": "AVAILABLE" },
+                }],
+            }),
+        ),
+    ]
 }
 
 /// The README a new My library starts with.
@@ -1402,6 +1407,10 @@ pub(crate) fn publish_with(
         }
     }
     let _guard = lock().lock();
+    // 1.181.0: an earlier press that Plyloft's quit cut short is put back
+    // first, only when everything it left is still exactly its own
+    // ([`recover_interrupted`]); anything else stays for the check below.
+    recover_interrupted(config_dir, clone, repo, this_run_started_ms(config_dir));
     let doing = format!("add `{skill}` to My library");
     // Round 3 (R3-M1): a clone with edits to tracked files stops the press
     // before anything — a pull, an undo, a set-aside — could reset them.
@@ -1416,6 +1425,8 @@ pub(crate) fn publish_with(
     if edited {
         return Err(set_aside_failed_words(true));
     }
+    // 1.181.0: this press, recorded until it ends with the clone clean.
+    let record = PressRecord::begin(config_dir, clone, repo, &skill, now);
     // 1.176.4 review (M1): the words when kept commits were set aside on the
     // way, said with whatever this press ends in.
     let mut aside: Option<String> = None;
@@ -1519,6 +1530,7 @@ pub(crate) fn publish_with(
         let kept = own_skills(clone, &ahead_commits(clone)?)?;
         check_origin(hub, clone, repo)?;
         let before = head(clone);
+        record.about_to_write(&skill, files, before.as_deref(), now);
         ensure_layout(clone)?;
         for path in skill_paths(&skill) {
             write_skill(&clone.join(&path), files)?;
@@ -1580,6 +1592,327 @@ fn undo(clone: &Path, before: Option<&str>) {
         if let Err(error) = git(clone, &["reset", "--quiet", "--hard", before]) {
             log::warn!("my library: couldn't undo a publish that didn't land: {error}");
         }
+    }
+}
+
+// ── The press record (1.181.0) ───────────────────────────────────────
+//
+// A quit kills the press's thread and its git children: a press cut short
+// between writing the skill and its commit (or undo) leaves tracked files
+// changed — which the next press can't tell from the member's own edit, so
+// it stops (R3-M1) — and possibly git's `index.lock`. The record
+// (`skills_hub_state::LibraryPress`, written atomically) says what that press
+// was about to write, so the next press can put back what is certainly its
+// own, and nothing else. It writes nothing to GitHub.
+
+/// This press, recorded in `skills_hub_state` from before it touches the
+/// clone; taken off when it ends (any way) with no edit in the clone's tracked
+/// files. One left behind is what [`recover_interrupted`] reads.
+struct PressRecord<'a> {
+    config_dir: &'a Path,
+    clone: &'a Path,
+    key: String,
+}
+
+impl<'a> PressRecord<'a> {
+    fn begin(config_dir: &'a Path, clone: &'a Path, repo: &str, skill: &str, now: i64) -> Self {
+        let key = my_library_key(repo);
+        let press = crate::skills_hub_state::LibraryPress {
+            skill: skill.to_string(),
+            before: head(clone),
+            started_ms: now,
+            ..Default::default()
+        };
+        if let Err(error) = crate::skills_hub_state::update(config_dir, now, |state| {
+            state.my_library_press.insert(key.clone(), press);
+        }) {
+            // The press goes on as before; only its recovery is lost.
+            log::warn!("my library: couldn't record the press: {error}");
+        }
+        Self { config_dir, clone, key }
+    }
+
+    /// Just before the skill is written: the `HEAD` it is written on (after
+    /// the pull) and the blob of every file it is about to write.
+    fn about_to_write(&self, skill: &str, files: &[SourceFile], fetched: Option<&str>, now: i64) {
+        let intended = match intended_blobs(self.clone, skill, files) {
+            Ok(intended) => intended,
+            Err(error) => {
+                log::warn!("my library: couldn't record what the press writes: {error}");
+                std::collections::BTreeMap::new()
+            }
+        };
+        let key = &self.key;
+        if let Err(error) = crate::skills_hub_state::update(self.config_dir, now, |state| {
+            if let Some(press) = state.my_library_press.get_mut(key) {
+                press.fetched = fetched.map(str::to_string);
+                press.intended = intended;
+            }
+        }) {
+            log::warn!("my library: couldn't record what the press writes: {error}");
+        }
+    }
+}
+
+impl Drop for PressRecord<'_> {
+    fn drop(&mut self) {
+        // A press that stopped with its files half-written (a write that
+        // failed) keeps its record for the next press, as a quit does.
+        if !matches!(edited_beyond_line_endings(self.clone), Ok(false)) {
+            log::warn!("my library: the press left changes in the clone; its record stays");
+            return;
+        }
+        forget_press(self.config_dir, &self.key);
+    }
+}
+
+fn forget_press(config_dir: &Path, key: &str) {
+    let now = now_ms();
+    if let Err(error) = crate::skills_hub_state::update(config_dir, now, |state| {
+        state.my_library_press.remove(key);
+    }) {
+        log::warn!("my library: couldn't take the press record off: {error}");
+    }
+}
+
+/// When this run of Plyloft started (Unix ms), as the watchdog's run marker
+/// (`run.json` in the config directory) says; `None` when it can't be read.
+/// A marker the watchdog hasn't rewritten yet is the run before's — earlier,
+/// so a lock is only ever kept by it, never removed.
+fn this_run_started_ms(config_dir: &Path) -> Option<i64> {
+    let bytes = std::fs::read(config_dir.join(crate::watchdog::MARKER_FILE)).ok()?;
+    let marker: crate::watchdog::RunMarker = serde_json::from_slice(&bytes).ok()?;
+    (marker.started_at > 0).then_some(marker.started_at)
+}
+
+/// Whether `path` (in the clone, `/`-separated) is one a press of `skill`
+/// writes: a file inside one of its two directories, or one of the three
+/// manifests.
+fn in_press_paths(skill: &str, path: &str) -> bool {
+    let paths = publish_paths(skill);
+    let (dirs, manifests) = paths.split_at(2);
+    manifests.iter().any(|m| m == path)
+        || dirs.iter().any(|dir| path.strip_prefix(dir.as_str()).and_then(|rest| rest.strip_prefix('/')).is_some_and(|rest| !rest.is_empty()))
+}
+
+/// The blob id `bytes` would have at `path` in the clone — the clone's filters
+/// for that path applied (CRLF on Windows), as `git status` compares it —
+/// read with `git hash-object --path`, nothing written to the clone.
+fn blob_for(clone: &Path, path: &str, bytes: &[u8]) -> Result<String, String> {
+    use std::io::Write;
+    let mut file = tempfile::NamedTempFile::new().map_err(|error| format!("temp file: {error}"))?;
+    file.write_all(bytes).and_then(|()| file.flush()).map_err(|error| format!("temp file: {error}"))?;
+    let at = format!("--path={path}");
+    let source = file.path().to_string_lossy().into_owned();
+    let id = git(clone, &["hash-object", &at, "--", &source])?;
+    Ok(id.trim().to_string())
+}
+
+/// Every file a press of `skill` with `files` writes, path → blob: the skill
+/// in both directories, and each manifest [`ensure_layout`] will write
+/// because it is absent now.
+fn intended_blobs(clone: &Path, skill: &str, files: &[SourceFile]) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for root in skill_paths(skill) {
+        for file in files {
+            let path = format!("{root}/{}", file.path);
+            let id = blob_for(clone, &path, &file.bytes)?;
+            out.insert(path, id);
+        }
+    }
+    for (path, value) in layout_manifests() {
+        if !clone.join(&path).exists() {
+            let bytes = serde_json::to_vec_pretty(&value).map_err(|error| format!("encode: {error}"))?;
+            let id = blob_for(clone, &path, &bytes)?;
+            out.insert(path, id);
+        }
+    }
+    Ok(out)
+}
+
+/// The blob `path` has at `rev`, if any.
+fn blob_at(clone: &Path, rev: &str, path: &str) -> Option<String> {
+    git(clone, &["rev-parse", "--verify", "-q", &format!("{rev}:{path}")])
+        .ok()
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+}
+
+/// The blob staged at `path` (stage 0), if the index has it.
+fn index_blob(clone: &Path, path: &str) -> Result<Option<String>, String> {
+    let out = git(clone, &["--literal-pathspecs", "ls-files", "-s", "-z", "--", path])?;
+    let mut found = None;
+    for entry in out.split('\0').filter(|e| !e.is_empty()) {
+        let (meta, name) = entry.split_once('\t').ok_or_else(|| format!("unexpected ls-files entry: {entry}"))?;
+        let parts: Vec<&str> = meta.split_whitespace().collect();
+        if name != path || parts.len() != 3 || parts[2] != "0" {
+            return Err(format!("unexpected ls-files entry: {entry}"));
+        }
+        found = Some(parts[1].to_string());
+    }
+    Ok(found)
+}
+
+/// The blobs the working copy of `path` hashes to: with the clone's filters
+/// for it, and byte for byte (a blob committed with CRLF the filters would
+/// convert), as `team::heal_torn_fast_forward` reads it.
+fn worktree_blobs(clone: &Path, path: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for extra in [&[][..], &["--no-filters"][..]] {
+        let mut args = vec!["--literal-pathspecs", "hash-object"];
+        args.extend_from_slice(extra);
+        args.extend(["--", path]);
+        if let Ok(id) = git(clone, &args) {
+            out.push(id.trim().to_string());
+        }
+    }
+    out
+}
+
+/// 1.181.0: at the start of a press, an earlier press's record left behind
+/// (Plyloft quit in the middle of it) is read, and what that press left is
+/// put back only when all of it is certainly its own; otherwise nothing is
+/// touched and the press goes on (and stops) exactly as before:
+///
+/// - `.git/index.lock` is removed only when it was made during that press and
+///   before this run of Plyloft started (`run_started`): a git killed at the
+///   quit left it. Any other lock may be a live git's: nothing is touched.
+/// - `HEAD` is Plyloft's own commit of that skill on the `HEAD` the press
+///   began or wrote on (its push cut short): already handled — the record
+///   goes, nothing else changes.
+/// - `HEAD` is that press's own (`before`, or `fetched`), no merge, rebase,
+///   cherry-pick or revert is under way, and **every** change in the clone,
+///   staged or not, is a file inside the skill's two directories or a
+///   manifest, each — in the working copy and staged — absent, or `HEAD`'s,
+///   or `fetched`'s, or what that press was about to write: then it is reset
+///   to `HEAD`, and the untracked files that press wrote are removed. An
+///   untracked file outside those paths is never touched (a reset leaves it).
+///
+/// Never anything else: a member's edit — any content that press wouldn't
+/// have left, any path outside them — keeps the record and stops the press,
+/// as before. Nothing is written to GitHub.
+fn recover_interrupted(config_dir: &Path, clone: &Path, repo: &str, run_started: Option<i64>) {
+    let key = my_library_key(repo);
+    let Some(press) = crate::skills_hub_state::load(config_dir).my_library_press.get(&key).cloned() else {
+        return;
+    };
+    let git_dir = clone.join(".git");
+    let lock = git_dir.join("index.lock");
+    if let Ok(meta) = std::fs::symlink_metadata(&lock) {
+        let made = meta
+            .modified()
+            .ok()
+            .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|since| since.as_millis() as i64);
+        let left_by_the_quit = meta.is_file()
+            && matches!((made, run_started), (Some(made), Some(started)) if made >= press.started_ms && made < started);
+        if !left_by_the_quit {
+            log::info!("my library: a git lock in the clone may be in use; the earlier press is left as it is");
+            return;
+        }
+        if let Err(error) = std::fs::remove_file(&lock) {
+            log::warn!("my library: couldn't remove the lock an interrupted press left: {error}");
+            return;
+        }
+        log::info!("my library: removed the git lock an interrupted press of `{}` left", press.skill);
+    }
+    let Some(here) = head(clone) else { return };
+    let bases: Vec<&str> = [press.before.as_deref(), press.fetched.as_deref()].into_iter().flatten().collect();
+    if !bases.contains(&here.as_str()) {
+        // Its commit made, its push cut short: the kept commit the next push
+        // carries (`own_skills`), as before. Only the record goes.
+        let parent = git(clone, &["rev-parse", "--verify", "-q", &format!("{here}^")]).ok().map(|p| p.trim().to_string());
+        let own = parent.as_deref().is_some_and(|p| bases.contains(&p))
+            && own_skills(clone, std::slice::from_ref(&here)).is_ok_and(|skills| skills.len() == 1 && skills.contains(&press.skill));
+        if own && matches!(edited_beyond_line_endings(clone), Ok(false)) {
+            forget_press(config_dir, &key);
+        }
+        return;
+    }
+    let under_way = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer", "rebase-merge", "rebase-apply"]
+        .iter()
+        .any(|name| git_dir.join(name).exists());
+    if under_way {
+        return;
+    }
+    let Ok(status) = git(clone, &["status", "--porcelain=v1", "-z", "--untracked-files=all"]) else {
+        return;
+    };
+    let mut tracked_changes = false;
+    let mut written: Vec<String> = Vec::new();
+    for entry in status.split('\0').filter(|e| !e.is_empty()) {
+        if entry.len() < 4 {
+            return;
+        }
+        let (code, path) = (&entry[..2], &entry[3..]);
+        // A name git's output couldn't give as it is can't be looked at.
+        if path.contains('\u{FFFD}') {
+            return;
+        }
+        let untracked = code == "??";
+        // A rename, a copy or a conflict is never what a press leaves.
+        if code.chars().any(|c| matches!(c, 'R' | 'C' | 'U')) || code == "AA" || code == "DD" {
+            return;
+        }
+        if !in_press_paths(&press.skill, path) {
+            if untracked {
+                continue;
+            }
+            return;
+        }
+        let mut own: Vec<String> = [blob_at(clone, &here, path), press.fetched.as_deref().and_then(|f| blob_at(clone, f, path))]
+            .into_iter()
+            .flatten()
+            .collect();
+        let intended = press.intended.get(path);
+        own.extend(intended.cloned());
+        // The working copy: absent (the directory was replaced), or own.
+        let file = clone.join(path);
+        let content = match std::fs::symlink_metadata(&file) {
+            Ok(meta) if meta.is_file() => {
+                let blobs = worktree_blobs(clone, path);
+                if !blobs.iter().any(|b| own.contains(b)) {
+                    return;
+                }
+                blobs
+            }
+            Ok(_) => return,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(_) => return,
+        };
+        if untracked {
+            // Removed only when it is what that press wrote.
+            if intended.is_some_and(|id| content.contains(id)) {
+                written.push(path.to_string());
+            }
+            continue;
+        }
+        tracked_changes = true;
+        // What is staged: nothing (a removal), or own.
+        if !code.starts_with(' ') {
+            match index_blob(clone, path) {
+                Ok(None) => {}
+                Ok(Some(id)) if own.contains(&id) => {}
+                _ => return,
+            }
+        }
+    }
+    if tracked_changes {
+        if let Err(error) = git(clone, &["reset", "--quiet", "--hard", "HEAD"]) {
+            log::warn!("my library: couldn't put back an interrupted press: {error}");
+            return;
+        }
+    }
+    for path in &written {
+        let file = clone.join(path);
+        if let Err(error) = std::fs::remove_file(&file) {
+            log::warn!("my library: couldn't remove {}: {error}", file.display());
+            return;
+        }
+    }
+    forget_press(config_dir, &key);
+    if tracked_changes || !written.is_empty() {
+        log::info!("my library: undid an interrupted press of `{}`", press.skill);
     }
 }
 

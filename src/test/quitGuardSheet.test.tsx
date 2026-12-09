@@ -18,6 +18,8 @@ const fixtures = {
   quit_plyloft_merges: null,
   fs_write_text_file: null,
   settings_set: ({ settings }: Record<string, unknown>) => settings,
+  // 1.181.0: the sheet logs which tiles count as at work (states only).
+  "plugin:log|log": null,
 };
 
 function dirtyFile(path = "/repo/README.md") {

@@ -10,6 +10,10 @@ import { lookForTileTitles, stopTileTitlesForTests } from "../store/tileTitles";
 import { act, renderUi, screen, waitFor } from "./render";
 
 let screenRows: string[] = ["❯ "];
+// 1.181.0: rows whose cells the test draws (the input row's), each cell dim
+// (Claude's grey suggestion) or plain (the member's typing). Other rows have
+// no cell API, as before: the text alone decides there.
+let screenCells: Record<number, Array<{ ch: string; dim: boolean }>> = {};
 vi.mock("@xterm/xterm", () => {
   // Anything the component calls that the test does not care about is a
   // callable no-op whose properties are no-ops too.
@@ -28,7 +32,26 @@ vi.mock("@xterm/xterm", () => {
         get length() {
           return screenRows.length;
         },
-        getLine: (i: number) => ({ translateToString: () => screenRows[i] ?? "" }),
+        getLine: (i: number) => {
+          const cells = screenCells[i];
+          if (!cells) return { translateToString: () => screenRows[i] ?? "" };
+          return {
+            translateToString: () => screenRows[i] ?? "",
+            length: cells.length,
+            getCell: (x: number) => {
+              const c = cells[x];
+              if (!c) return undefined;
+              return {
+                getChars: () => c.ch,
+                isDim: () => (c.dim ? 1 : 0),
+                isInverse: () => 0,
+                isFgDefault: () => true,
+                isFgRGB: () => false,
+                getFgColor: () => 0,
+              };
+            },
+          };
+        },
       },
     };
     constructor() {
@@ -55,6 +78,7 @@ const IDLE = ["────────────", "❯ ", "─────�
 const bytes = (text: string) => Array.from(new TextEncoder().encode(text));
 
 afterEach(() => {
+  screenCells = {};
   stopTileTitlesForTests();
   act(() => useTiles.setState({ byWorkspace: {} }));
   vi.restoreAllMocks();
@@ -97,6 +121,60 @@ describe("a member's tile name reaches the CLI", () => {
     // Recorded as passed only once submitted.
     await waitFor(() => expect(view.tauri.callsOf("terminal_tile_name_passed").map((c) => c.args)).toEqual([{ ptyId: "pty-1", name: "My work" }]));
     expect(useTiles.getState().byWorkspace.ws.tiles[0].pendingCliRename).toBeUndefined();
+  });
+
+  // 1.181.0: a chat with turns behind it shows Claude's grey suggestion in
+  // its input row, and the name used to wait for the next restart.
+  const inputRow = (text: string, dim: boolean) => [
+    { ch: "❯", dim: false },
+    { ch: " ", dim: false },
+    ...[...text].map((ch) => ({ ch, dim })),
+  ];
+  const IDLE_WITH = (text: string) => ["────────────", `❯ ${text}`, "────────────", "? for shortcuts"];
+
+  async function renamedOn(text: string, dim: boolean) {
+    screenRows = IDLE_WITH(text);
+    screenCells = { 1: inputRow(text, dim) };
+    act(() => useTiles.setState({ byWorkspace: { ws: { tiles: [tile()], expandedTileId: null, detailTileId: null } } }));
+    const view = renderUi(<Terminal cmd="claude" cli="claude" workspaceId="ws" readiness="claude" />, {
+      fixtures: { pty_spawn: "pty-1", cli_fresh_check: null, pty_resize: null, pty_prompt_state: null, pty_prompt_idle: false, pty_write: null, tile_screen_block: null, terminal_tile_name_passed: null },
+    });
+    view.tauri.allowUnhandled();
+    await waitFor(() => expect(view.tauri.listeners("pty://data")).toBe(1));
+    act(() => view.tauri.emit("pty://data", { id: "pty-1", data: bytes("ready") }));
+    await act(async () => new Promise((r) => setTimeout(r, 800)));
+    act(() => useTiles.getState().markUserLabel("t1", "My work"));
+    return view;
+  }
+
+  it("is typed over Claude's grey suggestion at an idle prompt, not left for the restart", async () => {
+    const view = await renamedOn("run the tests", true);
+    await waitFor(() => expect(typed(view)).toEqual(["/rename My work", "\r"]), { timeout: 2000 });
+    expect(useTiles.getState().byWorkspace.ws.tiles[0].pendingCliRename).toBeUndefined();
+  });
+
+  it("is never typed over the member's own text, even beside a suggestion", async () => {
+    const view = await renamedOn("my draft", false);
+    await act(async () => new Promise((r) => setTimeout(r, 1200)));
+    expect(typed(view)).toEqual([]);
+    expect(useTiles.getState().byWorkspace.ws.tiles[0].pendingCliRename).toBe("My work");
+  });
+
+  it("waits, as before, when the input row's cells can't be read", async () => {
+    screenRows = IDLE_WITH("run the tests");
+    screenCells = {};
+    act(() => useTiles.setState({ byWorkspace: { ws: { tiles: [tile()], expandedTileId: null, detailTileId: null } } }));
+    const view = renderUi(<Terminal cmd="claude" cli="claude" workspaceId="ws" readiness="claude" />, {
+      fixtures: { pty_spawn: "pty-1", cli_fresh_check: null, pty_resize: null, pty_prompt_state: null, pty_prompt_idle: false, pty_write: null, tile_screen_block: null, terminal_tile_name_passed: null },
+    });
+    view.tauri.allowUnhandled();
+    await waitFor(() => expect(view.tauri.listeners("pty://data")).toBe(1));
+    act(() => view.tauri.emit("pty://data", { id: "pty-1", data: bytes("ready") }));
+    await act(async () => new Promise((r) => setTimeout(r, 800)));
+    act(() => useTiles.getState().markUserLabel("t1", "My work"));
+    await act(async () => new Promise((r) => setTimeout(r, 1200)));
+    expect(typed(view)).toEqual([]);
+    expect(useTiles.getState().byWorkspace.ws.tiles[0].pendingCliRename).toBe("My work");
   });
 
   it("is queued again when the tile follows a new conversation after /clear, never into a /resumed one", async () => {

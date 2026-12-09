@@ -5622,6 +5622,13 @@ h3.ux-card-field-label {
 .ux-setup-spacer {
   flex: 1;
 }
+/* 1.181.0 (D-setup 3): why Continue is off, beside it in the footer (in view
+   where the body scrolls); two lines in a narrow window. */
+.ux-setup-foot-reason {
+  margin: 0;
+  flex: 0 1 36ch;
+  text-align: right;
+}
 /* The global confirm sheet answers above Setup (App wraps its host). */
 .ux-setup-above .ux-sheet-backdrop {
   z-index: var(--z-setup-sheet);

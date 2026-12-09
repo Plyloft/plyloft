@@ -10,6 +10,8 @@ import { useSettings } from "../store/settingsStore";
 import { useBuilder } from "../store/builderStore";
 import { useUi } from "../store/uiStore";
 import { useToasts } from "../store/toastStore";
+import { useTiles } from "../store/tileStore";
+import { armTarget } from "../lib/notifyTarget";
 import { act } from "./render";
 import { tauri } from "./tauri";
 
@@ -61,6 +63,51 @@ describe("notifications from the window", () => {
     act(() => onWindowFront(Date.now() + 60_000));
     expect(useUi.getState().selectedCardId.b).toBe("c1");
     expect(useToasts.getState().toasts[0]?.title).toBe("From the notification: Card c2");
+  });
+
+  it("1.181.0: with Settings or a sheet open, a click within 20 s is offered in the toast and no tile opens behind it", () => {
+    // Only the last step, with nothing on top, moves to the tile's workspace
+    // (`workspace_set_active`); the steps behind Settings and a sheet don't.
+    tauri().allowUnhandled();
+    const tile = { kind: "tile" as const, workspaceId: "b", tileId: "t1", name: "Lyra PPC" };
+    const expanded = () => useTiles.getState().byWorkspace.b?.expandedTileId ?? null;
+    const offered = () => useToasts.getState().toasts.some((t) => t.title === "From the notification: Lyra PPC");
+    act(() => {
+      useTiles.setState({ byWorkspace: { b: { tiles: [], expandedTileId: null, detailTileId: null } } });
+      useToasts.setState({ toasts: [] });
+      useUi.getState().setSettingsOverlayOpen(true);
+    });
+    const t0 = Date.now();
+    armTarget(tile, t0);
+    act(() => onWindowFront(t0 + 5_000));
+    expect(expanded()).toBeNull();
+    expect(useWorkspaces.getState().activeId).toBe("a");
+    expect(useUi.getState().settingsOverlayOpen).toBe(true);
+    expect(offered()).toBe(true);
+
+    // A sheet the person can see: the same.
+    act(() => {
+      useUi.getState().setSettingsOverlayOpen(false);
+      useToasts.setState({ toasts: [] });
+    });
+    const sheet = document.createElement("div");
+    sheet.className = "ux-sheet-backdrop";
+    vi.spyOn(sheet, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+    document.body.appendChild(sheet);
+    armTarget(tile, t0);
+    act(() => onWindowFront(t0 + 5_000));
+    expect(expanded()).toBeNull();
+    expect(useWorkspaces.getState().activeId).toBe("a");
+    expect(offered()).toBe(true);
+    sheet.remove();
+
+    // Nothing on top: the click opens the tile, as before.
+    act(() => useToasts.setState({ toasts: [] }));
+    armTarget(tile, t0);
+    act(() => onWindowFront(t0 + 5_000));
+    expect(expanded()).toBe("t1");
+    expect(offered()).toBe(false);
+    act(() => useTiles.setState({ byWorkspace: {} }));
   });
 
   it("arms nothing when the system doesn't let notifications through, or the person is in Plyloft", async () => {

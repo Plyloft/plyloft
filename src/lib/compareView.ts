@@ -100,6 +100,9 @@ export interface TileFacts {
   /** Round 9, Claude: its box and mode line, nothing running on screen
    *  (`BoxProof.boxMode`), whatever sits above the box. */
   boxMode?: boolean | null;
+  /** 1.181.0, Claude: the member's prompt row is the last thing above the
+   *  box (`BoxProof.promptLast`); absent or null: not known. */
+  promptLast?: boolean | null;
   /** Round 7: the tile printed nothing since the member's last keys — their
    *  echo may not be drawn yet. */
   echoPending?: boolean | null;
@@ -142,9 +145,20 @@ export function claudeTurnEnded(f: TileFacts): boolean {
 /** `claudeTurnEnded`, and the tile printed nothing but its own resize
  *  redraws for `STALE_OPEN_QUIET_MS`: what a Send into that open turn needs
  *  (a prompt whose drawing is held back draws nothing for a moment). The
- *  line's words take `claudeTurnEnded` alone. */
+ *  line's words take `claudeTurnEnded` alone.
+ *  1.181.0 (item 1): or, in place of the turn's end row, Claude's idle box
+ *  proven on screen (`readyBox`: its idle footer, nothing running anywhere,
+ *  nothing asks) with the same quiet — after Send + Esc, or an error that
+ *  wraps or reads otherwise, the row above the box can be anything. A turn
+ *  just started shows its idle footer only for a moment: the quiet covers it. */
 export function openTurnStale(f: TileFacts): boolean {
-  return claudeTurnEnded(f) && f.quietMs != null && f.quietMs >= STALE_OPEN_QUIET_MS;
+  if (f.vendor !== "claude" || f.working === true || f.question !== false) return false;
+  if (f.quietMs == null || f.quietMs < STALE_OPEN_QUIET_MS) return false;
+  // The idle box alone also needs the screen's word that nothing works
+  // (`working === false`, the same proof read the other way: item 8), and
+  // something other than the member's own prompt as the last row above the
+  // box: a turn just started shows only that (review B1), so it never counts.
+  return f.turnOverOnScreen === true || (f.readyBox === true && f.working === false && f.promptLast === false);
 }
 
 /** What Compare knows of a tile's answer: a Codex tile whose screen says it
@@ -219,7 +233,14 @@ export function deliveryGate(
   // Review round 6 (M1): Claude's transcript turn open is work for a Put too,
   // unless the screen proves that turn over (Esc's orphan entry, a turn an
   // error ended: their end row over the box). A plan on its menu asked above.
-  if (to === "claude" && answer?.conversation === "known" && answer.turn === "open" && f.turnOverOnScreen !== true) {
+  // 1.181.0 (item 1): or the screen's idle box, still for a while (`openTurnStale`).
+  if (
+    to === "claude" &&
+    answer?.conversation === "known" &&
+    answer.turn === "open" &&
+    f.turnOverOnScreen !== true &&
+    !openTurnStale(f)
+  ) {
     return targetWorkingWords(to);
   }
   if (f.overlay === true) return COMPARE_CODEX_SEARCH_OPEN;

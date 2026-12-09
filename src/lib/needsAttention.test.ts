@@ -72,6 +72,24 @@ assert.deepEqual(p1[0].action.target, { to: "setting", section: "editor-terminal
 // Without the setting it is the plain missing row.
 const p2 = needsAttention(input({ report: noAi }));
 assert.deepEqual(p2.map((x) => [x.kind, x.words]), [["ai-missing", "No AI tool is installed"]]);
+// 1.181.0: Repair's own check decides once it answers: the setting is the
+// cause (the folders row), or it isn't (the plain missing row). Until then
+// (null) the setting alone decides, as before.
+assert.deepEqual(kinds(input({ report: noAi, programFolders: true, aiProgramFolders: true })), ["program-folders"]);
+assert.deepEqual(kinds(input({ report: noAi, programFolders: true, aiProgramFolders: null })), ["program-folders"]);
+assert.deepEqual(
+  needsAttention(input({ report: noAi, programFolders: true, aiProgramFolders: false })).map((x) => [x.kind, x.words]),
+  [["ai-missing", "No AI tool is installed"]],
+);
+// Never the folders row without the setting, whatever is passed.
+assert.deepEqual(kinds(input({ report: noAi, programFolders: false, aiProgramFolders: true })), ["ai-missing"]);
+// Git and gh keep following the setting alone.
+{
+  const gitGone = report({ tools: [tool("git", { found: false }), tool("claude"), tool("codex"), tool("gh", { found: false })] });
+  const rows = needsAttention(input({ report: gitGone, programFolders: true, aiProgramFolders: false, usesGithub: true }));
+  assert.equal(rows.find((x) => x.kind === "tool-missing")?.words, "Git isn't in your Program folders");
+  assert.equal(rows.find((x) => x.kind === "github-missing")?.words, "The gh command isn't in your Program folders");
+}
 // Set, but an AI was found (just signed out): not "no AI tool in your folders".
 const foundOut = report({ tools: [tool("git"), tool("claude", { auth: signedOut }), tool("codex", { found: false, versionOk: false })] });
 assert.deepEqual(kinds(input({ report: foundOut, programFolders: true })), ["ai-missing"]);

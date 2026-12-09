@@ -256,6 +256,11 @@ fn only_the_command_steps_get_the_system_folders() {
     for a in [ActionId::LoginClaude, ActionId::StatusClaude, ActionId::TrustClaude] {
         assert!(!crate::setup_run::adds_system_dirs(a), "{a:?}");
     }
+    // 1.181.0: Setup's gh steps get the Mac git rule instead, never the
+    // system folders.
+    for a in [ActionId::LoginGh, ActionId::AddAccountGh, ActionId::SetupGitGh, ActionId::RefreshGh, ActionId::ProjectClone] {
+        assert!(!crate::setup_run::adds_system_dirs(a), "{a:?}");
+    }
 }
 
 /// Review 1: a saved value read exactly as tiles receive it.

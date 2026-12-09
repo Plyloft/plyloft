@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { info as logInfo } from "@tauri-apps/plugin-log";
 import { deriveTileAttention, type AttentionTile } from "../lib/attention";
 import { offScreenJudgement } from "../lib/builderScreenState";
 import { READY_QUIET_MS, tileHeaderStatusFor, type Readiness } from "../lib/tileHeaderStatus";
@@ -74,6 +75,36 @@ export function sessionQuitState(
   return "working";
 }
 
+/** 1.181.0 (Compare item 3): which of `sessionQuitState`'s reasons made a
+ *  tile count as working — states only, never a screen's text, a title or a
+ *  path: `chat` (a Codex chat's session busy), `attention` (no scan yet:
+ *  the tile's attention), `running`, `background`, `notReady` (its header
+ *  not Ready, and no proof the turn is over). */
+export function sessionWorkingWhy(t: Parameters<typeof sessionQuitState>[0]): string {
+  if (t.kind === "codex-chat") return "chat";
+  if (!t.readiness) return "attention";
+  if (t.readiness.running) return "running";
+  if (t.readiness.background) return "background";
+  return "notReady";
+}
+
+/** The tiles the last `workingNow` counted as working and why: ids and
+ *  states only. */
+let lastTilesWhy = "";
+export function tilesWorkingWhy(): string {
+  return lastTilesWhy;
+}
+/** Written to the log when the quit sheet opens on work in a tile: which
+ *  tiles and why, never their text. */
+function logTilesWhy(): void {
+  if (!lastTilesWhy) return;
+  try {
+    logInfo(`quit guard: tiles working: ${lastTilesWhy}`).catch(() => {});
+  } catch {
+    // Logging never stands in the way of a quit.
+  }
+}
+
 /** Whether `t` is mid-turn (`sessionQuitState`). */
 export function tileWorkingNow(t: Parameters<typeof sessionQuitState>[0], now: number): boolean {
   return sessionQuitState(t, now) === "working";
@@ -120,6 +151,7 @@ export function workingNow(now = Date.now(), opts: { unsure?: boolean } = {}): R
   const tiles = placed.map((p) => p.t);
   const states = tiles.map((t) => sessionQuitState(t, now));
   const workingTiles = tiles.filter((_, i) => states[i] === "working");
+  lastTilesWhy = workingTiles.map((t) => `tile ${t.id} ${t.kind} ${sessionWorkingWhy(t)}`).join("; ");
   let waiting = states.filter((s) => s === "waiting").length;
   const tileLimited = (t: (typeof tiles)[number]) => (t as { question?: string | null }).question === "usageLimit";
   const waitingTile =
@@ -334,6 +366,8 @@ function askQuit(reason: QuitReason, workingAcknowledged: boolean, screensRead: 
   // update's restart sheet) is answered "no" at once — the open sheet is the
   // one question, and its answer never runs two endings at once.
   if (ask) return Promise.resolve(false);
+  // 1.181.0 (Compare item 3): the sheet opens; say which tiles count as at work, and why.
+  logTilesWhy();
   return new Promise<boolean>((resolve) => {
     useQuitGuard.setState({
       ask: { id: nextId++, reason, loss, workingAcknowledged, screensRead, resolve },

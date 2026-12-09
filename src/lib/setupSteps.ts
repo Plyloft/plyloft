@@ -580,6 +580,18 @@ export interface RequiredWordsInput {
   /** 1.176.1 walk: Program folders is set, so what isn't found may be
    *  installed outside it: "Not in your Program folders", not "Not installed". */
   programFolders?: boolean;
+  /** 1.181.0: for Claude and Codex, Repair's own quick check
+   *  (`store/programFoldersCause`): `true` the setting is why no AI tool is
+   *  found, `false` it isn't, `null` not answered yet. Left out (Setup's own
+   *  Ready page), the AI row follows `programFolders` as before. Git always
+   *  follows `programFolders`: it has no Repair check. */
+  aiProgramFolders?: boolean | null;
+}
+
+/** The "An AI tool" row's words when none is installed. */
+function noAiWords(words: RequiredWordsInput): string {
+  const cause = words.aiProgramFolders === undefined ? Boolean(words.programFolders) : words.aiProgramFolders;
+  return cause === true ? "Not in your Program folders" : cause === false ? "Not installed" : "Not checked yet";
 }
 
 /** §4's required items, each with its state and its way into Setup. */
@@ -635,9 +647,7 @@ export function requiredItems(facts: SetupFacts, words: RequiredWordsInput): Req
           : facts.aiReady === false
             ? aiInstalled
               ? "Not signed in"
-              : words.programFolders
-                ? "Not in your Program folders"
-                : "Not installed"
+              : noAiWords(words)
             : "Not checked yet",
       step: "ai",
       todo: aiInstalled ? "sign in to an AI tool" : "install an AI tool",

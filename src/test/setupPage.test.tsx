@@ -135,6 +135,29 @@ describe("Settings › Account › Setup", () => {
     expect(useSetup.getState().step).toBe("config");
   });
 
+  // 1.181.0: with Program folders set, the AI row follows Repair's own quick
+  // check, as Setup's AI step does; Git keeps following the setting.
+  for (const [blamed, words] of [
+    [true, "Not in your Program folders"],
+    [false, "Not installed"],
+  ] as const) {
+    it(`Program folders set, Repair ${blamed ? "blames" : "doesn't blame"} it: the AI row says ${words}`, async () => {
+      seed({ ai: false, configured: [], settings: { ...DEFAULT_SETTINGS, shell: { ...DEFAULT_SETTINGS.shell, pathOverride: "/opt/bin" } } });
+      tauri().fixture("cli_repair_plan", ({ tool }: Record<string, unknown>) => ({
+        tool,
+        situations:
+          blamed && tool === "claude"
+            ? [{ kind: "outsideProgramFolders", copy: "/Users/me/.local/bin/claude", folder: "/Users/me/.local/bin", problems: [] }]
+            : [],
+        notes: [], steps: [], block: null, nextStep: null, manual: [], quick: true, updateBlocked: false,
+      }));
+      await openSetupPage();
+      await waitFor(() => expect(within(row("An AI tool")).getByText(words)).toBeTruthy());
+      expect(within(row("Git")).getByText("Works")).toBeTruthy();
+      expect(tauri().callsOf("cli_repair_plan").every((c) => (c.args.request as { quick?: boolean }).quick === true)).toBe(true);
+    });
+  }
+
   it("offers the guided first card (OB-16, §14): disabled with what is missing", async () => {
     seed({ ai: false, configured: [] });
     await openSetupPage();

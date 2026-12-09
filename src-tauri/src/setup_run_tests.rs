@@ -14,6 +14,65 @@ fn t() -> Timing {
     Timing::REAL
 }
 
+/// 1.181.0: the gh steps are exactly the five whose program is gh; installs,
+/// updates, the other sign-ins and Claude's trust question are not.
+#[test]
+fn gh_step_is_every_setup_step_whose_program_is_gh() {
+    for a in [ActionId::LoginGh, ActionId::AddAccountGh, ActionId::SetupGitGh, ActionId::RefreshGh, ActionId::ProjectClone] {
+        assert!(gh_step(a), "{a:?}");
+    }
+    for a in [
+        ActionId::InstallGh,
+        ActionId::UpdateGh,
+        ActionId::InstallGit,
+        ActionId::InstallClaude,
+        ActionId::LoginClaude,
+        ActionId::TrustClaude,
+        ActionId::LoginCodex,
+        ActionId::RepairInstallClaude,
+    ] {
+        assert!(!gh_step(a), "{a:?}");
+    }
+}
+
+/// 1.181.0: the rule sees the run's own last PATH (else the snapshot's); an
+/// answer replaces every PATH with one, last; no answer changes nothing.
+#[test]
+fn gh_steps_env_applies_the_rule_to_the_path_the_step_would_get() {
+    let front = |base: &str| Some(format!("/opt/homebrew/bin:{base}"));
+    let none = |_: &str| None::<String>;
+    let proxy = ("HTTPS_PROXY".to_string(), "http://p".to_string());
+    // No PATH in the run: the snapshot's is the base.
+    let env = gh_steps_env(vec![proxy.clone()], "/usr/bin:/bin", front);
+    assert_eq!(env, vec![proxy.clone(), ("PATH".into(), "/opt/homebrew/bin:/usr/bin:/bin".into())]);
+    // The run's last PATH is the base; every PATH goes, one comes back last.
+    let env = gh_steps_env(
+        vec![("PATH".into(), "/old".into()), proxy.clone(), ("PATH".into(), "/usr/bin:/x".into())],
+        "/snapshot",
+        front,
+    );
+    assert_eq!(env, vec![proxy.clone(), ("PATH".into(), "/opt/homebrew/bin:/usr/bin:/x".into())]);
+    // No answer (a Mac with the tools, Windows): exactly as it was.
+    let before = vec![("PATH".to_string(), "/a".to_string()), proxy.clone()];
+    assert_eq!(gh_steps_env(before.clone(), "/snapshot", none), before);
+    assert_eq!(gh_steps_env(vec![proxy.clone()], "/snapshot", none), vec![proxy]);
+}
+
+/// 1.181.0: the runner applies it after the system folders, only to the gh
+/// steps, through `github_account::mac_rule_path` (never Windows' append).
+#[test]
+fn the_runner_gives_only_gh_steps_the_mac_rule() {
+    let text = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/setup_run.rs")).unwrap();
+    let start = text.find("fn start").expect("SetupRunner::start");
+    let body = &text[start..];
+    let dirs = body.find("adds_system_dirs(plan.action)").expect("system folders");
+    let gh = body.find("if gh_step(plan.action)").expect("gh steps");
+    let spawn = body.find("pty.spawn_setup(").expect("the spawn");
+    assert!(dirs < gh && gh < spawn);
+    assert!(body.contains("gh_steps_env(run_env, &crate::shell_env::get().path, crate::github_account::mac_rule_path)"));
+    assert!(!body[gh..spawn].contains("apply_to_gh"), "never the Windows append");
+}
+
 fn at(secs: u64) -> WatchState {
     WatchState {
         elapsed: Duration::from_secs(secs),

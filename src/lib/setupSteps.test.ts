@@ -1031,6 +1031,28 @@ test("F2: the link under the list, and the question's sentence when asked for", 
   assert.equal(items.find((i) => i.id === "ai")?.words, "Not in your Program folders");
 }
 
+// 1.181.0: outside Setup the AI row follows Repair's own check
+// (`aiProgramFolders`); Git still follows the setting alone.
+{
+  const at = (aiProgramFolders: boolean | null | undefined) =>
+    requiredItems(f({ gitWorks: false, aiReady: false }), { aiInstalled: false, programFolders: true, aiProgramFolders });
+  const ai = (cause: boolean | null | undefined) => at(cause).find((i) => i.id === "ai")?.words;
+  assert.equal(ai(true), "Not in your Program folders", "Repair finds it outside the folders set");
+  assert.equal(ai(false), "Not installed", "Repair says the setting isn't the cause");
+  assert.equal(ai(null), "Not checked yet", "Repair hasn't answered yet");
+  assert.equal(ai(undefined), "Not in your Program folders", "left out (Setup's Ready): the setting, as before");
+  for (const cause of [true, false, null]) {
+    assert.equal(at(cause).find((i) => i.id === "git")?.words, "Not in your Program folders", "Git: the setting alone");
+    assert.equal(at(cause).find((i) => i.id === "ai")?.state, "missing", "the words change, never the state");
+  }
+  // Signed out, not missing: the cause changes nothing.
+  const signedOut = requiredItems(f({ aiReady: false }), { aiInstalled: true, programFolders: true, aiProgramFolders: true });
+  assert.equal(signedOut.find((i) => i.id === "ai")?.words, "Not signed in");
+  // No setting: "Not installed", whatever is passed.
+  const none = requiredItems(f({ aiReady: false }), { aiInstalled: false, programFolders: false });
+  assert.equal(none.find((i) => i.id === "ai")?.words, "Not installed");
+}
+
 // 1.176.4 (setup lane, item 1): Ready's last screen with something left.
 {
   const done = requiredItems(

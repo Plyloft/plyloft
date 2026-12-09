@@ -649,6 +649,28 @@ describe("closing and finishing", () => {
 
 describe("1.176.4: the AI and Git steps say why and what", () => {
   const guided = { ...DEFAULT_SETTINGS, onboarding: { ...DEFAULT_SETTINGS.onboarding, level: "guided" as const } };
+  /** 1.181.0 (D-setup 3): the reason in the footer, after the spacer and
+   *  before Skip for now, describing the disabled Continue; none in the body. */
+  const expectFootReason = (foot: HTMLElement, cont: HTMLElement, text: string) => {
+    const reason = foot.querySelector("[data-ply-continue-reason]") as HTMLElement | null;
+    expect(reason?.textContent).toBe(text);
+    expect(reason!.classList.contains("ux-setup-foot-reason")).toBe(true);
+    expect(document.querySelectorAll("[data-ply-continue-reason]")).toHaveLength(1);
+    expect(document.querySelector(".ux-setup-content [data-ply-continue-reason]")).toBeNull();
+    const kids = Array.from(foot.children);
+    const at = kids.indexOf(reason!);
+    expect(kids[at - 1]?.classList.contains("ux-setup-spacer")).toBe(true);
+    expect(kids[at + 1]?.textContent).toBe("Skip for now");
+    expect(cont.getAttribute("aria-describedby")?.split(" ")).toContain(reason!.id);
+  };
+  /** 1.181.0 (D-setup 2): a Continue that can't be pressed is the plain
+   *  bordered button (`ghost`: no tone class), never the filled one. */
+  const expectQuietContinue = (cont: HTMLElement) => {
+    expect(cont.classList.contains("cbtn")).toBe(true);
+    expect(cont.classList.contains("cbtn--accent")).toBe(false);
+    expect(cont.classList.contains("cbtn--quiet")).toBe(false);
+    expect(cont.classList.contains("cbtn--strong")).toBe(false);
+  };
 
   it("a disabled Continue says what is missing, and Skip says what won't work", async () => {
     const { user } = await open({ settings: guided, asked: "ai" });
@@ -659,7 +681,24 @@ describe("1.176.4: the AI and Git steps say why and what", () => {
     expect(document.querySelector("[data-ply-continue-reason]")?.textContent).toBe(
       "Install Claude Code or Codex to go on, or press Skip for now.",
     );
+    // 1.181.0 (D-setup 2, 3, state A): the reason sits in the footer, after
+    // the spacer and before Skip, and describes Continue; Continue is the
+    // plain bordered button, so it is never a filled one (with one AI picked
+    // the row's Install is the only filled button: setupAiStep's tests).
+    expectFootReason(foot, cont, "Install Claude Code or Codex to go on, or press Skip for now.");
+    expectQuietContinue(cont);
+    expect(Array.from(document.querySelectorAll(".cbtn--accent")).map((b) => b.textContent)).not.toContain("Continue");
+    // One AI picked (mockup scene 1, state A): its Install is the one filled
+    // button on the screen.
+    const which = screen.getByRole("group", { name: "Which do you have?" });
+    await user.click(within(which).getByLabelText("ChatGPT (Plus, Pro or Business) for Codex"));
+    await waitFor(() =>
+      expect(Array.from(document.querySelectorAll(".cbtn--accent")).map((b) => b.textContent)).toEqual(["Install"]),
+    );
+    expectQuietContinue(cont);
     expect(screen.getByRole("dialog").textContent).toContain("If you skip it, Plyloft can't build cards until an AI tool is ready.");
+    // The warning stays in the body: it is not why Continue is off.
+    expect(foot.textContent).not.toContain("If you skip it");
     const skip = within(foot).getByRole("button", { name: "Skip for now" });
     expect(skip.getAttribute("title")).toBe("Plyloft can't build cards until an AI tool is ready.");
     await user.click(skip);
@@ -680,6 +719,37 @@ describe("1.176.4: the AI and Git steps say why and what", () => {
         "Sign in to Claude Code to go on, or press Skip for now.",
       ),
     );
+    // 1.181.0 (D-setup 2, state B): Continue off is not filled even with
+    // nothing to install; Sign in is bordered, so nothing is filled.
+    const foot = document.querySelector(".ux-setup-foot") as HTMLElement;
+    const cont = within(foot).getByRole("button", { name: "Continue" }) as HTMLButtonElement;
+    expect(cont.disabled).toBe(true);
+    expectFootReason(foot, cont, "Sign in to Claude Code to go on, or press Skip for now.");
+    expectQuietContinue(cont);
+    expect(document.querySelectorAll(".cbtn--accent")).toHaveLength(0);
+  });
+
+  it("1.181.0 (D-setup 2, 3, state C): ready, Continue is filled again and the footer has no reason", async () => {
+    await open({
+      settings: guided,
+      asked: "ai",
+      tools: [tool("git", true), tool("claude", true), tool("codex", false), tool("gh", false)],
+    });
+    await waitFor(() => expect(stepTitle()).toBe("Your AI"));
+    const foot = document.querySelector(".ux-setup-foot") as HTMLElement;
+    await waitFor(() =>
+      expect((within(foot).getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(false),
+    );
+    const cont = within(foot).getByRole("button", { name: "Continue" });
+    expect(cont.classList.contains("cbtn--accent")).toBe(true);
+    expect(cont.hasAttribute("aria-describedby")).toBe(false);
+    expect(document.querySelector("[data-ply-continue-reason]")).toBeNull();
+    expect(foot.querySelector(".ux-setup-foot-reason")).toBeNull();
+    // Codex's Install (no AI picked: bordered) is not filled, so Continue is
+    // the one filled button.
+    expect(Array.from(document.querySelectorAll(".cbtn--accent"))).toEqual([cont]);
+    // A done step has no Skip ("a done step has no Skip"), as before 1.181.0.
+    expect(within(foot).queryByRole("button", { name: "Skip for now" })).toBeNull();
   });
 
   it("an installed tool that is too old: the reason says so, not Sign in", async () => {

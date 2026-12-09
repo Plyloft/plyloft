@@ -10,6 +10,10 @@
 
 import { claudeTurnRunning, matchesClaudePromptBox, settledTail } from "./attention.ts";
 import { isTerminalReport } from "./builderInject.ts";
+// 1.181.0 (item 8): the box proof Compare's row reads, so the header reads
+// the same screen the same way. A cycle with `tileScreen.ts` (which imports
+// `readinessProbe`): both only call across it, never at load.
+import { claudeBoxProof } from "./tileScreen.ts";
 
 export type ReadinessKind = "claude" | "codex" | "shell";
 
@@ -627,6 +631,14 @@ export function readinessProbe(
       // in view: the header stays Working through the turn, a repaint (a
       // resize, another tile's refit) included.
       if (running) idle = false;
+      // 1.181.0 (item 8): the turn's start is off the page, but the screen
+      // proves the box idle — the turn's end right above it, or the idle box
+      // with its idle footer, nothing running (`claudeBoxProof`, the proof
+      // Compare's row and its writes take): idle, as the row reads it.
+      if (idle === null) {
+        const proof = claudeBoxProof(screen);
+        if (proof.running !== true && (proof.turnOver || proof.ready)) idle = true;
+      }
     }
   } else if (prompt >= 0) {
     idle = !rows.slice(prompt + 1).some((row) => CODEX_TRANSCRIPT_ENTRY.test(row));
@@ -642,8 +654,40 @@ export function readinessProbe(
     signature: textRowsAbove(rows, signatureEnd, SIGNATURE_ROWS).join("\n"),
     waiting,
     running,
-    background: prompt >= 0 && rows.slice(prompt + 1).some((row) => BACKGROUND_WORK.test(row)),
+    // 1.181.0 (item 3): Claude says its background work in its mode line
+    // under the box (`⏵⏵ auto mode on · 1 shell · ↓ …`); anything else under
+    // its last chevron (a menu's rows, a summary it wrote) is not that.
+    background:
+      kind === "claude"
+        ? claudeModeLineBackground(rows)
+        : prompt >= 0 && rows.slice(prompt + 1).some((row) => BACKGROUND_WORK.test(row)),
   };
+}
+
+/** Claude's box closing rule (never one with the session's name in it). */
+const CLAUDE_BOX_CLOSE_RULE = /^\s*(?:╰[─━]{2,}╯|[─━]{8,})\s*$/;
+/** Claude's mode line, the first part of its footer at any width (`⏵⏵ auto
+ *  mode on`, `⏸ manual mode on`, `⏸ plan mode on`, `⏵⏵ accept edits on`). */
+const CLAUDE_MODE_LINE = /^(?:⏵⏵|⏸)\s+[a-z][a-z ]*\bon\b/i;
+/** How many rows Claude's footer takes under its box at most. */
+const CLAUDE_FOOTER_ROWS = 4;
+
+/** 1.181.0 (item 3): background work in Claude's footer — its mode line
+ *  under the box's closing rule only (`⏵⏵ auto mode on · 1 shell · ↓ …`; a
+ *  narrow tile cuts it short with `…`, never wraps it): no other footer row,
+ *  no row above the rule, no menu's rows. No mode line: none. */
+function claudeModeLineBackground(rows: readonly string[]): boolean {
+  let rule = -1;
+  for (let i = rows.length - 1; i >= Math.max(0, rows.length - 1 - CLAUDE_FOOTER_ROWS); i--) {
+    if (CLAUDE_BOX_CLOSE_RULE.test(rows[i])) {
+      rule = i;
+      break;
+    }
+  }
+  if (rule < 0) return false;
+  const footer = rows.slice(rule + 1);
+  const mode = footer.find((r) => CLAUDE_MODE_LINE.test(r.trim()));
+  return mode !== undefined && BACKGROUND_WORK.test(mode);
 }
 
 /** QoL 1.168 (M3): the CLI's footer, below its prompt, saying something it

@@ -277,14 +277,18 @@ pub(crate) fn tile_answer(live: Option<LiveConversation>) -> CompareAnswer {
     // Measured live (2.1.331): while the plan's approval menu is up Claude
     // may not have flushed the transcript (how far varies); its plan file is
     // already written. In a planning turn, a plan file newer than the last
-    // finished answer is the answer. Never in a turn typed outside plan mode;
-    // when the turn's prompt isn't in the tail, only while no entry on disk
-    // is newer than the plan file.
+    // finished answer is the answer. When the turn's prompt isn't in the
+    // tail, only while no entry on disk is newer than the plan file.
+    // 1.181.0 (item 9, unmeasured: a plan Claude opens by itself): in a turn
+    // typed outside plan mode, whose EnterPlanMode may not be flushed while
+    // the menu is up, the same careful floor — written in this turn (after
+    // its prompt) and after every entry on disk; a plan file left by an
+    // earlier turn, or one Claude goes on editing, never passes.
     let floor = match parsed.planning {
         // R5-N1: written in this turn — never a plan file left by an
         // earlier planning turn while Claude still explores.
         Some(true) => Some(parsed.prompt_ms.unwrap_or(i64::MIN)),
-        Some(false) => None,
+        Some(false) => Some(parsed.prompt_ms.unwrap_or(i64::MIN).max(parsed.last_entry_ms.unwrap_or(i64::MIN))),
         None => Some(parsed.last_entry_ms.unwrap_or(i64::MIN)),
     };
     if let (Vendor::Claude, TurnState::Open, Some(floor)) = (vendor, parsed.turn, floor) {

@@ -61,6 +61,7 @@ import { useTiles, type Tile } from "./tileStore";
 import { focusTile, tileAsksOnlyForDraft, tileCloseAsks } from "./tileActions";
 import { tileNow } from "./tileRestart";
 import { useCompare } from "./compareStore";
+import { passNameAfterContinueOn } from "./tileTitles";
 import { markContinueOnExplained, useClaudeAccounts } from "./claudeAccountsStore";
 
 /** W2 (owner 2026-12-03): what the tile's live screen says of its box now,
@@ -430,6 +431,8 @@ async function run(start: Tile, to: ContinueSide, rows: readonly ClaudeAccountRo
   }
   store.set(start.id, null);
   useCompare.getState().follow(start.workspaceId, start.id, newId);
+  // 1.181.0 (owner, 2026-12-09): its name goes to Claude's copy too.
+  passNameAfterContinueOn(newId);
   focusTile(newId);
   pushToast({ kind: "info", ...nowOnToast(to.name) });
 

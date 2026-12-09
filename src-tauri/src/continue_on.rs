@@ -668,7 +668,10 @@ impl<R: Runtime> World for Real<R> {
         if registry.exited(pty) {
             return None;
         }
-        registry.process_id(pty)
+        // 1.181.0 (Windows walk): Claude's own pid, which may be a process
+        // under the PTY child — the one its `sessions/` file is named by, and
+        // the one left out of "open elsewhere" and the counts (`except_pid`).
+        registry.claude_pid(pty).or_else(|| registry.process_id(pty))
     }
 
     fn live_conversation(&self, pty: &str, pid: u32) -> Option<(Option<String>, Option<String>)> {

@@ -72,6 +72,9 @@ type Props = {
   span?: number;
   /** 1.179.0 Compare with two pairs: this tile is one of a pair's two. */
   comparePair?: TileComparePair | null;
+  /** 1.181.0 (Compare item 5): the other tile of this tile's Compare pair
+   *  (single or two-pair mode), or null: the Same folder chip leaves it out. */
+  comparePartnerId?: string | null;
   /** 1.179.0: Auto layout's visual place (CSS `order`), so a pair's two
    *  tiles sit side by side; the DOM order, and the terminal, stay. */
   order?: number;
@@ -157,7 +160,7 @@ export function TileStatus({ line }: { line: TileStatusLine }) {
   );
 }
 
-export function Tile({ tile, env, workspaceCwd, hidden, span, comparePair = null, order }: Props) {
+export function Tile({ tile, env, workspaceCwd, hidden, span, comparePair = null, comparePartnerId = null, order }: Props) {
   const setPtyId = useTiles((s) => s.setPtyId);
   const closeTile = useTiles((s) => s.closeTile);
   const setExpanded = useTiles((s) => s.setExpanded);
@@ -776,6 +779,7 @@ export function Tile({ tile, env, workspaceCwd, hidden, span, comparePair = null
             warnings={coordinationWarnings}
             sessions={coordination.activeSessions}
             hidden={hidden}
+            comparePartnerId={comparePartnerId}
           />
         )}
         {tile.dictation && (

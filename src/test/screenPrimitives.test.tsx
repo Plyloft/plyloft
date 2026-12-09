@@ -18,7 +18,8 @@ import {
   Timeline,
   type ListSort,
 } from "../components/ux";
-import { renderUi, screen, within } from "./render";
+import { CBtn } from "../components/ui/primitives";
+import { fireEvent, renderUi, screen, within } from "./render";
 
 describe("ScreenHeader", () => {
   it("links every crumb but the page itself", async () => {
@@ -158,5 +159,92 @@ describe("ListView", () => {
     const boxes = within(table).getAllByRole("checkbox", { name: "Select row" });
     await r.user.click(boxes[0]);
     expect(table.querySelectorAll(".ux-list-row--selected")).toHaveLength(1);
+  });
+});
+
+// 1.181.0 (Compare item 2): a disabled button's reason is placed from the
+// button's place in the window when it is shown, so it stays inside it.
+describe("CBtn reason placement", () => {
+  const rect = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+  const withWindow = (w: number, h: number, run: () => void) => {
+    const iw = window.innerWidth;
+    const ih = window.innerHeight;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: w });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: h });
+    try {
+      run();
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: iw });
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: ih });
+    }
+  };
+  const wrapOf = (c: HTMLElement) => c.querySelector(".cbtn-wrap") as HTMLElement;
+  const v = (el: HTMLElement, name: string) => el.style.getPropertyValue(name);
+
+  it("opens above and from the right edge for a button at the window's bottom right", () => {
+    const r = renderUi(
+      <CBtn disabled reason="Claude is working.">
+        Send
+      </CBtn>,
+    );
+    const wrap = wrapOf(r.container);
+    wrap.getBoundingClientRect = () => rect(900, 730, 100, 26);
+    withWindow(1024, 768, () => fireEvent.mouseEnter(wrap));
+    expect(wrap.hasAttribute("data-reason-placed")).toBe(true);
+    expect(wrap.hasAttribute("data-reason-up")).toBe(true);
+    expect(v(wrap, "--reason-bottom")).toBe("30px");
+    expect(v(wrap, "--reason-top")).toBe("auto");
+    expect(v(wrap, "--reason-right")).toBe("0px");
+    expect(v(wrap, "--reason-left")).toBe("auto");
+    expect(v(wrap, "--reason-max-w")).toBe("260px");
+  });
+
+  it("opens below from the left edge, never past the window, never wider than it", () => {
+    const r = renderUi(
+      <CBtn disabled reason="Nothing to pass yet.">
+        Put
+      </CBtn>,
+    );
+    const wrap = wrapOf(r.container);
+    wrap.getBoundingClientRect = () => rect(2, 10, 60, 26);
+    withWindow(200, 600, () => fireEvent.mouseEnter(wrap));
+    expect(wrap.hasAttribute("data-reason-up")).toBe(false);
+    expect(v(wrap, "--reason-top")).toBe("30px");
+    expect(v(wrap, "--reason-left")).toBe("6px");
+    expect(v(wrap, "--reason-right")).toBe("auto");
+    expect(v(wrap, "--reason-max-w")).toBe("184px");
+  });
+
+  it("pulls the right edge in when the button leaves the window, and places on keyboard focus too", () => {
+    const r = renderUi(
+      <CBtn disabled reason="Claude is working.">
+        Send
+      </CBtn>,
+    );
+    const wrap = wrapOf(r.container);
+    wrap.getBoundingClientRect = () => rect(700, 100, 120, 26);
+    withWindow(800, 600, () => fireEvent.focus(r.container.querySelector(".cbtn-reason") as HTMLElement));
+    expect(v(wrap, "--reason-right")).toBe("28px");
+    expect(v(wrap, "--reason-max-w")).toBe("260px");
+    expect(v(wrap, "--reason-top")).toBe("30px");
+  });
+
+  it("opens to the button's left in the composer's column, growing up near the bottom", () => {
+    const r = renderUi(
+      <div className="ux-relay-buttons">
+        <CBtn disabled reason="Claude is working.">
+          Send
+        </CBtn>
+      </div>,
+    );
+    const wrap = wrapOf(r.container);
+    wrap.getBoundingClientRect = () => rect(150, 700, 100, 26);
+    withWindow(1024, 768, () => fireEvent.mouseEnter(wrap));
+    expect(v(wrap, "--reason-right")).toBe("104px");
+    expect(v(wrap, "--reason-left")).toBe("auto");
+    expect(v(wrap, "--reason-bottom")).toBe("0px");
+    expect(v(wrap, "--reason-top")).toBe("auto");
+    expect(v(wrap, "--reason-max-w")).toBe("138px");
   });
 });

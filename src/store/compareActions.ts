@@ -205,6 +205,7 @@ export function factsOfTile(tile: Tile, screen?: TileScreenNow | null, now: numb
     boxIdle: screen ? (screen.boxIdle ?? null) : undefined,
     boxAsked: screen ? (screen.boxAsked ?? null) : undefined,
     boxMode: screen ? (screen.boxMode ?? null) : undefined,
+    promptLast: screen ? (screen.promptLast ?? null) : undefined,
     inputQuietMs: screen ? (screen.lastInputAt > 0 ? Math.max(0, now - screen.lastInputAt) : Number.POSITIVE_INFINITY) : undefined,
     // Round 8 (review M1): drawn — xterm drew a batch that changed the screen —
     // after the keys, not merely bytes arrived (they wait in the batcher).

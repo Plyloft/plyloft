@@ -13,6 +13,17 @@ const SOON_MS = 8_000;
 const LATER_MS = 30_000;
 
 const lastLook = new Map<string, number>();
+/** 1.181.0 (owner, 2026-12-09): tiles Continue on just moved to another
+ *  account, by tile id, whose name is passed to Claude's copy of the
+ *  conversation even when the conversation gave it (so Claude's own
+ *  `/resume` list shows it). In memory only; taken at the tile's next
+ *  follow. */
+const movedByContinueOn = new Set<string>();
+
+/** Continue on restarted the tile `tileId` on another account. */
+export function passNameAfterContinueOn(tileId: string): void {
+  movedByContinueOn.add(tileId);
+}
 let timer: ReturnType<typeof setInterval> | null = null;
 let busy = false;
 
@@ -25,7 +36,10 @@ async function look(): Promise<void> {
   busy = true;
   try {
     const now = Date.now();
-    const tiles = Object.values(useTiles.getState().byWorkspace).flatMap((ws) => ws.tiles).filter(named);
+    const all = Object.values(useTiles.getState().byWorkspace).flatMap((ws) => ws.tiles);
+    const tiles = all.filter(named);
+    // A moved tile that is gone (closed, restarted again) passes nothing.
+    for (const id of [...movedByContinueOn]) if (!all.some((t) => t.id === id && t.status === "running")) movedByContinueOn.delete(id);
     // An ended PTY is never looked at again.
     const running = new Set(tiles.map((t) => t.ptyId!));
     for (const ptyId of [...lastLook.keys()]) if (!running.has(ptyId)) lastLook.delete(ptyId);
@@ -55,6 +69,18 @@ async function look(): Promise<void> {
           void terminalTileRename(ptyId, name).catch(() => {});
         }
       }
+      if (got.followed && movedByContinueOn.has(current.id)) {
+        // 1.181.0 (owner, 2026-12-09): after Continue on, Claude goes on in a
+        // copy of the conversation; the name it had (one the conversation
+        // gave too) is typed into it as `/rename`, through the same guarded
+        // path (`Terminal`: idle prompt, nothing the member typed). Only
+        // into that copy: a `/clear` meanwhile passes nothing.
+        movedByContinueOn.delete(current.id);
+        const kept = got.title?.trim();
+        if (got.continued && !got.conversationNamed && !name && kept && current.labelSource === "auto") {
+          queueCliRename(current.id, kept);
+        }
+      }
       if (!got.title) continue;
       // Renamed inside the CLI (`/rename`): the member's name too.
       useTiles.getState().setTitleLabel(tile.id, got.title, got.titleSource === "user" ? "user" : "auto");
@@ -62,6 +88,21 @@ async function look(): Promise<void> {
   } finally {
     busy = false;
   }
+}
+
+/** 1.181.0: `name` to be passed to tile `tileId`'s CLI (`/rename`, once
+ *  idle) — its label and where it came from stay as they are. */
+function queueCliRename(tileId: string, name: string): void {
+  useTiles.setState((s) => {
+    for (const [wsId, ws] of Object.entries(s.byWorkspace)) {
+      const idx = ws.tiles.findIndex((t) => t.id === tileId);
+      if (idx < 0) continue;
+      const tiles = [...ws.tiles];
+      tiles[idx] = { ...tiles[idx], pendingCliRename: name };
+      return { byWorkspace: { ...s.byWorkspace, [wsId]: { ...ws, tiles } } };
+    }
+    return s;
+  });
 }
 
 /** The name a tile still has to pass to its CLI (`/rename`), by PTY. */
@@ -89,6 +130,7 @@ export function stopTileTitlesForTests(): void {
   if (timer) clearInterval(timer);
   timer = null;
   lastLook.clear();
+  movedByContinueOn.clear();
   busy = false;
 }
 

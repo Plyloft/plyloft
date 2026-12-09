@@ -661,7 +661,12 @@ export function Terminal({
             })
             .catch(() => useTiles.getState().markQuestion(id, decision ? "decision" : null));
         }
-        if (idleNow && emptyNow) {
+        // 1.181.0: Claude's grey suggestion after a turn (or its `Try "…"`
+        // placeholder) is not the member's text: with the input row's cells
+        // read and nothing on it drawn plain, the name is typed now, not at
+        // the next restart. Where the cells can't be read, text alone
+        // decides, as before (`draftNow` is true then).
+        if (idleNow && !draftNow) {
           const name = useTiles.getState().takePendingCliRename(ptyId);
           if (name) {
             // Round 8 (review M2): the member's rename typed for them is their input.
