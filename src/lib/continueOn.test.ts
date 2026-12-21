@@ -21,6 +21,7 @@ import {
   notClosedWords,
   notSharedWords,
   nowOnToast,
+  accountSelectedToast,
   openingWords,
   refusalWords,
   sheetsFor,
@@ -177,6 +178,10 @@ assert.equal(openingWords("Work"), "Opening it on Work…");
 assert.deepEqual(nowOnToast("Work"), {
   title: "Now on Work",
   body: "The same conversation, on your Claude account Work. Tell Claude to continue.",
+});
+assert.deepEqual(accountSelectedToast("Work"), {
+  title: "Work selected",
+  body: "Opening the conversation on your Claude account Work. Complete any setup Claude asks for in its terminal before continuing.",
 });
 assert.equal(notClosedWords("Main"), "Plyloft couldn't close the session on Main, so nothing changed. It is still running here.");
 assert.equal(notSharedWords("Work"), "Plyloft couldn't share this project's conversations with Work. Nothing was moved.");

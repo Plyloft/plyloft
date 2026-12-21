@@ -365,11 +365,17 @@ fn change_finished(pair: &crate::claude_share::SharePair, id: &str) -> bool {
     // step left in the journal with the engine free waits for the launch.
     if !on_ui_thread() {
         let until = Instant::now() + CHANGE_WAIT;
-        while Instant::now() < until && crate::claude_share::engine_busy() {
-            std::thread::sleep(CHANGE_POLL);
-            if !pending() {
-                return true;
+        // The writer clears the journal before releasing the engine. Seeing
+        // the file disappear first would send us into a still-busy try_lock
+        // and skip this session's refresh. Recheck the journal once free.
+        while Instant::now() < until {
+            if !crate::claude_share::engine_busy() {
+                if !pending() {
+                    return true;
+                }
+                break;
             }
+            std::thread::sleep(CHANGE_POLL);
         }
     }
     log::info!("ai_accounts: before a session on {id}: a change of its folders is under way or waits for the next launch; nothing refreshed");

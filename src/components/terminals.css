@@ -1149,6 +1149,23 @@
   outline: var(--focus-w) solid var(--claude-accent);
   outline-offset: var(--focus-offset);
 }
+.resume-row-line {
+  display: flex;
+  width: 100%;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  align-items: baseline;
+  justify-content: space-between;
+}
+.resume-row-position {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.resume-row.selected .resume-row-position {
+  color: var(--fg);
+  font-weight: 600;
+}
 .resume-row-title {
   overflow-wrap: anywhere;
 }

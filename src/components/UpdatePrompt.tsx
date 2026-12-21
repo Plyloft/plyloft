@@ -40,7 +40,7 @@ import { usePageVisible } from "../hooks/usePageVisible";
 import { isTestBuild } from "../testBridge/isTestBuild";
 import { StatusRow } from "./SidebarStatus";
 import { CBtn, ErrorBlock, Sheet } from "./ux";
-import { notificationsPermitted } from "../lib/agentNotifier";
+import { sendNative } from "../lib/agentNotifier";
 import { confirmQuit, firstWaitingPlace, offScreenWorkingWhy, useQuitGuard, workingNow } from "../store/quitGuardStore";
 import { OPEN_SESSION, OPEN_THE_BUILDER, openWaitingSession } from "../store/openWaitingSession";
 import {
@@ -72,27 +72,10 @@ const updateLog: UpdateLogger = {
   },
 };
 
-/** Native macOS notice for an update discovered while Ply was in the
- *  background. Permission is never requested here — Settings › Claude and Codex ›
- *  "Send a test notification" owns the prompt — and a focused window gets the
- *  sidebar's status row instead. */
+/** Keep a focused update in the sidebar. Never prompt for permission. */
 async function notifyNative(version: string): Promise<void> {
   if (typeof document !== "undefined" && document.hasFocus()) return;
-  let plugin: typeof import("@tauri-apps/plugin-notification");
-  try {
-    plugin = await import("@tauri-apps/plugin-notification");
-  } catch {
-    return;
-  }
-  try {
-    if (!(await notificationsPermitted(plugin))) return;
-    plugin.sendNotification({
-      title: `Plyloft ${version} is available`,
-      body: "Open Plyloft to install it when you're ready.",
-    });
-  } catch {
-    // permission revoked between the check and the send — nothing to do
-  }
+  await sendNative(`Plyloft ${version} is available`, "Open Plyloft to install it when you're ready.");
 }
 
 // One flow for the app's lifetime; the state machine lives in

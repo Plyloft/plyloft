@@ -45,6 +45,10 @@ fail_once() {
 case "$1 ${2:-}" in
   "auth status") exit 0 ;;
   "release view")
+    if [[ "$3" == --repo ]]; then
+      echo "${STABLE_TAG:-v1.181.0}"
+      exit 0
+    fi
     [[ "${GH_TAG_EXISTS:-0}" == 1 ]] || { echo "release not found" >&2; exit 1; }
     if [[ " $* " == *" --json "* ]]; then
       echo "Plyloft_x_aarch64.dmg"
@@ -52,6 +56,11 @@ case "$1 ${2:-}" in
     fi
     exit 0 ;;
   "release download")
+    if [[ "$3" == v1.181.0 ]]; then
+      [[ "$*" == *"--pattern latest.json --output -"* ]] || exit 64
+      cat "$STABLE_FILE"
+      exit $?
+    fi
     [[ "${GH_TAG_EXISTS:-0}" == 1 && -n "${GH_FEED_JSON:-}" ]] || { echo "release not found" >&2; exit 1; }
     [[ "${GH_DOWNLOAD_FAILS:-0}" == 1 ]] && { echo "HTTP 502" >&2; exit 1; }
     dir=.; prev=
@@ -198,7 +207,7 @@ root="$(make_root existing)"
 GH_TAG_EXISTS=1 run_release "$root" "$root/out" --publish-only || fail "clobber path failed: $(<"$root/out")"
 grep -q '^gh release upload v'"$VERSION"' .*Plyloft_'"$VERSION"'_aarch64.dmg.* --clobber' "$root/calls.log" ||
   fail "existing tag did not upload --clobber"
-grep -q '^gh release edit v'"$VERSION"'.*--latest' "$root/calls.log" || fail "existing tag not marked --latest"
+grep -q '^gh release edit v'"$VERSION"'.*--latest$' "$root/calls.log" || fail "existing tag not marked --latest"
 grep -q '^gh release create' "$root/calls.log" && fail "existing tag was created again"
 pass "an existing tag takes the upload --clobber path"
 
@@ -727,5 +736,39 @@ NOTARY_FAIL=missing run_release "$root" "$root/out" && fail "a missing profile d
 grep -Fq "xcrun notarytool store-credentials \"ply-notary\"" "$root/out" || fail "missing profile fix absent: $(<"$root/out")"
 run_release "$root" "$root/out" --publish-only || fail "--publish-only needs no notary profile: $(<"$root/out")"
 pass "the notary preflight: the agreement 403 and a missing profile stop a full run, each with its fix"
+
+# One manual Mac release. All remotes, signing and uploads are fixtures.
+VERSION=1.182.0
+export STABLE_FILE="$TEST_ROOT/stable.json"
+base=https://github.com/MatteoB-adv/ply-releases/releases/download/v1.181.0
+jq -n --arg b "$base" '{version:"1.181.0",platforms:{
+  "darwin-aarch64":{url:($b+"/Plyloft.app.tar.gz"),signature:"mac"},
+  "windows-x86_64":{url:($b+"/Plyloft_1.181.0_x64-setup.exe"),signature:"win"}}}' >"$STABLE_FILE"
+root="$(make_root manual)"
+mkdir -p "$root/home/.tauri" && echo key >"$root/home/.tauri/ply.key"
+GH_FAILS=1 run_release "$root" "$root/out" || fail "manual release failed: $(<"$root/out")"
+[[ "$(grep -c '^gh release create .* --latest=false$' "$root/calls.log")" == 2 ]] || fail "manual create or retry could promote"
+grep -Fq "releases/download/v1.182.0/Plyloft_1.182.0_aarch64.dmg" "$root/out" || fail "missing direct DMG URL"
+grep -Eq 'Now run release-windows|one-click in-place update' "$root/out" && fail "manual release advertised updates"
+[[ "$(origin_tag "$root")" == "$(head_of "$root")" ]] || fail "source tag missing"
+GH_TAG_EXISTS=1 run_release "$root" "$root/out" --publish-only || fail "manual resume failed: $(<"$root/out")"
+grep -q '^gh release edit .* --draft=false --latest=false$' "$root/calls.log" || fail "manual resume could promote"
+grep -Eq ' --latest(=true)?( |$)' "$root/calls.log" && fail "stable flag escaped"
+pass "1.182.0 remains manual on creation, retry and publish-only, with a source tag"
+
+root="$(make_root feedguard)"
+STABLE_TAG=v1.182.0 run_release "$root" "$root/out" --publish-only && fail "published over a changed stable release"
+for filter in 'del(.platforms["windows-x86_64"])' '.version="1.182.0"' '.platforms["darwin-aarch64"].signature=""' '.platforms["windows-x86_64"].url="wrong"'; do
+  jq "$filter" "$STABLE_FILE" >"$TEST_ROOT/bad.json"
+  STABLE_FILE="$TEST_ROOT/bad.json" run_release "$root" "$root/out" --publish-only && fail "accepted $filter"
+  grep -q 'Could not verify the stable' "$root/out" || fail "wrong stop for $filter"
+done
+grep -Eq '^gh release (create|upload|edit)' "$root/calls.log" && fail "changed the feed before validation"
+no_origin_tag "$root" "bad feed"
+GH_ON_PUBLISH='echo broken >"$STABLE_FILE"' run_release "$root" "$root/out" --publish-only && fail "undetected feed change"
+grep -q 'Stopped before source tagging' "$root/out" || fail "missing partial publication warning"
+[[ "$(grep -c '^gh release create ' "$root/calls.log")" == 1 ]] || fail "unexpected retry after publication"
+no_origin_tag "$root" "changed feed"
+pass "a missing or altered stable feed stops manual publication or source tagging"
 
 echo "release.sh contract: all checks passed"

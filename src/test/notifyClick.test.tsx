@@ -37,6 +37,7 @@ describe("notifications from the window", () => {
   beforeEach(() => {
     sent.length = 0;
     vi.stubGlobal("Notification", FakeNotification);
+    tauri().fixture("notification_send", ({ title }: Record<string, unknown>) => { sent.push(String(title)); });
     const s = useSettings.getState().settings;
     useSettings.setState({ settings: { ...s, behavior: { ...s.behavior, notifyOnSessionWaiting: true, notifyOnAgentDone: true } } });
     act(() => useWorkspaces.setState({ workspaces: [ws("a", "alpha"), ws("b", "beta")], activeId: "a" }));

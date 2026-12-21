@@ -1,5 +1,5 @@
 // A session in another workspace that starts waiting for its person sends a
-// system notification, through the app's own notification plugin and behind
+// system notification through the platform delivery path, behind
 // its own "Tell me when a session is waiting for me"
 // (behavior.notifyOnSessionWaiting), not the run one. The rules of
 // which session and when are lib/waitingNotify.ts's (tested under node).
@@ -9,6 +9,8 @@ import { useWorkspaces, type Workspace } from "../store/workspaceStore";
 import { useSettings } from "../store/settingsStore";
 import { useTiles, type Tile } from "../store/tileStore";
 import { act } from "./render";
+import { tauri } from "./tauri";
+import { setPlatformForTests } from "../lib/platform";
 
 const sent: { title: string; body?: string }[] = [];
 
@@ -73,15 +75,22 @@ function setNotify(
   useSettings.setState({ settings: { ...s, behavior: { ...s.behavior, [which]: on } } });
 }
 
-describe("the waiting notifier", () => {
+describe.each(["mac", "windows"] as const)("the waiting notifier on %s", (os) => {
   beforeEach(() => {
     sent.length = 0;
+    setPlatformForTests(os);
+    if (os === "mac") {
+      tauri().fixture("notification_send", ({ title, body }: Record<string, unknown>) => {
+        sent.push({ title: String(title), body: String(body) });
+      });
+    }
     setNotify(true, "notifyOnSessionWaiting");
     setNotify(true, "notifyOnAgentDone");
     vi.stubGlobal("Notification", FakeNotification);
     act(() => useWorkspaces.setState({ workspaces: [ws("a", "alpha"), ws("b", "beta")], activeId: "a" }));
   });
   afterEach(() => {
+    setPlatformForTests(null);
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });

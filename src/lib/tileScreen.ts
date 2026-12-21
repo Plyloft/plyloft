@@ -725,9 +725,20 @@ export function screenProvesTurnOver(
  *  trust question). Its marked row can be far above the bottom 20 rows (the
  *  `/model` list), out of the decision matchers' reach. */
 const CODEX_PICKER_FOOTER = /^\s*enter (?:select|continue|to (?:select|confirm))\b.*\besc (?:back|to cancel|cancel)\b/i;
+// Codex 0.178.0 in a terminal tile. Only the visible picker counts. An
+// older copy above a composer, the command in a draft or a line of prose
+// must never revoke a connection. Wrapped footer hints are one unit.
+export function codexResumePickerOpen(screen: readonly string[]): boolean {
+  const rows = settledTail(screen, screen.length);
+  const title = rows.findIndex(row => row.trim() === "Resume a previous session");
+  if (title < 0) return false;
+  const footer = rows.slice(Math.max(title + 1, rows.length - 10)).join(" ").replace(/\s+/g, " ").trim();
+  return /(?:^| )enter resume .+esc exit .+↑\/↓ browse$/i.test(footer);
+}
+
 export function codexPickerOpen(screen: readonly string[]): boolean {
   const rows = settledTail(screen, screen.length);
-  return rows.length > 0 && CODEX_PICKER_FOOTER.test(rows[rows.length - 1]);
+  return rows.length > 0 && (CODEX_PICKER_FOOTER.test(rows[rows.length - 1]) || codexResumePickerOpen(rows));
 }
 
 /** Round 9 (narrow capture walk, cap 5): Claude's picker or menu is open — its
@@ -791,7 +802,7 @@ const CODEX_STATUS_ROW = /esc to interrupt\)|^• Working \(|^• (Booting|Start
  *  the `Worked for` row. Indented rows are a box's continuation, never one. */
 function codexTurnRow(row: string): boolean {
   if (row.startsWith("• ")) return !CODEX_STATUS_ROW.test(row);
-  return row.trimStart().startsWith("Worked for");
+  return row.trimStart().startsWith("Worked for") || /^▸ Worked for (?:\d+h\s*)?(?:\d+m\s*)?\d+s\b/.test(row);
 }
 
 /**
@@ -835,7 +846,16 @@ export function codexScreenFacts(
   if (banner < 0 || turn || /^›\s+\d+\.\s/.test(read(box))) return { turn, start: false };
   // Between the folder row and the box: blank rows, or Codex's logo (braille
   // art, drawn when the tile is tall enough: 0.171 and 0.172).
-  for (let i = banner + 2; i < box; i++) if (!/^[\s\u2800-\u28ff]*$/.test(read(i))) return { turn, start: false };
+  // 0.178.0 on Mac also shows a single local-mode hint immediately
+  // before the box. It may revoke the old identity, never authorize input.
+  let localHint = false;
+  for (let i = banner + 2; i < box; i++) {
+    const row = read(i);
+    if (!row.trim()) continue;
+    if (localHint) return { turn, start: false };
+    if (/^\s+Local\s+⌃x b cycle\s*$/.test(row)) localHint = true;
+    else if (!/^[\s\u2800-\u28ff]*$/.test(row)) return { turn, start: false };
+  }
   // Under the box only its footer: an answer row there means that `›` row is a
   // message in Codex's transcript pager, not the box (Codex 0.171+ draws on the
   // alternate screen all the time, so the buffer kind can't tell them apart).

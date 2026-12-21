@@ -1,3 +1,4 @@
+import { connectWaiting } from "../lib/connectWaiting";
 import { create } from "zustand";
 import { info as logInfo } from "@tauri-apps/plugin-log";
 import { deriveTileAttention, type AttentionTile } from "../lib/attention";
@@ -59,6 +60,7 @@ export function sessionQuitState(
     return t.sessionBusy === true ? "working" : null;
   }
   if (t.kind !== "claude" && t.kind !== "codex") return null;
+  if (t.id && connectWaiting(t.id) && !t.readiness?.running && !t.readiness?.background) return "waiting";
   if (t.questionInView === true || t.question != null || t.readiness?.waiting) return "waiting";
   // The header's Starting…: nothing drawn yet, nothing to lose.
   if (t.lastOutputAt == null && now - t.startedAt < STARTING_MS) return null;

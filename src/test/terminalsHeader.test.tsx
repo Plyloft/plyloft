@@ -1,6 +1,6 @@
-// UX-8.2 (the Terminals board): two header controls and a slim tile header.
+// UX-8.2 (the Terminals board): header controls and a slim tile header.
 //
-//  1. The screen header has exactly two controls: "New ▾" and the ⋯.
+//  1. Connect is available even before New opens the first session.
 //  2. New ▾ lists Claude ⌘⇧T, Codex, Shell ⌘T, Codex chat (with what it
 //     lacks), Resume… and Several sessions at once…, and each opens what it
 //     says (1.174.0 E6: the empty page's order).
@@ -71,13 +71,14 @@ function headerControls() {
 }
 
 describe("the Terminals header", () => {
-  it("has two controls, New and the ⋯", () => {
+  it("has Connect, New and the ⋯ for a shell", () => {
     useTiles.getState().addShellTile(ws.id, ws.cwd);
     setup();
     const controls = headerControls();
-    expect(controls).toHaveLength(2);
-    expect(controls[0].textContent).toBe("New");
-    expect(controls[1].getAttribute("aria-label")).toBe("More for Terminals");
+    expect(controls).toHaveLength(3);
+    expect(controls[0].textContent).toBe("Connect");
+    expect(controls[1].textContent).toBe("New");
+    expect(controls[2].getAttribute("aria-label")).toBe("More for Terminals");
   });
 
   it("New lists every kind of session and several at once, with shortcuts", async () => {
@@ -202,7 +203,7 @@ describe("the Terminals header", () => {
     await r.user.click(screen.getByRole("menuitem", { name: /^Claude/ }));
     expect(tiles().map((t) => t.kind)).toEqual(["shell", "claude"]);
     // 1.177.0 Compare: with a Claude tile on the grid its toggle joins New and the ⋯.
-    expect(headerControls().map((c) => c.textContent || c.getAttribute("aria-label"))).toEqual(["Compare", "New", "More for Terminals"]);
+    expect(headerControls().map((c) => c.textContent || c.getAttribute("aria-label"))).toEqual(["Connect", "Compare", "New", "More for Terminals"]);
   });
 
   it("keeps the presets and Close ended sessions in the ⋯, the current layout checked (GH #325)", async () => {
@@ -256,7 +257,7 @@ describe("the Terminals header", () => {
 
   it("has no ⋯ on an empty page", () => {
     setup();
-    expect(headerControls().map((b) => b.textContent)).toEqual(["New"]);
+    expect(headerControls().map((b) => b.textContent)).toEqual(["Connect", "New"]);
   });
 });
 

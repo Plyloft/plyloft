@@ -1,0 +1,454 @@
+.ux-connect-side-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  min-width: 0;
+  color: var(--fg);
+  font-size: var(--text-sm);
+  padding: var(--space-md) var(--space-md) var(--space-lg);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.ux-connect-side-panel *,
+.ux-connect-side-panel *::before,
+.ux-connect-side-panel *::after {
+  box-sizing: border-box;
+}
+.ux-connect-side-panel h2,
+.ux-connect-side-panel h3,
+.ux-connect-side-panel h4,
+.ux-connect-side-panel p {
+  margin: 0;
+}
+.ux-connect-side-panel h2 {
+  font-size: var(--text-surface);
+  font-weight: 650;
+  letter-spacing: -0.025em;
+}
+.ux-connect-side-panel h3 {
+  font-size: var(--text-md);
+  font-weight: 650;
+}
+.ux-connect-side-panel h4 {
+  font-size: var(--text-sm);
+  font-weight: 650;
+  margin-top: var(--space-xs);
+}
+.ux-connect-section-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+.ux-connect-section-title > span {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.ux-connect-panel-state {
+  display: inline-flex;
+  gap: var(--space-xs);
+  align-items: center;
+}
+.ux-connect-panel-state::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.ux-connect-panel-state[data-active="true"] {
+  color: var(--ok);
+}
+.ux-connect-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2xs);
+  padding: var(--space-2xs);
+  background: var(--selected);
+  border-radius: 8px;
+}
+.ux-connect-tabs > .cbtn {
+  justify-content: center;
+  gap: var(--space-xs);
+  min-width: 0;
+  border: 1px solid transparent;
+}
+.ux-connect-tabs > .cbtn.is-active {
+  color: var(--fg);
+  background: var(--raised);
+  border-color: var(--border);
+  box-shadow: 0 1px 3px var(--border);
+}
+.ux-connect-tabs > .cbtn > span {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.ux-connect-tabs-small {
+  margin-bottom: var(--space-xs);
+}
+.ux-connect-panel-box {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--raised);
+  padding: var(--space-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+.ux-connect-panel-box > label,
+.ux-connect-review > label {
+  color: var(--fg);
+  font-weight: 550;
+}
+.ux-connect-panel-box input[type="text"]:not(.ux-input),
+.ux-connect-panel-box input:not([type], .ux-input),
+.ux-connect-panel-box select:not(.ux-select),
+.ux-connect-panel-box textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  color: var(--fg);
+  background: var(--panel-bg);
+  padding: var(--space-xs) var(--space-sm);
+  font: inherit;
+  line-height: 1.4;
+}
+.ux-connect-panel-box textarea {
+  resize: vertical;
+  min-height: 50px;
+}
+.ux-connect-panel-box select:not(.ux-select) {
+  min-height: 28px;
+}
+/* The shared field already owns its border and reserves space for the caret. */
+.ux-connect-panel-box .ux-field {
+  min-width: 0;
+  width: 100%;
+}
+.ux-connect-panel-box .ux-select {
+  text-overflow: ellipsis;
+}
+.ux-connect-panel-box input::placeholder,
+.ux-connect-panel-box textarea::placeholder {
+  color: var(--muted);
+}
+.ux-connect-panel-box:focus,
+.ux-connect-panel-box :is(input, select, textarea):focus-visible {
+  outline: 2px solid var(--accent-violet);
+  outline-offset: 1px;
+}
+.ux-connect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  align-items: center;
+}
+.ux-connect-actions > .cbtn {
+  min-width: 0;
+  flex: 1 1 auto;
+  justify-content: center;
+}
+.ux-connect-panel-box .cbtn {
+  gap: var(--space-xs);
+}
+.ux-connect-panel-box .cbtn > svg {
+  flex: 0 0 auto;
+}
+.ux-connect-setup {
+  padding: var(--space-sm);
+  border-radius: var(--radius-sm);
+  background: var(--selected);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+.ux-connect-setup > .cbtn {
+  width: 100%;
+  height: auto;
+  min-height: var(--page-space-2xl);
+  padding-block: var(--space-xs);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+  justify-content: center;
+}
+.ux-connect-side-panel > header .ux-connect-panel-hint {
+  margin-top: var(--space-xs);
+}
+.ux-connect-side-panel > .ux-connect-tabs {
+  position: sticky;
+  top: var(--space-xs);
+  z-index: var(--z-sticky);
+  background-color: var(--panel-bg);
+  box-shadow: 0 0 0 var(--space-xs) var(--raised);
+}
+.ux-connect-inspector {
+  scroll-padding-top: var(--space-3xl);
+}
+.ux-connect-setup p {
+  margin: var(--space-xs) 0 var(--space-sm);
+}
+.ux-connect-panel-hint {
+  color: var(--muted);
+  line-height: 1.5;
+  font-size: var(--text-xs);
+}
+.ux-connect-panel-alert {
+  color: var(--warn);
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: var(--space-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  line-height: 1.45;
+}
+.ux-connect-panel-box .ux-connect-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  font-weight: 450;
+  line-height: 1.45;
+}
+.ux-connect-choice input {
+  margin: var(--space-2xs) 0 0;
+  flex-shrink: 0;
+  accent-color: var(--accent-violet);
+}
+.ux-connect-choice input:disabled + span {
+  color: var(--muted);
+}
+.ux-connect-choice span {
+  min-width: 0;
+}
+.ux-connect-choice small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.ux-connect-panel-box .ux-connect-choice.ux-connect-panel-alert {
+  flex-direction: row;
+  color: var(--warn);
+}
+.ux-connect-pair-title {
+  display: flex;
+  gap: var(--space-xs);
+  align-items: center;
+  min-width: 0;
+  font-size: var(--text-md);
+  font-weight: 650;
+}
+.ux-connect-pair-title span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ux-connect-pair-title svg {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+.ux-connect-peer-summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  min-width: 0;
+}
+.ux-connect-peer-summary b {
+  color: var(--fg);
+  font-size: var(--text-sm);
+}
+.ux-connect-peer-summary small {
+  font-size: var(--text-2xs);
+  overflow-wrap: anywhere;
+}
+.ux-connect-panel-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+.ux-connect-panel-list > h3 {
+  margin: var(--space-2xs) 0;
+}
+.ux-connect-list-row.cbtn {
+  justify-content: space-between;
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  min-height: 32px;
+  white-space: normal;
+  gap: var(--space-sm);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: var(--space-xs) var(--space-sm);
+  background: var(--panel-bg);
+}
+.ux-connect-list-row.cbtn:hover,
+.ux-connect-list-row.cbtn.is-active {
+  background: var(--selected);
+}
+.ux-connect-list-row.cbtn.is-active {
+  border-color: var(--border-strong);
+}
+.ux-connect-list-row.cbtn > svg {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+.ux-connect-list-row .ux-connect-pair-title,
+.ux-connect-session-name {
+  font-size: var(--text-sm);
+  font-weight: 550;
+  text-align: left;
+}
+.ux-connect-session-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+.ux-connect-peer-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--muted);
+}
+.ux-connect-peer-dot[data-state="ready"] {
+  background: var(--ok);
+}
+.ux-connect-peer-dot[data-state="paused"] {
+  background: var(--warn);
+}
+.ux-connect-list-row small {
+  max-width: 45%;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  text-align: right;
+  white-space: normal;
+}
+.ux-connect-panel-help {
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: var(--space-sm);
+}
+.ux-connect-panel-help summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.ux-connect-panel-help p {
+  color: var(--muted);
+  margin-top: var(--space-sm);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+.ux-connect-recipients {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  margin: 0;
+  padding: var(--space-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+.ux-connect-recipient {
+  display: grid;
+  gap: var(--space-2xs);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.ux-connect-recipient strong { font-weight: 550; }
+.ux-connect-recipient small {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.ux-connect-recipients legend {
+  padding: 0 var(--space-2xs);
+  font-weight: 550;
+}
+.ux-connect-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.ux-connect-item-status {
+  background: var(--signal-empty-bg);
+  color: var(--muted);
+  border-radius: 5px;
+  padding: var(--space-xs) var(--space-xs);
+  font-weight: 650;
+}
+.ux-connect-item-status[data-status="waiting"],
+.ux-connect-item-status[data-status="sent"] {
+  color: var(--signal-running-fg);
+}
+.ux-connect-item-status[data-status="manual"],
+.ux-connect-item-status[data-status="uncertain"],
+.ux-connect-item-status[data-status="expired"] {
+  color: var(--warn);
+}
+.ux-connect-item-status[data-status="approved"],
+.ux-connect-item-status[data-status="read"] {
+  color: var(--ok);
+}
+.ux-connect-item-status[data-status="rejected"] {
+  color: var(--danger);
+}
+.ux-connect-message-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.ux-connect-revision {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+.ux-connect-revision code {
+  color: var(--fg);
+  font-size: inherit;
+  margin-left: var(--space-xs);
+}
+.ux-connect-review {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel-bg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-sm);
+}
+.ux-connect-review.ux-connect-section-title {
+  flex-direction: row;
+}
+.ux-connect-review .ux-connect-positive {
+  color: var(--ok);
+}
+.ux-connect-review .ux-connect-negative {
+  color: var(--warn);
+}
+.ux-connect-manual-copy {
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-sm);
+  display: grid;
+  justify-items: start;
+  gap: var(--space-xs);
+}
+.ux-connect-age {
+  font-variant-numeric: tabular-nums;
+}
+.ux-connect-item-top .ux-connect-age[data-long="true"] {
+  color: var(--warn);
+  font-weight: 750;
+}

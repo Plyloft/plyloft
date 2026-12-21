@@ -49,8 +49,9 @@ describe("the notification row", () => {
     expect(r.tauri.callsOf("notification_request_access")).toHaveLength(0);
   });
 
-  it("a development build that can't tell offers the test that makes macOS ask", () => {
+  it("an unknown status offers a test without promising a permission prompt", () => {
     expect(notificationRowWords("unknown", false).action).toBe("test");
+    expect(notificationRowWords("unknown", false).hint).not.toContain("ask for permission");
     expect(notificationRowWords("not-asked", true).action).toBe("test");
     expect(notificationRowWords("denied", true).actionLabel).toBe("Open Windows Settings");
   });

@@ -1826,7 +1826,6 @@ pub fn notification_words(card: &KanbanCard, event: PrEvent) -> (String, String)
 /// toggle (`behavior.notifyOnAgentDone`).
 fn notify<R: tauri::Runtime>(app: &tauri::AppHandle<R>, card: &KanbanCard, event: PrEvent) {
     use tauri::Manager;
-    use tauri_plugin_notification::NotificationExt;
     let Some(settings) = app.try_state::<crate::settings::SettingsStore>() else {
         return;
     };
@@ -1834,15 +1833,15 @@ fn notify<R: tauri::Runtime>(app: &tauri::AppHandle<R>, card: &KanbanCard, event
         return;
     }
     let (title, body) = notification_words(card, event);
-    if app.notification().builder().title(title).body(body).show().is_ok() {
-        // QoL 1.168 (F5): the window opens this card when the person comes
-        // back to Plyloft from the notification (`lib/notifyTarget.ts`).
-        use tauri::Emitter;
-        let _ = app.emit(
-            "notification://sent",
-            serde_json::json!({ "workspaceId": card.workspace_id, "cardId": card.id }),
-        );
-    }
+    let app = app.clone();
+    let target = serde_json::json!({ "workspaceId": card.workspace_id, "cardId": card.id });
+    tauri::async_runtime::spawn(async move {
+        // Arm the click target only after a successful handoff.
+        if crate::notification_access::send(app.clone(), title, body).await.is_ok() {
+            use tauri::Emitter;
+            let _ = app.emit("notification://sent", target);
+        }
+    });
 }
 
 #[cfg(test)]

@@ -1,3 +1,4 @@
+import { connectReminders, currentConnectRows, useConnectAttention } from "./connectAttention";
 import { useWorkspaces } from "./workspaceStore";
 import { useSettings } from "./settingsStore";
 import { useTiles } from "./tileStore";
@@ -29,6 +30,7 @@ function workspaceOnScreen(activeId: string | null): string | null {
  * worth sending.
  */
 export function createWaitingNotifier(): (now: number) => void {
+  const reminders = connectReminders();
   let tracker: WaitingTracker = EMPTY_TRACKER;
   return (now) => {
     const kanban = useKanban.getState().byWorkspace;
@@ -39,11 +41,22 @@ export function createWaitingNotifier(): (now: number) => void {
       now,
     });
     const { workspaces, activeId } = useWorkspaces.getState();
-    const { notify, next } = sessionsToNotify(tracker, ended, workspaceOnScreen(activeId), now);
+    const onScreen = workspaceOnScreen(activeId);
+    const { notify, next } = sessionsToNotify(tracker, ended, onScreen, now);
     tracker = next;
-    if (notify.length === 0) return;
+    const overdue = reminders(currentConnectRows(useConnectAttention.getState().byWorkspace, now), now, onScreen);
+    if (!notify.length && !overdue.size) return;
     const enabled = useSettings.getState().settings.behavior.notifyOnSessionWaiting;
     if (!enabled) return;
+    for (const [workspaceId, count] of overdue) {
+      if (!workspaces.some((w) => w.id === workspaceId)) continue;
+      gatedNotify({
+        cardKey: null,
+        title: count === 1 ? "Connect · 1 exchange waiting" : "Connect · " + count + " exchanges waiting",
+        body: "Waiting for at least 10 minutes. Open the Inbox to check.",
+        target: { kind: "inbox", workspaceId },
+      }, now);
+    }
     const builders = useBuilder.getState();
     for (const s of notify) {
       const key = s.id.startsWith("builder:") ? s.id.slice("builder:".length) : null;

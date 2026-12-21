@@ -882,6 +882,19 @@ fn nothing_is_read_again_while_nothing_changed() {
 #[cfg(unix)]
 #[test]
 fn off_the_window_s_thread_a_session_waits_a_moment_for_a_change_to_finish() {
+    session_during_change(Duration::ZERO);
+}
+
+// Removing the journal and dropping the engine lock are distinct operations.
+// Give the waiting session several polls in the gap between them.
+#[cfg(unix)]
+#[test]
+fn a_session_waits_for_the_engine_after_the_journal_disappears() {
+    session_during_change(CHANGE_POLL * 6);
+}
+
+#[cfg(unix)]
+fn session_during_change(after_removal: Duration) {
     let own = crate::claude_share::test_lock::own_for_this_thread();
     let config = tempfile::tempdir().unwrap();
     let main = fake_main();
@@ -906,6 +919,9 @@ fn off_the_window_s_thread_a_session_waits_a_moment_for_a_change_to_finish() {
         held_tx.send(()).unwrap();
         std::thread::sleep(Duration::from_millis(200));
         std::fs::remove_file(&finishing).unwrap();
+        if !after_removal.is_zero() {
+            std::thread::sleep(after_removal);
+        }
     });
     held_rx.recv().unwrap();
     let started = Instant::now();

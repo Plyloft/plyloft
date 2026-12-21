@@ -58,7 +58,11 @@ async function look(): Promise<void> {
       if (current.kind === "claude") store.setTileAccount(current.id, got.account ?? null);
       const name = current.labelSource === "user" ? current.userName : undefined;
       if (name) {
-        if (got.followed && !got.conversationNamed) {
+        if (got.followed && !got.continued && got.conversationNamed && current.pendingCliRename && tile.userName === current.userName) {
+          // A delayed pencil command belongs to the old conversation, not
+          // to a different named chat selected in the CLI.
+          queueCliRename(current.id, undefined);
+        } else if (got.followed && !got.conversationNamed) {
           // P2 walk: after a `/clear` the tile is in a new conversation with
           // no name of its own; the member's goes to it (`/rename` again, once
           // idle). A `/resume`d one keeps its own.
@@ -86,7 +90,9 @@ async function look(): Promise<void> {
         // it never goes there.
         queueCliRename(current.id, undefined);
       }
-      if (!got.title) continue;
+      // A lookup started before the pencil edit (or "Use the automatic name")
+      // may still return the old user title. Keep its identity updates only.
+      if (!got.title || tile.userName !== current.userName) continue;
       // Renamed inside the CLI (`/rename`): the member's name too.
       useTiles.getState().setTitleLabel(tile.id, got.title, got.titleSource === "user" ? "user" : "auto");
     }

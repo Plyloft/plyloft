@@ -1570,7 +1570,11 @@ pub fn terminal_tile_title(
     pty_id: String,
 ) -> Option<crate::terminal_sessions::TileTitle> {
     let pid = registry.process_id(&pty_id);
-    crate::terminal_sessions::refresh_title(&pty_id, pid, &crate::terminal_sessions::CliHomes::real())
+    let title = crate::terminal_sessions::refresh_title(&pty_id, pid, &crate::terminal_sessions::CliHomes::real());
+    if let Some(view) = title.as_ref().filter(|t| t.followed) {
+        registry.connect.followed(&pty_id, view.account.as_deref(), view.cli_session_id.as_deref());
+    }
+    title
 }
 
 /// Terminals block P3: what stops a Terminals tile's session, read from its
@@ -3387,18 +3391,15 @@ pub fn agent_transcript_read(
 
 // ── Notifications ──────────────────────────────────────
 
-/// Sends a benign test notification — used by Settings to trigger the
-/// macOS notification permission prompt under user control before agent
-/// runs start firing real notifications in the background.
+/// No prompt here. Settings owns notification authorization.
 #[tauri::command]
-pub fn notification_send_test(app: tauri::AppHandle) -> Result<(), String> {
-    use tauri_plugin_notification::NotificationExt;
-    app.notification()
-        .builder()
-        .title("Plyloft")
-        .body("Test notification — system notifications are working.")
-        .show()
-        .map_err(|e| format!("notification: {e}"))
+pub async fn notification_send(app: tauri::AppHandle, title: String, body: String) -> Result<(), String> {
+    crate::notification_access::send(app, title, body).await
+}
+
+#[tauri::command]
+pub async fn notification_send_test(app: tauri::AppHandle) -> Result<(), String> {
+    notification_send(app, "Plyloft".into(), "Test notification — system notifications are working.".into()).await
 }
 
 /// QoL 1.168 (F4, D6): whether the system lets Plyloft show notifications —

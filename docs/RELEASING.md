@@ -4,11 +4,36 @@ This guide covers the one-time setup to enable signed, notarized, auto-updating 
 
 **Current owner path:** signed releases are cut from the owner's Mac with [`scripts/release.sh`](#signed-release--auto-update-publish-scriptsreleasesh) — build → sign → notarize → staple → publish to the public feed. No workflow builds the Mac release: a tag push starts nothing. The Windows installer is the one release made on GitHub Actions, by the manual **release-windows** workflow.
 
+### 1.182.0 only · Manual Mac download
+
+The owner chose to validate Connect on Apple Silicon before the Windows VM
+walk. Use the usual site guide step, preflight and Mac command. For 1.182.0
+the release script automatically passes `--latest=false` on create and edit,
+including retries and `--publish-only`. The public tag has its own Mac assets
+and manifest. Both installed updaters keep using 1.181.0. Preflight and the
+release check the stable tag, version, both asset URLs and nonempty signature
+fields. A failed check after upload stops before source tagging. Inspect
+the live feed and the new tag before retrying. Never move a source tag.
+
+The script skips the shared changelog draft for this version. Verify the
+public DMG first. Publish only site changes that keep the Windows link and
+label on 1.181.0. Verify the live updater URL on both platforms.
+
+Defer Windows publication. After the Mac release, use the Windows workflow
+with `publish=false` to build a VM test installer for the source tag. Only
+after validation and the owner's decision may the owner publish the Windows
+assets, check the tag's two URLs, versions, signatures and downloads and
+separately mark the complete release Latest. If a newer release exists or
+the code needs changes, stop and plan a new version. Never add an old
+installer to a newer manifest.
+
+### Normal release order
+
 **Order of a release:** bump the version and push the release commit to `main` → `./scripts/release.sh` (publishes the Mac release to the feed, then pushes the source tag `vX.Y.Z` to this repo) → run **release-windows** with that tag.
 
 **Windows:** the installer is built after the Mac release by a manual workflow that checks out `vX.Y.Z` from this repo and adds a `windows-x86_64` entry to the same `latest.json` — see [RELEASING_WINDOWS](windows/RELEASING_WINDOWS.md). Re-running `scripts/release.sh` for the same tag keeps that entry.
 
-**From the public repository:** from the release after the public repository `plyloft/plyloft` opens ([ADR 0010](adr/0010-free-for-one-person-open-source.md)), releases are cut from `plyloft/plyloft`, not from this repository. The details are open: the release scripts and workflows move with the export.
+**Source repository.** Cut releases from `Plyloft/plyloft` ([ADR 0010](adr/0010-free-for-one-person-open-source.md)). Keep the installer feed separate.
 
 ## One-time setup
 

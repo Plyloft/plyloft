@@ -1519,13 +1519,7 @@ impl SwarmRegistry {
             swarm.run_ids.len(),
             swarm.iteration,
         );
-        use tauri_plugin_notification::NotificationExt;
-        let _ = app
-            .notification()
-            .builder()
-            .title(title)
-            .body(body)
-            .show();
+        crate::notification_access::post(app, title, body);
     }
 
     /// Fire a native notification at a mid-swarm role handoff (e.g. scout
@@ -1562,13 +1556,7 @@ impl SwarmRegistry {
         }
         let title = format!("Swarm {} — {} done", swarm.template_id, prior_role);
         let body = format!("{} running · iter {}", next_role, swarm.iteration);
-        use tauri_plugin_notification::NotificationExt;
-        let _ = app
-            .notification()
-            .builder()
-            .title(title)
-            .body(body)
-            .show();
+        crate::notification_access::post(app, title, body);
     }
 
     fn mailbox_path(&self, swarm_id: &str) -> PathBuf {

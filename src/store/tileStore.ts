@@ -75,6 +75,9 @@ export interface Tile {
   /** Present iff kind === 'agent-run'. */
   runId?: string;
   agentId?: string;
+  /** Display only. Stays with the tile across renames, reordering and account changes.
+   *  Never used to address a process or restore a link. */
+  sessionNumber?: number;
   /** Display label (agent name | "claude" | "shell N"). */
   label: string;
   /** Terminals block P2: a Claude/Codex tile's label was given by the
@@ -100,6 +103,8 @@ export interface Tile {
    *  (the decision matcher or a choice menu in view) — which the header may
    *  call "Your turn". In memory. */
   menuInView?: boolean;
+  /** Sidebar mirrors only the setup flag for this launch, never screen contents. */
+  setupPty?: string;
   /** 1.177.0 Compare (Codex TUI): a turn was seen on the tile's buffer at a
    *  settled scan. In memory. */
   codexTurnSeen?: boolean;
@@ -107,6 +112,9 @@ export interface Tile {
    *  screen after a turn was on it (`/new`) — sticky for the tile's life,
    *  before any file can say so. In memory, never persisted. */
   newConversation?: boolean;
+  /** Connect only. Enter on the Codex resume picker invalidates this PTY's
+   *  routing. It proves neither a successful switch nor the new identity. */
+  connectResumePty?: string;
   /** QoL 1.168 (D7, Windows walk): when the member last submitted a line
    *  into the tile from its terminal (their own keys; Plyloft's own writes,
    *  such as `/rename`, don't count). A turn finishes only after one: the
@@ -311,7 +319,7 @@ interface TileStore {
    */
   markOutput: (ptyId: string) => void;
   /** QoL 1.168 (D7): the member submitted a line into the tile. */
-  markSubmitted: (ptyId: string) => void;
+  markSubmitted: (ptyId: string, codexResume?: boolean) => void;
   /** The tile's terminal was just resized (window, tile or layout change):
    *  the TUI's redraw that follows does not restart the silence clock. */
   noteResize: (ptyId: string) => void;
@@ -329,6 +337,7 @@ interface TileStore {
   markUserLabel: (tileId: string, label: string) => void;
   /** P3: what the tile's session waits on the member for (Terminal's scan). */
   markMenu: (ptyId: string, menu: boolean) => void;
+  markSetup: (workspaceId: string, tileId: string, ptyId: string, setup: boolean) => void;
   /** Codex's settled scan of its whole buffer: `turn` a turn is on it,
    *  `start` it is the start screen (`lib/tileScreen`). */
   markCodexScreen: (ptyId: string, turn: boolean, start: boolean) => void;
@@ -376,6 +385,7 @@ interface TileStore {
 }
 
 let counter = 0;
+let sessionNumber = 0;
 const newTileId = () => `tile-${Date.now()}-${counter++}`;
 
 function nextLabel(
@@ -488,6 +498,7 @@ export const useTiles = create<TileStore>((set, get) => ({
       id: newTileId(),
       workspaceId,
       kind: "claude",
+      sessionNumber: ++sessionNumber,
       ptyId: null,
       ...(opts?.account ? { account: opts.account } : {}),
       label: named ? uniqueLabel(ws.tiles, named) : nextLabel(ws.tiles, "claude", "claude"),
@@ -526,6 +537,7 @@ export const useTiles = create<TileStore>((set, get) => ({
       id: newTileId(),
       workspaceId,
       kind: "codex",
+      sessionNumber: ++sessionNumber,
       ptyId: null,
       label: named ? uniqueLabel(ws.tiles, named) : nextLabel(ws.tiles, "codex", "codex"),
       ...(named ? { labelSource: opts?.labelSource ?? "auto" } : {}),
@@ -732,6 +744,8 @@ export const useTiles = create<TileStore>((set, get) => ({
           id: newTileId(),
           workspaceId: prev.workspaceId,
           kind: prev.kind,
+          ...(keepsConversation && prev.sessionNumber != null ? { sessionNumber: prev.sessionNumber }
+            : cli ? { sessionNumber: ++sessionNumber } : {}),
           ptyId: null,
           label,
           cwd: prev.cwd,
@@ -849,7 +863,7 @@ export const useTiles = create<TileStore>((set, get) => ({
       return s;
     }),
 
-  markSubmitted: (ptyId) =>
+  markSubmitted: (ptyId, codexResume = false) =>
     set((s) => {
       const now = Date.now();
       for (const [wsId, ws] of Object.entries(s.byWorkspace)) {
@@ -857,6 +871,7 @@ export const useTiles = create<TileStore>((set, get) => ({
         if (idx < 0) continue;
         const updated = [...ws.tiles];
         updated[idx] = { ...ws.tiles[idx], submittedAt: now };
+        if (codexResume && updated[idx].kind === "codex") updated[idx].connectResumePty = ptyId;
         return { byWorkspace: { ...s.byWorkspace, [wsId]: { ...ws, tiles: updated } } };
       }
       return s;
@@ -1019,6 +1034,16 @@ export const useTiles = create<TileStore>((set, get) => ({
       return s;
     }),
 
+  markSetup: (workspaceId, tileId, ptyId, setup) =>
+    set((s) => {
+      const ws = s.byWorkspace[workspaceId];
+      const index = ws?.tiles.findIndex((t) => t.id === tileId && t.ptyId === ptyId && t.kind === "claude") ?? -1;
+      const setupPty = setup ? ptyId : undefined;
+      if (index < 0 || ws.tiles[index].setupPty === setupPty) return s;
+      const tiles = [...ws.tiles];
+      tiles[index] = { ...tiles[index], setupPty };
+      return { byWorkspace: { ...s.byWorkspace, [workspaceId]: { ...ws, tiles } } };
+    }),
   markMenu: (ptyId, menu) =>
     set((s) => {
       for (const [wsId, ws] of Object.entries(s.byWorkspace)) {

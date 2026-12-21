@@ -39,6 +39,14 @@ const claude: SessionTileInput = {
   startedAt: NOW - 60_000,
   readiness: { lastOutputAt: NOW - 500, matcherIdle: false, leftReadyAt: NOW - 60_000 },
 };
+test("a menu is visible in the rail, scoped to the current session", () => {
+  const row = (extra: Partial<SessionTileInput>) => sessionRows([{ ...claude, ptyId: "p", ...extra }], [], NOW)[0];
+  assert.equal(row({ setupPty: "p" }).spokenState, "Claude setup needs you");
+  assert.equal(row({ setupPty: "old" }).tone, "running");
+  assert.equal(row({ kind: "codex", menuInView: true }).state, "Check terminal menu");
+  assert.equal(row({ menuInView: true, moving: true }).tone, "running");
+  assert.notEqual(row({ menuInView: true, question: "trust" }).state, "Check terminal menu");
+});
 const builder88: SessionCardInput = {
   id: "c-88",
   title: "rollback tests",
@@ -428,4 +436,4 @@ test("a waiting tile's row draws its words as a second line", () => {
   assert.equal(sessionRows([{ ...claude, question: null }], [], NOW)[0].stateLine === true, false);
 });
 
-console.log(`sessionRows: ${passed}/17 passed`);
+console.log(`sessionRows: ${passed}/18 passed`);

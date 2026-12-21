@@ -14,7 +14,7 @@
 //   5. the same place in the grid starts `claude --resume <id>` on the
 //      target (`restartTile`), its Compare pair follows it, it gets the
 //      keyboard, and S14 says so. Plyloft types nothing into Claude.
-//   6. If Claude on the target ends within `QUICK_EXIT_MS`, the tile says
+//   6. If Claude ends during setup or exits quickly before opening, show
 //      S18 with Continue on {from} and Try {to} again.
 // The tile is marked ended by its PTY's exit; the backend confirmed the
 // process gone before step 4 (the 3 s fallback below is a recorded
@@ -46,7 +46,7 @@ import {
   involvedSecondaries,
   notClosedWords,
   notSharedWords,
-  nowOnToast,
+  accountSelectedToast,
   openingWords,
   refusalWords,
   sheetsFor,
@@ -61,6 +61,8 @@ import { useTiles, type Tile } from "./tileStore";
 import { focusTile, tileAsksOnlyForDraft, tileCloseAsks } from "./tileActions";
 import { tileNow } from "./tileRestart";
 import { useCompare } from "./compareStore";
+import { discardPreviousLinks, rememberPreviousLinks, useConnectRestores } from "./connectRestore";
+import { connectControl } from "../lib/connectIpc";
 import { passNameAfterContinueOn } from "./tileTitles";
 import { markContinueOnExplained, useClaudeAccounts } from "./claudeAccountsStore";
 
@@ -88,6 +90,8 @@ export interface ContinueSide {
 export interface ContinueState {
   /** S13 while it works. */
   working?: string;
+  /** The close failed. Connect may already have revoked its binding. */
+  closeFailed?: "unverified" | "detached";
   /** A failure the tile keeps saying until the next press or restart. */
   failed?: {
     words: string;
@@ -126,8 +130,33 @@ export function tileSwitching(tileId: string): boolean {
   return !!useContinueOn.getState().byTile[tileId]?.working;
 }
 
-// A closed tile's line goes with it.
+// At most one observation per unopened replacement. No screen contents,
+// extra polling or timers. An unknown screen alone never extends S18.
+const launches = new Map<string, {
+  from: ContinueSide;
+  to: ContinueSide;
+  conversationId: string;
+  startedAt: number;
+  ptyId: string | null;
+  setup: boolean;
+}>();
+
+// A closed tile's line and pending launch go with it.
 useTiles.subscribe((s) => {
+  for (const [id, launch] of launches) {
+    const tile = tileNow(id);
+    if (!tile || tile.pendingClose || tileSwitching(id) || (launch.ptyId && tile.ptyId !== launch.ptyId)) {
+      launches.delete(id);
+      continue;
+    }
+    launch.ptyId ??= tile.ptyId;
+    if (!ended(tile)) continue;
+    launches.delete(id);
+    if (launch.setup || Date.now() - launch.startedAt <= QUICK_EXIT_MS) {
+      useConnectRestores.getState().abandon(id);
+      showDidNotOpen(id, launch.to, launch.from, launch.conversationId);
+    }
+  }
   const byTile = useContinueOn.getState().byTile;
   const ids = Object.keys(byTile);
   if (ids.length === 0) return;
@@ -314,7 +343,7 @@ async function resumeHere(
   store.set(now.id, null);
   useCompare.getState().follow(now.workspaceId, now.id, newId);
   focusTile(newId);
-  if (conversation) void watchQuickExit(newId, back, side, conversation);
+  if (conversation) watchLaunch(newId, back, side, conversation);
   return newId;
 }
 
@@ -379,14 +408,45 @@ async function run(start: Tile, to: ContinueSide, rows: readonly ClaudeAccountRo
 
   // 3. Safety copy, then the session on the old account ended and waited for.
   if (live) store.set(start.id, { working: closingWords(from.name) });
+  const restoreAccount = accountIdOf(to.account);
+  let previous: Awaited<ReturnType<typeof rememberPreviousLinks>> = null;
+  if (live) {
+    useConnectRestores.getState().abandon(start.id);
+    const capture = new AbortController();
+    try {
+      previous = await withLimit("previous Connect links", 2_000, rememberPreviousLinks(start, restoreAccount, capture.signal));
+    } catch { capture.abort(); }
+  }
+  const abandonPrevious = () => {
+    if (previous?.offerId) void discardPreviousLinks(start.workspaceId, previous.offerId);
+  };
   let closed: ContinueOnChecked;
   try {
     // Past the limit the backend may still end the session later: the press
     // stops here and starts nothing on the target.
     closed = await withLimit("close", CLOSE_LIMIT_MS, continueOnClose(request));
   } catch (e) {
-    store.set(start.id, null);
-    toast(refusalWords(e, notClosedWords(from.name)));
+    abandonPrevious();
+    store.set(start.id, live && tileNow(start.id) ? { closeFailed: "unverified" } : null);
+    let words = refusalWords(e, notClosedWords(from.name));
+    if (previous) {
+      try {
+        const room = await withLimit("check Connect after failed close", 2_000, connectControl(start.workspaceId, { op: "view" }, null));
+        if (room && !room.nodes.some((p) => p.pty === start.ptyId)) {
+          if (tileNow(start.id)) store.set(start.id, { closeFailed: "detached" });
+          words = "The account switch stopped. Connect disconnected this session. When ready, exit Claude in its terminal, choose Continue in the tile, then create new links.";
+        } else if (room && !(e instanceof StepTimedOut)) {
+          store.set(start.id, null);
+        }
+      } catch { /* The latest Connect state is unknown. */ }
+    }
+    if ((previous || e instanceof StepTimedOut) && useContinueOn.getState().byTile[start.id]?.closeFailed === "unverified" &&
+        words === notClosedWords(from.name)) {
+      words = previous
+        ? "The account switch stopped. Check the original session and its links before continuing."
+        : "The account switch timed out. Check the original session before continuing.";
+    }
+    toast(words);
     return null;
   }
   if (live && !(await waitForEnded(start.id, EXIT_EVENT_WAIT_MS))) {
@@ -396,6 +456,7 @@ async function run(start: Tile, to: ContinueSide, rows: readonly ClaudeAccountRo
     useTiles.getState().markExited(start.id, null);
   }
   if (closed.stopped) {
+    abandonPrevious();
     // The session was ended, but something else took the conversation up
     // meanwhile (S15): the tile offers the way back.
     store.set(start.id, { failed: { words: closed.stopped, from, conversationId: closed.conversationId } });
@@ -413,6 +474,7 @@ async function run(start: Tile, to: ContinueSide, rows: readonly ClaudeAccountRo
   try {
     await withLimit("link", LINK_LIMIT_MS, continueOnLink(linkRequest));
   } catch (e) {
+    abandonPrevious();
     const named = to.account === MAIN_ACCOUNT_ID ? from.name : to.name;
     store.set(start.id, { failed: { words: refusalWords(e, notSharedWords(named)), from, conversationId: closed.conversationId } });
     return null;
@@ -424,6 +486,7 @@ async function run(start: Tile, to: ContinueSide, rows: readonly ClaudeAccountRo
     cliSessionId: closed.conversationId,
   });
   if (!newId) {
+    abandonPrevious();
     // Nothing started on the target: S18 with the way back and Try again.
     trace("move: the tile didn't restart");
     showDidNotOpen(start.id, to, from, closed.conversationId);
@@ -431,17 +494,18 @@ async function run(start: Tile, to: ContinueSide, rows: readonly ClaudeAccountRo
   }
   store.set(start.id, null);
   useCompare.getState().follow(start.workspaceId, start.id, newId);
+  if (previous?.offerId) useConnectRestores.getState().associate(newId, start.workspaceId, previous.offerId, restoreAccount);
   // 1.181.0 (owner, 2026-12-09): its name goes to Claude's copy too.
   passNameAfterContinueOn(newId);
   focusTile(newId);
-  pushToast({ kind: "info", ...nowOnToast(to.name) });
+  pushToast({ kind: "info", ...accountSelectedToast(to.name) });
 
-  // 6. Claude on the target ended at once: it didn't open the conversation.
-  void watchQuickExit(newId, from, to, closed.conversationId);
+  // 6. Keep the way back until the destination chat opens.
+  watchLaunch(newId, from, to, closed.conversationId);
   return newId;
 }
 
-/** S18 on the tile (as `watchQuickExit` says it); a toast when the tile is
+/** S18 on the tile (as `watchLaunch` says it); a toast when the tile is
  *  gone, so the press never ends in silence. */
 function showDidNotOpen(tileId: string, to: ContinueSide, from: ContinueSide, conversationId: string | undefined): void {
   const words = didNotOpenWords(to.name);
@@ -454,9 +518,22 @@ function showDidNotOpen(tileId: string, to: ContinueSide, from: ContinueSide, co
   });
 }
 
-async function watchQuickExit(tileId: string, from: ContinueSide, to: ContinueSide, conversationId: string): Promise<void> {
-  const startedAt = Date.now();
-  const endedSoon = await waitForEnded(tileId, QUICK_EXIT_MS);
-  if (!endedSoon || Date.now() - startedAt > QUICK_EXIT_MS) return;
-  useContinueOn.getState().set(tileId, { failed: { words: didNotOpenWords(to.name), from, retry: to, conversationId } });
+function watchLaunch(tileId: string, from: ContinueSide, to: ContinueSide, conversationId: string): void {
+  const tile = tileNow(tileId);
+  if (!tile || tile.pendingClose) return;
+  if (ended(tile)) {
+    useConnectRestores.getState().abandon(tileId);
+    showDidNotOpen(tileId, to, from, conversationId);
+    return;
+  }
+  launches.set(tileId, { from, to, conversationId, ptyId: tile.ptyId, startedAt: Date.now(), setup: false });
+}
+
+/** Only a setup menu seen on the replacement PTY extends the quick-exit
+ * window. Redraws can erase that menu just before the exit event arrives. */
+export function observeContinueLaunch(tile: Tile, state: "setup" | "available"): void {
+  const launch = launches.get(tile.id);
+  if (!launch || !tile.ptyId || launch.ptyId !== tile.ptyId) return;
+  if (state === "available") launches.delete(tile.id);
+  else launch.setup = true;
 }

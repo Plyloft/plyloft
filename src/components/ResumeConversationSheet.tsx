@@ -23,6 +23,28 @@ import { CBtn, Sheet } from "./ux";
 import { useClaudeAccountRows } from "../store/claudeAccountsStore";
 import { resumeAccountOf, resumeNoteFor, shownAccountName, tileAccountWords } from "../lib/claudeAccountNames";
 
+// Display order only. A matching title does not establish a shared history.
+// Do not recommend one conversation over another when the latest times tie.
+function titlePositions(rows: TerminalConversation[]) {
+  const repeated = duplicateTitles(rows);
+  const groups = new Map<string, number[]>();
+  const labels = new Map<number, string>();
+  rows.forEach((row, i) => {
+    const title = conversationTitle(row);
+    if (!repeated.has(title)) return;
+    const group = groups.get(title);
+    if (group) group.push(i);
+    else groups.set(title, [i]);
+  });
+  for (const group of groups.values()) {
+    const latest = rows[group[0]].updatedAt > rows[group[1]].updatedAt;
+    group.forEach((index, i) => labels.set(index,
+      latest && i === 0 ? `Most recent of ${group.length}` : `${i + 1} of ${group.length}`,
+    ));
+  }
+  return labels;
+}
+
 /**
  * Terminals block P4: New › Resume… — the project's Claude and Codex
  * conversations of the last four weeks, newest first, one row each: its
@@ -100,7 +122,13 @@ export function ResumeConversationSheet({
   }, [rows, runningPtys]);
   const current = shown?.[selected] ?? null;
   // QoL 1.168 (block 4): two of the same name say how each began, or when.
-  const twice = useMemo(() => duplicateTitles(shown ?? []), [shown]);
+  const positions = useMemo(() => titlePositions(rows ?? []), [rows]);
+  function selectRow(index: number) {
+    setSelected(index);
+    setMessage(null);
+    setAnywayFor(null);
+    setInProjectFor(null);
+  }
   // The list takes focus once it is there.
   const hasRows = (rows?.length ?? 0) > 0;
   useEffect(() => {
@@ -161,8 +189,7 @@ export function ResumeConversationSheet({
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
         const next = Math.min(list.length - 1, Math.max(0, at + (e.key === "ArrowDown" ? 1 : -1)));
-        setSelected(next);
-        setMessage(null);
+        selectRow(next);
         listRef.current?.querySelectorAll<HTMLButtonElement>("button")[next]?.focus();
       } else if (e.key === "Enter") {
         e.preventDefault();
@@ -201,18 +228,21 @@ export function ResumeConversationSheet({
                 role="option"
                 aria-selected={i === selected}
                 className={`resume-row${i === selected ? " selected" : ""}`}
-                onClick={() => {
-                  setSelected(i);
-                  setMessage(null);
-                }}
+                onFocus={() => { if (selected !== i) selectRow(i); }}
+                onClick={() => selectRow(i)}
                 onDoubleClick={() => void open(c)}
               >
-                <span className="resume-row-title">{conversationTitle(c)}</span>
+                <span className="resume-row-line">
+                  <span className="resume-row-title">{conversationTitle(c)}</span>
+                  {positions.has(i) && (
+                    <span className="resume-row-position">{positions.get(i)}</span>
+                  )}
+                </span>
                 <span className="resume-row-meta">
                   {kindWords(c)} · {c.live ? "open now" : lastUsed(c.updatedAt, now)}
                 </span>
                 {(() => {
-                  const detail = resumeDetail(c, twice.has(conversationTitle(c)), (at) => timelineWhen(at, now));
+                  const detail = resumeDetail(c, positions.has(i), (at) => timelineWhen(at, now));
                   return detail ? <span className="resume-row-detail">{detail}</span> : null;
                 })()}
               </button>

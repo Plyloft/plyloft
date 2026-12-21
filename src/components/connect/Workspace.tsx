@@ -1,0 +1,617 @@
+import { connectRows, useConnectAttention } from "../../store/connectAttention";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Tile } from "../../store/tileStore";
+import { useClaudeAccountRows } from "../../store/claudeAccountsStore";
+import { accountName } from "../../lib/claudeAccountNames";
+import { connectControl, linkPaused, type ConnectAction, type ConnectState, type Item } from "../../lib/connectIpc";
+import { setConnectWaits } from "../../lib/connectWaiting";
+import { activityDetail, directionLabel, exchangeWaits, nextStep, outstanding, requestAge, summarizeWaits, useConnectClock } from "../../lib/connectActivity";
+import { ConnectGraph, type GraphNode, type GraphEdge, type LinkPreview } from "./Graph";
+import type { ClaudeChatReadiness } from "../../lib/claudeChatReadiness";
+import { tileQuestionWords } from "../../lib/tileStatusLine";
+import { useConnectRestores } from "../../store/connectRestore";
+import { useContinueOn } from "../../store/continueOnActions";
+import { ConnectRestore } from "./Restore";
+import { ConnectPanel } from "./Panel";
+import { CBtn } from "../ux";
+import { Icon } from "../ux/Icon";
+import "../ux/connectWorkspace.css";
+
+const empty: ConnectState = { enabled: false, paused: false, version: 0, nodes: [], edges: [], items: [] };
+// Automatic titles can contain part of the first prompt. Only expose the
+// name chosen by the member, never a transcript or a generated fallback.
+export function connectName(tile: Pick<Tile, "labelSource" | "label">) {
+  const name = tile.label.trim();
+  return tile.labelSource === "user" && name && !/[\x00-\x1f\x7f-\x9f]/.test(name) &&
+    new TextEncoder().encode(name).length <= 256 ? name : null;
+}
+
+export function pending(item: Item) {
+  return (
+    item.status === "manual" ||
+    item.status === "waiting" ||
+    (item.status === "approved" && item.held === true)
+  );
+}
+
+export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expandedId?: string) => void,
+  readiness?: ReadonlyMap<string, ClaudeChatReadiness>) {
+  const [state, setState] = useState(empty);
+  const [mode, setMode] = useState<"grid" | "map" | "focus">("grid");
+  const [focus, setFocus] = useState<string[]>([]);
+  const [selected, select] = useState<string | null>(null);
+  const [edge, chooseEdge] = useState<string | null>(null);
+  const [preview, setPreview] = useState<LinkPreview | null>(null);
+  const [draft, onDraft] = useState<{ from: string; to: string } | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState<"pause" | "disable" | null>(null);
+  const [panel, setPanel] = useState(true);
+  const lock = useRef(false);
+  const rows = useClaudeAccountRows();
+  const latest = useRef(state.version);
+  latest.current = state.version;
+  const refresh = useCallback(async () => {
+    try {
+      const next = await connectControl(ws, { op: "view" }, latest.current);
+      if (!next) return;
+      setState((s) => (next.version > s.version ? next : s));
+    } catch {
+      setError("Could not check Connect. Open it again before sending.");
+    }
+  }, [ws]);
+  const act = async (action: ConnectAction) => {
+    if (lock.current) return false;
+    lock.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const next = await connectControl(ws, action, state.version);
+      setState((s) => (next.version >= s.version ? next : s));
+      return true;
+    } catch (e) {
+      setError(
+        typeof e === "string" ? e : "Connect could not confirm the change. Check the latest messages.",
+      );
+      await refresh();
+      return false;
+    } finally {
+      setBusy(false);
+      lock.current = false;
+    }
+  };
+  const visible = mode === "map";
+  const enabled = state.enabled;
+  const grid = useCallback(() => {
+    setMode("grid");
+    setConfirm(null);
+  }, []);
+  const open = () => {
+    setMode("map");
+    setError("");
+    void refresh();
+  };
+  const signature = tiles.map((t) => [t.id, t.ptyId, t.newConversation, t.connectResumePty, t.pendingClose].join(":")).join("|");
+  useEffect(() => {
+    if (!enabled) return;
+    void refresh();
+    let running = false;
+    const timer = setInterval(async () => {
+      if (running || lock.current) return;
+      running = true;
+      try {
+        await refresh();
+      } finally {
+        running = false;
+      }
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [enabled, ws, signature, refresh]);
+
+  // The Compare detector can see Codex return to its start screen before
+  // the next verified tool call. Remove the old launch from display now.
+  // Never identify a new conversation from a prompt or an open file.
+  const changedChats = tiles.filter((t) =>
+    t.kind === "codex" && t.ptyId && (t.newConversation || t.connectResumePty === t.ptyId) &&
+    !t.pendingClose && t.status === "running");
+  const retired = state.nodes.find((peer) =>
+    peer.provider === "Codex" && changedChats.some((t) => t.ptyId === peer.pty));
+  useEffect(() => {
+    if (!enabled || !retired) return;
+    let disposed = false;
+    const revoke = async () => {
+      try {
+        const next = await connectControl(ws, { op: "retireCodex", id: retired.id, pty: retired.pty }, state.version);
+        if (!disposed) setState((s) => next.version > s.version ? next : s);
+      } catch {
+        // A newer projection retries only if the same launch is still present.
+        if (!disposed) {
+          await refresh();
+          if (!disposed) timer = setTimeout(revoke, 1500);
+        }
+      }
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    void revoke();
+    return () => { disposed = true; clearTimeout(timer); };
+  }, [enabled, ws, retired, state.version, refresh]);
+
+  const switches = useContinueOn((s) => s.byTile);
+  const live = new Map(
+    tiles.filter((t) => t.ptyId && !t.pendingClose && t.status === "running" && !changedChats.includes(t) && switches[t.id]?.closeFailed !== "detached").map((t) => [t.ptyId, t]),
+  );
+  const peers = state.nodes.filter((n) => live.has(n.pty));
+  const names = new Map<string, string | null>();
+  for (const peer of peers) {
+    if (peer.paused) continue;
+    const label = connectName(live.get(peer.pty)!);
+    if ((peer.name ?? null) !== label) names.set(peer.id, label);
+  }
+  // One versioned update for all renamed launches. A stale write never
+  // addresses a replacement by PTY, and the next projection retries it.
+  const nameChanges = names.size ? JSON.stringify(Object.fromEntries(names)) : "";
+  useEffect(() => {
+    if (!enabled || state.paused || !nameChanges || busy) return;
+    let disposed = false;
+    const sync = async () => {
+      try {
+        const next = await connectControl(ws, { op: "names", names: JSON.parse(nameChanges) }, state.version);
+        if (!disposed) setState(s => next.version > s.version ? next : s);
+      } catch {
+        if (!disposed) await refresh();
+      }
+    };
+    void sync();
+    return () => { disposed = true; };
+  }, [ws, enabled, state.paused, state.version, nameChanges, busy, refresh]);
+  const ids = new Set(peers.map((p) => p.id));
+  const liveEdges = state.edges.filter((e) => ids.has(e.from) && ids.has(e.to));
+  const items = state.items.filter(
+    (i) => !(pending(i) || i.status === "sent") || (ids.has(i.from) && i.to.every((id) => ids.has(id))),
+  );
+  const queue = outstanding(items);
+  const pendingItems = queue.filter(pending);
+  const waits = items.flatMap(exchangeWaits);
+  const waitsFor = (id: string) => waits.filter((w) =>
+    w.from === id || (w.to === id && (w.phase === "pickup" || w.phase === "review" || w.phase === "message")),
+  );
+  const peerName = (id: string) => live.get(peers.find((p) => p.id === id)?.pty ?? "")?.label ?? "Former session";
+  const now = useConnectClock(enabled && (liveEdges.some((e) => e.delegate) || Object.keys(state.standby ?? {}).length > 0 ||
+    items.some((i) => pending(i) || i.status === "sent")));
+  useEffect(() => () => useConnectAttention.getState().publish(ws, []), [ws]);
+  useEffect(() => {
+    const store = useConnectAttention.getState();
+    if (!enabled || state.paused || !items.length) {
+      store.publish(ws, []);
+      return;
+    }
+    const labels = new Map(peers.map((p) => [p.id, {
+      tileId: live.get(p.pty)!.id, label: peerName(p.id), provider: p.provider,
+    }]));
+    store.publish(ws, connectRows(ws, items, labels, now));
+  }, [ws, state, tiles, switches, now]);
+  const waitingIds = peers
+    .filter((p) => state.standby?.[p.id]?.waiting || pendingItems.some((x) => x.from === p.id))
+    .map((p) => live.get(p.pty)!.id)
+    .join("|");
+  useEffect(() => {
+    setConnectWaits(ws, waitingIds ? waitingIds.split("|") : []);
+    return () => setConnectWaits(ws, []);
+  }, [ws, waitingIds]);
+  const focusTiles = focus
+    .map((id) => live.get(peers.find((n) => n.id === id)?.pty ?? "")?.id)
+    .filter((x): x is string => !!x);
+  const focusing = mode === "focus" && focusTiles.length === focus.length && focus.length > 0;
+  useEffect(() => {
+    if (mode === "focus" && !focusing) grid();
+  }, [mode, focusing, grid]);
+
+  const badges = new Map<string, string>();
+  const badgeLong = new Set<string>();
+  const terminals = new Map<string, string>();
+  const nodes: GraphNode[] = peers.map((p) => {
+    const tile = live.get(p.pty)!;
+    const stage = readiness?.get(tile.id);
+    const needsPerson = stage === "setup" ? "Finish Claude setup"
+      : tile.question ? tileQuestionWords(tile.kind, tile.question, tile.questionResetsAt)
+      : tile.menuInView ? "Check terminal menu" : "";
+    if (needsPerson) terminals.set(p.id, needsPerson);
+    const request = pendingItems.find((i) => i.from === p.id);
+    const nodeWaits = waitsFor(p.id);
+    const activity = summarizeWaits(nodeWaits, now);
+    const direction = directionLabel(nodeWaits, p.id);
+    const activityHint = activityDetail(nodeWaits, peerName, now);
+    const inbox = items.filter(
+      (x) => x.to.includes(p.id) && !x.received.includes(p.id) && x.status === "sent",
+    );
+    const incoming = inbox.length;
+    const paused = state.paused || p.paused;
+    const links = liveEdges.filter((e) => e.from === p.id || e.to === p.id);
+    const active = links.filter((e) => !linkPaused(state, e));
+    const linksPaused = links.length > 0 && active.length === 0;
+    const linked = active.length;
+    const window = state.standby?.[p.id];
+    const listening = p.ready && p.capable && (state.listening?.includes(p.id) || window?.waiting);
+    const status = paused
+      ? "Paused"
+      : needsPerson ? needsPerson
+      : activity
+        ? activity.label
+        : incoming
+          ? incoming + " incoming"
+          : linksPaused
+            ? "Links paused"
+            : listening ? "Listening"
+            : window ? window.started ? "Between calls" : "Start in Codex"
+            : stage === "starting" && !p.ready && p.capable ? "Opening Claude"
+            : p.ready
+              ? linked ? "Connected" : "Ready to link"
+              : p.capable
+                ? "Set up in chat"
+                : "Manual copy";
+    if (enabled && (paused || activity || incoming || links.length || listening))
+      badges.set(
+        tile.id,
+        activity && !paused ? `${direction} · ${activity.shortLabel} · ${activity.age}` : paused || incoming || linksPaused || listening || window ? status : linked + (linked === 1 ? " link" : " links"),
+      );
+    if (activity?.long && !paused) badgeLong.add(tile.id);
+    const activeRequest = nodeWaits[0];
+    const detail = (needsPerson || undefined) ??
+      request?.text ??
+      items.find((i) => i.id === activeRequest?.requestId)?.text ??
+      inbox[0]?.text ??
+      active[0]?.topic ??
+      (paused || linksPaused ? "" : p.ready ? "Drag + to another chat" : !p.capable ? "Select for options" : stage === "starting" ? "Wait for the prompt" : "Select for instructions");
+    return {
+      id: p.id,
+      name: tile.label,
+      sessionNumber: tile.sessionNumber,
+      provider: p.provider,
+      account: p.provider === "Claude" ? (accountName(rows, p.account) ?? "") : "",
+      paused,
+      ready: p.ready && !linksPaused && !needsPerson,
+      status,
+      attention: needsPerson,
+      opening: stage === "starting" && !p.ready && p.capable,
+      activity: paused ? undefined : activity,
+      direction,
+      activityHint,
+      detail,
+    };
+  });
+  const edges: GraphEdge[] = liveEdges.map((e) => {
+    const matches = (x: Item) =>
+      (x.from === e.from && x.to.includes(e.to)) || (x.from === e.to && x.to.includes(e.from));
+    const paused = linkPaused(state, e);
+    const edgeWaits = paused ? [] : waits.filter((w) =>
+      (w.from === e.from && w.to === e.to) || (w.from === e.to && w.to === e.from),
+    );
+    const activity = summarizeWaits(edgeWaits, now);
+    const last = state.items.find(matches);
+    // A group reply belongs only on the wire to that reviewer.
+    const recipient = last?.from === e.from ? e.to : e.from;
+    const reply = last?.reviews.find((r) => r.by === recipient);
+    const directions = new Set(edgeWaits.map((w) => w.from));
+    return {
+      ...e,
+      paused,
+      waits: edgeWaits,
+      activity,
+      activityHint: activityDetail(edgeWaits, peerName, now),
+      lastFrom: directions.size > 1 ? undefined : edgeWaits[0]?.from ?? reply?.by ?? last?.from,
+    };
+  });
+  const onSelect = (id: string) => {
+    select(id);
+    chooseEdge(null);
+    onDraft(null);
+    setPanel(true);
+  };
+  const onEdge = (id: string) => {
+    chooseEdge(id);
+    onDraft(null);
+    setPanel(true);
+  };
+  const onFocus = (targets: string[]) => {
+    if (targets.some((id) => !ids.has(id))) return;
+    showGrid();
+    setFocus(targets);
+    setMode("focus");
+  };
+  const attention = items.filter((i) => i.status === "manual").length;
+  const count = queue.length;
+  const firstOpen = queue[0];
+  const nextLabel = firstOpen && nextStep(firstOpen, (id) => {
+    const node = nodes.find(n => n.id === id);
+    return node?.sessionNumber == null ? peerName(id) : `#${node.sessionNumber} ${node.name}`;
+  });
+  const selectedNode = nodes.some((n) => n.id === selected) ? selected : (nodes[0]?.id ?? null);
+  const [messageSelection, showMessages] = useState(0);
+  const [reveal, setReveal] = useState<{ request: string } | null>(null);
+  // Only a deliberate jump may focus a card. Polling, tab changes and
+  // returning to a workspace must not move focus away from a draft.
+  const showFirst = () => {
+    setPanel(true);
+    if (firstOpen) setReveal({ request: firstOpen.id });
+    showMessages((n) => n + 1);
+  };
+  useEffect(() => { if (reveal) setReveal(null); }, [reveal]);
+  const target = useConnectAttention((s) => s.target?.ws === ws ? s.target : null);
+  useEffect(() => {
+    if (!target || useConnectAttention.getState().target !== target) return;
+    useConnectAttention.setState({ target: null });
+    if (!enabled || !items.some((item) => item.id === target.request && (pending(item) || item.status === "sent"))) return;
+    showGrid();
+    setPanel(true);
+    setReveal(target);
+    showMessages((n) => n + 1);
+    open();
+  }, [target]);
+  const selectTile = (tileId: string) => {
+    setReveal(null);
+    const peer = peers.find((p) => live.get(p.pty)?.id === tileId);
+    if (peer) {
+      onSelect(peer.id);
+      // Open an exchange counted by this badge, even in a busy workspace.
+      // A member decision takes priority, then the longest wait.
+      const first = waitsFor(peer.id).sort((a, b) =>
+        Number(b.phase === "decision") - Number(a.phase === "decision") || a.created - b.created,
+      )[0];
+      if (first) {
+        setReveal({ request: first.requestId });
+        showMessages((n) => n + 1);
+      }
+    }
+    open();
+  };
+  const overdue = items.filter((item) => (pending(item) || item.status === "sent") && now - item.created >= 600_000).length;
+  const associations = useConnectRestores((s) => s.byTile);
+  const hasOffer = state.restores?.some((offer) => {
+    const peer = peers.find((p) => p.id === offer.target?.id);
+    const tile = peer && live.get(peer.pty);
+    const association = tile && associations[tile.id];
+    return association?.workspaceId === ws && association.offerId === offer.id;
+  });
+  const recover = enabled ? tiles.filter((tile) => {
+    const change = switches[tile.id];
+    return !tile.pendingClose && (change?.failed || (change?.closeFailed && !peers.some((p) => p.pty === tile.ptyId)));
+  }) : [];
+  const excluded = enabled ? changedChats.length : 0;
+  const summary = [
+    recover.length ? "Account switch failed" : "",
+    attention ? `${attention} for you` : "",
+    enabled && terminals.size ? `${terminals.size} in terminal` : "",
+    overdue ? `${overdue} over 10m` : "",
+    excluded ? `${excluded} outside Connect` : "",
+    hasOffer ? "Restore links" : "",
+  ].filter(Boolean);
+  const button = (
+    <CBtn
+      tone="quiet"
+      active={visible}
+      aria-pressed={visible}
+      onClick={
+        visible
+          ? grid
+          : () => {
+              if (attention || overdue) showFirst();
+              open();
+            }
+      }
+      title="Coordinate terminal sessions in this workspace"
+      aria-label={summary.length ? [`Connect${count ? ` (${count})` : ""}${state.paused ? " · Paused" : ""}`, ...summary].join(" · ") : undefined}
+    >
+      <Icon name="blockedBy" />
+      Connect{count > 0 && !attention ? ` (${count})` : enabled && state.paused ? " · Paused" : ""}
+      {summary.length > 0 && (
+        <span className="ux-connect-summary" title={summary.join(" · ")}>
+          {summary.slice(0, 2).join(" · ")}
+          {summary.length > 2 && <>
+            <span className="ux-connect-summary-more"> …</span>
+            <span className="ux-connect-summary-rest"> · {summary.slice(2).join(" · ")}</span>
+          </>}
+        </span>
+      )}
+    </CBtn>
+  );
+  const overlay =
+    enabled || visible ? (
+      <div className="ux-connect-workspace" hidden={!visible} inert={!visible}>
+        <div className="ux-connect-strip">
+          <strong>Orchestration</strong>
+          <span className="ux-connect-caption" role="status">
+            {!enabled ? "Setup" : state.paused
+              ? "Paused"
+              : `${nodes.length} ${nodes.length === 1 ? "session" : "sessions"} · ${edges.length} ${edges.length === 1 ? "link" : "links"}`}
+          </span>
+          {enabled && (
+            <>
+              <CBtn tone="quiet" onClick={() => setPanel(!panel)}>
+                {panel ? "Hide details" : "Links and messages"}
+              </CBtn>
+              <CBtn
+                tone="quiet"
+                disabled={busy}
+                onClick={() =>
+                  state.paused ? void act({ op: "pause", id: "*", paused: false }) : setConfirm("pause")
+                }
+              >
+                {state.paused ? "Resume links" : "Pause all"}
+              </CBtn>
+              <CBtn tone="quiet" disabled={busy} onClick={() => setConfirm("disable")}>
+                Turn off
+              </CBtn>
+            </>
+          )}
+          <CBtn onClick={grid}>Back to grid</CBtn>
+        </div>
+        {enabled && (terminals.size > 0 || count > 0) && (
+          <div className="ux-connect-strip ux-connect-attention" aria-label="Needs attention" role="group">
+            {firstOpen && (
+              <CBtn className="ux-connect-next" data-decision={attention > 0} title={nextLabel} onClick={showFirst}>
+                <span>{nextLabel}</span>
+                <small>{requestAge(firstOpen.created, now)} · {count} open</small>
+                <Icon name="opens" size="sm" />
+              </CBtn>
+            )}
+            {nodes.filter((node) => terminals.has(node.id)).map((node) => (
+              <CBtn key={node.id} className="ux-connect-question" tone="quiet" onClick={() => onFocus([node.id])}
+                aria-label={`${terminals.get(node.id)} · ${node.name}${node.sessionNumber == null ? "" : ` · #${node.sessionNumber}`}`}
+                title={`Open ${node.name} in Focus`}>
+                <span>{node.sessionNumber != null && `#${node.sessionNumber} · `}{terminals.get(node.id)} · {node.name}</span>
+              </CBtn>
+            ))}
+          </div>
+        )}
+        {excluded > 0 && (
+          <details className="ux-connect-excluded">
+            <summary>
+              <strong>{excluded} Codex {excluded === 1 ? "session" : "sessions"} outside Connect</strong>
+              <span>{changedChats.map((t) => t.sessionNumber == null ? t.label : `#${t.sessionNumber} ${t.label}`).join(" · ")}</span>
+            </summary>
+            {changedChats.map((tile) => (
+              <div key={tile.id} className="ux-connect-excluded-row">
+                <span>
+                  {tile.connectResumePty === tile.ptyId
+                    ? `Codex resume selected in ${tile.label}. To reconnect, close this terminal when ready, then choose New → Resume… and create new links.`
+                    : `Codex changed conversations in ${tile.label}. Open a new terminal to use Connect with this conversation.`}
+                </span>
+                <CBtn size="sm" aria-label={`Show terminal${tile.sessionNumber != null ? ` #${tile.sessionNumber}` : ""} · ${tile.label}`}
+                  onClick={() => { grid(); showGrid(tile.id); }}>
+                  Show terminal{tile.sessionNumber != null && ` #${tile.sessionNumber}`}
+                </CBtn>
+              </div>
+            ))}
+          </details>
+        )}
+        {recover.map((tile) => (
+          <div className="ux-connect-warning" key={tile.id} role="status">
+            {tile.status === "running"
+              ? `${tile.label} is outside Connect after the account switch failed. Return to the grid. When ready, exit Claude in its terminal, choose Continue, then create new links.`
+              : `${tile.label}: the account switch failed. Return to the grid for the account recovery options, then create new links.`}
+          </div>
+        ))}
+        <ConnectRestore ws={ws} state={state} tiles={tiles} nodes={nodes} act={act} busy={busy} />
+        {error && (
+          <div role="alert" className="ux-connect-warning">
+            {error}{" "}
+            <CBtn
+              onClick={() => {
+                setError("");
+                void refresh();
+              }}
+            >
+              Refresh
+            </CBtn>
+          </div>
+        )}
+        {confirm && (
+          <div className="ux-connect-warning" role="alert">
+            {confirm === "disable" ? "Clear links and messages for this workspace?" : "Pause all links?"}{" "}
+            Pending exchanges will be cancelled and delegations revoked. Terminal work continues.
+            <CBtn onClick={() => setConfirm(null)}>Keep working</CBtn>
+            <CBtn
+              tone="danger"
+              disabled={busy}
+              onClick={async () => {
+                const off = confirm === "disable";
+                if (
+                  await act(off ? { op: "enable", enabled: false } : { op: "pause", id: "*", paused: true })
+                ) {
+                  setConfirm(null);
+                  if (off) {
+                    onDraft(null);
+                    chooseEdge(null);
+                    select(null);
+                    grid();
+                  }
+                }
+              }}
+            >
+              {confirm === "disable" ? "Clear and turn off" : "Confirm pause"}
+            </CBtn>
+          </div>
+        )}
+        {!enabled ? (
+          <div className="ux-connect-intro">
+            <h2>Connect your terminals</h2>
+            <p>Let chats exchange updates and ask each other for reviews in this workspace.</p>
+            <ol>
+              <li><strong>Open two chats</strong> with New after enabling Connect. Chats already open stay in manual mode.</li>
+              <li><strong>Select each chat</strong> on the canvas. Follow its setup instructions until both show Tools ready.</li>
+              <li><strong>Drag + to the other chat.</strong> Choose a topic, direction and who can approve. Save the link.</li>
+            </ol>
+            <p className="ux-connect-intro-note">
+              Agents follow your waiting instructions. A link never grants command permissions.
+              Connect forgets messages when you turn it off or quit. Each assistant may keep its own history.
+            </p>
+            <CBtn tone="accent" disabled={busy} onClick={() => void act({ op: "enable", enabled: true })}>
+              Enable Connect here
+            </CBtn>
+            <p className="ux-connect-intro-note">Connect tools on Mac require Claude Code 2.1.353 or Codex 0.178.0 or 0.179.0.</p>
+            <p className="ux-connect-one-off"><strong>Sharing one answer?</strong> Use Compare to select or edit a reply before passing it between Claude and Codex. No link needed.</p>
+          </div>
+        ) : (
+          <div className="ux-connect-body">
+            <div className="ux-connect-map">
+              <ConnectGraph
+                preview={preview}
+                nodes={nodes}
+                edges={edges}
+                selected={selectedNode}
+                selectedEdge={edge}
+                onSelect={onSelect}
+                onEdge={onEdge}
+                onLink={(from, to) => {
+                  onSelect(from);
+                  onDraft({ from, to });
+                }}
+                onFocus={onFocus}
+              />
+            </div>
+            <div className="ux-connect-inspector" hidden={!panel}>
+              <ConnectPanel
+                messageSelection={messageSelection}
+                reveal={reveal}
+                now={now}
+                state={{ ...state, nodes: peers, items, edges: liveEdges }}
+                nodes={nodes}
+                selected={selectedNode}
+                selectedEdge={edge}
+                draft={draft}
+                onSelect={onSelect}
+                onEdge={onEdge}
+                onDraft={onDraft}
+                onPreview={setPreview}
+                onFocus={onFocus}
+                act={act}
+                busy={busy}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+    ) : null;
+  return {
+    button,
+    enabled,
+    overlay,
+    visible,
+    grid,
+    open,
+    focusTiles: focusing ? focusTiles : [],
+    badges,
+    badgeLong,
+    selectTile,
+    focusBar: focusing ? (
+      <div className="ux-connect-strip">
+        <strong>Focus</strong>
+        <span className="ux-connect-caption">
+          {focus.map((id) => nodes.find((n) => n.id === id)?.name).join("  /  ")}
+        </span>
+        <CBtn onClick={open}>Back to canvas</CBtn>
+        <CBtn onClick={grid}>Show all terminals</CBtn>
+      </div>
+    ) : null,
+  };
+}

@@ -168,6 +168,45 @@ const barOf = (name: string) => screen.findByRole("region", { name: `Compare · 
 const tileEl = (t: Tile) => document.querySelector<HTMLElement>(`[data-tile-id="${t.id}"]`)!;
 
 describe("Compare with two pairs", () => {
+  it("preserves the copy's edited Compare draft across an Inbox jump into Connect on the project pair", async () => {
+    const { useConnectAttention } = await import("../store/connectAttention");
+    const { openConnectRequest } = await import("../store/openWaitingSession");
+    const now = Date.now();
+    const t = setup({
+      connect_control: () => ({
+        version: 1, enabled: true, paused: false, edges: [],
+        nodes: ["ca", "xa"].map((id) => ({
+          id, pty: "pty-" + id, provider: id === "xa" ? "Codex" : "Claude",
+          cwd: ws.cwd, account: null, capable: true, ready: true, paused: false,
+        })),
+        items: [{ id: "review", from: "xa", to: ["ca"], kind: "ask", revision: "v1", text: "Check project",
+          created: now - 1000, held: true, delegated: false, status: "manual", received: ["ca"],
+          reviews: [{ by: "ca", approve: true, text: "Looks good" }] }],
+      }),
+    });
+    const copy = await barOf("retry-on-timeout");
+    const pass = await within(copy).findByRole("button", { name: /Pass to Codex/ });
+    await waitFor(() => expect((pass as HTMLButtonElement).disabled).toBe(false));
+    await t.user.click(pass);
+    await t.user.click(await screen.findByRole("button", { name: "Edit" }));
+    const draft = screen.getByRole("textbox", { name: "Edit" }) as HTMLTextAreaElement;
+    await t.user.clear(draft);
+    await t.user.type(draft, "Draft B");
+    const editing = await barOf("retry-on-timeout");
+    draft.setSelectionRange(1, 4);
+    await t.user.click(screen.getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(useConnectAttention.getState().byWorkspace[WS]?.length).toBe(1));
+    await t.user.click(screen.getByRole("button", { name: "Back to grid" }));
+    act(() => openConnectRequest(WS, "review"));
+    await waitFor(() => expect(document.activeElement?.textContent).toContain("Check project"));
+    await t.user.click(screen.getByRole("button", { name: "Back to grid" }));
+    expect(await barOf("retry-on-timeout")).toBe(editing);
+    expect(screen.getByRole("textbox", { name: "Edit" })).toBe(draft);
+    expect([draft.value, draft.selectionStart, draft.selectionEnd]).toEqual(["Draft B", 1, 4]);
+    expect(useCompare.getState().byWorkspace[WS].composer?.place).toBe(COPY_ID);
+    expect(t.tauri.callsOf("pty_write")).toHaveLength(0);
+  });
+
   it("draws one bar per place, project first, each named with its pair's dot", async () => {
     setup();
     const a = await barOf("orders-api");

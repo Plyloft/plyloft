@@ -10,7 +10,7 @@ import { useWorkspaces, type Workspace } from "../store/workspaceStore";
 import { useCompare } from "../store/compareStore";
 import { continueOn, continueOrResume, useContinueOn } from "../store/continueOnActions";
 import type { ClaudeAccountRow, ShellEnvInfo } from "../ipc";
-import { registerTileScreen, type TileScreenNow } from "../lib/tileScreen";
+import { liveScreenFacts, registerTileScreen, type TileScreenNow } from "../lib/tileScreen";
 import { act, fireEvent, renderUi, screen, waitFor, within } from "./render";
 import { setPlatformForTests } from "../lib/platform";
 import { sessionRows } from "../lib/sessionRows";
@@ -217,7 +217,7 @@ describe("a press", () => {
       fireEvent.click(screen.getByRole("button", { name: "Continue on Work" }));
       await moved(r);
       expect(r.tauri.callsOf("continue_on_mark_explained").map((c) => c.args)).toEqual([{ accounts: ["acct0001"] }]);
-      await waitFor(() => expect(document.body.textContent).toContain("Now on Work"));
+      await waitFor(() => expect(document.body.textContent).toContain("Work selected"));
     });
 
     it("doesn't show once the secondary is explained, even for a first link", async () => {
@@ -297,8 +297,8 @@ describe("a press", () => {
     expect(now.args).toEqual(["--resume", "conv-2"]);
     expect(now.cliSessionId).toBe("conv-2");
     expect(useCompare.getState().byWorkspace[ws.id]?.claudeId).toBe(now.id);
-    await waitFor(() => expect(document.body.textContent).toContain("Now on Work"));
-    expect(document.body.textContent).toContain("The same conversation, on your Claude account Work. Tell Claude to continue.");
+    await waitFor(() => expect(document.body.textContent).toContain("Work selected"));
+    expect(document.body.textContent).toContain("Opening the conversation on your Claude account Work. Complete any setup Claude asks for in its terminal before continuing.");
     await waitFor(() => expect(seen.props.some((p) => p.account === "acct0001" && p.args?.[1] === "conv-2")).toBe(true));
     // 1.181.0 (owner, 2026-12-09): the name it had, one the conversation gave,
     // is passed to Claude's copy (`/rename`, typed by the guarded path).
@@ -367,6 +367,53 @@ describe("a press", () => {
     expect(within(line).getByRole("button", { name: "Try Work again" })).toBeTruthy();
     expect(within(line).getByRole("button", { name: "Continue on Main" })).toBeTruthy();
   });
+
+  it.each(["interrupted", "opened", "unknown", "replaced"])(
+    "after the quick-exit window only an interrupted setup offers recovery (%s)",
+    async (outcome) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      let unregister: (() => void) | undefined;
+      try {
+        claudeTile();
+        grid({ continue_on_check: CHECKED, continue_on_close: CHECKED, continue_on_link: null });
+        await pressWork();
+        await waitFor(() => expect(tiles()[0].account).toBe("acct0001"));
+        const id = tiles()[0].id;
+        let rows = outcome === "unknown" ? ["Launching"] : [
+          "This session belongs to another account", "  ❯ Exit Claude Code", "    Change login",
+          "    Copy to Work and continue", "  enter to confirm · esc to exit",
+        ];
+        unregister = registerTileScreen(id, () => ({
+          ...liveScreenFacts("claude", rows, null), overlay: false,
+          lastOutputAt: Date.now(), lastInputAt: 0, holds: () => null,
+        }));
+        act(() => useTiles.getState().setPtyId(id, "pty-2"));
+        await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+        if (outcome !== "unknown") expect(document.body.textContent).toContain("Finish Claude setup");
+        if (outcome !== "unknown") expect(sessionRows(tiles(), [])[0]).toMatchObject({
+          tone: "asks", dot: "warn", spokenState: "Claude setup needs you",
+        });
+        rows = outcome === "opened" ? ["────────────────────────────────", "❯ ", "────────────────────────────────", "  ? for shortcuts"] : [];
+        if (outcome === "replaced") act(() => useTiles.getState().setPtyId(id, "pty-3"));
+        await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
+        expect(sessionRows(tiles(), [])[0].spokenState).not.toBe("Claude setup needs you");
+        await act(async () => { useTiles.getState().markExited(id, 0); });
+        const line = document.querySelector<HTMLElement>('[data-ply-continue-on="failed"]');
+        if (outcome !== "interrupted") {
+          expect(line).toBeNull();
+          return;
+        }
+        expect(line).toBeTruthy();
+        expect(within(line!).getByRole("button", { name: "Try Work again" })).toBeTruthy();
+        fireEvent.click(within(line!).getByRole("button", { name: "Continue on Main" }));
+        await waitFor(() => expect(tiles()[0].account).toBe("main"));
+        expect(tiles()[0].args).toEqual(["--resume", "conv-1"]);
+      } finally {
+        unregister?.();
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("after S17, pressing Continue on Main resumes the conversation on Main in the same place, with no new move", async () => {
     const old = claudeTile();
@@ -1058,6 +1105,32 @@ describe("a press never ends in silence", () => {
     expect(r.tauri.callsOf("continue_on_check")).toHaveLength(2);
     expect(r.tauri.callsOf("continue_on_check")[1].args.request).toMatchObject({ from: "acct0001", to: "main" });
     expect(document.querySelector("[data-ply-continue-on]")).toBeNull();
+  });
+
+  it("a late close without a link preview never promises the old session is still running", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const id = claudeTile("live");
+      const r = grid({
+        connect_control: null,
+        continue_on_check: CHECKED,
+        continue_on_close: () => new Promise(() => {}),
+      });
+      await pressWork();
+      await waitFor(() => {
+        if (screen.queryByText("Claude is still working. Continue on Work now?")) {
+          fireEvent.click(screen.getByRole("button", { name: "Continue on Work" }));
+        }
+        expect(r.tauri.callsOf("continue_on_close")).toHaveLength(1);
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(useContinueOn.getState().byTile[id]?.closeFailed).toBe("unverified");
+      expect(document.body.textContent).not.toContain(NOT_CLOSED);
+      expect(document.body.textContent).toContain("Check the original session");
+      expect(r.tauri.callsOf("continue_on_link")).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a check that never answers gives up after its limit, says so, and frees the project", async () => {

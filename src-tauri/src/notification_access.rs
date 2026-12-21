@@ -3,13 +3,10 @@
 //!
 //! macOS: `UNUserNotificationCenter`'s authorization for Plyloft's bundle —
 //! read, and requested so macOS shows its "Allow notifications" prompt (once:
-//! later requests answer at once). The notifications themselves still go
-//! through `tauri-plugin-notification`; the system's per-app switch governs
-//! both. `UNUserNotificationCenter` raises an Objective-C exception in a
-//! process that is not an app bundle (a `tauri dev` binary), which no
-//! `catch_unwind` stops, so it is only touched inside a `.app` with a bundle
-//! identifier; elsewhere the answer is `Unknown` and Setup falls back to the
-//! test notification, which makes macOS ask the same question.
+//! later requests answer at once). Delivery must use that same center.
+//! macOS refuses the plugin's legacy NSUserNotificationCenter client once
+//! the bundle has used UNUserNotificationCenter. An unbundled dev binary
+//! must never touch the latter (Objective-C exception).
 //!
 //! Windows never asks a desktop app: notifications are on unless the person
 //! turned them off under Notifications, in Settings › System — for every app
@@ -115,6 +112,33 @@ mod ffi {
         }
     }
 
+    /// Runs on the blocking pool. A late reply cannot trigger a resend.
+    /// No notification text or native error description leaves this call.
+    pub fn send(title: &str, body: &str) -> Result<(), String> {
+        use objc2_foundation_v3::{NSError, NSString};
+        use objc2_user_notifications::{UNMutableNotificationContent, UNNotificationRequest};
+
+        if status() != NotificationAccess::Allowed {
+            return Err("Notifications are unavailable or not allowed.".into());
+        }
+        let content = UNMutableNotificationContent::new();
+        content.setTitle(&NSString::from_str(title));
+        content.setBody(&NSString::from_str(body));
+        let id = NSString::from_str(&uuid::Uuid::new_v4().to_string());
+        let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, None);
+        let (tx, rx) = mpsc::channel();
+        let reply = block2::RcBlock::new(move |error: *mut NSError| {
+            let _ = tx.send(error.is_null());
+        });
+        UNUserNotificationCenter::currentNotificationCenter()
+            .addNotificationRequest_withCompletionHandler(&request, Some(&reply));
+        match rx.recv_timeout(ANSWER_WAIT) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("macOS declined the notification.".into()),
+            Err(_) => Err("macOS did not confirm the notification.".into()),
+        }
+    }
+
     /// Ask macOS (its prompt appears once), then read what it settled on.
     pub fn request() -> NotificationAccess {
         if !bundled() {
@@ -208,6 +232,35 @@ pub fn request(app_id: &str) -> NotificationAccess {
     {
         status(app_id)
     }
+}
+
+/// Acceptance by the system does not guarantee a visible banner.
+pub async fn send<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    title: String,
+    body: String,
+) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        drop(app);
+        tauri::async_runtime::spawn_blocking(move || ffi::send(&title, &body))
+            .await
+            .map_err(|_| "Notification delivery stopped.".to_string())?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        use tauri_plugin_notification::NotificationExt;
+        app.notification().builder().title(title).body(body).show()
+            .map_err(|e| format!("notification: {e}"))
+    }
+}
+
+/// Background Rust producers must never wait on the main thread.
+pub fn post<R: tauri::Runtime>(app: &tauri::AppHandle<R>, title: String, body: String) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = send(app, title, body).await;
+    });
 }
 
 #[cfg(test)]

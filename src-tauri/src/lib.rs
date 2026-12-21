@@ -45,6 +45,7 @@ mod codex_sessions;
 mod codex_update_prompt;
 mod commands;
 mod compare;
+mod connect;
 mod coordination;
 mod device_claim;
 mod discussion;
@@ -1970,18 +1971,12 @@ pub fn run() {
                         }
                     }
                     if succeeded > 0 {
-                        use tauri_plugin_notification::NotificationExt;
                         let body = if succeeded == 1 {
                             "Auto-resumed 1 suspended swarm".to_string()
                         } else {
                             format!("Auto-resumed {succeeded} suspended swarms")
                         };
-                        let _ = app
-                            .notification()
-                            .builder()
-                            .title("Plyloft")
-                            .body(body)
-                            .show();
+                        notification_access::post(app.handle(), "Plyloft".into(), body);
                     }
                 }
             }
@@ -2265,6 +2260,7 @@ pub fn run() {
             chat::chat_attachment_list,
             chat::chat_attachment_remove,
             compare::compare_tile_answer,
+            connect::connect_control,
             compare::compare_prepare_paste,
             plan_exchange::plan_exchange_start,
             plan_exchange::plan_exchange_get,
@@ -2389,6 +2385,7 @@ pub fn run() {
             commands::agent_transcript_read,
             commands::probe_localhost_ports,
             commands::probe_ports,
+            commands::notification_send,
             commands::notification_send_test,
             commands::notification_access,
             commands::notification_request_access,

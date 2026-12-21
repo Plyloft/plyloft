@@ -85,6 +85,10 @@ touching live state; an implementation request does not authorize resetting it.
   logged, never persisted. With two pairs, the shortcut and every write act on the
   pair the member is in, and *Include my question* adds only the member's
   own words from the same in-memory read, never logged or persisted.
+- Connect in Terminals keeps its graph and requests in memory, scoped to a
+  workspace. Keep Compare manual. Connect never writes to the PTY or answers
+  CLI prompts. Reviews cannot grant tool permissions. See the [runtime
+  invariants](docs/agent-collab/PROJECT_RUNTIME_INVARIANTS.md).
 - Tauri plugin permissions are opt-in through `src-tauri/capabilities/default.json`.
 - Rust changes in `tauri dev` trigger rebuilds and reset running window/pane state.
 

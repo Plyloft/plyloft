@@ -1,9 +1,13 @@
 use ply_mcp::{parse_launch_args, serve, PROTOCOL_VERSION, SERVER_NAME, SERVER_VERSION};
 use std::io::{self, BufReader};
 
+#[cfg(target_os = "macos")]
+mod connect;
+
 const USAGE: &str = "\
 Usage: ply-mcp --config-dir <absolute-path> \
-[--workspace-id <id>] [--project-cwd <absolute-path>]";
+[--workspace-id <id>] [--project-cwd <absolute-path>]\n       \
+ply-mcp --connect <absolute-socket-path> (macOS)";
 
 struct StderrLogger;
 
@@ -33,6 +37,14 @@ fn main() {
         println!("{USAGE}");
         return;
     }
+    if arguments.first().map(String::as_str) == Some("--connect") {
+        let result = run_connect(&arguments[1..]);
+        if let Err(error) = result {
+            eprintln!("ply-mcp: {error}");
+            std::process::exit(2);
+        }
+        return;
+    }
     let config = match parse_launch_args(arguments) {
         Ok(config) => config,
         Err(error) => {
@@ -55,4 +67,17 @@ fn main() {
         eprintln!("ply-mcp: {error}");
         std::process::exit(1);
     }
+}
+
+fn run_connect(arguments: &[String]) -> Result<(), String> {
+    let [path] = arguments else {
+        return Err("--connect requires one absolute socket path".into());
+    };
+    if !std::path::Path::new(path).is_absolute() {
+        return Err("--connect requires an absolute socket path".into());
+    }
+    #[cfg(target_os = "macos")]
+    return connect::run(std::path::Path::new(path));
+    #[cfg(not(target_os = "macos"))]
+    return Err("Connect is available only on macOS".into());
 }

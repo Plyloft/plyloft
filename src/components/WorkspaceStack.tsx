@@ -1,6 +1,7 @@
 import { memo, useId, useLayoutEffect, useMemo, useRef, type KeyboardEvent } from "react";
 import { useWorkspaces } from "../store/workspaceStore";
 import { useTiles } from "../store/tileStore";
+import { openConnectRequest } from "../store/openWaitingSession";
 import { showTile } from "../store/tileActions";
 import { useKanban } from "../store/kanbanStore";
 import { useInbox } from "../store/inboxStore";
@@ -396,6 +397,10 @@ function StackItemRow({
  */
 export function openStackItem(workspaceId: string, item: StackItem): void {
   if (!useWorkspaces.getState().workspaces.some((w) => w.id === workspaceId)) return;
+  if (item.target.kind === "connect") {
+    openConnectRequest(workspaceId, item.target.request);
+    return;
+  }
   switchToWorkspace(workspaceId);
   if (item.eventId) {
     const ev = useInbox.getState().feed?.events.find((e) => e.id === item.eventId);

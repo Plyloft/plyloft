@@ -253,6 +253,13 @@ else
 fi
 if command -v jq >/dev/null 2>&1 && command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
   ok "gh authenticated + jq present"
+  if manual_mac_release; then
+    if check_stable_feed; then
+      ok "Manual Mac download only. Mac and Windows updates stay on 1.181.0."
+    else
+      bad "Could not verify the stable 1.181.0 feed for both platforms." "Check the latest release and latest.json before proceeding."
+    fi
+  fi
 else
   bad "gh missing or not signed in, or jq missing." "Fix: brew install gh jq; gh auth login"
 fi

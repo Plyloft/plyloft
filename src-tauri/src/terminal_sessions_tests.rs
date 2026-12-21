@@ -25,6 +25,7 @@ fn row(id: &str, started_at: i64) -> SessionRow {
         title_source: None,
         resumed_from: None,
         passed_name: None,
+        awaiting_name: false,
         open_at_quit: None,
         account: None,
         extra: Default::default(),
@@ -54,6 +55,8 @@ fn a_file_without_the_later_fields_loads_and_unknown_keys_survive() {
     assert_eq!(r.kind, SessionKind::Codex);
     assert_eq!(r.ended_at, None);
     assert_eq!(r.title_source, None);
+    assert!(!r.awaiting_name);
+    assert!(serde_json::to_value(r).unwrap().get("awaitingName").is_none());
     assert_eq!(r.passed_name, None, "Reviewer round 2's field defaults");
     assert_eq!(r.open_at_quit, None, "QoL 1.168's field defaults");
     // Round trip keeps the unknown keys.
@@ -1773,6 +1776,73 @@ fn claude_s_own_title_and_the_member_s_name_go_with_the_copy_but_not_into_a_clea
     let v = refresh_title("pty-c", Some(4242), &homes).unwrap();
     assert!(v.followed && !v.conversation_named);
     assert_eq!((v.title.as_deref(), v.title_source), (Some("Changelog"), Some(TitleSource::User)));
+    reset_for_tests();
+}
+
+#[test]
+fn pencil_name_survives_a_stale_custom_title_on_the_other_account_and_after_reopen() {
+    let _serial = serial();
+    reset_for_tests();
+    let t = two_accounts();
+    let key = claude_project_key(&t.cwd);
+    let main = t.homes.claude.clone().unwrap().join(format!("projects/{key}"));
+    let custom = |name: &str| json!({"type": "custom-title", "customTitle": name});
+    write(&main.join("origin.jsonl"), &[claude_line(&t.cwd, "review the footer"), custom("Old CLI title")]);
+    std::fs::create_dir_all(t.account_dir.join("projects")).unwrap();
+    crate::platform::link(&main, &t.account_dir.join(format!("projects/{key}"))).unwrap();
+    let config = t.config.path();
+    record_start(config, "ws", "p1", SessionKind::Claude, &t.cwd, Some("origin".into())).unwrap();
+    rename("p1", "Release review").unwrap();
+    // Closing before the idle prompt can pass the name must not roll back the edit.
+    record_end("p1");
+    record_start_on(config, "ws", "p2", SessionKind::Claude, &t.cwd, Some("origin".into()), Some(ACCOUNT.into())).unwrap();
+    write(&t.account_dir.join("sessions/4242.json"), &[json!({"pid": 4242, "sessionId": "copy"})]);
+    let copy = main.join("copy.jsonl");
+    write(&copy, &[summary_line(&t.cwd), custom("Old CLI title")]);
+    let moved = refresh_title("p2", Some(4242), &t.homes).unwrap();
+    assert!(moved.followed && moved.continued);
+    assert_eq!(moved.title.as_deref(), Some("Release review"));
+    name_passed("p2", "Release review").unwrap();
+    // A submitted command is not yet a transcript update.
+    assert_eq!(refresh_title("p2", Some(4242), &t.homes).unwrap().title.as_deref(), Some("Release review"));
+    assert_eq!(mark_quit(config), 1);
+    reset_for_tests();
+    let offer = reopen_offer_resumable(config, "ws", &t.homes);
+    assert_eq!(offer[0].row.title.as_deref(), Some("Release review"));
+    let options = conversations(config, "ws", &t.folder, &t.homes);
+    assert_eq!(options.iter().find(|c| c.cli_session_id == "copy").unwrap().title.as_deref(), Some("Release review"));
+    let history = history_all(config, &["ws".into()], &t.homes);
+    assert!(history.sessions.iter().any(|s| s.session.row.cli_session_id.as_deref() == Some("copy")
+        && s.session.row.title.as_deref() == Some("Release review")));
+    record_start_on(config, "ws", "p3", SessionKind::Claude, &t.cwd, Some("copy".into()), Some(ACCOUNT.into())).unwrap();
+    let read = || refresh_title("p3", None, &t.homes).unwrap().title.unwrap();
+    assert_eq!(read(), "Release review");
+    write(&copy, &[summary_line(&t.cwd), custom("Release review")]);
+    assert_eq!(read(), "Release review");
+    write(&copy, &[summary_line(&t.cwd), custom("Later CLI rename")]);
+    assert_eq!(read(), "Later CLI rename");
+
+    // On the return trip, first see the acknowledged source, then an older copy.
+    rename("p3", "Second review").unwrap();
+    name_passed("p3", "Second review").unwrap();
+    write(&copy, &[summary_line(&t.cwd), custom("Second review")]);
+    assert_eq!(read(), "Second review");
+    record_end("p3");
+    record_start(config, "ws", "p4", SessionKind::Claude, &t.cwd, Some("copy".into())).unwrap();
+    assert_eq!(refresh_title("p4", None, &t.homes).unwrap().title.as_deref(), Some("Second review"));
+    let now_in = |id: &str| write(&t.homes.claude.as_ref().unwrap().join("sessions/4243.json"),
+        &[json!({"pid": 4243, "sessionId": id})]);
+    now_in("back");
+    write(&main.join("back.jsonl"), &[summary_line(&t.cwd), custom("Old CLI title")]);
+    let back = || refresh_title("p4", Some(4243), &t.homes).unwrap().title.unwrap();
+    assert_eq!(back(), "Second review");
+    use_automatic_name("p4").unwrap();
+    assert_eq!(back(), "Old CLI title");
+    rename("p4", "Local edit").unwrap();
+    now_in("unrelated");
+    write(&main.join("unrelated.jsonl"), &[claude_line(&t.cwd, "different task"), custom("Other chat")]);
+    assert_eq!(back(), "Other chat");
+    crate::ai_accounts::test_root::set(None);
     reset_for_tests();
 }
 

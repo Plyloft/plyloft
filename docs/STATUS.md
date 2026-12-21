@@ -9,9 +9,29 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
+## v1.182.0 — Connect Claude and Codex in Terminals
+
+**State.** Not released. Prepared on `next/1.182.0` for manual installation on Apple Silicon Macs. Windows downloads and both automatic update checks stay on 1.181.0 pending Windows validation.
+
+**Why.** Following several reviews meant copying replies and remembering which chat was waiting. [Connect](plans/CONNECT.md) keeps each conversation in its own terminal and makes the handoffs visible.
+
+**What.**
+- **Connect in Terminals.** Link sessions in the same workspace on a canvas. Choose the direction and topic. Linked chats can see names you set and optional session roles. Compare remains available for one-off handoffs.
+- **Messages.** The grid and canvas show who needs to reply. Open a pending decision to read the reviews and approve or reject it. A waiting requester can receive the reason for a rejection. Inbox and the sidebar flag long waits. On Mac, session notifications can alert you when you are away from the workspace.
+- **Reviews.** You decide by default. A single reviewer can decide once or up to three times in 35 minutes for the same pair, topic and commit. A group review still needs your decision after everyone agrees. Reviews grant no terminal permissions.
+- **Names and accounts.** A name set with the pencil takes precedence over an older title when a conversation moves between Claude accounts. Resume shows the account and recent activity.
+
+**Persisted field.** A terminal session can record `awaitingName` while a pencil edit waits for the CLI to acknowledge it. Older rows default to false and omit the field on write. The migration test `a_file_without_the_later_fields_loads_and_unknown_keys_survive` also checks that unknown fields survive.
+
+**Limits.** Enable Connect before opening new terminals on Mac. The experimental tools support Claude Code 2.1.353 and Codex 0.178.0 or 0.179.0. Other versions, existing terminals and Windows use manual copy. A chat may need a new turn to collect a message. Timed listening in Codex ends after six messages or 35 minutes. Links and pending requests live in memory. Check connections after restarting or changing conversations.
+
+**New in this version.** Terminals — Open a session.
+
+**Verification.** The 1.182.0 candidate passed local PPVP Tier 1 (11/11). The UI suite passed in 393 files with 4,783 tests and one expected failure. Isolated release tests exercised fresh publication, retries, existing releases and refusal if the stable feed changes. [Connect validation](plans/CONNECT_VALIDATION.md) records the direct macOS walkthrough with Claude and Codex (9/9) on the feature build. Pending with the owner on the distributed build are installation on both Macs, a multi-account check and a physical sleep longer than 35 minutes. The Windows manual path awaits a VM.
+
 ## v1.181.0 — A chat keeps its name on another account, and Compare lets you edit
 
-**State.** Not released. Written 2026-12-09 on `next/1.181.0`.
+**State.** Released 2026-12-09.
 
 **Why.** After 1.180.x a chat moved with Continue on could come back as "This session is being continued…" instead of its name, and on Windows a Claude that restarted itself as a child process greyed Continue on. Compare's line could stay on "Claude is working" after an error, and only passed a whole answer as read. The update's "Waiting" line didn't say what it waited for, a session at its usage limit read as asking something, and Setup on a Mac without Apple's Command Line Tools could open Apple's install window from its GitHub steps.
 

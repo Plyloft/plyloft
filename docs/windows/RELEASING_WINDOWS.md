@@ -1,19 +1,19 @@
 # Releasing Plyloft for Windows
 
+> **1.182.0 only.** Leave 1.181.0 as Latest on both platforms. Wait for the
+> [manual Mac release and VM validation](../RELEASING.md#11820-only--manual-mac-download).
+> Use `publish=false` for the VM build. Publishing and promotion are separate
+> owner decisions.
+
 The Mac release stays as it is ([RELEASING](../RELEASING.md), `scripts/release.sh`).
 The Windows installer is added to the same release afterwards by a manual
 GitHub Actions workflow, [`release-windows.yml`](../../.github/workflows/release-windows.yml).
 It never runs on push.
 
-- GitHub offers **Run workflow** only once the workflow file is on the default
-  branch (`main`); until the Windows port merges, it doesn't appear.
-- The workflow checks out `vX.Y.Z` from **this** repo (`MatteoB-adv/atelier`),
-  not the feed repo. `scripts/release.sh` pushes that tag after publishing the
-  Mac release. Tags up to v1.151.0 were never pushed here (they exist only in
-  the feed repo); v1.152.0 was pushed here by hand. The workflow's first step
-  refuses a tag missing from this repo and says how to fix it.
-- Only tags that contain the Windows port can build: the workflow refuses a
-  tag without `scripts/build-sidecar.mjs` (every release up to v1.151.0).
+- Start the workflow from the default branch of `Plyloft/plyloft`. It
+  checks out the source tag pushed by the owner's Mac after the Mac release.
+  The tag of the same name on the feed repository holds the installers.
+  The workflow refuses a missing source tag.
 
 ## Order of operations
 
