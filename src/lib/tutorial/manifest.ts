@@ -915,7 +915,7 @@ export const TERMINALS_STEPS: readonly TutorialStep[] = [
     id: OPT.terminalsNew,
     chapter: "terminals",
     // Terminals block P4: New › Resume…. 1.174.0 E6: New's new order.
-    since: "1.174.0",
+    since: "1.182.0",
     kind: "action",
     startsAi: true,
     anchor: "terminals-new",
@@ -924,7 +924,7 @@ export const TERMINALS_STEPS: readonly TutorialStep[] = [
     copy: {
       title: "Open a session",
       body:
-        "New opens a session with Claude, Codex, a shell for your own commands or Codex chat, in your project's own folder. The AI ones use your own subscription. New › Resume… picks up an earlier Claude or Codex conversation of the project in a new session.",
+        "New opens a session with Claude, Codex, a shell for your own commands or Codex chat, in your project's own folder. The AI ones use your own subscription. New › Resume… picks up an earlier Claude or Codex conversation of the project in a new session. Connect lets you link terminals and track reviews on a canvas.",
       why: "A session here is just you and the AI or the shell: nothing is built or checked. For work you want checked and shipped, make a card on the Board.",
     },
   }),

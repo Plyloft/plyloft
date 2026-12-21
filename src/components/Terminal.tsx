@@ -69,7 +69,7 @@ import { useCompare } from "../store/compareStore";
 import { tileSwitching } from "../store/continueOnActions";
 import { comparePassNow } from "../store/compareActions";
 import { effectiveCenterMode, useUi } from "../store/uiStore";
-import { codexScreenFacts, liveScreenFacts, noteTileInput, registerTileScreen, registerTileSelection, screenShape, workStamp } from "../lib/tileScreen";
+import { codexResumePickerOpen, codexScreenFacts, liveScreenFacts, noteTileInput, registerTileScreen, registerTileSelection, screenShape, workStamp } from "../lib/tileScreen";
 import { inputRowCells } from "../lib/inputRow";
 import { renameMayType } from "../lib/renameGate";
 import { DictationController } from "../lib/dictationController";
@@ -618,7 +618,8 @@ export function Terminal({
         // #47: the settled tail, not the last raw rows — an inline TUI
         // (Codex) starts at the top of a fresh screen, below which a tall
         // tile is blank.
-        const rows = settledTail(screenRows(term), PROMPT_BOX_TAIL_ROWS);
+        const visibleRows = screenRows(term);
+        const rows = settledTail(visibleRows, PROMPT_BOX_TAIL_ROWS);
         const tail = rows.join("\n");
         const idleNow = matchesPromptBox(tail);
         const emptyNow = promptInputEmpty(vendorCmd, tail);
@@ -631,7 +632,8 @@ export function Terminal({
         useTiles.getState().markPromptBox(ptyId, idleNow, emptyNow, draftNow);
         // 1.177.0 Compare: a question or a numbered menu in view (the header
         // may read "Your turn"), kept on the tile for the relay bar's line.
-        if (vendor) useTiles.getState().markMenu(ptyId, decisionMatcherFor(vendor)(tail) || choiceMenuInView(vendor, tail));
+        if (vendor) useTiles.getState().markMenu(ptyId, decisionMatcherFor(vendor)(tail) || choiceMenuInView(vendor, tail)
+          || (vendor === "codex" && codexResumePickerOpen(visibleRows)));
         // 1.177.0 Compare: a Codex tile whose buffer is back at its start
         // screen after a turn was on it started a new conversation (`/new`).
         if (vendor === "codex") {
@@ -985,7 +987,13 @@ export function Terminal({
             if (input.submitted) {
               scheduleReadinessScan();
               // QoL 1.168 (D7): a turn starts with the member's own line.
-              if (ptyId) useTiles.getState().markSubmitted(ptyId);
+              if (ptyId) {
+                // Capture before the CLI replaces the picker. Only a bare
+                // Enter selects a row, never pasted text or an Escape.
+                const resume = vendor === "codex" && (data === "\r" || data === "\n") &&
+                  codexResumePickerOpen(screenRows(term));
+                useTiles.getState().markSubmitted(ptyId, resume);
+              }
             }
           }
           pty?.write(enc.encode(data));

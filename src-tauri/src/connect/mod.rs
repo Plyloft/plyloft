@@ -1,0 +1,1006 @@
+//! Workspace-local coordination. No PTY writer, command runner or persisted transcript.
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use uuid::Uuid;
+mod launch;
+mod progress;
+use progress::Progress;
+mod evidence;
+mod restore;
+mod standby;
+use evidence::{Evidence, Requirement};
+use restore::RestoreOffer;
+#[cfg(test)]
+mod tests;
+#[cfg(target_os = "macos")]
+mod transport;
+#[cfg(target_os = "macos")]
+mod wake;
+
+pub(crate) use launch::Launch;
+type Result<T> = std::result::Result<T, String>;
+fn id() -> String {
+    Uuid::new_v4().to_string()
+}
+fn now() -> i64 {
+    crate::terminal_sessions::now_ms()
+}
+const TTL: i64 = 35 * 60 * 1000;
+const MAX_ITEMS: usize = 100;
+fn full_commit(value: &str) -> bool {
+    matches!(value.len(), 40 | 64) && value.bytes().all(|c| c.is_ascii_hexdigit())
+}
+fn clean(s: &str, limit: usize) -> Result<String> {
+    let s = s.trim();
+    if s.is_empty()
+        || s.len() > limit
+        || s.chars().any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return Err(format!("Enter a non-empty value of at most {limit} bytes."));
+    }
+    Ok(s.to_owned())
+}
+#[derive(Clone, Default)]
+pub(crate) struct Hub(Arc<Mutex<HashMap<String, Room>>>);
+#[derive(Default, Serialize, Clone)]
+pub(crate) struct Room {
+    enabled: bool,
+    paused: bool,
+    version: u64,
+    nodes: Vec<Peer>,
+    edges: Vec<Edge>,
+    items: Vec<Item>,
+    restores: Vec<RestoreOffer>,
+    // IDs only. A verified receive is waiting, not a delivery receipt.
+    listening: HashSet<String>,
+    standby: HashMap<String, standby::Standby>,
+}
+#[derive(Serialize, Clone)]
+struct Peer {
+    // Display-only data. Neither field participates in routing or authority.
+    name: Option<String>,
+    role: Option<String>,
+    id: String,
+    pty: String,
+    account: Option<String>,
+    cwd: String,
+    provider: String,
+    capable: bool,
+    ready: bool,
+    paused: bool,
+    #[serde(skip)]
+    thread: Option<String>,
+    #[serde(skip)]
+    pid: Option<u32>,
+    #[serde(skip)]
+    epoch: u64,
+    // Only the first live conversation of a Claude --resume launch may
+    // differ from the source UUID. Only the flag leaves the backend.
+    pending_resume: bool,
+    #[serde(skip)]
+    resume_source: Option<String>,
+}
+#[derive(Serialize, Clone)]
+struct Edge {
+    requirements: Vec<Requirement>,
+    id: String,
+    from: String,
+    to: String,
+    both: bool,
+    topic: String,
+    paused: bool,
+    delegate: Option<String>,
+    remaining: u8,
+    until: i64,
+    #[serde(skip)]
+    in_flight: Option<String>,
+    wake: u8,
+    #[serde(skip)]
+    wake_until: i64,
+}
+impl Edge {
+    fn revoke(&mut self) {
+        self.delegate = None;
+        self.remaining = 0;
+        self.in_flight = None;
+    }
+    fn pair(&self, a: &str, b: &str) -> bool {
+        (self.from == a && self.to == b) || (self.from == b && self.to == a)
+    }
+    fn permits(&self, a: &str, b: &str, ask: bool) -> bool {
+        !self.paused && self.pair(a, b) && (self.both || (!ask && self.from == a))
+    }
+}
+#[derive(Serialize, Clone)]
+struct Review {
+    origin: &'static str,
+    by: String,
+    approve: bool,
+    text: String,
+}
+#[derive(Serialize, Clone)]
+struct Item {
+    topic: Option<String>,
+    reason: Option<String>,
+    evidence: Vec<Evidence>,
+    progress: Vec<Progress>,
+    #[serde(skip)]
+    reportable: bool,
+    id: String,
+    from: String,
+    to: Vec<String>,
+    text: String,
+    revision: String,
+    kind: &'static str,
+    status: &'static str,
+    reviews: Vec<Review>,
+    received: Vec<String>,
+    notices: HashMap<String, &'static str>,
+    // A matched receive suppresses a competing notice before validation
+    // and through the ACK. This internal reservation is not a receipt.
+    #[serde(skip)]
+    claimed: HashSet<String>,
+    created: i64,
+    delegated: bool,
+    origin: &'static str,
+    held: bool,
+    // Preserve the historical verdict when withdrawing a manual relay.
+    relayable: bool,
+    deadline: i64,
+}
+impl Item {
+    fn open(&self) -> bool {
+        matches!(self.status, "waiting" | "manual" | "sent")
+            || (self.held && self.status == "approved")
+    }
+    fn involves(&self, peer: &str) -> bool {
+        self.from == peer || self.to.iter().any(|p| p == peer)
+    }
+    fn uses(&self, e: &Edge) -> bool {
+        self.to.iter().any(|p| e.pair(&self.from, p))
+    }
+    fn close(&mut self, status: &'static str) {
+        self.status = status;
+        self.delegated = false;
+        self.relayable = self.origin == "member" && matches!(status, "approved" | "rejected");
+    }
+    fn withdraw(&mut self, reason: &'static str) {
+        if self.open() {
+            self.close(reason);
+        }
+        if self.status == "rejected" && self.held {
+            // Keep the historical verdict, but never relay text across revocation.
+            self.held = false;
+        }
+        self.relayable = false;
+        self.reportable = false;
+    }
+}
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) enum Action {
+    View,
+    Names {
+        names: HashMap<String, Option<String>>,
+    },
+    Role {
+        id: String,
+        role: Option<String>,
+    },
+    Standby {
+        id: String,
+        enabled: bool,
+    },
+    RetireCodex {
+        id: String,
+        pty: String,
+    },
+    RememberLinks {
+        pty: String,
+        to: Option<String>,
+    },
+    RestoreLinks {
+        id: String,
+        target: String,
+    },
+    DismissRestore {
+        id: String,
+    },
+    Wake {
+        id: String,
+        enabled: bool,
+    },
+    CheckRelay {
+        id: String,
+    },
+    Enable {
+        enabled: bool,
+    },
+    Link {
+        #[serde(default)]
+        requirements: Vec<Requirement>,
+        from: String,
+        to: String,
+        both: bool,
+        topic: String,
+        delegate: Option<String>,
+        #[serde(default)]
+        repeat: bool,
+    },
+    Revoke {
+        id: String,
+    },
+    Unlink {
+        id: String,
+    },
+    Pause {
+        id: String,
+        paused: bool,
+    },
+    Post {
+        from: String,
+        to: Vec<String>,
+        text: String,
+        revision: String,
+        ask: bool,
+    },
+    Decide {
+        reason: Option<String>,
+        id: String,
+        approve: bool,
+    },
+    Cancel {
+        id: String,
+    },
+    Takeover {
+        id: String,
+    },
+    Review {
+        id: String,
+        by: String,
+        approve: bool,
+        text: String,
+    },
+}
+impl Room {
+    fn changed(&mut self) {
+        // Unused decisions survive only an uninterrupted delegated review.
+        // An approval remains in flight until the transport acknowledges it.
+        for edge in &mut self.edges {
+            if let Some(key) = &edge.in_flight {
+                if !self.items.iter().any(|x| x.id == *key && x.delegated) {
+                    edge.revoke();
+                }
+            }
+        }
+        self.version += 1;
+    }
+    #[cfg(any(test, target_os = "macos"))]
+    fn acknowledge_decision(&mut self, key: &str) {
+        for edge in &mut self.edges {
+            if edge.in_flight.as_deref() == Some(key) {
+                edge.in_flight = None;
+            }
+        }
+    }
+    fn expire(&mut self, t: i64) {
+        let mut changed = self.prune_restores(t);
+        let before = self.standby.len();
+        self.standby
+            .retain(|_, s| t >= s.until - TTL && t < s.until);
+        changed |= self.standby.len() != before;
+        for item in &mut self.items {
+            if (item.open()
+                || item.relayable
+                || item.reportable
+                || (item.held && item.status == "rejected"))
+                && (t < item.created || t >= item.deadline)
+            {
+                item.withdraw("expired");
+                changed = true;
+            }
+        }
+        for e in &mut self.edges {
+            if e.wake > 0 && (t >= e.wake_until || t < e.wake_until - TTL) {
+                e.wake = 0;
+                changed = true;
+            }
+            if e.delegate.is_some() && (t >= e.until || t < e.until - TTL) {
+                e.revoke();
+                changed = true;
+            }
+        }
+        if changed {
+            self.changed()
+        }
+    }
+    fn peer(&self, id: &str) -> Result<&Peer> {
+        self.nodes
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| "This session has ended. Select the new session.".into())
+    }
+    fn active(&self, id: &str) -> Result<&Peer> {
+        let p = self.peer(id)?;
+        if !self.enabled || self.paused || p.paused {
+            return Err("Connect is off or paused.".into());
+        }
+        Ok(p)
+    }
+    fn invalidate(&mut self, id: &str) {
+        self.stop_standby_for(id);
+        for p in &mut self.nodes {
+            if id == "*" || p.id == id {
+                self.listening.remove(&p.id);
+                p.epoch += 1;
+            }
+        }
+        for item in &mut self.items {
+            if id == "*" || item.involves(id) {
+                item.withdraw("cancelled");
+            }
+        }
+        for e in &mut self.edges {
+            if id == "*" || e.from == id || e.to == id {
+                e.revoke();
+                e.wake = 0;
+            }
+        }
+    }
+    // Claude may start a resumed conversation under a new UUID. Its
+    // account-specific PID file can be observed first by the title poll
+    // or the first tool call. Neither observation grants a route or marks
+    // the tools ready. Later changes (including /clear) still fail closed.
+    fn observe_claude(&mut self, key: &str, account: Option<&str>, session: &str) -> bool {
+        let Some(i) = self.nodes.iter().position(|p| p.id == key) else {
+            return false;
+        };
+        let node = &self.nodes[i];
+        if node.provider != "Claude"
+            || node.account.as_deref() != account
+            || Uuid::parse_str(session).is_err()
+            || !node.capable
+        {
+            return false;
+        }
+        if node.thread.as_deref() == Some(session) {
+            self.nodes[i].pending_resume = false;
+            return true;
+        }
+        if !node.pending_resume
+            || node.ready
+            || self
+                .nodes
+                .iter()
+                .any(|other| other.provider == "Claude" && other.thread.as_deref() == Some(session))
+        {
+            return false;
+        }
+        // A link drawn during startup must not authorize the copy.
+        self.invalidate(key);
+        self.edges.retain(|e| e.from != key && e.to != key);
+        self.nodes[i].thread = Some(session.to_owned());
+        self.nodes[i].pending_resume = false;
+        self.changed();
+        true
+    }
+
+    fn remove(&mut self, id: &str) {
+        self.finish_restore_source(id);
+        self.invalidate(id);
+        self.nodes.retain(|p| p.id != id);
+        self.edges.retain(|e| e.from != id && e.to != id);
+        self.changed()
+    }
+    fn break_edge(&mut self, i: usize) {
+        self.stop_standby_link(&self.edges[i].id.clone());
+        let edge = &self.edges[i];
+        for item in &mut self.items {
+            if item.uses(edge) {
+                item.withdraw("cancelled")
+            }
+        }
+        self.edges[i].revoke();
+        self.edges[i].wake = 0;
+    }
+    fn reaches(&self, from: &str, target: &str) -> bool {
+        let mut todo = vec![from.to_string()];
+        let mut seen = HashSet::new();
+        while let Some(p) = todo.pop() {
+            if p == target {
+                return true;
+            }
+            if seen.insert(p.clone()) {
+                for item in self
+                    .items
+                    .iter()
+                    .filter(|x| x.from == p && x.status == "waiting")
+                {
+                    for next in &item.to {
+                        if !item.reviews.iter().any(|r| &r.by == next) {
+                            todo.push(next.clone())
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+    fn post(
+        &mut self,
+        from: String,
+        to: Vec<String>,
+        text: String,
+        revision: String,
+        ask: bool,
+        agent: bool,
+    ) -> Result<String> {
+        self.post_scoped(from, to, text, revision, ask, agent, None)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn post_scoped(
+        &mut self,
+        from: String,
+        to: Vec<String>,
+        text: String,
+        revision: String,
+        ask: bool,
+        agent: bool,
+        topic: Option<&str>,
+    ) -> Result<String> {
+        let held = ask && agent;
+        let topic = topic.map(|s| clean(s, 180)).transpose()?;
+        self.active(&from)?;
+        if to.is_empty() || to.len() > 16 || to.iter().collect::<HashSet<_>>().len() != to.len() {
+            return Err("Select up to 16 different recipients.".into());
+        }
+        let text = clean(&text, 4000)?;
+        let revision = if ask {
+            clean(&revision, 128)?
+        } else {
+            String::new()
+        };
+        let mut grant = None;
+        let mut evidence = Vec::<Evidence>::new();
+        for target in &to {
+            self.active(target)?;
+            let (i, e) = self
+                .edges
+                .iter()
+                .enumerate()
+                .find(|(_, e)| e.permits(&from, target, ask))
+                .ok_or(
+                    "Check the link direction and pause settings. A review needs a two-way link.",
+                )?;
+            if topic.as_ref().is_some_and(|scope| scope != &e.topic) {
+                return Err("Topic changed. Check the current link before asking.".into());
+            }
+            if ask && !e.requirements.is_empty() {
+                if !held || !full_commit(&revision) {
+                    return Err("With GitHub prerequisites, ask through the connected agent using the full work commit.".into());
+                }
+                for rule in &e.requirements {
+                    if evidence.iter().any(|v| v.rule == *rule) {
+                        continue;
+                    }
+                    if evidence.len() >= 8
+                        || evidence
+                            .first()
+                            .is_some_and(|v| !rule.repo.eq_ignore_ascii_case(&v.rule.repo))
+                    {
+                        return Err(
+                            "A group can check up to eight conditions on one repository.".into(),
+                        );
+                    }
+                    evidence.push(Evidence::pending(rule.clone()));
+                }
+            }
+            if ask && self.reaches(target, &from) {
+                return Err("Circular wait. Resolve the earlier review first.".into());
+            }
+            if held
+                && ask
+                && to.len() == 1
+                && e.from == from
+                // Older clients only had text. Never infer scope from a substring.
+                && e.topic == topic.as_deref().unwrap_or(&text)
+                && e.delegate.as_ref() == Some(&revision)
+                && e.until > now()
+            {
+                if e.in_flight.is_some() {
+                    return Err(
+                        "The previous delegated review is still awaiting confirmation.".into(),
+                    );
+                }
+                grant = Some(i)
+            }
+        }
+        if self.items.iter().any(|x| {
+            // Recipients are distinct and bounded above. Their display order
+            // must not change the identity of an open exchange.
+            x.open()
+                && x.from == from
+                && x.text == text
+                && x.revision == revision
+                && x.to.len() == to.len()
+                && to.iter().all(|target| x.to.contains(target))
+        }) {
+            return Err("This request is already open.".into());
+        }
+        if self.items.len() >= MAX_ITEMS {
+            let i = self
+                .items
+                .iter()
+                .rposition(|x| !x.open() && !x.held && !x.reportable)
+                .ok_or("Resolve an open request first.")?;
+            self.items.remove(i);
+        }
+        let created = now();
+        let key = id();
+        let deadline = grant.map(|i| self.edges[i].until).unwrap_or(created + TTL);
+        if let Some(i) = grant {
+            let edge = &mut self.edges[i];
+            if created >= edge.until || created < edge.until - TTL || edge.remaining == 0 {
+                return Err("Delegation expired. Check the link.".into());
+            }
+            edge.remaining -= 1;
+            if edge.remaining == 0 {
+                edge.revoke();
+            } else {
+                edge.in_flight = Some(key.clone());
+            }
+        }
+        self.items.insert(
+            0,
+            Item {
+                topic,
+                reason: None,
+                evidence,
+                progress: vec![],
+                reportable: false,
+                id: key.clone(),
+                from,
+                to,
+                text,
+                revision,
+                kind: if ask { "ask" } else { "note" },
+                status: if ask { "waiting" } else { "sent" },
+                reviews: vec![],
+                received: vec![],
+                notices: HashMap::new(),
+                claimed: HashSet::new(),
+                created,
+                origin: if agent { "agent" } else { "member" },
+                deadline,
+                delegated: grant.is_some(),
+                held,
+                relayable: false,
+            },
+        );
+        self.changed();
+        Ok(key)
+    }
+    fn item(&mut self, id: &str) -> Result<&mut Item> {
+        self.items
+            .iter_mut()
+            .find(|x| x.id == id && x.open())
+            .ok_or_else(|| "This request is already closed.".into())
+    }
+    fn review(
+        &mut self,
+        key: &str,
+        by: String,
+        approve: bool,
+        text: String,
+        agent: bool,
+    ) -> Result<()> {
+        self.active(&by)?;
+        let text = clean(&text, 4000)?;
+        let item = self.item(key)?;
+        if item.status != "waiting"
+            || !item.to.contains(&by)
+            || item.reviews.iter().any(|r| r.by == by)
+            || (agent && !item.received.contains(&by))
+        {
+            return Err("This review is not available to this session.".into());
+        }
+        if !agent {
+            item.delegated = false;
+        }
+        item.reviews.push(Review {
+            origin: if agent { "agent" } else { "member" },
+            by,
+            approve,
+            text,
+        });
+        if !approve {
+            item.close("rejected")
+        } else if item.reviews.len() == item.to.len() {
+            item.update_decision();
+        }
+        self.changed();
+        Ok(())
+    }
+    fn control(&mut self, action: Action) -> Result<()> {
+        if !self.enabled && !matches!(action, Action::Enable { .. } | Action::View) {
+            return Err("Enable Connect first.".into());
+        }
+        match action {
+            Action::View => return Ok(()),
+            Action::Names { names } => {
+                let mut updates = Vec::new();
+                for (id, value) in names {
+                    let name = value.map(|s| clean(&s, 256)).transpose()?;
+                    if name
+                        .as_deref()
+                        .is_some_and(|n| n.chars().any(char::is_control))
+                    {
+                        return Err("Choose a single-line name.".into());
+                    }
+                    if self.active(&id)?.name != name {
+                        updates.push((id, name));
+                    }
+                }
+                if updates.is_empty() {
+                    return Ok(());
+                }
+                for (id, name) in updates {
+                    if let Some(peer) = self.nodes.iter_mut().find(|p| p.id == id) {
+                        peer.name = name;
+                    }
+                }
+            }
+            Action::Role { id, role } => {
+                self.active(&id)?;
+                let role = role.map(|s| clean(&s, 180)).transpose()?;
+                if role
+                    .as_deref()
+                    .is_some_and(|s| s.chars().any(char::is_control))
+                {
+                    return Err("Choose a single-line role.".into());
+                }
+                if let Some(peer) = self.nodes.iter_mut().find(|p| p.id == id) {
+                    peer.role = role;
+                }
+            }
+            Action::Standby { id, enabled } => self.set_standby(&id, enabled)?,
+            Action::RetireCodex { id, pty } => {
+                let peer = self.peer(&id)?;
+                if peer.provider != "Codex" || peer.pty != pty {
+                    return Err("The Codex session has changed.".into());
+                }
+                self.remove(&id);
+                return Ok(());
+            }
+            Action::RememberLinks { pty, to } => return self.remember_links(&pty, to),
+            Action::RestoreLinks { id, target } => return self.restore_links(&id, &target),
+            Action::DismissRestore { id } => return self.dismiss_restore(&id),
+            Action::Wake { id, enabled } => {
+                let edge = self
+                    .edges
+                    .iter()
+                    .find(|e| e.id == id)
+                    .ok_or("Link removed.")?;
+                if enabled {
+                    let a = self.active(&edge.from)?;
+                    let b = self.active(&edge.to)?;
+                    if !cfg!(target_os = "macos")
+                        || !edge.both
+                        || edge.paused
+                        || !(a.ready && b.ready && a.capable && b.capable)
+                        || !matches!(
+                            (a.provider.as_str(), b.provider.as_str()),
+                            ("Claude", "Codex") | ("Codex", "Claude")
+                        )
+                    {
+                        return Err("Verify both sessions on an active two-way Claude and Codex link first.".into());
+                    }
+                }
+                let e = self.edges.iter_mut().find(|e| e.id == id).unwrap();
+                e.wake = if enabled { 6 } else { 0 };
+                e.wake_until = now() + TTL;
+            }
+            Action::CheckRelay { id } => {
+                // A stale renderer must not reissue a decision after an edit,
+                // disconnect, account change, new task, or expiry.
+                let item = self
+                    .items
+                    .iter()
+                    .find(|x| x.id == id && x.relayable)
+                    .ok_or("This decision can no longer be copied. Request a new review.")?;
+                self.active(&item.from)?;
+                for target in &item.to {
+                    self.active(target)?;
+                    if !self
+                        .edges
+                        .iter()
+                        .any(|e| e.permits(&item.from, target, true))
+                    {
+                        return Err("The connection changed. Request a new review.".into());
+                    }
+                }
+                return Ok(());
+            }
+            Action::Enable { enabled } => {
+                if !enabled {
+                    self.invalidate("*");
+                    self.restores.clear();
+                    self.edges.clear();
+                    self.items.clear();
+                    self.paused = false;
+                    for p in &mut self.nodes {
+                        p.paused = false;
+                        p.name = None;
+                        p.role = None;
+                    }
+                }
+                self.enabled = enabled;
+            }
+            Action::Link {
+                requirements,
+                from,
+                to,
+                both,
+                topic,
+                delegate,
+                repeat,
+            } => {
+                let a = self.active(&from)?;
+                let b = self.active(&to)?;
+                if from == to {
+                    return Err("Select two different sessions.".into());
+                }
+                if !requirements.is_empty() {
+                    if !(both && a.ready && b.ready && a.capable && b.capable) {
+                        return Err("GitHub prerequisites need a verified two-way link.".into());
+                    }
+                    if requirements.len() > 3
+                        || requirements.iter().enumerate().any(|(i, r)| {
+                            !r.valid()
+                                || !r.repo.eq_ignore_ascii_case(&requirements[0].repo)
+                                || requirements[..i].contains(r)
+                        })
+                    {
+                        return Err(
+                            "Choose up to three distinct prerequisites in the same repository."
+                                .into(),
+                        );
+                    }
+                }
+                let topic = clean(&topic, 180)?;
+                let delegate = delegate.map(|v| clean(&v, 128)).transpose()?;
+                if delegate.as_ref().is_some_and(|sha| !full_commit(sha)) {
+                    return Err(
+                        "Delegation needs the full commit ID of the requesting session.".into(),
+                    );
+                }
+                if repeat && delegate.is_none() {
+                    return Err("Choose a revision for delegated reviews.".into());
+                }
+                if delegate.is_some() && !(both && a.ready && b.ready && a.capable && b.capable) {
+                    return Err("Delegation needs two verified sessions and a two-way link.".into());
+                }
+                if let Some(i) = self.edges.iter().position(|e| e.pair(&from, &to)) {
+                    self.break_edge(i);
+                    self.edges.remove(i);
+                }
+                self.edges.push(Edge {
+                    requirements,
+                    id: id(),
+                    from,
+                    to,
+                    both,
+                    topic,
+                    paused: false,
+                    remaining: if repeat {
+                        3
+                    } else {
+                        u8::from(delegate.is_some())
+                    },
+                    in_flight: None,
+                    delegate,
+                    until: now() + TTL,
+                    wake: 0,
+                    wake_until: 0,
+                });
+            }
+            Action::Revoke { id } => {
+                let edge = self
+                    .edges
+                    .iter_mut()
+                    .find(|e| e.id == id)
+                    .ok_or("Link not found.")?;
+                edge.revoke();
+                for item in &mut self.items {
+                    if item.delegated && item.open() && item.uses(edge) {
+                        item.delegated = false;
+                        if item.status == "approved" {
+                            item.status = "manual";
+                        }
+                    }
+                }
+            }
+            Action::Unlink { id } => {
+                let i = self
+                    .edges
+                    .iter()
+                    .position(|e| e.id == id)
+                    .ok_or("Link already removed.")?;
+                self.break_edge(i);
+                self.edges.remove(i);
+            }
+            Action::Pause { id, paused } => {
+                if id == "*" {
+                    self.paused = paused;
+                    if paused {
+                        self.invalidate("*")
+                    }
+                } else if let Some(i) = self.edges.iter().position(|e| e.id == id) {
+                    self.edges[i].paused = paused;
+                    if paused {
+                        self.break_edge(i)
+                    }
+                } else {
+                    let node = self
+                        .nodes
+                        .iter_mut()
+                        .find(|p| p.id == id)
+                        .ok_or("Session ended.")?;
+                    node.paused = paused;
+                    if paused {
+                        self.invalidate(&id)
+                    }
+                }
+            }
+            Action::Post {
+                from,
+                to,
+                text,
+                revision,
+                ask,
+            } => return self.post(from, to, text, revision, ask, false).map(|_| ()),
+            Action::Review {
+                id,
+                by,
+                approve,
+                text,
+            } => return self.review(&id, by, approve, text, false),
+            Action::Cancel { id } => self.item(&id)?.close("cancelled"),
+            Action::Takeover { id } => {
+                let item = self.item(&id)?;
+                if item.kind != "ask" {
+                    return Err("Select a review.".into());
+                }
+                item.delegated = false;
+                if item.status == "approved" {
+                    item.status = "manual";
+                }
+            }
+            Action::Decide {
+                id,
+                approve,
+                reason,
+            } => {
+                let reason = reason.map(|s| clean(&s, 1000)).transpose()?;
+                if approve && reason.is_some() {
+                    return Err("A rejection reason needs a rejection.".into());
+                }
+                let item = self.item(&id)?;
+                if item.kind != "ask" || (approve && item.status != "manual") {
+                    return Err("All required reviews must agree first.".into());
+                }
+                item.reason = reason;
+                item.close(if approve { "approved" } else { "rejected" });
+            }
+        }
+        self.changed();
+        Ok(())
+    }
+}
+impl Hub {
+    fn apply(&self, ws: &str, action: Action, version: Option<u64>) -> Result<Room> {
+        let mut rooms = self.0.lock();
+        let room = rooms.entry(clean(ws, 256)?).or_default();
+        room.expire(now());
+        if !matches!(action, Action::View) && Some(room.version) != version {
+            return Err("Connect changed. Check the latest state before trying again.".into());
+        }
+        room.control(action)?;
+        room.expire(now());
+        Ok(room.clone())
+    }
+    // A submit or interrupt during an outstanding ask may replace the task
+    // even if the CLI keeps the same conversation ID. Never parse or retain
+    // terminal input. A reviewer can still initiate receive in a new turn.
+    pub(crate) fn submitted(&self, pty: &str) {
+        for room in self.0.lock().values_mut() {
+            if !room.enabled {
+                continue;
+            }
+            let Some(peer) = room.nodes.iter().find(|p| p.pty == pty) else {
+                continue;
+            };
+            let mut changed = false;
+            if room.standby.get(&peer.id).is_some_and(|s| s.started) {
+                room.standby.remove(&peer.id);
+                changed = true;
+            }
+            for x in &mut room.items {
+                if (!x.open() && !x.relayable && !x.reportable && !x.held)
+                    || x.kind != "ask"
+                    || !x.involves(&peer.id)
+                {
+                    continue;
+                }
+                if x.reportable || x.from == peer.id || x.reviews.iter().any(|r| r.by == peer.id) {
+                    x.withdraw("cancelled");
+                    changed = true;
+                } else if x.delegated && x.received.contains(&peer.id) {
+                    x.delegated = false;
+                    changed = true;
+                }
+            }
+            if changed {
+                room.changed();
+            }
+        }
+    }
+
+    pub(crate) fn followed(&self, pty: &str, account: Option<&str>, session: Option<&str>) {
+        for room in self.0.lock().values_mut() {
+            if let Some(key) = room
+                .nodes
+                .iter()
+                .find(|p| p.pty == pty)
+                .map(|p| p.id.clone())
+            {
+                if !session.is_some_and(|id| room.observe_claude(&key, account, id)) {
+                    room.remove(&key);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn end(&self, pty: &str) {
+        for room in self.0.lock().values_mut() {
+            if let Some(id) = room
+                .nodes
+                .iter()
+                .find(|p| p.pty == pty)
+                .map(|p| p.id.clone())
+            {
+                room.remove(&id)
+            }
+        }
+    }
+    pub(crate) fn shutdown(&self) {
+        self.0.lock().clear()
+    }
+}
+#[tauri::command]
+pub(crate) fn connect_control(
+    app: tauri::AppHandle,
+    registry: tauri::State<'_, crate::pty::PtyRegistry>,
+    workspace_id: String,
+    action: Action,
+    version: Option<u64>,
+) -> Result<Option<Room>> {
+    if matches!(&action, Action::Link { requirements, .. } if !requirements.is_empty()) {
+        evidence::APP.get_or_init(|| app);
+    }
+    if matches!(action, Action::View) && version.is_some() {
+        let mut rooms = registry.connect.0.lock();
+        if let Some(room) = rooms.get_mut(&workspace_id) {
+            room.expire(now());
+            if Some(room.version) == version {
+                return Ok(None);
+            }
+        }
+    }
+    registry
+        .connect
+        .apply(&workspace_id, action, version)
+        .map(Some)
+}

@@ -61,12 +61,18 @@ import type { MenuItem } from "./ux";
 import { continueOn, useTileContinueOn } from "../store/continueOnActions";
 import { ACCOUNT_MENU_LABEL, CONTINUE_ON_HINT, accountIdOf, continueOnChoices } from "../lib/continueOn";
 import { continueOnHasConversation } from "../lib/claudeAccountsIpc";
+import type { ClaudeChatReadiness } from "../lib/claudeChatReadiness";
 
 type Props = {
   tile: TileT;
   env: ShellEnvInfo | null;
   workspaceCwd: string;
   hidden: boolean;
+  connectNumber?: number;
+  connectBadge?: string;
+  connectBadgeLong?: boolean;
+  claudeReadiness?: ClaudeChatReadiness;
+  onConnect?: () => void;
   /** 1.174.0 E8 (T16): the last tile takes the columns left in its row
    *  (`lastTileSpan`), so the grid leaves no empty cell. */
   span?: number;
@@ -160,7 +166,7 @@ export function TileStatus({ line }: { line: TileStatusLine }) {
   );
 }
 
-export function Tile({ tile, env, workspaceCwd, hidden, span, comparePair = null, comparePartnerId = null, order }: Props) {
+export function Tile({ tile, env, workspaceCwd, hidden, connectNumber, connectBadge, connectBadgeLong, claudeReadiness, onConnect, span, comparePair = null, comparePartnerId = null, order }: Props) {
   const setPtyId = useTiles((s) => s.setPtyId);
   const closeTile = useTiles((s) => s.closeTile);
   const setExpanded = useTiles((s) => s.setExpanded);
@@ -260,7 +266,7 @@ export function Tile({ tile, env, workspaceCwd, hidden, span, comparePair = null
   // (Windows ends it with code 1): no red chip, no Continue / Start fresh.
   const moving = !!continueState?.working;
   // UX-8.2: the header's right-hand words and their tone (lib/tileStatusLine).
-  const statusLine = tileStatusLine({
+  const terminalStatusLine = tileStatusLine({
     kind: tile.kind,
     status: effectiveStatus,
     exitCode: tile.exitCode ?? null,
@@ -275,10 +281,22 @@ export function Tile({ tile, env, workspaceCwd, hidden, span, comparePair = null
     lastOutputAt: tile.lastOutputAt,
     question: tile.question ?? null,
     questionResetsAt: tile.questionResetsAt ?? null,
+    claudeSetup: claudeReadiness === "setup",
+    menuInView: tile.menuInView,
     windows: isWindows(),
     moving,
     now,
   });
+  // Share the existing observation with the sidebar. Never scan a second time.
+  const setup = claudeReadiness === "setup";
+  useEffect(() => {
+    if (tile.kind === "claude" && tile.ptyId && (setup || tile.setupPty)) {
+      useTiles.getState().markSetup(tile.workspaceId, tile.id, tile.ptyId, setup);
+    }
+  }, [tile.kind, tile.workspaceId, tile.id, tile.ptyId, tile.setupPty, setup]);
+  const statusLine: TileStatusLine = !moving && claudeReadiness === "starting" && tile.args?.includes("--resume") && terminalStatusLine.tone === "ready"
+    ? { text: "Opening…", tone: "pending", live: false }
+    : terminalStatusLine;
   // 1.172.0 B3 (walk 2026-10-27): "Starting…" ends by time alone
   // (`STARTING_MS`), with no store update to redraw it. The 1 Hz tick stops
   // while the page reads as hidden (a window behind others), so a tile that
@@ -665,6 +683,11 @@ export function Tile({ tile, env, workspaceCwd, hidden, span, comparePair = null
         >
           {KIND_GLYPH[tile.kind]}
         </span>
+        {connectNumber != null && (
+          <span className="ux-connect-number" title={`${KIND_NAME[tile.kind]} #${connectNumber} · ${tile.label}`}>
+            #{connectNumber}
+          </span>
+        )}
         {editing && renameable ? (
           <>
             <input
@@ -699,7 +722,7 @@ export function Tile({ tile, env, workspaceCwd, hidden, span, comparePair = null
           </>
         ) : (
           <>
-            <span className="tile-label" title={`${KIND_NAME[tile.kind]} in ${tile.cwd}`}>
+            <span className="tile-label" title={`${tile.label} · ${KIND_NAME[tile.kind]} in ${tile.cwd}`}>
               {tile.label}
             </span>
             {renameable && (
@@ -745,7 +768,9 @@ export function Tile({ tile, env, workspaceCwd, hidden, span, comparePair = null
             }}
             onMouseDown={(e) => e.stopPropagation()}
           >
-            <span className="tile-chip-text">{tileAccountWords(accountName)}</span>
+            <span className="tile-chip-text">
+              {connectBadge ? <><span className="tile-account-prefix">Claude · </span>{accountName}</> : tileAccountWords(accountName)}
+            </span>
             <Icon name="expand" size="sm" />
           </button>
         )}
@@ -761,6 +786,9 @@ export function Tile({ tile, env, workspaceCwd, hidden, span, comparePair = null
         {/* 1.173.0 (A3): a terminal in a copy says so, and its setup. */}
         <CopyTileMark tile={tile} />
         {/* 1.179.0: the project folder's pair is named as a copy's is. */}
+        {connectBadge && (
+          <button type="button" className="ux-connect-tile-mark" data-long={connectBadgeLong || undefined} title={`${connectBadge} · Show this session in Connect`} onClick={onConnect}>{connectBadge}</button>
+        )}
         {comparePair?.inProject && <span className="tile-copy-mark tile-pair-mark">{comparePair.name}</span>}
         {swarm && (
           <span className="tile-chip" title={`Part of a multi-AI run: ${swarm.goal}`}>
@@ -894,6 +922,15 @@ export function Tile({ tile, env, workspaceCwd, hidden, span, comparePair = null
         )}
       {/* 1.180.0 (E5): Continue on {name} at work, or why it stopped. */}
       {tile.kind === "claude" && <ContinueOnLine tile={tile} />}
+      {tile.kind === "claude" && !moving && !continueState?.failed && (
+        (claudeReadiness === "setup" || (claudeReadiness === "starting" && tile.args?.includes("--resume"))) && (
+          <div className="ux-tile-start-failed" role="status" data-ply-claude-opening={claudeReadiness}>
+            <span>{claudeReadiness === "setup"
+              ? "Finish Claude setup in this terminal to open the chat."
+              : "Opening the conversation on the selected Claude account…"}</span>
+          </div>
+        )
+      )}
       {/* 1.176.0 R7: its CLI didn't start — the words and Repair. */}
       <TileStartFailedLine tile={tile} />
       {/* 1.174.0 E2: in a copy, the trust question explained. */}

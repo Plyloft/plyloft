@@ -52,6 +52,29 @@ export const FIRST_HIGHLIGHTS = "1.167.0";
 
 /** Newest first. Every release from 1.167.0 on has one. */
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
+  {
+    version: "1.182.0",
+    date: "2026-12-21",
+    title: "Connect Claude and Codex in Terminals",
+    points: [
+      {
+        text: "Open Connect in Terminals. On a supported Mac, turn it on before opening new chats. Drag the plus sign from one chat to another to choose what they can discuss.",
+        action: { nav: { mode: "terminals" }, label: "Open Terminals" },
+      },
+      {
+        text: "See who is waiting for a reply on the canvas. Open Messages to read the reviews, approve a request or send back a reason for saying no.",
+      },
+      {
+        text: "You decide by default. You can let one reviewer decide once or up to three times in 35 minutes for the same pair, topic and commit. Terminal permissions stay separate.",
+      },
+      {
+        text: "Use Compare to pass a single answer between chats. It also works in Plyloft 1.181.0 for Windows.",
+      },
+      {
+        text: "A name you set with the pencil stays with the chat when you switch Claude accounts. Resume shows the account and recent activity to help you tell similar chats apart.",
+      },
+    ],
+  },
   // 1.181.0: approved by the owner, 2026-12-09.
   {
     version: "1.181.0",

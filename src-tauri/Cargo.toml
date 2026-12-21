@@ -1,6 +1,6 @@
 [package]
 name = "atelier"
-version = "1.181.0"
+version = "1.182.0"
 description = "Personal Mac workspace shell"
 license = "MIT"
 authors = ["matteo"]
@@ -176,6 +176,8 @@ windows-core = "0.62"
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Nonblocking local Connect notification, same version as Windows.
+socket2 = "0.6"
 objc2 = "0.5"
 # GH #102: + NSFileManager/NSURL/NSError. `Move the local copy to Trash` calls
 # `-trashItemAtURL:resultingItemURL:error:`, the move Finder makes, so the
@@ -199,7 +201,7 @@ objc2-v6 = { package = "objc2", version = "0.6" }
 # QoL 1.168 (F4, D6): Plyloft's notification authorization, read and requested
 # through UNUserNotificationCenter (notification_access.rs). The crates are
 # the 0.3 bindings already in the lockfile (objc2 0.6 / block2 0.6).
-objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter", "UNNotificationSettings"] }
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter", "UNNotificationSettings", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger"] }
 objc2-foundation-v3 = { package = "objc2-foundation", version = "0.3", default-features = false, features = ["std", "NSError"] }
 # GH #169: whether Claude Code has a credential on this Mac, read as the
 # keychain item's *attributes* only (never its secret). Already in the tree via

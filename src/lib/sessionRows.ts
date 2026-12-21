@@ -107,6 +107,9 @@ export type SessionTileInput = {
   questionResetsAt?: string | null;
   /** 1.180.1: Continue on {name} is moving it (`tileStatusLine`'s). */
   moving?: boolean;
+  ptyId?: string | null;
+  setupPty?: string;
+  menuInView?: boolean;
 };
 
 /** The fields read from a card. CL-7: the Builder's vendor and the facts
@@ -275,6 +278,8 @@ function tileLine(tile: SessionTileInput, now: number) {
     lastOutputAt: tile.lastOutputAt,
     question: tile.question,
     moving: tile.moving,
+    claudeSetup: !!tile.ptyId && tile.setupPty === tile.ptyId,
+    menuInView: tile.menuInView,
     now,
   });
 }
@@ -340,7 +345,7 @@ export function sessionRows(
     // QoL 1.168 (block 10 Mac walk): an ended tile says its header's words
     // ("stopped unexpectedly", "ended · error code 1").
     const word =
-      tone === "asks" && tile.question
+      tone === "asks" && !tile.question ? line.text : tone === "asks" && tile.question
         ? `${tile.kind === "codex" ? "Codex" : "Claude"} · ${tileQuestionRowWords(tile.question, tile.questionResetsAt)}`
         : ((tone === "failed" || tone === "crashed") && isRestartableKind(tile.kind)) || line.text === STARTING
           ? line.text.charAt(0).toLowerCase() + line.text.slice(1)

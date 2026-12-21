@@ -1,0 +1,274 @@
+.ux-connect-workspace:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-sticky);
+  background: var(--bg);
+  color: var(--fg);
+}
+.ux-connect-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.ux-connect-map {
+  position: relative;
+  flex: 1;
+  isolation: isolate;
+  min-width: 0;
+}
+.ux-connect-inspector {
+  width: min(350px, 44%);
+  background: var(--raised);
+  overflow: auto;
+}
+.ux-connect-strip,
+.ux-connect-warning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-xs) var(--space-md);
+  font-size: var(--text-sm);
+  border-bottom: 1px solid var(--border);
+}
+.ux-connect-caption {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ux-connect-warning {
+  background: var(--selected);
+}
+.ux-connect-warning button {
+  color: inherit;
+}
+.ux-connect-intro {
+  margin: auto;
+  overflow: auto;
+  width: min(570px, 96%);
+  padding: var(--space-xl);
+  font-size: var(--text-md);
+  line-height: 1.55;
+}
+.ux-connect-intro p {
+  margin: var(--space-md) 0 var(--space-lg);
+}
+.ux-connect-intro ol {
+  margin: 0;
+  padding: var(--space-md) var(--space-lg);
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  list-style: none;
+  counter-reset: step;
+}
+.ux-connect-intro li {
+  position: relative;
+  padding-left: calc(var(--page-space-2xl) + var(--space-2xs));
+  counter-increment: step;
+}
+.ux-connect-intro li + li {
+  margin-top: var(--space-md);
+}
+.ux-connect-intro li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+  font-weight: 650;
+  border-radius: 50%;
+  color: var(--claude-accent);
+  background: var(--selected);
+}
+.ux-connect-intro-note {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.ux-connect-one-off {
+  padding-top: var(--space-md);
+  border-top: 1px solid var(--border);
+}
+
+.ux-connect-tile-mark {
+  color: var(--claude-accent);
+}
+.ux-connect-empty {
+  position: absolute;
+  top: 42%;
+  width: 100%;
+  pointer-events: none;
+  text-align: center;
+  color: var(--muted);
+}
+.ux-connect-summary,
+.ux-connect-number {
+  flex: none;
+  border-radius: var(--radius-sm);
+  padding: 0 var(--space-xs);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  background: var(--selected);
+  color: var(--muted);
+}
+.ux-connect-summary {
+  color: var(--warn);
+  white-space: nowrap;
+}
+.ux-connect-number {
+  margin-left: calc(-1 * var(--space-xs));
+}
+.ux-connect-excluded {
+  flex: none;
+  max-height: 30%;
+  overflow: auto;
+  padding: var(--space-sm) var(--space-md);
+  font-size: var(--text-sm);
+  background: var(--panel-bg);
+  border-bottom: 1px solid var(--border);
+}
+.ux-connect-excluded summary {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  color: var(--warn);
+  cursor: pointer;
+}
+.ux-connect-excluded summary span {
+  margin-left: var(--space-sm);
+  color: var(--muted);
+}
+.ux-connect-excluded-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  padding: var(--space-sm) 0;
+  overflow-wrap: anywhere;
+}
+.ux-connect-excluded-row span {
+  flex: 1;
+}
+.ux-connect-excluded-row > button {
+  flex: none;
+}
+.ux-connect-tile-mark {
+  border: 1px solid var(--border);
+  padding: var(--space-2xs) var(--space-xs);
+  background: var(--selected);
+  cursor: pointer;
+  white-space: nowrap;
+  border-radius: 5px;
+  font-size: var(--text-xs);
+  min-width: 0;
+  max-width: 15em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.ux-connect-tile-mark[data-long="true"] {
+  color: var(--warn);
+  border-color: var(--warn);
+  font-weight: 650;
+}
+
+/* A short terminal needs the name and menu state even with the hover actions visible. */
+@container tile (max-width: 480px) {
+  .tile-header:has(.ux-connect-number) {
+    gap: var(--space-xs);
+  }
+  .tile-header:has(.ux-connect-tile-mark) {
+    height: 50px;
+    flex-basis: 50px;
+    padding-bottom: calc(var(--page-space-xl) - var(--space-2xs));
+  }
+  .tile-header .ux-connect-tile-mark {
+    position: absolute;
+    bottom: var(--space-2xs);
+    left: var(--space-sm);
+    right: var(--space-xs);
+    height: 20px;
+    max-width: none;
+    text-align: left;
+  }
+  .tile-header .ux-connect-number { margin-left: 0; }
+}
+@container tile (max-width: 320px) {
+  .tile-header:has(.ux-connect-number) {
+    gap: var(--space-2xs);
+    padding-inline: var(--space-xs);
+  }
+  .tile-header:has(.ux-connect-tile-mark) [data-ply-tile-account] {
+    position: absolute;
+    bottom: var(--space-2xs);
+    left: var(--space-xs);
+    width: 34%;
+    height: 20px;
+    padding-inline: var(--space-xs);
+  }
+  .tile-header [data-ply-tile-account] ~ .ux-connect-tile-mark {
+    left: calc(34% + var(--space-sm));
+  }
+  .tile-header:has(.ux-connect-tile-mark) .tile-account-prefix {
+    display: none;
+  }
+}
+.ux-connect-map .ux-connect-graph-overview {
+  display: none;
+}
+@media (min-width: 1100px) {
+  .ux-connect-summary-more { display: none; }
+}
+@media (max-width: 1099px) {
+  .ux-connect-summary-rest { display: none; }
+}
+.ux-connect-attention {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  flex: 0 0 auto;
+}
+.ux-connect-attention button.ux-connect-question {
+  min-width: min(185px, 100%);
+  max-width: 100%;
+  flex: 0 1 auto;
+  justify-content: flex-start;
+}
+.ux-connect-question > span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ux-connect-attention button.ux-connect-next {
+  max-width: 100%;
+  gap: var(--space-sm);
+  color: var(--fg);
+  font-weight: 550;
+}
+.ux-connect-attention .ux-connect-next[data-decision="true"] {
+  color: var(--warn);
+}
+.ux-connect-next > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.ux-connect-next > small {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.ux-connect-attention button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  color: var(--claude-accent);
+}

@@ -7,8 +7,7 @@
  *   asks once). Skippable: nothing in Setup waits on it.
  * - Allowed (Windows: always, unless turned off): on, with **Send a test**.
  * - Turned off: the system's settings are the only way back.
- * - Unknown (a development build, or no answer): **Send a test**, whose first
- *   notification makes macOS ask the same question.
+ * - Unknown (a development build, or no answer): a test checks access again.
  */
 import type { NotificationAccess } from "../ipc";
 
@@ -56,7 +55,7 @@ export function notificationRowWords(access: NotificationAccess | null, windows:
     label: "Notifications",
     hint: windows
       ? `${NOTIFICATIONS_WHY} Send a test to see one arrive.`
-      : `${NOTIFICATIONS_WHY} The first test makes macOS ask for permission — accept it, or nothing else arrives.`,
+      : `${NOTIFICATIONS_WHY} Plyloft couldn't check access. Send a test to check again in the installed app.`,
     action: "test",
     actionLabel: "Send a test",
   };

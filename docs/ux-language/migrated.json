@@ -1,5 +1,10 @@
 {
   "files": [
+    "src/components/connect/Graph.tsx",
+    "src/components/connect/Panel.tsx",
+    "src/components/connect/Prerequisites.tsx",
+    "src/components/connect/Workspace.tsx",
+    "src/components/connect/Restore.tsx",
     "src/components/CompareBar.tsx",
     "src/components/CompareComposer.tsx",
     "src/components/RelayWho.tsx",

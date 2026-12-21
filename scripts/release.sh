@@ -63,8 +63,7 @@ TARGET="aarch64-apple-darwin"
 RELEASE_CONFIG="src-tauri/tauri.release.conf.json"
 SIDECAR_PROTOCOL_MARKER="protocol 2"
 # Public feed the in-app auto-updater polls (endpoint in tauri.conf.json points
-# here). Only signed artifacts live here — source stays private.
-RELEASES_REPO="MatteoB-adv/ply-releases"
+# here). RELEASES_REPO is shared with the preflight.
 RESUME_COMMAND="./scripts/release.sh --publish-only"
 # GitHub uploads fail transiently (a 500 on 2026-09-17 cost a full rebuild and
 # a second notarization). Retry the publish before giving up.
@@ -160,6 +159,15 @@ echo "  ✓ gh authenticated + jq present"
 VERSION=$(node -p "require('$ROOT/package.json').version")
 echo "  ▸ Version: $VERSION"
 TAG="v$VERSION"
+LATEST_FLAG=--latest
+if manual_mac_release; then
+  LATEST_FLAG=--latest=false
+  echo "  ▸ Manual Mac download only. Mac and Windows updates stay on 1.181.0."
+  if ! check_stable_feed; then
+    echo "✗ Could not verify the stable 1.181.0 feed for both platforms. Nothing published."
+    exit 1
+  fi
+fi
 # Always this version's DMG by name: bundle/dmg/ can still hold older ones.
 DMG="$BUNDLE_DIR/dmg/Plyloft_${VERSION}_aarch64.dmg"
 
@@ -410,7 +418,7 @@ fi
 # The updater plugin polls
 #   https://github.com/$RELEASES_REPO/releases/latest/download/latest.json
 # so we attach latest.json (manifest) + Plyloft.app.tar.gz (update payload) + the
-# .dmg (manual install) to a GitHub Release tagged v<version>, marked --latest.
+# .dmg (manual install) to a GitHub Release tagged v<version>, normally marked --latest.
 [[ -f "$TARBALL" ]] || need_full_run "Updater archive missing (was createUpdaterArtifacts:true applied via $RELEASE_CONFIG?):" "$TARBALL"
 [[ -f "$SIG" ]] || need_full_run "Updater signature missing (was createUpdaterArtifacts:true applied via $RELEASE_CONFIG?):" "$SIG"
 
@@ -527,17 +535,24 @@ publish_once() {
     echo "  ▸ Release $TAG already exists — overwriting its assets"
     gh release upload "$TAG" "$DMG" "$TARBALL" "$LATEST_JSON" \
       --repo "$RELEASES_REPO" --clobber || return 1
-    gh release edit "$TAG" --repo "$RELEASES_REPO" --draft=false --latest >/dev/null || return 1
+    gh release edit "$TAG" --repo "$RELEASES_REPO" --draft=false "$LATEST_FLAG" >/dev/null || return 1
   else
     gh release create "$TAG" "$DMG" "$TARBALL" "$LATEST_JSON" \
       --repo "$RELEASES_REPO" --target main --title "Plyloft $VERSION" \
-      --notes "$NOTES" --latest || return 1
+      --notes "$NOTES" "$LATEST_FLAG" || return 1
   fi
 }
 
 echo "── Publishing GitHub Release $TAG to $RELEASES_REPO"
 attempt=1
-until publish_once; do
+# Recheck after the build and before every attempt. A feed change is
+# not a transient upload failure and must never trigger blind retries.
+while true; do
+  if manual_mac_release && ! check_stable_feed; then
+    echo "✗ Cannot verify both platforms on 1.181.0. Inspect the feed before retrying."
+    exit 1
+  fi
+  if publish_once; then break; fi
   if (( attempt >= UPLOAD_ATTEMPTS )); then
     echo
     echo "✗ Publishing $TAG to $RELEASES_REPO failed after $attempt attempts."
@@ -550,6 +565,12 @@ until publish_once; do
   sleep "$UPLOAD_PAUSE_SECONDS"
   attempt=$((attempt + 1))
 done
+
+if manual_mac_release && ! check_stable_feed; then
+  echo "✗ $TAG was published but the stable 1.181.0 feed could not be verified."
+  echo "  Stopped before source tagging. Check the public feed before retrying."
+  exit 1
+fi
 
 # --- Source tag: vX.Y.Z on the built commit, in this repo ----------------------
 # After the publish, so a failed run leaves no tag. Checked again first: the
@@ -579,6 +600,13 @@ if ! push_source_tag; then
   echo "    git push $SOURCE_REMOTE refs/tags/$TAG"
   echo "  or run $RESUME_COMMAND again (it re-publishes, then tags)."
   exit 1
+fi
+
+if manual_mac_release; then
+  echo "✓ Manual Mac download published: https://github.com/$RELEASES_REPO/releases/download/$TAG/${DMG##*/}"
+  echo "  Both updaters still point to 1.181.0. Wait for the Windows VM check."
+  echo "  Skipped the shared changelog draft. Keep the Windows download on 1.181.0."
+  exit 0
 fi
 
 # --- Site changelog draft (launch W5; never fails the release) -----------------

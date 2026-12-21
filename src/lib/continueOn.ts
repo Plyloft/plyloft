@@ -237,11 +237,19 @@ export function openingWords(to: string): string {
   return `Opening it on ${to}…`;
 }
 
-/** S14: the toast once it worked. Plyloft types nothing to Claude. */
+/** S14: the Builder has moved to the selected account. */
 export function nowOnToast(name: string): { title: string; body: string } {
   return {
     title: `Now on ${name}`,
     body: `The same conversation, on your Claude account ${name}. Tell Claude to continue.`,
+  };
+}
+
+/** The terminal launch was requested. Claude may still need setup. */
+export function accountSelectedToast(name: string): { title: string; body: string } {
+  return {
+    title: `${name} selected`,
+    body: `Opening the conversation on your Claude account ${name}. Complete any setup Claude asks for in its terminal before continuing.`,
   };
 }
 

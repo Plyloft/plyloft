@@ -142,6 +142,8 @@ export interface TileStatusInput {
    *  (its line says "Closing…" / "Opening…"). The old session's end is the
    *  move's own: it reads "Ended", muted, never a crash. */
   moving?: boolean;
+  claudeSetup?: boolean;
+  menuInView?: boolean;
   now: number;
 }
 
@@ -210,6 +212,14 @@ export function tileStatusLine(input: TileStatusInput): TileStatusLine {
     };
   }
   if (status === "running") {
+    // Specific questions above keep their own wording. A menu is a cue for
+    // the person, never evidence that the CLI is accepting input.
+    if (!input.moving && kind === "claude" && input.claudeSetup) {
+      return { text: "Claude setup needs you", short: "Asks: setup", tone: "asks", live: false };
+    }
+    if (!input.moving && input.menuInView && (kind === "claude" || kind === "codex")) {
+      return { text: "Check terminal menu", short: "Menu", tone: "asks", live: false };
+    }
     // v1.103.0 (D7): a chat session reports the session — "Ready" between
     // turns, a timer for the turn in flight.
     if (kind === "codex-chat") {

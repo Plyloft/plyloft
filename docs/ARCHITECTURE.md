@@ -10,6 +10,123 @@ Workspace layout (`NewWorkspaceShell`): a navigation sidebar on the left, a mode
 
 **Terminals mode / tile grid (v0.5.0, re-hosted center-stage v1.67.0):** reads the per-workspace tile list and auto-arranges it via `gridLayout(N)`. A tile body is `Terminal` (xterm + portable-pty) for shell/Claude tiles or `AgentRunView compact` for agent-run tiles. The warmed tile-grid stack remains mounted and becomes CSS-hidden when another center mode owns the stage. Drop targets accept paths from FilesPanel and external Finder drops (v0.7.3), shell-quoted into the active PTY.
 
+**Connect (experimental, local to Terminals)** overlays a session graph on
+the mounted tile grid. Focus changes the visibility and layout of the same
+tiles. The workspace projection and quit indicators live in
+`components/connect/Workspace.tsx` and `lib/connectWaiting.ts`. Compare keeps
+its own state and its existing manual guards. The only new app command,
+`connect_control`, reads a versioned projection or applies a member action.
+`PtyRegistry` owns the in-memory rooms in `src-tauri/src/connect`. Each
+provider tile registers an identity for its launch. End, replacement and
+shutdown revoke its links. No session text is written into the terminal by
+Connect. Messages, opinions, check results and agent reports stay in memory,
+with at most 100 records and a 35-minute deadline on open exchanges.
+
+Continue on can retain a short-lived preview of the old topology. Restoration
+is a separate member action. It checks the room version, launch and account,
+source conversation and surviving peer generations. New links carry no
+delegation, pending exchanges or wake permission. The per-launch readiness
+indicator distinguishes a Claude setup menu from a working composer. Only
+the authenticated tool channel can attest Connect readiness. The switch
+bounds the time allowed to capture a preview. It discards late captures,
+failed attempts and previews for a replacement that exits early. A failed
+close can leave a live terminal outside Connect. Recovery is explicit.
+A replacement that exits within ten seconds before opening offers retry
+and return. A recognized setup question keeps those choices available
+after ten seconds if the replacement exits. A real composer, another PTY
+or a closed tile clears the observation. No terminal text is retained.
+
+The room publishes `listening` while a verified receive call waits for
+one item. The call clears this state on exit. A delivery in progress
+suppresses a redundant wake notice while the transport waits for an
+acknowledgement. Opening a recipient from Messages changes focus only.
+When the existing Compare screen detector spots a fresh Codex conversation
+after a turn, Connect hides the old launch and requests its retirement
+against the room version, node ID and PTY. A bare Enter with the recognized
+Codex resume picker on screen triggers the same early revocation. The
+terminal samples the visible title and footer before forwarding the input.
+Only a transient marker for that PTY enters the tile store. The selection
+can still be cancelled in a later CLI dialog, so recovery is explicit.
+Every tool call still needs its own identity checks.
+
+For a verified Codex recipient, a member can prepare a timed sequence
+of at most six receives in 35 minutes. The room snapshots verified
+incoming links and peers. Only the bound receiver sees the activation
+ticket in its own `peers` result. A `standby` call waits for one eligible
+item and checks the ticket again after validation at handoff. The
+budget is consumed there, under the room lock. Stop or replacement
+invalidates a pending receive without consuming the next window. The
+model must make each subsequent call. There is no daemon, background
+keyboard input, automatic turn startup or persistent queue in this path.
+
+Connect sends only member-chosen tile labels and optional launch roles to
+linked peers. Generated titles never enter the transport. Labels are untrusted
+display metadata. IDs, conversation checks and workspace versions bind delivery.
+An objection closes the request. Before handing a rejection to its waiting
+caller, the transport revalidates session bindings and checks the requester’s
+HEAD for full commit IDs. It sends only negative opinions or a member
+rejection reason. Neither grants permission to run commands.
+
+A delegation defaults to one request. The requester supplies the exact topic
+from the link separately from the question. Calls without this optional field
+retain the original exact-text match. An explicit mismatch fails closed.
+The member can allow three matching requests on a directed pair with one absolute
+deadline. The room spends a slot at creation, under lock, and holds the
+next until the previous decision is acknowledged. A veto, takeover, failed
+delivery or interruption of that request revokes the remainder. Restore
+never copies the grant. CLI permissions remain independent.
+
+Each warm workspace projects manual decisions and ten-minute waits into
+the in-memory Connect attention store. One request contributes one row
+to the existing Inbox, workspace and Dock counts. CLI questions remain
+separate. An Inbox press selects the exact exchange without PTY input.
+The session notifier uses the existing preference and shared notification
+gate, coalescing anonymous reminders per workspace at the threshold.
+
+On macOS, the Settings test, window notifications and Rust background
+producers use the same UNUserNotificationCenter as the permission check.
+The window calls notification_send. A blocking worker checks permission
+and awaits the native completion callback. Both waits are bounded. The
+request uses a fresh UUID. Refusal or timeout causes no resend, permission
+prompt or click target. System acceptance cannot prove banner visibility.
+Windows retains the notification plugin. The existing focus and rate
+rules still apply to the window and Connect exposes only a wait count.
+
+Link prerequisites are optional and member-defined. Each guarded agent
+request snapshots the union of the links' rules for its original reviewers.
+The waiting caller drives a bounded read of the requesting folder's GitHub
+origin, using the workspace account scope and the existing bounded CLI
+runner. `connect/evidence.rs` builds a fixed GraphQL query from validated
+selectors for a commit status rollup, branch tip or merged PR head. One
+snapshot must satisfy all rules. Unknown or partial answers cannot pass.
+A final read after approval and local HEAD validation precede delivery.
+No Board refresh, repair, merge or cleanup is invoked. A snapshot cannot
+reserve a remote ref or prevent it from changing after a read.
+The requesting conversation can report resumed, completed or blocked
+through `report` on its acknowledged request. Reports appear as agent
+statements on the original request and as notes to the same reviewers.
+They never satisfy a GitHub prerequisite.
+
+A member can enable up to six local notifications for 35 minutes on a
+verified two-way Codex–Claude link. On macOS, `connect/wake.rs` checks the
+account session, process and local inbox peer before a bounded nonblocking
+write. No session credentials or inbound policy overrides. The fixed notice
+contains a fresh request ID. `pickup` returns only that open request to its
+addressed session under normal delivery and acknowledgement checks. A sent
+notice is not evidence that Claude received the request. No automatic retry.
+The room remains the authority for receipt, votes, cancellation and expiry.
+
+After workspace opt-in on macOS, measured CLI versions may start a separate
+`ply-mcp --connect` stdio process. The host checks a private socket's peer
+against the terminal process tree and bundled executable. Claude identity
+uses the account-specific live session file. Codex uses the per-call thread
+metadata in an embedded session. A held request can return one advisory
+outcome. The sidecar acknowledges a flushed response. A lost acknowledgement
+does not cause a retry. No account credentials, new SDK, operating-system
+permissions, durable conversation store or GitHub writes are
+part of this feature. See [Connect validation](plans/CONNECT_VALIDATION.md)
+for compatibility, test boundaries and residual risks.
+
 **Knowledge and liveness (GH #95, ADR 0005):** the pinned right panel and the Live rail are retired; the centre runs to the window's right edge. Knowledge is a temporary centre mode (`CenterMode` `"knowledge"`, sidebar entry, palette, ⌘⇧E) until the Library replaces it. Live sessions (Builder sessions of cards, then the grid's tiles) are listed in the sidebar under the active workspace's Terminals entry through the pure `lib/sessionRows.ts`. Persisted historical `pinnedRightTabs` values still decode and sanitize to `knowledge`; the frontend ignores them.
 
 **Agents (v0.3.0+):** first-class persisted configs. System prompt, prompt template, runtime mode, allowed tools; an optional cron schedule and file-glob / agent-finished triggers still load from old files but, since GH #171, nothing acts on them — an agent runs only when someone starts it. Workspace-scoped (`agents/workspaces/<wsId>/<id>.json`) or project-scoped (`<cwd>/.atelier/agents/<id>.json`). v0.7.4: card-driven runs use card content as the prompt (bypassing the agent's stored template). v0.9.0 G1: oneshot runs spawn with `--output-format stream-json --verbose`; the PTY data listener parses NDJSON to extract text + tokens + cost + model, persists usage on the run record. Since the `claude -p` follow-up to PR #374 a Claude oneshot run is Claude's interactive TUI collected through its transcript (`PtyRegistry::begin_collect` + `CollectRun::wait` on its own thread), whose JSON lines the same parser reads; no cost is reported. v0.9.0 F1: pre-spawn snapshot of the cwd; post-exit diff written to `snapshots/<runId>/changes.json`.
@@ -100,7 +217,7 @@ Tauri 2 desktop app, React frontend in WKWebView, Rust backend talking to the OS
 | `plan_exchange.rs` *(Plan with two AIs, part 1)* | `PlanExchanges` (managed): the one running exchange's driver thread (P2), reading its two lanes every poll: relays each side's final answer (the text after the turn's last tool call, cut at 16,000) only at a relay point (Claude: the turn closed by the transcript, an interrupt or the stuck closer, or settled with the composer idle and still for `stuck_turn`; the composer idle; the text read the same twice), parses the critic's verdict, runs 2 rounds (3 at most; early stop on `Verdict: ready`), re-seeds a fresh session, sends `retry`/`reseed`/`full` on Retry, pauses on any screen (never answered), Stop, the 20-minute net, an archived card, a session ended; quit saves `paused{quit}` (`interrupt_active`, before `ChatRegistry::kill_all`). The line-up: both vendors ready → the card's Builder vendor proposes, the other critiques; one ready → that vendor twice; none → refused. Accept copies the chat files the plan used into the card's attachments (Q4) and writes the card through `KanbanStore::apply_two_ai_plan` (one write: plan, edited mark, `intake_status: Ready`, attachments, `IntakeRecord` with `twoAis`). Guards for others: `build_refusal` (P1, in `advance_card_to_in_progress_staged`), `intake_refusal` (in `intake_start`). No plan gate (Q1: Free). Test env through the `PlanEnv` trait. |
 | `plan_store.rs` *(Plan with two AIs)* | `plan.json` per card beside `chat.json` (schema v1, atomic, serde-default, v0 read as v1, a newer version read and never written, every enum with an `Other`; a stored `running` reads as `paused{quit}`; at most 10 exchanges, the oldest finished go with their `plan-*` folders). |
 | `chat_store.rs` *(card chat)* | `chat.json` per card (schema v1, atomic, serde-default everywhere, v0 read as v1, a newer version never written over): attachments, one `Conversation` per vendor (session id/folder, messages, token usage — never a cost). |
-| `terminal_sessions.rs`, `session_titles.rs` *(Terminals block, unreleased)* | **The record of a workspace's Claude and Codex tiles** (persistence map: `projects/<ws>/terminal_sessions.json`). `commands::pty_spawn` gives a Claude tile `--session-id <uuid>` unless its args name a conversation (`claude_args_with_session`; `--resume <id>` and Codex's `resume <id>` are taken as the id, both interactive — `pty::refuse_print_mode` still guards argv) and calls `record_start` (a conversation the record had continues its row: `resumedFrom`, its name); `pty.rs`'s exit thread calls `record_end`. One process-wide lock (the live PTY → row map); a CLI's files are read outside it. `refresh_title` (IPC `terminal_tile_title`, polled by `store/tileTitles.ts`): follows a `/clear` to the new conversation by Claude Code's own `sessions/<pid>.json` (read only, undocumented — a hint), takes up the one a `--continue` tile is in, gives a Codex tile its session only when no other waiting tile in that folder could own it (`codex_claim`), and takes the best title `session_titles` reads (Claude's `custom-title`/`ai-title`, Codex's `session_index.jsonl` name, else the first message's words — head and tail only, never kept beyond one ≤ 60-character line; never generated: Hard rule 1). A member's name (`terminal_tile_rename`) wins until "Use the automatic name" (`terminal_tile_auto_name`). **Resume…** (`terminal_conversations`): every conversation of the project folder from the last 28 days — Claude by its folder key (`claude_project_key`, every non-alphanumeric character a `-`) and the transcript's own `cwd`, Codex by `session_meta.cwd` and `source: cli` — card worktrees and intakes (`intake::opens_an_intake`) left out; `terminal_resume_check` before a tile opens (a tile already in it, any workspace; another live Claude in it; its folder or transcript gone). **History › Sessions**: `terminal_sessions_history_all`. 1.179.0: a row records the Claude `account` it ran on (`None` = Main); titles, the session watch, Resume and `terminal_resume_check` read that account's folder (`CliHomes::claude_for`), a conversation of a removed account offers no Resume, and `terminal_conversations` reads Main's folder and every account's, each conversation tagged with its account. A fresh Codex tile whose member picked an older session with Codex's own resume claims that session only when it is the only Codex tile in its folder, the tile itself took an Enter and the session grew after it, never one a closing tile was still writing, an intake session or one another tile runs. 1.180.0 (E3): a conversation reached through two account folders (a linked `projects/<key>`) is listed once, by its canonical path; History, *Resume…* and the reopen offer carry `resumeAccount` (response only, never stored), the account it last ran on from every workspace's record (`resume_account_in`, `every_record`), else the first folder that holds it, Main first; a removed account's conversation found in Main's folder resumes on Main. `claude_open_elsewhere` and `conversation_open_anywhere` read every account's `sessions/` (`CliHomes::claude_all`). |
+| `terminal_sessions.rs`, `session_titles.rs` *(Terminals block, unreleased)* | **The record of a workspace's Claude and Codex tiles** (persistence map: `projects/<ws>/terminal_sessions.json`). `commands::pty_spawn` gives a Claude tile `--session-id <uuid>` unless its args name a conversation (`claude_args_with_session`; `--resume <id>` and Codex's `resume <id>` are taken as the id, both interactive — `pty::refuse_print_mode` still guards argv) and calls `record_start` (a conversation the record had continues its row: `resumedFrom`, its name); `pty.rs`'s exit thread calls `record_end`. One process-wide lock (the live PTY → row map); a CLI's files are read outside it. `refresh_title` (IPC `terminal_tile_title`, polled by `store/tileTitles.ts`): follows a `/clear` to the new conversation by Claude Code's own `sessions/<pid>.json` (read only, undocumented — a hint), takes up the one a `--continue` tile is in, gives a Codex tile its session only when no other waiting tile in that folder could own it (`codex_claim`), and takes the best title `session_titles` reads (Claude's `custom-title`/`ai-title`, Codex's `session_index.jsonl` name, else the first message's words — head and tail only, never kept beyond one ≤ 60-character line; never generated: Hard rule 1). A member's name (`terminal_tile_rename`) wins until "Use the automatic name" (`terminal_tile_auto_name`). The optional `awaitingName` flag defaults to false. While the CLI still reports an older custom title, the record keeps the pencil edit across copies and restarts. Seeing the matching name clears the flag. It never schedules a write to the terminal. **Resume…** (`terminal_conversations`): every conversation of the project folder from the last 28 days — Claude by its folder key (`claude_project_key`, every non-alphanumeric character a `-`) and the transcript's own `cwd`, Codex by `session_meta.cwd` and `source: cli` — card worktrees and intakes (`intake::opens_an_intake`) left out; `terminal_resume_check` before a tile opens (a tile already in it, any workspace; another live Claude in it; its folder or transcript gone). **History › Sessions**: `terminal_sessions_history_all`. 1.179.0: a row records the Claude `account` it ran on (`None` = Main); titles, the session watch, Resume and `terminal_resume_check` read that account's folder (`CliHomes::claude_for`), a conversation of a removed account offers no Resume, and `terminal_conversations` reads Main's folder and every account's, each conversation tagged with its account. A fresh Codex tile whose member picked an older session with Codex's own resume claims that session only when it is the only Codex tile in its folder, the tile itself took an Enter and the session grew after it, never one a closing tile was still writing, an intake session or one another tile runs. 1.180.0 (E3): a conversation reached through two account folders (a linked `projects/<key>`) is listed once, by its canonical path; History, *Resume…* and the reopen offer carry `resumeAccount` (response only, never stored), the account it last ran on from every workspace's record (`resume_account_in`, `every_record`), else the first folder that holds it, Main first; a removed account's conversation found in Main's folder resumes on Main. `claude_open_elsewhere` and `conversation_open_anywhere` read every account's `sessions/` (`CliHomes::claude_all`). |
 | `chat_transcript.rs` *(card chat)* | `ClaudeFold`: a Claude TUI transcript folded line by line into chat items, on the top-level `type` only (`api-request-blob` would double messages); unwraps `<pasted_content>`, skips `<synthetic>` resume entries, sidechain/meta/compaction lines; an interrupt ends the turn (no `turn_duration` follows Esc); `<bash-input>` shows as a shell item; images never copied; token usage per message id. |
 | `chat_attachments.rs` *(card chat)* | `prepare` (no write: name — last part only, no control character —, kind by extension + file signature (PNG/JPEG/GIF/WebP magic, `%PDF-`, zip for .docx, UTF-8 text), size limits (image 5 MB, PDF 32 MB, docx 20 MB, text 2 MB), the text read) then `commit` (under the card's lock, which also holds the 50-per-card cap: atomic no-clobber storage via `commands::save_dropped_bytes`, the extracted text). `clean_text` (ESC and other controls out). The Claude message (quoted absolute paths + "Read each one"; the extracted text for a PDF over 10 pages and a .docx) and the Codex input (`localImage` only for real images, re-checked at send; documents inline, capped). |
 | `chat_extract.rs` *(card chat)* | Plyloft's own text extraction, Mac and Windows. **PDFs in a child process**: this binary with `--ply-extract-pdf <in> <out>` (`dispatch`, from `main.rs` via `chat_extract_dispatch`, before the app starts; both paths must be in one `ply-pdf-*` temp folder, the answer written `create_new`; leftover folders removed at launch, `clean_leftovers`), 20 s wall clock and 1 GiB (Windows: a job with a process memory limit, `platform::cap_memory`; Linux: `RLIMIT_AS`; macOS: the child's `ri_phys_footprint` watched through `proc_pid_rusage`), the child bounding itself too (`RLIMIT_CPU`, an alarm, an exit when its parent is gone), its own process group, killed at quit (`kill_active`); the child reads the page count first (`lopdf`) and extracts the first 2000 pages in one pass (`pdf_extract::output_doc` into `PageText`, an `OutputDev` that records page boundaries and stops at the cap; a panic keeps the pages before it), 2 MB of text. .docx with `zip` + `quick-xml` (`word/document.xml`, 64 MB inflate cap), in process. Plain text (UTF-8, no NUL). |
@@ -293,7 +410,7 @@ sequence, freshness, privacy, transport bounds and installation authority.
 | `lib/prReview.ts` *(Challenger on a pull request)* | Pure: what a card that reviews a pull request offers (`reviewOffer`, mirroring `pr_review.rs::review_offer`), its Board word (`prReviewLabel`) and state (`prReviewCardState`: reviewing is Working; not reviewed, new commits, a review that didn't finish, changes asked, a fix ready to push or new commits under it is Needs you, with no live or green dot; approved is Waiting; merged/closed is Done), and when Fix with the Builder, Bring in the new commits (`mergeOffered`) and Push the fixes (`pushOffered`: an unpushed fix built on the head GitHub has) are offered. |
 | `components/PrReviewSheet.tsx` · `components/PrReviewPanel.tsx` *(Challenger on a pull request)* | Board › ⋯ › Review a pull request (the repository's open pull requests or a pasted link, the Challenger's vendor) and the card page's Now for such a card (its pull request and Challenger, the review's sentence, `ChallengerFindings`, Review / Review again, See the diff — `CardReviewPanel` read-only, no line comments, on someone else's pull request — Check GitHub, Open on GitHub, and on the member's own pull request Fix with the Builder, Bring in the new commits, the fix's checks and Push the fixes). The card page shows no result or Ship section for it. |
 | `lib/dialogFocus.ts` *(Part 3 P3-5)* | Shared DOM-only modal focus contract for Discussion, Ship audit, card delete, Knowledge delete, and Knowledge share. A visible-dialog stack owns topmost Escape, native disclosures close before their modal, Tab stays contained, busy dialogs can refuse dismissal, and only a still-visible connected opener regains focus. It carries no product authority or persisted state. |
-| `lib/agentNotifier.ts` *(v0.4.0)* | Subscribed via App.tsx's existing `agent://run-done` handler. Posts a native macOS notification when both the global `behavior.notifyOnAgentDone` and per-agent `notifyOnDone` are true; suppresses for `killed` runs and for `manual` triggers when the main window is focused. **No top-level imports of Tauri plugins** — `@tauri-apps/plugin-notification` is `await import()`'d inside the function on first use; focus check uses vanilla `document.hasFocus()`. This pattern is required for any new file that imports a browser-side plugin module: see post-v0.4.0 white-screen bug in STATUS.md. |
+| `lib/agentNotifier.ts` *(v0.4.0)* | Subscribed via App.tsx's existing `agent://run-done` handler. Posts a native macOS notification when both the global `behavior.notifyOnAgentDone` and per-agent `notifyOnDone` are true; suppresses for `killed` runs and for `manual` triggers when the main window is focused. **No top-level imports of Tauri plugins** — `@tauri-apps/plugin-notification` loads on demand on Windows. The Mac calls the native delivery command. The focus check uses `document.hasFocus()`. This pattern is required for any new file that imports a browser-side plugin module: see post-v0.4.0 white-screen bug in STATUS.md. |
 | `lib/markdown.ts` *(v0.4.0)* | `renderMarkdown(source)` wrapper around `marked` + `dompurify` for the editor preview tab. `isMarkdownPath(path)` extension check is duplicated inline in `EditorPanel.tsx` so this module isn't imported eagerly — it's loaded via `await import("../lib/markdown")` only when the user toggles preview on a `.md` file (post-v0.4.0 fix for a WKWebView eager-import white-screen bug). |
 | `lib/playfulStatus.ts` *(v0.5.0)* | Pure helpers for tile status text. `pickVerb(elapsedMs)` buckets to "Working" / "Cooking" / "Sautéed" / "Churning" / "Crunching" / "Vibing…". `formatElapsed(ms)` → `12s` / `1m 5s` / `2h 3m`. `playfulStatus(elapsed, status)` composes them per status branch. Covered by `/tmp/playfulStatus_test.mjs` (Tier 3) — 43 cases including bucket boundaries (29s / 30s / 119s / 120s / etc.) and defensive negative-elapsed handling. |
 | `lib/tileHeaderStatus.ts` *(GH #70)* | Pure header-chip readiness for claude/codex/shell PTY tiles. `readinessProbe(kind, screen)` → prompt-matcher verdict + the text above the prompt line (glyph-only rows dropped); `foldScan` decides what Terminal's throttled scan counts as activity (busy verdict, verdict turning idle, changed text above the prompt; any output when the shell probe cannot answer); `nextReadiness` folds a scan into the in-memory `Tile.readiness` and restarts the counter when a tile leaves Ready; `tileHeaderStatus(kind, lastOutputAt, matcherIdle, leftReadyAt, now)` → Ready after 2 s idle, else working since `leftReadyAt`. Covered by `src/lib/tileHeaderStatus.test.ts`. |

@@ -83,6 +83,10 @@ pub struct SessionRow {
     /// counts as one the CLI gave — "Use the automatic name" stays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passed_name: Option<String>,
+    /// A pencil edit still waiting to be seen in the CLI transcript. A
+    /// submitted /rename alone doesn't mean the old custom title is gone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub awaiting_name: bool,
     /// QoL 1.168 (block 4, D11): its tile was running when Plyloft quit, at
     /// this time (ms) — what "Reopen the N sessions" offers after a relaunch.
     /// Cleared once the offer is taken or put away, or the conversation is
@@ -411,6 +415,7 @@ pub fn record_start_on(
         title_source: None,
         resumed_from: None,
         passed_name: None,
+        awaiting_name: false,
         open_at_quit: None,
         account,
         extra: Map::new(),
@@ -432,6 +437,9 @@ pub fn record_start_on(
                 row.resumed_from = Some(before.id.clone());
                 row.title = before.title.clone();
                 row.title_source = before.title_source;
+                row.awaiting_name = before.awaiting_name
+                    || (before.account != row.account && before.title_source == Some(TitleSource::User)
+                        && before.passed_name.is_some() && before.passed_name == before.title);
             }
             // QoL 1.168 (D11): resumed, so no longer one to reopen.
             for r in rows.iter_mut().filter(|r| r.kind == row.kind && r.cli_session_id.as_deref() == Some(id)) {
@@ -790,7 +798,7 @@ impl CliHomes {
 /// 1.181.0: `pid` is the PTY's own child; when Claude runs as a process under
 /// it (a launcher on Windows, a relaunch), the file is that process's
 /// ([`resolve_claude_pid`], the tile's folder `cwd`).
-fn claude_current_session(homes: &CliHomes, account: Option<&str>, pid: Option<u32>, cwd: &Path, since: Option<i64>) -> Option<String> {
+pub(crate) fn claude_current_session(homes: &CliHomes, account: Option<&str>, pid: Option<u32>, cwd: &Path, since: Option<i64>) -> Option<String> {
     let sessions = homes.claude_for(account)?.join("sessions");
     let root = pid?;
     // Only a file that is this tile's Claude's (review S2-2: never a stale
@@ -1164,6 +1172,7 @@ pub fn refresh_title(pty_id: &str, pid: Option<u32>, homes: &CliHomes) -> Option
     // "Use the automatic name" nor makes a fresh conversation "named".
     let passed: HashSet<&str> = rows.iter().filter_map(|r| r.passed_name.as_deref()).collect();
     let mut found = session.as_deref().and_then(|id| read_title(homes, row.kind, row.account.as_deref(), id));
+    let observed_name = found.as_ref().and_then(|f| f.renamed.as_deref()).and_then(clean_title);
     if let Some(f) = found.as_mut() {
         if f.renamed.as_deref().is_some_and(|n| passed.contains(n)) {
             f.renamed = None;
@@ -1224,6 +1233,17 @@ pub fn refresh_title(pty_id: &str, pid: Option<u32>, homes: &CliHomes) -> Option
                     next.title_source = known.title_source;
                 }
             }
+            // The original file can already have acknowledged the name when
+            // the copy still has an older custom title. Only look up submissions
+            // on this source conversation, not other tiles with the same label.
+            if continued && next.title_source == Some(TitleSource::User) && next.title.is_some()
+                && rows.iter().any(|r| r.kind == row.kind && r.cli_session_id == row.cli_session_id && r.passed_name == next.title)
+            {
+                next.awaiting_name = true;
+            } else if !continued && conversation_named {
+                // A different named conversation selected with /resume owns its title.
+                next.awaiting_name = false;
+            }
             next.resumed_from = None;
             next.open_at_quit = None;
             next.extra = Map::new();
@@ -1245,12 +1265,18 @@ pub fn refresh_title(pty_id: &str, pid: Option<u32>, homes: &CliHomes) -> Option
             }
         }
         if rows[i].cli_session_id == session {
+            // Read the latest row under the lock. The user can rename the tile
+            // while we're reading the CLI files, or quit before the CLI echoes it.
+            if rows[i].awaiting_name && observed_name.is_some() && observed_name == rows[i].title {
+                rows[i].awaiting_name = false;
+                changed = true;
+            }
             if let Some((title, source)) = &found {
                 // 1.181.0: a continued conversation's title is the one it
                 // came with; only a name the member gives it (a `/rename`
                 // inside Claude) replaces it.
                 let kept = continued && rows[i].title.is_some() && *source != TitleSource::User;
-                if !kept {
+                if !kept && !rows[i].awaiting_name {
                     changed |= set_title(&mut rows[i], title, *source);
                 }
             }
@@ -1284,6 +1310,9 @@ pub fn rename(pty_id: &str, title: &str) -> Result<Option<TileTitle>, String> {
     update(&path, &guard.live_rows(), |rows| {
         let Some(row) = rows.iter_mut().find(|r| r.id == row_id) else { return (false, None) };
         let changed = set_title(row, title, TitleSource::User);
+        if changed {
+            row.awaiting_name = true;
+        }
         (changed, Some(TileTitle::of(row)))
     })
 }
@@ -1318,6 +1347,7 @@ pub fn use_automatic_name(pty_id: &str) -> Result<Option<TileTitle>, String> {
         if changed {
             row.title = None;
             row.title_source = None;
+            row.awaiting_name = false;
         }
         (changed, Some(TileTitle::of(row)))
     })

@@ -35,6 +35,32 @@ function seed() {
 const labels = () => useTiles.getState().byWorkspace[WS].tiles.map((t) => t.label);
 
 describe("automatic tile names (P2)", () => {
+  it("ignores an earlier title reply after a pencil edit and keeps the number on Continue on", async () => {
+    let finish!: (value: unknown) => void;
+    const pending = new Promise((resolve) => { finish = resolve; });
+    renderUi(<div />, { fixtures: {
+      terminal_tile_title: ({ ptyId }: Record<string, unknown>) => ptyId === "pty-0" ? pending : null,
+    } });
+    const [a] = seed();
+    const reading = lookForTileTitles();
+    act(() => {
+      const store = useTiles.getState();
+      store.renameTile(WS, a.id, "Release review");
+      store.markUserLabel(a.id, "Release review");
+      finish({ rowId: "first", title: "Old CLI title", titleSource: "user", cliSessionId: "convo" });
+    });
+    await act(async () => { await reading; });
+    expect(labels()[0]).toBe("Release review");
+    act(() => {
+      useTiles.setState((s) => ({ byWorkspace: { [WS]: { ...s.byWorkspace[WS],
+        tiles: s.byWorkspace[WS].tiles.map((t) => t.id === a.id ? { ...t, status: "done" as const } : t) } } }));
+      useTiles.getState().restartTile(a.id, "continue", { account: "other", cliSessionId: "convo" });
+    });
+    expect(useTiles.getState().byWorkspace[WS].tiles[0]).toMatchObject({
+      label: "Release review", pendingCliRename: "Release review", sessionNumber: a.sessionNumber,
+    });
+  });
+
   it("takes each conversation's title, a shell keeps its own, the same title twice gets · 2", async () => {
     const { tauri } = renderUi(<div />, {
       fixtures: {

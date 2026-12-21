@@ -1011,3 +1011,28 @@ real usage limit. Each step has one action, and its result is in italics.
   not called with the new tile id.
 - **The card offers Continue on back to the first account at once**: the
   usage-limit rule counted an entry written before the new session started.
+
+## Tier 4 — Connect in Terminals (1.182.0)
+
+Use a synthetic workspace and the member's authorised test sessions. Record
+the OS, CLI versions, build and untested paths in the [validation
+log](plans/CONNECT_VALIDATION.md). Keep the existing Compare, PTY shutdown,
+account and migration checks.
+
+1. With Connect off, use Compare and switch workspaces. Turn Connect on,
+   open new sessions, draw a link from the plus sign and cancel the draft.
+   Save a second draft. Check direction, labels, keyboard focus and the
+   pending count across grid, canvas, Messages and Focus.
+2. On supported Mac versions request a review. Check a clarification, a
+   human approval and a refusal with a reason at the requester. Exercise
+   one delegated decision and verify that the next request needs a person.
+   A CLI permission prompt must stay with the person throughout.
+3. Rename a chat with the pencil. Change Claude accounts and return. Verify
+   the name after relaunch in Reopen, Resume and History. Check that the old
+   connection cannot deliver to the new account or a different conversation.
+   Verify that restoring a link does not replay a decision.
+4. Check a long wait and a notification click away from the workspace. Test
+   sleep beyond the deadline, expiry and cancellation. Quit and verify that
+   terminals and companion processes exit. Reopen with no live exchanges.
+5. On Windows and unsupported versions verify manual copy and the absence of
+   automatic delivery. Test the Windows installer on the VM before promotion.

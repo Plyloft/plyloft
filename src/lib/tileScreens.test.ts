@@ -14,6 +14,7 @@ import {
   codexBoxProof,
   codexPickerOpen,
   codexScreenFacts,
+  codexResumePickerOpen,
   codexTurnInBuffer,
   isCodexStartScreen,
   liveScreenFacts,
@@ -24,6 +25,19 @@ import {
 import { claudeTurnEnded, deliveryGate, openTurnStale, type TileFacts } from "./compareView.ts";
 import type { CompareAnswer } from "./compareIpc.ts";
 import { setPlatformForTests } from "./platform.ts";
+
+{
+  const picker = [" Resume a previous session", " Type to search", ...Array(32).fill("   4m ago   Example"),
+    " enter resume   ⌃a archive   esc exit   ⌃c exit   tab focus sort/filter   ←/→ change option",
+    " ⌃o comfortable view   ⌃t transcript   ⌃e expand   ↑/↓ browse", " "];
+  assert.equal(codexResumePickerOpen(picker), true);
+  assert.equal(liveScreenFacts("codex", picker, null).decision, true);
+  assert.equal(codexResumePickerOpen([...picker, "› Ask Codex to do anything", "  GPT-6"]), false);
+  assert.equal(codexResumePickerOpen(picker.slice(1)), false);
+  assert.equal(codexResumePickerOpen(picker.slice(0, -2)), false);
+  assert.equal(codexResumePickerOpen(["› /resume", "  GPT-6"]), false);
+  assert.equal(codexResumePickerOpen([" Resume a previous session", " enter resume  ⌃a archive", " esc exit   ⌃c exit", " ↑/↓ browse"]), true);
+}
 
 const R = "─".repeat(120);
 const D = "╌".repeat(120);
@@ -407,6 +421,26 @@ assert.equal(bad.length, 0, "\n" + bad.join("\n"));
     "  GPT-6.2-Sol default · ~/Library/Application Support/", "  com.mbadv.ply.test/app-tester/sandboxes/compare-1177/", "  app", "  ← for agents · ? for shortcuts",
   ];
   assert.deepEqual(codexScreenFacts(macAfter.length, (i) => macAfter[i]), { turn: false, start: true }, "Mac, after /new, wrapped footer");
+  // Mac, 0.178.0 in Focus. After /new and the worktree choice there
+  // is a local-mode hint between the logo and the empty composer.
+  const head178 = [B, "  >_ OpenAI Codex (v0.178.0)", "     ~/connect-lab", B, ...logo, B];
+  const local = "  Local  ⌃x b cycle";
+  const fresh178 = [...head178, local, B, B, ...box];
+  assert.equal(isCodexStartScreen(fresh178), true, "0.178.0 after /new");
+  // Same local hint at launch on Mac 0.179.0. Reconstruct the banner,
+  // and ensure neither an in-progress draft nor a picker counts as a reset.
+  const head179 = head178.map(row => row.replace("v0.178.0", "v0.179.0"));
+  const fresh179 = [...head179, local, B, B, ...box];
+  assert.deepEqual(codexScreenFacts(fresh179.length, i => fresh179[i]), { turn: false, start: true });
+  assert.equal(isCodexStartScreen([...head179, local, "› draft", B]), false);
+  assert.equal(isCodexStartScreen([...head179, local, "› 1. Use current Git worktree", ...box.slice(1)]), false);
+  assert.equal(isCodexStartScreen([...head178, local, local, ...box]), false, "two hints are unknown");
+  assert.equal(isCodexStartScreen([...head178, local, "  old task", ...box]), false);
+  assert.equal(isCodexStartScreen([...head178, local, ...logo, ...box]), false);
+  assert.equal(isCodexStartScreen([...head178, local, "› 1. Use current Git worktree", ...box.slice(1)]), false);
+  assert.equal(isCodexStartScreen([...head178, local, "› draft", B]), false);
+  assert.equal(isCodexStartScreen([...head178, "• An answer", local, ...box]), false);
+  assert.equal(codexTurnInBuffer(["▸ Worked for 30m 30s • 12:22", B, ...box]), true);
   // Review round 3: a first message taller than the screen, no answer in view.
   assert.equal(
     isCodexStartScreen([...banner, "› Review this plan. Say what is missing.", ...Array(20).fill("  a pasted line of the plan"), B, "  ↑/↓ scroll · q quit"]),

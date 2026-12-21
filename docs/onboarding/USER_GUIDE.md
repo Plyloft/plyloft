@@ -1287,14 +1287,18 @@ Inbox's **⋯ › Recent messages** keeps the last ten, with their
 
 **Sessions in Terminals.** A Claude or Codex session takes its
 conversation's name: the first words you typed, then the AI's own title.
-Rename it with the pencil and your name wins; Plyloft also types
-`/rename <your name>` into Claude or Codex as soon as its input line is
-empty, so `claude --resume` shows it too, and the name goes with the session
-into a fresh conversation after `/clear` and through Continue (a conversation
-you pick up with `/resume` that has a name of its own keeps that name). The
-undo button beside the pencil, **Use the automatic name**, gives the session
-its conversation's name back: its default name at once, then the
-conversation's title. Claude itself keeps showing the last name in its own
+Use the pencil to name a session in Plyloft. That name stays in the grid,
+the sidebar, **Resume…** and History when you switch accounts or reopen the
+session. When several conversations have the same name, **Resume…**
+numbers them in the order shown. **Most recent** appears only if one was
+used later than the others. Check the account and time before pressing
+Enter on the focused row.
+Plyloft also sends `/rename <your name>` at an idle, empty prompt.
+If you quit with a draft in the prompt, the CLI can still show its older name
+after reopening. Plyloft keeps your edit. A fresh conversation after `/clear`
+and a restart with Continue keep the name. A different named conversation
+selected with `/resume` keeps its own. Choose **Use the automatic name**
+beside the pencil to go back to the conversation's title. Claude itself keeps showing the last name in its own
 prompt border. Its header says what it is doing in a card's words:
 **Working · 4m 12s** while it works, **Your turn** when it is done, **Asks
 you something** when it waits for an answer. A session that waits on you
@@ -2055,6 +2059,140 @@ follow the project you're in, not your first card's.
   your project's folder. The AI ones use your own subscription. **New ›
   Resume…** picks up an earlier Claude or Codex conversation of the project
   in a new session.
+- **Connect** opens a canvas over the grid in Plyloft 1.182.0. In Plyloft
+  1.181.0 for Windows, use **Compare** to pass an answer between two sessions.
+  On an Apple Silicon Mac, enable Connect before opening new terminals.
+  The experimental tools support Claude Code 2.1.353 and Codex 0.178.0
+  or 0.179.0. Other CLI versions and existing terminals use manual copy.
+  For a single handoff you can use **Compare** without a link.
+  For ongoing exchanges, choose **New** twice after enabling Connect.
+  On the canvas select each chat that says **Set up in chat**. Choose
+  **Copy setup message**, then **Open chat**. At a free prompt, paste,
+  review and send the message. **Tools ready** counts the chats that have
+  checked in. **Listening** counts those waiting for a message right now.
+  Other chats may still need a turn to receive messages. For the first link,
+  if there is just one other ready chat, **Link with** opens a draft.
+  No link is created until you choose **Create link**.
+  Match a chat by its number in the grid and on the canvas. Numbers are
+  temporary and can change when you reopen the app.
+  When you zoom out, cards keep the name, provider and status visible.
+  Hover over a title for details or select a link to read its activity.
+  The arrow in the middle shows the direction of the pending exchange
+  or the last message. Arrows at the ends show which directions the link allows.
+  Drag a card by its title to move it. To link two sessions,
+  drag the **+** on the right edge of the first card to the middle of the
+  second. You can also click the **+**, then click the other card’s title.
+  Check both names before saving. Press **Esc** to cancel a selection.
+  For a new link, a dashed line marked **Draft** shows the proposed
+  direction. Choose **Direction** and enter a topic. **Create link** turns
+  the draft into a live connection. **Cancel** removes the preview.
+  Use **Focus** for a session or pair.
+  The original terminals keep running behind the canvas.
+- Ask each connected agent to use the **ply_connect** tools to list peers,
+  send updates or receive messages. Linked sessions see names you set with
+  the pencil or the CLI. Automatic titles stay private. To describe a chat’s
+  job, select its card, open **Set a role for this session**, enter a short
+  role and press **Save role**. The role lasts for that session and grants
+  no permissions. Use the peer ID to distinguish chats with the same name.
+- A single objection closes the request and returns the objection to the
+  requester. If all reviewers agree, you decide. **Reject** lets you add
+  an optional reason before **Confirm rejection**. The chat receives that
+  reason when the waiting session is still verified.
+- With one reviewer, select **Delegate advisory decisions** and choose who
+  decides, regardless of which end of the line you drew first. Ask the agent
+  to copy the exact link topic from peers into the topic field and put the
+  question in text. The default is one request. Optionally select
+  **Allow up to 3 requests in 35 minutes**. All three share one deadline, the same requester, reviewer,
+  exact topic and full commit ID. A fourth request waits for you.
+  **End delegation** returns pending decisions to you. Taking over, cancelling
+  or rejecting a delegated request also ends any remaining delegation.
+  Only the committed revision is checked. Review local edits separately.
+  A waiting call can resume directly. For a verified two-way Codex and
+  Claude link on Mac, select the link and press **Wake Claude for reviews**
+  to let new Codex review requests start a turn in Claude. This uses your
+  subscription. The setting allows six notices for up to 35 minutes. Stop
+  notices on the link at any time. A notice already sent may still arrive.
+  Claude can hold or refuse it. A notice carries a request ID, leaving the
+  request itself in Connect. If it stays uncollected, check the terminal
+  and ask Claude to receive it. Other idle sessions need another turn.
+  The wait is cooperative, expires after 35 minutes and grants no command
+  permissions. Sending another prompt while waiting can cancel the request.
+  A receipt confirms forwarding to the terminal, not the agent's decision.
+  If a receipt is uncertain, check with the other session before resending.
+  Continue using Claude’s native messages for ordinary Claude conversations.
+- The grid and arrows distinguish incoming and outgoing messages,
+  requests awaiting pickup and reviews awaiting a reply. **For you** marks
+  a decision that needs your attention. Elapsed time starts when the
+  message was posted. The oldest wait is highlighted after ten minutes.
+  Open **Messages** to check each recipient. A terminal question opens in
+  Focus so you can answer it in the original chat.
+- On a verified two-way link, choose **Add GitHub prerequisite** to wait for
+  CI on an exact commit, a branch pointing at that commit, or a merged pull
+  request with that head commit. Use the GitHub repository of the requesting
+  terminal’s origin. Enter the full 40-character ID of the prerequisite.
+  The work under review can be on a different commit. Ask the agent to
+  request a review with its own full commit ID. These checks apply in both
+  directions and require an agent request. A link can have three checks,
+  a group up to eight in the same repository.
+- **Messages** shows GitHub results separately from opinions. Connect uses
+  the workspace GitHub account or the active GitHub CLI account by default.
+  It reads while the request waits, about once per minute and again before
+  returning approval. Missing evidence keeps the request waiting. A failed
+  final check cancels delivery. A branch check confirms the current tip,
+  without identifying who pushed it. Connect cannot merge or push.
+- After an approved request, the requesting agent can use **report** to
+  tell the same reviewers when work resumes, finishes or gets blocked.
+  Reports are agent statements. A delivery receipt alone never marks work
+  complete. The original deadline and conversation still apply.
+- To receive several messages in Codex, select its card in the canvas.
+  In **Links**, check the incoming sessions under **Timed listening**.
+  Choose **Prepare timed listening**. Use **Copy instructions**, open
+  that Codex session and send the instructions once when it is free.
+  Starting a turn uses your plan. Only **Listening now** confirms that
+  Codex is waiting. **Between calls** means there is no waiting call.
+  Codex must call the tool again after each message. If it ends its turn,
+  check the chat. The window ends after six deliveries or 35 minutes
+  from preparation, whichever comes first. New links stay outside it.
+  **Stop timed listening** ends the window and leaves queued items
+  available for ordinary receipt. Changing a participating link, muting
+  a participant or submitting a new prompt after listening starts can
+  also end the window. An item already handed off cannot be recalled.
+- **Listening** means the session is waiting to receive one message. After
+  delivery, ask it to listen again if needed. If a message is waiting for
+  Codex, use **Open** beside the recipient in **Messages**. This brings
+  the terminal into focus. When the chat is free, ask Codex to receive
+  the message. Opening the chat leaves the prompt untouched.
+  If a Codex session is **outside Connect**, expand the notice and choose
+  **Show terminal** to see which chat changed. After `/new`, open a new
+  terminal and create fresh links for that conversation. In a recognized `/resume`
+  list, press Esc before selecting to keep your links. Pressing Enter
+  retires the old links and cancels pending exchanges, even if you
+  cancel a later folder prompt. To reconnect, close the terminal when
+  ready, choose **New → Resume…** and create new links.
+- **Continue on** cancels exchanges and removes the old links. Finish any
+  setup in Claude. On the canvas, review the sessions, directions and
+  topics and any GitHub prerequisites under **Restore previous links?**. Choose **Restore links** or
+  **Dismiss**. Restored links have manual decisions and wake notices off.
+  If verification is pending, ask the resumed Claude to list its Connect
+  peers. Expired and unavailable links need to be created again.
+  If a switch fails, return to the grid and check which account is active.
+  If the original chat is still running outside Connect, finish your work,
+  exit Claude in that terminal, choose **Continue** and create new links.
+- In the grid, click a session’s waiting badge to see the exchange.
+  Decisions that need you come first, then the oldest wait for that session.
+  On the canvas the bar above the map goes to the first outstanding exchange
+  in the workspace. In **Messages**, choose **New message** to jump past
+  open requests and write a message or ask for reviews.
+  **Review request queued** means the recipient has yet to receive it.
+  **Awaiting review** means the recipient received it and owes a reply.
+- The **Inbox** and sidebar count each request once when it needs your
+  decision, or after ten minutes if it still awaits a reply, check or delivery.
+  Choose **Open in Connect** to see that exchange. With session notifications
+  enabled, Plyloft also sends a reminder at ten minutes if you are away from
+  that workspace. It leaves out names and message text.
+- **Pause all** cancels pending exchanges and revokes delegations and wake notices.
+  **Turn off** clears the workspace's links and messages, as does quitting.
+  Each CLI can retain its own history. Reconnect after switching accounts.
 <!-- tour:terminals.layouts -->
 - **Arrange your sessions**: **More for Terminals** (the **⋯** beside
   **New**) **› Layout** (Auto, Single tile, Split (1×2), Quad (2×2), Six
@@ -2069,6 +2207,7 @@ follow the project you're in, not your first card's.
   **Show**.
 - **Compare Claude and Codex**: with a Claude Code session and a Codex
   session open, **Compare** in Terminals' header adds one line under them.
+  If the canvas covers the bar, **Back to Compare** shows it with your edits intact.
   It says which of the two answered last, and **Pass to Codex →** (or **Pass
   to Claude →**; **⌘⇧Y**, **Ctrl+Shift+Y** on Windows) opens it: choose what
   to ask the other one (**Review this plan**, **Carry it out**, **Check this
@@ -2466,7 +2605,7 @@ in Claude outside Plyloft. Then it closes the session, waits until it has
 really stopped, and opens the same conversation in the same tile on the
 other account. *Now on Work* says it worked; tell Claude to continue. The
 chat keeps its name when it moves: in the tile's header, the sidebar,
-**Resume…** and History, and in Claude's own `/resume` list, where Plyloft
+**Resume…** and History. To update Claude's own `/resume` list, Plyloft
 types `/rename` with that name once, only when Claude's box is empty. If
 Claude is still working, Plyloft asks first (*Claude is still working.
 Continue on Work now?*): the answer being written stops. If Claude has

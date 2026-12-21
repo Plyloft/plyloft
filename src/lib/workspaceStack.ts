@@ -46,6 +46,7 @@ export type StackState = "needs-you" | "failed" | "working" | "limit";
 
 /** Where a click on an item lands. */
 export type StackTarget =
+  | { kind: "connect"; request: string }
   /** The card, open over its Board (a Builder session or a card row). */
   | { kind: "card"; cardId: string }
   /** Terminals with that tile expanded — what the current section's row does. */
@@ -156,6 +157,18 @@ export function stackItems(input: {
   const waitingTiles = new Set<string>();
   const waitingCards = new Set<string>();
   for (const s of input.waiting) {
+    if (s.connect) {
+      // A pending exchange has its own destination. It says nothing about
+      // whether the requester is also working or asking a CLI question.
+      needsItems.push({
+        key: s.id,
+        name: s.where,
+        state: "needs-you",
+        words: waitingWords(s).title,
+        target: { kind: "connect", request: s.connect.request },
+      });
+      continue;
+    }
     // QoL 1.168 (D7): a usage limit is not a "needs you" item (the one
     // count leaves it out), and never "working": it is listed grey.
     if (s.muted) {

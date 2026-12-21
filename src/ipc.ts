@@ -11218,11 +11218,13 @@ export function probePorts(ports: number[]) {
 
 // ── Notifications ──────────────────────────────────────
 
-/**
- * Sends a benign test notification. Used by Settings to trigger the macOS
- * notification permission prompt under user control before agent runs start
- * firing real notifications in the background.
- */
+/** macOS uses the same notification center as Settings. Resolves on
+ * acceptance, without requesting permission or retrying failed sends. */
+export function notificationSend(title: string, body: string) {
+  return invoke<void>("notification_send", { title, body });
+}
+
+/** Sends a benign test notification from Settings. */
 export function notificationSendTest() {
   return invoke<void>("notification_send_test");
 }

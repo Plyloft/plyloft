@@ -225,11 +225,22 @@ mod live_r2 {
         }
     }
 
-    const NPM_EACCES: &str = "echo 'npm error code EACCES'; \
-        echo 'npm error syscall mkdir'; \
-        echo 'npm error path /usr/local/lib/node_modules/@anthropic-ai'; \
-        echo \"npm error Error: EACCES: permission denied, mkdir '/usr/local/lib/node_modules/@anthropic-ai'\"; \
-        exit 243";
+    // Make the failed mkdir independent of any globally installed npm packages.
+    // Pass the path as data so spaces and shell metacharacters stay literal.
+    fn refused_update(h: &Harness) -> RunPlan {
+        let missing = h.dir.join("@anthropic-ai");
+        assert!(!missing.exists());
+        let mut run = plan(
+            ActionId::UpdateClaude,
+            Tool::Claude,
+            r#"printf '%s\n' 'npm error code EACCES' 'npm error syscall mkdir' \
+                "npm error path $FAILED_DIR" \
+                "npm error Error: EACCES: permission denied, mkdir '$FAILED_DIR'"
+            exit 243"#,
+        );
+        run.env.push(("FAILED_DIR".into(), missing.to_str().unwrap().into()));
+        run
+    }
 
     #[test]
     fn a_refused_update_with_the_old_version_answering_is_not_a_success_and_is_kept() {
@@ -241,7 +252,7 @@ mod live_r2 {
             .runner
             .start(
                 &h.handle,
-                plan(ActionId::UpdateClaude, Tool::Claude, NPM_EACCES),
+                refused_update(&h),
                 observer.clone(),
                 fast(),
                 h.emit(),
@@ -255,7 +266,7 @@ mod live_r2 {
         assert_eq!(done.evidence.cause, Some(crate::setup_outcome::Cause::Permissions));
         // The folder it couldn't create isn't there: the one to fix is the
         // folder it was to be made in.
-        assert_eq!(done.evidence.cause_path.as_deref(), Some("/usr/local/lib/node_modules"));
+        assert_eq!(done.evidence.cause_path.as_deref(), Some(h.dir.to_str().unwrap()));
         assert_eq!(done.evidence.version_before.as_deref(), Some("2.0.1"));
         assert_eq!(done.evidence.version_after.as_deref(), Some("2.0.1"));
         assert_eq!(observer.reads.load(Ordering::SeqCst), 2, "before the run and after its look");
@@ -499,7 +510,7 @@ mod live_r2 {
             .runner
             .start(
                 &h.handle,
-                plan(ActionId::UpdateClaude, Tool::Claude, NPM_EACCES),
+                refused_update(&h),
                 Versioned::new(Observed::Yes, &[Some("2.0.1")]),
                 fast(),
                 h.emit(),

@@ -6,6 +6,27 @@
 # ROOT, VERSION, SOURCE_COMMIT, SITE_REPO, SITE_BRANCH, SITE_GUIDE_REL, SITE_GUIDE).
 # Contract: scripts/test-release.sh and scripts/test-release-preflight.sh.
 
+RELEASES_REPO="MatteoB-adv/ply-releases"
+
+# Owner decision for Connect. Tie the exception to the version so that a
+# plain invocation and --publish-only cannot accidentally promote this tag.
+manual_mac_release() { [[ "$VERSION" == 1.182.0 ]]; }
+
+# Check both the release GitHub calls latest and its updater manifest. Only
+# the owner promotes a complete, tested release after the Windows VM walk.
+check_stable_feed() {
+  local tag base
+  tag="$(gh release view --repo "$RELEASES_REPO" --json tagName --jq .tagName)" || return 1
+  [[ "$tag" == v1.181.0 ]] || return 1
+  base="https://github.com/$RELEASES_REPO/releases/download/$tag"
+  gh release download "$tag" --repo "$RELEASES_REPO" --pattern latest.json --output - |
+    jq -es --arg base "$base" '
+      length == 1 and (.[0] |
+        .version == "1.181.0" and
+        (.platforms["darwin-aarch64"] | .url == ($base + "/Plyloft.app.tar.gz") and (.signature | strings | test("[^[:space:]]"))) and
+        (.platforms["windows-x86_64"] | .url == ($base + "/Plyloft_1.181.0_x64-setup.exe") and (.signature | strings | test("[^[:space:]]"))))' >/dev/null
+}
+
 # Reads HEAD's three version files into head_pkg, head_conf and head_cargo.
 head_version_files() {
   head_pkg="$(git show HEAD:package.json 2>/dev/null | jq -r '.version // empty' 2>/dev/null || true)"

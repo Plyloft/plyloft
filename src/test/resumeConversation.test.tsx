@@ -61,6 +61,32 @@ async function openResume(fixtures: Record<string, unknown>) {
 }
 
 describe("New › Resume…", () => {
+  it("uses the focused conversation when focus moves between identical titles before Enter", async () => {
+    const rows = [0, 1, 2].map((i) => ({
+      ...CONVERSATIONS[0], cliSessionId: "copy-" + i, updatedAt: now - (5 + i) * 60_000,
+    }));
+    const r = await openResume({ terminal_conversations: rows, terminal_resume_check: { kind: "ready" } });
+    const options = await screen.findAllByRole("option");
+    await r.user.keyboard("{ArrowDown}{ArrowUp}");
+    expect(document.activeElement).toBe(options[0]);
+    act(() => options[1].focus());
+    expect(document.activeElement).toBe(options[1]);
+    await r.user.keyboard("{Enter}");
+    await waitFor(() => expect(tiles()).toHaveLength(1));
+    expect(r.tauri.callsOf("terminal_resume_check")[0].args.cliSessionId).toBe("copy-1");
+    expect(options[0].textContent).toContain("Most recent of 3");
+    expect(options[1].textContent).toContain("2 of 3");
+  });
+
+  it("never claims a single most recent conversation when the timestamps tie", async () => {
+    const rows = ["one", "two"].map(cliSessionId => ({ ...CONVERSATIONS[0], cliSessionId }));
+    await openResume({ terminal_conversations: rows });
+    const options = await screen.findAllByRole("option");
+    expect(screen.queryByText(/Most recent of/)).toBeNull();
+    expect(options[0].textContent).toContain("1 of 2");
+    expect(options[1].textContent).toContain("2 of 2");
+  });
+
   it("lists each conversation by name, AI and when, and Enter resumes the one picked", async () => {
     const r = await openResume({ terminal_conversations: CONVERSATIONS, terminal_resume_check: { kind: "ready" } });
     const list = await screen.findByRole("listbox", { name: "Conversations" });

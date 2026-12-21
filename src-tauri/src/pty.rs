@@ -586,6 +586,7 @@ fn await_stream_drained(drained_rx: &std::sync::mpsc::Receiver<()>) {
 
 #[derive(Default)]
 pub struct PtyRegistry {
+    pub(crate) connect: crate::connect::Hub,
     /// Shared with a collected session's wait ([`CollectRun`]), which may
     /// run on its own thread (an Agent's oneshot run) and ends its session
     /// here when it stops it.
@@ -1476,12 +1477,13 @@ impl PtyRegistry {
         let env = shell_env::get();
         // The session's own directory: a Builder's worktree, not the checkout
         // its context names.
-        let injection = crate::mcp_launch::inject_session(
+        let mut injection = crate::mcp_launch::inject_session(
             args,
             knowledge_mcp.as_ref(),
             cwd.as_deref().map(std::path::Path::new),
             true,
         )?;
+        let mut connect = crate::connect::Launch::prepare(&self.connect, &id, &intent, &mut injection.args);
         // A card worktree's port block (`worktree_ports`): empty elsewhere.
         // TI-2: a Try session's `PORT` and `BROWSER` with it.
         let ports = crate::try_session::spawn_env(
@@ -1572,6 +1574,9 @@ impl PtyRegistry {
             Self::fail_coordination(&mut reservation, &error);
             return Err(error);
         }
+        if let Some(binding) = connect.as_mut() {
+            binding.start(process_id);
+        }
         self.note_account(&id, account.as_deref(), claude_cwd, &reaped);
         if let Some(dir) = shell_tile_cwd {
             self.shell_tile_cwds.lock().insert(id.clone(), dir);
@@ -1615,6 +1620,7 @@ impl PtyRegistry {
                 let exit = child.wait();
                 // From here the pid is no longer the child's to signal.
                 reaped.store(true, Ordering::SeqCst);
+                drop(connect);
                 // #378 (P3-b): a tile whose process ended keeps no folder busy.
                 tile_cwds.lock().remove(&id);
                 try_sessions.lock().remove(&id);
@@ -1637,6 +1643,9 @@ impl PtyRegistry {
     }
 
     pub fn write(&self, id: &str, data: &[u8]) -> Result<(), String> {
+        if data.contains(&b'\r') || data.contains(&b'\n') || data.contains(&3) {
+            self.connect.submitted(id);
+        }
         let mut guard = self.sessions.lock();
         let session = guard.get_mut(id).ok_or_else(|| "pty not found".to_string())?;
         session
@@ -1788,6 +1797,7 @@ impl PtyRegistry {
     /// running command to end (bounded) before returning — a removal of its
     /// copy comes next.
     pub fn kill_with(&self, id: &str, wait_jobs: bool) -> Result<(), String> {
+        self.connect.end(id);
         self.shell_tile_cwds.lock().remove(id);
         crate::claude_theme::forget(id);
         let was_try = self.try_sessions.lock().remove(id).is_some();
@@ -1857,6 +1867,9 @@ impl PtyRegistry {
         extra: Duration,
         end: impl FnOnce(&mut EndTarget, Duration),
     ) -> Ended {
+        // Continue on may time out. Revoke before the first signal, even if
+        // the old process survives. A replacement gets a fresh binding.
+        self.connect.end(id);
         #[cfg(not(windows))]
         let _ = sessions;
         let started = Instant::now();
@@ -2084,6 +2097,7 @@ impl PtyRegistry {
     pub fn kill_all(&self) {
         // Spawns under way register first; later ones see `closed`.
         let _spawning = self.spawn_gate.write();
+        self.connect.shutdown();
         let mut guard = self.sessions.lock();
         // GH #124: under the same lock `register` checks, so a child is
         // either drained here or killed when it registers.

@@ -188,4 +188,28 @@ pass "app dirty / off main / behind, version files apart, node_modules stale or 
 make_env nokey; rm "$HOME_DIR/.tauri/ply.key"; run_pre; expect_fail "no key" "Updater private key not found"
 pass "a missing updater key: ✗"
 
+# The owner command stays the same, including when rerunning preflight.
+VERSION=1.182.0
+make_env manual
+run_pre
+expect_fail "no stable feed" "Could not verify the stable 1.181.0 feed"
+cat >"$FAKE_BIN/gh" <<'STUB'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "release view") echo v1.181.0 ;;
+  "release download")
+    b=https://github.com/MatteoB-adv/ply-releases/releases/download/v1.181.0
+    jq -n --arg b "$b" '{version:"1.181.0",platforms:{
+      "darwin-aarch64":{url:($b+"/Plyloft.app.tar.gz"),signature:"mac"},
+      "windows-x86_64":{url:($b+"/Plyloft_1.181.0_x64-setup.exe"),signature:"win"}}}' ;;
+  *) exit 64 ;;
+esac
+STUB
+run_pre
+[[ "$RC" == 0 ]] || fail "manual preflight failed: $OUT"
+has "Manual Mac download only. Mac and Windows updates stay on 1.181.0."
+has "$NOTES_LINE"
+pass "1.182.0 preflight requires both stable platforms and reports the manual install"
+
 echo "release-preflight contract: all checks passed"

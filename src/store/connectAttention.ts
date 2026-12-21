@@ -1,0 +1,82 @@
+import { create } from "zustand";
+import { exchangeWaits, summarizeWaits } from "../lib/connectActivity";
+import type { Item } from "../lib/connectIpc";
+import type { WaitingSession } from "../lib/needsYou";
+
+export const CONNECT_DELAY = 10 * 60_000;
+type Row = WaitingSession & { connect: NonNullable<WaitingSession["connect"]> };
+type PeerLabel = { tileId: string; label: string; provider: string };
+
+// One row per exchange, even when several reviewers owe an answer.
+// Keep message bodies, revisions, reviews and account details out of the store.
+export function connectRows(ws: string, items: Item[], peers: Map<string, PeerLabel>, now: number): Row[] {
+  const rows: Row[] = [];
+  for (const item of items) {
+    const sender = peers.get(item.from);
+    const deadline = item.deadline ?? item.created + 35 * 60_000;
+    if (!sender || now < item.created || now >= deadline || item.to.some((p) => !peers.has(p))) continue;
+    if (item.status !== "manual" && now - item.created < CONNECT_DELAY) continue;
+    const waits = exchangeWaits(item);
+    const summary = summarizeWaits(waits, now);
+    if (!summary) continue;
+    const recipients = waits.map((w) => peers.get(w.to)!.label);
+    rows.push({
+      id: "connect:" + item.id,
+      workspaceId: ws,
+      agent: sender.provider === "Claude" ? "Claude" : "Codex",
+      where: sender.label + " → " + recipients.join(", "),
+      since: item.created,
+      target: { kind: "tile", tileId: sender.tileId },
+      connect: { request: item.id, label: summary.label, deadline },
+    });
+  }
+  return rows;
+}
+
+type Attention = {
+  publishedAt: number;
+  byWorkspace: Record<string, Row[]>;
+  publish: (ws: string, rows: Row[]) => void;
+  target: { ws: string; request: string } | null;
+};
+
+export const useConnectAttention = create<Attention>((set) => ({
+  publishedAt: 0,
+  byWorkspace: {},
+  target: null,
+  publish: (ws, rows) => set((s) => {
+    const before = s.byWorkspace[ws];
+    if (!before && !rows.length) return s;
+    if (before && before.length === rows.length && rows.every((r, i) =>
+      r.id === before[i].id && r.where === before[i].where && r.connect.label === before[i].connect.label
+    )) return s;
+    const byWorkspace = { ...s.byWorkspace };
+    if (rows.length) byWorkspace[ws] = rows;
+    else delete byWorkspace[ws];
+    return { byWorkspace, publishedAt: Date.now(), target: s.target?.ws === ws && !rows.some((r) => r.connect.request === s.target?.request)
+      ? null : s.target };
+  }),
+}));
+
+export function currentConnectRows(byWorkspace: Attention["byWorkspace"], now: number) {
+  return Object.values(byWorkspace).flat().filter((s) => now >= s.since && now < s.connect.deadline);
+}
+
+// Record the threshold crossing even if notifications are off or the person
+// is present. Changing settings or switching away should never replay a burst.
+export function connectReminders() {
+  let seen = new Set<string>();
+  return (rows: Row[], now: number, onScreen: string | null) => {
+    const next = new Set<string>();
+    const away = new Map<string, number>();
+    for (const s of rows) {
+      if (now - s.since < CONNECT_DELAY || now >= s.connect.deadline) continue;
+      const key = s.workspaceId + ":" + s.id;
+      if (!seen.has(key) && s.workspaceId !== onScreen)
+        away.set(s.workspaceId, (away.get(s.workspaceId) ?? 0) + 1);
+      next.add(key);
+    }
+    seen = next;
+    return away;
+  };
+}

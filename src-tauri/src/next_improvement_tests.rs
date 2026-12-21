@@ -617,20 +617,37 @@ fn a_pull_request_closed_without_merging_is_forgotten_and_a_taken_name_is_skippe
     refuse_main(&fx);
     let stub = std::sync::Arc::new(StubPrs::default());
     let channel = Channel { git: Plumbing { cwd: fx.path("work") }, prs: Some(Box::new(stub.clone())), device: None };
-    // Another branch already has the first name this one would pick (and
-    // the next second's), at a commit this push can't fast-forward.
-    let now = crate::shared_config::now_millis() / 1000;
+    // The competing clone owns a commit this push cannot fast-forward.
+    // Occupy the actual first candidate between advertisement and update,
+    // even if the drain crosses several wall-clock seconds.
+    use std::os::unix::fs::PermissionsExt;
     let other = fx.path("other");
     std::fs::write(other.join("x.txt"), "moved\n").unwrap();
     git(&other, &["add", "."]);
     git(&other, &["commit", "-q", "-m", "x"]);
-    for ts in [now, now + 1] {
-        git(&other, &["push", "-q", "origin", &format!("HEAD:refs/heads/atelier/config-next-improvement-default-{ts}")]);
-    }
+    let competing_tip = git(&other, &["rev-parse", "HEAD"]);
+    git(&other, &["push", "-q", "origin", "HEAD:refs/heads/collision-seed"]);
+    let hook = fx.path("work/.git/hooks/pre-push");
+    std::fs::write(&hook, r#"#!/bin/sh
+set -eu
+while read -r local_ref local_sha remote_ref remote_sha; do
+    case "$remote_ref" in
+        refs/heads/atelier/config-next-improvement-default-*)
+            stamp=${remote_ref#refs/heads/atelier/config-next-improvement-default-}
+            case "$stamp" in ""|*[!0-9]*) continue ;; esac
+            unset $(git rev-parse --local-env-vars)
+            git -C ../origin.git update-ref "$remote_ref" refs/heads/collision-seed ""
+            ;;
+    esac
+done
+"#).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
     record(&fx.store, &channel.git, WS, None, None, Edit::Save(mine())).unwrap();
     drain_with(&fx.store, &channel, WS, None);
     let head = stub.created.lock().unwrap()[0].1.clone();
-    assert!(head.ends_with("-2"), "a taken name is skipped: {head}");
+    let first = head.strip_suffix("-2").expect("a taken name is skipped");
+    assert_eq!(git(&fx.path("origin.git"), &["rev-parse", first]), competing_tip, "the competing branch is untouched");
+    assert_ne!(git(&fx.path("origin.git"), &["rev-parse", &head]), competing_tip);
     *stub.state.lock().unwrap() = Some(PrState::Closed);
     assert_eq!(drain_with(&fx.store, &channel, WS, None), ["default"]);
     assert!(load_queue(&fx.store, WS).areas.is_empty(), "closed: forgotten");

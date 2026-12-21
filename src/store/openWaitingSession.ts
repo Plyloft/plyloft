@@ -1,8 +1,9 @@
+import { useConnectAttention } from "./connectAttention";
 import type { WaitingSession } from "../lib/needsYou";
 import { usePlanExchange } from "./planExchangeStore";
 import { useTileSeen } from "./tileSeenStore";
 import { useWorkspaces } from "./workspaceStore";
-import { useUi } from "./uiStore";
+import { openCenterMode, useUi } from "./uiStore";
 import { showTile } from "./tileActions";
 import { useBuildBoth } from "./buildBothStore";
 
@@ -12,7 +13,21 @@ export const OPEN_THE_BUILDER = "Open the Builder";
 export const OPEN_SESSION = "Open session";
 
 /** What opening a waiting session needs to know. */
-export type WaitingSessionPlace = Pick<WaitingSession, "workspaceId" | "target" | "question" | "intake" | "episode">;
+export type WaitingSessionPlace = Pick<WaitingSession, "workspaceId" | "target" | "question" | "intake" | "episode" | "connect">;
+
+/** Only a live request can move the user from the Inbox or sidebar. */
+export function openConnectRequest(ws: string, request: string): void {
+  const workspaces = useWorkspaces.getState();
+  if (!workspaces.workspaces.some((w) => w.id === ws)) return;
+  const now = Date.now();
+  const live = useConnectAttention.getState().byWorkspace[ws]?.some(
+    (row) => row.connect.request === request && row.since <= now && now < row.connect.deadline,
+  );
+  if (!live) return;
+  if (workspaces.activeId !== ws) void workspaces.setActive(ws);
+  openCenterMode(ws, "terminals");
+  useConnectAttention.setState({ target: { ws, request } });
+}
 
 /**
  * Open a waiting session: its tile, expanded in Terminals, or its card.
@@ -20,6 +35,7 @@ export type WaitingSessionPlace = Pick<WaitingSession, "workspaceId" | "target" 
  * update's "Waiting: …" line opens a session the same way).
  */
 export function openWaitingSession(s: WaitingSessionPlace): void {
+  if (s.connect) return openConnectRequest(s.workspaceId, s.connect.request);
   const workspaces = useWorkspaces.getState();
   if (workspaces.activeId !== s.workspaceId) void workspaces.setActive(s.workspaceId);
   if (s.target.kind === "card") {

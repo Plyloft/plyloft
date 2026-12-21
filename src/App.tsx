@@ -1,3 +1,4 @@
+import { currentConnectRows, useConnectAttention } from "./store/connectAttention";
 // App root: warms workspaces, wires global IPC/shortcuts, and renders the workspace shell.
 import { useCompare } from "./store/compareStore";
 import { COMPARE_PASS_EVENT, type ComparePassDetail } from "./components/CompareBar";
@@ -1059,7 +1060,10 @@ function App() {
       // QoL 1.168 (Challenger 4): what a burst held, as one banner.
       flushNotifyGate(now, useWorkspaces.getState().activeId);
       // UX P-B Mac walk 1: one card, one row, as the Inbox draws it.
-      const total = attentionCounts(feed, foldWaitingIntoCardRows(waiting, feed, loaded)).total;
+      const total = attentionCounts(feed, [
+        ...foldWaitingIntoCardRows(waiting, feed, loaded),
+        ...currentConnectRows(useConnectAttention.getState().byWorkspace, now),
+      ]).total;
       // v1.154.1 (walk G1), UX P-F: which Builders wait on their CLI's trust
       // question, Claude's bypass warning or its usage limit.
       void pollSessionBlocks(now);

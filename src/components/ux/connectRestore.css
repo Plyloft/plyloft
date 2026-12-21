@@ -1,0 +1,32 @@
+.ux-connect-restore {
+  display: grid;
+  gap: var(--space-xs);
+  padding: var(--space-sm) var(--space-md);
+  border-bottom: 1px solid var(--border);
+  background: var(--raised);
+  font-size: var(--text-sm);
+  max-height: 35%;
+  overflow: auto;
+}
+.ux-connect-restore-head,
+.ux-connect-restore-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+.ux-connect-restore-head {
+  justify-content: space-between;
+}
+.ux-connect-restore-links {
+  margin: 0;
+  padding-inline-start: var(--space-lg);
+  overflow-wrap: anywhere;
+}
+.ux-connect-restore-topic {
+  display: block;
+  color: var(--muted);
+}
+.ux-connect-restore-note {
+  color: var(--muted);
+}

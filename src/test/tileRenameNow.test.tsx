@@ -243,7 +243,9 @@ describe("a member's tile name reaches the CLI", () => {
     };
     await next({});
     expect(pending()).toEqual([null, null]);
-    // /resume inside Claude: a conversation with a name of its own keeps it.
+    // /resume inside Claude: even an unsent pencil edit must stay behind.
+    act(() => useTiles.getState().markUserLabel("t1", "My work"));
+    expect(pending()).toEqual(["My work", null]);
     await next({ rowId: "row-2", followed: true, conversationNamed: true });
     expect(pending()).toEqual([null, null]);
     // /clear: a fresh conversation takes the member's own name, as typed.

@@ -49,15 +49,19 @@ export async function maybeNotifyRunDone(
 // QoL 1.168 (Challenger 3, 4): sessions and cards notify through the one
 // gate (`store/notifyGate.ts`), which calls `sendNative` below.
 
-/**
- * Post one native notification, or nothing. Resolves to whether it was
- * handed to the system — which on the desktop says nothing about whether it
- * was shown (the plugin always says yes); `notification_access` says that. Lazy-loads the plugin so it
- * stays out of the App's initial module graph (earlier versions imported it
- * eagerly and the WKWebView failed to initialize on first launch), and
- * returns silently when permission has not been granted.
- */
+/** True indicates handoff, never proof that the person saw a banner.
+ * The Mac must use the same notification center for access and delivery.
+ * Keep the Windows plugin lazy so it cannot block initial webview setup. */
 export async function sendNative(title: string, body: string): Promise<boolean> {
+  if (!isWindows()) {
+    try {
+      const { notificationSend } = await import("../ipc");
+      await notificationSend(title, body);
+      return true;
+    } catch {
+      return false;
+    }
+  }
   let plugin: typeof import("@tauri-apps/plugin-notification");
   try {
     plugin = await import("@tauri-apps/plugin-notification");

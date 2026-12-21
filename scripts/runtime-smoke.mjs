@@ -161,6 +161,8 @@ try {
             });
           if (cmd === "account_dev_skip_sign_in") return Promise.resolve(false);
           if (cmd === "workspace_cwd_exists") return Promise.resolve(true);
+          // The CLI notice subscriber drains an iterable even on a fresh install.
+          if (cmd === "cli_seen_take") return Promise.resolve([]);
           if (cmd === "agent_list") return Promise.resolve([]);
           if (cmd === "agent_run_list") return Promise.resolve([]);
           if (cmd === "reviewer_list") return Promise.resolve([]);

@@ -1,3 +1,6 @@
+import { useConnect } from "./connect/Workspace";
+import { observeContinueLaunch } from "../store/continueOnActions";
+import { useClaudeChatReadiness } from "../lib/claudeChatReadiness";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useWorkspaces,
@@ -192,7 +195,18 @@ export function TileGrid({ env, workspace }: Props) {
   // 1.177.0 Compare: the relay bar under the grid, on or off for this workspace.
   const compareState = useWsCompare(ws.id);
   const compareOn = compareState.on;
+  const tiles = useTiles(
+    (s) => s.byWorkspace[ws.id]?.tiles ?? EMPTY_ARRAY,
+  );
+  const setExpanded = useTiles((s) => s.setExpanded);
+  const claudeReadiness = useClaudeChatReadiness(tiles, observeContinueLaunch);
+  const connect = useConnect(ws.id, tiles, (id) => { setView("tiles"); setExpanded(ws.id, id ?? null); }, claudeReadiness);
+  const backToGrid = connect.grid;
+  const returnToCompare = compareOn && connect.visible;
   const toggleCompare = () => {
+    backToGrid();
+    // The canvas covers the bar. Returning to it must keep both pairs and any edits.
+    if (returnToCompare) return;
     if (compareOn) closeComposer(ws.id);
     useCompare.getState().setOn(ws.id, !compareOn);
   };
@@ -214,16 +228,16 @@ export function TileGrid({ env, workspace }: Props) {
     const now = new Set(tileIds ? tileIds.split("\u0000") : []);
     const before = seenTiles.current;
     seenTiles.current = now;
-    if (before && [...now].some((id) => !before.has(id))) setView("tiles");
-  }, [tileIds]);
+    if (before && [...now].some((id) => !before.has(id))) { setView("tiles"); backToGrid(); }
+  }, [tileIds, backToGrid]);
   useEffect(() => {
     function onShown(e: Event) {
       const id = (e as CustomEvent<string>).detail;
-      if (useTiles.getState().byWorkspace[ws.id]?.tiles.some((t) => t.id === id)) setView("tiles");
+      if (useTiles.getState().byWorkspace[ws.id]?.tiles.some((t) => t.id === id)) { setView("tiles"); backToGrid(); }
     }
     window.addEventListener(TILE_SHOWN_EVENT, onShown);
     return () => window.removeEventListener(TILE_SHOWN_EVENT, onShown);
-  }, [ws.id]);
+  }, [ws.id, backToGrid]);
   // A4's contract: every warmed workspace mounts its own Terminals, and only
   // the one asked answers.
   useEffect(
@@ -237,9 +251,6 @@ export function TileGrid({ env, workspace }: Props) {
     [ws.id],
   );
 
-  const tiles = useTiles(
-    (s) => s.byWorkspace[ws.id]?.tiles ?? EMPTY_ARRAY,
-  );
   // QoL 1.168 (block 4): the member closed this launch's last tile here.
   const emptied = useTiles((s) => s.byWorkspace[ws.id]?.emptied ?? false);
   const expandedTileId = useTiles(
@@ -256,7 +267,7 @@ export function TileGrid({ env, workspace }: Props) {
   const codexUpdating = useDoctor((s) => s.codexUpdating);
   const addTilesFromTemplate = useTiles((s) => s.addTilesFromTemplate);
   const removeTile = useTiles((s) => s.removeTile);
-  const setExpanded = useTiles((s) => s.setExpanded);
+
   const setLayoutPreset = useWorkspaces((s) => s.setLayoutPreset);
 
   // GH #325: every session that has ended — exited, crashed, errored or
@@ -587,6 +598,11 @@ export function TileGrid({ env, workspace }: Props) {
     label: strongKind === "shell" ? "New shell" : `New ${strongStart.label} session`,
   };
   const showingCopies = view === "copies";
+  useEffect(() => {
+    if (showingCopies || expandedTileId) backToGrid();
+  }, [showingCopies, expandedTileId, backToGrid]);
+  const focusTiles = expandedTileId ? [] : connect.focusTiles;
+  const behind = showingCopies || connect.visible;
   const header = (
     <ModeHeader
       mode="terminals"
@@ -610,15 +626,16 @@ export function TileGrid({ env, workspace }: Props) {
               {`Copies (${copiesShown})`}
             </CBtn>
           )}
+          {!showingCopies && connect.button}
           {(compareOn || tiles.some((t) => t.kind === "claude" || t.kind === "codex")) && (
             <CBtn
               tone="quiet"
               active={compareOn}
               aria-pressed={compareOn}
               onClick={toggleCompare}
-              title={COMPARE_TOGGLE_TITLE}
+              title={returnToCompare ? "Return to the manual comparison under the terminals" : COMPARE_TOGGLE_TITLE}
             >
-              {COMPARE_TOGGLE}
+              {returnToCompare ? "Back to Compare" : COMPARE_TOGGLE}
             </CBtn>
           )}
           <MenuButton
@@ -644,6 +661,8 @@ export function TileGrid({ env, workspace }: Props) {
         {header}
         {showingCopies ? (
           <div className="tile-grid-body">{copiesView}</div>
+        ) : connect.visible ? (
+          <div className="tile-grid-body">{connect.overlay}</div>
         ) : (
         <div className="tile-grid-empty">
           {/* 1.174.0 E7 (T6, G16): one strong-bordered button — Reopen it
@@ -714,6 +733,7 @@ export function TileGrid({ env, workspace }: Props) {
     <main className="tile-grid-wrap">
       {header}
       <ReopenSessionsOffer workspaceId={ws.id} variant="bar" offer={reopenOffer} />
+      {!showingCopies && connect.focusBar}
       {/* 1.180.1: a file a tile's link opened sits on the right of the
           tiles; the body below is always the split's first child, so no
           terminal is ever remounted by it. */}
@@ -722,9 +742,10 @@ export function TileGrid({ env, workspace }: Props) {
       {/* 1.173.0 A3: Copies is drawn over the grid, which stays mounted and
           only hidden — a terminal is never unmounted to show it. */}
       <div
-        className={`tile-grid${expandedTileId ? " expanded-mode" : ""}${showingCopies ? " tile-grid--behind" : ""}`}
-        style={gridStyle}
-        aria-hidden={showingCopies || undefined}
+        className={`tile-grid${expandedTileId ? " expanded-mode" : ""}${behind ? " tile-grid--behind" : ""}`}
+        style={focusTiles.length ? { gridTemplateRows: "1fr", gridTemplateColumns: `repeat(${focusTiles.length}, minmax(0, 1fr))` } : gridStyle}
+        aria-hidden={behind || undefined}
+        inert={behind}
       >
         {/* 2026-09-30 (Challenger minor): one boundary per tile, so a
             tile that fails to draw takes only itself down — the others'
@@ -743,15 +764,21 @@ export function TileGrid({ env, workspace }: Props) {
               tile={tile}
               env={env}
               workspaceCwd={ws.cwd}
-              hidden={Boolean(expandedTileId) && tile.id !== expandedTileId}
-              span={tile.id === lastShown ? span : undefined}
+              connectNumber={connect.enabled && tile.status === "running" ? tile.sessionNumber : undefined}
+              connectBadge={connect.badges.get(tile.id)}
+              connectBadgeLong={connect.badgeLong?.has(tile.id)}
+              claudeReadiness={claudeReadiness.get(tile.id)}
+              onConnect={() => connect.selectTile(tile.id)}
+              hidden={focusTiles.length ? !focusTiles.includes(tile.id) : Boolean(expandedTileId) && tile.id !== expandedTileId}
+              span={!focusTiles.length && tile.id === lastShown ? span : undefined}
               comparePair={pairMarkOf(tile.id)}
               comparePartnerId={comparePartnerOf(tile.id)}
-              order={visualOrder?.get(tile.id)}
+              order={focusTiles.length ? focusTiles.indexOf(tile.id) : visualOrder?.get(tile.id)}
             />
           </CentreErrorBoundary>
         ))}
       </div>
+      {connect.overlay}
       {showingCopies && copiesView}
       {/* 1.177.0 Compare: one line under the tiles, inside the same host, so
           nothing is unmounted; the grid refits by its own ResizeObserver. */}

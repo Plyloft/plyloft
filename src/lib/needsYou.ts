@@ -35,6 +35,7 @@ import { inboxLimitWords } from "./claudeAccountNames.ts";
 
 /** A live session waiting for an answer. */
 export type WaitingSession = {
+  connect?: { request: string; label: string; deadline: number };
   /** Stable while the session waits: `tile:<id>` or `builder:<cardId>`. */
   id: string;
   workspaceId: string;
@@ -437,6 +438,7 @@ export function waitingWords(
    *  accounts are named (more than one). */
   limitAccountName: string | null = null,
 ): { title: string; detail: string } {
+  if (s.connect) return { title: "Connect · " + s.connect.label, detail: s.where };
   const tile = s.target.kind === "tile";
   if (s.question === "usage-limit" && s.agent === "Claude" && limitAccountName) {
     return { title: inboxLimitWords(limitAccountName, s.resetsAt), detail: `In “${s.where}”` };

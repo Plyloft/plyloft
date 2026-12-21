@@ -63,4 +63,39 @@ describe("a live Claude tile's sidebar row", () => {
       vi.useRealTimers();
     }
   });
+
+  it("catches up after Claude setup with no further scan while the window clock is paused", async () => {
+    tauri().allowUnhandled();
+    tauri().fixture("drain_status", { draining: false, startedAt: null });
+    tauri().fixture("ship_pending_count", 0);
+    tauri().fixture("ship_pending_cards", null);
+    tauri().fixture("ship_unverified_count", 0);
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    try {
+      useWorkspaces.setState({ workspaces: [ws], activeId: "a" });
+      useTiles.setState({ byWorkspace: {} });
+      const tile = useTiles.getState().addClaudeTile("a", ws.cwd);
+      useTiles.setState({ byWorkspace: { a: {
+        ...useTiles.getState().byWorkspace.a,
+        tiles: [{ ...tile, ptyId: "pty-setup", status: "running", startedAt: Date.now() - 60_000 }],
+      } } });
+      useTiles.getState().markSetup("a", tile.id, "pty-setup", true);
+      renderUi(<WorkspaceSidebar env={null} />);
+      await nextFrame();
+      act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+      const row = screen.getByRole("button", { name: `${tile.label}, Claude setup needs you` });
+      vi.useFakeTimers();
+      act(() => {
+        useTiles.getState().markSetup("a", tile.id, "pty-setup", false);
+        useTiles.getState().markReadiness("pty-setup", "claude", { lastOutputAt: Date.now(), matcherIdle: true });
+      });
+      expect(row.getAttribute("aria-label")).toBe(`${tile.label}, working`);
+      act(() => { vi.advanceTimersByTime(READY_QUIET_MS + 100); });
+      expect(row.getAttribute("aria-label")).toBe(`${tile.label}, your turn`);
+    } finally {
+      vi.useRealTimers();
+      hidden.mockRestore();
+      act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    }
+  });
 });

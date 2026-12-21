@@ -1,3 +1,4 @@
+import { currentConnectRows, useConnectAttention } from "../store/connectAttention";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { usePageVisible } from "./usePageVisible";
 import { useTiles } from "../store/tileStore";
@@ -86,6 +87,11 @@ export function useReconciledFeed(waiting: readonly WaitingSession[]): InboxFeed
  * after ten quiet seconds, which only a clock can notice.
  */
 export function useNeedsYou(now: number): NeedsYou {
+  const connect = useConnectAttention((s) => s.byWorkspace);
+  // Hidden sidebars stop their display clock. A new Connect decision
+  // must still count immediately, without restarting a background timer.
+  const publishedAt = useConnectAttention((s) => s.publishedAt);
+  const connectNow = Math.max(now, publishedAt);
   const tilesBy = useTiles((s) => s.byWorkspace);
   const builders = useBuilder((s) => s.byCard);
   const trustAsking = useBuilder((s) => s.trustAsking);
@@ -143,10 +149,10 @@ export function useNeedsYou(now: number): NeedsYou {
     });
     // UX P-B Mac walk 1: one card, one row — a waiting Builder's row folds
     // into its card's row when the card speaks for itself.
-    const waiting = [...foldWaitingIntoCardRows(live, feed, liveCards)];
+    const waiting = [...foldWaitingIntoCardRows(live, feed, liveCards), ...currentConnectRows(connect, connectNow)];
     const { byWorkspace, total, needs } = attentionCounts(feed, waiting, branchCleanupCounts(cleanup));
     return { waiting, byWorkspace, total, needs, feed, builderWaiting };
-  }, [live, builderWaiting, liveCards, shownFeed, cleanup]);
+  }, [live, builderWaiting, liveCards, shownFeed, cleanup, connect, connectNow]);
 }
 
 /** A clock for the attention counts: once a second while the window is on

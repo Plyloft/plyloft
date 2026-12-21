@@ -1,4 +1,5 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { headerTurnsReadyAt } from "../lib/tileHeaderStatus";
 import { useShipReadyTotal } from "../store/shipReadyHooks";
 import { openHeaderRelease, useHeaderRelease } from "../store/projectRelease";
 import { useWorkspaces, type Workspace } from "../store/workspaceStore";
@@ -240,7 +241,22 @@ function WorkspaceSection({
   );
   // GH #293: the rows read what the tile headers read; the clock turns a
   // silent tile amber as its header does.
-  const now = useNow();
+  const tick = useNow();
+  const [settledAt, setSettledAt] = useState(0);
+  const now = Math.max(tick, settledAt);
+  // Like Tile, refresh once when a prompt settles without another scan.
+  // The regular ticker pauses in hidden windows. Share one timeout across rows.
+  useEffect(() => {
+    let next = Infinity;
+    for (const tile of tiles) {
+      if (tile.status !== "running") continue;
+      const at = headerTurnsReadyAt(tile.readiness);
+      if (at != null && at > now) next = Math.min(next, at);
+    }
+    if (!Number.isFinite(next)) return;
+    const id = window.setTimeout(() => setSettledAt(Date.now()), Math.max(0, next - Date.now() + 50));
+    return () => window.clearTimeout(id);
+  }, [tiles, now]);
   // CL-7: who is working — the Builder runtimes the attached xterms keep
   // (last output, the prompt scans). Read, never polled: the one-second
   // clock above already redraws these rows.
