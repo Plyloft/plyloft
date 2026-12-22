@@ -7,7 +7,9 @@ import {
   type LayoutPreset,
   type Workspace,
 } from "../store/workspaceStore";
-import { useTiles } from "../store/tileStore";
+import { tilesInGridOrder, useTiles } from "../store/tileStore";
+import { rememberGridOrder } from "../lib/ptySpawnIpc";
+import { useTileReorder } from "./useTileReorder";
 import { Tile } from "./Tile";
 import { CentreErrorBoundary } from "./CentreErrorBoundary";
 import type { ShellEnvInfo } from "../ipc";
@@ -47,14 +49,15 @@ import { listenForFolderChanges } from "../store/folderChanges";
 import { pushToast } from "../store/toastStore";
 import { COPIES_TITLE, NEW_COPY_MENU, NEW_COPY_MENU_HINT } from "../lib/copyWords";
 import { listenForCopies, useCopies, useWorkspaceCopies } from "../store/copiesStore";
-import { useClaudeAccountRows } from "../store/claudeAccountsStore";
+import { weeklyHint } from "../lib/claudeWeeklyUsage";
+import { useClaudeAccountRows, useWeeklyUsage } from "../store/claudeAccountsStore";
 import { newSessionChoices } from "../lib/claudeAccountNames";
 
 /** 1.174.0 E6 (T11, P23): what New › Codex chat lacks, under its name. The
  *  rest (Throw away doesn't wait for it, the Inbox doesn't reopen it) is in
  *  the guide. */
 export const CODEX_CHAT_MENU_HINT =
-  "A chat view with fewer features: it takes no files, and isn't counted in Same folder warnings.";
+  "No file drops or Same folder warnings.";
 
 /** 1.174.0 E5 (P22, D5 b): Terminals names the keys that work with the
  *  cursor in a terminal — on Windows Ctrl+Alt+T for a new tile, Ctrl+Shift
@@ -179,8 +182,9 @@ export function TileGrid({ env, workspace }: Props) {
   // Terminals block P4: New › Resume….
   const [resumeOpen, setResumeOpen] = useState(false);
   const canResume = Boolean(env?.claudePath || env?.codexPath);
-  // 1.179.0 (C2): New's "Claude on {name}" entries.
+  // 1.179.0 (C2): New's Claude accounts.
   const accountRows = useClaudeAccountRows();
+  const weekly = useWeeklyUsage();
   // QoL 1.168 (D3): ⌘T's hint sits beside the kind it opens.
   const defaultKind = useDefaultNewTileKind(env);
   // 1.173.0 A3: New › In a new copy… (and A4's "Same folder" popover) opens
@@ -362,13 +366,17 @@ export function TileGrid({ env, workspace }: Props) {
     <CopiesView workspaceId={ws.id} env={env} onShowTerminals={() => setView("tiles")} />
   );
 
-  const resumeSheet = resumeOpen ? (
+  const reopenOffer = useReopenOffer(ws.id, env);
+  const choice = reopenOffer.choice;
+  const resumeSheet = resumeOpen || choice ? (
     <ResumeConversationSheet
       workspaceId={ws.id}
       workspaceName={ws.name}
       cwd={ws.cwd}
       env={env}
-      onClose={() => setResumeOpen(false)}
+      key={choice?.id ?? "resume"}
+      recovery={choice ? { title: choice.title, onChosen: reopenOffer.chosen } : undefined}
+      onClose={() => { reopenOffer.cancelChoice(); setResumeOpen(false); }}
     />
   ) : null;
 
@@ -430,10 +438,22 @@ export function TileGrid({ env, workspace }: Props) {
     const p = wholePairs.find((x) => x.claudeId === id || x.codexId === id);
     return p ? (p.claudeId === id ? p.codexId : p.claudeId) : null;
   };
-  const visualOrder =
+  const manual = useTiles((s) => s.byWorkspace[ws.id]?.gridOrder);
+  const ordered = tilesInGridOrder(tiles, manual);
+  // Capture the ordinary grid, never Compare's temporary pair ordering.
+  // Identical signatures avoid IPC on terminal output and title updates.
+  const gridKey = JSON.stringify(ordered.flatMap(t =>
+    t.ptyId && t.status === "running" && !t.pendingClose &&
+      (t.kind === "claude" || t.kind === "codex") ? [t.ptyId] : []));
+  useEffect(() => {
+    const ids: string[] = JSON.parse(gridKey);
+    if (ids.length > 1) void rememberGridOrder(ws.id, ids).catch(() => {});
+  }, [ws.id, gridKey]);
+  const pairOrder =
     twoPairs && (ws.layoutPreset ?? "auto") === "auto" && !expandedTileId
       ? pairTileOrder(tiles.map((t) => ({ id: t.id, place: tilePlace(ws.id, t.cwd) })), paired)
       : null;
+  const visualOrder = pairOrder ?? (manual ? new Map(ordered.map((t, i) => [t.id, i])) : null);
   // The span goes to the tile drawn last.
   const lastShown = visualOrder ? [...visualOrder.entries()].find(([, i]) => i === tiles.length - 1)?.[0] : tiles[tiles.length - 1]?.id;
   const gridStyle = expandedTileId
@@ -452,19 +472,25 @@ export function TileGrid({ env, workspace }: Props) {
   // Shell — then Codex chat, which says what it lacks (P23, D9b).
   const newItems: MenuItem[] = [];
   if (env?.claudePath) {
-    newItems.push({
-      label: "Claude",
-      shortcut: keysHere(defaultKind === "claude" ? "newShell" : "newClaude"),
-      onSelect: onAddClaude,
-    });
-    // 1.179.0 (C2): with more than one Claude account, one entry per
-    // account, Main included (C3); plain Claude keeps starting on the
-    // account for new sessions.
-    for (const choice of newSessionChoices(accountRows)) {
-      newItems.push({
-        label: choice.label,
-        onSelect: () => showNewTile(useTiles.getState().addClaudeTile(ws.id, ws.cwd, { account: choice.account })),
-      });
+    const shortcut = keysHere(defaultKind === "claude" ? "newShell" : "newClaude");
+    const choices = newSessionChoices(accountRows);
+    if (!choices.length) {
+      newItems.push({ label: "Claude", shortcut, onSelect: onAddClaude });
+    } else {
+      newItems.push({ heading: "Claude accounts" });
+      for (const choice of choices) {
+        newItems.push({
+          label: choice.label,
+          hint: weeklyHint(weekly.get(choice.account), Date.now()),
+          profile: {
+            id: choice.account,
+            detail: [choice.isDefault && "Default", choice.signedOut && "Signed out"].filter(Boolean).join(" · "),
+          },
+          shortcut: choice.isDefault ? shortcut : undefined,
+          onSelect: () => showNewTile(useTiles.getState().addClaudeTile(ws.id, ws.cwd, { account: choice.account })),
+        });
+      }
+      newItems.push({ heading: "Other sessions" });
     }
   }
   if (env?.codexPath) {
@@ -486,15 +512,16 @@ export function TileGrid({ env, workspace }: Props) {
   }
   // Terminals block P4: an earlier Claude or Codex conversation of this
   // project, in a new session.
+  newItems.push({ heading: "More ways to start" });
   if (canResume) {
     newItems.push({ label: "Resume…", shortcut: keysHere("resume"), onSelect: () => setResumeOpen(true) });
   }
-  newItems.push("divider", {
+  newItems.push({
     label: "Several sessions at once…",
     onSelect: () => setLayoutPickerOpen(true),
   });
   // 1.173.0 A3: a terminal in its own copy of the project.
-  newItems.push("divider", {
+  newItems.push({
     label: NEW_COPY_MENU,
     hint: NEW_COPY_MENU_HINT,
     tour: "terminals-new-copy",
@@ -545,7 +572,6 @@ export function TileGrid({ env, workspace }: Props) {
   }
   // 1.174.0 E7: the empty page's ways to start. Read once here, so the offer
   // above the grid and the empty page's first row are the same offer.
-  const reopenOffer = useReopenOffer(ws.id, env);
   const reopening = reopenOffer.offered.length > 0;
   // Round 1: after Not now the page says "No sessions open." — a session was
   // there — not the first-use words.
@@ -603,6 +629,9 @@ export function TileGrid({ env, workspace }: Props) {
   }, [showingCopies, expandedTileId, backToGrid]);
   const focusTiles = expandedTileId ? [] : connect.focusTiles;
   const behind = showingCopies || connect.visible;
+  const canMove = tiles.length > 1 && !behind && !focusTiles.length && !expandedTileId &&
+    !pairOrder && !tiles.some((t) => t.pendingClose);
+  const reorder = useTileReorder(ws.id, canMove ? ordered.map((t) => t.id) : [], cols);
   const header = (
     <ModeHeader
       mode="terminals"
@@ -742,6 +771,8 @@ export function TileGrid({ env, workspace }: Props) {
       {/* 1.173.0 A3: Copies is drawn over the grid, which stays mounted and
           only hidden — a terminal is never unmounted to show it. */}
       <div
+        onPointerDown={reorder.onPointerDown}
+        onKeyDown={reorder.onKeyDown}
         className={`tile-grid${expandedTileId ? " expanded-mode" : ""}${behind ? " tile-grid--behind" : ""}`}
         style={focusTiles.length ? { gridTemplateRows: "1fr", gridTemplateColumns: `repeat(${focusTiles.length}, minmax(0, 1fr))` } : gridStyle}
         aria-hidden={behind || undefined}
@@ -750,7 +781,7 @@ export function TileGrid({ env, workspace }: Props) {
         {/* 2026-09-30 (Challenger minor): one boundary per tile, so a
             tile that fails to draw takes only itself down — the others'
             terminals stay mounted. The Terminals host's is the last resort. */}
-        {tiles.map((tile) => (
+        {tiles.map((tile, index) => (
           <CentreErrorBoundary
             key={tile.id}
             view={tile.label}
@@ -765,8 +796,8 @@ export function TileGrid({ env, workspace }: Props) {
               env={env}
               workspaceCwd={ws.cwd}
               connectNumber={connect.enabled && tile.status === "running" ? tile.sessionNumber : undefined}
+              position={canMove ? { index: visualOrder?.get(tile.id) ?? index, count: tiles.length } : undefined}
               connectBadge={connect.badges.get(tile.id)}
-              connectBadgeLong={connect.badgeLong?.has(tile.id)}
               claudeReadiness={claudeReadiness.get(tile.id)}
               onConnect={() => connect.selectTile(tile.id)}
               hidden={focusTiles.length ? !focusTiles.includes(tile.id) : Boolean(expandedTileId) && tile.id !== expandedTileId}

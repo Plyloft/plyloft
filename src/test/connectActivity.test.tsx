@@ -50,6 +50,7 @@ describe("Connect exchange visibility", () => {
     expect(summarizeWaits(waits, now)).toMatchObject({
       label: "1 review · 1 queued request",
       age: "10m 0s",
+      compactAge: "10m",
       long: true,
     });
     expect(activityDetail(waits, (id) => id, now)).toContain(
@@ -86,6 +87,7 @@ describe("Connect exchange visibility", () => {
     expect(summarizeWaits(waits, 6_500)).toMatchObject({
       label: "1 review · 1 queued request · 1 message",
       age: "oldest 6s",
+      compactAge: "6s",
     });
     expect(activityDetail(waits, (id) => id, 6_500)).toContain(
       "a to receive message",

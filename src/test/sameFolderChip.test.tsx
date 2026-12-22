@@ -497,11 +497,14 @@ describe("the tile header at 1280 × Quad with Same folder and a trust question 
     expect(short.textContent).toBe("Same folder");
     expect(short.getAttribute("aria-hidden")).toBe("true");
     expect(chip.querySelector(".tile-chip-dot")).toBeTruthy();
-    // The status, then the actions, both direct children of the header.
+    // The status and actions stay together before the folder details.
     const kids = [...header.children];
     const status = header.querySelector(".tile-status") as HTMLElement;
     const actions = header.querySelector(".tile-actions") as HTMLElement;
-    expect(kids.indexOf(status)).toBeGreaterThan(kids.indexOf(chip));
+    const context = header.querySelector(".tile-context") as HTMLElement;
+    expect(context.contains(chip)).toBe(true);
+    expect(kids.indexOf(status)).toBeGreaterThanOrEqual(0);
+    expect(kids.indexOf(context)).toBeGreaterThan(kids.indexOf(actions));
     expect(kids.indexOf(actions)).toBe(kids.indexOf(status) + 1);
     expect(within(actions).getByRole("button", { name: "Expand tile" })).toBeTruthy();
     expect(within(actions).getByRole("button", { name: "Close tile" })).toBeTruthy();

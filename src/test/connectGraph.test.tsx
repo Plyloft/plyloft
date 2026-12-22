@@ -93,6 +93,42 @@ describe("Connect session map", () => {
     expect(screen.getByText("Working")).toBeTruthy();
   });
 
+  it("traces pending requests independently of the allowed directions and last reply", () => {
+    const p = props();
+    const [back, out] = p.edges;
+    const { container, rerender } = renderUi(<ConnectGraph {...p} />);
+    const flows = () => [...container.querySelectorAll(".ux-connect-graph-flow")];
+    expect(flows().map((g) => g.getAttribute("data-direction"))).toEqual(["reverse", "forward"]);
+    for (const flow of flows()) {
+      const route = flow.parentElement!.querySelector(".ux-connect-graph-wire-line")!;
+      expect(route.getAttribute("marker-start")).toBe(route.getAttribute("marker-end"));
+      expect(flow.getAttribute("aria-hidden")).toBe("true");
+      for (const trace of flow.querySelectorAll("path")) {
+        expect(trace.getAttribute("d")).toBe(route.getAttribute("d"));
+      }
+    }
+
+    const both = [...back.waits, ...link("ba", "a", "b", "a").waits];
+    rerender(<ConnectGraph {...p} edges={[
+      { ...back, waits: both, activity: summarizeWaits(both, 2000), lastFrom: undefined },
+      { ...out, paused: true },
+    ]} />);
+    expect(flows()).toHaveLength(1);
+    expect(flows()[0].getAttribute("data-direction")).toBe("alternate");
+    // Requests in both directions keep a static cue. The paused link has none.
+    expect(container.querySelectorAll(".ux-connect-graph-last-direction")).toHaveLength(1);
+
+    rerender(<ConnectGraph {...p} edges={[
+      { ...link("ab", "a", "b"), lastFrom: "b" },
+      { ...link("ac", "a", "c"), both: false },
+    ]} />);
+    expect(flows()).toHaveLength(0);
+    expect(container.querySelectorAll(".ux-connect-graph-last-direction")).toHaveLength(1);
+    const oneWay = container.querySelectorAll(".ux-connect-graph-wire-line")[1];
+    expect(oneWay.hasAttribute("marker-start")).toBe(false);
+    expect(oneWay.hasAttribute("marker-end")).toBe(true);
+  });
+
   it("paints activity above all wire targets without duplicating keyboard stops", async () => {
     const p = props();
     const { user, container } = renderUi(<ConnectGraph {...p} />);
@@ -302,6 +338,24 @@ describe("Connect session map", () => {
     await user.click(screen.getByRole("button", { name: "Zoom to 100%" }));
     expect(card.closest("[data-overview=true]")).toBeNull();
     expect(screen.getByRole("button", { name: "Connect Coordinator" })).toBe(plus);
+  });
+
+  it("makes a distant session readable without changing links or opening Focus", async () => {
+    const p = props();
+    const nodes = Array.from({ length: 15 }, (_, i) => ({ ...p.nodes[0], id: String(i), name: "Lab " + i }));
+    const { user, container } = renderUi(<ConnectGraph {...p} nodes={nodes} selected="14" edges={[]} />);
+    const percent = screen.getByRole("button", { name: "Zoom to 100%" });
+    const fit = percent.textContent;
+    expect(parseInt(fit!)).toBeLessThan(72);
+    await user.dblClick(screen.getByRole("button", { name: "Select Lab 14" }));
+    expect(percent.textContent).toBe("100%");
+    expect(container.querySelector('[data-connect-node="14"]')?.classList.contains("ux-connect-is-expanded")).toBe(true);
+    expect(p.onSelect).toHaveBeenCalledWith("14");
+    expect(p.onLink).not.toHaveBeenCalled();
+    expect(p.onFocus).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Fit canvas" }));
+    expect(percent.textContent).toBe(fit);
+    expect(container.querySelectorAll("[data-connect-node]")).toHaveLength(15);
   });
 
   it("renders all 15 sessions and ignores stale links to closed sessions", () => {

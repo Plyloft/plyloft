@@ -5,7 +5,7 @@ import { useClaudeAccountRows } from "../../store/claudeAccountsStore";
 import { accountName } from "../../lib/claudeAccountNames";
 import { connectControl, linkPaused, type ConnectAction, type ConnectState, type Item } from "../../lib/connectIpc";
 import { setConnectWaits } from "../../lib/connectWaiting";
-import { activityDetail, directionLabel, exchangeWaits, nextStep, outstanding, requestAge, summarizeWaits, useConnectClock } from "../../lib/connectActivity";
+import { type ConnectTileBadge, activityDetail, directionLabel, exchangeWaits, nextStep, outstanding, requestAge, summarizeWaits, useConnectClock } from "../../lib/connectActivity";
 import { ConnectGraph, type GraphNode, type GraphEdge, type LinkPreview } from "./Graph";
 import type { ClaudeChatReadiness } from "../../lib/claudeChatReadiness";
 import { tileQuestionWords } from "../../lib/tileStatusLine";
@@ -206,8 +206,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     if (mode === "focus" && !focusing) grid();
   }, [mode, focusing, grid]);
 
-  const badges = new Map<string, string>();
-  const badgeLong = new Set<string>();
+  const badges = new Map<string, ConnectTileBadge>();
   const terminals = new Map<string, string>();
   const nodes: GraphNode[] = peers.map((p) => {
     const tile = live.get(p.pty)!;
@@ -249,12 +248,27 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
               : p.capable
                 ? "Set up in chat"
                 : "Manual copy";
-    if (enabled && (paused || activity || incoming || links.length || listening))
-      badges.set(
-        tile.id,
-        activity && !paused ? `${direction} · ${activity.shortLabel} · ${activity.age}` : paused || incoming || linksPaused || listening || window ? status : linked + (linked === 1 ? " link" : " links"),
-      );
-    if (activity?.long && !paused) badgeLong.add(tile.id);
+    const trialLabel = p.trial ? "Trial · " : "";
+    if (enabled && activity && !paused) {
+      // Keep the oldest wait visible even when multiple phases share a tile.
+      const summary = activity.phases.length === 1
+        ? activity.shortLabel
+        : activity.phases.includes("decision")
+          ? "Your decision"
+          : `${activity.count} open`;
+      badges.set(tile.id, {
+        label: `${trialLabel}${direction} · ${summary}`,
+        age: activity.compactAge,
+        detail: `${trialLabel}${direction} · ${activity.shortLabel} · ${activity.age}`,
+        long: activity.long,
+      });
+    } else if (enabled && (paused || incoming || links.length || listening || p.trial)) {
+      badges.set(tile.id, {
+        label: trialLabel + (paused || incoming || linksPaused || listening || window || !linked
+          ? status
+          : linked + (linked === 1 ? " link" : " links")),
+      });
+    }
     const activeRequest = nodeWaits[0];
     const detail = (needsPerson || undefined) ??
       request?.text ??
@@ -266,7 +280,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
       id: p.id,
       name: tile.label,
       sessionNumber: tile.sessionNumber,
-      provider: p.provider,
+      provider: p.trial ? `${p.provider} (Trial)` : p.provider,
       account: p.provider === "Claude" ? (accountName(rows, p.account) ?? "") : "",
       paused,
       ready: p.ready && !linksPaused && !needsPerson,
@@ -307,8 +321,9 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     onDraft(null);
     setPanel(true);
   };
-  const onEdge = (id: string) => {
+  const onEdge = (id: string | null) => {
     chooseEdge(id);
+    if (id === null) select(null);
     onDraft(null);
     setPanel(true);
   };
@@ -325,7 +340,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     const node = nodes.find(n => n.id === id);
     return node?.sessionNumber == null ? peerName(id) : `#${node.sessionNumber} ${node.name}`;
   });
-  const selectedNode = nodes.some((n) => n.id === selected) ? selected : (nodes[0]?.id ?? null);
+  const selectedNode = nodes.some((n) => n.id === selected) ? selected : (liveEdges.length ? null : nodes[0]?.id ?? null);
   const [messageSelection, showMessages] = useState(0);
   const [reveal, setReveal] = useState<{ request: string } | null>(null);
   // Only a deliberate jump may focus a card. Polling, tab changes and
@@ -418,7 +433,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     enabled || visible ? (
       <div className="ux-connect-workspace" hidden={!visible} inert={!visible}>
         <div className="ux-connect-strip">
-          <strong>Orchestration</strong>
+          <strong>Connect</strong>
           <span className="ux-connect-caption" role="status">
             {!enabled ? "Setup" : state.paused
               ? "Paused"
@@ -473,8 +488,14 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
               <div key={tile.id} className="ux-connect-excluded-row">
                 <span>
                   {tile.connectResumePty === tile.ptyId
-                    ? `Codex resume selected in ${tile.label}. To reconnect, close this terminal when ready, then choose New → Resume… and create new links.`
-                    : `Codex changed conversations in ${tile.label}. Open a new terminal to use Connect with this conversation.`}
+                    ? `Codex resume selected in ${tile.label}. `
+                    : `Codex changed conversations in ${tile.label}. `}
+                  {tile.cliSessionId
+                    ? "The conversation is identified. Previous links are closed. "
+                    : tile.connectResumePty === tile.ptyId
+                      ? "The previous links are closed. The name may take a minute to appear. "
+                      : "The previous links are closed. Start the new conversation before resuming it. "}
+                  To reconnect, close this terminal when ready, then choose New → Resume… and create new links.
                 </span>
                 <CBtn size="sm" aria-label={`Show terminal${tile.sessionNumber != null ? ` #${tile.sessionNumber}` : ""} · ${tile.label}`}
                   onClick={() => { grid(); showGrid(tile.id); }}>
@@ -548,7 +569,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
             <CBtn tone="accent" disabled={busy} onClick={() => void act({ op: "enable", enabled: true })}>
               Enable Connect here
             </CBtn>
-            <p className="ux-connect-intro-note">Connect tools on Mac require Claude Code 2.1.353 or Codex 0.178.0 or 0.179.0.</p>
+            <p className="ux-connect-intro-note">Connect tools need a compatible version of Claude Code or Codex on Mac. Select a manual chat on the canvas to see its version and options.</p>
             <p className="ux-connect-one-off"><strong>Sharing one answer?</strong> Use Compare to select or edit a reply before passing it between Claude and Codex. No link needed.</p>
           </div>
         ) : (
@@ -601,7 +622,6 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     open,
     focusTiles: focusing ? focusTiles : [],
     badges,
-    badgeLong,
     selectTile,
     focusBar: focusing ? (
       <div className="ux-connect-strip">

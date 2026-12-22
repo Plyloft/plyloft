@@ -1,15 +1,16 @@
 // 1.179.0 (C2): with a second Claude account, a session names the account it
-// runs on — the tile header, New's "Claude on {name}", History's rows, the
+// runs on — the tile header, New’s account group, History's rows, the
 // Inbox's usage limit — and with Main alone nothing of it shows. (The card's
 // Run step is in cardPage.test.tsx.)
 import { describe, expect, it, vi } from "vitest";
 import { TileGrid } from "../components/TileGrid";
 import { HistorySessions } from "../components/HistorySessions";
+import { useClaudeAccounts } from "../store/claudeAccountsStore";
 import { useTiles } from "../store/tileStore";
 import { useWorkspaces, type Workspace } from "../store/workspaceStore";
 import { sessionBlocksFrom } from "../lib/sessionBlock";
 import { waitingSessions, waitingWords } from "../lib/needsYou";
-import type { ShellEnvInfo, TerminalConversation, TerminalHistorySession, TerminalSession } from "../ipc";
+import type { ClaudeAccountRow, ShellEnvInfo, TerminalConversation, TerminalHistorySession, TerminalSession } from "../ipc";
 import { resetReopenForTests, useReopen } from "../store/reopenStore";
 import { act, renderUi, screen, waitFor, within } from "./render";
 
@@ -49,8 +50,8 @@ const env: ShellEnvInfo = {
   probeError: null,
 };
 
-const MAIN = { id: null, name: "Main", signedIn: "yes", isCurrent: true, folder: null };
-const WORK = { id: "acct0001", name: "Work", signedIn: "yes", isCurrent: false, folder: "/Users/someone/work" };
+const MAIN: ClaudeAccountRow = { id: null, name: "Main", signedIn: "yes", isCurrent: true, folder: null };
+const WORK: ClaudeAccountRow = { id: "acct0001", name: "Work", signedIn: "yes", isCurrent: false, folder: "/Users/someone/work" };
 const TWO = { ai_accounts_list: [MAIN, WORK] };
 
 const tiles = () => useTiles.getState().byWorkspace[ws.id]?.tiles ?? [];
@@ -72,6 +73,9 @@ describe("a Claude tile's header", () => {
       return el!;
     });
     expect(chip.textContent).toBe("Claude · Work");
+    expect(chip.closest(".tile-context")).toBeTruthy();
+    expect(chip.getAttribute("aria-label")).toBe("Claude · Work");
+    expect(chip.classList.contains("tile-chip--folder")).toBe(false);
     expect(chip.getAttribute("title")).toBe("This session runs on your Claude account Work.");
     // A tile on Main, once its title says so, names Main.
     act(() => {
@@ -98,16 +102,16 @@ describe("a Claude tile's header", () => {
   });
 });
 
-describe("New › Claude on {name}", () => {
+describe("New › Claude accounts", () => {
   it("offers one entry per account and spawns the tile on the one picked", async () => {
     seen.props = [];
     const r = grid(TWO);
     await waitFor(() => expect(r.tauri.callsOf("ai_accounts_list").length).toBeGreaterThan(0));
     await r.user.click(screen.getByRole("button", { name: "New" }));
     const menu = screen.getByRole("menu", { name: "New session" });
-    await waitFor(() => expect(within(menu).getByRole("menuitem", { name: /^Claude on Work/ })).toBeTruthy());
-    expect(within(menu).getByRole("menuitem", { name: /^Claude on Main/ })).toBeTruthy();
-    await r.user.click(within(menu).getByRole("menuitem", { name: /^Claude on Work/ }));
+    await waitFor(() => expect(within(menu).getByRole("menuitem", { name: /^Work/ })).toBeTruthy());
+    expect(within(menu).getByRole("menuitem", { name: /^Main/ })).toBeTruthy();
+    await r.user.click(within(menu).getByRole("menuitem", { name: /^Work/ }));
     await waitFor(() => expect(tiles()).toHaveLength(1));
     expect([tiles()[0].kind, tiles()[0].account]).toEqual(["claude", "acct0001"]);
     // What its spawn asks for (`pty_spawn`'s `account`).
@@ -120,25 +124,101 @@ describe("New › Claude on {name}", () => {
     await waitFor(() => expect(r.tauri.callsOf("ai_accounts_list").length).toBeGreaterThan(0));
     await r.user.click(screen.getByRole("button", { name: "New" }));
     const menu = screen.getByRole("menu", { name: "New session" });
-    await waitFor(() => expect(within(menu).getByRole("menuitem", { name: /^Claude on Main/ })).toBeTruthy());
-    expect(within(menu).getByRole("menuitem", { name: /^Claude on Work/ })).toBeTruthy();
-    await r.user.click(within(menu).getByRole("menuitem", { name: /^Claude on Main/ }));
+    await waitFor(() => expect(within(menu).getByRole("menuitem", { name: /^Main/ })).toBeTruthy());
+    expect(within(menu).getByRole("menuitem", { name: /^Work/ })).toBeTruthy();
+    await r.user.click(within(menu).getByRole("menuitem", { name: /^Main/ }));
     await waitFor(() => expect(tiles()).toHaveLength(1));
     expect(tiles()[0].account).toBe("main");
     await waitFor(() => expect(seen.props).toContainEqual({ cli: "claude", account: "main" }));
   });
 
-  it("the plain Claude entry asks for no account (the one for new sessions)", async () => {
+  it("puts the default first exactly once, with its shortcut, and preserves signed-out choices", async () => {
     seen.props = [];
+    const r = grid({ ai_accounts_list: [
+      { ...MAIN, isCurrent: false },
+      { ...WORK, isCurrent: true },
+      { ...WORK, id: "acct0002", name: "Studio", signedIn: "no" },
+    ] });
+    await r.user.click(screen.getByRole("button", { name: "New" }));
+    const menu = screen.getByRole("menu", { name: "New session" });
+    const accounts = within(await within(menu).findByRole("group", { name: "Claude accounts" }));
+    const rows = accounts.getAllByRole("menuitem");
+    expect(rows).toHaveLength(3);
+    expect(rows[0].textContent).toMatch(/^Work Default/);
+    expect(rows[0].getAttribute("aria-keyshortcuts")).toBeTruthy();
+    expect(rows[1].textContent).toBe("Main");
+    expect(rows[2].textContent).toBe("Studio Signed out");
+    expect(rows[2].hasAttribute("disabled")).toBe(false);
+    expect(rows.slice(1).every((item) => !item.hasAttribute("aria-keyshortcuts"))).toBe(true);
+    expect(within(menu).queryByRole("menuitem", { name: /^Claude/ })).toBeNull();
+    expect(document.activeElement).toBe(rows[0]);
+    await r.user.keyboard("{Enter}");
+    await waitFor(() => expect(seen.props).toContainEqual({ cli: "claude", account: "acct0001" }));
+    expect(tiles()).toHaveLength(1);
+  });
+
+  it("shows each recent weekly amount on its own profile, then clears on refresh", async () => {
     const r = grid(TWO);
     await r.user.click(screen.getByRole("button", { name: "New" }));
-    const plain = screen
-      .getAllByRole("menuitem")
-      .find((b) => b.textContent?.startsWith("Claude") && !b.textContent.includes("Claude on"));
-    await r.user.click(plain!);
-    await waitFor(() => expect(tiles()).toHaveLength(1));
-    expect(tiles()[0].account).toBeUndefined();
-    await waitFor(() => expect(seen.props).toContainEqual({ cli: "claude", account: undefined }));
+    const group = await screen.findByRole("group", { name: "Claude accounts" });
+    const main = within(group).getByRole("menuitem", { name: /^Main/ });
+    const work = within(group).getByRole("menuitem", { name: /^Work/ });
+    const now = Date.now();
+    const reading = { observedAt: now, resetsAt: now + 60_000, remaining: 0 };
+    const accounts = useClaudeAccounts.getState();
+    act(() => {
+      accounts.noteWeekly("main", reading);
+      accounts.noteWeekly("acct0001", { ...reading, remaining: 79 });
+      accounts.noteWeekly("acct0001", { ...reading, remaining: 12, observedAt: now - 1000 });
+      accounts.noteWeekly("missing", reading);
+    });
+    expect(main.textContent).toContain("0% left this week");
+    expect(work.textContent).toContain("79% left this week");
+    expect(useClaudeAccounts.getState().weekly.size).toBe(2);
+    expect(document.activeElement).toBe(main);
+    expect(document.getElementById(work.getAttribute("aria-describedby")!)?.textContent).toContain("79%");
+    act(() => {
+      accounts.setRows([MAIN, { ...WORK, signedIn: "no" }]);
+      accounts.noteWeekly("acct0001", reading);
+    });
+    expect(group.textContent).not.toContain("%");
+    expect(useClaudeAccounts.getState().weekly.size).toBe(0);
+    expect(tiles()).toHaveLength(0);
+  });
+
+  it("drops the weekly amount at reset while New is open", async () => {
+    const r = grid(TWO);
+    await r.user.click(screen.getByRole("button", { name: "New" }));
+    const group = await screen.findByRole("group", { name: "Claude accounts" });
+    vi.useFakeTimers();
+    try {
+      const now = Date.now();
+      act(() => useClaudeAccounts.getState().noteWeekly("main", {
+        remaining: 55, observedAt: now, resetsAt: now + 500,
+      }));
+      expect(group.textContent).toContain("55%");
+      act(() => { vi.advanceTimersByTime(500); });
+      expect(group.textContent).not.toContain("%");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps keyboard navigation inside New when accounts arrive after opening", async () => {
+    const r = grid();
+    await r.user.click(screen.getByRole("button", { name: "New" }));
+    const menu = screen.getByRole("menu", { name: "New session" });
+    act(() => useClaudeAccounts.getState().setRows([MAIN, WORK]));
+    expect(document.activeElement).toBe(menu);
+    await r.user.keyboard("{Enter}");
+    expect(tiles()).toHaveLength(0);
+    await r.user.keyboard("{Home}{ArrowDown}");
+    expect(document.activeElement?.textContent).toBe("Work");
+    act(() => useClaudeAccounts.getState().setRows([MAIN, { ...WORK, name: "Studio" }]));
+    expect(document.activeElement?.textContent).toBe("Studio");
+    await r.user.keyboard("{Escape}");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "New" }));
+    expect(tiles()).toHaveLength(0);
   });
 
   it("has no account entries with Main alone", async () => {
@@ -146,7 +226,10 @@ describe("New › Claude on {name}", () => {
     await waitFor(() => expect(r.tauri.callsOf("ai_accounts_list").length).toBeGreaterThan(0));
     await r.user.click(screen.getByRole("button", { name: "New" }));
     const menu = screen.getByRole("menu", { name: "New session" });
-    expect(within(menu).queryByRole("menuitem", { name: /Claude on/ })).toBeNull();
+    expect(within(menu).queryByRole("group", { name: "Claude accounts" })).toBeNull();
+    await r.user.click(within(menu).getByRole("menuitem", { name: /^Claude/ }));
+    await waitFor(() => expect(tiles()).toHaveLength(1));
+    expect(tiles()[0].account).toBeUndefined();
   });
 });
 

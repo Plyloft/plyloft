@@ -587,6 +587,8 @@ fn await_stream_drained(drained_rx: &std::sync::mpsc::Receiver<()>) {
 #[derive(Default)]
 pub struct PtyRegistry {
     pub(crate) connect: crate::connect::Hub,
+    #[cfg(target_os = "macos")]
+    pub(crate) compatibility: crate::connect::compatibility::Proofs,
     /// Shared with a collected session's wait ([`CollectRun`]), which may
     /// run on its own thread (an Agent's oneshot run) and ends its session
     /// here when it stops it.
@@ -1483,7 +1485,25 @@ impl PtyRegistry {
             cwd.as_deref().map(std::path::Path::new),
             true,
         )?;
-        let mut connect = crate::connect::Launch::prepare(&self.connect, &id, &intent, &mut injection.args);
+        #[cfg(target_os = "macos")]
+        let proof = match (&intent.project, intent.execution_kind, intent.provider) {
+            (crate::coordination::SpawnProject::Project { workspace_id, .. }, crate::coordination::ExecutionKind::ProviderTile, provider)
+                if self.connect.enabled(workspace_id) => {
+                use crate::cli_fresh::Cli;
+                let cli = match provider {
+                    crate::coordination::Provider::Claude => Some(Cli::Claude),
+                    crate::coordination::Provider::Codex => Some(Cli::Codex),
+                    _ => None,
+                };
+                cli.and_then(|cli| self.compatibility.take(workspace_id, cli, &id, cmd, &env.path))
+            }
+            _ => None,
+        };
+        let mut connect = crate::connect::Launch::prepare(
+            &self.connect, &id, &intent, &mut injection.args,
+            #[cfg(target_os = "macos")]
+            proof,
+        );
         // A card worktree's port block (`worktree_ports`): empty elsewhere.
         // TI-2: a Try session's `PORT` and `BROWSER` with it.
         let ports = crate::try_session::spawn_env(
@@ -1516,6 +1536,21 @@ impl PtyRegistry {
         if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
             Self::fail_coordination(&mut reservation, PTY_REGISTRY_CLOSED);
             return Err(PTY_REGISTRY_CLOSED.into());
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(binding) = connect.as_mut() {
+            let path = command.get_env("PATH").and_then(std::ffi::OsStr::to_str).unwrap_or_default();
+            if let Some(original) = binding.validate_before_spawn(cmd, path) {
+                // Restore the ordinary provider argv, including its update-disable
+                // flag, if the executable or Connect mode changed while preparing.
+                match pty_command(cmd, &original, &env.path) {
+                    Ok(ordinary) => *command.get_argv_mut() = ordinary.get_argv().clone(),
+                    Err(error) => {
+                        Self::fail_coordination(&mut reservation, &error);
+                        return Err(error);
+                    }
+                }
+            }
         }
         let mut child = match pair.slave.spawn_command(command) {
             Ok(child) => child,
@@ -2098,6 +2133,8 @@ impl PtyRegistry {
         // Spawns under way register first; later ones see `closed`.
         let _spawning = self.spawn_gate.write();
         self.connect.shutdown();
+        #[cfg(target_os = "macos")]
+        self.compatibility.shutdown();
         let mut guard = self.sessions.lock();
         // GH #124: under the same lock `register` checks, so a child is
         // either drained here or killed when it registers.

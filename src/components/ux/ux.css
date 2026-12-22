@@ -1165,6 +1165,11 @@
   font-size: var(--type-small);
   color: var(--muted);
 }
+.ux-menu-detail {
+  margin-left: var(--page-space-xs);
+  font-size: var(--type-small);
+  color: var(--muted);
+}
 .ux-menu-shortcut {
   margin-left: var(--space-md);
   font-family: inherit;

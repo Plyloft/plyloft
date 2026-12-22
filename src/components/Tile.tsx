@@ -61,6 +61,7 @@ import type { MenuItem } from "./ux";
 import { continueOn, useTileContinueOn } from "../store/continueOnActions";
 import { ACCOUNT_MENU_LABEL, CONTINUE_ON_HINT, accountIdOf, continueOnChoices } from "../lib/continueOn";
 import { continueOnHasConversation } from "../lib/claudeAccountsIpc";
+import type { ConnectTileBadge } from "../lib/connectActivity";
 import type { ClaudeChatReadiness } from "../lib/claudeChatReadiness";
 
 type Props = {
@@ -68,9 +69,9 @@ type Props = {
   env: ShellEnvInfo | null;
   workspaceCwd: string;
   hidden: boolean;
+  position?: { index: number; count: number };
   connectNumber?: number;
-  connectBadge?: string;
-  connectBadgeLong?: boolean;
+  connectBadge?: ConnectTileBadge;
   claudeReadiness?: ClaudeChatReadiness;
   onConnect?: () => void;
   /** 1.174.0 E8 (T16): the last tile takes the columns left in its row
@@ -166,7 +167,7 @@ export function TileStatus({ line }: { line: TileStatusLine }) {
   );
 }
 
-export function Tile({ tile, env, workspaceCwd, hidden, connectNumber, connectBadge, connectBadgeLong, claudeReadiness, onConnect, span, comparePair = null, comparePartnerId = null, order }: Props) {
+export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber, connectBadge, claudeReadiness, onConnect, span, comparePair = null, comparePartnerId = null, order }: Props) {
   const setPtyId = useTiles((s) => s.setPtyId);
   const closeTile = useTiles((s) => s.closeTile);
   const setExpanded = useTiles((s) => s.setExpanded);
@@ -563,9 +564,11 @@ export function Tile({ tile, env, workspaceCwd, hidden, connectNumber, connectBa
     if (tile.ptyId) {
       const ptyId = tile.ptyId;
       // The conversation's current title at once, when the CLI has one.
-      void terminalTileAutoName(ptyId)
-        .then(() => terminalTileTitle(ptyId))
+      void terminalTileAutoName(ptyId, tile.codexChange?.generation)
+        .then(() => terminalTileTitle(ptyId, tile.codexChange))
         .then((got) => {
+          const current = useTiles.getState().getTileByPtyId(ptyId);
+          if (!current || current.id !== tile.id || current.codexChange !== tile.codexChange || current.userName) return;
           if (got?.title) useTiles.getState().setTitleLabel(tile.id, got.title, got.titleSource === "user" ? "user" : "auto");
           else lookSoon(ptyId);
         })
@@ -588,7 +591,7 @@ export function Tile({ tile, env, workspaceCwd, hidden, connectNumber, connectBa
       // CLI too (`/rename`, once its input line is empty).
       if (draft.trim() && draft.trim() !== tile.label && (tile.kind === "claude" || tile.kind === "codex")) {
         useTiles.getState().markUserLabel(tile.id, draft.trim());
-        if (tile.ptyId) void terminalTileRename(tile.ptyId, draft.trim()).catch((err) =>
+        if (tile.ptyId) void terminalTileRename(tile.ptyId, draft.trim(), tile.codexChange?.generation).catch((err) =>
           pushErrorToast("The new name wasn't passed to the session", err),
         );
       }
@@ -646,6 +649,14 @@ export function Tile({ tile, env, workspaceCwd, hidden, connectNumber, connectBa
   const expandedBorderStyle =
     isExpanded && accentColor ? { borderColor: accentColor } : undefined;
 
+  // Codex can leave several conversations open during a switch. Until its
+  // current session is verified, keep the tile's label and explain the gap.
+  const interimConversation = tile.kind === "codex" && tile.status === "running" && tile.codexChange && !tile.cliSessionId
+    ? tile.codexChange.freshSince === undefined
+      ? { label: "Conversation unconfirmed", help: "Plyloft is waiting to identify the conversation selected in Codex." }
+      : { label: "New conversation", help: "Plyloft identifies the new conversation after Codex records its first message." }
+    : null;
+
   return (
     <div
       ref={dropRef}
@@ -675,161 +686,97 @@ export function Tile({ tile, env, workspaceCwd, hidden, connectNumber, connectBa
       }
     >
       <div className="tile-header">
-        {comparePair && <span className={comparePair.slot === "a" ? "ux-pair-dot ux-pair-dot--a" : "ux-pair-dot ux-pair-dot--b"} aria-hidden="true" />}
-        <span
-          className={`tile-kind-icon kind-${tile.kind}`}
-          title={KIND_NAME[tile.kind]}
-          aria-hidden="true"
-        >
-          {KIND_GLYPH[tile.kind]}
-        </span>
-        {connectNumber != null && (
-          <span className="ux-connect-number" title={`${KIND_NAME[tile.kind]} #${connectNumber} · ${tile.label}`}>
-            #{connectNumber}
-          </span>
-        )}
-        {editing && renameable ? (
-          <>
-            <input
-              ref={renameInputRef}
-              className={`tile-edit-input${renameError === "duplicate" ? " has-error" : ""}`}
-              value={draft}
-              aria-label="Tile name"
-              autoFocus
-              onChange={(e) => {
-                setDraft(e.target.value);
-                if (renameError) setRenameError(null);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  commitRename();
-                } else if (e.key === "Escape") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  cancelRename();
-                }
-              }}
-              onBlur={() => {
-                if (editing) commitRename();
-              }}
-              onClick={(e) => e.stopPropagation()}
-            />
-            {renameError === "duplicate" && (
-              <span className="tile-edit-hint">Name taken</span>
-            )}
-          </>
-        ) : (
-          <>
-            <span className="tile-label" title={`${tile.label} · ${KIND_NAME[tile.kind]} in ${tile.cwd}`}>
-              {tile.label}
+        <div className="tile-identity">
+          {comparePair && <span className={comparePair.slot === "a" ? "ux-pair-dot ux-pair-dot--a" : "ux-pair-dot ux-pair-dot--b"} aria-hidden="true" />}
+          {connectNumber == null ? (
+            <span
+              className={`tile-kind-icon kind-${tile.kind}`}
+              title={KIND_NAME[tile.kind]}
+              aria-hidden="true"
+            >
+              {KIND_GLYPH[tile.kind]}
             </span>
-            {renameable && (
-              <button
-                type="button"
-                className="tile-icon-btn tile-on-hover"
-                onClick={beginRename}
-                title="Rename"
-                aria-label="Rename tile"
-              >
-                <Icon name="rename" size="sm" />
-              </button>
-            )}
-            {/* Challenger round 1 (owner): back to the conversation's own name. */}
-            {(tile.kind === "claude" || tile.kind === "codex") && tile.labelSource === "user" && (
-              <button
-                type="button"
-                className="tile-icon-btn tile-on-hover"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  takeAutomaticName();
+          ) : (
+            <span className="ux-connect-number" title={`${KIND_NAME[tile.kind]} #${connectNumber} · ${tile.label}`}>
+              #{connectNumber}
+            </span>
+          )}
+          {editing && renameable ? (
+            <>
+              <input
+                ref={renameInputRef}
+                className={`tile-edit-input${renameError === "duplicate" ? " has-error" : ""}`}
+                value={draft}
+                aria-label="Tile name"
+                autoFocus
+                onChange={(e) => {
+                  setDraft(e.target.value);
+                  if (renameError) setRenameError(null);
                 }}
-                title="Use the automatic name"
-                aria-label="Use the automatic name"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    commitRename();
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    cancelRename();
+                  }
+                }}
+                onBlur={() => {
+                  if (editing) commitRename();
+                }}
+                onClick={(e) => e.stopPropagation()}
+              />
+              {renameError === "duplicate" && (
+                <span className="tile-edit-hint">Name taken</span>
+              )}
+            </>
+          ) : (
+            <>
+              <span
+                className="tile-label"
+                title={`${tile.label} · ${KIND_NAME[tile.kind]} in ${tile.cwd}${interimConversation ? `\n${interimConversation.help}` : ""}${position ? "\nDrag to move, or use the arrow keys" : ""}`}
+                role={position ? "slider" : undefined}
+                tabIndex={position ? 0 : undefined}
+                aria-label={position ? `Position of ${tile.label}` : undefined}
+                aria-valuemin={position ? 1 : undefined}
+                aria-valuemax={position?.count}
+                aria-valuenow={position ? position.index + 1 : undefined}
               >
-                <Icon name="undo" size="sm" />
-              </button>
-            )}
-          </>
-        )}
-        {accountName && (
-          <button
-            ref={chipRef}
-            type="button"
-            className="tile-chip tile-chip--folder"
-            title={tileAccountTitle(accountName)}
-            aria-haspopup="menu"
-            aria-expanded={accountMenu !== null}
-            data-ply-tile-account=""
-            onClick={(e) => {
-              e.stopPropagation();
-              toggleAccountMenu();
-            }}
-            onMouseDown={(e) => e.stopPropagation()}
-          >
-            <span className="tile-chip-text">
-              {connectBadge ? <><span className="tile-account-prefix">Claude · </span>{accountName}</> : tileAccountWords(accountName)}
-            </span>
-            <Icon name="expand" size="sm" />
-          </button>
-        )}
-        {accountName && accountMenu && (
-          <TileAccountMenu
-            anchor={accountMenu}
-            items={accountItems}
-            label={ACCOUNT_MENU_LABEL}
-            trigger={chipRef}
-            onClose={closeAccountMenu}
-          />
-        )}
-        {/* 1.173.0 (A3): a terminal in a copy says so, and its setup. */}
-        <CopyTileMark tile={tile} />
-        {/* 1.179.0: the project folder's pair is named as a copy's is. */}
-        {connectBadge && (
-          <button type="button" className="ux-connect-tile-mark" data-long={connectBadgeLong || undefined} title={`${connectBadge} · Show this session in Connect`} onClick={onConnect}>{connectBadge}</button>
-        )}
-        {comparePair?.inProject && <span className="tile-copy-mark tile-pair-mark">{comparePair.name}</span>}
-        {swarm && (
-          <span className="tile-chip" title={`Part of a multi-AI run: ${swarm.goal}`}>
-            <span className="tile-chip-text">Multi-AI</span>
-          </span>
-        )}
-        {(tile.kind === "claude" || tile.kind === "codex") && tile.ptyId && (
-          <SkillDriftChip ptyId={tile.ptyId} />
-        )}
-        {/* 1.173.0 (A4): a terminal sharing its folder says with whom, and
-            offers a new terminal in a copy. */}
-        {coordinationWarnings.length > 0 && (
-          <SameFolderChip
-            tile={tile}
-            session={coordinationSession ?? null}
-            warnings={coordinationWarnings}
-            sessions={coordination.activeSessions}
-            hidden={hidden}
-            comparePartnerId={comparePartnerId}
-          />
-        )}
-        {tile.dictation && (
-          <span
-            className="tile-dictation"
-            role="status"
-            title={
-              tile.dictation === "recording"
-                ? "Dictating — release Space to transcribe, Esc to cancel"
-                : "Transcribing with whisper.cpp — Esc to cancel"
-            }
-          >
-            {tile.dictation === "recording" ? (
-              <>
-                <span className="tile-dictation-dot" aria-hidden="true" />
-                Listening
-              </>
-            ) : (
-              "Transcribing…"
-            )}
-          </span>
-        )}
+                {tile.label}
+                {interimConversation && <span className="tile-conversation-hint">{interimConversation.label}</span>}
+              </span>
+              {renameable && (
+                <button
+                  type="button"
+                  className="tile-icon-btn tile-on-hover"
+                  onClick={beginRename}
+                  title="Rename"
+                  aria-label="Rename tile"
+                >
+                  <Icon name="rename" size="sm" />
+                </button>
+              )}
+              {/* Challenger round 1 (owner): back to the conversation's own name. */}
+              {(tile.kind === "claude" || tile.kind === "codex") && tile.labelSource === "user" && (
+                <button
+                  type="button"
+                  className="tile-icon-btn tile-on-hover"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    takeAutomaticName();
+                  }}
+                  title="Use the automatic name"
+                  aria-label="Use the automatic name"
+                >
+                  <Icon name="undo" size="sm" />
+                </button>
+              )}
+            </>
+          )}
+        </div>
         <TileStatus line={statusLine} />
         <div className="tile-actions">
           {offersRestart && canContinue(tile) && !tile.tryOf && (
@@ -905,6 +852,99 @@ export function Tile({ tile, env, workspaceCwd, hidden, connectNumber, connectBa
           >
             <Icon name="close" size="sm" />
           </button>
+        </div>
+        <div className="tile-context">
+          {connectNumber != null && !accountName && (
+            <span className="tile-provider">{KIND_NAME[tile.kind]}</span>
+          )}
+          {accountName && (
+            <button
+              ref={chipRef}
+              type="button"
+              className="tile-chip tile-account"
+              aria-label={tileAccountWords(accountName)}
+              title={tileAccountTitle(accountName)}
+              aria-haspopup="menu"
+              aria-expanded={accountMenu !== null}
+              data-ply-tile-account=""
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleAccountMenu();
+              }}
+              onMouseDown={(e) => e.stopPropagation()}
+            >
+              <span className="tile-chip-text">
+                <span className="tile-account-prefix">Claude · </span>{accountName}
+              </span>
+              <Icon name="expand" size="sm" />
+            </button>
+          )}
+          {accountName && accountMenu && (
+            <TileAccountMenu
+              anchor={accountMenu}
+              items={accountItems}
+              label={ACCOUNT_MENU_LABEL}
+              trigger={chipRef}
+              onClose={closeAccountMenu}
+            />
+          )}
+          {/* 1.173.0 (A3): a terminal in a copy says so, and its setup. */}
+          <CopyTileMark tile={tile} />
+          {comparePair?.inProject && <span className="tile-copy-mark tile-pair-mark">{comparePair.name}</span>}
+          {swarm && (
+            <span className="tile-chip" title={`Part of a multi-AI run: ${swarm.goal}`}>
+              <span className="tile-chip-text">Multi-AI</span>
+            </span>
+          )}
+          {(tile.kind === "claude" || tile.kind === "codex") && tile.ptyId && (
+            <SkillDriftChip ptyId={tile.ptyId} />
+          )}
+          {/* 1.173.0 (A4): a terminal sharing its folder says with whom, and
+              offers a new terminal in a copy. */}
+          {coordinationWarnings.length > 0 && (
+            <SameFolderChip
+              tile={tile}
+              session={coordinationSession ?? null}
+              warnings={coordinationWarnings}
+              sessions={coordination.activeSessions}
+              hidden={hidden}
+              comparePartnerId={comparePartnerId}
+            />
+          )}
+          {tile.dictation && (
+            <span
+              className="tile-dictation"
+              role="status"
+              title={
+                tile.dictation === "recording"
+                  ? "Dictating — release Space to transcribe, Esc to cancel"
+                  : "Transcribing with whisper.cpp — Esc to cancel"
+              }
+            >
+              {tile.dictation === "recording" ? (
+                <>
+                  <span className="tile-dictation-dot" aria-hidden="true" />
+                  Listening
+                </>
+              ) : (
+                "Transcribing…"
+              )}
+            </span>
+          )}
+          {connectBadge && (
+            <button
+              type="button"
+              className="ux-connect-tile-mark"
+              data-long={connectBadge.long || undefined}
+              aria-label={connectBadge.detail}
+              title={`${connectBadge.detail ?? connectBadge.label} · Show this session in Connect`}
+              onClick={onConnect}
+            >
+              <Icon name="blockedBy" size="sm" />
+              <span>{connectBadge.label}</span>
+              {connectBadge.age && <span className="ux-connect-tile-age"> · {connectBadge.age}</span>}
+            </button>
+          )}
         </div>
       </div>
       {tile.kind === "claude" && !exited && (

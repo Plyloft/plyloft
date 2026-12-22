@@ -25,13 +25,13 @@
   background-color: var(--bg);
   background-image: radial-gradient(
     circle,
-    var(--border-strong) 0.7px,
+    var(--border) 0.7px,
     transparent 0.9px
   );
   background-size: 19px 19px;
 }
 .ux-connect-graph-stage:focus-visible {
-  outline: 2px solid var(--claude-accent);
+  outline: 2px solid var(--fg);
   outline-offset: -2px;
 }
 .ux-connect-graph-stage[data-dragging="true"],
@@ -80,35 +80,56 @@
   overflow: visible;
   pointer-events: none;
 }
-.ux-connect-graph-wire,
+.ux-connect-graph-wire {
+  color: var(--connect-wire);
+}
 .ux-connect-graph-arrow {
-  color: var(--shell-accent);
-}
-.ux-connect-graph-wire[data-tone="active"],
-.ux-connect-graph-arrow[data-tone="active"] {
-  color: var(--claude-accent);
-}
-.ux-connect-graph-wire[data-tone="waiting"],
-.ux-connect-graph-arrow[data-tone="waiting"] {
-  color: var(--warn);
-}
-.ux-connect-graph-wire[data-tone="paused"],
-.ux-connect-graph-arrow[data-tone="paused"] {
-  color: var(--muted);
-}
-.ux-connect-graph-wire-line,
-.ux-connect-graph-arrow {
-  stroke: currentColor;
-  stroke-width: 1.65;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  fill: none;
+  fill: var(--connect-wire);
 }
 .ux-connect-graph-wire-line {
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linejoin: round;
+  fill: none;
   vector-effect: non-scaling-stroke;
 }
-.ux-connect-graph-wire[data-tone="paused"] .ux-connect-graph-wire-line {
+.ux-connect-graph-wire[data-paused="true"] {
+  color: var(--muted);
+}
+.ux-connect-graph-wire[data-paused="true"] .ux-connect-graph-wire-line {
   stroke-dasharray: 6 5;
+}
+/* A single trace alternates for opposing requests, even if they arrive
+   at different times. Static arrowheads remain when motion is disabled. */
+.ux-connect-graph-flow {
+  display: none;
+  pointer-events: none;
+  fill: none;
+  stroke: var(--connect-wire);
+  stroke-width: 7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 7 110;
+}
+.ux-connect-graph-flow path:last-child {
+  stroke: var(--connect-flow);
+  stroke-width: 4.5;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ux-connect-graph-flow {
+    display: inline;
+    animation: ux-connect-travel calc(1.6 * var(--dur-pulse)) linear infinite;
+  }
+  .ux-connect-graph-flow[data-direction="reverse"] {
+    animation-direction: reverse;
+  }
+  .ux-connect-graph-flow[data-direction="alternate"] {
+    animation-direction: alternate;
+  }
+}
+@keyframes ux-connect-travel {
+  0%, 12% { stroke-dashoffset: 8; }
+  88%, 100% { stroke-dashoffset: -101; }
 }
 .ux-connect-graph-wire-hit {
   stroke: transparent;
@@ -120,8 +141,7 @@
 .ux-connect-graph-wire:hover .ux-connect-graph-wire-line,
 .ux-connect-graph-wire:focus-visible .ux-connect-graph-wire-line,
 .ux-connect-graph-wire[data-selected="true"] .ux-connect-graph-wire-line {
-  stroke: var(--claude-accent);
-  stroke-width: 2.8;
+  stroke-width: 3;
 }
 .ux-connect-graph-wire:focus {
   outline: none;
@@ -131,12 +151,10 @@
 }
 .ux-connect-graph-wire:hover .ux-connect-graph-wire-badge rect {
   stroke-width: 2.5;
-  stroke: var(--claude-accent);
+  stroke: var(--fg);
 }
 .ux-connect-graph-endpoint {
-  fill: var(--raised);
-  stroke: currentColor;
-  stroke-width: 1;
+  fill: currentColor;
   pointer-events: none;
 }
 .ux-connect-graph-wire-badge {
@@ -162,7 +180,7 @@
 }
 .ux-connect-graph-ghost {
   fill: none;
-  stroke: var(--claude-accent);
+  stroke: var(--connect-wire);
   stroke-width: 2;
   stroke-dasharray: 6 4;
   vector-effect: non-scaling-stroke;
@@ -173,16 +191,16 @@
 }
 .ux-connect-graph-draft rect {
   fill: var(--raised);
-  stroke: var(--claude-accent);
+  stroke: var(--fg);
   stroke-width: 1.5;
 }
 .ux-connect-graph-draft text {
-  fill: var(--claude-accent);
+  fill: var(--fg);
   font-size: 12px;
-  font-weight: 650;
+  font-weight: 600;
 }
 .ux-connect-graph-node.ux-connect-is-proposed {
-  border-color: var(--claude-accent);
+  border-color: var(--fg);
 }
 
 .ux-connect-graph-node {
@@ -193,9 +211,8 @@
   flex-direction: column;
   box-sizing: border-box;
   background: var(--raised);
-  border: 1px solid var(--border-control);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-popover);
   pointer-events: auto;
   cursor: default;
 }
@@ -203,21 +220,20 @@
   z-index: var(--z-lift);
 }
 .ux-connect-graph-node.ux-connect-is-selected {
-  border-color: var(--claude-accent);
-  box-shadow:
-    0 0 0 1px var(--claude-accent),
-    var(--shadow-popover);
+  border-color: var(--fg);
+  box-shadow: 0 0 0 1px var(--fg);
 }
 .ux-connect-graph-node.ux-connect-is-target,
 .ux-connect-graph-node.ux-connect-is-source {
-  outline: 2px solid var(--claude-accent);
+  outline: 2px solid var(--fg);
   outline-offset: 3px;
 }
 .ux-connect-graph-node-head {
   display: flex;
   align-items: center;
   gap: var(--space-2xs);
-  padding: var(--space-xs) var(--space-xs) var(--space-xs);
+  padding: var(--space-sm);
+  border-bottom: 1px solid var(--border);
   min-width: 0;
 }
 .ux-connect-graph-node .ux-connect-graph-node-title {
@@ -237,19 +253,6 @@
 .ux-connect-graph-node .ux-connect-graph-node-title:hover {
   background: var(--hover);
 }
-.ux-connect-graph-provider {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  flex: none;
-  border-radius: var(--radius-md);
-  color: var(--claude-accent);
-  background: var(--selected);
-}
-.ux-connect-graph-provider[data-provider="codex"] {
-  color: var(--accent-magenta);
-}
 .ux-connect-graph-name {
   display: grid;
   gap: var(--space-2xs);
@@ -264,7 +267,7 @@
 }
 .ux-connect-graph-name strong {
   font-size: max(14px, calc(13px * var(--map-type)));
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.15;
 }
 .ux-connect-graph-name small {
@@ -294,7 +297,7 @@
   min-width: 0;
   min-height: 0;
   flex: 1;
-  padding: var(--space-xs) var(--space-md) var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
   gap: var(--space-xs);
 }
 .ux-connect-graph-node-status {
@@ -303,7 +306,7 @@
   align-items: center;
   gap: var(--space-xs);
   min-width: 0;
-  color: var(--muted);
+  color: var(--fg);
   font-size: max(12px, calc(11px * var(--map-type)));
   line-height: 1.2;
   font-weight: 550;
@@ -315,8 +318,8 @@
   flex: none;
   border-radius: 50%;
 }
-.ux-connect-graph-node-status[data-tone="ready"] {
-  color: var(--ok);
+.ux-connect-graph-node-status[data-tone="ready"] i {
+  background: var(--ok);
 }
 .ux-connect-graph-node-status[data-tone="attention"],
 .ux-connect-graph-node-status[data-tone="paused"] {
@@ -332,8 +335,6 @@
   white-space: nowrap;
 }
 .ux-connect-graph-node-detail {
-  border-top: 1px solid var(--border);
-  padding-top: var(--space-xs);
   min-width: 0;
   overflow: hidden;
   color: var(--muted);
@@ -346,8 +347,12 @@
   color: var(--warn);
   font-weight: 550;
 }
+.ux-connect-graph-world:not([data-overview]) .ux-connect-is-expanded .ux-connect-graph-node-body {
+  padding-block: var(--space-xs);
+}
 .ux-connect-graph-node.ux-connect-is-expanded .ux-connect-graph-node-detail {
   font-size: 12px;
+  line-height: 1.25;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -371,7 +376,7 @@
   padding: var(--space-2xs) var(--space-xs);
   border: 0;
   border-radius: var(--radius-sm);
-  color: var(--claude-accent);
+  color: var(--fg);
   background: transparent;
   font-size: 11px;
   font-weight: 600;
@@ -388,8 +393,8 @@
   height: 32px;
   min-height: 0;
   padding: 0;
-  border: 2px solid var(--claude-accent);
-  color: var(--claude-accent);
+  border: 2px solid var(--fg);
+  color: var(--fg);
   background: var(--raised);
   border-radius: 50%;
   cursor: crosshair;
@@ -403,10 +408,10 @@
   stroke-width: 2.75;
 }
 .ux-connect-graph-node .ux-connect-graph-port:is(:hover, [aria-pressed="true"]) {
-  box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--claude-accent);
+  box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--fg);
 }
 .ux-connect-graph button:focus-visible {
-  outline: 2px solid var(--claude-accent);
+  outline: 2px solid var(--fg);
   outline-offset: 2px;
 }
 .ux-connect-graph-empty {
@@ -442,15 +447,14 @@
   gap: var(--space-sm);
   align-items: center;
   background: var(--raised);
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-popover);
-  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-xs) var(--space-md);
   min-width: 0;
-  min-height: 46px;
+  min-height: 38px;
 }
 .ux-connect-graph-summary > .ux-icon {
-  color: var(--claude-accent);
+  color: var(--muted);
   flex: none;
 }
 .ux-connect-graph-summary-text {
@@ -466,7 +470,7 @@
 }
 .ux-connect-graph-summary-text strong {
   overflow-wrap: anywhere;
-  font-weight: 650;
+  font-weight: 600;
 }
 .ux-connect-graph-summary-text span {
   color: var(--muted);
@@ -518,7 +522,7 @@
   background: var(--hover);
 }
 .ux-connect-graph-toolgroup button.ux-connect-is-active {
-  color: var(--claude-accent);
+  color: var(--fg);
   background: var(--selected);
 }
 .ux-connect-graph-toolgroup button:disabled {
@@ -544,7 +548,7 @@
 .ux-connect-graph-stage[data-linking="true"]
   + .ux-connect-graph-bottom
   .ux-connect-graph-hint {
-  color: var(--claude-accent);
+  color: var(--fg);
   font-weight: 600;
 }
 @container (max-width: 560px) {
@@ -571,26 +575,19 @@
   stroke-width: 2;
 }
 
-.ux-connect-graph-wire[data-tone="decision"],
-.ux-connect-graph-arrow[data-tone="decision"] { color: var(--claude-accent); }
-.ux-connect-graph-wire[data-tone="note"],
-.ux-connect-graph-arrow[data-tone="note"] { color: var(--muted); }
-.ux-connect-graph-wire[data-tone="review"],
-.ux-connect-graph-arrow[data-tone="review"] { color: var(--shell-accent); }
 .ux-connect-graph-node-status .ux-connect-age { margin-right: var(--space-sm); }
 
 /* Compensate for the world transform when the inspector leaves little room.
    Keep the same title, focus button and port in the keyboard order. */
 .ux-connect-graph-world[data-overview] .ux-connect-graph-node-head {
   flex: 1;
-  padding: var(--space-xs) var(--space-sm) 0;
+  padding: var(--space-xs) var(--space-sm);
 }
 .ux-connect-graph-world[data-overview] .ux-connect-graph-node-title {
   padding: var(--space-2xs);
   min-height: 0;
   height: auto;
 }
-.ux-connect-graph-world[data-overview] .ux-connect-graph-provider,
 .ux-connect-graph-world[data-overview] .ux-connect-graph-node-footer,
 .ux-connect-graph-world[data-overview] .ux-connect-graph-node-detail,
 .ux-connect-graph-world[data-overview] .ux-connect-graph-node-status small {
@@ -608,7 +605,7 @@
 }
 .ux-connect-graph-world[data-overview] .ux-connect-graph-node-body {
   flex: none;
-  padding: var(--space-xs) var(--space-md) var(--space-md);
+  padding: var(--space-sm) var(--space-md);
 }
 .ux-connect-graph-world[data-overview] .ux-connect-graph-node-status i {
   width: calc(6px * var(--map-type));

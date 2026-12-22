@@ -48,11 +48,11 @@ async function look(): Promise<void> {
       const every = tile.labelSource ? LATER_MS : SOON_MS;
       if (now - (lastLook.get(ptyId) ?? 0) < every) continue;
       lastLook.set(ptyId, now);
-      const got = await terminalTileTitle(ptyId).catch(() => null);
+      const got = await terminalTileTitle(ptyId, tile.codexChange).catch(() => null);
       if (!got) continue;
       const store = useTiles.getState();
       const current = store.getTileByPtyId(ptyId);
-      if (!current) continue;
+      if (!current || !named(current) || current.id !== tile.id || current.codexChange !== tile.codexChange) continue;
       if (got.cliSessionId) store.setCliSession(current.id, got.cliSessionId);
       // 1.179.0 (C2): the account the backend spawned it on (absent: Main).
       if (current.kind === "claude") store.setTileAccount(current.id, got.account ?? null);
@@ -70,7 +70,7 @@ async function look(): Promise<void> {
         } else if (got.titleSource !== "user") {
           // Challenger round 1: a restarted tile's new row takes the member's
           // name too.
-          void terminalTileRename(ptyId, name).catch(() => {});
+          void terminalTileRename(ptyId, name, current.codexChange?.generation).catch(() => {});
         }
       }
       if (got.followed && movedByContinueOn.has(current.id)) {
@@ -129,6 +129,15 @@ export function pendingCliRenameOf(byWorkspace: Record<string, { tiles: Tile[] }
 /** Look at this tile at the next pass ("Use the automatic name"). */
 export function lookSoon(ptyId: string): void {
   lastLook.delete(ptyId);
+}
+
+/** Retire first. The next normal poll retries a failed notification and
+ * checks for a verified writer after Codex has processed the selection. */
+export function notifyCodexChange(ptyId: string): void {
+  const change = useTiles.getState().getTileByPtyId(ptyId)?.codexChange;
+  if (!change) return;
+  lookSoon(ptyId);
+  void terminalTileTitle(ptyId, change, true).catch(() => lookSoon(ptyId));
 }
 
 /** App start, beside the other tile subscriptions. Idempotent. */

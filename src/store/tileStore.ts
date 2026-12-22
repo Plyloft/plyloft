@@ -9,6 +9,7 @@ import {
   onSwarmMailbox,
   onTryStopped,
   swarmGet,
+  type CodexChange,
   type AgentRun,
   type AgentStatus,
 } from "../ipc";
@@ -115,6 +116,8 @@ export interface Tile {
   /** Connect only. Enter on the Codex resume picker invalidates this PTY's
    *  routing. It proves neither a successful switch nor the new identity. */
   connectResumePty?: string;
+  /** Monotonic within this PTY. The launch arguments remain immutable. */
+  codexChange?: CodexChange;
   /** QoL 1.168 (D7, Windows walk): when the member last submitted a line
    *  into the tile from its terminal (their own keys; Plyloft's own writes,
    *  such as `/rename`, don't count). A turn finishes only after one: the
@@ -186,7 +189,16 @@ export interface Tile {
   account?: string | null;
 }
 
+/** Append newly opened sessions, ignoring any positions whose tiles have gone. */
+export function tilesInGridOrder(tiles: Tile[], order?: string[]): Tile[] {
+  if (!order?.length) return tiles;
+  const rank = new Map(order.map((id, i) => [id, i]));
+  return [...tiles].sort((a, b) => (rank.get(a.id) ?? order.length) - (rank.get(b.id) ?? order.length));
+}
+
 interface WorkspaceTileState {
+  /** Visual positions for this grid only. Creation order and session numbers stay stable. */
+  gridOrder?: string[];
   tiles: Tile[];
   /** When set, only this tile renders; siblings hidden via display:none. */
   expandedTileId: string | null;
@@ -214,9 +226,27 @@ export interface CliTileOpts {
 
 const isCliKind = (kind: TileKind) => kind === "claude" || kind === "codex";
 
+/** Forget the previous conversation without recreating the PTY or its xterm.
+ * Compare and Connect stay retired for the rest of this launch. */
+function changedCodex(tile: Tile, tiles: Tile[], resume: boolean): Tile {
+  const others = tiles.filter((t) => t.id !== tile.id);
+  return {
+    ...tile,
+    label: uniqueLabel(others, nextLabel(others, "codex", "codex")),
+    cliSessionId: undefined, labelSource: undefined, userName: undefined, pendingCliRename: undefined,
+    codexChange: {
+      generation: (tile.codexChange?.generation ?? 0) + 1,
+      ...(resume ? {} : { freshSince: tile.submittedAt ?? Date.now() }),
+    },
+    codexTurnSeen: false, newConversation: true,
+    connectResumePty: resume ? tile.ptyId ?? undefined : undefined,
+  };
+}
+
 /** Challenger round 1: a resumed tile restarts in the conversation it is in
  *  now (it may have followed a `/clear` since), not the one it opened. */
 function restartArgs(prev: Tile): string[] | undefined {
+  if (prev.codexChange && !prev.cliSessionId) return undefined;
   const args = prev.args;
   if (!args || !prev.cliSessionId || !isCliKind(prev.kind)) return args;
   const at = args.indexOf(prev.kind === "claude" ? "--resume" : "resume");
@@ -358,11 +388,12 @@ interface TileStore {
   markReadiness: (
     ptyId: string,
     kind: ReadinessKind,
-    observed: { lastOutputAt: number; matcherIdle: boolean | null; waiting?: boolean; background?: boolean; running?: boolean },
+    observed: Omit<Readiness, "leftReadyAt">,
   ) => void;
   /** #47: mirror a tile's dictation phase onto its header. Only `set`s on a
    *  real change. */
   setDictation: (tileId: string, phase: Tile["dictation"] | null) => void;
+  moveTile: (workspaceId: string, from: string, to: string) => void;
   setExpanded: (workspaceId: string, tileId: string | null) => void;
   setDetail: (workspaceId: string, tileId: string | null) => void;
   /**
@@ -779,6 +810,7 @@ export const useTiles = create<TileStore>((set, get) => ({
         next[wsId] = {
           ...ws,
           tiles: updated,
+          gridOrder: ws.gridOrder?.map((id) => id === tileId ? fresh.id : id),
           expandedTileId:
             ws.expandedTileId === tileId ? fresh.id : ws.expandedTileId,
           detailTileId: ws.detailTileId === tileId ? null : ws.detailTileId,
@@ -871,7 +903,7 @@ export const useTiles = create<TileStore>((set, get) => ({
         if (idx < 0) continue;
         const updated = [...ws.tiles];
         updated[idx] = { ...ws.tiles[idx], submittedAt: now };
-        if (codexResume && updated[idx].kind === "codex") updated[idx].connectResumePty = ptyId;
+        if (codexResume && updated[idx].kind === "codex") updated[idx] = changedCodex(updated[idx], ws.tiles, true);
         return { byWorkspace: { ...s.byWorkspace, [wsId]: { ...ws, tiles: updated } } };
       }
       return s;
@@ -937,6 +969,19 @@ export const useTiles = create<TileStore>((set, get) => ({
         return { byWorkspace: next };
       }
       return s;
+    }),
+
+  moveTile: (workspaceId, from, to) =>
+    set((s) => {
+      const ws = s.byWorkspace[workspaceId];
+      if (!ws || ws.expandedTileId || from === to || ws.tiles.some((t) => t.pendingClose)) return s;
+      const gridOrder = tilesInGridOrder(ws.tiles, ws.gridOrder).map((t) => t.id);
+      const start = gridOrder.indexOf(from);
+      const end = gridOrder.indexOf(to);
+      if (start < 0 || end < 0) return s;
+      gridOrder.splice(start, 1);
+      gridOrder.splice(end, 0, from);
+      return { byWorkspace: { ...s.byWorkspace, [workspaceId]: { ...ws, gridOrder } } };
     }),
 
   setExpanded: (workspaceId, tileId) =>
@@ -1062,12 +1107,11 @@ export const useTiles = create<TileStore>((set, get) => ({
         const idx = ws.tiles.findIndex((t) => t.ptyId === ptyId);
         if (idx < 0) continue;
         const t = ws.tiles[idx];
-        const patch: Partial<Tile> = {};
-        if (turn && !t.codexTurnSeen) patch.codexTurnSeen = true;
-        if (!turn && start && t.codexTurnSeen && !t.newConversation) patch.newConversation = true;
-        if (Object.keys(patch).length === 0) return s;
+        if (t.kind !== "codex" || t.status !== "running") return s;
+        const changed = !turn && start && t.codexTurnSeen;
+        if (!changed && (!turn || t.codexTurnSeen)) return s;
         const updated = [...ws.tiles];
-        updated[idx] = { ...t, ...patch };
+        updated[idx] = changed ? changedCodex(t, ws.tiles, false) : { ...t, codexTurnSeen: true };
         return { byWorkspace: { ...s.byWorkspace, [wsId]: { ...ws, tiles: updated } } };
       }
       return s;
@@ -1194,7 +1238,8 @@ export const useTiles = create<TileStore>((set, get) => ({
           ws.expandedTileId === tileId ? null : ws.expandedTileId;
         const detailTileId =
           ws.detailTileId === tileId ? null : ws.detailTileId;
-        next[wsId] = { ...ws, tiles, expandedTileId, detailTileId, ...(tiles.length === 0 ? { emptied: true } : {}) };
+        const gridOrder = tiles.length > 1 ? ws.gridOrder?.filter((id) => id !== tileId) : undefined;
+        next[wsId] = { ...ws, tiles, gridOrder, expandedTileId, detailTileId, ...(tiles.length === 0 ? { emptied: true } : {}) };
         break;
       }
       return { byWorkspace: next };

@@ -915,7 +915,7 @@ export const TERMINALS_STEPS: readonly TutorialStep[] = [
     id: OPT.terminalsNew,
     chapter: "terminals",
     // Terminals block P4: New › Resume…. 1.174.0 E6: New's new order.
-    since: "1.182.0",
+    since: "1.183.0",
     kind: "action",
     startsAi: true,
     anchor: "terminals-new",
@@ -924,12 +924,13 @@ export const TERMINALS_STEPS: readonly TutorialStep[] = [
     copy: {
       title: "Open a session",
       body:
-        "New opens a session with Claude, Codex, a shell for your own commands or Codex chat, in your project's own folder. The AI ones use your own subscription. New › Resume… picks up an earlier Claude or Codex conversation of the project in a new session. Connect lets you link terminals and track reviews on a canvas.",
+        "New opens a session with Claude, Codex, a shell for your own commands or Codex chat, in your project's own folder. AI sessions use your own subscription. If you have several Claude accounts, choose one under Claude accounts. New › Resume… picks up an earlier Claude or Codex conversation of the project in a new session. Connect lets you link terminals and track reviews on a canvas.",
       why: "A session here is just you and the AI or the shell: nothing is built or checked. For work you want checked and shipped, make a card on the Board.",
     },
   }),
   opt({
     id: OPT.terminalsLayouts,
+    since: "1.183.0",
     chapter: "terminals",
     kind: "explain",
     anchor: "terminals-new",
@@ -938,7 +939,7 @@ export const TERMINALS_STEPS: readonly TutorialStep[] = [
     copy: {
       title: "Arrange your sessions",
       body:
-        "Once a session is open, More for Terminals (the ⋯ beside New) › Layout sets how they share the page: Auto, Single tile, Split (1×2), Quad (2×2) or Six (2×3). New › Several sessions at once… opens a set of them together.",
+        "Drag a session by its title to move it in the grid. You can also focus the title with Tab and use the arrow keys. Choose More for Terminals (⋯) › Layout to change how sessions share the page.",
     },
   }),
   opt({

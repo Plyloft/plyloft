@@ -47,6 +47,14 @@ test("a menu is visible in the rail, scoped to the current session", () => {
   assert.equal(row({ menuInView: true, moving: true }).tone, "running");
   assert.notEqual(row({ menuInView: true, question: "trust" }).state, "Check terminal menu");
 });
+test("reading Claude usage appears in the sidebar without a working dot", () => {
+  const reading = { ...claude, readiness: { ...claude.readiness!, viewingUsage: true } };
+  const row = sessionRows([reading], [], NOW)[0];
+  assert.equal(row.state, "viewing usage");
+  assert.equal(row.spokenState, row.state);
+  assert.equal(row.stateLine, true);
+  assert.equal(row.dot, "empty");
+});
 const builder88: SessionCardInput = {
   id: "c-88",
   title: "rollback tests",
@@ -436,4 +444,4 @@ test("a waiting tile's row draws its words as a second line", () => {
   assert.equal(sessionRows([{ ...claude, question: null }], [], NOW)[0].stateLine === true, false);
 });
 
-console.log(`sessionRows: ${passed}/18 passed`);
+console.log(`sessionRows: ${passed}/19 passed`);

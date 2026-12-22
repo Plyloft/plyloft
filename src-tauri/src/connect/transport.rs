@@ -55,15 +55,12 @@ fn compatible(provider: &str, version: Option<&str>) -> bool {
     )
 }
 impl Endpoint {
-    pub(super) fn prepare(node: &mut Peer, args: &mut Vec<String>) -> Option<Self> {
-        let env = crate::shell_env::try_get()?;
-        let version = if node.provider == "Claude" {
-            env.claude_version.as_deref()
-        } else {
-            env.codex_version.as_deref()
-        };
-        if !compatible(&node.provider, version) {
-            return None;
+    pub(super) fn prepare(node: &mut Peer, args: &mut Vec<String>, version: Option<&str>, allow_trial: bool) -> Option<Self> {
+        node.version = version.map(str::to_owned);
+        let trial = !compatible(&node.provider, version);
+        if trial {
+            node.trial_available = trial_candidate(&node.provider, version?);
+            if !node.trial_available || !allow_trial { return None; }
         }
         let executable = crate::mcp_launch::resolve_and_validate_sidecar()
             .ok()?
@@ -95,6 +92,8 @@ impl Endpoint {
             sessions::codex_resumed_session(args)
         };
         add_config(node, args, &executable, &path)?;
+        node.trial = trial;
+        node.trial_available = false;
         node.capable = true;
         Some(Self {
             _dir: dir,
@@ -148,21 +147,7 @@ fn peer_is_sidecar(stream: &UnixStream, root: u32, path: &Path) -> bool {
     if root <= 1 || !crate::pty::tile_pids_of(root).contains(&pid) {
         return false;
     }
-    let mut buffer = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
-    // SAFETY: the OS writes at most buffer.len() bytes.
-    let n = unsafe {
-        libc::proc_pidpath(
-            pid as libc::pid_t,
-            buffer.as_mut_ptr().cast(),
-            buffer.len() as u32,
-        )
-    };
-    n > 0
-        && std::str::from_utf8(&buffer[..n as usize])
-            .ok()
-            .and_then(|s| Path::new(s.trim_end_matches('\0')).canonicalize().ok())
-            .as_deref()
-            == Some(path)
+    super::compatibility::process_path(pid).as_deref() == Some(path)
 }
 
 #[derive(Deserialize)]
@@ -242,7 +227,7 @@ impl Binding {
             .0
             .lock()
             .get(&self.ws)
-            .is_some_and(|r| r.peer(&self.key).is_ok())
+            .is_some_and(|r| r.peer(&self.key).is_ok_and(|p| p.capable))
     }
     fn disconnect(&self) {
         if let Some(room) = self.hub.0.lock().get_mut(&self.ws) {
@@ -594,7 +579,8 @@ impl Binding {
                         // A ticket is only discoverable by its verified recipient,
                         // never in a neighbouring session or the UI projection.
                         let mut result =
-                            json!({"self":me,"identity":identity(&room.nodes,me),"links":peers});
+                            json!({"self":me,"identity":identity(&room.nodes,me),"links":peers,
+                                "machineCpuPercent":crate::watchdog::machine_cpu_percent()});
                         if let Some(window) = room.standby.get(me) {
                             result["standby"] = json!({"ticket":window.ticket,"remaining":window.remaining,
                                 "until":window.until,"sources":window.sources});

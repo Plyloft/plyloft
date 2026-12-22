@@ -77,6 +77,8 @@ export interface Readiness {
    *  spinner line, a tool's Running…, "esc to interrupt") — what closing a
    *  tile reads, beside the header's output quiet. */
   running?: boolean;
+  /** A verified read-only panel. Never makes the prompt ready for input. */
+  viewingUsage?: boolean;
 }
 
 /**
@@ -114,10 +116,11 @@ export function tileHeaderStatusFor(
 export function nextReadiness(
   kind: ReadinessKind,
   prev: Readiness,
-  observed: { lastOutputAt: number; matcherIdle: boolean | null; waiting?: boolean; background?: boolean; running?: boolean },
+  observed: Omit<Readiness, "leftReadyAt">,
   now: number,
 ): Readiness {
-  const flags = (r: { waiting?: boolean; background?: boolean; running?: boolean }) => ({
+  const flags = (r: Omit<Readiness, "leftReadyAt">) => ({
+    ...(r.viewingUsage ? { viewingUsage: true } : {}),
     ...(r.waiting ? { waiting: true } : {}),
     ...(r.background ? { background: true } : {}),
     ...(r.running ? { running: true } : {}),
@@ -125,7 +128,8 @@ export function nextReadiness(
   const sameFlags =
     !!prev.waiting === !!observed.waiting &&
     !!prev.background === !!observed.background &&
-    !!prev.running === !!observed.running;
+    !!prev.running === !!observed.running &&
+    !!prev.viewingUsage === !!observed.viewingUsage;
   if (
     prev.matcherIdle === observed.matcherIdle &&
     (observed.matcherIdle === false || prev.lastOutputAt === observed.lastOutputAt)

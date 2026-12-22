@@ -15,6 +15,8 @@ export async function passNameToCli(
   ptyId: string,
   name: string,
   wait: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+  current: () => boolean = () => true,
+  generation?: number,
 ): Promise<void> {
   const clean = typableName(name);
   if (!clean) return;
@@ -22,8 +24,9 @@ export async function passNameToCli(
   try {
     await ptyWrite(ptyId, enc.encode(`/rename ${clean}`));
     await wait(SUBMIT_DELAY_MS);
+    if (!current()) return;
     await ptyWrite(ptyId, enc.encode("\r"));
-    await terminalTileNamePassed(ptyId, clean);
+    if (current()) await terminalTileNamePassed(ptyId, clean, generation);
   } catch {
     // The tile ended meanwhile: nothing was passed.
   }

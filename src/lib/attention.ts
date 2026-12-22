@@ -411,6 +411,15 @@ const CODEX_CHOICE_LINE = /^[\s│|]*›\s+\d+\.\s/;
 const CODEX_NOT_AT_COMPOSER =
   /esc to interrupt|press enter to (confirm|continue)|esc to cancel|would you like to/i;
 
+// Codex 0.179 draws its optional Recap picker *above* a normal-looking
+// composer. Its controls can wrap. Match only a footer immediately above
+// the last composer, never a choice or a title from the transcript alone.
+function codexMenuAboveComposer(rows: readonly string[], chevron: number): boolean {
+  if (chevron <= 0) return false;
+  const above = rows.slice(Math.max(0, chevron - 6), chevron).join(" ").replace(/\s+/g, " ").trim();
+  return /(?:^| )↑↓ choose · enter select · esc dismiss · type to continue$/i.test(above);
+}
+
 /** The settled rows `matchesCodexComposerIdle` judges — what a refusal logs,
  *  so a false negative can be read back from Ply.log (GH #67). */
 export function codexComposerRows(tailText: string): string[] {
@@ -442,7 +451,7 @@ export function matchesCodexComposerIdle(tailText: string): boolean {
       break;
     }
   }
-  if (chevron < 0 || CODEX_CHOICE_LINE.test(lines[chevron])) return false;
+  if (chevron < 0 || CODEX_CHOICE_LINE.test(lines[chevron]) || codexMenuAboveComposer(lines, chevron)) return false;
   // Composer, a spacer and the footer sit at the bottom; a few more rows
   // cover a multi-line draft.
   return lines.length - chevron <= 8;
@@ -558,7 +567,7 @@ function codexComposerHoldsPastedText(tailText: string, message: string): boolea
       break;
     }
   }
-  if (chevron < 0 || CODEX_CHOICE_LINE.test(rows[chevron])) return false;
+  if (chevron < 0 || CODEX_CHOICE_LINE.test(rows[chevron]) || codexMenuAboveComposer(rows, chevron)) return false;
   const body = rows.slice(chevron).map((row, i) => (i === 0 ? row.replace(CODEX_COMPOSER_LINE, "") : row));
   // The message's last row: the lowest row that is part of it.
   let end = body.length - 1;
@@ -761,6 +770,7 @@ export function choiceMenuInView(vendor: string, tailText: string): boolean {
       break;
     }
   }
+  if (vendor === "codex" && codexMenuAboveComposer(rows, chevron)) return true;
   if (chevron < 0 || !choiceLine.test(rows[chevron])) return false;
   if (
     vendor === "claude" &&

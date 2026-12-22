@@ -225,3 +225,18 @@ describe("tiles by keyboard", () => {
     expect(tiles().every((t) => t.pendingClose)).toBe(true);
   });
 });
+
+it("navigates the reordered grid without changing the open terminal nodes", async () => {
+  const state = useTiles.getState();
+  const a = state.addShellTile(ws.id, ws.cwd);
+  const b = state.addShellTile(ws.id, ws.cwd);
+  const c = state.addShellTile(ws.id, ws.cwd);
+  setup();
+  act(() => useUi.getState().setCenterMode(ws.id, "terminals"));
+  const old = inputOf(c.id);
+  act(() => state.moveTile(ws.id, c.id, b.id));
+  act(() => inputOf(a.id).focus());
+  act(() => void focusAdjacentTile(ws.id, 1));
+  await frames();
+  expect(document.activeElement).toBe(old);
+});

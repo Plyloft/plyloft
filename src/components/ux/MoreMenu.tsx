@@ -14,6 +14,9 @@ export type MenuItem =
       danger?: boolean;
       /** UX-8.2: the item's keyboard shortcut, shown at the row's end. */
       shortcut?: string;
+      /** Profile names are user text. Preserve them on every platform and
+       *  keep focus attached to the same account across a settings refresh. */
+      profile?: { id: string; detail: string };
       /** GH #325: one of a set of choices (a menuitemradio) — true on the
        *  current one, drawn with a check. A current choice is selected, not
        *  disabled: picking it again is allowed. */
@@ -69,6 +72,16 @@ export function MenuList({
   current?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  // If a settings refresh removes the focused row, keep keyboard control
+  // here. Enter must not select a different profile in the same position.
+  const focusedRow = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const menu = ref.current;
+    const row = focusedRow.current;
+    if (menu && row && !row.isConnected && menu.ownerDocument.activeElement === menu.ownerDocument.body) {
+      menu.focus();
+    }
+  }, [items]);
   // Walk follow-ups 2026-10-19: each hint's id, so the item names it as its
   // description (aria-describedby; `aria-description` never reached the
   // WebKit accessibility tree, so a disabled entry's reason went unheard).
@@ -84,6 +97,7 @@ export function MenuList({
   // — measured again from where the stylesheet draws it (`place` back to
   // none and `measure` moved on, one render, still before paint).
   const [measure, setMeasure] = useState(0);
+  const rowCount = items.length;
   useLayoutEffect(() => {
     const menu = ref.current;
     const anchor = menu?.parentElement;
@@ -92,7 +106,7 @@ export function MenuList({
     const box = menu.getBoundingClientRect();
     if (box.width === 0 && box.height === 0) return;
     setPlace(menuPlacement(box, anchor.getBoundingClientRect(), visibleBounds(anchor)));
-  }, [measure]);
+  }, [measure, rowCount]);
   useEffect(() => {
     const view = ref.current?.ownerDocument.defaultView;
     if (!view) return;
@@ -121,7 +135,9 @@ export function MenuList({
       ref.current?.querySelector<HTMLButtonElement>(".ux-menu-item--current:not(:disabled)") ??
       ref.current?.querySelector<HTMLButtonElement>('.ux-menu-item[role="menuitemradio"][aria-checked="true"]:not(:disabled)') ??
       ref.current?.querySelector<HTMLButtonElement>(".ux-menu-item:not(:disabled)");
-    first?.focus();
+    // Account checks can leave every item disabled at first. Escape and Tab
+    // still need focus inside the menu, without making a disabled item active.
+    (first ?? ref.current)?.focus();
   }, []);
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
@@ -131,7 +147,7 @@ export function MenuList({
     const at = all.indexOf(document.activeElement as HTMLButtonElement);
     const go = (i: number) => all[(i + all.length) % all.length]?.focus();
     if (e.key === "ArrowDown") go(at + 1);
-    else if (e.key === "ArrowUp") go(at - 1);
+    else if (e.key === "ArrowUp") go(at < 0 ? -1 : at - 1);
     else if (e.key === "Home") go(0);
     else if (e.key === "End") go(all.length - 1);
     else if (e.key === "Tab") {
@@ -144,9 +160,16 @@ export function MenuList({
   }
 
   function renderItem(item: MenuAction, i: number) {
+    const name = (
+      <>
+        {item.profile ? item.label : machineWords(item.label)}
+        {item.profile?.detail && <span className="ux-menu-detail"> {item.profile.detail}</span>}
+        {item.badge && <MenuBadge text={item.badge} />}
+      </>
+    );
     return (
       <button
-        key={item.label}
+        key={item.profile?.id ?? item.label}
         type="button"
         role={item.checked === undefined ? "menuitem" : item.toggle ? "menuitemcheckbox" : "menuitemradio"}
         aria-checked={item.checked}
@@ -183,29 +206,18 @@ export function MenuList({
                   through aria-labelledby; the hint is a visible node the
                   description points at — a hidden one never reached the
                   WebKit accessibility tree on a disabled item. */}
-              <span id={`${hintId}-${i}-label`}>
-                {machineWords(item.label)}
-                {item.badge && <MenuBadge text={item.badge} />}
-              </span>
+              <span id={`${hintId}-${i}-label`}>{name}</span>
               <span id={`${hintId}-${i}`} className="ux-menu-hint">
                 {machineWords(item.hint)}
               </span>
             </span>
             {item.shortcut && <kbd className="ux-menu-shortcut">{item.shortcut}</kbd>}
           </>
-        ) : item.shortcut ? (
+        ) : item.shortcut || item.badge || item.profile ? (
           <>
-            <span className="ux-menu-item-label">
-              {machineWords(item.label)}
-              {item.badge && <MenuBadge text={item.badge} />}
-            </span>
-            <kbd className="ux-menu-shortcut">{item.shortcut}</kbd>
+            <span className="ux-menu-item-label">{name}</span>
+            {item.shortcut && <kbd className="ux-menu-shortcut">{item.shortcut}</kbd>}
           </>
-        ) : item.badge ? (
-          <span className="ux-menu-item-label">
-            {machineWords(item.label)}
-            <MenuBadge text={item.badge} />
-          </span>
         ) : (
           item.label
         )}
@@ -227,7 +239,9 @@ export function MenuList({
         .join(" ")}
       style={place?.maxHeight != null ? { maxHeight: place.maxHeight } : undefined}
       role="menu"
+      tabIndex={-1}
       aria-label={label}
+      onFocus={(event) => { focusedRow.current = event.target; }}
       onKeyDown={onKeyDown}
     >
       {menuSegments(items).flatMap((segment) => {

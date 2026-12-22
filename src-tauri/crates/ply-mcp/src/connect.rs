@@ -41,7 +41,7 @@ struct Tool {
 const TOOLS: &[Tool] = &[
     Tool {
         name: "peers",
-        description: "List the currently connected peers with launch IDs, member-assigned names and roles when available. Route only by ID. Call this before sending a message or asking for a decision.",
+        description: "List the currently connected peers with launch IDs, member-assigned names and roles when available. machineCpuPercent is recent whole-computer CPU use (0-100 or null if unavailable), for information only. Route only by ID. Call this before sending a message or asking for a decision.",
         fields: &[],
     },
     Tool {

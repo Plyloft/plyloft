@@ -1,6 +1,8 @@
 import { useEffect } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { create } from "zustand";
+import { MAIN_ACCOUNT_ID } from "../lib/claudeAccountNames";
+import { validUntil, type WeeklyUsage } from "../lib/claudeWeeklyUsage";
 import type { ClaudeAccountRow } from "../ipc";
 import { aiAccountsList, continueOnMarkExplained } from "../lib/claudeAccountsIpc";
 
@@ -17,6 +19,8 @@ import { aiAccountsList, continueOnMarkExplained } from "../lib/claudeAccountsIp
  */
 interface ClaudeAccountsState {
   rows: ClaudeAccountRow[] | null;
+  weekly: ReadonlyMap<string, WeeklyUsage>;
+  noteWeekly: (id: string, usage: WeeklyUsage) => void;
   /** The read was started (kept in the store so a test's reset clears it). */
   asked: boolean;
   /** Read the list (again). */
@@ -34,17 +38,23 @@ interface ClaudeAccountsState {
 
 export const useClaudeAccounts = create<ClaudeAccountsState>((set) => ({
   rows: null,
+  weekly: new Map(),
+  noteWeekly: (id, usage) => set((state) => {
+    const row = state.rows?.find((r) => (r.id ?? MAIN_ACCOUNT_ID) === id);
+    if (!row || row.signedIn !== "yes" || (state.weekly.get(id)?.observedAt ?? 0) >= usage.observedAt) return state;
+    return { weekly: new Map(state.weekly).set(id, usage) };
+  }),
   asked: false,
   load: async () => {
     set({ asked: true });
     try {
       const list = await aiAccountsList();
-      if (Array.isArray(list)) set({ rows: list });
+      if (Array.isArray(list)) set({ rows: list, weekly: new Map() });
     } catch {
       // Nothing named until a later read: never a guess.
     }
   },
-  setRows: (rows) => set({ rows }),
+  setRows: (rows) => set({ rows, weekly: new Map() }),
   changes: 0,
   explainedHere: [],
 }));
@@ -58,7 +68,7 @@ function heard(payload: unknown) {
   const accounts = JSON.stringify((payload as { aiAccounts?: unknown } | null)?.aiAccounts ?? null);
   if (accounts === lastAccounts) return;
   lastAccounts = accounts;
-  useClaudeAccounts.setState((s) => ({ changes: s.changes + 1 }));
+  useClaudeAccounts.setState((s) => ({ changes: s.changes + 1, weekly: new Map() }));
   const s = useClaudeAccounts.getState();
   if (s.asked) void s.load();
 }
@@ -102,4 +112,28 @@ export function markContinueOnExplained(ids: readonly string[]): void {
       if (Array.isArray(rows)) useClaudeAccounts.getState().setRows(rows);
     })
     .catch((e) => console.warn("continue on: the first-time sheet wasn't recorded", e));
+}
+
+
+/** Expire readings even in an open New menu and after the Mac wakes. */
+export function useWeeklyUsage() {
+  const weekly = useClaudeAccounts((s) => s.weekly);
+  useEffect(() => {
+    if (!weekly.size) return;
+    const expire = () => useClaudeAccounts.setState((s) => {
+      const now = Date.now();
+      const keep = new Map([...s.weekly].filter(([, u]) => now >= u.observedAt && now < validUntil(u)));
+      return keep.size === s.weekly.size ? s : { weekly: keep };
+    });
+    const first = Math.min(...Array.from(weekly.values(), validUntil));
+    const timer = window.setTimeout(expire, Math.max(0, first - Date.now()));
+    window.addEventListener("focus", expire);
+    document.addEventListener("visibilitychange", expire);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", expire);
+      document.removeEventListener("visibilitychange", expire);
+    };
+  }, [weekly]);
+  return weekly;
 }

@@ -25,7 +25,7 @@ import { zoomKeyAction } from "../lib/textSize";
 import { textSizeNow, useTextSize, zoomText } from "../store/textZoomStore";
 import { REFIT_AFTER_SIZE_MS, followScreenReader, trailing } from "./terminalReading";
 import { useTiles } from "../store/tileStore";
-import { pendingCliRenameOf } from "../store/tileTitles";
+import { notifyCodexChange, pendingCliRenameOf } from "../store/tileTitles";
 import { passNameToCli } from "../lib/cliRename";
 import { cliFreshCheck, cliStartVerdict, type TileCli } from "../lib/ptySpawnIpc";
 import { codexStartWaitText } from "../lib/codexUpdateNotice";
@@ -69,6 +69,9 @@ import { useCompare } from "../store/compareStore";
 import { tileSwitching } from "../store/continueOnActions";
 import { comparePassNow } from "../store/compareActions";
 import { effectiveCenterMode, useUi } from "../store/uiStore";
+import { MAIN_ACCOUNT_ID } from "../lib/claudeAccountNames";
+import { usagePromptClear, weeklyUsageWatcher } from "../lib/claudeWeeklyUsage";
+import { useClaudeAccounts } from "../store/claudeAccountsStore";
 import { codexResumePickerOpen, codexScreenFacts, liveScreenFacts, noteTileInput, registerTileScreen, registerTileSelection, screenShape, workStamp } from "../lib/tileScreen";
 import { inputRowCells } from "../lib/inputRow";
 import { renameMayType } from "../lib/renameGate";
@@ -89,6 +92,7 @@ import {
   RESIZE_SETTLE_MS,
   readinessRecheckMs,
   shellVerdict,
+  tileHeaderStatusFor,
   type ReadinessKind,
 } from "../lib/tileHeaderStatus";
 import { createWriteBatcher } from "../lib/xtermBatch";
@@ -577,6 +581,27 @@ export function Terminal({
     // v1.105.0: Codex TUI tiles get their own matcher; shells never match.
     const matchesPromptBox = promptBoxMatcherFor(vendorCmd);
     const vendor = cliVendorOf(vendorCmd);
+    const weekly = vendor === "claude" && screenTileId ? weeklyUsageWatcher() : null;
+    const usageBlocked = (probe: ReturnType<typeof readinessProbe>) =>
+      probe.running || probe.background || probe.waiting || probe.status !== null;
+    const weeklyAccount = () => {
+      const tile = ptyId ? useTiles.getState().getTileByPtyId(ptyId) : null;
+      if (!tile || tile.id !== screenTileId || tile.kind !== "claude" || tile.pendingClose ||
+          tile.status !== "running" || tile.account === undefined) return undefined;
+      return tile.account ?? MAIN_ACCOUNT_ID;
+    };
+    const idleBeforeUsage = () => {
+      const tile = ptyId ? useTiles.getState().getTileByPtyId(ptyId) : null;
+      const r = tile?.readiness;
+      if (!tile || !r || r.running || r.background || r.waiting || tile.question || tile.menuInView ||
+          (tile.submittedAt != null && Date.now() - tile.submittedAt < READY_QUIET_MS) ||
+          !tileHeaderStatusFor("claude", r, tile.startedAt, Date.now()).ready) return false;
+      const rows = screenRows(term);
+      const cells = inputRowCells(term, "claude");
+      const screen = liveScreenFacts("claude", rows, cells);
+      return screen.readyBox === true && screen.decision === false && screen.working !== true &&
+        usagePromptClear(screen.draft, cells) && !readinessProbe("claude", rows).background;
+    };
     // 1.177.0 Compare: the screen now, read on demand (never stored).
     let lastDataStamp = 0;
     // Review H1: the last output that was not this tile's own resize redraw.
@@ -590,6 +615,8 @@ export function Terminal({
             const rows = screenRows(term);
             return {
               ...liveScreenFacts(vendor, rows, inputRowCells(term, vendor)),
+              viewingUsage: weekly?.open() && weekly.viewing(rows, weeklyAccount(), Date.now()) &&
+                !usageBlocked(readinessProbe(vendor, rows)),
               overlay: vendor === "codex" && codexOverlayOpen(settledTail(rows, 20).join("\n")),
               lastOutputAt: lastDataStamp > 0 ? lastDataStamp : null,
               lastWorkOutputAt: lastWorkStamp > 0 ? lastWorkStamp : null,
@@ -637,17 +664,11 @@ export function Terminal({
         // 1.177.0 Compare: a Codex tile whose buffer is back at its start
         // screen after a turn was on it started a new conversation (`/new`).
         if (vendor === "codex") {
-          // On either buffer (Codex 0.171+ lives on the alternate screen;
-          // walk, Windows, 2026-11-25), and not once the flag is set
-          // (nothing can change it).
           const buf = term.buffer.active;
-          const flagged = Object.values(useTiles.getState().byWorkspace).some((w) =>
-            w.tiles.some((t) => t.ptyId === ptyId && t.newConversation === true),
-          );
-          if (!flagged) {
-            const f = codexScreenFacts(buf.baseY + term.rows, (i) => buf.getLine(i)?.translateToString(true) ?? "");
-            useTiles.getState().markCodexScreen(ptyId, f.turn, f.start);
-          }
+          const before = useTiles.getState().getTileByPtyId(ptyId)?.codexChange;
+          const f = codexScreenFacts(buf.baseY + term.rows, (i) => buf.getLine(i)?.translateToString(true) ?? "");
+          useTiles.getState().markCodexScreen(ptyId, f.turn, f.start);
+          if (before !== useTiles.getState().getTileByPtyId(ptyId)?.codexChange) notifyCodexChange(ptyId);
         }
         // Terminals block P2: the member's name, passed to the CLI as
         // `/rename` — only at an idle prompt with nothing typed, never over
@@ -680,7 +701,10 @@ export function Terminal({
           if (name) {
             // Round 8 (review M2): the member's rename typed for them is their input.
             lastInputAt = Date.now();
-            void passNameToCli(ptyId, name).finally(() => {
+            const id = ptyId;
+            const change = useTiles.getState().getTileByPtyId(id)?.codexChange;
+            const stillHere = () => ptyId === id && useTiles.getState().getTileByPtyId(id)?.codexChange === change;
+            void passNameToCli(id, name, undefined, stillHere, change?.generation).finally(() => {
               lastInputAt = Date.now();
             });
           }
@@ -757,7 +781,16 @@ export function Terminal({
         if (seq !== readinessSeq || ptyId !== id) return;
         idle = shellVerdict(state, commandBlocks.open() !== null);
       } else {
-        ({ idle, status, signature, waiting, background, running } = readinessProbe(readinessKind, screenRows(term)));
+        // A usage panel may redraw continuously. Reuse this throttled
+        // post-parse scan so a reading does not depend on 700 ms of silence.
+        const visibleRows = screenRows(term);
+        const probe = readinessProbe(readinessKind, visibleRows);
+        if (weekly?.watching()) {
+          const account = weeklyAccount();
+          const usage = weekly.observe(visibleRows, account, Date.now(), usageBlocked(probe));
+          if (account && usage) useClaudeAccounts.getState().noteWeekly(account, usage);
+        }
+        ({ idle, status, signature, waiting, background, running } = probe);
       }
       const scannedAt = Date.now();
       scanMemory = foldScan(scanMemory, {
@@ -784,6 +817,7 @@ export function Terminal({
       useTiles.getState().markReadiness(id, readinessKind, {
         lastOutputAt: scanMemory.activityAt,
         matcherIdle: verdict,
+        viewingUsage: weekly?.open(),
         waiting,
         background,
         running,
@@ -916,7 +950,7 @@ export function Terminal({
         const updateWait = cli === "codex" ? codexStartWaitText(useDoctor.getState().codexUpdating) : null;
         if (updateWait) term.writeln(`\x1b[2m${updateWait}\x1b[0m`);
         // R3: the CLI's path on disk first, looked for again when it is gone.
-        if (cli) await cliFreshCheck(cli);
+        if (cli) await cliFreshCheck(cli, workspaceId, wantedId);
         // R3 review 3: closed (or superseded) during the check: nothing to
         // start — not a whole Claude with its session row, killed at once.
         if (cancelled) return;
@@ -976,6 +1010,8 @@ export function Terminal({
           // (its echo window would hide real output), never a submitted line.
           const input = memberInput(data);
           if (input.typed) {
+            if (weekly?.open()) scheduleReadinessScan();
+            weekly?.input(data, input.submitted ? weeklyAccount() : undefined, Date.now(), idleBeforeUsage);
             typedSinceSpawn = true;
             // A submitted line may start a command that prints nothing; the
             // echo's scan re-asks the PTY who holds the foreground.
@@ -993,6 +1029,7 @@ export function Terminal({
                 const resume = vendor === "codex" && (data === "\r" || data === "\n") &&
                   codexResumePickerOpen(screenRows(term));
                 useTiles.getState().markSubmitted(ptyId, resume);
+                if (resume) notifyCodexChange(ptyId);
               }
             }
           }

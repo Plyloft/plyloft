@@ -29,6 +29,8 @@ export interface TileScreenNow {
   blockTail: string;
   /** The CLI's prompt box is drawn and idle. */
   promptIdle: boolean | null;
+  /** Rechecked against the live screen, independently of the quota cache. */
+  viewingUsage?: boolean;
   /** The input row holds text the member typed. */
   draft: boolean | null;
   /** A turn is running on screen. */

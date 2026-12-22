@@ -295,7 +295,11 @@ describe("Connect in the Terminals workspace", () => {
       useTiles.getState().markCodexScreen("pty-xa", true, false);
       useTiles.getState().markCodexScreen("pty-xa", false, true);
     });
-    expect(await screen.findByText(/Codex changed conversations in Reviewer/)).toBeTruthy();
+    const hint = await screen.findByText(/Codex changed conversations in codex 1/);
+    expect(hint.textContent).toContain("New → Resume…");
+    expect(hint.textContent).toContain("Start the new conversation");
+    act(() => useTiles.getState().setCliSession(r.codex.id, "verified"));
+    expect(hint.textContent).toContain("The conversation is identified");
     await waitFor(() => {
       expect(r.tauri.callsOf("connect_control").filter((call) =>
         (call.args.action as ConnectAction).op === "retireCodex")).toHaveLength(1);
@@ -322,7 +326,7 @@ describe("Connect in the Terminals workspace", () => {
     });
     expect(retirements()).toHaveLength(0);
     act(() => useTiles.getState().markSubmitted("pty-xa", true));
-    expect(await screen.findByText(/Codex resume selected in Reviewer/)).toBeTruthy();
+    expect(await screen.findByText(/Codex resume selected in codex 1/)).toBeTruthy();
     await waitFor(() => expect(retirements()).toHaveLength(1));
     expect(within(graph()).queryByRole("button", { name: "Select Reviewer" })).toBeNull();
     expect(within(graph()).getByRole("button", { name: "Select Coordinator" })).toBeTruthy();
@@ -456,11 +460,12 @@ describe("Connect in the Terminals workspace", () => {
       expect(edge.getAttribute("aria-label")).toContain(age.textContent);
     }, { timeout: 2200 });
     await r.user.click(screen.getByRole("button", { name: "Back to grid" }));
-    expect(
-      within(tileEl(r.claude)).getByRole("button", {
-        name: /In\/Out · 1 review · 1 message · oldest/,
-      }),
-    ).toBeTruthy();
+    const badge = within(tileEl(r.claude)).getByRole("button", {
+      name: /In\/Out · 1 review · 1 message · oldest/,
+    });
+    expect(badge.textContent).toMatch(/In\/Out · 2 open · \d+m/);
+    expect(badge.getAttribute("title")).toContain("1 review · 1 message · oldest");
+    expect(badge.getAttribute("data-long")).toBe("true");
     expect(
       within(tileEl(r.codex)).getByRole("button", {
         name: /In\/Out · 1 review · 1 message · oldest/,
@@ -930,6 +935,7 @@ describe("Connect session identity and manual comparison", () => {
     expect(number(r.claude)).toBe(first);
     expect(within(graph()).getByText("Codex " + second)).toBeTruthy();
     expect(within(graph()).getByText("Claude " + first + " · Main")).toBeTruthy();
+    await r.user.click(screen.getByRole("button", { name: "+ New link" }));
     expect(screen.getByLabelText("From").textContent).toContain(second);
   });
 
@@ -943,7 +949,7 @@ describe("Connect session identity and manual comparison", () => {
     });
     const details = await screen.findByText(/1 Codex session outside Connect/);
     await r.user.click(details);
-    await r.user.click(screen.getByRole("button", {name: /Show terminal.*Reviewer/}));
+    await r.user.click(screen.getByRole("button", {name: /Show terminal.*codex 1/}));
     expect(useTiles.getState().byWorkspace[ws.id].expandedTileId).toBe(r.codex.id);
     expect(within(tileEl(r.codex)).getByTestId("terminal")).toBe(original);
     expect(r.tauri.callsOf("connect_control").filter(c => (c.args.action as ConnectAction).op==="link")).toHaveLength(1);
@@ -985,4 +991,22 @@ it("projects pencil changes to the matching launch and removes them on reset", a
   act(() => useTiles.getState().dropUserLabel(r.codex.id));
   await waitFor(() => expect(names().slice(-1)[0]).toEqual({op:"names",names:{xa:null}}));
   expect(r.tauri.callsOf("pty_write")).toHaveLength(0);
+});
+
+it("shows the trial on the canvas and existing tile without changing the terminal", async () => {
+  const r = setup();
+  const terminal = within(tileEl(r.codex)).getByTestId("terminal");
+  await r.user.click(toolbarConnect());
+  await r.user.click(await screen.findByRole("button", { name: "Enable Connect here" }));
+  r.update({ nodes: [peer("ca", "pty-ca", "Claude"), {
+    ...peer("xa", "pty-xa", "Codex"), trial: true, version: "0.179.1",
+  }] });
+  await waitFor(() => expect(within(graph()).getByText(/Codex \(Trial\)/)).toBeTruthy(), { timeout: 5000 });
+  await r.user.click(within(graph()).getByRole("button", { name: "Select Reviewer" }));
+  expect(screen.getByRole("complementary", { name: "Connect coordination" }).textContent).toContain("Trial · Tools ready");
+  await r.user.click(toolbarConnect());
+  expect(within(tileEl(r.codex)).getByTitle(/Trial · Ready to link · Show this session in Connect/)).toBeTruthy();
+  expect(within(tileEl(r.codex)).getByTestId("terminal")).toBe(terminal);
+  expect(r.tauri.callsOf("pty_write")).toHaveLength(0);
+  expect(r.tauri.callsOf("pty_kill")).toHaveLength(0);
 });

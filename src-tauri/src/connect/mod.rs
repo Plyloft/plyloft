@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
+#[cfg(target_os = "macos")]
+pub(crate) mod compatibility;
 mod launch;
 mod progress;
 use progress::Progress;
@@ -47,6 +49,7 @@ pub(crate) struct Hub(Arc<Mutex<HashMap<String, Room>>>);
 #[derive(Default, Serialize, Clone)]
 pub(crate) struct Room {
     enabled: bool,
+    trials: HashMap<String, String>,
     paused: bool,
     version: u64,
     nodes: Vec<Peer>,
@@ -67,6 +70,10 @@ struct Peer {
     account: Option<String>,
     cwd: String,
     provider: String,
+    version: Option<String>,
+    trial: bool,
+    #[serde(rename = "trialAvailable")]
+    trial_available: bool,
     capable: bool,
     ready: bool,
     paused: bool,
@@ -182,6 +189,7 @@ impl Item {
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum Action {
     View,
+    Trial { id: String, version: String },
     Names {
         names: HashMap<String, Option<String>>,
     },
@@ -452,7 +460,7 @@ impl Room {
     ) -> Result<String> {
         let held = ask && agent;
         let topic = topic.map(|s| clean(s, 180)).transpose()?;
-        self.active(&from)?;
+        let sender = self.active(&from)?;
         if to.is_empty() || to.len() > 16 || to.iter().collect::<HashSet<_>>().len() != to.len() {
             return Err("Select up to 16 different recipients.".into());
         }
@@ -465,7 +473,7 @@ impl Room {
         let mut grant = None;
         let mut evidence = Vec::<Evidence>::new();
         for target in &to {
-            self.active(target)?;
+            let recipient = self.active(target)?;
             let (i, e) = self
                 .edges
                 .iter()
@@ -504,6 +512,7 @@ impl Room {
                 && ask
                 && to.len() == 1
                 && e.from == from
+                && !sender.trial && !recipient.trial
                 // Older clients only had text. Never infer scope from a substring.
                 && e.topic == topic.as_deref().unwrap_or(&text)
                 && e.delegate.as_ref() == Some(&revision)
@@ -629,6 +638,16 @@ impl Room {
         }
         match action {
             Action::View => return Ok(()),
+            Action::Trial { id, version } => {
+                let p = self.active(&id)?;
+                if !cfg!(target_os = "macos") || !p.trial_available || p.capable
+                    || p.version.as_ref() != Some(&version)
+                    || !trial_candidate(&p.provider, &version)
+                {
+                    return Err("Select a session with an eligible patch first.".into());
+                }
+                self.trials.insert(p.provider.clone(), version);
+            }
             Action::Names { names } => {
                 let mut updates = Vec::new();
                 for (id, value) in names {
@@ -687,6 +706,7 @@ impl Room {
                     let a = self.active(&edge.from)?;
                     let b = self.active(&edge.to)?;
                     if !cfg!(target_os = "macos")
+                        || a.trial || b.trial
                         || !edge.both
                         || edge.paused
                         || !(a.ready && b.ready && a.capable && b.capable)
@@ -726,6 +746,7 @@ impl Room {
             Action::Enable { enabled } => {
                 if !enabled {
                     self.invalidate("*");
+                    self.trials.clear();
                     self.restores.clear();
                     self.edges.clear();
                     self.items.clear();
@@ -734,6 +755,16 @@ impl Room {
                         p.paused = false;
                         p.name = None;
                         p.role = None;
+                        if p.trial {
+                            p.ready = false;
+                            p.capable = false;
+                            p.trial = false;
+                            p.trial_available = true;
+                            p.thread = None;
+                            p.pid = None;
+                            p.pending_resume = false;
+                            p.resume_source = None;
+                        }
                     }
                 }
                 self.enabled = enabled;
@@ -778,6 +809,9 @@ impl Room {
                 }
                 if repeat && delegate.is_none() {
                     return Err("Choose a revision for delegated reviews.".into());
+                }
+                if delegate.is_some() && (a.trial || b.trial) {
+                    return Err("Trial versions require your decision on every review.".into());
                 }
                 if delegate.is_some() && !(both && a.ready && b.ready && a.capable && b.capable) {
                     return Err("Delegation needs two verified sessions and a two-way link.".into());
@@ -899,7 +933,27 @@ impl Room {
         Ok(())
     }
 }
+// Only newer patches in families already measured with the same transport.
+// Strict canonical decimal components exclude prereleases and ambiguous output.
+fn trial_candidate(provider: &str, version: &str) -> bool {
+    let Some((family, patch)) = version.rsplit_once('.') else { return false; };
+    let Ok(n) = patch.parse::<u32>() else { return false; };
+    n.to_string() == patch && match (provider, family) {
+        ("Claude", "2.1") => n > 353,
+        ("Codex", "0.179") => n > 0,
+        _ => false,
+    }
+}
 impl Hub {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn enabled(&self, ws: &str) -> bool {
+        self.0.lock().get(ws).is_some_and(|r| r.enabled)
+    }
+    #[cfg(target_os = "macos")]
+    fn trial_allowed(&self, ws: &str, provider: &str, version: &str) -> bool {
+        self.0.lock().get(ws).is_some_and(|r| r.enabled
+            && r.trials.get(provider).is_some_and(|v| v == version))
+    }
     fn apply(&self, ws: &str, action: Action, version: Option<u64>) -> Result<Room> {
         let mut rooms = self.0.lock();
         let room = rooms.entry(clean(ws, 256)?).or_default();
@@ -959,6 +1013,19 @@ impl Hub {
                 if !session.is_some_and(|id| room.observe_claude(&key, account, id)) {
                     room.remove(&key);
                 }
+            }
+        }
+    }
+
+    // A generation change revokes the old route even when the session
+    // file cannot be updated. A stale event must never retire Claude.
+    pub(crate) fn retire_codex(&self, pty: &str) {
+        for room in self.0.lock().values_mut() {
+            if let Some(id) = room.nodes.iter()
+                .find(|p| p.pty == pty && p.provider == "Codex")
+                .map(|p| p.id.clone())
+            {
+                room.remove(&id)
             }
         }
     }

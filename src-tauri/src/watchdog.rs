@@ -587,6 +587,7 @@ impl MarkerWriter {
 
 struct Shared {
     clocks: Clocks,
+    cpu: Mutex<crate::machine_cpu::Reading>,
     decider: Mutex<Decider>,
     record: Mutex<Record>,
     marker: Mutex<MarkerWriter>,
@@ -595,6 +596,14 @@ struct Shared {
 }
 
 static SHARED: OnceLock<Shared> = OnceLock::new();
+
+/// Latest whole-computer CPU use. No callers trigger a new sample.
+#[tauri::command]
+pub fn machine_cpu_percent() -> Option<u8> {
+    let shared = SHARED.get()?;
+    let reading = *shared.cpu.lock();
+    reading.fresh(shared.clocks.total())
+}
 
 fn wall_now() -> i64 {
     chrono::Utc::now().timestamp_millis()
@@ -686,6 +695,7 @@ pub fn start(app: &AppHandle) {
     let path = app.path().app_config_dir().ok().map(|dir| dir.join(MARKER_FILE));
     let shared = SHARED.get_or_init(|| Shared {
         clocks: Clocks::new(),
+        cpu: Mutex::new(Default::default()),
         decider: Mutex::new(Decider::default()),
         record: Mutex::new(Record { started_at, ..Default::default() }),
         marker: Mutex::new(MarkerWriter {
@@ -741,6 +751,8 @@ fn run(shared: &'static Shared, app: AppHandle) {
     }
     log::info!("watchdog: started (window silent after {} s, main thread checked every {} s)", WINDOW_SILENT_S[0], MAIN_PROBE_EVERY_MS / 1000);
 
+    let mut cpu = crate::machine_cpu::Sampler::default();
+    cpu.sample(shared.now(), shared.clocks.total());
     let mut pace = TICK;
     while !shared.stop.load(Ordering::Acquire) {
         std::thread::park_timeout(pace);
@@ -749,6 +761,8 @@ fn run(shared: &'static Shared, app: AppHandle) {
         }
         let now = shared.now();
         let total = shared.clocks.total();
+        let reading = cpu.sample(now, total);
+        *shared.cpu.lock() = reading;
         let (events, last_beat_wall) = {
             let mut decider = shared.decider.lock();
             let events = decider.tick_clocks(now, total);

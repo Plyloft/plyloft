@@ -48,7 +48,10 @@ export function useReopenOffer(workspaceId: string, env: ShellEnvInfo | null | u
   );
   const waiting = useMemo(() => {
     const open = new Set(running.split("\n"));
-    return rows.filter((r) => kinds.includes(r.kind) && !!r.cliSessionId && !open.has(`${r.kind}:${r.cliSessionId}`));
+    return rows.filter((r) => {
+      if (!kinds.includes(r.kind)) return false;
+      return r.cliSessionId ? !open.has(`${r.kind}:${r.cliSessionId}`) : r.kind === "codex";
+    });
   }, [rows, running, kinds]);
   // 1.174.0 E7 round 1: while Reopen runs, the offer keeps what it is
   // reopening, so its row stays ("Reopening…") until the tiles are there —
@@ -56,17 +59,25 @@ export function useReopenOffer(workspaceId: string, env: ShellEnvInfo | null | u
   const [pending, setPending] = useState<TerminalSession[] | null>(null);
   const offered = pending ?? waiting;
 
-  const dismiss = useCallback(() => dismissReopen(workspaceId), [workspaceId]);
+  // An unmatched terminal is a prompt for the member, never a resume target.
+  // Keep the remaining choices across the empty page → grid transition.
+  const [choosing, setChoosing] = useState(false);
+  const dismiss = useCallback(() => {
+    setPending(null);
+    setChoosing(false);
+    dismissReopen(workspaceId);
+  }, [workspaceId]);
 
   const busyRef = useRef(false);
   const reopen = useCallback(async () => {
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
-    const todo = offered;
-    setPending(todo);
+    const todo = offered.filter((r): r is TerminalSession & { cliSessionId: string } => !!r.cliSessionId);
+    const missing = offered.filter(r => !r.cliSessionId);
+    setPending(offered);
     // Put away first: a page drawn again meanwhile offers nothing twice.
-    dismiss();
+    dismissReopen(workspaceId);
     const failed: { title: string; message: string }[] = [];
     let opened = 0;
     for (const r of todo) {
@@ -75,7 +86,7 @@ export function useReopenOffer(workspaceId: string, env: ShellEnvInfo | null | u
           workspaceId,
           cwd: r.cwd,
           kind: r.kind,
-          cliSessionId: r.cliSessionId!,
+          cliSessionId: r.cliSessionId,
           title: r.title ?? null,
           titleSource: r.titleSource ?? null,
           // 1.180.0 (E3, D1): it resumes on the account its conversation
@@ -89,12 +100,18 @@ export function useReopenOffer(workspaceId: string, env: ShellEnvInfo | null | u
     }
     busyRef.current = false;
     setBusy(false);
-    setPending(null);
+    setPending(missing.length ? missing : null);
+    setChoosing(missing.length > 0);
     const said = reopenOutcome(opened, failed);
     if (said) pushToast({ kind: opened === 0 ? "error" : "warn", ...said });
-  }, [offered, workspaceId, env, dismiss]);
+  }, [offered, workspaceId, env]);
 
-  return { offered, busy, reopen, dismiss };
+  const choice = choosing ? pending?.[0] : undefined;
+  const chosen = () => {
+    setChoosing((pending?.length ?? 0) > 1);
+    setPending(rows => rows && rows.length > 1 ? rows.slice(1) : null);
+  };
+  return { offered, busy, reopen, dismiss, choice, chosen, cancelChoice: () => setChoosing(false) };
 }
 
 export type ReopenOffer = ReturnType<typeof useReopenOffer>;
@@ -119,6 +136,10 @@ export function ReopenSessionsOffer({
   const accountRows = useClaudeAccountRows();
   if (offered.length === 0) return null;
   const titles = offered.map(conversationTitle);
+  const ready = offered.filter(r => r.cliSessionId).length;
+  const missing = offered.length - ready;
+  const action = !missing ? reopenButtonWords(ready)
+    : ready ? `Reopen ${ready} and choose…` : "Choose conversation…";
   const list = reopenList(offered, (r) => {
     const name = r.kind === "claude" ? shownAccountName(accountRows, resumeAccountOf(r)) : null;
     return name ? tileAccountWords(name) : KIND_WORD[r.kind];
@@ -136,6 +157,7 @@ export function ReopenSessionsOffer({
             <span key={i}>{p.text}</span>
           ),
         )}
+        {missing > 0 && <span> {missing === 1 ? "Choose one Codex conversation." : `Choose ${missing} Codex conversations.`}</span>}
         {offered.length > 2 && <span className="sr-only"> {list.replace(/\n/g, ", ")}</span>}
       </p>
       <span className="tile-reopen-actions">
@@ -147,7 +169,7 @@ export function ReopenSessionsOffer({
           title={list}
           aria-describedby={lineId}
         >
-          {busy ? "Reopening…" : reopenButtonWords(offered.length)}
+          {busy ? "Reopening…" : action}
         </CBtn>
         <CBtn
           size="sm"

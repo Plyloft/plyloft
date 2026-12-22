@@ -7,6 +7,7 @@ pub(super) fn fixture() -> Room {
     };
     for key in ["a", "b", "d", "f"] {
         room.nodes.push(Peer {
+            version: None, trial: false, trial_available: false,
             name: None,
             role: None,
             id: key.into(),
@@ -976,4 +977,112 @@ fn rejection_reasons_are_bounded_and_do_not_survive_revocation_for_delivery() {
     );
     r.break_edge(0);
     assert!(!r.items[0].held);
+}
+
+#[test]
+fn trial_only_covers_new_canonical_patches() {
+    assert!(trial_candidate("Claude", "2.1.355"));
+    assert!(trial_candidate("Codex", "0.179.1"));
+    for s in ["2.1.353", "2.1.0999", "2.1.+355", "2.1.355-rc", "2.1.355+1", "2.2.0", "2.1.355\n"] {
+        assert!(!trial_candidate("Claude", s));
+    }
+    assert!(!trial_candidate("Codex", "0.180.0"));
+    assert!(!trial_candidate("Other", "0.179.1"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn trial_is_per_workspace_and_version_and_cannot_authorize_or_wake() {
+    let hub = Hub::default();
+    let mut r = fixture();
+    r.nodes[0].version = Some("2.1.355".into());
+    r.nodes[0].capable = false;
+    r.nodes[0].ready = false;
+    r.nodes[0].trial_available = true;
+    hub.0.lock().insert("test".into(), r);
+    let opt = |v:&str| Action::Trial { id:"a".into(), version:v.into() };
+    assert!(hub.apply("test", opt("2.1.356"), Some(0)).is_err());
+    let mut r = hub.apply("test", opt("2.1.355"), Some(0)).unwrap();
+    assert!(hub.trial_allowed("test", "Claude", "2.1.355"));
+    assert!(!hub.trial_allowed("other", "Claude", "2.1.355"));
+    assert!(!hub.trial_allowed("test", "Claude", "2.1.356"));
+    assert!(!r.nodes[0].capable);
+    r.nodes[1].trial = true;
+    link(&mut r, "b", "d", None);
+    assert!(r.control(Action::Wake { id: r.edges[0].id.clone(), enabled: true }).is_err());
+    for (from,to) in [("b","d"),("d","b")] {
+        assert!(r.control(Action::Link { from:from.into(), to:to.into(), both:true,
+            requirements:vec![], topic:"Review?".into(), delegate:Some("1".repeat(40)), repeat:false }).is_err());
+    }
+    r.control(Action::Enable { enabled:false }).unwrap();
+    r.control(Action::Enable { enabled:true }).unwrap();
+    assert!(r.trials.is_empty());
+    assert!(r.nodes[1].thread.is_none() && r.nodes[1].resume_source.is_none());
+    assert!(!r.nodes[1].capable && !r.nodes[1].ready);
+}
+
+#[test]
+fn trial_reviews_cannot_consume_a_grant_and_a_veto_still_stops_work() {
+    for yes in [true, false] {
+        let mut r = fixture();
+        link(&mut r, "d", "a", Some(&"1".repeat(40)));
+        // Even a stale rule that predated the trial must not apply.
+        r.nodes[0].trial = true;
+        let key = ask(&mut r, "d", &["a"]).unwrap();
+        vote(&mut r, &key, "a", yes).unwrap();
+        assert!(!r.items[0].delegated);
+        assert_eq!(r.items[0].status, if yes { "manual" } else { "rejected" });
+        let result = r.control(Action::Decide { id: key, approve: true, reason: None });
+        assert_eq!(result.is_ok(), yes);
+    }
+}
+
+#[test]
+fn codex_retirement_is_idempotent_and_cannot_remove_a_sibling() {
+    let hub = Hub::default();
+    let mut r = fixture();
+    link(&mut r, "d", "a", None);
+    ask(&mut r, "d", &["a"]).unwrap();
+    hub.0.lock().insert("test".into(), r);
+    for pty in ["pty-a", "pty-d", "pty-d"] {
+        hub.retire_codex(pty);
+    }
+    let rooms = hub.0.lock();
+    let r = &rooms["test"];
+    assert_eq!(r.items[0].status, "cancelled");
+    assert!(r.edges.is_empty());
+    assert!(r.peer("a").is_ok() && r.peer("f").is_ok() && r.peer("d").is_err());
+}
+
+#[test]
+fn fifteen_sessions_one_reviewer_independent_requests_and_expiry() {
+    let mut r = fixture();
+    r.nodes.truncate(1);
+    let mut pending = Vec::new();
+    for i in 1..=14 {
+        let mut peer = r.nodes[0].clone();
+        peer.id = format!("worker-{i}");
+        peer.pty = format!("pty-{i}");
+        peer.provider = if i % 2 == 0 { "Claude" } else { "Codex" }.into();
+        peer.thread = Some(id());
+        let who = peer.id.clone();
+        r.nodes.push(peer);
+        link(&mut r, &who, "a", None);
+        pending.push(ask(&mut r, &who, &["a"]).unwrap());
+    }
+    assert_eq!((r.nodes.len(),r.edges.len(),r.items.len()), (15,14,14));
+    assert_eq!(pending.iter().collect::<HashSet<_>>().len(),14);
+    assert!(ask(&mut r, "a", &["worker-1"]).is_err());
+    r.remove("worker-1");
+    assert_eq!(r.items.iter().find(|x| x.id == pending[0]).unwrap().status, "cancelled");
+    for key in pending.iter().skip(1).take(12).rev() {
+        vote(&mut r, key, "a", true).unwrap();
+        assert_eq!(r.item(key).unwrap().status, "manual");
+        r.control(Action::Decide { id:key.clone(), approve:true, reason:None }).unwrap();
+        assert!(r.control(Action::Decide { id:key.clone(), approve:true, reason:None }).is_err());
+    }
+    assert_eq!(r.items.iter().filter(|item| item.status == "approved").count(), 12);
+    assert_eq!(r.items.iter().find(|x| x.id == pending[13]).unwrap().status, "waiting");
+    r.expire(now() + TTL + 1);
+    assert!(!r.items.iter().any(Item::open));
 }

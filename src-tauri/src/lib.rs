@@ -148,6 +148,7 @@ mod overlap;
 mod log_retention;
 mod mcp_launch;
 mod memory;
+mod machine_cpu;
 mod memory_facts;
 mod migrate;
 mod my_library;
@@ -2219,6 +2220,7 @@ pub fn run() {
             commands::terminal_tile_name_passed,
             commands::terminal_resume_check,
             commands::terminal_sessions_history_all,
+            commands::terminal_grid_order,
             commands::terminal_reopen_offers,
             commands::terminal_reopen_dismiss,
             commands::terminal_link_target,
@@ -2369,6 +2371,7 @@ pub fn run() {
             commands::reveal_log_dir,
             watchdog::watchdog_beat,
             watchdog::watchdog_status,
+            watchdog::machine_cpu_percent,
             program_folders::program_folders_check,
             setting_check::setting_check,
             commands::files_order_get,

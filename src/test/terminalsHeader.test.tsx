@@ -92,7 +92,7 @@ describe("the Terminals header", () => {
       "Claude⌘⇧T",
       "Codex⌘⇧X",
       "Shell⌘T",
-      "Codex chatA chat view with fewer features: it takes no files, and isn't counted in Same folder warnings.",
+      "Codex chatNo file drops or Same folder warnings.",
       "Resume…⌘⇧R",
       "Several sessions at once…",
       "In a new copy…its own files",
@@ -101,7 +101,7 @@ describe("the Terminals header", () => {
     const chat = within(menu).getByRole("menuitem", { name: "Codex chat" });
     const described = document.getElementById(chat.getAttribute("aria-describedby") ?? "");
     expect(described?.textContent).toBe(
-      "A chat view with fewer features: it takes no files, and isn't counted in Same folder warnings.",
+      "No file drops or Same folder warnings.",
     );
   });
 
@@ -339,7 +339,7 @@ describe("a tile header", () => {
 });
 
 describe("the tile's colours (UX-8.3)", () => {
-  it("come from tokens: running is --signal-running, not a violet pill", () => {
+  it("uses the neutral foreground for running and distinct signals for questions and failures", () => {
     useTiles.getState().addShellTile(ws.id, ws.cwd);
     setup();
     const status = within(document.querySelector(".tile-header") as HTMLElement).getByRole("status");
@@ -347,7 +347,7 @@ describe("the tile's colours (UX-8.3)", () => {
     const css = readFileSync("src/components/terminals.css", "utf8")
       .replace(/\/\*[\s\S]*?\*\//g, "");
     expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
-    expect(css).toMatch(/\.tile-status--running \.tile-status-dot \{\s*background: var\(--signal-running-fg\)/);
+    expect(css).toMatch(/\.tile-status--running \.tile-status-dot \{\s*background: var\(--fg\)/);
     // QoL 1.168 (block 10, A6): a shell's error amber, a real crash the red
     // token, filled; stalled a
     // hollow amber ring; a question a filled amber dot.
@@ -644,4 +644,144 @@ describe("closing a live tile (GH #327)", () => {
     expect(within(dialog).getByRole("button", { name: "Stop and close" })).toBeTruthy();
     expect(dialog.textContent).not.toMatch(/kill|&/i);
   });
+});
+
+describe("grid positions", () => {
+  it("moves by title, keeps terminals mounted and gives the wide cell to the last session", async () => {
+    const state = useTiles.getState();
+    const a = state.addClaudeTile(ws.id, ws.cwd);
+    const b = state.addCodexTile(ws.id, ws.cwd);
+    const c = state.addShellTile(ws.id, ws.cwd);
+    const r = setup();
+    const original = screen.getAllByTestId("terminal");
+    const headers = screen.getAllByRole("slider");
+    const tile = (n: number) => headers[n].closest<HTMLElement>(".tile")!;
+    expect(tile(2).style.gridColumn).toBe("span 2");
+    headers[2].focus();
+    await r.user.keyboard("{Home}");
+    expect([0, 1, 2].map((n) => tile(n).style.order)).toEqual(["1", "2", "0"]);
+    expect(tile(1).style.gridColumn).toBe("span 2");
+    expect(tile(2).style.gridColumn).toBe("");
+    expect(headers[2].getAttribute("aria-valuenow")).toBe("1");
+    expect(document.activeElement).toBe(headers[2]);
+    await r.user.keyboard("{ArrowRight}");
+    expect(useTiles.getState().byWorkspace[ws.id].gridOrder).toEqual([a.id, c.id, b.id]);
+    expect(tiles().map((t) => t.id)).toEqual([a.id, b.id, c.id]);
+    expect(tiles().map((t) => t.sessionNumber)).toEqual([a.sessionNumber, b.sessionNumber, c.sessionNumber]);
+    original.forEach((node, n) => expect(screen.getAllByTestId("terminal")[n]).toBe(node));
+    expect(r.tauri.callsOf("pty_kill")).toHaveLength(0);
+    expect(r.tauri.callsOf("pty_write")).toHaveLength(0);
+    act(() => state.setExpanded(ws.id, a.id));
+    expect(screen.queryAllByRole("slider")).toHaveLength(0);
+    act(() => state.setExpanded(ws.id, null));
+    expect(tile(1).style.gridColumn).toBe("span 2");
+  });
+
+  it("sends only ordered terminal ids for Reopen, ignoring unrelated status changes", () => {
+    const s = useTiles.getState();
+    const a = s.addClaudeTile(ws.id, ws.cwd);
+    const b = s.addCodexTile(ws.id, ws.cwd);
+    const shell = s.addShellTile(ws.id, ws.cwd);
+    s.setPtyId(a.id, "p-a");
+    s.setPtyId(b.id, "p-b");
+    s.setPtyId(shell.id, "p-shell");
+    const r = setup({}, { session_skill_drift: [] });
+    const calls = () => r.tauri.callsOf("terminal_grid_order");
+    const lastOrder = () => {
+      const orders = calls();
+      return orders[orders.length - 1]?.args;
+    };
+    expect(lastOrder()?.ptys).toEqual(["p-a", "p-b"]);
+    const initial = Number(lastOrder()?.revision);
+    act(() => s.moveTile(ws.id, b.id, a.id));
+    expect(lastOrder()).toEqual({ workspaceId: ws.id, revision: initial + 1, ptys: ["p-b", "p-a"] });
+    const count = calls().length;
+    act(() => s.setCliSession(b.id, "private-conversation"));
+    act(() => s.setExpanded(ws.id, b.id));
+    expect(calls()).toHaveLength(count);
+    expect(r.tauri.callsOf("pty_kill")).toHaveLength(0);
+  });
+
+  it("keeps a moved tile in place after Continue on replaces its process", () => {
+    const s = useTiles.getState();
+    const a = s.addClaudeTile(ws.id, ws.cwd, { cliSessionId: "old" });
+    const b = s.addCodexTile(ws.id, ws.cwd);
+    s.moveTile(ws.id, a.id, b.id);
+    s.markExited(a.id, 0);
+    const next = s.restartTile(a.id, "continue", { account: "second" });
+    expect(next).toBeTruthy();
+    expect(next).not.toBe(a.id);
+    const result = useTiles.getState().byWorkspace[ws.id];
+    expect(result.gridOrder).toEqual([b.id, next]);
+    expect(result.tiles[0].account).toBe("second");
+    expect(result.tiles[0].ptyId).toBeNull();
+  });
+
+  it("accepts only live positions in this workspace and appends new tiles after a move", () => {
+    const state = useTiles.getState();
+    const a = state.addShellTile(ws.id, ws.cwd);
+    const b = state.addShellTile(ws.id, ws.cwd);
+    const elsewhere = state.addShellTile("other", "/other");
+    const order = () => useTiles.getState().byWorkspace[ws.id].gridOrder;
+    state.moveTile(ws.id, a.id, elsewhere.id);
+    expect(order()).toBeUndefined();
+    state.moveTile(ws.id, a.id, b.id);
+    expect(order()).toEqual([b.id, a.id]);
+    expect(useTiles.getState().byWorkspace.other.gridOrder).toBeUndefined();
+    const c = state.addShellTile(ws.id, ws.cwd);
+    setup();
+    expect(screen.getAllByRole("slider")[2].getAttribute("aria-valuenow")).toBe("3");
+    act(() => state.removeTile(a.id));
+    act(() => state.moveTile(ws.id, a.id, c.id));
+    expect(order()).toEqual([b.id]);
+    act(() => state.removeTile(b.id));
+    expect(order()).toBeUndefined();
+    expect(screen.queryByRole("slider")).toBeNull();
+  });
+});
+
+it("commits a drag only from a title on release inside the same grid, and cancels on Escape", () => {
+  const state = useTiles.getState();
+  const a = state.addShellTile(ws.id, ws.cwd);
+  const b = state.addShellTile(ws.id, ws.cwd);
+  const r = setup();
+  const grid = document.querySelector<HTMLElement>(".tile-grid")!;
+  const label = screen.getAllByRole("slider")[0];
+  const [terminal, target] = screen.getAllByTestId("terminal");
+  const order = () => useTiles.getState().byWorkspace[ws.id].gridOrder;
+  const capture = vi.fn();
+  Object.assign(grid, { setPointerCapture: capture, hasPointerCapture: () => true, releasePointerCapture: vi.fn() });
+  const point = vi.spyOn(document, "elementFromPoint").mockReturnValue(target);
+  const down = { isPrimary: true, clientX: 20, clientY: 10, button: 0, pointerId: 1 };
+  const drag = () => {
+    fireEvent.pointerDown(label, down);
+    fireEvent.pointerMove(grid, { ...down, clientX: 400 });
+    expect(grid.querySelector("[data-move-target]")?.getAttribute("data-move-target")).toBe("Move to position 2");
+    expect(order()).toBeUndefined();
+  };
+  try {
+    fireEvent.pointerDown(terminal, down);
+    fireEvent.pointerDown(within(grid).getAllByRole("button", { name: "Rename tile" })[0], down);
+    expect(capture).not.toHaveBeenCalled();
+    fireEvent.pointerDown(label, down);
+    fireEvent.pointerMove(grid, { ...down, clientX: 21 });
+    fireEvent.pointerUp(grid, down);
+    expect(order()).toBeUndefined();
+    drag();
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerUp(grid, down);
+    expect(grid.querySelector("[data-move-target]")).toBeNull();
+    drag();
+    fireEvent.pointerCancel(grid, down);
+    drag();
+    point.mockReturnValueOnce(document.body);
+    fireEvent.pointerUp(grid, down);
+    drag();
+    fireEvent.pointerUp(grid, down);
+    expect(order()).toEqual([b.id, a.id]);
+    expect(grid.querySelector("[data-moving], [data-move-target]")).toBeNull();
+    expect(r.tauri.callsOf("pty_write")).toHaveLength(0);
+  } finally {
+    point.mockRestore();
+  }
 });

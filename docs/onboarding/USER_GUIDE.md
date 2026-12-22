@@ -1297,7 +1297,13 @@ Plyloft also sends `/rename <your name>` at an idle, empty prompt.
 If you quit with a draft in the prompt, the CLI can still show its older name
 after reopening. Plyloft keeps your edit. A fresh conversation after `/clear`
 and a restart with Continue keep the name. A different named conversation
-selected with `/resume` keeps its own. Choose **Use the automatic name**
+selected with `/resume` keeps its own. If you select a row in Codex's
+`/resume` list or start over with `/new` after a turn, the header can
+temporarily show **Conversation unconfirmed** or **New conversation**
+beside the terminal name. On Mac, when Plyloft can identify
+a different conversation in that terminal, it looks up its name. If it
+cannot, use **New → Resume…** to choose the conversation when reopening.
+Choose **Use the automatic name**
 beside the pencil to go back to the conversation's title. Claude itself keeps showing the last name in its own
 prompt border. Its header says what it is doing in a card's words:
 **Working · 4m 12s** while it works, **Your turn** when it is done, **Asks
@@ -1336,6 +1342,17 @@ for Claude, **⌘⇧X** for Codex, or Search) opens on Terminals with the
 keyboard in it, wherever you were; so does one you reach from its sidebar
 row, the Inbox or Resume…. **⌘T** opens what **Settings › Editor and
 terminals › What a new tile opens** chooses: a shell, Claude or Codex.
+**Reorder terminals.** Drag a session title onto the tile whose position
+you want. The outline shows the destination. Release to move the session
+and shift the others along, or press **Esc** to cancel. You can also focus
+the title with **Tab** and use the arrow keys, **Home** or **End**.
+Connect numbers and links stay with their sessions. Return to the full grid
+to reorder. After a normal quit, **Reopen** keeps the relative order of the
+Claude and Codex conversations it can identify. Choose unmatched chats
+separately. You create new links yourself after a restart.
+When Compare groups two pairs in Auto, close Compare or choose a fixed layout
+to arrange the tiles yourself.
+
 On Terminals, **⌘⇧]** and **⌘⇧[** move to the next and previous session
 (**⌘⇧Page Down** and **⌘⇧Page Up** too, on a keyboard where brackets need
 another key),
@@ -1375,7 +1392,12 @@ Terminals says, in one line, which sessions were open when it quit ("Dark
 mode was open when Plyloft quit.", or "3 sessions were open when Plyloft
 quit: A, B and 1 more."; the tooltip lists them all) with **Reopen it** (or
 **Reopen them**): one press opens each in its own session, picking its
-conversation up. **Not now** puts the line away, and so does opening or
+conversation up. If Plyloft cannot tell which conversation was open in a
+Codex terminal, **Choose conversation…** lets you select it from the project’s
+history. **Reopen 3 and choose…**, for example, reopens three known sessions
+first. Check the name and last activity before choosing. Cancel leaves the
+choice available in Terminals. To open a past conversation directly, use
+**New → Resume…**. **Not now** puts the line away, and so does opening or
 starting any session in that project; **History › Sessions** and Resume…
 still have them, with **Resume**. Nothing reopens on its own. When you have closed every session, the page says so and points to
 Resume….
@@ -2056,20 +2078,33 @@ follow the project you're in, not your first card's.
 *Terminals in depth*
 <!-- tour:terminals.new -->
 - **Open a session**: **New** opens Claude, Codex, a shell or Codex chat in
-  your project's folder. The AI ones use your own subscription. **New ›
+  your project's folder. AI sessions use your own subscription. If you have
+  several Claude accounts, choose one under **Claude accounts**. **New ›
   Resume…** picks up an earlier Claude or Codex conversation of the project
   in a new session.
-- **Connect** opens a canvas over the grid in Plyloft 1.182.0. In Plyloft
+- **Computer CPU**, at the foot of the sidebar, shows how much of this
+  computer's processing time all apps together used recently. A dash means
+  there is no recent reading. If the number stays near 100%, consider
+  waiting before you start another build or test suite. Connect agents can
+  read the same percentage. Plyloft leaves the choice of when to start to
+  you and your agents.
+- **Connect** opens a canvas over the grid on Mac. In Plyloft
   1.181.0 for Windows, use **Compare** to pass an answer between two sessions.
   On an Apple Silicon Mac, enable Connect before opening new terminals.
   The experimental tools support Claude Code 2.1.353 and Codex 0.178.0
-  or 0.179.0. Other CLI versions and existing terminals use manual copy.
+  or 0.179.0. If Connect offers a trial for a newer patch, confirm the
+  exact version in that chat’s details, then open a new chat. This choice
+  lasts in this workspace until you turn off Connect or quit Plyloft.
+  A positive review still needs your approval. A negative review stops
+  the request. Trials cannot wake Claude. Existing terminals,
+  unknown versions and other version families still use manual copy.
   For a single handoff you can use **Compare** without a link.
   For ongoing exchanges, choose **New** twice after enabling Connect.
   On the canvas select each chat that says **Set up in chat**. Choose
   **Copy setup message**, then **Open chat**. At a free prompt, paste,
-  review and send the message. **Tools ready** counts the chats that have
-  checked in. **Listening** counts those waiting for a message right now.
+  review and send the message. At the bottom of **Links** or **Messages**,
+  **Tools ready** counts the chats that have checked in. **Listening**
+  counts those waiting for a message right now.
   Other chats may still need a turn to receive messages. For the first link,
   if there is just one other ready chat, **Link with** opens a draft.
   No link is created until you choose **Create link**.
@@ -2078,7 +2113,10 @@ follow the project you're in, not your first card's.
   When you zoom out, cards keep the name, provider and status visible.
   Hover over a title for details or select a link to read its activity.
   The arrow in the middle shows the direction of the pending exchange
-  or the last message. Arrows at the ends show which directions the link allows.
+  or the last message. A lime trace follows each open request or unread
+  message from its sender. It alternates when both chats have sent one.
+  With reduced motion, only the arrows remain. Arrows at the ends show
+  which directions the link allows.
   Drag a card by its title to move it. To link two sessions,
   drag the **+** on the right edge of the first card to the middle of the
   second. You can also click the **+**, then click the other card’s title.
@@ -2086,6 +2124,9 @@ follow the project you're in, not your first card's.
   For a new link, a dashed line marked **Draft** shows the proposed
   direction. Choose **Direction** and enter a topic. **Create link** turns
   the draft into a live connection. **Cancel** removes the preview.
+  Select a line to check its topic, direction and who decides. Use
+  **Edit rules** to change it or **Pause or disconnect** to stop it.
+  **All links** returns to the list. Choose **+ New link** to add another.
   Use **Focus** for a session or pair.
   The original terminals keep running behind the canvas.
 - Ask each connected agent to use the **ply_connect** tools to list peers,
@@ -2095,7 +2136,10 @@ follow the project you're in, not your first card's.
   role and press **Save role**. The role lasts for that session and grants
   no permissions. Use the peer ID to distinguish chats with the same name.
 - A single objection closes the request and returns the objection to the
-  requester. If all reviewers agree, you decide. **Reject** lets you add
+  requester. If all reviewers agree and you kept the decision, open
+  **Messages** and choose the request. A single ready request opens directly.
+  Check the question, requester, revision and reviews before choosing
+  **Approve** or **Reject**. **Reject** lets you add
   an optional reason before **Confirm rejection**. The chat receives that
   reason when the waiting session is still verified.
 - With one reviewer, select **Delegate advisory decisions** and choose who
@@ -2163,8 +2207,8 @@ follow the project you're in, not your first card's.
   the terminal into focus. When the chat is free, ask Codex to receive
   the message. Opening the chat leaves the prompt untouched.
   If a Codex session is **outside Connect**, expand the notice and choose
-  **Show terminal** to see which chat changed. After `/new`, open a new
-  terminal and create fresh links for that conversation. In a recognized `/resume`
+  **Show terminal** to see which chat changed. After `/new`, start the
+  conversation before trying to resume it. In a recognized `/resume`
   list, press Esc before selecting to keep your links. Pressing Enter
   retires the old links and cancels pending exchanges, even if you
   cancel a later folder prompt. To reconnect, close the terminal when
@@ -2181,7 +2225,7 @@ follow the project you're in, not your first card's.
 - In the grid, click a session’s waiting badge to see the exchange.
   Decisions that need you come first, then the oldest wait for that session.
   On the canvas the bar above the map goes to the first outstanding exchange
-  in the workspace. In **Messages**, choose **New message** to jump past
+  in the workspace. From a decision, go back to **Messages**. Choose **New message** to jump past
   open requests and write a message or ask for reviews.
   **Review request queued** means the recipient has yet to receive it.
   **Awaiting review** means the recipient received it and owes a reply.
@@ -2194,7 +2238,9 @@ follow the project you're in, not your first card's.
   **Turn off** clears the workspace's links and messages, as does quitting.
   Each CLI can retain its own history. Reconnect after switching accounts.
 <!-- tour:terminals.layouts -->
-- **Arrange your sessions**: **More for Terminals** (the **⋯** beside
+- **Arrange your sessions**. Drag a session by its title to move it in the
+  grid. You can also focus the title with **Tab** and use the arrow keys.
+  Choose **More for Terminals** (the **⋯** beside
   **New**) **› Layout** (Auto, Single tile, Split (1×2), Quad (2×2), Six
   (2×3)), or **New › Several sessions at once…** to open a set of them together.
 - **Two AIs in one folder**: once a file changes in a folder where two AI
@@ -2235,9 +2281,9 @@ follow the project you're in, not your first card's.
   on the right opens their list, to
   read one again or pass it again. Nothing of this is kept: the answers and
   the list are gone when you quit Plyloft. Codex chat sessions and shells
-  aren't compared. After `/new` in a Codex session Plyloft can't tell which
-  conversation it is in, and offers no answer of it back: close it and open
-  a new Codex session to compare. You can compare two pairs at once: one in
+  aren't compared. After `/new` or selecting a row in Codex's `/resume`
+  list, Compare stops using that terminal's previous answer. Open a new
+  Codex terminal to compare again. You can compare two pairs at once: one in
   the project folder and one in a copy. Open the second with **New ›
   Compare in a new copy…**. Each pair has its own bar, named after its
   copy, and **⌘⇧Y** (**Ctrl+Shift+Y** on Windows) passes in the pair you're
@@ -2575,7 +2621,18 @@ the account you choose there. A session that is already running keeps its
 account unless you continue it on another (below). Resuming a conversation,
 from History, **Resume…** or the sessions offered after a relaunch, uses the
 account that conversation last ran on. With more than one account, a Claude
-terminal and a card's Builder say which one they run on.
+terminal and a card's Builder say which one they run on. In **Terminals › New**,
+**Claude accounts** lists the default first with its shortcut. Choose another
+account to use it for just that new session. **Signed out** means you may
+need to sign in with Claude before you can use the account.
+
+To check a Claude account's weekly allowance, open its terminal and type
+`/usage`. Leave the Usage panel open until it shows the full weekly limit for
+all models. With multiple accounts, **New** can show the percentage left
+and the time it was checked. The reading expires after 15 minutes or at
+the weekly reset, whichever comes first. If the panel is cut off, expand
+the terminal and try again. A missing reading means the amount is unknown.
+Plyloft keeps these readings in memory and never sends the command for you.
 
 **Primary and secondary.** The account in Claude's own folder is the
 **Primary** (it is called Main until you rename it). Plyloft doesn't change
