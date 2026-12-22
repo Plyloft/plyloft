@@ -24,7 +24,7 @@ type Props = {
   draft: Pair | null;
   onPreview?: (preview: LinkPreview | null) => void;
   onSelect: (id: string) => void;
-  onEdge: (id: string) => void;
+  onEdge: (id: string | null) => void;
   onDraft: (pair: Pair | null) => void;
   onFocus: (ids: string[]) => void;
   act: (action: ConnectAction) => Promise<boolean>;
@@ -66,12 +66,12 @@ function listening(peer: Peer, state: ConnectState) {
     (state.listening?.includes(peer.id) || state.standby?.[peer.id]?.waiting);
 }
 
-function peerStatus(peer: Peer | undefined, state: ConnectState) {
+function peerStatus(peer: Peer | undefined, state: ConnectState, node?: GraphNode) {
   if (!peer) return "Session unavailable";
-  if (peer.paused) return "Muted";
-  if (!peer.capable) return "Manual copy";
-  if (listening(peer, state)) return "Listening";
-  return peer.ready ? "Tools ready" : "Set up in chat";
+  const status = node?.attention || (node?.opening ? "Opening Claude" :
+    peer.paused ? "Muted" : !peer.capable ? "Manual copy" :
+    listening(peer, state) ? "Listening" : peer.ready ? "Tools ready" : "Set up in chat");
+  return peer.trial ? `Trial · ${status}` : status;
 }
 
 export const listeningInstructions =
@@ -140,13 +140,24 @@ function sessionOptions(nodes: GraphNode[]) {
     label: n.sessionNumber == null ? n.name : `#${n.sessionNumber} · ${n.name}`,
   }))];
 }
-function PairPicker({ nodes, selected, onDraft }: Pick<Props, "nodes" | "selected" | "onDraft">) {
+function PairPicker({ nodes, selected, onDraft, collapsed }: Pick<Props, "nodes" | "selected" | "onDraft"> & { collapsed: boolean }) {
   const id = useId();
   const [from, setFrom] = useState(selected || "");
   const [to, setTo] = useState("");
+  const [expanded, setExpanded] = useState(!collapsed);
+  const firstField = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (expanded && collapsed) firstField.current?.querySelector("select")?.focus();
+  }, [expanded, collapsed]);
+  if (!expanded) return (
+    <CBtn className="ux-connect-add" onClick={() => setExpanded(true)}>+ New link</CBtn>
+  );
   return (
-    <div className="ux-connect-panel-box">
-      <h3>New link</h3>
+    <div ref={firstField} className="ux-connect-panel-box">
+      <div className="ux-connect-section-title">
+        <h3>New link</h3>
+        {collapsed && <CBtn tone="quiet" onClick={() => setExpanded(false)}>Cancel</CBtn>}
+      </div>
       <label htmlFor={`${id}-from`}>From</label>
       <Select
         id={`${id}-from`}
@@ -194,6 +205,38 @@ function SessionRole({ peer, act, busy }: { peer: Peer } & Pick<Props, "act" | "
   );
 }
 
+function ManualSession({ peer, state, act, busy }: { peer: Peer } & Pick<Props, "state" | "act" | "busy">) {
+  const [confirm, setConfirm] = useState(false);
+  const version = peer.version;
+  const optedIn = !!version && state.trials?.[peer.provider] === version;
+  const eligible = !!version && peer.trialAvailable && !optedIn;
+  return (
+    <div className="ux-connect-manual-copy">
+      <p className="ux-connect-panel-hint">
+        This chat can only exchange messages manually. {optedIn
+          ? "Open a new chat with New to use the trial. Keep this one open to preserve your work."
+          : eligible
+            ? `Connect has not been tested with ${peer.provider} ${peer.version}.`
+            : peer.version
+              ? `Connect tools are unavailable for this ${peer.provider} ${peer.version} chat. Open a supported chat with New while Connect is on.`
+              : `The ${peer.provider} version was not verified when this chat opened. Keep Connect on and use New to open another chat.`}
+      </p>
+      {eligible && (confirm ? (
+        <div className="ux-connect-trial-confirm">
+          <strong>Try {peer.provider} {peer.version}?</strong>
+          <p>Allow Connect tools for this exact version in new chats in this workspace until you turn Connect off or quit. The integration may fail. A positive review needs your approval. A negative review stops the request. Automatic wake notices are unavailable.</p>
+          <div className="ux-connect-actions">
+            <CBtn disabled={busy} onClick={() => setConfirm(false)}>Cancel</CBtn>
+            <CBtn tone="strong" disabled={busy} onClick={async () => {
+              if (await act({ op: "trial", id: peer.id, version })) setConfirm(false);
+            }}>Confirm trial</CBtn>
+          </div>
+        </div>
+      ) : <CBtn disabled={busy} onClick={() => setConfirm(true)}>Try this version…</CBtn>)}
+    </div>
+  );
+}
+
 function LinkEditor({
   state,
   nodes,
@@ -228,7 +271,9 @@ function LinkEditor({
     onPreview({ from, to, both });
     return () => onPreview(null);
   }, [previewing, onPreview, from, to, both]);
-  const canDelegate = both && peers.length === 2 && peers.every((peer) => peer.capable && peer.ready);
+  const trialPair = peers.some((peer) => peer.trial);
+  const toolsReady = both && peers.length === 2 && peers.every((peer) => peer.capable && peer.ready);
+  const canDelegate = toolsReady && !trialPair;
   const valid =
     state.enabled &&
     !state.paused &&
@@ -236,7 +281,7 @@ function LinkEditor({
     peers.every((peer) => !peer.paused) &&
     from !== to &&
     topic.trim() !== "" &&
-    (!rules.length || (canDelegate && validRules(rules))) &&
+    (!rules.length || (toolsReady && validRules(rules))) &&
     (!delegate || (canDelegate && reviewer === to && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(revision.trim())));
   return (
     <form
@@ -304,58 +349,64 @@ function LinkEditor({
           ? "Both sessions can exchange notes and request advisory reviews."
           : `${name(nodes, from)} can send notes to ${name(nodes, to)}.`}
       </div>
-      <RuleEditor rules={rules} change={setRules} ready={canDelegate} />
+      <RuleEditor rules={rules} change={setRules} ready={toolsReady} />
       <h4>Who decides?</h4>
-      <CheckLine
-        checked={delegate}
-        onChange={(on) => { setDelegate(on); setRepeat(false); setReviewer(""); setRevision(""); }}
-        disabled={!canDelegate}
-        hint={delegate ? undefined : "Ask me after the reviews"}
-      >
-        Delegate advisory decisions
-      </CheckLine>
-      {delegate ? (
-        <>
-          <label htmlFor={id + "-reviewer"}>Delegated reviewer</label>
-          <Select
-            id={id + "-reviewer"}
-            value={reviewer}
-            options={[
-              { value: "", label: "Choose who decides" },
-              ...[draft.to, draft.from].map(value => ({ value, label: name(nodes, value) })),
-            ]}
-            onChange={value => {
-              if (reviewer) {
-                setRevision("");
-                setRepeat(false);
-              }
-              setReviewer(value);
-            }}
-          />
-          <CheckLine checked={repeat} onChange={setRepeat} hint={repeat ? "One shared deadline" : "One request only"}>
-            Allow up to 3 requests in 35 minutes
-          </CheckLine>
-          <label htmlFor={`${id}-revision`}>Exact revision</label>
-          <TextField
-            wide
-            id={`${id}-revision`}
-            value={revision}
-            onChange={setRevision}
-            placeholder="Full commit ID"
-            maxLength={128}
-            required
-          />
-          <p className="ux-connect-panel-hint">
-            {reviewer ? <>{name(nodes, to)} can approve {repeat ? "up to three requests" : "one request"} from {name(nodes, from)} within 35 minutes.</> : "Choose the reviewer above."}
-            {" "}Use the exact link topic and the requester’s checked-out commit. The question can differ from the topic.
-            An objection, cancellation or takeover ends the delegation. Group reviews need your decision.
-            Terminal permissions still apply.
-          </p>
-        </>
+      {trialPair ? (
+        <p className="ux-connect-panel-hint">You decide after reviews. Delegation and wake notices are unavailable for trial sessions.</p>
       ) : (
-        !canDelegate && (
-          <p className="ux-connect-panel-hint">Delegation requires two ready sessions and a two-way link.</p>
-        )
+        <>
+          <CheckLine
+            checked={delegate}
+            onChange={(on) => { setDelegate(on); setRepeat(false); setReviewer(""); setRevision(""); }}
+            disabled={!canDelegate}
+            hint={delegate ? undefined : "Ask me after the reviews"}
+          >
+            Delegate advisory decisions
+          </CheckLine>
+          {delegate ? (
+            <>
+              <label htmlFor={id + "-reviewer"}>Delegated reviewer</label>
+              <Select
+                id={id + "-reviewer"}
+                value={reviewer}
+                options={[
+                  { value: "", label: "Choose who decides" },
+                  ...[draft.to, draft.from].map(value => ({ value, label: name(nodes, value) })),
+                ]}
+                onChange={value => {
+                  if (reviewer) {
+                    setRevision("");
+                    setRepeat(false);
+                  }
+                  setReviewer(value);
+                }}
+              />
+              <CheckLine checked={repeat} onChange={setRepeat} hint={repeat ? "One shared deadline" : "One request only"}>
+                Allow up to 3 requests in 35 minutes
+              </CheckLine>
+              <label htmlFor={`${id}-revision`}>Exact revision</label>
+              <TextField
+                wide
+                id={`${id}-revision`}
+                value={revision}
+                onChange={setRevision}
+                placeholder="Full commit ID"
+                maxLength={128}
+                required
+              />
+              <p className="ux-connect-panel-hint">
+                {reviewer ? <>{name(nodes, to)} can approve {repeat ? "up to three requests" : "one request"} from {name(nodes, from)} within 35 minutes.</> : "Choose the reviewer above."}
+                {" "}Use the exact link topic and the requester’s checked-out commit. The question can differ from the topic.
+                An objection, cancellation or takeover ends the delegation. Group reviews need your decision.
+                Terminal permissions still apply.
+              </p>
+            </>
+          ) : (
+            !canDelegate && (
+              <p className="ux-connect-panel-hint">Delegation requires two ready sessions and a two-way link.</p>
+            )
+          )}
+        </>
       )}
       {existing && (
         <p className="ux-connect-panel-hint">
@@ -394,66 +445,76 @@ function LinkDetails({
   const [removing, setRemoving] = useCancellationConfirmation(edge, pending);
   const pair = state.nodes.filter((p) => p.id === edge.from || p.id === edge.to);
   const claude = pair.find((p) => p.provider === "Claude");
-  const wakeReady = edge.both && claude && pair.some((p) => p.provider === "Codex")
+  const trialPair = pair.some((p) => p.trial);
+  const delegation = !trialPair && edge.delegate;
+  const wakeReady = !trialPair && edge.both && claude && pair.some((p) => p.provider === "Codex")
     && pair.every((p) => p.ready && p.capable);
   const armed = !!edge.wake;
   return (
-    <div className="ux-connect-panel-box">
-      <PairTitle nodes={nodes} edge={edge} />
-      <p className="ux-connect-message-text">{edge.topic}</p>
-      {edge.requirements?.map((r, i) => <p key={i} className="ux-connect-panel-hint">Required · {describeRule(r)}</p>)}
-      <p className="ux-connect-panel-hint">
-        {edge.delegate
-          ? `${edge.remaining ?? 1} left · ${Math.max(0, Math.ceil(((edge.until ?? now) - now) / 60000))} min left · Delegated to ${name(nodes, edge.to)} for revision ${edge.delegate}`
-          : "You decide after reviews."}
-      </p>
-      <div className="ux-connect-actions">
-        {edge.delegate && <CBtn disabled={busy} onClick={() => void act({ op: "revoke", id: edge.id })}>
-          End delegation
-        </CBtn>}
-        <CBtn onClick={() => onFocus([edge.from, edge.to])}>
-          <Icon name="maximize" size="sm" /> Focus pair
-        </CBtn>
-        <CBtn disabled={busy} onClick={() => onDraft({ from: edge.from, to: edge.to })}>
-          Edit rules
-        </CBtn>
+    <section className="ux-connect-panel-box ux-connect-link-detail" aria-label="Link details">
+      <div className="ux-connect-link-info">
+        <header>
+          <PairTitle nodes={nodes} edge={edge} />
+          <h2>{edge.topic}</h2>
+          {trialPair && <p className="ux-connect-panel-hint">Trial session · You decide after reviews. Wake notices are unavailable.</p>}
+        </header>
+        <dl className="ux-connect-facts">
+          <div><dt>Direction</dt><dd>{edge.both ? "Two-way" : "One-way"}</dd></div>
+          <div><dt>Decision by</dt><dd>{delegation ? name(nodes, edge.to) : "You after reviews"}</dd></div>
+          <div><dt>Open exchanges</dt><dd>{pending.length}</dd></div>
+        </dl>
+        {edge.requirements?.map((r, i) => <p key={i} className="ux-connect-panel-hint">Required · {describeRule(r)}</p>)}
+        {delegation && <p className="ux-connect-panel-hint">
+          {`${edge.remaining ?? 1} left · ${Math.max(0, Math.ceil(((edge.until ?? now) - now) / 60000))} min left · Delegated to ${name(nodes, edge.to)} for revision ${delegation}`}
+        </p>}
+        <div className="ux-connect-actions">
+          {delegation && <CBtn disabled={busy} onClick={() => void act({ op: "revoke", id: edge.id })}>
+            End delegation
+          </CBtn>}
+          <CBtn onClick={() => onFocus([edge.from, edge.to])}>
+            <Icon name="maximize" size="sm" /> Focus pair
+          </CBtn>
+          <CBtn disabled={busy} onClick={() => onDraft({ from: edge.from, to: edge.to })}>
+            Edit rules
+          </CBtn>
+        </div>
       </div>
       {wakeReady && claude && (
-        <div>
+        <section>
+          <h3>Review notices</h3>
+          <p>New Codex requests can start a turn in {name(nodes, claude.id)} and use your plan.
+            Claude can ignore or decline a notice. A notice never approves a request.</p>
+          <p className="ux-connect-panel-hint">Up to six notices in 35 minutes.</p>
           <CBtn disabled={busy || linkPaused(state, edge)} active={armed} aria-pressed={armed}
             onClick={() => void act({ op: "wake", id: edge.id, enabled: !armed })}>
             {armed ? `Stop wake notices (${edge.wake} left)` : "Wake Claude for reviews"}
           </CBtn>
-          <p className="ux-connect-panel-hint">
-            New Codex review requests can start a turn in {name(nodes, claude.id)} and use your plan.
-            Up to six notices in 35 minutes. Claude may hold or refuse them.
-            A notice never approves a request.
-          </p>
-        </div>
+        </section>
       )}
       {!edge.paused && linkPaused(state, edge) && (
         <p className="ux-connect-panel-alert">This link is on hold while Connect or a session is paused.</p>
       )}
-      {!linkPaused(state, edge) && (
-        <p className="ux-connect-panel-hint">
-          Pausing this link cancels its outstanding exchanges and revokes its delegation.
-        </p>
-      )}
-      <div className="ux-connect-actions">
-        <CBtn disabled={busy} onClick={() => void act({ op: "pause", id: edge.id, paused: !edge.paused })}>
-          <Icon name="status" size="sm" />
-          {edge.paused ? "Resume link" : "Pause link"}
-        </CBtn>
-        <CBtn tone="danger" disabled={busy} onClick={() => setRemoving(!removing)}>
-          Disconnect
-        </CBtn>
-      </div>
       {edge.paused && (
         <p className="ux-connect-panel-alert">
           Link paused. Outstanding exchanges were cancelled and its delegation revoked. Resume to create new
           exchanges.
         </p>
       )}
+      {edge.paused && <CBtn disabled={busy} onClick={() => void act({ op: "pause", id: edge.id, paused: false })}>
+        Resume link
+      </CBtn>}
+      <details className="ux-connect-panel-help" onToggle={event => {
+        if (!event.currentTarget.open) setRemoving(false);
+      }}>
+        <summary>{edge.paused ? "Disconnect sessions" : "Pause or disconnect"}</summary>
+        <p>Pausing or disconnecting cancels outstanding exchanges and revokes this link’s delegation.
+          Work already running in a terminal continues.</p>
+        <div className="ux-connect-actions">
+          {!edge.paused && <CBtn disabled={busy || removing} onClick={() => void act({ op: "pause", id: edge.id, paused: true })}>
+            Pause link
+          </CBtn>}
+          <CBtn disabled={busy} onClick={() => setRemoving(!removing)}>Disconnect</CBtn>
+        </div>
       {removing && (
         <div className="ux-connect-panel-alert">
           <p>
@@ -473,7 +534,8 @@ function LinkDetails({
           </div>
         </div>
       )}
-    </div>
+      </details>
+    </section>
   );
 }
 
@@ -552,8 +614,9 @@ function Compose({
       />
       <fieldset className="ux-connect-recipients">
         <legend>{ask ? "Reviewers" : "Recipients"}</legend>
-        {candidates.map((node) => (
-          <CheckLine
+        {candidates.map((node) => {
+          const peer = state.nodes.find(p => p.id === node.id);
+          return <CheckLine
             key={node.id}
             checked={to.includes(node.id)}
             disabled={
@@ -564,14 +627,14 @@ function Compose({
             <span className="ux-connect-recipient">
               <strong>{node.name}</strong>
               <small>
-                {node.sessionNumber != null && `${node.provider} #${node.sessionNumber} · `}
+                {node.sessionNumber != null && `${peer?.provider ?? node.provider} #${node.sessionNumber} · `}
                 {available.some((peer) => peer.id === node.id)
-                  ? peerStatus(state.nodes.find((peer) => peer.id === node.id), state)
-                  : "Paused"}
+                  ? peerStatus(peer, state)
+                  : peer?.trial ? "Trial · Paused" : "Paused"}
               </small>
             </span>
-          </CheckLine>
-        ))}
+          </CheckLine>;
+        })}
         {candidates.length === 0 && (
           <p className="ux-connect-panel-hint">
             {ask ? "Add a two-way link to request a review." : "Add a link to choose a recipient."}
@@ -705,8 +768,18 @@ function focusInPanel(target: HTMLElement | null) {
   }
 }
 
+// A review is bound to the exact request. Never select a replacement on a
+// background refresh, even if it is the only one left in the queue.
+function decisionReady(item: Item) {
+  return item.kind === "ask" && item.status === "manual" && !item.delegated &&
+    item.to.every(id => item.reviews.some(review => review.by === id && review.approve));
+}
+
 function ItemCard({
   item,
+  detail = false,
+  openDecision,
+  back,
   reveal,
   state,
   nodes,
@@ -714,12 +787,17 @@ function ItemCard({
   act,
   onFocus,
   now = Date.now(),
-}: Pick<Props, "state" | "nodes" | "busy" | "act" | "onFocus" | "now" | "reveal"> & { item: Item }) {
+}: Pick<Props, "state" | "nodes" | "busy" | "act" | "onFocus" | "now" | "reveal"> & {
+  item: Item;
+  detail?: boolean;
+  openDecision?: () => void;
+  back?: () => void;
+}) {
   const card = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    if (reveal?.request !== item.id || !isOutstanding(item)) return;
+    if ((!detail && reveal?.request !== item.id) || !isOutstanding(item)) return;
     focusInPanel(card.current);
-  }, [reveal, item.id]);
+  }, [detail, reveal?.request, item.id]);
   const [cancelling, setCancelling] = useState(false);
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
@@ -750,8 +828,53 @@ function ItemCard({
     );
   const awaitingDecisionReceipt = item.held && item.status === "approved";
   const activity = summarizeWaits(exchangeWaits(item), now);
+  const canApprove = !paused && item.status === "manual" && complete && !veto && !item.delegated
+    && !item.evidence?.some((e) => e.state !== "verified");
+  const consequence = useId();
+  const questionId = useId();
+  const requester = name(nodes, item.from);
+  const reviewNames = item.to.map((id) => name(nodes, id)).join(", ");
+  if (!detail && openDecision && decisionReady(item)) {
+    return (
+      <article className="ux-connect-decision-row">
+        <CBtn type="button" data-request={item.id} onClick={openDecision}>
+          <span>
+            <span className="ux-connect-item-status" data-status="manual">Your decision</span>
+            <span>{requestAge(item.created, now)} old</span>
+          </span>
+          <strong className="ux-connect-message-text">{item.text}</strong>
+          <span>{requester} · {item.topic || reviewNames}</span>
+          <Icon name="opens" size="sm" />
+        </CBtn>
+      </article>
+    );
+  }
   return (
-    <article ref={card} tabIndex={-1} className="ux-connect-panel-box">
+    <article ref={card} tabIndex={-1} className="ux-connect-panel-box ux-connect-exchange"
+      data-detail={detail || undefined} aria-labelledby={detail ? questionId : undefined}>
+      {detail ? (
+        <>
+          <div className="ux-connect-detail-bar">
+            <CBtn tone="quiet" onClick={back}><Icon name="back" size="sm" /> Messages</CBtn>
+            <span aria-live="polite">{outstanding(state.items).length} open</span>
+          </div>
+          <div className="ux-connect-request">
+            <header className="ux-connect-detail-heading">
+              <div className="ux-connect-section-title">
+                <strong>{item.topic && item.topic !== item.text ? item.topic : "Review request"}</strong>
+                <span>{requestAge(item.created, now)} old</span>
+              </div>
+              <h2 id={questionId}>{item.text}</h2>
+              <span className="ux-connect-item-status" data-status="manual">Your decision</span>
+            </header>
+            <dl className="ux-connect-facts">
+              <div><dt>Requested by</dt><dd>{item.origin === "member" ? "You for " : ""}{requester}</dd></div>
+              {item.revision && <div><dt>Revision</dt><dd><code>{item.revision}</code></dd></div>}
+            </dl>
+          </div>
+        </>
+      ) : (
+        <>
       <div className="ux-connect-item-top">
         <span className="ux-connect-item-status" data-status={item.status}>
           {awaitingDecisionReceipt ? "Approved · awaiting receipt" : item.status === "waiting" ? activity?.label ?? STATUS[item.status] : STATUS[item.status]}
@@ -778,6 +901,8 @@ function ItemCard({
         <div className="ux-connect-revision">
           Revision <code>{item.revision}</code>
         </div>
+      )}
+        </>
       )}
       <WorkDetails item={item} />
       {pending && item.to.map((id) => !item.received.includes(id) && item.notices?.[id] &&
@@ -806,52 +931,83 @@ function ItemCard({
       {pending && paused && <p className="ux-connect-panel-alert">Exchange paused.</p>}
       {ask && (
         <>
-          <div className="ux-connect-panel-hint">
-            {item.reviews.length} of {item.to.length} {item.to.length === 1 ? "opinion" : "opinions"}
-            {item.delegated ? " · Delegated advisory decision" : item.status === "manual" ? " · Your decision" : ""}
-          </div>
-          {item.to.map((id) => {
-            const review = item.reviews.find((vote) => vote.by === id);
-            if (review)
-              return (
-                <div className="ux-connect-review" key={id}>
-                  <div className="ux-connect-section-title">
-                    <b>
-                      {name(nodes, id)}
-                      {review.origin === "member" ? " · recorded by you" : ""}
-                    </b>
-                    <span className={review.approve ? "ux-connect-positive" : "ux-connect-negative"}>
-                      {review.approve ? "Favourable" : "Objection"}
-                    </span>
+          <div className="ux-connect-reviews">
+            {detail ? <h3 className="ux-connect-review-title">{item.to.length === 1 ? "Review" : "Reviews"}</h3> : (
+            <div className="ux-connect-panel-hint">
+              {item.reviews.length} of {item.to.length} {item.to.length === 1 ? "opinion" : "opinions"}
+              {item.delegated && " · Delegated advisory decision"}
+            </div>
+            )}
+            {item.to.map((id) => {
+              const review = item.reviews.find((vote) => vote.by === id);
+              if (review)
+                return (
+                  <div className="ux-connect-review" key={id}>
+                    <div className="ux-connect-section-title">
+                      <b>
+                        {name(nodes, id)}
+                        {review.origin === "member" ? " · recorded by you" : ""}
+                      </b>
+                      <span className={review.approve ? "ux-connect-positive" : "ux-connect-negative"}>
+                        {review.approve ? "Favourable" : "Objection"}
+                      </span>
+                    </div>
+                    <p className="ux-connect-message-text">{review.text}</p>
                   </div>
-                  <p className="ux-connect-message-text">{review.text}</p>
+                );
+              if (pending && !paused && item.status === "waiting" && manualTargets.includes(id))
+                return <ManualReview key={id} item={item} reviewer={id} nodes={nodes} busy={busy} act={act} />;
+              return (
+                <div className="ux-connect-review ux-connect-section-title" key={id}>
+                  <b>{name(nodes, id)}</b>
+                  <span>{pending ? item.received.includes(id) ? "Received · awaiting review" : "Request not yet received" : "No opinion recorded"}</span>
                 </div>
               );
-            if (pending && !paused && item.status === "waiting" && manualTargets.includes(id))
-              return <ManualReview key={id} item={item} reviewer={id} nodes={nodes} busy={busy} act={act} />;
-            return (
-              <div className="ux-connect-review ux-connect-section-title" key={id}>
-                <b>{name(nodes, id)}</b>
-                <span>{pending ? item.received.includes(id) ? "Received · awaiting review" : "Request not yet received" : "No opinion recorded"}</span>
-              </div>
-            );
-          })}
+            })}
+          </div>
           {veto && <p className="ux-connect-panel-alert">An objection blocks approval.</p>}
-          {pending && rejecting && (
-            <div className="ux-connect-panel-box">
+          {detail && (
+            <div className="ux-connect-outcome">
+              <h3>What happens next</h3>
+              <p id={consequence}>{item.held
+                ? `Connect will queue your decision for ${requester}.`
+                : `Share the decision with ${requester} yourself.`} Terminal permissions stay unchanged.</p>
+            </div>
+          )}
+          {pending && !detail && (canApprove || rejecting) && (
+            <p id={consequence} className="ux-connect-consequence">
+              {item.held
+                ? `Connect will queue your decision for ${name(nodes, item.from)}.`
+                : `Share the decision with ${name(nodes, item.from)} yourself.`} Terminal permissions stay unchanged.
+            </p>
+          )}
+          {detail && (
+            <div className="ux-connect-actions ux-connect-secondary">
+              <CBtn tone="quiet" onClick={() => onFocus([item.from, ...item.to])}>
+                <Icon name="maximize" size="sm" /> Focus sessions
+              </CBtn>
+              <CBtn tone="quiet" disabled={busy || rejecting} onClick={() => setCancelling(!cancelling)}>
+                Cancel exchange
+              </CBtn>
+            </div>
+          )}
+          {pending && !cancelling && <footer className="ux-connect-decision-footer">
+          {rejecting && (
+            <div className="ux-connect-panel-box ux-connect-rejection">
               <label htmlFor={reasonId}>Reason for {name(nodes, item.from)} (optional)</label>
               <textarea id={reasonId} autoFocus rows={3} value={reason} maxLength={1000}
+                aria-invalid={tooLong || undefined} aria-describedby={tooLong ? reasonId + "-error" : consequence}
                 onChange={event => setReason(event.target.value)} />
-              {tooLong && <p role="alert">Shorten the reason to 1000 bytes.</p>}
+              {tooLong && <p id={reasonId + "-error"} role="alert">Shorten the reason to 1000 bytes.</p>}
               <div className="ux-connect-actions">
                 <CBtn disabled={busy} onClick={() => { setReason(""); setRejecting(false); }}>Back</CBtn>
-                <CBtn tone="danger" disabled={busy || tooLong}
+                <CBtn tone="strong" aria-describedby={consequence} disabled={busy || tooLong}
                   onClick={() => void act({ op: "decide", id: item.id, approve: false,
                     ...(reason.trim() ? { reason: reason.trim() } : {}) })}>Confirm rejection</CBtn>
               </div>
             </div>
           )}
-          {pending && !rejecting && (
+          {!rejecting && (
             <div className="ux-connect-actions">
               {(item.delegated || awaitingDecisionReceipt) && (
                 <CBtn tone="strong" disabled={busy} onClick={() => void act({ op: "takeover", id: item.id })}>
@@ -859,21 +1015,19 @@ function ItemCard({
                 </CBtn>
               )}
               <CBtn
-                tone="danger"
-                disabled={busy}
-                onClick={() => { setCancelling(false); setRejecting(true); }}
-              >
-                Reject
-              </CBtn>
-              <CBtn
-                tone="strong"
-                disabled={busy || paused || item.status !== "manual" || !complete || veto || item.delegated || item.evidence?.some((e) => e.state !== "verified")}
+                tone={canApprove ? "strong" : undefined}
+                aria-describedby={canApprove ? consequence : undefined}
+                disabled={busy || !canApprove}
                 onClick={() => void act({ op: "decide", id: item.id, approve: true })}
               >
-                <Icon name="current" size="sm" /> Approve
+                Approve
+              </CBtn>
+              <CBtn disabled={busy} onClick={() => { setCancelling(false); setRejecting(true); }}>
+                Reject
               </CBtn>
             </div>
           )}
+          </footer>}
         </>
       )}
       {!ask && (
@@ -921,16 +1075,16 @@ function ItemCard({
           />
         </div>
       )}
-      <div className="ux-connect-actions">
-        <CBtn size="sm" onClick={() => onFocus([item.from, ...item.to])}>
+      {!detail && <div className="ux-connect-actions ux-connect-secondary">
+        <CBtn size="sm" tone="quiet" onClick={() => onFocus([item.from, ...item.to])}>
           <Icon name="maximize" size="sm" /> Focus sessions
         </CBtn>
         {pending && (
-          <CBtn size="sm" disabled={busy || rejecting} onClick={() => setCancelling(!cancelling)}>
+          <CBtn size="sm" tone="quiet" disabled={busy || rejecting} onClick={() => setCancelling(!cancelling)}>
             Cancel exchange
           </CBtn>
         )}
-      </div>
+      </div>}
       {pending && cancelling && (
         <div className="ux-connect-panel-alert">
           <p>Cancel this exchange and discard its outstanding delivery?</p>
@@ -949,6 +1103,13 @@ function ItemCard({
 export function ConnectPanel(props: Props) {
   const { state, nodes, selected, selectedEdge, draft, onSelect, onEdge, onDraft, act, busy } = props;
   const [view, setView] = useState<"links" | "messages">("links");
+  const [decision, setDecision] = useState<string | null>(null);
+  const pending = outstanding(state.items);
+  const onlyDecision = pending.length === 1 && decisionReady(pending[0]) ? pending[0].id : null;
+  const active = view === "messages" && state.enabled && !state.paused
+    ? pending.find(item => item.id === decision && decisionReady(item)) : undefined;
+  const returnLink = useRef<string | null>(null);
+  const returnTo = useRef<string | null>(null);
   const [lastMessage, setLastMessage] = useState(0);
   const [lastSelection, setLastSelection] = useState({ selected, selectedEdge, draft });
   if (
@@ -959,9 +1120,11 @@ export function ConnectPanel(props: Props) {
   ) {
     setLastSelection({ selected, selectedEdge, draft });
     setView("links");
+    setDecision(null);
   }
   if (props.messageSelection && lastMessage !== props.messageSelection) {
     setLastMessage(props.messageSelection);
+    setDecision(props.reveal?.request ?? onlyDecision);
     setView("messages");
   }
   const edge = state.edges.find((edge) => edge.id === selectedEdge);
@@ -974,8 +1137,16 @@ export function ConnectPanel(props: Props) {
         (edge.from === draft.from && edge.to === draft.to) ||
         (edge.to === draft.from && edge.from === draft.to),
     );
-  const pending = outstanding(state.items);
   const composer = useRef<HTMLDivElement>(null);
+  const [writing, setWriting] = useState(false);
+  const composerId = useId();
+  const focusComposer = useRef(false);
+  useLayoutEffect(() => {
+    if (focusComposer.current) {
+      focusComposer.current = false;
+      focusInPanel(composer.current);
+    }
+  }, [writing]);
   const panel = useRef<HTMLElement>(null);
   // A tab or a new selection must not inherit the previous panel's scroll
   // offset. Leave explicit Inbox and canvas jumps to the target card.
@@ -983,7 +1154,24 @@ export function ConnectPanel(props: Props) {
     if (!props.reveal && panel.current?.parentElement?.classList.contains("ux-connect-inspector")) {
       panel.current.parentElement.scrollTop = 0;
     }
-  }, [view, selected, selectedEdge, draft?.from, draft?.to]);
+  }, [view, selected, selectedEdge, draft?.from, draft?.to, active?.id]);
+  useLayoutEffect(() => {
+    if (!active && returnTo.current) {
+      const row = Array.from(panel.current?.querySelectorAll<HTMLButtonElement>("[data-request]") ?? [])
+        .find(button => button.dataset.request === returnTo.current);
+      returnTo.current = null;
+      focusInPanel(row ?? null);
+    }
+  }, [active]);
+  useLayoutEffect(() => {
+    if (!edge && returnLink.current) {
+      const row = Array.from(panel.current?.querySelectorAll<HTMLButtonElement>("[data-link-row]") ?? [])
+        .find(button => button.dataset.linkRow === returnLink.current);
+      returnLink.current = null;
+      focusInPanel(row ?? null);
+    }
+  }, [edge]);
+  if (decision && !active) setDecision(null);
   const history = state.items.filter((item) => !isOutstanding(item));
   const identities = state.nodes.map((peer) => `${peer.id}:${peer.pty}`).join("|");
   const readyCount = state.nodes.filter((n) => n.capable && n.ready && !n.paused).length;
@@ -1001,34 +1189,24 @@ export function ConnectPanel(props: Props) {
   const firstLink = !state.edges.length && !state.paused && peer?.ready && available.includes(peer);
   const nextNode = nodes.find(n => n.id === next?.id);
   return (
-    <aside ref={panel} className="ux-connect-side-panel" aria-label="Connect coordination">
-      <header>
-        <div className="ux-connect-section-title">
-          <h2>Connect</h2>
-          <span className="ux-connect-panel-state" data-active={state.enabled && !state.paused && readyCount > 0}>
-            {state.paused ? "Paused" : state.enabled ? (state.nodes.length ? `Tools ready · ${readyCount}/${state.nodes.length}` : "No sessions") : "Off"}
-          </span>
-          {state.enabled && !state.paused && readyCount > 0 && (
-            <span className="ux-connect-panel-state" data-active={listeners.length > 0}
-              title={listeners.length ? listeners.map(n => name(nodes, n.id)).join(", ") : "No chat is waiting for a message"}>
-              Listening · {listeners.length}
-            </span>
-          )}
-        </div>
-        {state.enabled && !state.paused && readyCount > 0 && (
-          <p className="ux-connect-panel-hint">Listening means a chat is waiting for a message. Other chats may need a new turn.</p>
-        )}
-      </header>
+    <aside ref={panel} data-decision={!!active || undefined} className="ux-connect-side-panel" aria-label="Connect coordination">
+      {view === "messages" && active ? (
+        <ItemCard key={active.id} {...props} item={active} detail back={() => {
+          returnTo.current = active.id;
+          setDecision(null);
+        }} />
+      ) : null}
+      <div hidden={!!active} className="ux-connect-browse">
       <div className="ux-connect-tabs" role="group" aria-label="Connect panels">
         <CBtn active={view === "links"} aria-pressed={view === "links"} onClick={() => setView("links")}>
-          <Icon name="blockedBy" size="sm" /> Links <span>{state.edges.length}</span>
+          Links <span>{state.edges.length}</span>
         </CBtn>
         <CBtn
           active={view === "messages"}
           aria-pressed={view === "messages"}
-          onClick={() => setView("messages")}
+          onClick={() => { setView("messages"); setDecision(onlyDecision); }}
         >
-          <Icon name="inbox" size="sm" /> Messages <span>{pending.length}</span>
+          Messages <span data-pending={pending.length > 0 || undefined}>{pending.length}</span>
         </CBtn>
       </div>
       {!state.enabled ? (
@@ -1050,13 +1228,25 @@ export function ConnectPanel(props: Props) {
               )}
               {draft ? (
                 <LinkEditor
-                  key={`${draft.from}:${draft.to}:${identities}`}
+                  key={`${draft.from}:${draft.to}:${identities}:${state.nodes.some(p => p.trial && (p.id === draft.from || p.id === draft.to))}`}
                   {...props}
                   draft={draft}
                   existing={existing || undefined}
                 />
               ) : (
                 <>
+                  {(edge || peer) && state.edges.length > 0 && (
+                    <div className="ux-connect-link-nav">
+                      <CBtn tone="quiet" onClick={() => {
+                        returnLink.current = edge?.id ?? null;
+                        onEdge(null);
+                      }}>
+                        <Icon name="back" size="sm" /> All links
+                      </CBtn>
+                      {nodes.length > 1 && <PairPicker collapsed key={`${edge?.id}:${selected}:${identities}`}
+                        nodes={nodes} selected={selected} onDraft={onDraft} />}
+                    </div>
+                  )}
                   {edge ? (
                     <LinkDetails key={edge.id} {...props} edge={edge} />
                   ) : (
@@ -1064,11 +1254,11 @@ export function ConnectPanel(props: Props) {
                       <div className="ux-connect-panel-box">
                         <div className="ux-connect-section-title">
                           <h3>{name(nodes, peer.id)}</h3>
-                          <span>{selectedNode?.attention || (selectedNode?.opening ? "Opening Claude" : peerStatus(peer, state))}</span>
+                          <span>{peerStatus(peer, state, selectedNode)}</span>
                         </div>
                         <p className="ux-connect-peer-summary">
                           <span>
-                            {peer.provider}
+                            {peer.provider}{peer.version && ` ${peer.version}`}
                             {selectedNode?.sessionNumber != null && ` #${selectedNode.sessionNumber}`}
                             {peer.account
                               ? ` · ${selectedNode?.account || peer.account}`
@@ -1080,9 +1270,7 @@ export function ConnectPanel(props: Props) {
                           <SessionRole key={"role-" + peer.id} peer={peer} act={act} busy={busy} />
                         )}
                         {!state.paused && !peer.paused && !peer.capable && (
-                          <p className="ux-connect-panel-alert">
-                            This chat can only exchange messages manually. To use Connect tools, open a supported chat with New while Connect is on. Keep this one open to preserve your work.
-                          </p>
+                          <ManualSession key={`${peer.id}:${peer.version}:${!!peer.trialAvailable}`} peer={peer} state={state} act={act} busy={busy} />
                         )}
                         {!state.paused && !peer.paused && peer.capable && !peer.ready && !selectedNode?.opening && !selectedNode?.attention && (
                           <div className="ux-connect-setup">
@@ -1130,9 +1318,10 @@ export function ConnectPanel(props: Props) {
                       </div>
                     )
                   )}
-                  {nodes.length > 1 && (
+                  {!edge && !state.edges.length && nodes.length > 1 && (
                     <PairPicker
-                      key={`${selected}:${identities}`}
+                      collapsed={false}
+                      key={`${selected}:${selectedEdge}:${identities}`}
                       nodes={nodes}
                       selected={selected}
                       onDraft={onDraft}
@@ -1140,19 +1329,28 @@ export function ConnectPanel(props: Props) {
                   )}
                 </>
               )}
+              {!edge && !draft && (!peer || !state.edges.length) && <>
               <section className="ux-connect-panel-list" aria-label="Links">
-                <h3>Connections</h3>
+                <div className="ux-connect-section-title">
+                  <h3>Connections</h3>
+                  {state.edges.length > 0 && nodes.length > 1 && (
+                    <PairPicker collapsed key={identities} nodes={nodes} selected={selected} onDraft={onDraft} />
+                  )}
+                </div>
                 {state.edges.map((edge) => (
                   <CBtn
                     className="ux-connect-list-row"
-                    active={selectedEdge === edge.id}
+                    data-link-row={edge.id}
                     key={edge.id}
                     onClick={() => {
                       onDraft(null);
                       onEdge(edge.id);
                     }}
                   >
-                    <PairTitle nodes={nodes} edge={edge} />
+                    <span className="ux-connect-link-label">
+                      <PairTitle nodes={nodes} edge={edge} />
+                      <span>{edge.topic}</span>
+                    </span>
                     {linkPaused(state, edge) ? (
                       <Icon name="status" size="sm" label="Paused" />
                     ) : (
@@ -1185,18 +1383,20 @@ export function ConnectPanel(props: Props) {
                       />
                       {node.sessionNumber != null && `#${node.sessionNumber} · `}{node.name}
                     </span>
-                    <small>{node.attention || (node.opening ? "Opening Claude" : peerStatus(state.nodes.find((peer) => peer.id === node.id), state))}</small>
+                    <small>{peerStatus(state.nodes.find((peer) => peer.id === node.id), state, node)}</small>
                   </CBtn>
                 ))}
               </section>
               <details className="ux-connect-panel-help" open={state.edges.length === 0 || undefined}>
                 <summary>How sessions receive messages</summary>
                 <p>
+                  Listening means a chat is waiting for a message. Other chats may need a new turn.
                   Ask the agent to receive messages during a turn. For older chats, copy messages manually.
                   On a verified two-way Codex and Claude link, Wake Claude for reviews can send a local notice for a new review request.
                   Pausing or disconnecting does not undo work in a terminal.
                 </p>
               </details>
+              </>}
             </>
           ) : (
             <>
@@ -1205,15 +1405,20 @@ export function ConnectPanel(props: Props) {
                   <>
                     <div className="ux-connect-section-title">
                       <h3>Outstanding · {pending.length}</h3>
-                      <CBtn size="sm" onClick={() => focusInPanel(composer.current)}>New message</CBtn>
+                      <CBtn size="sm" aria-controls={composerId} aria-expanded={writing} onClick={() => {
+                        if (writing) focusInPanel(composer.current);
+                        else { focusComposer.current = true; setWriting(true); }
+                      }}>New message</CBtn>
                     </div>
-                    {pending.map((item) => <ItemCard key={item.id} {...props} item={item} />)}
+                    {pending.filter(item => item.id !== active?.id).map((item) => <ItemCard key={item.id} {...props} item={item}
+                      openDecision={() => setDecision(item.id)} />)}
                   </>
                 ) : (
                   <p className="ux-connect-panel-hint">No outstanding exchanges.</p>
                 )}
               </section>
-              <div ref={composer} tabIndex={-1} role="group" aria-label="Compose a message or review request">
+              <div ref={composer} id={composerId} hidden={pending.length > 0 && !writing}
+                onFocus={() => setWriting(true)} tabIndex={-1} role="group" aria-label="Compose a message or review request">
                 <Compose
                   key={`${selected}:${identities}`}
                   {...props}
@@ -1231,6 +1436,17 @@ export function ConnectPanel(props: Props) {
           )}
         </>
       )}
+      {state.enabled && !state.paused && (
+        <footer className="ux-connect-session-status" aria-label="Session status">
+          <span>{state.nodes.length ? `Tools ready · ${readyCount}/${state.nodes.length}` : "No sessions"}</span>
+          {readyCount > 0 && (
+            <span title={listeners.length ? listeners.map(n => name(nodes, n.id)).join(", ") : "No chat is waiting for a message"}>
+              Listening · {listeners.length}
+            </span>
+          )}
+        </footer>
+      )}
+      </div>
     </aside>
   );
 }

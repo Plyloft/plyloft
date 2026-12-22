@@ -99,3 +99,55 @@ describe("automatic tile names (P2)", () => {
     expect(useTiles.getState().takePendingCliRename("pty-2")).toBeNull();
   });
 });
+
+describe("Codex conversation changes in the same terminal", () => {
+  function running() {
+    const s = useTiles.getState();
+    const t = s.addCodexTile(WS, "/p", { args: ["resume", "first"], cliSessionId: "first", label: "Review", labelSource: "user" });
+    s.setPtyId(t.id, "codex-pty");
+    s.markUserLabel(t.id, "Review");
+    return () => useTiles.getState().getTileByPtyId("codex-pty")!;
+  }
+
+  it("drops delayed names and ids on selection while preserving the mounted terminal", async () => {
+    let finish!: (value: unknown) => void;
+    const pending = new Promise((resolve) => { finish = resolve; });
+    renderUi(<div />, { fixtures: { terminal_tile_title: () => pending } });
+    const tile = running();
+    const launch = tile();
+    const reading = lookForTileTitles();
+    const s = useTiles.getState();
+    s.markMenu("codex-pty", true);
+    s.markMenu("codex-pty", false);
+    expect(tile().cliSessionId).toBe("first");
+    s.markSubmitted("codex-pty", true);
+    finish({ rowId: "first", cliSessionId: "first", title: "Review", titleSource: "user" });
+    await reading;
+    expect(tile().cliSessionId).toBeUndefined();
+    expect(tile().userName).toBeUndefined();
+    expect(tile().pendingCliRename).toBeUndefined();
+    expect(tile().label).not.toBe("Review");
+    expect(tile().id).toBe(launch.id);
+    expect(tile().args).toBe(launch.args);
+    expect(tile().newConversation).toBe(true);
+    expect(tile().connectResumePty).toBe("codex-pty");
+  });
+
+  it("recognises repeated /new, ignores redraws and never restarts with obsolete arguments", () => {
+    const tile = running();
+    const s = useTiles.getState();
+    for (const id of ["first", "second"]) {
+      s.setCliSession(tile().id, id);
+      s.markCodexScreen("codex-pty", true, false);
+      s.markCodexScreen("codex-pty", false, true);
+      expect(tile().cliSessionId).toBeUndefined();
+      const changed = tile();
+      s.markCodexScreen("codex-pty", false, true);
+      expect(tile()).toBe(changed);
+    }
+    const done = { ...tile(), status: "done" as const };
+    useTiles.setState((st) => ({ byWorkspace: { [WS]: { ...st.byWorkspace[WS], tiles: [done] } } }));
+    s.restartTile(done.id);
+    expect(useTiles.getState().byWorkspace[WS].tiles[0].args).toBeUndefined();
+  });
+});

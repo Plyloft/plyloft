@@ -71,13 +71,15 @@ assert.equal(SETUP_SECOND_ACCOUNT, "Have a second Claude subscription? Add it in
 // (C3), whichever is current.
 assert.equal(MAIN_ACCOUNT_ID, "main");
 assert.deepEqual(newSessionChoices([main, work]), [
-  { label: "Claude on Main", account: "main" },
-  { label: "Claude on Work", account: "acct0001" },
+  { label: "Main", account: "main", isDefault: true, signedOut: false },
+  { label: "Work", account: "acct0001", isDefault: false, signedOut: false },
 ]);
-assert.deepEqual(newSessionChoices([{ ...main, isCurrent: false }, { ...work, isCurrent: true }]), [
-  { label: "Claude on Main", account: "main" },
-  { label: "Claude on Work", account: "acct0001" },
+const switched = [{ ...main, isCurrent: false, signedIn: "no" as const }, { ...work, isCurrent: true }];
+assert.deepEqual(newSessionChoices(switched), [
+  { label: "Work", account: "acct0001", isDefault: true, signedOut: false },
+  { label: "Main", account: "main", isDefault: false, signedOut: true },
 ]);
+assert.equal(switched[0].name, "Main");
 // A tile asked for Main by that id is named Main.
 assert.equal(shownAccountName([main, work], MAIN_ACCOUNT_ID), "Main");
 assert.equal(accountRemoved([main, work], MAIN_ACCOUNT_ID), false);

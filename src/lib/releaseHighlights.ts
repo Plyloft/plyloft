@@ -53,6 +53,29 @@ export const FIRST_HIGHLIGHTS = "1.167.0";
 /** Newest first. Every release from 1.167.0 on has one. */
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
   {
+    version: "1.183.0",
+    date: "2026-12-22",
+    title: "Arrange your terminals and pick up where you left off",
+    points: [
+      {
+        text: "Drag a terminal by its title to move it. When you quit and reopen, the Claude and Codex chats Plyloft recognizes keep their order.",
+        action: { nav: { mode: "terminals" }, label: "Open Terminals" },
+      },
+      {
+        text: "If Plyloft cannot identify a Codex chat, Reopen lets you choose it from history. You can reopen the other chats first.",
+      },
+      {
+        text: "Use more than one Claude account? Type /usage in a Claude terminal. Open New to see how much of that account’s weekly limit is left.",
+      },
+      {
+        text: "In Connect, follow the arrows to see who is waiting for a reply. Select a link to check its rules or open Messages to review a request.",
+      },
+      {
+        text: "Check Computer CPU in the sidebar before starting another build. It shows recent usage across all apps on this computer.",
+      },
+    ],
+  },
+  {
     version: "1.182.0",
     date: "2026-12-21",
     title: "Connect Claude and Codex in Terminals",

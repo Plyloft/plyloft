@@ -746,6 +746,16 @@ assert.equal(bad.length, 0, "\n" + bad.join("\n"));
     };
   };
   const open: CompareAnswer = { vendor: "claude", conversation: "known", turn: "open", answer: "x", answerKind: "text", cut: false };
+  // Codex 0.179 on Mac leaves the ordinary composer below an optional menu.
+  const recap = ["› Watch now", "  Don’t ask again for 2026", "",
+    "  ↑↓ choose · enter select · esc dismiss · type to", "  continue", "", "",
+    "› Ask Codex to do anything", "", "  GPT · ~/Test", "  ← for agents · ? for shortcuts"];
+  const recapFacts = factsOf("codex", recap, false);
+  assert.equal(recapFacts.question, true);
+  for (const action of ["put", "send"] as const) {
+    assert.ok(deliveryGate("codex", recapFacts, { ...open, vendor: "codex", turn: "done" }, action));
+  }
+  assert.equal(factsOf("codex", recap.slice(-4), false).question, false);
   // Real (Mac capture walk 2026-11-26, cap 3, Claude Code 2.1.332): a NAMED
   // session idle — the name inside the rule above the box, right-aligned.
   const namedIdle = screenRowsOf("claude-named-idle-after-turn.txt");

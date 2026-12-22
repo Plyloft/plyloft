@@ -118,6 +118,8 @@ touching live state; an implementation request does not authorize resetting it.
   step's `<!-- tour:… -->` marker and copy in `docs/onboarding/USER_GUIDE.md`;
   `tutorialCoverage.test.tsx` and `tutorialEngine.test.ts` enforce it. A
   changed guide needs its site copy before `release.sh` releases ([RELEASING](docs/RELEASING.md)).
+  For the manual 1.183.0 Mac download only (owner, 2026-12-22), generate
+  and verify that copy locally. Defer the site until before OTA promotion.
 - Shipping uses per-card `Ship now` or `Ship batch`. `install-local.sh` is a rare
   recovery/bootstrap tool, only synchronously from an **external interactive
   terminal**. Never run it from a Ply tile, detached job or Ply-owned entry.

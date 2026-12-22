@@ -781,6 +781,131 @@ fn a_quit_marks_the_running_tiles_and_the_next_launch_offers_them_once() {
     reset_for_tests();
 }
 
+/// Give the fixture rows distinct opening times, even on a clock that did
+/// not tick between two record_start calls.
+fn grid_fixture_opening_times(config: &std::path::Path, workspace: &str) {
+    let path = path_for(config, workspace);
+    let mut file = load(&path).file;
+    let first = now_ms() - 10_000;
+    for (i, row) in file.sessions.iter_mut().enumerate() {
+        row.started_at = first + i as i64;
+    }
+    crate::atomic::write_atomic_json(&path, &file).unwrap();
+}
+
+fn grid_offer_ids(config: &std::path::Path, workspace: &str) -> Vec<String> {
+    reopen_offer(config, workspace).into_iter().map(|s| s.row.id).collect()
+}
+
+#[test]
+fn quit_grid_order_is_per_workspace_and_stores_only_row_ranks() {
+    let _serial = serial();
+    reset_for_tests();
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path();
+    let a = record_start_on(cfg, "a", "pty-a1", SessionKind::Claude, "/private-project", Some("conv-a".into()), Some("account-secret".into())).unwrap();
+    let b = record_start(cfg, "a", "pty-a2", SessionKind::Codex, "/private-project", Some("conv-b".into())).unwrap();
+    let c = record_start(cfg, "b", "pty-b1", SessionKind::Claude, "/another-project", Some("conv-c".into())).unwrap();
+    let d = record_start(cfg, "b", "pty-b2", SessionKind::Codex, "/another-project", Some("conv-d".into())).unwrap();
+    let closed = record_start(cfg, "a", "closed-pty", SessionKind::Codex, "/private-project", Some("closed-conv".into())).unwrap();
+    rename("pty-a1", "private title").unwrap();
+    grid_fixture_opening_times(cfg, "a");
+    grid_fixture_opening_times(cfg, "b");
+    record_end("closed-pty");
+    let before_a = std::fs::read(path_for(cfg, "a")).unwrap();
+    let before_b = std::fs::read(path_for(cfg, "b")).unwrap();
+    grid_order(cfg, "a", 3, ["pty-b1", "closed-pty", "pty-a2", "shell-pty", "pty-a1"].map(String::from).to_vec());
+    grid_order(cfg, "b", 1, ["pty-b2"].map(String::from).to_vec());
+    let other_config = tempfile::tempdir().unwrap();
+    grid_order(other_config.path(), "a", 100, ["pty-a1", "pty-a2"].map(String::from).to_vec());
+    assert_eq!(std::fs::read(path_for(cfg, "a")).unwrap(), before_a);
+    assert_eq!(std::fs::read(path_for(cfg, "b")).unwrap(), before_b);
+    assert!(!cfg.join(LAST_QUIT_FILE).exists(), "publishing visual order writes nothing");
+    assert_eq!(mark_quit(cfg), 4);
+    reset_for_tests();
+    let stamp: serde_json::Value = serde_json::from_slice(&std::fs::read(cfg.join(LAST_QUIT_FILE)).unwrap()).unwrap();
+    assert_eq!(stamp, json!({"quitAt": last_quit(cfg), "gridV1": {(&a): 4, (&b): 2, (&d): 0}}));
+    assert!(stamp["gridV1"].get(&closed).is_none());
+    assert_eq!(grid_offer_ids(cfg, "a"), [b, a]);
+    assert_eq!(grid_offer_ids(cfg, "b"), [d, c]);
+}
+
+#[test]
+fn stale_duplicate_and_oversized_grid_updates_are_ignored() {
+    let _serial = serial();
+    reset_for_tests();
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path();
+    let a = record_start(cfg, "ws", "one", SessionKind::Claude, "/p", Some("a".into())).unwrap();
+    let b = record_start(cfg, "ws", "two", SessionKind::Codex, "/p", Some("b".into())).unwrap();
+    grid_fixture_opening_times(cfg, "ws");
+    grid_order(cfg, "ws", 3, ["two", "one"].map(String::from).to_vec());
+    grid_order(cfg, "ws", 2, ["one", "two"].map(String::from).to_vec());
+    grid_order(cfg, "ws", 3, Vec::new());
+    grid_order(cfg, "ws", 4, ["one", "one", "two"].map(String::from).to_vec());
+    grid_order(cfg, "ws", 5, (0..=MAX_ROWS).map(|i| format!("unknown-{i}")).collect());
+    grid_order(cfg, "ws", 6, vec!["one".into(), "x".repeat(10_000), "two".into()]);
+    assert_eq!(mark_quit(cfg), 2);
+    reset_for_tests();
+    assert_eq!(grid_offer_ids(cfg, "ws"), [b, a]);
+}
+
+#[test]
+fn quit_grid_stamp_migration_and_malformed_hints_keep_the_offer() {
+    let _serial = serial();
+    reset_for_tests();
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path();
+    let a = record_start(cfg, "ws", "one", SessionKind::Claude, "/p", Some("a".into())).unwrap();
+    let b = record_start(cfg, "ws", "two", SessionKind::Codex, "/p", Some("b".into())).unwrap();
+    grid_fixture_opening_times(cfg, "ws");
+    grid_order(cfg, "ws", 1, ["two", "one"].map(String::from).to_vec());
+    assert_eq!(mark_quit(cfg), 2);
+    reset_for_tests();
+    assert_eq!(grid_offer_ids(cfg, "ws"), [b.clone(), a.clone()]);
+    let quit = last_quit(cfg).unwrap();
+    let stamp_path = cfg.join(LAST_QUIT_FILE);
+    crate::atomic::write_atomic_json(&stamp_path, &json!({"quitAt": quit})).unwrap();
+    assert_eq!(grid_offer_ids(cfg, "ws"), [a.clone(), b.clone()]);
+    for bad in [json!([1, 0]), json!({(&a): "one", (&b): 0}), json!({(&a): -1}),
+        json!({(&a): MAX_ROWS, (&b): 0}), json!({(&a): 1, (&b): 1})]
+    {
+        crate::atomic::write_atomic_json(&stamp_path, &json!({"quitAt": quit, "gridV1": bad})).unwrap();
+        assert_eq!(last_quit(cfg), Some(quit));
+        assert_eq!(grid_offer_ids(cfg, "ws"), [a.clone(), b.clone()]);
+    }
+}
+
+#[test]
+fn quit_grid_hint_cannot_select_another_duplicate_or_identify_a_manual_hint() {
+    let _serial = serial();
+    reset_for_tests();
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path();
+    let first = record_start(cfg, "ws", "one", SessionKind::Claude, "/p", Some("a".into())).unwrap();
+    let later = record_start(cfg, "ws", "two", SessionKind::Claude, "/p", Some("a".into())).unwrap();
+    let other = record_start(cfg, "ws", "three", SessionKind::Codex, "/p", Some("b".into())).unwrap();
+    let manual_a = record_start(cfg, "ws", "four", SessionKind::Codex, "/p", None).unwrap();
+    let manual_b = record_start(cfg, "ws", "five", SessionKind::Codex, "/p", None).unwrap();
+    rename("four", "Find this conversation").unwrap();
+    note_input("five", b"\r");
+    grid_fixture_opening_times(cfg, "ws");
+    grid_order(cfg, "ws", 1, ["two", "five", "three", "four", "one"].map(String::from).to_vec());
+    assert_eq!(mark_quit(cfg), 5);
+    reset_for_tests();
+    assert_eq!(grid_offer_ids(cfg, "ws"), [other, first, manual_a.clone(), manual_b.clone()]);
+    let stamp: serde_json::Value = serde_json::from_slice(&std::fs::read(cfg.join(LAST_QUIT_FILE)).unwrap()).unwrap();
+    assert!(stamp["gridV1"].get(&later).is_some());
+    assert!(stamp["gridV1"].get(&manual_a).is_none());
+    assert!(stamp["gridV1"].get(&manual_b).is_none());
+    // No transcript to verify the recorded ids. Order cannot make those
+    // resumable or manufacture an id for either manual choice.
+    let homes = CliHomes { claude: None, codex: None };
+    let recover = reopen_offer_resumable(cfg, "ws", &homes);
+    assert!(recover.iter().all(|s| s.row.cli_session_id.is_none()));
+    assert_eq!(recover.into_iter().map(|s| s.row.id).collect::<Vec<_>>(), [manual_a, manual_b]);
+}
+
 // 1.174.0 walk G3 Windows: a Claude tile nobody wrote in leaves no
 // transcript — Reopen would open nothing — so it isn't offered; nor is one
 // whose transcript holds no message the member typed. None left: no offer.
@@ -2039,4 +2164,217 @@ fn a_live_claude_tile_follows_its_conversation_from_the_file_of_a_claude_under_i
     }
     let _ = child.wait();
     reset_for_tests();
+}
+
+#[test]
+fn reopen_preserves_unmatched_codex_alongside_three_identified_sessions() {
+    let _serial = serial();
+    reset_for_tests();
+    let w = an_older_session(Mtimes::Advance);
+    let cfg = w.config.path();
+    for (pty, kind, id) in [
+        ("one", SessionKind::Claude, Some("A")),
+        ("two", SessionKind::Claude, Some("B")),
+        ("three", SessionKind::Codex, Some("older")),
+        ("four", SessionKind::Codex, None),
+        ("five", SessionKind::Codex, None),
+        ("empty", SessionKind::Codex, None),
+    ] {
+        record_start(cfg, "ws", pty, kind, &w.cwd, id.map(String::from)).unwrap();
+    }
+    rename("four", "Second review").unwrap();
+    note_input("five", b"\r");
+    mark_quit(cfg);
+    reset_for_tests();
+    let offered = reopen_offer(cfg, "ws");
+    assert_eq!(offered.len(), 5);
+    let recover = reopen_offer_resumable(cfg, "ws", &w.homes);
+    assert_eq!(recover.iter().filter(|s| s.row.cli_session_id.is_none()).count(), 2);
+    assert!(recover.iter().any(|s| s.row.title.as_deref() == Some("Second review")));
+    assert!(reopen_dismiss(cfg, "ws").unwrap());
+    assert!(reopen_offer(cfg, "ws").is_empty());
+}
+
+#[test]
+fn codex_picker_keeps_the_earlier_pencil_name_by_id_even_when_the_cli_echoes_it() {
+    let _serial = serial();
+    reset_for_tests();
+    let w = an_older_session(Mtimes::Advance);
+    a_tile(&w, "original", Some("older"));
+    rename("original", "Safety check").unwrap();
+    name_passed("original", "Safety check").unwrap();
+    write(&w.codex.path().join("session_index.jsonl"), &[
+        json!({"id":"older", "thread_name":"Safety check"}),
+    ]);
+    record_end("original");
+    let started = a_tile(&w, "fresh", None);
+    assert!(refresh_title("fresh", None, &w.homes).unwrap().cli_session_id.is_none());
+    note_input("fresh", b"\r");
+    codex_append(w.codex.path(), "older", started + 1000, Mtimes::Advance);
+    let tile = refresh_title("fresh", None, &w.homes).unwrap();
+    assert_eq!(tile.cli_session_id.as_deref(), Some("older"));
+    assert_eq!(tile.title.as_deref(), Some("Safety check"));
+    let cfg = w.config.path();
+    mark_quit(cfg);
+    reset_for_tests();
+    let offered = reopen_offer_resumable(cfg, "ws", &w.homes);
+    assert_eq!(offered.len(), 1);
+    assert_eq!(offered[0].row.title.as_deref(), Some("Safety check"));
+    assert!(offered[0].row.resumed_from.is_some());
+    assert!(!offered[0].row.awaiting_name);
+}
+
+#[test]
+fn an_unmatched_old_tile_cannot_hide_a_verified_codex_thread_name() {
+    let _serial = serial();
+    reset_for_tests();
+    let w = an_older_session(Mtimes::Advance);
+    a_tile(&w, "unidentified", None);
+    rename("unidentified", "Review").unwrap();
+    name_passed("unidentified", "Review").unwrap();
+    record_end("unidentified");
+    write(&w.codex.path().join("session_index.jsonl"), &[
+        json!({"id":"older", "thread_name":"Review"}),
+    ]);
+    let started = a_tile(&w, "fresh", None);
+    refresh_title("fresh", None, &w.homes).unwrap();
+    note_input("fresh", b"\r");
+    codex_append(w.codex.path(), "older", started + 1000, Mtimes::Advance);
+    let tile = refresh_title("fresh", None, &w.homes).unwrap();
+    assert_eq!(tile.cli_session_id.as_deref(), Some("older"));
+    assert_eq!(tile.title.as_deref(), Some("Review"));
+    // The title came from this conversation. The old tile has no proven id.
+    assert!(list(w.config.path(), "ws").iter().all(|s| s.row.resumed_from.is_none()));
+}
+
+#[test]
+fn codex_changes_once_per_generation_and_quits_without_the_old_identity() {
+    let _serial = serial();
+    reset_for_tests();
+    let w = an_older_session(Mtimes::Advance);
+    let cfg = w.config.path();
+    a_tile(&w, "p", Some("older"));
+    rename("p", "Security").unwrap();
+    name_passed("p", "Security").unwrap();
+    note_input("p", b"\r");
+    assert!(switch_codex("p", 1, Some(100)).unwrap());
+    assert!(!switch_codex("p", 1, None).unwrap());
+    let after = refresh_title("p", None, &w.homes).unwrap();
+    assert_eq!(after.cli_session_id, None);
+    assert_eq!(after.title, None);
+    assert!(rename_at("p", "Wrong", 0).is_err());
+    assert!(name_passed_at("p", "Wrong", 0).is_err());
+    assert!(switch_codex("p", 2, None).unwrap());
+    assert!(switch_codex("p", 1, None).is_err());
+    let rows = list(cfg, "ws");
+    assert_eq!(rows.len(), 2);
+    let old = &rows.iter().find(|r| !r.live).unwrap().row;
+    assert_eq!(old.title.as_deref(), Some("Security"));
+    assert_eq!(old.cli_session_id.as_deref(), Some("older"));
+    assert_eq!(old.pty_id, None);
+    assert!(old.ended_at.is_some());
+    let current = &rows.iter().find(|r| r.live).unwrap().row;
+    assert_ne!(current.id, after.row_id);
+    assert_eq!(current.passed_name, None);
+    assert!(!current.awaiting_name);
+    rename_at("p", "Current", 2).unwrap();
+    assert!(use_automatic_name_at("p", 1).is_err());
+    assert_eq!(mark_quit(cfg), 1);
+    let offer = reopen_offer(cfg, "ws");
+    assert_eq!(offer.len(), 1);
+    assert_eq!(offer[0].row.cli_session_id, None);
+    assert_eq!(offer[0].row.title.as_deref(), Some("Current"));
+}
+
+#[test]
+fn codex_change_leaves_claude_and_siblings_alone_and_dies_with_its_pty() {
+    let _serial = serial();
+    reset_for_tests();
+    let w = an_older_session(Mtimes::Advance);
+    let cfg = w.config.path();
+    record_start(cfg, "ws", "c", SessionKind::Claude, &w.cwd, Some("claude".into())).unwrap();
+    a_tile(&w, "p", None);
+    a_tile(&w, "sibling", Some("older"));
+    assert!(switch_codex("c", 1, None).is_err());
+    assert!(switch_codex("missing", 1, None).is_err());
+    assert!(switch_codex("p", 1, None).unwrap());
+    assert_eq!(list(cfg, "ws").len(), 3);
+    assert_eq!(refresh_title("sibling", None, &w.homes).unwrap().cli_session_id.as_deref(), Some("older"));
+    assert_eq!(refresh_title("c", None, &w.homes).unwrap().cli_session_id.as_deref(), Some("claude"));
+    record_end("p");
+    assert!(switch_codex("p", 2, None).is_err());
+    a_tile(&w, "p", None);
+    assert!(switch_codex("p", 1, None).unwrap());
+}
+
+#[test]
+fn a_failed_codex_transition_revokes_the_identity_until_retry_or_quit() {
+    let _serial = serial();
+    reset_for_tests();
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path();
+    let homes = CliHomes { claude: None, codex: None };
+    let stale = record_start(cfg, "ws", "stale", SessionKind::Codex, "/p", Some("before-quit".into())).unwrap();
+    let retry = record_start(cfg, "ws", "retry", SessionKind::Codex, "/p", Some("before-retry".into())).unwrap();
+    let ending = record_start(cfg, "ws", "ending", SessionKind::Codex, "/p", Some("before-end".into())).unwrap();
+    let claude = record_start(cfg, "ws", "claude", SessionKind::Claude, "/p", Some("unaffected".into())).unwrap();
+    rename("stale", "Old name").unwrap();
+    grid_order(cfg, "ws", 1, ["stale", "claude", "retry", "ending"].map(String::from).to_vec());
+
+    // Block the atomic writer's temporary file without touching the old
+    // record. Removing the directory restores writes before any next poll.
+    let path = path_for(cfg, "ws");
+    let tmp = path.with_file_name(format!("{FILE_NAME}{}", crate::atomic::TEMP_SUFFIX));
+    let before = std::fs::read(&path).unwrap();
+    std::fs::create_dir(&tmp).unwrap();
+    assert!(switch_codex("stale", 1, Some(100)).is_err());
+    assert!(switch_codex("retry", 1, Some(100)).is_err());
+    assert!(switch_codex("ending", 1, Some(100)).is_err());
+    assert!(switch_codex("claude", 1, Some(100)).is_err());
+    std::fs::remove_dir(&tmp).unwrap();
+
+    assert!(refresh_title("stale", None, &homes).is_none());
+    assert!(live_conversation("stale", None, &homes).is_none());
+    assert!(switch_codex("stale", 0, None).is_err());
+    for generation in [0, 1] {
+        assert!(rename_at("stale", "Wrong thread", generation).is_err());
+        assert!(name_passed_at("stale", "Wrong thread", generation).is_err());
+        assert!(use_automatic_name_at("stale", generation).is_err());
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert_eq!(refresh_title("claude", None, &homes).unwrap().cli_session_id.as_deref(), Some("unaffected"));
+    assert!(rename("claude", "Still Claude").unwrap().is_some());
+
+    // The failed generation may retry once the disk works. No old identity
+    // or title is returned, and the same generation is then a no-op.
+    assert!(switch_codex("retry", 1, None).unwrap());
+    assert!(!switch_codex("retry", 1, None).unwrap());
+    let view = refresh_title("retry", None, &homes).unwrap();
+    assert_ne!(view.row_id, retry);
+    assert_eq!(view.cli_session_id, None);
+    assert_eq!(view.title, None);
+    assert!(rename_at("retry", "Find the new thread", 1).unwrap().is_some());
+
+    // Ending a pending PTY removes the invalidation along with its live
+    // link, so a later recorded tile has its own generation again.
+    record_end("ending");
+    assert!(switch_codex("ending", 1, None).is_err());
+    record_start(cfg, "ws", "ending", SessionKind::Codex, "/p", None).unwrap();
+    assert!(refresh_title("ending", None, &homes).is_some());
+    record_end("ending");
+
+    assert_eq!(mark_quit(cfg), 2);
+    // The old stale row remains ordinary history even after recovery, but
+    // neither its conversation nor its grid position is offered at quit.
+    let rows = load(&path).file.sessions;
+    for old in [stale, retry, ending] {
+        let old = rows.iter().find(|r| r.id == old).unwrap();
+        assert!(old.ended_at.is_some());
+        assert_eq!(old.open_at_quit, None);
+        assert_eq!(old.pty_id, None);
+    }
+    let stamp: serde_json::Value = serde_json::from_slice(&std::fs::read(cfg.join(LAST_QUIT_FILE)).unwrap()).unwrap();
+    assert_eq!(stamp["gridV1"], json!({(&claude): 1}));
+    reset_for_tests();
+    assert_eq!(grid_offer_ids(cfg, "ws"), [claude, view.row_id]);
 }

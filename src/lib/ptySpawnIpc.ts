@@ -49,8 +49,8 @@ export function ptySpawn(opts: {
  *  disk, looked for again once when it fails (the window is then sent the
  *  fresh snapshot). Rejects with the typed error `lib/cliUnavailable.ts`
  *  reads when the CLI isn't there even after that. */
-export function cliFreshCheck(tool: TileCli) {
-  return invoke<void>("cli_fresh_check", { tool });
+export function cliFreshCheck(tool: TileCli, workspaceId?: string, ptyId?: string) {
+  return invoke<void>("cli_fresh_check", { tool, workspaceId, ptyId });
 }
 
 /** 1.176.0 R7: a tile's CLI ended at once — does the tool start? The
@@ -58,4 +58,10 @@ export function cliFreshCheck(tool: TileCli) {
  *  only "fails" is a certain failure. */
 export function cliStartVerdict(tool: TileCli) {
   return invoke<"starts" | "fails" | "unknown">("cli_start_verdict", { tool });
+}
+
+// Revisions are per app run. An older asynchronous call cannot undo a move.
+let gridRevision = 0;
+export function rememberGridOrder(workspaceId: string, ptys: string[]) {
+  return invoke<void>("terminal_grid_order", { workspaceId, revision: ++gridRevision, ptys });
 }

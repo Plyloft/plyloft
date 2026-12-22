@@ -25,6 +25,7 @@ import {
   outputRestartsSilence,
   matchesClaudePromptBox,
   codexComposerRows,
+  codexComposerHoldsPaste,
   codexOverlayOpen,
   matchesCodexComposerIdle,
   matchesCodexPromptBox,
@@ -715,6 +716,24 @@ describe("settledTail", () => {
 
 describe("matchesCodexComposerIdle", () => {
   const idle = (screen: string[]) => matchesCodexComposerIdle(settledTail(screen, 20).join("\n"));
+
+  it("keeps the input guards closed under the optional Codex Recap menu", () => {
+    const menu = "  ↑↓ choose · enter select · esc dismiss · type to continue";
+    const box = ["› Ask Codex to do anything", "", FOOTER, "  ← for agents · ? for shortcuts"];
+    for (const footer of [[menu], ["  ↑↓ choose · enter select · esc dismiss · type to", "  continue"]]) {
+      const screen = ["› Watch now", "  Don’t ask again for 2026", "", ...footer, "", "", ...box];
+      const tail = screen.join("\n");
+      expect(idle(screen)).toBe(false);
+      expect(turnIdleMatcherFor("codex")(tail)).toBe(false);
+      expect(choiceMenuInView("codex", tail)).toBe(true);
+      expect(codexAwaitingDecision(tail)).toBe(false);
+      expect(codexComposerHoldsPaste(tail.replace(box[0], "› [Pasted Content 3210 chars]"), "sample")).toBe(false);
+    }
+    const old = [menu, "• Completed", "", ...box];
+    expect(idle(old)).toBe(true);
+    expect(choiceMenuInView("codex", old.join("\n"))).toBe(false);
+    expect(idle([...box, "  type to continue"])).toBe(true);
+  });
 
   it("is idle at a fresh or a typed-into composer", () => {
     expect(idle(CODEX_FRESH)).toBe(true);

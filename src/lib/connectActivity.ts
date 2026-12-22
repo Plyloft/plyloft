@@ -91,6 +91,13 @@ const SHORT: Record<ExchangePhase, string> = {
   message: "message",
 };
 
+export type ConnectTileBadge = {
+  label: string;
+  detail?: string;
+  age?: string;
+  long?: boolean;
+};
+
 export function requestAge(created: number, now: number) {
   return formatElapsed(now - created);
 }
@@ -115,7 +122,8 @@ export function summarizeWaits(waits: ExchangeWait[], now: number) {
   const simple = stages.length === 1 && stages[0].count === 1;
   const label = simple ? LABELS[phases[0]] : detail;
   const oldest = Math.min(...waits.map((w) => w.created));
-  const age = `${count > 1 ? "oldest " : ""}${requestAge(oldest, now)}`;
+  const elapsed = requestAge(oldest, now);
+  const age = `${count > 1 ? "oldest " : ""}${elapsed}`;
   const shortLabel = simple
     ? phases[0] === "decision"
       ? "Your decision"
@@ -125,6 +133,7 @@ export function summarizeWaits(waits: ExchangeWait[], now: number) {
     label,
     shortLabel,
     detail,
+    compactAge: elapsed.split(" ")[0],
     age,
     count,
     phases,

@@ -57,16 +57,19 @@ export function ResumeConversationSheet({
   cwd,
   env,
   onClose,
+  recovery,
 }: {
   workspaceId: string;
   workspaceName: string;
   cwd: string;
   env: ShellEnvInfo | null | undefined;
   onClose: () => void;
+  recovery?: { title?: string; onChosen: () => void };
 }) {
   const [rows, setRows] = useState<TerminalConversation[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [selected, setSelected] = useState(0);
+  const recovering = !!recovery;
+  const [selected, setSelected] = useState(recovering ? -1 : 0);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Challenger round 2: "open somewhere else" is a hint; this opens it still.
@@ -90,7 +93,18 @@ export function ResumeConversationSheet({
     let live = true;
     terminalConversations(workspaceId)
       .then((all) => {
-        if (live) setRows(all.filter((c) => kinds.includes(c.kind)));
+        if (!live) return;
+        // The freshly reopened tiles already have ids before their PTYs start.
+        if (!recovering) {
+          setRows(all.filter(c => kinds.includes(c.kind)));
+          return;
+        }
+        const open = new Set(Object.values(useTiles.getState().byWorkspace)
+          .flatMap(w => w.tiles)
+          .filter(t => t.kind === "codex" && t.status === "running")
+          .map(t => t.cliSessionId));
+        setRows(all.filter(c => c.kind === "codex" && kinds.includes(c.kind) &&
+          !c.live && !open.has(c.cliSessionId)));
       })
       .catch(() => {
         if (live) {
@@ -101,7 +115,7 @@ export function ResumeConversationSheet({
     return () => {
       live = false;
     };
-  }, [workspaceId, kinds]);
+  }, [workspaceId, kinds, recovering]);
 
   // Walk of blocks A+B: "open now" from the tiles as they are now, not the
   // list's moment — a tile just stopped and closed is not open.
@@ -132,8 +146,8 @@ export function ResumeConversationSheet({
   // The list takes focus once it is there.
   const hasRows = (rows?.length ?? 0) > 0;
   useEffect(() => {
-    if (hasRows) listRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
-  }, [hasRows]);
+    if (hasRows && !recovering) listRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+  }, [hasRows, recovering]);
 
   async function open(c: TerminalConversation | null, anyway = false, inProject = false) {
     if (!c || busy) return;
@@ -165,7 +179,8 @@ export function ResumeConversationSheet({
         if (c.kind === "codex") setInProjectFor(c);
       } else setMessage(out.message);
       if (out.canOpenAnyway) setAnywayFor(c);
-    } else onClose();
+    } else if (recovery && out.kind === "opened") recovery.onChosen();
+    else onClose();
   }
 
   // ↑/↓ move and Enter opens anywhere in the sheet (its surface takes focus
@@ -202,8 +217,8 @@ export function ResumeConversationSheet({
 
   return (
     <Sheet
-      title={RESUME_TITLE}
-      lede={`Claude and Codex conversations in ${workspaceName} from the last ${SESSIONS_WINDOW_DAYS} days, most recently used first. Each opens in a new session where it ran.`}
+      title={recovery ? "Choose a Codex conversation" : RESUME_TITLE}
+      lede={recovery ? `Plyloft couldn't identify ${recovery.title ? `“${recovery.title}”` : "this terminal"} at quit. Select the conversation to reopen in ${workspaceName}.` : `Claude and Codex conversations in ${workspaceName} from the last ${SESSIONS_WINDOW_DAYS} days, most recently used first. Each opens in a new session where it ran.`}
       onClose={onClose}
       actions={
         <>
@@ -218,7 +233,7 @@ export function ResumeConversationSheet({
       {rows == null ? (
         <p className="resume-list-note">Looking for conversations…</p>
       ) : rows.length === 0 ? (
-        <p className="resume-list-note">{loadFailed ? "Plyloft couldn't list this project's conversations. Close this and try Resume… again." : RESUME_EMPTY}</p>
+        <p className="resume-list-note">{loadFailed ? "Plyloft couldn't list this project's conversations. Close this and try Resume… again." : recovery ? "No other Codex conversations found in this project." : RESUME_EMPTY}</p>
       ) : (
         <ul ref={listRef} className="resume-list" role="listbox" aria-label="Conversations">
           {(shown ?? []).map((c, i) => (

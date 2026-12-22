@@ -809,7 +809,8 @@ function ReopenPointer({ workspaceId }: { workspaceId: string }) {
       onClick={() => openCenterMode(workspaceId, "terminals")}
     >
       <Icon name="terminals" />
-      <span className="ux-inbox-history-text">{reopenPointerWords(offered.length)}</span>
+      <span className="ux-inbox-history-text">{offered.some(r => !r.cliSessionId)
+        ? "Choose Codex conversations in Terminals" : reopenPointerWords(offered.length)}</span>
       <Icon name="opens" />
     </CBtn>
   );

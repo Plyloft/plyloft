@@ -12,6 +12,9 @@
   flex: 1;
   min-height: 0;
 }
+.ux-connect-map:has(+ .ux-connect-inspector:not([hidden])) {
+  border-inline-end: 1px solid var(--border);
+}
 .ux-connect-map {
   position: relative;
   flex: 1;
@@ -19,7 +22,7 @@
   min-width: 0;
 }
 .ux-connect-inspector {
-  width: min(350px, 44%);
+  width: min(380px, 44%);
   background: var(--raised);
   overflow: auto;
 }
@@ -85,7 +88,7 @@
   height: 23px;
   font-weight: 650;
   border-radius: 50%;
-  color: var(--claude-accent);
+  color: var(--fg);
   background: var(--selected);
 }
 .ux-connect-intro-note {
@@ -97,9 +100,6 @@
   border-top: 1px solid var(--border);
 }
 
-.ux-connect-tile-mark {
-  color: var(--claude-accent);
-}
 .ux-connect-empty {
   position: absolute;
   top: 42%;
@@ -117,7 +117,6 @@
   line-height: 1.55;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
-  background: var(--selected);
   color: var(--muted);
 }
 .ux-connect-summary {
@@ -125,7 +124,8 @@
   white-space: nowrap;
 }
 .ux-connect-number {
-  margin-left: calc(-1 * var(--space-xs));
+  background: transparent;
+  padding-inline: var(--space-2xs);
 }
 .ux-connect-excluded {
   flex: none;
@@ -161,66 +161,50 @@
   flex: none;
 }
 .ux-connect-tile-mark {
-  border: 1px solid var(--border);
+  color: var(--fg);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  margin-inline-start: auto;
   padding: var(--space-2xs) var(--space-xs);
-  background: var(--selected);
+  background: transparent;
+  border: 0;
   cursor: pointer;
   white-space: nowrap;
-  border-radius: 5px;
-  font-size: var(--text-xs);
-  min-width: 0;
-  max-width: 15em;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  border-radius: var(--radius-sm);
+  font: inherit;
+  min-width: min(96px, 45%);
+  justify-content: flex-end;
+  max-width: 100%;
+  min-height: 24px;
   font-variant-numeric: tabular-nums;
 }
-
-.ux-connect-tile-mark[data-long="true"] {
-  color: var(--warn);
-  border-color: var(--warn);
-  font-weight: 650;
+.ux-connect-tile-mark > .ux-connect-tile-age {
+  flex: none;
 }
-
-/* A short terminal needs the name and menu state even with the hover actions visible. */
-@container tile (max-width: 480px) {
-  .tile-header:has(.ux-connect-number) {
-    gap: var(--space-xs);
-  }
-  .tile-header:has(.ux-connect-tile-mark) {
-    height: 50px;
-    flex-basis: 50px;
-    padding-bottom: calc(var(--page-space-xl) - var(--space-2xs));
-  }
-  .tile-header .ux-connect-tile-mark {
-    position: absolute;
-    bottom: var(--space-2xs);
-    left: var(--space-sm);
-    right: var(--space-xs);
-    height: 20px;
-    max-width: none;
-    text-align: left;
-  }
-  .tile-header .ux-connect-number { margin-left: 0; }
+.ux-connect-tile-mark > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ux-connect-tile-mark > .ux-icon {
+  flex: none;
+}
+@container tile (max-width: 360px) {
+  .ux-connect-tile-mark > .ux-icon { display: none; }
 }
 @container tile (max-width: 320px) {
-  .tile-header:has(.ux-connect-number) {
+  .tile-context:has(.tile-chip--folder) .ux-connect-tile-mark {
+    padding-inline: 0;
     gap: var(--space-2xs);
-    padding-inline: var(--space-xs);
+    font-size: var(--text-xs);
   }
-  .tile-header:has(.ux-connect-tile-mark) [data-ply-tile-account] {
-    position: absolute;
-    bottom: var(--space-2xs);
-    left: var(--space-xs);
-    width: 34%;
-    height: 20px;
-    padding-inline: var(--space-xs);
-  }
-  .tile-header [data-ply-tile-account] ~ .ux-connect-tile-mark {
-    left: calc(34% + var(--space-sm));
-  }
-  .tile-header:has(.ux-connect-tile-mark) .tile-account-prefix {
-    display: none;
-  }
+}
+.ux-connect-tile-mark:hover {
+  background: var(--hover);
+}
+.ux-connect-tile-mark[data-long="true"] {
+  color: var(--warn);
+  font-weight: 650;
 }
 .ux-connect-map .ux-connect-graph-overview {
   display: none;
@@ -270,5 +254,5 @@
 .ux-connect-attention button {
   flex: 0 0 auto;
   white-space: nowrap;
-  color: var(--claude-accent);
+  color: var(--fg);
 }

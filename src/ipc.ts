@@ -1593,24 +1593,26 @@ export type TileTitle = {
   account?: string;
 };
 
-export function terminalTileTitle(ptyId: string) {
-  return invoke<TileTitle | null>("terminal_tile_title", { ptyId });
+export type CodexChange = { generation: number; freshSince?: number };
+
+export function terminalTileTitle(ptyId: string, change?: CodexChange, invalidateOnly?: boolean) {
+  return invoke<TileTitle | null>("terminal_tile_title", { ptyId, ...change, ...(invalidateOnly ? { invalidateOnly } : {}) });
 }
 
-export function terminalTileRename(ptyId: string, title: string) {
-  return invoke<TileTitle | null>("terminal_tile_rename", { ptyId, title });
+export function terminalTileRename(ptyId: string, title: string, generation?: number) {
+  return invoke<TileTitle | null>("terminal_tile_rename", { ptyId, title, ...(generation ? { generation } : {}) });
 }
 
 /** Walk of blocks A+B: the member's name was typed into the CLI and
  *  submitted (`/rename`). */
-export function terminalTileNamePassed(ptyId: string, name: string) {
-  return invoke<void>("terminal_tile_name_passed", { ptyId, name });
+export function terminalTileNamePassed(ptyId: string, name: string, generation?: number) {
+  return invoke<void>("terminal_tile_name_passed", { ptyId, name, ...(generation ? { generation } : {}) });
 }
 
 /** Challenger round 1: "Use the automatic name" — the member's name leaves
  *  the record; the next look takes the conversation's own title. */
-export function terminalTileAutoName(ptyId: string) {
-  return invoke<TileTitle | null>("terminal_tile_auto_name", { ptyId });
+export function terminalTileAutoName(ptyId: string, generation?: number) {
+  return invoke<TileTitle | null>("terminal_tile_auto_name", { ptyId, ...(generation ? { generation } : {}) });
 }
 
 /** Terminals block P1: a row of a workspace's tile-session record. */

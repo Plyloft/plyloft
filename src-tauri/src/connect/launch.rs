@@ -8,6 +8,10 @@ pub(crate) struct Launch {
     key: String,
     #[cfg(target_os = "macos")]
     listener: Option<super::transport::Endpoint>,
+    #[cfg(target_os = "macos")]
+    proof: Option<super::compatibility::Proof>,
+    #[cfg(target_os = "macos")]
+    original_args: Option<Vec<String>>,
 }
 impl Drop for Launch {
     fn drop(&mut self) {
@@ -18,12 +22,41 @@ impl Drop for Launch {
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+fn retract(node: &mut Peer, keep_version: bool) {
+    node.capable = false;
+    node.ready = false;
+    node.trial = false;
+    node.thread = None;
+    node.pending_resume = false;
+    node.resume_source = None;
+    if !keep_version {
+        node.version = None;
+    }
+    node.trial_available = node
+        .version
+        .as_deref()
+        .is_some_and(|v| trial_candidate(&node.provider, v));
+}
+
+#[cfg(target_os = "macos")]
+fn permitted(room: &Room, node: &Peer) -> bool {
+    room.enabled
+        && (!node.trial
+            || node
+                .version
+                .as_ref()
+                .is_some_and(|version| room.trials.get(&node.provider) == Some(version)))
+}
+
 impl Launch {
     pub(crate) fn prepare(
         hub: &Hub,
         pty: &str,
         intent: &SpawnIntent,
         args: &mut Vec<String>,
+        #[cfg(target_os = "macos")] proof: Option<super::compatibility::Proof>,
     ) -> Option<Self> {
         let SpawnProject::Project {
             workspace_id: ws,
@@ -49,6 +82,9 @@ impl Launch {
             account: intent.account.clone(),
             cwd: cwd.to_string_lossy().into_owned(),
             provider: provider.into(),
+            version: None,
+            trial: false,
+            trial_available: false,
             paused: false,
             ready: false,
             capable: false,
@@ -59,17 +95,40 @@ impl Launch {
             resume_source: None,
         };
         #[cfg(target_os = "macos")]
-        let listener = if hub.0.lock().get(ws).is_some_and(|r| r.enabled) {
-            super::transport::Endpoint::prepare(&mut node, args)
+        let (mut listener, mut original_args) = if hub.enabled(ws) && proof.is_some() {
+            let original = args.clone();
+            let version = proof.as_ref().map(|p| p.version());
+            let allow_trial = version.is_some_and(|v| hub.trial_allowed(ws, provider, v));
+            let listener =
+                super::transport::Endpoint::prepare(&mut node, args, version, allow_trial);
+            if listener.is_some() {
+                (listener, Some(original))
+            } else {
+                retract(&mut node, true);
+                *args = original;
+                (None, None)
+            }
         } else {
-            None
+            (None, None)
         };
         #[cfg(not(target_os = "macos"))]
         let _ = args;
         let mut rooms = hub.0.lock();
         let room = rooms.entry(ws.clone()).or_default();
         if room.nodes.iter().any(|p| p.pty == pty) {
+            #[cfg(target_os = "macos")]
+            if let Some(original) = original_args.take() {
+                *args = original;
+            }
             return None;
+        }
+        #[cfg(target_os = "macos")]
+        if !permitted(room, &node) {
+            listener = None;
+            if let Some(original) = original_args.take() {
+                *args = original;
+            }
+            retract(&mut node, room.enabled);
         }
         room.nodes.push(node);
         room.changed();
@@ -79,21 +138,64 @@ impl Launch {
             key,
             #[cfg(target_os = "macos")]
             listener,
+            #[cfg(target_os = "macos")]
+            original_args,
+            #[cfg(target_os = "macos")]
+            proof,
         })
     }
+
+    /// Check once more at the spawn, after configuration and coordination
+    /// work. If the file or permission changed, discard the socket and
+    /// return the normal tile's argv so no Connect MCP is injected.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn validate_before_spawn(&mut self, cmd: &str, path: &str) -> Option<Vec<String>> {
+        let valid = self.proof.as_ref()?.valid_for(cmd, path);
+        let mut rooms = self.hub.0.lock();
+        if let Some(room) = rooms.get_mut(&self.ws) {
+            if let Some(i) = room.nodes.iter().position(|p| p.id == self.key) {
+                let node = &room.nodes[i];
+                // Disabling Connect revokes an armed trial and clears its
+                // capability even if the room was enabled again before spawn.
+                if valid && permitted(room, node) && (self.listener.is_none() || node.capable) {
+                    return None;
+                }
+                let keep_version = valid && room.enabled;
+                retract(&mut room.nodes[i], keep_version);
+                room.changed();
+            }
+        }
+        self.listener = None;
+        self.original_args.take()
+    }
+
     pub(crate) fn start(&mut self, pid: Option<u32>) {
         #[cfg(target_os = "macos")]
-        if let (Some(listener), Some(pid)) = (self.listener.take(), pid) {
-            if let Some(p) = self
-                .hub
-                .0
-                .lock()
-                .get_mut(&self.ws)
-                .and_then(|r| r.nodes.iter_mut().find(|p| p.id == self.key))
+        {
+            self.original_args = None;
+            let proof = self.proof.take();
+            let Some(listener) = self.listener.take() else {
+                return;
+            };
+            let pid = pid.filter(|pid| proof.as_ref().is_some_and(|p| p.matches_process(*pid)));
+            let mut rooms = self.hub.0.lock();
+            let Some(room) = rooms.get_mut(&self.ws) else {
+                return;
+            };
+            let Some(i) = room.nodes.iter().position(|p| p.id == self.key) else {
+                return;
+            };
+            if let Some(pid) =
+                pid.filter(|_| room.nodes[i].capable && permitted(room, &room.nodes[i]))
             {
-                p.pid = Some(pid);
+                room.nodes[i].pid = Some(pid);
+                drop(rooms);
+                listener.start(self.hub.clone(), self.ws.clone(), self.key.clone(), pid);
+            } else {
+                let enabled = room.enabled;
+                retract(&mut room.nodes[i], enabled);
+                room.changed();
             }
-            listener.start(self.hub.clone(), self.ws.clone(), self.key.clone(), pid);
         }
         #[cfg(not(target_os = "macos"))]
         let _ = pid;

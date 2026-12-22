@@ -105,6 +105,8 @@ export function idleWarning(lastOutputAt: number, now: number): string | null {
   return `No output for ${m === 0 ? `${h}h` : `${h}h ${m}m`}`;
 }
 
+export const VIEWING_USAGE = "Viewing usage";
+
 /** QoL 1.168 (block 4): what a Claude or Codex tile says until its first
  *  Ready, for at most `STARTING_MS` (a session given work at its start is
  *  working after that, and says how long). */
@@ -219,6 +221,10 @@ export function tileStatusLine(input: TileStatusInput): TileStatusLine {
     }
     if (!input.moving && input.menuInView && (kind === "claude" || kind === "codex")) {
       return { text: "Check terminal menu", short: "Menu", tone: "asks", live: false };
+    }
+    const r = input.readiness;
+    if (kind === "claude" && !input.moving && r?.viewingUsage && !r.running && !r.background && !r.waiting) {
+      return { text: VIEWING_USAGE, tone: "pending", live: false };
     }
     // v1.103.0 (D7): a chat session reports the session — "Ready" between
     // turns, a timer for the turn in flight.

@@ -107,6 +107,37 @@ function props(
 }
 
 describe("Connect side panel", () => {
+  it("leads with navigation and keeps session counts after the current view", async () => {
+    const p = props({ selected: null, state: { ...state, items: [request] } });
+    const { user, rerender } = renderUi(<ConnectPanel {...p} />);
+    const nav = screen.getByRole("group", { name: "Connect panels" });
+    const status = screen.getByLabelText("Session status");
+    expect(within(status).getByText("Tools ready · 2/3")).toBeTruthy();
+    expect(within(nav).getByRole("button", { name: "Links 2" }).getAttribute("aria-pressed")).toBe("true");
+    const messages = within(nav).getByRole("button", { name: "Messages 1" });
+    await user.click(messages);
+    expect(messages.getAttribute("aria-pressed")).toBe("true");
+    const queue = screen.getByRole("region", { name: "Outstanding exchanges" });
+    expect(nav.compareDocumentPosition(queue) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(queue.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    rerender(<ConnectPanel {...p} state={{ ...state, paused: true }} />);
+    expect(screen.queryByLabelText("Session status")).toBeNull();
+    expect(screen.getByText(/Workspace paused/)).toBeTruthy();
+  });
+
+  it("keeps the new link picker with connections and separate from sessions", async () => {
+    const p = props({ selected: null });
+    const { user } = renderUi(<ConnectPanel {...p} />);
+    const links = within(screen.getByRole("region", { name: "Links" }));
+    const sessions = within(screen.getByRole("region", { name: "Sessions" }));
+    await user.click(links.getByRole("button", { name: "+ New link" }));
+    expect(links.getByLabelText("From")).toBe(document.activeElement);
+    expect(sessions.queryByLabelText("From")).toBeNull();
+    await user.click(links.getByRole("button", { name: "Cancel" }));
+    expect(links.queryByLabelText("From")).toBeNull();
+    expect(p.act).not.toHaveBeenCalled();
+  });
+
   it("guides setup only to available chats and prepares a draft without sending or linking", async () => {
     const eligible = state.nodes.map(n => n.id === "d" ? { ...n, ready: false } : n);
     const p = props({ selected: "a", state: { ...state, edges: [], nodes: eligible } });
@@ -294,6 +325,7 @@ describe("Connect side panel", () => {
   it("dismisses disconnect confirmation when another request arrives on that link", async () => {
     const p = props({ selectedEdge: "ad" });
     const { user, rerender } = renderUi(<ConnectPanel {...p} />);
+    await user.click(screen.getByText("Pause or disconnect"));
     await user.click(screen.getByRole("button", { name: "Disconnect" }));
     expect(screen.getByRole("button", { name: "Confirm disconnect" })).toBeTruthy();
     rerender(<ConnectPanel {...p} state={{ ...state, version: 2, items: [request] }} />);
@@ -505,6 +537,7 @@ describe("Connect side panel", () => {
       state: { ...state, items: [request] },
     });
     const { user } = renderUi(<ConnectPanel {...p} />);
+    await user.click(screen.getByText("Pause or disconnect"));
     await user.click(screen.getByRole("button", { name: "Disconnect" }));
     expect(p.act).not.toHaveBeenCalled();
     expect(
@@ -613,6 +646,9 @@ describe("Connect prerequisites", () => {
     const approve=()=>screen.getByRole("button",{name:"Approve"}) as HTMLButtonElement;
     expect(approve().disabled).toBe(true);
     rerender(<ConnectPanel {...p} state={{...state,items:[{...item,status:"manual",evidence:[{rule,state:"verified",checked:2}]}]}}/>);
+    // A background CI update must not open a decision over the current view.
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /Your decision.*Review the changes/ }));
     expect(approve().disabled).toBe(false);
     expect(p.act).not.toHaveBeenCalled();
     rerender(<ConnectPanel {...p} state={{...state,items:[{...item,status:"approved",held:false,
@@ -699,4 +735,120 @@ it("sets the role on a single launch and clears the draft on selection change", 
   expect(p.act).toHaveBeenCalledWith({op:"role",id:"d",role:"Reviewer"});
   rerender(<ConnectPanel {...p} selected="a"/>);
   expect((screen.getByLabelText("Session role") as HTMLInputElement).value).toBe("");
+});
+
+it("explains delivery at the decision and keeps the blank editor out of the way", async () => {
+  const item: Item = { ...request, status: "manual", to: ["a"], origin: "agent", held: true,
+    reviews: [{ by: "a", approve: true, origin: "agent", text: "Ready" }] };
+  const p = props({state: {...state, items: [item]}});
+  const { user, rerender } = renderUi(<ConnectPanel {...p} />);
+  await user.click(screen.getByRole("button", { name: "Messages 1" }));
+  expect(screen.queryByRole("group", { name: /Compose a message/ })).toBeNull();
+  const approve = screen.getByRole("button", { name: "Approve" });
+  expect(approve.getAttribute("aria-describedby")).toBe(screen.getByText(/queue your decision for Integration/).id);
+  await user.click(screen.getByRole("button", { name: "Reject" }));
+  expect(screen.getByLabelText(/Reason for Integration/)).toBe(document.activeElement);
+  expect(screen.getByText(/Terminal permissions stay unchanged/)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  rerender(<ConnectPanel {...p} state={{...state, items: [{ ...item, origin: "member", held: false }]}} />);
+  expect(screen.getByText(/Share the decision with Integration yourself/)).toBeTruthy();
+  expect(p.act).not.toHaveBeenCalled();
+});
+
+it("shows a single link inspector until another link is requested", async () => {
+  const p = props({ selectedEdge: "ad" });
+  const { user } = renderUi(<ConnectPanel {...p} />);
+  expect(screen.queryByLabelText("From")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "+ New link" }));
+  expect(screen.getByLabelText("From")).toBe(document.activeElement);
+  expect(screen.getByLabelText("To")).toBeTruthy();
+  expect(p.act).not.toHaveBeenCalled();
+});
+
+it("keeps a rejection bound to its request as the queue changes and returns focus to its row", async () => {
+  const item: Item = { ...request, status: "manual", to: ["a"], origin: "agent", held: true,
+    reviews: [{ by: "a", approve: true, origin: "agent", text: "Ready" }] };
+  const another = { ...item, id: "another", text: "Deploy now?" };
+  const p = props({ state: { ...state, items: [item, another] } });
+  const { user, rerender } = renderUi(<ConnectPanel {...p} />);
+  const update = (items: Item[]) => rerender(<ConnectPanel {...p} state={{ ...state, items }} />);
+  await user.click(screen.getByRole("button", { name: "Messages 2" }));
+  const row = () => screen.getByRole("button", { name: /Your decision.*Review the changes/ });
+  await user.click(row());
+  await user.click(screen.getByRole("button", { name: "Reject" }));
+  const reason = screen.getByLabelText(/Reason for Integration/);
+  await user.type(reason, "Run the tests first");
+  update([another, { ...another, id: "third", text: "New arrival" }, { ...item }]);
+  expect(document.activeElement).toBe(reason);
+  expect(screen.getByText("3 open")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Confirm rejection" }));
+  expect(p.act).toHaveBeenCalledExactlyOnceWith({ op: "decide", id: item.id, approve: false, reason: "Run the tests first" });
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  await user.click(screen.getByRole("button", { name: "Messages" }));
+  expect(document.activeElement).toBe(row());
+  await user.click(row());
+  update([another]);
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  expect(screen.getByRole("button", { name: /Your decision.*Deploy now/ })).toBeTruthy();
+});
+
+describe("Connect version trials", () => {
+  const manual = (version: string | null, trialAvailable = true) => ({
+    ...state, nodes: state.nodes.map(n => n.id === "d"
+      ? { ...n, provider: "Codex", ready: false, capable: false, version, trialAvailable } : n),
+  });
+
+  it("asks for exact-version consent and leaves the existing session manual after opt-in", async () => {
+    const p = props({ state: manual("0.179.1") });
+    const { user, rerender } = renderUi(<ConnectPanel {...p} />);
+    expect(screen.getByText(/Connect has not been tested with Codex 0.179.1/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Try this version…" }));
+    expect(screen.getByText("Try Codex 0.179.1?")).toBeTruthy();
+    expect(screen.getByText(/until you turn Connect off or quit/)).toBeTruthy();
+    expect(p.act).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("button", { name: "Confirm trial" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Try this version…" }));
+    // A changed launch/version cannot inherit an open confirmation.
+    rerender(<ConnectPanel {...p} state={manual("0.179.2")} />);
+    expect(screen.queryByRole("button", { name: "Confirm trial" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Try this version…" }));
+    await user.click(screen.getByRole("button", { name: "Confirm trial" }));
+    expect(p.act).toHaveBeenCalledExactlyOnceWith({ op: "trial", id: "d", version: "0.179.2" });
+    rerender(<ConnectPanel {...p} state={{ ...manual("0.179.2", false), trials: { Codex: "0.179.2" } }} />);
+    expect(screen.getByText(/Open a new chat with New to use the trial/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try this version…" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy setup message" })).toBeNull();
+    expect(p.onFocus).not.toHaveBeenCalled();
+  });
+
+  it("explains unknown or ineligible versions and offers no trial for them", () => {
+    const p = props({ state: manual(null, false) });
+    const { rerender } = renderUi(<ConnectPanel {...p} />);
+    expect(screen.getByText(/version was not verified/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try this version…" })).toBeNull();
+    rerender(<ConnectPanel {...p} state={manual("1.0.0", false)} />);
+    expect(screen.getByText(/Connect tools are unavailable for this Codex 1.0.0 chat/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try this version…" })).toBeNull();
+  });
+
+  it("keeps review links and prerequisites available but omits delegation and wake notices on trials", async () => {
+    const trialState = {
+      ...state, nodes: state.nodes.map(n => ({ ...n, provider: n.id === "a" ? "Claude" : "Codex",
+        ...(n.id === "d" ? { trial: true, version: "0.179.1" } : {}) })),
+    };
+    const p = props({ state: trialState });
+    const { user, rerender } = renderUi(<ConnectPanel {...p} />);
+    expect(screen.getByText("Trial · Tools ready")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Prepare timed listening" })).toBeTruthy();
+    rerender(<ConnectPanel {...p} draft={{ from: "d", to: "a" }} state={{ ...trialState, edges: [] }} />);
+    expect(screen.queryByRole("checkbox", { name: "Delegate advisory decisions" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Add GitHub prerequisite" })).toBeTruthy();
+    await user.type(screen.getByLabelText("What should these sessions discuss?"), "Review");
+    await user.click(screen.getByRole("button", { name: "Create link" }));
+    expect(p.act).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ op: "link", delegate: null }));
+    rerender(<ConnectPanel {...p} selectedEdge="ad" />);
+    expect(screen.getByText(/Trial session · You decide after reviews/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Wake Claude for reviews" })).toBeNull();
+  });
 });

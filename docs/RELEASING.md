@@ -4,7 +4,64 @@ This guide covers the one-time setup to enable signed, notarized, auto-updating 
 
 **Current owner path:** signed releases are cut from the owner's Mac with [`scripts/release.sh`](#signed-release--auto-update-publish-scriptsreleasesh) — build → sign → notarize → staple → publish to the public feed. No workflow builds the Mac release: a tag push starts nothing. The Windows installer is the one release made on GitHub Actions, by the manual **release-windows** workflow.
 
-### 1.182.0 only · Manual Mac download
+### Guided Mac release for 1.183.0
+
+After the version PR has merged, use a clean, current `main` checkout of
+`Plyloft/plyloft` on the signing Mac. Keep the usual PPVP, owner reviews,
+public-source checks and release walks. Use **Create a merge commit** to
+allow CI to reuse verified PR results.
+
+The owner runs one command in Terminal.
+
+```bash
+./scripts/release.sh --mac-only
+```
+
+1. The command runs preflight once. It requires the public origin for fetch
+   and push, current main, green CI, matching version fields including both
+   lockfiles, installed dependencies, Apple and sign-in configuration, and
+   the stable 1.181.0 manifest for both platforms.
+2. It generates and checks a local copy of the guide from the exact commit
+   at `~/.plyloft-guide-1.183.0-<commit>.md`. The owner deferred site publication
+   for the manual 1.183.0 DMG only. The command needs no site checkout,
+   performs no site fetch or write, and leaves the shared changelog alone.
+   Publish and verify the corresponding guide before promoting updates.
+3. Read the commit, destination and notes. Edit the file shown and rerun
+   if needed. The default is `~/.plyloft-release-notes-1.183.0.txt`, with
+   `PLY_RELEASE_NOTES_FILE` available for an existing file. Press Return to
+   cancel. Type `v1.183.0` to authorize signing, public uploads and the
+   source tag. The updater password is requested separately.
+4. The script signs and notarizes, validates the DMG, publishes with
+   `--latest=false`, downloads the public DMG, updater archive and manifest,
+   and compares each with its local file before pushing the source tag.
+   Both updaters and the Windows download stay on 1.181.0. Install the
+   DMG manually. Defer Windows publication and promotion until the VM walk
+   and owner decision. No shared changelog is drafted.
+
+For a diagnostic check alone use `./scripts/release-preflight.sh --mac-only`.
+A separate preflight is optional. For a failed upload inspect the release
+and stable feed first. The owner can retry with
+`./scripts/release.sh --mac-only --publish-only`. This still asks for
+confirmation and can replace assets and notes on the same tag. It checks
+the original build's local receipt against the commit, target and SHA-256
+of the DMG, archive and signature. Keep the build directory in place.
+A missing receipt or changed artifacts require a new full run.
+A download failure can leave public files without a source tag. Never
+promote the partial release.
+
+### CI after a merge
+
+All PRs run frontend, macOS Rust and Windows Rust. On a push to main,
+`reuse` checks the latest same-repository CI run for the second parent.
+Its successful frontend step records the exact GitHub test merge commit.
+The Git tree and both parents must match the new main merge, including
+the previous tip. A missing proof, changed tree, API error, direct push,
+squash or rebase runs the full jobs. The guided release accepts a green
+main run with all three jobs successful or the explicit reuse step and
+all three jobs skipped. A cancelled job blocks release. This check covers
+CI only. The Windows VM walk remains separate.
+
+### Manual Mac download for 1.182.0
 
 The owner chose to validate Connect on Apple Silicon before the Windows VM
 walk. Use the usual site guide step, preflight and Mac command. For 1.182.0
@@ -156,6 +213,8 @@ app release.
 
 ### The two commands
 
+For 1.183.0 use the [guided Mac release](#guided-mac-release-for-11830) above.
+
 The owner releases from two Macs: the site is published from the Mac mini, the
 app from the MacBook (`scripts/release.sh`). Each half has one script that does
 the steps and refuses, before anything else, what has gone wrong before: a
@@ -262,8 +321,7 @@ a `src-tauri/resources/ply-skills/CHANGES.json` entry (and a
 script stops when an entry names a version later than the one being released,
 so rename it to this version first. `RELEASE_NOTES` changes only the published
 notes; it does not change the app or updater-manifest version.
-The user guide must also be on the site first (D26): see *The user guide on
-the site* below. Until the site has its page, every release stops there.
+For the standard release path, see *The user guide on the site* below.
 
 #### The source tag
 
@@ -324,16 +382,12 @@ archive's `Info.plist` `CFBundleShortVersionString` must equal that version.
 
 #### The user guide on the site
 
-> **A release prerequisite, from the release that ships the Getting started
-> tour on.** `release.sh` stops before building (and before publishing, with
-> `--publish-only`) until `plyloft-site` has this commit's user guide
-> committed on its `main` as `src/content/docs/docs/guide.md`. That page does
-> not exist yet, and site edits need the owner's go, so **the next release
-> stops here** until the owner does the one-time steps and the site step
-> below. Nothing is built or pushed when it stops; the message prints the
-> commands.
+> **Manual 1.183.0 Mac download only.** The owner deferred publishing the
+> guide on 2026-12-22. Both the full run and an upload retry verify the local
+> guide from the exact release commit. Keep 1.181.0 as Latest until the
+> Windows walk, site guide and separate owner decision.
 
-The user guide is published on the site at every release (D26,
+For standard releases, publish the guide on the site first (D26,
 [TUTORIAL_SPEC](tutorial/TUTORIAL_SPEC.md) §12.3). Its source stays
 `docs/onboarding/USER_GUIDE.md`; the site's copy is one Starlight page,
 `src/content/docs/docs/guide.md` in `plyloft-site` (`https://www.plyloft.com/docs/guide/`),

@@ -1,5 +1,6 @@
 {
   "files": [
+    "src/components/MachineCpu.tsx",
     "src/components/connect/Graph.tsx",
     "src/components/connect/Panel.tsx",
     "src/components/connect/Prerequisites.tsx",

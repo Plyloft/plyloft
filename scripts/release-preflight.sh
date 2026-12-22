@@ -6,7 +6,7 @@
 # to do with the code (a stale file in the site repo, Apple's agreement) shows up
 # before anything is built rather than half-way through.
 #
-# Usage: ./scripts/release-preflight.sh
+# Usage: ./scripts/release-preflight.sh [--mac-only [--publish-only]]
 #
 # Prints a ✓/✗ line per check with one fix under each ✗, and exits 1 on any ✗.
 # A ⚠ is advice and does not fail. When everything passes it ends with the one
@@ -22,8 +22,18 @@
 
 set -euo pipefail
 
-if (( $# > 0 )); then
-  echo "Usage: ./scripts/release-preflight.sh" >&2
+GUIDED=0
+PUBLISH_ONLY=0
+if [[ "${1:-}" == --mac-only ]]; then
+  GUIDED=1
+  shift
+  if [[ "${1:-}" == --publish-only ]]; then
+    PUBLISH_ONLY=1
+    shift
+  fi
+fi
+if (( $# )); then
+  echo "Usage: ./scripts/release-preflight.sh [--mac-only [--publish-only]]" >&2
   exit 2
 fi
 
@@ -57,7 +67,7 @@ bad() { # what, then one fix line per further argument
 }
 indent() { sed 's/^/      /'; }
 
-echo "── Release preflight (changes nothing in your files; it does fetch from GitHub, which updates the remote-tracking refs)"
+echo "── Release preflight (fetches remote refs and prepares local release files)"
 
 # --- The app repo -------------------------------------------------------------------
 echo "── App repo"
@@ -66,6 +76,10 @@ VERSION=""
 if ! SOURCE_COMMIT="$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)"; then
   bad "$ROOT is not a git checkout with a commit."
 else
+  if [[ "$GUIDED" == 1 ]]; then
+    source "$ROOT/scripts/lib/manual-release.sh"
+    check_release_origin || { echo "✗ Expected a single Plyloft/plyloft GitHub origin for fetch and push."; exit 1; }
+  fi
   branch="$(git rev-parse --abbrev-ref HEAD)"
   if [[ "$branch" == "$SOURCE_BRANCH" ]]; then
     ok "On $SOURCE_BRANCH"
@@ -105,13 +119,27 @@ else
   fi
 fi
 
+if [[ "$GUIDED" == 1 ]]; then
+  guided_mac_release || bad "The guided Mac release is unavailable for $VERSION."
+  if check_release_versions; then
+    ok "npm and Cargo lockfiles and the Codex client agree with $VERSION"
+  else
+    bad "Check the npm and Cargo lockfiles and the Codex client version."
+  fi
+elif guided_mac_release; then
+  echo "Use ./scripts/release.sh --mac-only for $VERSION. It includes the preflight."
+  exit 1
+fi
+
 # node_modules against package-lock.json. `npm ci` writes node_modules/.package-lock.json,
 # npm's own record of what is installed. Comparing its versions with package-lock.json
 # takes milliseconds and needs no network; `npm ls` takes seconds and fails on harmless
 # things (optional platform packages), `npm ci --dry-run` still resolves. Optional
 # packages, links and bundled ones are skipped, the rest must be installed at the
 # lockfile's version, with nothing extra.
-if [[ ! -f package-lock.json ]]; then
+if [[ "$PUBLISH_ONLY" == 1 ]]; then
+  note "Reusing signed artifacts. No dependency installation required."
+elif [[ ! -f package-lock.json ]]; then
   bad "No package-lock.json." "Fix: restore it (git checkout package-lock.json)."
 elif [[ ! -f node_modules/.package-lock.json ]]; then
   bad "node_modules is missing or is not installed (no node_modules/.package-lock.json: npm install or npm ci writes it)." "Fix: npm ci"
@@ -139,10 +167,14 @@ else
 fi
 
 # --- The site repo --------------------------------------------------------------------
-echo "── Site repo ($SITE_REPO)"
-if [[ ! -d "$SITE_REPO/.git" && ! -f "$SITE_REPO/.git" ]]; then
+if local_guide_only; then
+  echo "── Local guide for the manual Mac download"
+  prepare_release_guide || bad "Cannot prepare the release guide from HEAD."
+  note "Site publication deferred. Publish the matching guide before enabling updates."
+elif [[ ! -d "$SITE_REPO/.git" && ! -f "$SITE_REPO/.git" ]]; then
   bad "No site repository at $SITE_REPO." "Fix: git clone the site there, or set PLY_SITE_REPO."
 else
+  echo "── Site repo ($SITE_REPO)"
   site_branch="$(git -C "$SITE_REPO" rev-parse --abbrev-ref HEAD)"
   if [[ "$site_branch" == "$SITE_BRANCH" ]]; then
     ok "On $SITE_BRANCH"
@@ -232,27 +264,32 @@ echo "── Signing and Apple"
 if [[ -n "${PLY_TEST_BRIDGE:-}" ]]; then
   bad "PLY_TEST_BRIDGE is set: release.sh refuses to build with the app tester's bridge." "Fix: unset PLY_TEST_BRIDGE"
 fi
-SIGNING_IDENTITY=""
-if [[ -f "$RELEASE_CONFIG" ]]; then
-  SIGNING_IDENTITY="$(node -e '
-    const config = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-    process.stdout.write(config?.bundle?.macOS?.signingIdentity ?? "");
-  ' "$RELEASE_CONFIG" 2>/dev/null || true)"
-fi
-if [[ -z "$SIGNING_IDENTITY" ]]; then
-  bad "No macOS signingIdentity configured in $RELEASE_CONFIG." "Fix: see docs/RELEASING.md (certificate setup)."
-elif security find-identity -v -p codesigning 2>/dev/null | grep -Fq "$SIGNING_IDENTITY"; then
-  ok "Developer ID Application identity present"
-else
-  bad "Signing identity is not valid in this Mac's keychain: $SIGNING_IDENTITY" "Fix: this is not the release Mac, or the certificate is missing: docs/RELEASING.md (certificate setup)."
-fi
-if [[ -f "$UPDATER_KEY" ]]; then
-  ok "Updater private key present ($UPDATER_KEY)"
-else
-  bad "Updater private key not found at $UPDATER_KEY" "Fix: copy it from the release Mac; to make a new one is to break updates (docs/RELEASING.md, updater keypair)."
+if [[ "$PUBLISH_ONLY" == 0 ]]; then
+  SIGNING_IDENTITY=""
+  if [[ -f "$RELEASE_CONFIG" ]]; then
+    SIGNING_IDENTITY="$(node -e '
+      const config = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+      process.stdout.write(config?.bundle?.macOS?.signingIdentity ?? "");
+    ' "$RELEASE_CONFIG" 2>/dev/null || true)"
+  fi
+  if [[ -z "$SIGNING_IDENTITY" ]]; then
+    bad "No macOS signingIdentity configured in $RELEASE_CONFIG." "Fix: see docs/RELEASING.md (certificate setup)."
+  elif security find-identity -v -p codesigning 2>/dev/null | grep -Fq "$SIGNING_IDENTITY"; then
+    ok "Developer ID Application identity present"
+  else
+    bad "Signing identity is not valid in this Mac's keychain: $SIGNING_IDENTITY" "Fix: this is not the release Mac, or the certificate is missing: docs/RELEASING.md (certificate setup)."
+  fi
+  if [[ -f "$UPDATER_KEY" ]]; then
+    ok "Updater private key present ($UPDATER_KEY)"
+  else
+    bad "Updater private key not found at $UPDATER_KEY" "Fix: copy it from the release Mac; to make a new one is to break updates (docs/RELEASING.md, updater keypair)."
+  fi
 fi
 if command -v jq >/dev/null 2>&1 && command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
   ok "gh authenticated + jq present"
+  if [[ "$GUIDED" == 1 ]]; then
+    node scripts/release-ci.mjs release "$SOURCE_COMMIT" || bad "Wait for green CI on the exact main commit."
+  fi
   if manual_mac_release; then
     if check_stable_feed; then
       ok "Manual Mac download only. Mac and Windows updates stay on 1.181.0."
@@ -263,32 +300,40 @@ if command -v jq >/dev/null 2>&1 && command -v gh >/dev/null 2>&1 && gh auth sta
 else
   bad "gh missing or not signed in, or jq missing." "Fix: brew install gh jq; gh auth login"
 fi
-if [[ -x scripts/check-account-config.sh ]]; then
-  if acc_out="$(scripts/check-account-config.sh "$ROOT" 2>&1)"; then
-    ok "Sign-in configuration filled in"
-  else
-    bad "check-account-config.sh refuses:" "$acc_out"
+if [[ "$PUBLISH_ONLY" == 0 ]]; then
+  if [[ "$GUIDED" == 1 && ! -x scripts/check-account-config.sh ]]; then
+    bad "Missing account configuration check."
+  elif [[ -x scripts/check-account-config.sh ]]; then
+    if acc_out="$(scripts/check-account-config.sh "$ROOT" 2>&1)"; then
+      ok "Sign-in configuration filled in"
+    else
+      bad "check-account-config.sh refuses:" "$acc_out"
+    fi
   fi
-fi
-# Apple, right now: the same call release.sh makes before it builds.
-if ! command -v xcrun >/dev/null 2>&1; then
-  bad "xcrun not found." "Fix: xcode-select --install"
-else
-  notary_code=0
-  notary_out="$( (check_notary_profile) 2>&1)" || notary_code=$?
-  if [[ "$notary_code" == 0 ]]; then
-    echo "$notary_out" | head -1
+  # Apple, right now: the same call release.sh makes before it builds.
+  if ! command -v xcrun >/dev/null 2>&1; then
+    bad "xcrun not found." "Fix: xcode-select --install"
   else
-    echo "  ✗ Apple does not accept the notary profile right now (release.sh would stop here):"
-    FAILS=$((FAILS + 1))
-    # check_notary_profile's own words: the answer, then the fix.
-    echo "$notary_out" | sed '1d' | sed 's/^/    /'
+    notary_code=0
+    notary_out="$( (check_notary_profile) 2>&1)" || notary_code=$?
+    if [[ "$notary_code" == 0 ]]; then
+      echo "$notary_out" | head -1
+    else
+      echo "  ✗ Apple does not accept the notary profile right now (release.sh would stop here):"
+      FAILS=$((FAILS + 1))
+      # check_notary_profile's own words: the answer, then the fix.
+      echo "$notary_out" | sed '1d' | sed 's/^/    /'
+    fi
   fi
 fi
 
 # --- Verdict, and the line to run ---------------------------------------------------------------
 echo
 if (( FAILS > 0 )); then
+  if [[ "$GUIDED" == 1 ]]; then
+    echo "✗ $FAILS check(s) failed. Resolve these before retrying the same command."
+    exit 1
+  fi
   echo "✗ $FAILS check(s) failed. Fix them, then run ./scripts/release-preflight.sh again. Do not run release.sh yet."
   exit 1
 fi
@@ -306,10 +351,19 @@ if [[ ! -f "$NOTES_FILE" ]]; then
       console.log(out.join("\n"));
     }).catch(() => console.log("Plyloft " + process.argv[2]));
   ' "$ROOT" "$VERSION" 2>/dev/null || echo "Plyloft $VERSION")"
-  printf '%s\n' "$draft" >"$NOTES_FILE"
+  (set -C; printf '%s\n' "$draft" >"$NOTES_FILE")
   note "Wrote a draft of the release notes to $NOTES_FILE (from $HIGHLIGHTS_REL). Edit it if you want other words."
 else
   note "Release notes read from $NOTES_FILE (already there: kept as it is)."
+fi
+if [[ "$GUIDED" == 1 ]]; then
+  if [[ "${PLY_PREFLIGHT_EMBEDDED:-}" != 1 ]]; then
+    retry_flag=""
+    if [[ "$PUBLISH_ONLY" == 1 ]]; then retry_flag=" --publish-only"; fi
+    indent <"$NOTES_FILE"
+    echo "✓ Preflight passed. The owner command is ./scripts/release.sh --mac-only$retry_flag"
+  fi
+  exit 0
 fi
 echo "  The notes, as release.sh will publish them:"
 indent <"$NOTES_FILE"
@@ -320,4 +374,5 @@ echo "✓ All checks passed. Run this, from $ROOT (one line; the notes come from
 echo
 echo "RELEASE_NOTES=\"\$(cat $quoted_notes_file)\" ./scripts/release.sh"
 echo
+manual_mac_release && exit 0
 echo "Then the Windows step, as docs/RELEASING.md describes it (the exact command is printed at the end of release.sh)."

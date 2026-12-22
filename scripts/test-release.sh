@@ -43,6 +43,17 @@ fail_once() {
   if (( n < ${GH_FAILS:-0} )); then echo $((n + 1)) >"$GH_FAIL_COUNT"; echo "HTTP 500" >&2; exit 1; fi
 }
 case "$1 ${2:-}" in
+  "api --hostname")
+    [[ "${CI_FAIL:-}" != 1 ]] || exit 1
+    case "$4" in
+      */actions/workflows/ci.yml/runs*)
+        jq -n --arg head "$(git rev-parse HEAD)" '\''{workflow_runs:[{id:12,path:".github/workflows/ci.yml",event:"push",
+          head_sha:$head,head_branch:"main",repository:{full_name:"Plyloft/plyloft"},head_repository:{full_name:"Plyloft/plyloft"},
+          status:"completed",conclusion:"success"}]}'\'' ;;
+      */actions/runs/12/jobs*)
+        jq -n '\''{total_count:3,jobs:(["frontend","rust-mac","rust-windows / rust"]|map({name:.,conclusion:"success",run_id:12}))}'\'' ;;
+      *) exit 64 ;;
+    esac ;;
   "auth status") exit 0 ;;
   "release view")
     if [[ "$3" == --repo ]]; then
@@ -87,7 +98,12 @@ if [[ "$1 ${2:-}" == "stapler validate" && "${STAPLE_INVALID:-0}" == 1 ]]; then 
 exit 0'
 stub spctl 'exit 0'
 stub security 'echo "  1) ABCDEF \"$IDENTITY\""'
-stub npm 'exit 0'
+stub npm '
+if [[ "${FAKE_ORIGIN:-}" == 1 && "${STALE_OUTPUT:-}" != 1 ]]; then
+  b=src-tauri/target/aarch64-apple-darwin/release/bundle
+  touch "$b/dmg/Plyloft_1.183.0_aarch64.dmg" "$b/macos/Plyloft.app.tar.gz" "$b/macos/Plyloft.app.tar.gz.sig"
+fi
+exit 0'
 export IDENTITY
 
 # ── A throwaway repository root with a fake, already built bundle ─────────
@@ -167,12 +183,12 @@ run_release() { # root, log, args…
   CALLS="$root/calls.log" GH_FAIL_COUNT="$root/gh-fails" \
     PATH="$FAKE_BIN:$PATH" HOME="$root/home" \
     PLY_RELEASE_UPLOAD_PAUSE_SECONDS=0 \
-    "$root/scripts/release.sh" "$@" >"$log" 2>&1 <<<"updater-key-password"
+    "$root/scripts/release.sh" "$@" >"$log" 2>&1 <<<"${TEST_INPUT-updater-key-password}"
 }
 
 export CALLS=/dev/null
 # The site steps read $PLY_SITE_REPO: never the owner's real site from here.
-unset PLY_SITE_REPO PLY_SITE_BRANCH
+unset PLY_SITE_REPO PLY_SITE_BRANCH PLY_RELEASE_NOTES_FILE RELEASE_NOTES
 
 # 1. --publish-only on a fresh tag: no build, no notarization, this version's
 #    DMG (not the older one), a create with every asset.
@@ -756,6 +772,103 @@ grep -q '^gh release edit .* --draft=false --latest=false$' "$root/calls.log" ||
 grep -Eq ' --latest(=true)?( |$)' "$root/calls.log" && fail "stable flag escaped"
 pass "1.182.0 remains manual on creation, retry and publish-only, with a source tag"
 
+# Guided owner release. The wrapper only simulates the URL check. Every
+# actual fetch, ls-remote and tag push must still go to the local bare repo.
+node --test "$SCRIPT_DIR/release-ci.test.mjs" >/dev/null || fail "CI proof contracts"
+REAL_GIT="$(command -v git)"
+export REAL_GIT
+stub git '
+if [[ "$1 $2" == "remote get-url" && "${FAKE_ORIGIN:-}" == 1 ]]; then
+  echo https://github.com/Plyloft/plyloft.git
+  exit 0
+fi
+exec "$REAL_GIT" "$@"'
+stub curl '
+while (( $# )); do
+  case "$1" in
+    --output) dest="$2"; shift ;;
+    https://github.com/*/releases/download/v1.183.0/*) asset="${1##*/}" ;;
+  esac
+  shift
+done
+bundle=src-tauri/target/aarch64-apple-darwin/release/bundle
+if [[ "${BAD_ASSET:-}" == "$asset" ]]; then echo wrong >"$dest"; exit 0; fi
+case "$asset" in
+  *.dmg) cp "$bundle/dmg/$asset" "$dest" ;;
+  *.tar.gz) cp "$bundle/macos/$asset" "$dest" ;;
+  latest.json) cp "$bundle/$asset" "$dest" ;;
+  *) exit 64 ;;
+esac'
+VERSION=1.183.0
+root="$(guide_root guided)"
+mkdir -p "$root/home/.tauri" "$root/node_modules" "$root/src/lib" "$root/src/components"
+echo 'clientInfo: { name: "ply", title: "Plyloft", version: "1.183.0" },' >"$root/src/components/CodexSession.tsx"
+echo key >"$root/home/.tauri/ply.key"
+echo 'export function highlightsFor() { return { title:"Example", points:[{text:"One"}] }; }' >"$root/src/lib/releaseHighlights.ts"
+cp "$SCRIPT_DIR/release-preflight.sh" "$SCRIPT_DIR/release-ci.mjs" "$root/scripts/"
+cp "$SCRIPT_DIR/lib/manual-release.sh" "$root/scripts/lib/"
+echo node_modules/ >>"$root/.gitignore"
+echo '{"version":"1.183.0","packages":{"":{"version":"1.183.0"}}}' >"$root/package-lock.json"
+echo '{"packages":{}}' >"$root/node_modules/.package-lock.json"
+printf '[[package]]\nname = "atelier"\nversion = "1.183.0"\n' >"$root/src-tauri/Cargo.lock"
+git -C "$root" add -A && git -C "$root" commit -qm setup && git -C "$root" push -q origin main
+guided() { run_release "$root" "$root/out" --mac-only "$@"; }
+stopped() {
+  grep -Fq "$1" "$root/out" || fail "expected $1: $(<"$root/out")"
+  no_origin_tag "$root" "$1"
+}
+run_release "$root" "$root/out" && fail "unqualified 1.183.0"
+stopped 'requires --mac-only'
+run_release "$root" "$root/out" --publish-only && fail "unqualified retry"
+stopped 'requires --mac-only'
+guided && fail "accepted local origin"
+stopped 'single Plyloft/plyloft'
+export FAKE_ORIGIN=1
+export PLY_SITE_REPO="$TEST_ROOT/no-site"
+local_guide="$root/home/.plyloft-guide-$VERSION-$(head_of "$root").md"
+echo wrong >"$local_guide"
+guided && fail "overwrote a different local guide"
+stopped 'Cannot prepare the release guide'
+[[ "$(<"$local_guide")" == wrong ]] || fail "changed the existing guide"
+mv "$local_guide" "$TEST_ROOT/conflicting-guide.md"
+CI_FAIL=1 guided && fail "unverified CI"
+stopped 'Wait for green CI'
+TEST_INPUT='' guided && fail "empty confirmation"
+stopped 'Cancelled before signing'
+grep -q Example "$root/out" || fail "missing generated notes"
+grep -Eq '^(npm|build-sidecar|xcrun notarytool submit|gh release (create|upload|edit))' "$root/calls.log" && fail "mutated before approval"
+node "$SCRIPT_DIR/site-guide.mjs" --check --guide "$root/docs/onboarding/USER_GUIDE.md" --out "$local_guide" || fail "missing local guide"
+pass "guided release requires the intended origin, verified local guide, successful CI and explicit confirmation"
+export TEST_INPUT=$'v1.183.0\nupdater-key-password'
+: >"$root/calls.log"
+STALE_OUTPUT=1 guided && fail "reused outputs from an earlier build"
+stopped 'stale build output'
+: >"$root/calls.log"
+BAD_ASSET=latest.json guided && fail "bad public manifest"
+stopped 'Public download missing or different'
+[[ "$(grep -c '^xcrun notarytool history' "$root/calls.log")" == 1 ]] || fail "duplicate notary check"
+[[ "$(grep -c '^security find-identity' "$root/calls.log")" == 1 ]] || fail "duplicate identity check"
+[[ "$(grep -c '^check-account-config ' "$root/calls.log")" == 1 ]] || fail "duplicate sign-in check"
+grep -q '^gh release create v1.183.0 ' "$root/calls.log" && grep -q ' --latest=false$' "$root/calls.log" || fail "unsafe create"
+pass "one preflight, one build, invalid public download stops before source tag"
+bundle="$root/src-tauri/target/$TARGET/release/bundle"
+dmg="$bundle/dmg/Plyloft_1.183.0_aarch64.dmg"
+: >"$root/calls.log"
+echo changed >>"$dmg"
+guided --publish-only && fail "mixed artifacts"
+stopped 'Missing or changed artifacts'
+echo current >"$dmg"
+grep -Eq '^gh release (create|upload|edit)' "$root/calls.log" && fail "uploaded a different build"
+GH_TAG_EXISTS=1 guided --publish-only || fail "guided retry: $(<"$root/out")"
+grep -q '^gh release edit v1.183.0 .* --notes ' "$root/calls.log" && grep -q ' --draft=false --latest=false$' "$root/calls.log" || fail "unsafe retry"
+grep -Eq '^(npm|build-sidecar|security|xcrun notarytool)' "$root/calls.log" && fail "retry rebuilt or called the notary"
+[[ "$(grep -c '^curl ' "$root/calls.log")" == 3 ]] || fail "public assets not verified"
+[[ "$(origin_tag "$root")" == "$(head_of "$root")" ]] || fail "guided tag missing"
+pass "retry matches the artifact receipt, verifies all three downloads, tags without rebuilding"
+[[ ! -e "$PLY_SITE_REPO" ]] || fail "created the site checkout"
+grep -Fq "$PLY_SITE_REPO" "$root/calls.log" && fail "contacted the site repo"
+unset TEST_INPUT FAKE_ORIGIN PLY_SITE_REPO
+VERSION=1.182.0
 root="$(make_root feedguard)"
 STABLE_TAG=v1.182.0 run_release "$root" "$root/out" --publish-only && fail "published over a changed stable release"
 for filter in 'del(.platforms["windows-x86_64"])' '.version="1.182.0"' '.platforms["darwin-aarch64"].signature=""' '.platforms["windows-x86_64"].url="wrong"'; do

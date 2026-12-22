@@ -27,6 +27,9 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+#[cfg(target_os = "macos")]
+mod codex_writer;
+
 pub const FILE_NAME: &str = "terminal_sessions.json";
 pub const VERSION: u32 = 1;
 pub const WINDOW_DAYS: i64 = 28;
@@ -330,16 +333,155 @@ pub fn codex_resumed_session(args: &[String]) -> Option<String> {
 
 /// One lock for every workspace's file, and the live tiles: PTY id → the
 /// file and row it updates when it ends.
+#[derive(Default)]
 struct Store {
+    switches: HashMap<String, CodexSwitch>,
     live: HashMap<String, (PathBuf, String)>,
+    grid_orders: HashMap<PathBuf, GridOrder>,
+}
+
+const MAX_GRID_WORKSPACES: usize = 256;
+const MAX_GRID_ID_BYTES: usize = 128;
+
+struct GridOrder {
+    revision: u64,
+    ptys: Vec<String>,
+}
+
+/// The frontend's latest visual order. A hint only: this never records,
+/// identifies, resumes or otherwise changes a terminal session.
+pub(crate) fn grid_order(config_dir: &Path, workspace_id: &str, revision: u64, ptys: Vec<String>) {
+    let mut seen = HashSet::new();
+    if workspace_id.is_empty()
+        || workspace_id.len() > MAX_GRID_ID_BYTES
+        || workspace_id == "."
+        || workspace_id == ".."
+        || workspace_id.contains(['/', '\\', ':', '\0'])
+        || ptys.len() > MAX_ROWS
+        || ptys.iter().any(|id| id.is_empty() || id.len() > MAX_GRID_ID_BYTES || !seen.insert(id))
+    {
+        return;
+    }
+    let path = path_for(config_dir, workspace_id);
+    let mut guard = store().lock();
+    match guard.grid_orders.get(&path) {
+        Some(before) if revision <= before.revision => return,
+        None if guard.grid_orders.len() >= MAX_GRID_WORKSPACES => return,
+        _ => {}
+    }
+    guard.grid_orders.insert(path, GridOrder { revision, ptys });
+}
+
+/// A screen change revokes an identity. It cannot supply its replacement.
+/// Generations belong to one PTY and are never restored from disk.
+#[derive(Clone, Debug, Default)]
+struct CodexSwitch {
+    generation: u32,
+    previous: Option<String>,
+    fresh_since: Option<i64>,
+    /// A screen transition occurred but its new row has not been saved.
+    pending: bool,
+}
+
+impl CodexSwitch {
+    fn accepts(&self, id: &str, started: i64) -> bool {
+        !self.pending
+            && self.previous.as_deref() != Some(id)
+            && self.fresh_since.is_none_or(|since| started >= since)
+    }
+}
+
+#[test]
+fn codex_switch_rejects_the_stale_writer_even_after_a_long_wait() {
+    let mut switch = CodexSwitch { generation: 1, previous: Some("older".into()), fresh_since: Some(100), pending: false };
+    assert!(!switch.accepts("older", 200));
+    assert!(!switch.accepts("unknown", 99));
+    assert!(switch.accepts("new", 100));
+    switch.fresh_since = None;
+    assert!(!switch.accepts("older", 500));
+    assert!(switch.accepts("different", 1));
+}
+
+/// Returns true once, on a committed transition. The caller also retires the
+/// old Connect binding. A failed write must never return the old identity.
+pub(crate) fn switch_codex(pty: &str, generation: u32, fresh_since: Option<i64>) -> Result<bool, String> {
+    let mut guard = store().lock();
+    let (path, old) = guard.live.get(pty).cloned().ok_or("Terminal ended")?;
+    // Only record_start of an actual Codex PTY registers this state. Even
+    // when the disk is unavailable, an invalidation can never target Claude.
+    let Some(switch) = guard.switches.get_mut(pty) else {
+        return if generation == 0 { Ok(false) } else { Err("No active Codex terminal".into()) };
+    };
+    if generation < switch.generation {
+        return Err("Conversation changed".into());
+    }
+    if generation == switch.generation && !switch.pending {
+        return Ok(false);
+    }
+    if generation > switch.generation {
+        switch.generation = generation;
+        switch.fresh_since = fresh_since;
+        switch.pending = true;
+    }
+    // Revoke the old identity before disk I/O. A retry of the same
+    // generation keeps the boundary supplied by the first invalidation.
+    let fresh_since = switch.fresh_since;
+    let mut previous = switch.previous.clone();
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut live = guard.live_rows();
+    live.remove(&old);
+    live.insert(id.clone());
+    let changed = update(&path, &live, |rows| {
+        let Some(i) = rows.iter().position(|r| r.id == old && r.kind == SessionKind::Codex
+            && r.pty_id.as_deref() == Some(pty) && r.ended_at.is_none()) else { return (false, false) };
+        let row = &mut rows[i];
+        let now = now_ms();
+        let next = SessionRow {
+            id: id.clone(), kind: SessionKind::Codex, cwd: row.cwd.clone(), pty_id: Some(pty.into()),
+            started_at: now, ended_at: None, cli_session_id: None, account: None, title: None,
+            title_source: None, passed_name: None, awaiting_name: false, resumed_from: None,
+            open_at_quit: None, extra: Map::new(),
+        };
+        if row.cli_session_id.is_some() || row.title.is_some() {
+            if row.cli_session_id.is_some() {
+                previous.clone_from(&row.cli_session_id);
+            }
+            row.pty_id = None;
+            row.ended_at = Some(now);
+            row.open_at_quit = None;
+            rows.push(next);
+        } else {
+            // Do not fill history with empty picker visits. A new row id
+            // also invalidates a read that began just before this change.
+            *row = next;
+        }
+        (true, true)
+    })?;
+    if !changed {
+        return Err("No active Codex terminal".into());
+    }
+    guard.live.insert(pty.into(), (path, id));
+    guard.switches.insert(pty.into(), CodexSwitch { generation, previous, fresh_since, pending: false });
+    Ok(true)
 }
 
 fn store() -> &'static Mutex<Store> {
     static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
-    STORE.get_or_init(|| Mutex::new(Store { live: HashMap::new() }))
+    STORE.get_or_init(|| Mutex::new(Store::default()))
 }
 
 impl Store {
+    fn check_generation(&self, pty: &str, generation: u32) -> Result<(), String> {
+        if self.switch_pending(pty) || self.switches.get(pty).map_or(0, |s| s.generation) != generation {
+            return Err("Conversation changed".into());
+        }
+        Ok(())
+    }
+
+    fn switch_pending(&self, pty: &str) -> bool {
+        self.switches.get(pty).is_some_and(|s| s.pending)
+    }
+
     /// The rows a running tile is on.
     fn live_rows(&self) -> HashSet<String> {
         self.live.values().map(|(_, id)| id.clone()).collect()
@@ -450,6 +592,9 @@ pub fn record_start_on(
         (true, ())
     })?;
     guard.live.insert(pty_id.to_string(), (path, id.clone()));
+    if kind == SessionKind::Codex {
+        guard.switches.insert(pty_id.to_string(), CodexSwitch::default());
+    }
     // 1.181.0 (review S2-2): its Claude's session file is no older.
     spawned().lock().entry(pty_id.to_string()).or_insert_with(now_ms);
     Ok(id)
@@ -461,6 +606,7 @@ pub fn record_end(pty_id: &str) {
     entered().lock().remove(pty_id);
     spawned().lock().remove(pty_id);
     let mut guard = store().lock();
+    let pending = guard.switches.remove(pty_id).is_some_and(|s| s.pending);
     let Some((path, row_id)) = guard.live.remove(pty_id) else { return };
     let at = now_ms();
     let live = guard.live_rows();
@@ -468,6 +614,9 @@ pub fn record_end(pty_id: &str) {
         Some(row) if row.ended_at.is_none() => {
             row.ended_at = Some(at);
             row.pty_id = None;
+            if pending {
+                row.open_at_quit = None;
+            }
             (true, ())
         }
         _ => (false, ()),
@@ -488,14 +637,23 @@ pub const LAST_QUIT_FILE: &str = "terminal_last_quit.json";
 struct LastQuit {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     quit_at: Option<i64>,
+    /// Rank by session row UUID, for identified live rows at this quit only.
+    /// An absent or unreadable hint leaves the original opening order.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::project_config::lenient_opt")]
+    grid_v1: Option<HashMap<String, usize>>,
     #[serde(flatten)]
     extra: Map<String, Value>,
 }
 
-/// When Plyloft last quit (`None`: never recorded, or unreadable).
-pub fn last_quit(config_dir: &Path) -> Option<i64> {
+fn read_last_quit(config_dir: &Path) -> Option<LastQuit> {
     let bytes = std::fs::read(config_dir.join(LAST_QUIT_FILE)).ok()?;
-    serde_json::from_slice::<LastQuit>(&bytes).ok()?.quit_at
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// When Plyloft last quit (`None`: never recorded, or unreadable).
+#[cfg(test)]
+pub fn last_quit(config_dir: &Path) -> Option<i64> {
+    read_last_quit(config_dir)?.quit_at
 }
 
 /// How long the quit's last look at the running tiles' conversations may
@@ -561,30 +719,66 @@ pub fn mark_quit(config_dir: &Path) -> usize {
         by_path.entry(path.clone()).or_default().push(row_id.clone());
     }
     let live = guard.live_rows();
+    let pending_rows: HashSet<_> = guard.live.iter()
+        .filter(|(pty, _)| guard.switch_pending(pty))
+        .map(|(_, (path, row))| (path, row))
+        .collect();
     let mut marked = 0usize;
+    let mut grid = HashMap::new();
+    let projects = config_dir.join("projects");
     for (path, ids) in by_path {
+        let order = guard
+            .grid_orders
+            .get(&path)
+            .filter(|_| path.parent().and_then(Path::parent) == Some(projects.as_path()));
+        let mut ranks = HashMap::new();
         let done = update(&path, &live, |rows| {
             let mut changed = false;
             let mut n = 0usize;
             for row in rows.iter_mut().filter(|r| ids.contains(&r.id) && r.ended_at.is_none()) {
                 row.ended_at = Some(at);
-                row.pty_id = None;
-                if row.cli_session_id.is_some() {
+                // A named or used Codex terminal without an id needs a choice.
+                // Keep untouched blank terminals out of the offer.
+                let used_codex = row.kind == SessionKind::Codex &&
+                    (row.title.is_some() || row.pty_id.as_deref().and_then(last_enter).is_some());
+                if pending_rows.contains(&(&path, &row.id)) {
+                    // The prior conversation remains in history, but the
+                    // unresolved screen transition took the tile away from it.
+                    row.open_at_quit = None;
+                } else if row.cli_session_id.is_some() || used_codex {
                     row.open_at_quit = Some(at);
                     n += 1;
+                    if row.cli_session_id.is_some() && crate::pty_tile_id::valid_tile_id(&row.id).is_ok() {
+                        // Resolve the hint at quit: a tile can have moved to
+                        // a new conversation and row since the last reorder.
+                        let rank = order.and_then(|order| {
+                            let pty = row.pty_id.as_ref()?;
+                            guard.live.get(pty).filter(|(file, id)| file == &path && id == &row.id)?;
+                            order.ptys.iter().position(|id| id == pty)
+                        });
+                        if let Some(rank) = rank {
+                            ranks.insert(row.id.clone(), rank);
+                        }
+                    }
                 }
+                row.pty_id = None;
                 changed = true;
             }
             (changed, n)
         });
         match done {
-            Ok(n) => marked += n,
+            Ok(n) => {
+                marked += n;
+                grid.extend(ranks);
+            }
             Err(error) => log::warn!("terminal sessions: quit not saved for {}: {error}", path.display()),
         }
     }
     // Nothing of this launch is updated from here on.
     guard.live.clear();
-    let stamp = LastQuit { quit_at: Some(at), extra: Map::new() };
+    guard.switches.clear();
+    guard.grid_orders.clear();
+    let stamp = LastQuit { quit_at: Some(at), grid_v1: (!grid.is_empty()).then_some(grid), extra: Map::new() };
     if let Err(error) = crate::atomic::write_atomic_json(&config_dir.join(LAST_QUIT_FILE), &stamp) {
         log::warn!("terminal sessions: quit time not saved: {error}");
     }
@@ -592,24 +786,41 @@ pub fn mark_quit(config_dir: &Path) -> usize {
 }
 
 /// The workspace's sessions that were open when Plyloft last quit and can be
-/// offered again: a conversation to resume, not running now, in the order
-/// they were opened. Empty when nothing was recorded at the last quit.
+/// offered again, in saved grid order when known, then opening order. A
+/// Codex row without an id is a hint for manual selection only. Never
+/// collapse multiple such hints.
 pub fn reopen_offer(config_dir: &Path, workspace_id: &str) -> Vec<ListedSession> {
-    let Some(quit_at) = last_quit(config_dir) else { return Vec::new() };
+    let Some(stamp) = read_last_quit(config_dir) else { return Vec::new() };
+    let Some(quit_at) = stamp.quit_at else { return Vec::new() };
     let mut seen: HashSet<String> = HashSet::new();
     let mut out: Vec<ListedSession> = list(config_dir, workspace_id)
         .into_iter()
-        .filter(|s| !s.live && s.row.open_at_quit == Some(quit_at) && s.row.cli_session_id.is_some())
+        .filter(|s| !s.live && s.row.open_at_quit == Some(quit_at)
+            && (s.row.cli_session_id.is_some() || s.row.kind == SessionKind::Codex))
         .collect();
     out.sort_by_key(|s| s.row.started_at);
-    out.retain(|s| seen.insert(format!("{:?}:{}", s.row.kind, s.row.cli_session_id.as_deref().unwrap_or(""))));
+    out.retain(|s| s.row.cli_session_id.as_ref().is_none_or(|id| seen.insert(format!("{:?}:{id}", s.row.kind))));
+    // Deduplication above always keeps the same row of a conversation.
+    // Ranks from different workspaces can repeat; within this offer they
+    // must be unique. Leave opening order in place if the hint is malformed.
+    if let Some(grid) = stamp.grid_v1.filter(|grid| {
+        grid.len() <= MAX_GRID_WORKSPACES * MAX_ROWS
+            && grid.iter().all(|(id, rank)| *rank < MAX_ROWS && crate::pty_tile_id::valid_tile_id(id).is_ok())
+    }) {
+        let rank_of = |s: &ListedSession| s.row.cli_session_id.as_ref().and_then(|_| grid.get(&s.row.id)).copied();
+        let mut ranks = HashSet::new();
+        if out.iter().filter_map(rank_of).all(|rank| ranks.insert(rank)) {
+            out.sort_by_key(|s| rank_of(s).unwrap_or(MAX_ROWS));
+        }
+    }
     out
 }
 
 /// 1.174.0 walk G3 Windows: [`reopen_offer`], less the sessions with no
 /// conversation to come back to — a Claude tile nobody wrote in leaves no
 /// transcript, so `claude --resume` has nothing to open. Only a transcript
-/// holding a message the member typed (or a name they gave) is offered.
+/// holding a message the member typed (or a name they gave) is offered
+/// for direct resume. Unmatched Codex hints are passed through separately.
 ///
 /// 1.180.0 (E3, D1): each row says the account it resumes on
 /// (`resume_account`, the one its conversation last ran on, from every
@@ -624,7 +835,8 @@ pub fn reopen_offer_resumable(config_dir: &Path, workspace_id: &str, homes: &Cli
     offer
         .into_iter()
         .filter_map(|mut s| {
-            let id = s.row.cli_session_id.clone()?;
+            // A missing id is a recovery hint only. The client must use Resume.
+            let Some(id) = s.row.cli_session_id.clone() else { return Some(s) };
             let cwd = PathBuf::from(&s.row.cwd);
             let on = match s.row.kind {
                 SessionKind::Claude => resume_account_in(&rows, homes, &all, &cwd, &id),
@@ -1144,10 +1356,13 @@ fn other_live_codex_in(folder: &Path, row_id: &str) -> bool {
 /// large, and a tile starting waits on that lock); what was read is applied
 /// under it, only if the tile is still on the same row.
 pub fn refresh_title(pty_id: &str, pid: Option<u32>, homes: &CliHomes) -> Option<TileTitle> {
-    let (path, row_id, live) = {
+    let (path, row_id, live, switch) = {
         let guard = store().lock();
+        if guard.switch_pending(pty_id) {
+            return None;
+        }
         let (path, row_id) = guard.live.get(pty_id).cloned()?;
-        (path, row_id, guard.live_rows())
+        (path, row_id, guard.live_rows(), guard.switches.get(pty_id).cloned())
     };
     // Read: which conversation, and its title.
     let rows = load(&path).file.sessions;
@@ -1164,13 +1379,30 @@ pub fn refresh_title(pty_id: &str, pid: Option<u32>, homes: &CliHomes) -> Option
             }
         }
     } else if row.cli_session_id.is_none() {
-        adopt = codex_claim(homes, &rows, &row, &live);
+        #[cfg(target_os = "macos")]
+        let observed = pid.zip(homes.codex.as_deref()).and_then(|(pid, home)| {
+            codex_writer::probe(pid, home, Path::new(&row.cwd))
+        });
+        #[cfg(not(target_os = "macos"))]
+        let observed: Option<Option<(String, i64)>> = None;
+        adopt = match observed {
+            Some(Some((id, started))) if switch.as_ref().is_none_or(|s| s.accepts(&id, started)) => Some(id),
+            // Preserve the legacy path for a fresh terminal on platforms
+            // without a writer probe. Never infer a replacement by time.
+            None if switch.as_ref().is_none_or(|s| s.generation <= 1 && s.previous.is_none() && s.fresh_since.is_none()) =>
+                codex_claim(homes, &rows, &row, &live),
+            _ => None,
+        };
     }
     let session = follow.clone().or_else(|| adopt.clone()).or_else(|| row.cli_session_id.clone());
-    // Challenger round 2: a name Plyloft passed to the CLI (on any row) is
-    // the member's, not the conversation's own — it neither comes back after
-    // "Use the automatic name" nor makes a fresh conversation "named".
-    let passed: HashSet<&str> = rows.iter().filter_map(|r| r.passed_name.as_deref()).collect();
+    // Claude may copy a name across conversations on an account change.
+    // Codex echoes only count for this tile or this exact thread. An older
+    // unassociated tile with the same label cannot veto the CLI's own name.
+    let passed: HashSet<&str> = rows.iter()
+        .filter(|r| row.kind == SessionKind::Claude || r.id == row.id
+            || (r.kind == SessionKind::Codex && session.is_some() && r.cli_session_id == session))
+        .filter_map(|r| r.passed_name.as_deref())
+        .collect();
     let mut found = session.as_deref().and_then(|id| read_title(homes, row.kind, row.account.as_deref(), id));
     let observed_name = found.as_ref().and_then(|f| f.renamed.as_deref()).and_then(clean_title);
     if let Some(f) = found.as_mut() {
@@ -1197,11 +1429,21 @@ pub fn refresh_title(pty_id: &str, pid: Option<u32>, homes: &CliHomes) -> Option
 
     // Apply, under the lock.
     let mut guard = store().lock();
-    if guard.live.get(pty_id).map(|(_, id)| id.as_str()) != Some(row_id.as_str()) {
+    if guard.switch_pending(pty_id) || guard.live.get(pty_id).map(|(_, id)| id.as_str()) != Some(row_id.as_str()) {
         return None;
     }
     let now = now_ms();
     let live = guard.live_rows();
+    // Check under the same lock as assignment, including other workspaces.
+    // A tile elsewhere may have resumed this id while its files were read.
+    if row.kind == SessionKind::Codex && adopt.is_some() {
+        let others: HashSet<_> = guard.live.values().map(|(p, _)| p).filter(|p| *p != &path).collect();
+        if others.into_iter().any(|p| load(p).file.sessions.iter().any(|r| {
+            live.contains(&r.id) && r.kind == SessionKind::Codex && r.cli_session_id == adopt
+        })) {
+            return None;
+        }
+    }
     let applied = update(&path, &live, |rows| {
         let mut changed = false;
         let Some(mut i) = rows.iter().position(|r| r.id == row_id) else { return (false, None) };
@@ -1260,6 +1502,20 @@ pub fn refresh_title(pty_id: &str, pid: Option<u32>, homes: &CliHomes) -> Option
                     && r.cli_session_id.as_deref() == Some(id.as_str())
             });
             if rows[i].cli_session_id.is_none() && !taken {
+                if row.kind == SessionKind::Codex {
+                    // Same precedence as New → Resume. A title echoed by /rename
+                    // can be suppressed below, so restore the record by id first.
+                    let previous = rows.iter().filter(|r| r.kind == SessionKind::Codex &&
+                        r.cli_session_id.as_deref() == Some(&id)).max_by_key(|r| r.started_at).cloned();
+                    if let Some(previous) = previous {
+                        rows[i].resumed_from = Some(previous.id);
+                        if rows[i].title_source != Some(TitleSource::User) {
+                            rows[i].title = previous.title;
+                            rows[i].title_source = previous.title_source;
+                            rows[i].awaiting_name = previous.awaiting_name;
+                        }
+                    }
+                }
                 rows[i].cli_session_id = Some(id);
                 changed = true;
             }
@@ -1304,8 +1560,14 @@ pub fn refresh_title(pty_id: &str, pid: Option<u32>, homes: &CliHomes) -> Option
 }
 
 /// The member renamed the tile: their name, kept over every later title.
+#[cfg(test)]
 pub fn rename(pty_id: &str, title: &str) -> Result<Option<TileTitle>, String> {
+    rename_at(pty_id, title, 0)
+}
+
+pub(crate) fn rename_at(pty_id: &str, title: &str, generation: u32) -> Result<Option<TileTitle>, String> {
     let guard = store().lock();
+    guard.check_generation(pty_id, generation)?;
     let Some((path, row_id)) = guard.live.get(pty_id).cloned() else { return Ok(None) };
     update(&path, &guard.live_rows(), |rows| {
         let Some(row) = rows.iter_mut().find(|r| r.id == row_id) else { return (false, None) };
@@ -1320,8 +1582,14 @@ pub fn rename(pty_id: &str, title: &str) -> Result<Option<TileTitle>, String> {
 /// Walk of blocks A+B: Plyloft has typed the member's name into the CLI
 /// (`/rename <name>`, submitted). Recorded only then, so a name that never
 /// reached the CLI is never mistaken for one the CLI holds.
+#[cfg(test)]
 pub fn name_passed(pty_id: &str, name: &str) -> Result<(), String> {
+    name_passed_at(pty_id, name, 0)
+}
+
+pub(crate) fn name_passed_at(pty_id: &str, name: &str, generation: u32) -> Result<(), String> {
     let guard = store().lock();
+    guard.check_generation(pty_id, generation)?;
     let Some((path, row_id)) = guard.live.get(pty_id).cloned() else { return Ok(()) };
     update(&path, &guard.live_rows(), |rows| {
         let Some(row) = rows.iter_mut().find(|r| r.id == row_id) else { return (false, ()) };
@@ -1338,8 +1606,14 @@ pub fn name_passed(pty_id: &str, name: &str) -> Result<(), String> {
 /// is dropped from the row, and the next look takes the conversation's own
 /// title again. The CLI's own name (a `/rename` inside it) is left alone:
 /// it comes back as the member's on that look.
+#[cfg(test)]
 pub fn use_automatic_name(pty_id: &str) -> Result<Option<TileTitle>, String> {
+    use_automatic_name_at(pty_id, 0)
+}
+
+pub(crate) fn use_automatic_name_at(pty_id: &str, generation: u32) -> Result<Option<TileTitle>, String> {
     let guard = store().lock();
+    guard.check_generation(pty_id, generation)?;
     let Some((path, row_id)) = guard.live.get(pty_id).cloned() else { return Ok(None) };
     update(&path, &guard.live_rows(), |rows| {
         let Some(row) = rows.iter_mut().find(|r| r.id == row_id) else { return (false, None) };
@@ -2005,7 +2279,13 @@ pub(crate) struct LiveConversation {
 /// Claude or Codex tile (a shell, a card session, Codex chat).
 pub(crate) fn live_conversation(pty_id: &str, pid: Option<u32>, homes: &CliHomes) -> Option<LiveConversation> {
     let view = refresh_title(pty_id, pid, homes)?;
-    let path = store().lock().live.get(pty_id).map(|(path, _)| path.clone())?;
+    let path = {
+        let guard = store().lock();
+        if guard.switch_pending(pty_id) {
+            return None;
+        }
+        guard.live.get(pty_id).filter(|(_, row)| row == &view.row_id).map(|(path, _)| path.clone())?
+    };
     let rows = load(&path).file.sessions;
     let row = rows.iter().find(|r| r.id == view.row_id)?.clone();
     let id = row.cli_session_id.clone();
@@ -2043,6 +2323,10 @@ pub(crate) fn live_conversation(pty_id: &str, pid: Option<u32>, homes: &CliHomes
         SessionKind::Claude => homes.claude_for(account).map(|c| c.join("plans")),
         SessionKind::Codex => None,
     };
+    let guard = store().lock();
+    if guard.switch_pending(pty_id) || !guard.live.get(pty_id).is_some_and(|(file, id)| file == &path && id == &row.id) {
+        return None;
+    }
     Some(LiveConversation { kind: row.kind, id, title: view.title, file, pid_names_it, newer_elsewhere, plans_dir })
 }
 
@@ -2194,7 +2478,7 @@ pub fn link_for_tests(path: &Path, pty_id: &str, row_id: &str) {
 /// Tests: forget the live links.
 #[cfg(test)]
 pub fn reset_for_tests() {
-    store().lock().live.clear();
+    *store().lock() = Store::default();
     entered().lock().clear();
     spawned().lock().clear();
 }

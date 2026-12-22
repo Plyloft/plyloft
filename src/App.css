@@ -34,6 +34,8 @@
   --border-strong: rgba(127, 127, 127, 0.35);
   --border-control: #8a8a90;
   --shell-accent: #5f6672;
+  --connect-wire: #000000;
+  --connect-flow: #b6f52b;
   --claude-accent: #7c3aed;
   --on-accent: #ffffff;
   --accent-violet: #7c3aed;
@@ -87,6 +89,8 @@
     --border-strong: rgba(127, 127, 127, 0.35);
     --border-control: #76767c;
     --shell-accent: #9ca3af;
+    --connect-wire: #f5f5f7;
+    --connect-flow: #b6f52b;
     --claude-accent: #a78bfa;
     --on-accent: #1c1c1e;
     --accent-violet: #a78bfa;
@@ -140,6 +144,8 @@
   --border-strong: rgba(127, 127, 127, 0.35);
   --border-control: #76767c;
   --shell-accent: #9ca3af;
+  --connect-wire: #f5f5f7;
+  --connect-flow: #b6f52b;
   --claude-accent: #a78bfa;
   --on-accent: #1c1c1e;
   --accent-violet: #a78bfa;
@@ -192,6 +198,8 @@
   --border-strong: rgba(255, 255, 255, 0.18);
   --border-control: #6e6e6e;
   --shell-accent: #8b929e;
+  --connect-wire: #e6e6e6;
+  --connect-flow: #b6f52b;
   --claude-accent: #a78bfa;
   --on-accent: #000000;
   --accent-violet: #a78bfa;

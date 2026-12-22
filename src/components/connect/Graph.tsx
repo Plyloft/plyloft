@@ -598,17 +598,26 @@ export function ConnectGraph({
       onSelect(id);
     }
   }
+  function centerOn(id: string, scale: number) {
+    const p = centers.get(id);
+    if (!p) return;
+    setManualView({
+      scale,
+      x: size.width / 2 - p.x * scale,
+      y: size.height / 2 - p.y * scale,
+    });
+  }
   function toggleExpanded(id: string) {
     onSelect(id);
-    const p = centers.get(id)!;
-    setManualView({
-      scale: view.scale,
-      x: size.width / 2 - p.x * view.scale,
-      y: size.height / 2 - p.y * view.scale,
-    });
+    // A fitted graph with many sessions can be much smaller than the
+    // inspector. Double-click must actually make the text readable.
+    const zoomToRead = view.scale < 0.72;
+    centerOn(id, zoomToRead ? 1 : view.scale);
     setCollapsed((previous) => {
       const next = new Set(previous);
-      if (id === selected && !previous.has(id)) next.add(id);
+      // The first click may already have selected the card. Only toggle
+      // its details when the double-click is not zooming in to read them.
+      if (!zoomToRead && id === selected && !previous.has(id)) next.add(id);
       else next.delete(id);
       return next;
     });
@@ -794,48 +803,37 @@ export function ConnectGraph({
         >
           <svg className="ux-connect-graph-wires" aria-label="Session links">
             <defs>
-              {["normal", "active", "waiting", "paused", "decision", "note", "review"].map((tone) => (
-                <marker
-                  key={tone}
-                  id={`${markerId}-${tone}`}
-                  markerWidth="10"
-                  markerHeight="10"
-                  refX="8"
-                  refY="5"
-                  orient="auto-start-reverse"
-                  markerUnits="userSpaceOnUse"
-                >
-                  <path
-                    className="ux-connect-graph-arrow"
-                    data-tone={tone}
-                    d="M 2 1 L 8 5 L 2 9"
-                    fill="none"
-                  />
-                </marker>
-              ))}
+              <marker
+                id={markerId}
+                markerWidth="12"
+                markerHeight="12"
+                refX="11"
+                refY="6"
+                orient="auto-start-reverse"
+                markerUnits="userSpaceOnUse"
+              >
+                <path className="ux-connect-graph-arrow" d="M 1 1 L 11 6 L 1 11 Z" />
+              </marker>
             </defs>
             {wires.map(({ edge, start, end, path, midpoint, tangent }) => {
               const active = selectedEdge === edge.id;
-              const tone = edge.paused
-                ? "paused"
-                : active
-                  ? "active"
-                  : edge.activity?.phases.includes("decision")
-                    ? "decision"
-                    : edge.activity?.long
-                      ? "waiting"
-                      : edge.activity?.phases.every((p) => p === "message")
-                        ? "note"
-                        : edge.activity?.phases.includes("review")
-                          ? "review"
-                          : edge.activity
-                    ? "waiting"
-                    : "normal";
-              const arrow = `url(#${markerId}-${tone})`;
+              const arrow = `url(#${markerId})`;
+              // Path geometry always runs from edge.from to edge.to. A pending
+              // request can run either way, regardless of the cards' positions.
+              const forward = !edge.paused && edge.waits.some(
+                (w) => w.from === edge.from && w.to === edge.to,
+              );
+              const reverse = !edge.paused && edge.waits.some(
+                (w) => w.from === edge.to && w.to === edge.from,
+              );
+              const flow = forward && reverse ? "alternate" : forward ? "forward" : reverse ? "reverse" : null;
               const from = names.get(edge.from),
                 to = names.get(edge.to);
               const last =
                 edge.lastFrom === edge.from || edge.lastFrom === edge.to;
+              const directionPath = flow === "alternate"
+                ? "M -6 0 H 6 M 2 -4 L 6 0 L 2 4 M -2 -4 L -6 0 L -2 4"
+                : last && !edge.paused ? "M -6 0 H 5 M 1 -4 L 5 0 L 1 4" : null;
               const sign = edge.lastFrom === edge.to ? -1 : 1;
               const angle =
                 (Math.atan2(tangent.y * sign, tangent.x * sign) * 180) /
@@ -862,12 +860,12 @@ export function ConnectGraph({
                     ? "Link"
                     : null;
               // A full label covers a neighbour at laptop zoom. Keep the
-              // direction (or count for opposing flows) and the accessible name.
+              // direction and the accessible name.
               const compactBadge = overview && (last || activity || edge.paused);
               const badgeWidth = badge ? 76 : 24;
               const wireProps = {
                 className: "ux-connect-graph-wire",
-                "data-tone": tone,
+                "data-paused": edge.paused,
                 "data-selected": active,
                 "data-long": activity?.long || undefined,
                 onClick: () => onEdge(edge.id),
@@ -891,9 +889,9 @@ export function ConnectGraph({
                       <g className="ux-connect-graph-wire-badge" aria-hidden="true"
                         transform={`translate(${midpoint.x} ${midpoint.y}) scale(${Math.min(1.7, 1 / view.scale)})`}>
                         <rect x="-10" y="-10" width="20" height="20" rx="10" />
-                        {last && !edge.paused ? (
+                        {directionPath ? (
                           <path className="ux-connect-graph-last-direction"
-                            transform={`rotate(${angle})`} d="M -6 0 H 5 M 1 -4 L 5 0 L 1 4" />
+                            transform={`rotate(${angle})`} d={directionPath} />
                         ) : (
                           <text textAnchor="middle" y="4">{edge.paused ? "Ⅱ" : activity?.count}</text>
                         )}
@@ -910,16 +908,16 @@ export function ConnectGraph({
                           height={activity ? 34 : 22}
                           rx="8"
                         />
-                        {last && (
+                        {directionPath && (
                           <path
                             className="ux-connect-graph-last-direction"
                             transform={`translate(${badge ? -27 : 0} ${activity ? -7 : 0}) rotate(${angle})`}
-                            d="M -6 0 H 5 M 1 -4 L 5 0 L 1 4"
+                            d={directionPath}
                           />
                         )}
                         {badge && (
                           <text
-                            x={last ? 6 : 0}
+                            x={directionPath ? 6 : 0}
                             y={activity ? -4 : 4}
                             textAnchor="middle"
                           >
@@ -967,18 +965,28 @@ export function ConnectGraph({
                     markerEnd={arrow}
                     markerStart={edge.both ? arrow : undefined}
                   />
+                  {flow && (
+                    <g
+                      className="ux-connect-graph-flow"
+                      data-direction={flow}
+                      aria-hidden="true"
+                    >
+                      <path d={path} pathLength="100" />
+                      <path d={path} pathLength="100" />
+                    </g>
+                  )}
                   <path className="ux-connect-graph-wire-hit" d={path} />
                   <circle
                     className="ux-connect-graph-endpoint"
                     cx={start.x}
                     cy={start.y}
-                    r="3"
+                    r="1.25"
                   />
                   <circle
                     className="ux-connect-graph-endpoint"
                     cx={end.x}
                     cy={end.y}
-                    r="3"
+                    r="1.25"
                   />
                 </g>
               );
@@ -989,8 +997,8 @@ export function ConnectGraph({
                 <path
                   className="ux-connect-graph-ghost"
                   d={draftWire.path}
-                  markerEnd={`url(#${markerId}-active)`}
-                  markerStart={draftWire.edge.both ? `url(#${markerId}-active)` : undefined}
+                  markerEnd={`url(#${markerId})`}
+                  markerStart={draftWire.edge.both ? `url(#${markerId})` : undefined}
                 />
                 <g transform={`translate(${draftWire.midpoint.x} ${draftWire.midpoint.y})`}>
                   <rect x="-24" y="-11" width="48" height="22" rx="8" />
@@ -1069,13 +1077,6 @@ export function ConnectGraph({
                       if (!suppressClick.current && !linkMode && !fromId) toggleExpanded(node.id);
                     }}
                   >
-                    <span
-                      className="ux-connect-graph-provider"
-                      data-provider={node.provider.toLowerCase()}
-                      aria-hidden="true"
-                    >
-                      <Icon name="builder" />
-                    </span>
                     <span className="ux-connect-graph-name">
                       <strong>{overview && node.attention && node.activity && (
                         <span className="ux-connect-graph-interrupt" aria-hidden="true">! </span>
@@ -1273,9 +1274,9 @@ export function ConnectGraph({
             <CBtn
               type="button"
               className="ux-connect-graph-percent"
-              title="Zoom to 100%"
+              title={chosen ? `Zoom to 100% on ${chosen.name}` : "Zoom to 100%"}
               aria-label="Zoom to 100%"
-              onClick={() => changeZoom(1 / view.scale)}
+              onClick={() => chosen ? centerOn(chosen.id, 1) : changeZoom(1 / view.scale)}
             >
               {Math.round(view.scale * 100)}%
             </CBtn>

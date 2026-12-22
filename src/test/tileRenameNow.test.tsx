@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Terminal } from "../components/Terminal";
 import { Tile as TileView } from "../components/Tile";
 import { useTiles, type Tile } from "../store/tileStore";
-import { lookForTileTitles, stopTileTitlesForTests } from "../store/tileTitles";
+import { lookForTileTitles, lookSoon, stopTileTitlesForTests } from "../store/tileTitles";
 import { act, renderUi, screen, waitFor } from "./render";
 
 let screenRows: string[] = ["❯ "];
@@ -350,5 +350,80 @@ describe("a member's tile name reaches the CLI", () => {
     await user.click(screen.getByRole("button", { name: "Use the automatic name" }));
     await waitFor(() => expect(useTiles.getState().byWorkspace.ws.tiles[0].label).toBe("Parser fix"));
     expect(useTiles.getState().byWorkspace.ws.tiles[0].labelSource).toBe("auto");
+  });
+});
+
+
+describe("Codex's interim conversation title", () => {
+  function seedTitle() {
+    act(() => useTiles.setState({
+      byWorkspace: { ws: { tiles: [{ ...tile(), kind: "codex", label: "First chat", labelSource: "auto", cliSessionId: "first" }], expandedTileId: null, detailTileId: null } },
+    }));
+    function CurrentTile() {
+      const current = useTiles((s) => s.byWorkspace.ws?.tiles[0]);
+      return current ? <TileView tile={current} env={null} workspaceCwd="/code" hidden={false} position={{ index: 0, count: 2 }} /> : null;
+    }
+    let title: Record<string, unknown> | null = null;
+    const view = renderUi(<CurrentTile />, { fixtures: { terminal_tile_title: () => title } });
+    view.tauri.allowUnhandled();
+    const verify = async (id: string, name: string) => {
+      title = { rowId: id, cliSessionId: id, title: name, titleSource: "cli" };
+      lookSoon("pty-1");
+      await act(async () => { await lookForTileTitles(); });
+    };
+    return { verify };
+  }
+
+  it("keeps the tile's identity and pencil name while a resumed conversation is unconfirmed, then shows successive verified names", async () => {
+    const { verify } = seedTitle();
+    const store = useTiles.getState();
+    const hint = "Conversation unconfirmed";
+    expect(screen.getByRole("slider", { name: "Position of First chat" })).toBeTruthy();
+    expect(screen.queryByText(hint)).toBeNull();
+
+    act(() => store.markSubmitted("pty-1", true));
+    expect(screen.queryByText("First chat")).toBeNull();
+    const fallback = store.getTileByPtyId("pty-1")!.label;
+    const title = screen.getByRole("slider", { name: `Position of ${fallback}`, description: /waiting to identify the conversation selected in Codex/ });
+    expect(title.textContent).toBe(fallback + hint);
+    expect(screen.getByText(hint)).toBeTruthy();
+
+    act(() => {
+      expect(store.renameTile("ws", "t1", "My pencil name").ok).toBe(true);
+      store.markUserLabel("t1", "My pencil name");
+    });
+    expect(screen.getByRole("slider", { name: "Position of My pencil name" }).textContent).toBe("My pencil name" + hint);
+    await verify("second", "Second chat");
+    expect(screen.getByRole("slider", { name: "Position of My pencil name" })).toBeTruthy();
+    expect(screen.queryByText(hint)).toBeNull();
+
+    act(() => store.markSubmitted("pty-1", true));
+    expect(screen.queryByText("My pencil name")).toBeNull();
+    expect(screen.queryByText("Second chat")).toBeNull();
+    expect(screen.getByText(hint)).toBeTruthy();
+    await verify("third", "Third chat");
+    expect(screen.getByRole("slider", { name: "Position of Third chat" })).toBeTruthy();
+    expect(screen.queryByText(hint)).toBeNull();
+  });
+
+  it("explains a fresh prompt until its first message's conversation is identified, and clears the hint when the tile ends", async () => {
+    const { verify } = seedTitle();
+    const store = useTiles.getState();
+    const startNew = () => act(() => {
+      store.markCodexScreen("pty-1", true, false);
+      store.markCodexScreen("pty-1", false, true);
+    });
+    startNew();
+    const fallback = store.getTileByPtyId("pty-1")!.label;
+    expect(screen.queryByText("First chat")).toBeNull();
+    expect(screen.queryByText("Conversation unconfirmed")).toBeNull();
+    expect(screen.getByRole("slider", { name: `Position of ${fallback}`, description: /after Codex records its first message/ }).textContent).toBe(fallback + "New conversation");
+    await verify("new", "Fresh chat");
+    expect(screen.getByRole("slider", { name: "Position of Fresh chat" })).toBeTruthy();
+    expect(screen.queryByText("New conversation")).toBeNull();
+    startNew();
+    expect(screen.getByText("New conversation")).toBeTruthy();
+    act(() => store.markExited("t1", 0));
+    expect(screen.queryByText("New conversation")).toBeNull();
   });
 });

@@ -9,9 +9,26 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
+## v1.183.0 — Arrange your terminals and pick up where you left off
+
+**State.** Local candidate for manual installation on Apple Silicon. Windows and both automatic update channels stay on 1.181.0.
+
+**Why.** Identifying several chats in the same folder and finding the one waiting for a reply took extra steps. See [Codex Reopen](plans/CODEX_REOPEN.md) and [Connect continuity](plans/CONNECT_CONTINUITY.md).
+
+**What.**
+- **Terminals.** Drag a title or focus it and use the arrow keys to reorder sessions. After a normal quit, Reopen preserves the relative order of identified Claude and Codex conversations. Older quit records still load.
+- **Resume.** Choose an unidentified Codex conversation separately from history. On Mac, the title follows a confirmed conversation change. A new conversation cannot inherit the previous chat’s Connect links or Compare answer.
+- **Claude accounts.** New groups accounts and shows a recent weekly balance when you check the full all-models limit with `/usage`. Readings expire after 15 minutes or at reset, whichever comes first. Viewing usage no longer counts as active work.
+- **Connect.** Arrows show the directions allowed by a link. A moving trace shows pending exchanges unless reduced motion is enabled. Trials for eligible new patches require confirmation and keep decisions manual.
+- **Computer CPU.** The sidebar shows recent usage across the computer. The reading does not restrict when a session can start work.
+
+**New in this version.** Terminals — Open a session. Arrange your sessions.
+
+**Verification.** [Connect continuity](plans/CONNECT_CONTINUITY.md) records the development checks. The final live Claude and Codex exchange, installation on both Macs and Windows VM validation remain pending.
+
 ## v1.182.0 — Connect Claude and Codex in Terminals
 
-**State.** Not released. Prepared on `next/1.182.0` for manual installation on Apple Silicon Macs. Windows downloads and both automatic update checks stay on 1.181.0 pending Windows validation.
+**State.** Released for manual installation on Apple Silicon Macs. Windows downloads and both automatic update checks stay on 1.181.0 pending Windows validation.
 
 **Why.** Following several reviews meant copying replies and remembering which chat was waiting. [Connect](plans/CONNECT.md) keeps each conversation in its own terminal and makes the handoffs visible.
 

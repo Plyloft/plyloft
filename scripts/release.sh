@@ -12,7 +12,8 @@
 # This is the OWNER's release path. The signing/notary credentials never leave
 # this machine. install-local.sh stays the unsigned fast-iteration path.
 #
-# Usage: ./scripts/release.sh                 build, sign, notarize, staple, publish
+# Usage: ./scripts/release.sh --mac-only [--publish-only]  guided 1.183.0 release
+#        ./scripts/release.sh                 build, sign, notarize, staple, publish
 #        ./scripts/release.sh --publish-only  publish this version's already built,
 #                                             notarized artifacts again (no build,
 #                                             no signing, no notarization)
@@ -37,18 +38,13 @@
 set -euo pipefail
 
 PUBLISH_ONLY=0
-if (( $# > 1 )); then
-  echo "Usage: ./scripts/release.sh [--publish-only]" >&2
+GUIDED=0
+if [[ "${1:-}" == --mac-only ]]; then GUIDED=1; fi
+if [[ "${1:-}" == --publish-only || "${2:-}" == --publish-only ]]; then PUBLISH_ONLY=1; fi
+if (( $# != GUIDED + PUBLISH_ONLY )); then
+  echo "Usage: ./scripts/release.sh [--mac-only] [--publish-only]" >&2
   exit 2
 fi
-case "${1:-}" in
-  "") ;;
-  --publish-only) PUBLISH_ONLY=1 ;;
-  *)
-    echo "Usage: ./scripts/release.sh [--publish-only]" >&2
-    exit 2
-    ;;
-esac
 
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
@@ -81,7 +77,11 @@ SIG="$TARBALL.sig"
 need_full_run() {
   echo "✗ $1"
   echo "    $2"
-  echo "  A full ./scripts/release.sh run is needed."
+  if [[ "$GUIDED" == 1 ]]; then
+    echo "  Run ./scripts/release.sh --mac-only to rebuild."
+  else
+    echo "  A full ./scripts/release.sh run is needed."
+  fi
   exit 1
 }
 
@@ -93,9 +93,21 @@ if [[ -n "${PLY_TEST_BRIDGE:-}" ]]; then
 fi
 
 # --- A release that can sign in to Plyloft (launch A2, D1) --------------------
+VERSION=$(node -p "require('./package.json').version")
+if [[ "$GUIDED" == 1 ]]; then
+  source "$ROOT/scripts/lib/manual-release.sh"
+  PREFLIGHT_COMMIT="$(git rev-parse HEAD)"
+  RESUME_COMMAND="./scripts/release.sh --mac-only --publish-only"
+  guided_mac_release || { echo "✗ --mac-only is unavailable for $VERSION."; exit 2; }
+  PLY_PREFLIGHT_EMBEDDED=1 ./scripts/release-preflight.sh "$@"
+elif guided_mac_release; then
+  echo "✗ $VERSION requires --mac-only, including with --publish-only."
+  exit 2
+fi
+
 # An empty production client id or entitlement key would lock every user out
 # behind "Sign-in isn't set up": refuse before anything builds.
-if [[ "$PUBLISH_ONLY" == 0 ]]; then
+if [[ "$PUBLISH_ONLY" == 0 && "$GUIDED" == 0 ]]; then
   "$ROOT/scripts/check-account-config.sh" "$ROOT" || exit 1
 fi
 
@@ -108,7 +120,7 @@ if [[ "$PUBLISH_ONLY" == 0 ]] && ! command -v cargo >/dev/null 2>&1; then
 fi
 
 # --- Preflight ---------------------------------------------------------------
-echo "── Preflight checks"
+if [[ "$GUIDED" == 0 ]]; then echo "── Preflight checks"; fi
 if [[ "$PUBLISH_ONLY" == 1 ]]; then
   echo "  ▸ --publish-only: no build, no signing, no notarization"
 fi
@@ -125,7 +137,7 @@ if [[ -z "$SIGNING_IDENTITY" ]]; then
   exit 1
 fi
 
-if [[ "$PUBLISH_ONLY" == 0 ]]; then
+if [[ "$GUIDED" == 0 && "$PUBLISH_ONLY" == 0 ]]; then
   if ! security find-identity -v -p codesigning | grep -Fq "$SIGNING_IDENTITY"; then
     echo "✗ Configured signing identity is not valid in the keychain:"
     echo "    $SIGNING_IDENTITY"
@@ -144,26 +156,27 @@ if [[ "$PUBLISH_ONLY" == 0 ]]; then
   check_notary_profile || exit 1
 fi
 
-# Publishing needs gh (authed) + jq (to build latest.json with safe escaping).
-if ! command -v jq >/dev/null 2>&1; then
-  echo "✗ jq not found — needed to generate latest.json. Install: brew install jq"
-  exit 1
+if [[ "$GUIDED" == 0 ]]; then
+  # Publishing needs gh (authed) + jq (to build latest.json with safe escaping).
+  if ! command -v jq >/dev/null 2>&1; then
+    echo "✗ jq not found — needed to generate latest.json. Install: brew install jq"
+    exit 1
+  fi
+  if ! command -v gh >/dev/null 2>&1 || ! gh auth status >/dev/null 2>&1; then
+    echo "✗ gh not found or not authenticated — needed to publish the release."
+    echo "  Install: brew install gh, then: gh auth login"
+    exit 1
+  fi
+  echo "  ✓ gh authenticated + jq present"
 fi
-if ! command -v gh >/dev/null 2>&1 || ! gh auth status >/dev/null 2>&1; then
-  echo "✗ gh not found or not authenticated — needed to publish the release."
-  echo "  Install: brew install gh, then: gh auth login"
-  exit 1
-fi
-echo "  ✓ gh authenticated + jq present"
 
-VERSION=$(node -p "require('$ROOT/package.json').version")
 echo "  ▸ Version: $VERSION"
 TAG="v$VERSION"
 LATEST_FLAG=--latest
 if manual_mac_release; then
   LATEST_FLAG=--latest=false
   echo "  ▸ Manual Mac download only. Mac and Windows updates stay on 1.181.0."
-  if ! check_stable_feed; then
+  if [[ "$GUIDED" == 0 ]] && ! check_stable_feed; then
     echo "✗ Could not verify the stable 1.181.0 feed for both platforms. Nothing published."
     exit 1
   fi
@@ -271,7 +284,7 @@ SITE_REPO="${PLY_SITE_REPO:-$HOME/code/plyloft-site}"
 SITE_BRANCH="${PLY_SITE_BRANCH:-main}"
 SITE_GUIDE_REL="src/content/docs/docs/guide.md"
 SITE_GUIDE="$SITE_REPO/$SITE_GUIDE_REL"
-check_site_guide
+if ! local_guide_only; then check_site_guide; fi
 # Site labels (docs/RELEASING.md "Site labels (warning)"): the site's
 # hand-drawn scenes and copy, on the same committed branch, against HEAD's
 # app words (scripts/site-labels.mjs). It only warns: whatever it finds, or
@@ -296,8 +309,8 @@ check_site_labels() {
     echo "  ⚠ Site labels read your local $SITE_BRANCH, $behind commit(s) behind origin/$SITE_BRANCH as last fetched: pull the site first, or these may already be fixed."
   fi
 }
-check_site_labels
-if ! fetch_out="$(git fetch --quiet --no-tags "$SOURCE_REMOTE" \
+if ! local_guide_only; then check_site_labels; fi
+if [[ "$GUIDED" == 0 ]] && ! fetch_out="$(git fetch --quiet --no-tags "$SOURCE_REMOTE" \
   "+refs/heads/$SOURCE_BRANCH:refs/remotes/$SOURCE_REMOTE/$SOURCE_BRANCH" 2>&1)"; then
   echo "✗ Could not fetch $SOURCE_REMOTE/$SOURCE_BRANCH:"
   echo "$fetch_out" | sed 's/^/    /'
@@ -318,11 +331,20 @@ else
   echo "  ▸ Tag $TAG will be created on HEAD and pushed after publishing"
 fi
 
+if [[ "$GUIDED" == 1 ]]; then
+  [[ "$SOURCE_COMMIT" == "$PREFLIGHT_COMMIT" ]] || { echo "✗ HEAD changed during preflight."; exit 1; }
+  NOTES_FILE="${PLY_RELEASE_NOTES_FILE:-$HOME/.plyloft-release-notes-$VERSION.txt}"
+  RECEIPT="$BUNDLE_DIR/.manual-$TAG.sha256"
+  if [[ "$PUBLISH_ONLY" == 1 ]]; then check_release_receipt; fi
+  confirm_mac_release
+fi
+
 if [[ "$PUBLISH_ONLY" == 0 ]]; then
   # --- Updater signing key (for the .tar.gz update artifact) -----------------
   # Tauri reads these env vars at build time to sign the updater bundle. The
   # password is prompted (hidden) so it never lands in shell history or a file.
-  export TAURI_SIGNING_PRIVATE_KEY="$(cat "$UPDATER_KEY")"
+  TAURI_SIGNING_PRIVATE_KEY="$(cat "$UPDATER_KEY")"
+  export TAURI_SIGNING_PRIVATE_KEY
   read -r -s -p "Updater key password (TAURI_SIGNING_PRIVATE_KEY_PASSWORD): " TAURI_SIGNING_PRIVATE_KEY_PASSWORD
   echo
   export TAURI_SIGNING_PRIVATE_KEY_PASSWORD
@@ -349,8 +371,22 @@ if [[ "$PUBLISH_ONLY" == 0 ]]; then
   # earlier build (a dev build with the app tester's bridge) rides along.
   rm -rf dist
   echo "── Building signed bundle (a few minutes)…"
+  if [[ "$GUIDED" == 1 ]]; then build_start="$(node -p 'Date.now()')"; fi
   npm run tauri build -- --target "$TARGET" --config "$RELEASE_CONFIG"
 
+  unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+  if [[ "$GUIDED" == 1 ]]; then
+    node -e '
+      const fs = require("node:fs");
+      for (const file of process.argv.slice(2)) {
+        const stat = fs.lstatSync(file);
+        if (!stat.isFile() || !stat.size || stat.mtimeMs < Number(process.argv[1])) {
+          console.error("Missing or stale build output:", file);
+          process.exit(1);
+        }
+      }
+    ' "$build_start" "$DMG" "$TARBALL" "$SIG"
+  fi
   if [[ ! -f "$DMG" ]]; then
     echo "✗ Build did not produce this version's .dmg:"
     echo "    $DMG"
@@ -393,7 +429,12 @@ if [[ "$PUBLISH_ONLY" == 0 ]]; then
 
   # --- Final Gatekeeper assessment -------------------------------------------
   echo "── Gatekeeper assessment"
-  spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG" 2>&1 || true
+  if [[ "$GUIDED" == 1 ]]; then
+    xcrun stapler validate "$DMG"
+    spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
+  else
+    spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG" 2>&1 || true
+  fi
 
   echo
   echo "✓ Signed + notarized + stapled: $DMG"
@@ -452,6 +493,13 @@ fi
 rm -rf -- "$SIDECAR_CHECK_DIR"
 trap - EXIT
 echo "  ✓ Updater archive nested sidecar OK"
+
+if [[ "$GUIDED" == 1 && "$PUBLISH_ONLY" == 0 ]]; then
+  check_release_source
+  receipt_tmp="$(mktemp "$BUNDLE_DIR/.manual-receipt.XXXXXX")"
+  release_receipt >"$receipt_tmp"
+  mv "$receipt_tmp" "$RECEIPT"
+fi
 
 echo "── Generating latest.json (updater manifest)"
 # The signature in latest.json is the verbatim contents of the .sig file; jq
@@ -535,7 +583,11 @@ publish_once() {
     echo "  ▸ Release $TAG already exists — overwriting its assets"
     gh release upload "$TAG" "$DMG" "$TARBALL" "$LATEST_JSON" \
       --repo "$RELEASES_REPO" --clobber || return 1
-    gh release edit "$TAG" --repo "$RELEASES_REPO" --draft=false "$LATEST_FLAG" >/dev/null || return 1
+    if [[ "$GUIDED" == 1 ]]; then
+      gh release edit "$TAG" --repo "$RELEASES_REPO" --notes "$NOTES" --draft=false "$LATEST_FLAG" >/dev/null || return 1
+    else
+      gh release edit "$TAG" --repo "$RELEASES_REPO" --draft=false "$LATEST_FLAG" >/dev/null || return 1
+    fi
   else
     gh release create "$TAG" "$DMG" "$TARBALL" "$LATEST_JSON" \
       --repo "$RELEASES_REPO" --target main --title "Plyloft $VERSION" \
@@ -548,6 +600,11 @@ attempt=1
 # Recheck after the build and before every attempt. A feed change is
 # not a transient upload failure and must never trigger blind retries.
 while true; do
+  if [[ "$GUIDED" == 1 ]]; then
+    check_release_source
+    check_release_receipt
+    check_source_tag "Stopped before upload."
+  fi
   if manual_mac_release && ! check_stable_feed; then
     echo "✗ Cannot verify both platforms on 1.181.0. Inspect the feed before retrying."
     exit 1
@@ -572,6 +629,15 @@ if manual_mac_release && ! check_stable_feed; then
   exit 1
 fi
 
+if [[ "$GUIDED" == 1 ]]; then
+  if ! verify_public_assets || ! check_stable_feed; then
+    echo "✗ Upload completed but download or feed verification failed. Stopped before source tagging."
+    echo "  Inspect the public release before retrying with $RESUME_COMMAND"
+    exit 1
+  fi
+  check_release_source
+fi
+
 # --- Source tag: vX.Y.Z on the built commit, in this repo ----------------------
 # After the publish, so a failed run leaves no tag. Checked again first: the
 # tag may have appeared while the build ran.
@@ -587,7 +653,7 @@ push_source_tag() {
     git tag -a "$TAG" -m "Plyloft $VERSION" "$SOURCE_COMMIT" || return 1
     echo "  ✓ Created $TAG on $SOURCE_COMMIT"
   fi
-  git push "$SOURCE_REMOTE" "refs/tags/$TAG" || return 1
+  git push --no-follow-tags "$SOURCE_REMOTE" "refs/tags/$TAG" || return 1
   echo "  ✓ Pushed $TAG to $SOURCE_REMOTE"
 }
 

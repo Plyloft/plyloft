@@ -66,6 +66,12 @@ export function sessionQuitState(
   if (t.lastOutputAt == null && now - t.startedAt < STARTING_MS) return null;
   if (!t.readiness) return deriveTileAttention(t, now) === "working" ? "working" : null;
   if (t.readiness.running || t.readiness.background) return "working";
+  // Recheck synchronously: Escape or a new turn may have beaten the scan.
+  // Never rely on a saved amount or expose an idle composer to Compare.
+  if (t.kind === "claude" && t.readiness.viewingUsage) {
+    const screen = t.id ? tileScreenNow(t.id) : null;
+    return screen?.viewingUsage && screen.decision === false ? null : "working";
+  }
   if (tileHeaderStatusFor(t.kind, t.readiness, t.startedAt, now).ready) return null;
   // 1.177.1 (item 21): the header leaves "Working" 2 s after a turn's last
   // output; a live screen that proves the turn over (`screenProvesTurnOver`)

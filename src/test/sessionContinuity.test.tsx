@@ -389,3 +389,58 @@ describe("the empty page", () => {
     expect(screen.getByText("No sessions open. Resume… picks up an earlier one.")).toBeTruthy();
   });
 });
+
+describe("Codex conversations without a verified match", () => {
+  const unknown: TerminalSession = { ...OPEN_AT_QUIT[1], id: "four", cliSessionId: undefined, title: "Security" };
+  it("reopens the verified chats and lets the user choose a missing one, even with duplicate names", async () => {
+    offer({ [ws.id]: [...OPEN_AT_QUIT, unknown] });
+    const r = render({
+      terminal_resume_check: { kind: "ready" }, terminal_reopen_dismiss: null,
+      terminal_conversations: [
+        { kind: "codex", cliSessionId: "x-1", title: "Cache tests", updatedAt: 4, live: false },
+        { kind: "claude", cliSessionId: "c-3", title: "Security", updatedAt: 3, live: false },
+        ...["x-2", "x-3"].map((cliSessionId) => ({ kind: "codex", cliSessionId, title: "Security", updatedAt: 2, live: false })),
+      ],
+    });
+    await r.user.click(screen.getByRole("button", { name: "Reopen 2 and choose…" }));
+    const options = await screen.findAllByRole("option");
+    expect(options).toHaveLength(2);
+    expect(tiles()).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Resume" }).hasAttribute("disabled")).toBe(true);
+    await r.user.click(options[1]);
+    await r.user.click(screen.getByRole("button", { name: "Resume" }));
+    await waitFor(() => expect(tiles().map(t => t.cliSessionId)).toEqual(["c-1", "x-1", "x-3"]));
+    expect(tiles()[2].label).toBe("Security");
+  });
+  it("cancel never opens a terminal or dismisses an unresolved choice", async () => {
+    offer({ [ws.id]: [unknown] });
+    const r = render({ terminal_reopen_dismiss: null, terminal_conversations: [] });
+    await r.user.click(screen.getByRole("button", { name: "Choose conversation…" }));
+    await r.user.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Choose conversation…" })).toBeTruthy();
+    expect(tiles()).toHaveLength(0);
+    expect(r.tauri.callsOf("terminal_resume_check")).toHaveLength(0);
+  });
+});
+
+it("keeps a second missing conversation available and excludes the one just recovered", async () => {
+  const hints: TerminalSession[] = ["Review", "Parser"].map((title, i) => ({
+    id: String(i), kind: "codex", cwd: ws.cwd, title, startedAt: i, live: false,
+  }));
+  offer({ [ws.id]: hints });
+  const r = render({
+    terminal_resume_check: { kind: "ready" }, terminal_reopen_dismiss: null,
+    terminal_conversations: hints.map(h => ({ kind: h.kind, cliSessionId: "x-" + h.id, title: h.title, live: false, updatedAt: 2 })),
+  });
+  await r.user.click(screen.getByRole("button", { name: "Choose conversation…" }));
+  await r.user.click((await screen.findAllByRole("option"))[0]);
+  await r.user.click(screen.getByRole("button", { name: "Resume" }));
+  await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1));
+  const remaining = screen.getAllByRole("option");
+  expect(remaining).toHaveLength(1);
+  expect(remaining[0].textContent).toContain("Parser");
+  await r.user.click(remaining[0]);
+  await r.user.click(screen.getByRole("button", { name: "Resume" }));
+  await waitFor(() => expect(tiles().map(t => t.cliSessionId)).toEqual(["x-0", "x-1"]));
+  expect(screen.queryByRole("region", { name: "Sessions open when Plyloft quit" })).toBeNull();
+});

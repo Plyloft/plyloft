@@ -5,7 +5,7 @@
  * Live rail showed. Pure view model: presentation only, no store access, so
  * no PTY is spawned or killed by anything derived here.
  */
-import { STARTING, tileStatusLine, type TileQuestion, type TileTone } from "./tileStatusLine.ts";
+import { STARTING, VIEWING_USAGE, tileStatusLine, type TileQuestion, type TileTone } from "./tileStatusLine.ts";
 import { isRestartableKind } from "./tileExit.ts";
 import type { TileStatusKind } from "./playfulStatus.ts";
 import type { Readiness } from "./tileHeaderStatus.ts";
@@ -347,7 +347,7 @@ export function sessionRows(
     const word =
       tone === "asks" && !tile.question ? line.text : tone === "asks" && tile.question
         ? `${tile.kind === "codex" ? "Codex" : "Claude"} · ${tileQuestionRowWords(tile.question, tile.questionResetsAt)}`
-        : ((tone === "failed" || tone === "crashed") && isRestartableKind(tile.kind)) || line.text === STARTING
+        : ((tone === "failed" || tone === "crashed") && isRestartableKind(tile.kind)) || line.text === STARTING || line.text === VIEWING_USAGE
           ? line.text.charAt(0).toLowerCase() + line.text.slice(1)
           : tileToneWord(tile.kind, tone);
     return {
@@ -359,7 +359,7 @@ export function sessionRows(
       state: word,
       spokenState: word,
       plainShell: tile.kind === "shell" && !tile.tryOf,
-      ...(TONE_SHOWN.has(tone) ? { stateLine: true } : {}),
+      ...(TONE_SHOWN.has(tone) || line.text === VIEWING_USAGE ? { stateLine: true } : {}),
       target: { kind: "terminals", tileId: tile.id },
     };
   };

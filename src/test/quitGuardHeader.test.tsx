@@ -602,3 +602,44 @@ describe("1.176.3: a Builder no terminal shows, judged from its screen", () => {
 async function waitForAsk() {
   for (let i = 0; i < 50 && !useQuitGuard.getState().ask; i++) await new Promise((r) => setTimeout(r, 0));
 }
+
+describe("Claude's read-only usage screen", () => {
+  const now = 100_000;
+  const before = { lastOutputAt: now - 5_000, matcherIdle: false, leftReadyAt: 0 };
+  const reading = { ...before, viewingUsage: true };
+  const tile = { id: "usage", kind: "claude", status: "running", startedAt: 1, lastOutputAt: now, readiness: reading } as const;
+
+  it("reports the panel, never a writable prompt, and clears on the next busy scan", () => {
+    const next = nextReadiness("claude", before, reading, now);
+    expect(tileStatusLine({ ...tile, now, readiness: next })).toMatchObject({ text: "Viewing usage", live: false });
+    expect(next.matcherIdle).toBe(false);
+    expect(nextReadiness("claude", next, reading, now + 1)).toBe(next);
+    const busy = nextReadiness("claude", next, before, now + 2);
+    expect(tileStatusLine({ ...tile, now, readiness: busy }).text).toContain("Working");
+    expect(tileStatusLine({ ...tile, now, kind: "codex" }).text).toContain("Working");
+    expect(tileStatusLine({ ...tile, now, question: "decision" }).tone).toBe("asks");
+  });
+
+  it("needs fresh proof on quit, with real work and questions taking priority", () => {
+    expect(sessionQuitState(tile, now)).toBe("working");
+    let open = true;
+    const un = registerTileScreen(tile.id, () => ({
+      ...liveScreenFacts("claude", [], null), viewingUsage: open, overlay: false,
+      lastOutputAt: now, lastInputAt: 0, holds: () => null,
+    }));
+    try {
+      expect(sessionQuitState(tile, now)).toBe(null);
+      expect(sessionQuitState({ ...tile, kind: "codex" }, now)).toBe("working");
+      expect(sessionQuitState({ ...tile, questionInView: true }, now)).toBe("waiting");
+      for (const flag of ["running", "background"] as const) {
+        const active = { ...tile, readiness: { ...reading, [flag]: true } };
+        expect(sessionQuitState(active, now)).toBe("working");
+        expect(tileStatusLine({ ...active, now }).text).toContain("Working");
+      }
+      open = false;
+      expect(sessionQuitState(tile, now)).toBe("working");
+    } finally {
+      un();
+    }
+  });
+});

@@ -8,6 +8,9 @@ export interface Peer {
   account: string | null;
   cwd: string;
   provider: string;
+  version?: string | null;
+  trial?: boolean;
+  trialAvailable?: boolean;
   ready: boolean;
   pending_resume?: boolean;
   capable: boolean;
@@ -68,6 +71,7 @@ export interface RestoreOffer {
 
 export interface ConnectState {
   restores?: RestoreOffer[];
+  trials?: Record<string, string>;
   /** A verified receive call is open. An idle session with tools is not listening. */
   listening?: string[];
   standby?: Record<string, {
@@ -96,6 +100,7 @@ export type ConnectAction =
   | { op: "standby"; id: string; enabled: boolean }
   | { op: "wake"; id: string; enabled: boolean }
   | { op: "enable"; enabled: boolean }
+  | { op: "trial"; id: string; version: string }
   | { op: "link"; repeat?: boolean; requirements?: Requirement[]; from: string; to: string; both: boolean; topic: string; delegate: string | null }
   | { op: "revoke" | "unlink" | "takeover" | "cancel" | "checkRelay"; id: string }
   | { op: "pause"; id: string; paused: boolean }

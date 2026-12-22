@@ -27,7 +27,8 @@ impl Room {
         }
         let a = self.active(&item.from).ok()?;
         let b = self.active(target).ok()?;
-        if a.provider != "Codex"
+        if a.trial || b.trial
+            || a.provider != "Codex"
             || b.provider != "Claude"
             || !(a.capable && a.ready && b.capable && b.ready)
         {

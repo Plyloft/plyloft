@@ -1568,7 +1568,21 @@ pub fn pty_spawn(
 pub fn terminal_tile_title(
     registry: State<'_, PtyRegistry>,
     pty_id: String,
+    generation: Option<u32>,
+    fresh_since: Option<i64>,
+    invalidate_only: Option<bool>,
 ) -> Option<crate::terminal_sessions::TileTitle> {
+    if let Some(generation) = generation {
+        // Retire before disk I/O. If the record cannot be saved, the old
+        // conversation must still lose access to Connect.
+        if generation > 0 {
+            registry.connect.retire_codex(&pty_id);
+        }
+        crate::terminal_sessions::switch_codex(&pty_id, generation, fresh_since).ok()?;
+        if invalidate_only == Some(true) {
+            return None;
+        }
+    }
     let pid = registry.process_id(&pty_id);
     let title = crate::terminal_sessions::refresh_title(&pty_id, pid, &crate::terminal_sessions::CliHomes::real());
     if let Some(view) = title.as_ref().filter(|t| t.followed) {
@@ -1599,22 +1613,23 @@ pub fn tile_screen_block(text: String) -> Option<TileBlock> {
 pub fn terminal_tile_rename(
     pty_id: String,
     title: String,
+    generation: Option<u32>,
 ) -> Result<Option<crate::terminal_sessions::TileTitle>, String> {
-    crate::terminal_sessions::rename(&pty_id, &title)
+    crate::terminal_sessions::rename_at(&pty_id, &title, generation.unwrap_or_default())
 }
 
 /// Walk of blocks A+B: the member's name was typed into the CLI as
 /// `/rename` and submitted — recorded then, not at the rename.
 #[tauri::command(async)]
-pub fn terminal_tile_name_passed(pty_id: String, name: String) -> Result<(), String> {
-    crate::terminal_sessions::name_passed(&pty_id, &name)
+pub fn terminal_tile_name_passed(pty_id: String, name: String, generation: Option<u32>) -> Result<(), String> {
+    crate::terminal_sessions::name_passed_at(&pty_id, &name, generation.unwrap_or_default())
 }
 
 /// Challenger round 1: "Use the automatic name" — the member's name leaves
 /// the record; the next look takes the conversation's own title.
 #[tauri::command(async)]
-pub fn terminal_tile_auto_name(pty_id: String) -> Result<Option<crate::terminal_sessions::TileTitle>, String> {
-    crate::terminal_sessions::use_automatic_name(&pty_id)
+pub fn terminal_tile_auto_name(pty_id: String, generation: Option<u32>) -> Result<Option<crate::terminal_sessions::TileTitle>, String> {
+    crate::terminal_sessions::use_automatic_name_at(&pty_id, generation.unwrap_or_default())
 }
 
 /// Terminals block P4: the project folder's Claude and Codex conversations
@@ -1690,6 +1705,22 @@ pub fn terminal_reopen_offers(
         })
         .filter(|(_, offer)| !offer.is_empty())
         .collect())
+}
+
+/// An ordering hint only. The session registry checks membership at quit.
+#[tauri::command(async)]
+pub fn terminal_grid_order(
+    app: tauri::AppHandle,
+    workspace_id: String,
+    revision: u64,
+    ptys: Vec<String>,
+) -> Result<(), String> {
+    if workspace_cwd_of(&app, &workspace_id).is_none() {
+        return Err("Workspace is no longer open.".into());
+    }
+    let dir = app.path().app_config_dir().map_err(|e| format!("config dir: {e}"))?;
+    crate::terminal_sessions::grid_order(&dir, &workspace_id, revision, ptys);
+    Ok(())
 }
 
 /// QoL 1.168 (D11): the offer was taken or put away; it isn't made again.

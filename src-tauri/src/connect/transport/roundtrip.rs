@@ -160,6 +160,7 @@ fn real_sidecars_roundtrip_and_disconnect() {
     };
     for key in ["d", "f", "c"] {
         room.nodes.push(Peer {
+            version: None, trial: false, trial_available: false,
             name: None,
             role: None,
             id: key.into(),
@@ -181,7 +182,10 @@ fn real_sidecars_roundtrip_and_disconnect() {
     let mut d = Client::start(hub, "d", &executable);
     let mut f = Client::start(hub, "f", &executable);
     let mut c = Client::start(hub, "c", &executable);
-    assert_eq!(data(c.call("peers", json!({})))["self"], "c");
+    let first = data(c.call("peers", json!({})));
+    assert_eq!(first["self"], "c");
+    // No watchdog in this fixture. Missing data must never imply idle.
+    assert_eq!(first.get("machineCpuPercent"), Some(&Value::Null));
     assert_eq!(data(d.call("peers", json!({})))["self"], "d");
     assert_eq!(data(f.call("peers", json!({})))["self"], "f");
     {
@@ -521,6 +525,7 @@ fn real_sidecars_roundtrip_and_disconnect() {
 #[test]
 fn launch_injection_preserves_accounts_knowledge_and_codex_resume() {
     let mut peer = Peer {
+            version: None, trial: false, trial_available: false,
         name: None,
         role: None,
         id: id(),
@@ -577,6 +582,7 @@ fn a_missing_cli_flush_ack_is_uncertain_and_never_replayed() {
     };
     for k in ["a", "b"] {
         r.nodes.push(Peer {
+            version: None, trial: false, trial_available: false,
             name: None,
             role: None,
             id: k.into(),

@@ -7,7 +7,7 @@ import { visibleModalOpen } from "../lib/visibleModal";
 import { confirmSheet } from "./confirmStore";
 import { openCodexTile } from "./openCodexTile";
 import { useSettings } from "./settingsStore";
-import { useTiles, type Tile } from "./tileStore";
+import { tilesInGridOrder, useTiles, type Tile } from "./tileStore";
 import { effectiveCenterMode, openCenterMode, useUi } from "./uiStore";
 import { useWorkspaces } from "./workspaceStore";
 
@@ -187,7 +187,8 @@ function tileWithFocus(workspaceId: string): string | null {
 }
 
 function liveTiles(workspaceId: string): Tile[] {
-  return (useTiles.getState().byWorkspace[workspaceId]?.tiles ?? []).filter((t) => !t.pendingClose);
+  const ws = useTiles.getState().byWorkspace[workspaceId];
+  return tilesInGridOrder(ws?.tiles ?? [], ws?.gridOrder).filter((t) => !t.pendingClose);
 }
 
 /** The tile the keyboard commands act on: the one with focus, else the

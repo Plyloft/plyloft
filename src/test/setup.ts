@@ -164,6 +164,7 @@ beforeEach(() => {
   // 1.173.0 (A3): Terminals and Settings › Worktrees read the copies
   // without a card (`copy_list`): none unless a test gives some.
   installTauriStub({
+    terminal_grid_order: null,
     model_catalog_get: FALLBACK_CATALOG,
     team_models_get: { shared: false, readOnly: false, models: null },
     // 1.173.0 (B1): no areas — the implicit area — unless a test gives some.
@@ -288,6 +289,7 @@ beforeEach(() => {
     ni_direction_get: null,
     // 1.173.0 (H1): Diagnostics › Responsiveness — no freezes, unless a test
     // gives some.
+    machine_cpu_percent: null,
     watchdog_status: { startedAt: 0, episodes: [], lines: [], previousRun: null },
     // 1.179.0 (C1): AI and models' Claude accounts — Main alone unless a
     // test gives more.

@@ -53,18 +53,17 @@ export function tileAccountTitle(name: string): string {
   return `This session runs on your Claude account ${name}.`;
 }
 
-export function newSessionLabel(name: string): string {
-  return `Claude on ${name}`;
-}
-
-/**
- * The accounts the new-session menu offers, as the `account` each one is
- * spawned with: every account by its id, Main included (C3: by
- * `MAIN_ACCOUNT_ID`, whichever account is current). Nothing with Main alone.
- */
-export function newSessionChoices(rows: readonly ClaudeAccountRow[] | null | undefined): { label: string; account: string }[] {
+/** The first action is the shortcut's account. Keep the other profiles in
+ *  settings order and always address the chosen profile explicitly, including
+ *  Main. Don't reorder the shared account list. */
+export function newSessionChoices(rows: readonly ClaudeAccountRow[] | null | undefined) {
   if (!rows || !accountNamesShown(rows)) return [];
-  return rows.map((r) => ({ label: newSessionLabel(r.name), account: r.id ?? MAIN_ACCOUNT_ID }));
+  return rows.map((row) => ({
+    label: row.name,
+    account: row.id ?? MAIN_ACCOUNT_ID,
+    isDefault: row.isCurrent,
+    signedOut: row.signedIn === "no",
+  })).sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
 }
 
 export function startFreshOnLabel(name: string): string {
