@@ -630,6 +630,9 @@ const CODEX_FOOTER_MAX = 8;
  *  `■` line (`■ Conversation interrupted …`, an error). */
 const CODEX_TURN_END_ROW = /^\s*(?:─\s*)?Worked for (?:\d+h\s*)?(?:\d+m\s*)?\d+s\b|^\s*■\s/;
 const CODEX_BANNER_ROW = />_ OpenAI Codex\b/;
+/** A blank row, or one holding only the single dots Codex 0.180.0 moves
+ *  around its box, above and below it. The logo is denser: not this. */
+const CODEX_DOTS_ROW = /^[\s⠁⠂⠄⡀⠈⠐⠠⢀]*$/;
 /** The start screen's one hint above its box, from 0.178.0 (`ctrl+x` on
  *  Windows). */
 const CODEX_LOCAL_HINT = /^\s+Local\s+(?:⌃x|ctrl\+x) b cycle\s*$/;
@@ -675,7 +678,7 @@ export function codexBoxProof(screen: readonly string[]): BoxProof {
     }
   }
   if (box < 0 || !CODEX_BOX_ROW.test(rows[box]) || CODEX_BOX_CHOICE.test(rows[box])) return NO_BOX;
-  const footer = rows.slice(box + 1);
+  const footer = rows.slice(box + 1).filter((r) => !CODEX_DOTS_ROW.test(r));
   // Under the box only its own indented rows: a row at the first column there
   // means the `›` row is a message in a pager or a menu, not the box.
   if (footer.some((r) => r.trim() !== "" && !/^\s/.test(r))) return NO_BOX;
@@ -802,9 +805,6 @@ export function workStamp(prev: number, at: number, screenChanged: boolean, reba
  *  banner; past it the answer is "not the start screen" (no flag). */
 export const CODEX_SCAN_CAP = 2000;
 
-/** A blank row, or one holding only the single dots Codex 0.180.0 moves
- *  around its box, above and below it. The logo is denser: not this. */
-const CODEX_DOTS_ROW = /^[\s⠁⠂⠄⡀⠈⠐⠠⢀]*$/;
 const CODEX_BANNER = ">_ OpenAI Codex (v";
 /** A live status row (`• Working (1s • esc to interrupt)`, `• Booting MCP
  *  server …`): drawn above the box and gone after, never an answer. */
