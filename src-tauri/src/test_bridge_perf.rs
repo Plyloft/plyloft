@@ -34,7 +34,10 @@ pub fn start(app: &AppHandle) {
         while live.load(Ordering::Relaxed) && delays.lock().len() < MAX_SAMPLES {
             let (ran, wait) = mpsc::channel();
             let posted = Instant::now();
-            if app.run_on_main_thread(move || drop(ran.send(Instant::now()))).is_err() {
+            let job = move || {
+                let _ = ran.send(Instant::now());
+            };
+            if app.run_on_main_thread(job).is_err() {
                 return;
             }
             let Ok(at) = wait.recv() else { return };
