@@ -28,6 +28,32 @@ pub fn own_group(cmd: &mut Command) -> &mut Command {
     }
 }
 
+/// [`own_group`], and it asks for less of the processor than programs of
+/// normal priority, with all it starts. Set before the program begins, so
+/// nothing it starts is born without it. On macOS (27, measured) a full
+/// processor is shared evenly all the same.
+pub fn own_group_at_lower_priority(cmd: &mut Command) -> &mut Command {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: one system call that is safe between fork and exec. One
+        // that is refused leaves the priority as it was.
+        unsafe {
+            own_group(cmd).pre_exec(|| {
+                libc::setpriority(libc::PRIO_PROCESS, 0, 5);
+                Ok(())
+            })
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+        cmd.creation_flags(windows_creation_flags(CREATE_NEW_PROCESS_GROUP | BELOW_NORMAL_PRIORITY_CLASS))
+    }
+}
+
 /// Keeps a console child (git, cmd, taskkill …) from opening a console
 /// window: Ply is a GUI app, so without it each one flashes a window.
 /// Ignored by GUI programs (Explorer), which open their windows as usual.

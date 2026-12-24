@@ -1070,6 +1070,10 @@ pub struct BehaviorSettings {
     /// to [1, 20]; only card-kind swarms are counted/capped.
     #[serde(default = "default_max_concurrent_card_swarms")]
     pub max_concurrent_card_swarms: u32,
+    /// How many cards run their checks (Verify) at once on this computer.
+    /// Read through [`Settings::card_checks_at_once`].
+    #[serde(default = "default_card_checks_at_once")]
+    pub card_checks_at_once: u32,
     /// v1.35.0 (memory): when true, the per-workspace memory injection at
     /// card dispatch (Increment 2, v1.36.0) ALSO pulls from the global
     /// memory pool. When false (the default), only the active workspace's
@@ -1506,6 +1510,10 @@ fn default_max_concurrent_card_swarms() -> u32 {
     3
 }
 
+fn default_card_checks_at_once() -> u32 {
+    1
+}
+
 impl Default for BehaviorSettings {
     fn default() -> Self {
         Self {
@@ -1521,6 +1529,7 @@ impl Default for BehaviorSettings {
             swarm_artifact_retention_days: default_swarm_artifact_retention_days(),
             auto_close_finished_run_tiles: true,
             max_concurrent_card_swarms: default_max_concurrent_card_swarms(),
+            card_checks_at_once: default_card_checks_at_once(),
             inject_global_memories: false,
             // UX-4.3: a fresh install opens on the Inbox.
             open_on: Some(OpenOn::Inbox),
@@ -1620,6 +1629,11 @@ impl Settings {
     /// dispatch); an absurdly high value risks a Claude rate-limit meltdown.
     pub fn card_swarm_cap(&self) -> usize {
         self.behavior.max_concurrent_card_swarms.clamp(1, 20) as usize
+    }
+
+    /// Never none: with a hand-edited `0` no Verify could ever start.
+    pub fn card_checks_at_once(&self) -> usize {
+        self.behavior.card_checks_at_once.clamp(1, crate::check_queue::MOST_PLACES) as usize
     }
 }
 
@@ -2793,6 +2807,34 @@ mod tests {
             serde_json::from_slice(pre_parallel_json).expect("parse");
         assert_eq!(parsed.behavior.max_concurrent_card_swarms, 3);
         assert_eq!(parsed.card_swarm_cap(), 3);
+    }
+
+    /// Tier 2: a settings.json from 1.184.1 (no `cardChecksAtOnce`) loads
+    /// with one card at a time and every other value kept; a saved number
+    /// comes back; one written by hand stays between 1 and 8.
+    #[test]
+    fn tier2_a_settings_file_without_card_checks_at_once_loads_with_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = br#"{ "schemaVersion": 1, "behavior": { "autoResumeSuspended": true, "maxConcurrentCardSwarms": 5 } }"#;
+        std::fs::write(dir.path().join(SETTINGS_FILE), old).unwrap();
+        let store = SettingsStore::new(dir.path().to_path_buf()).unwrap();
+        let mut loaded = store.snapshot();
+        assert_eq!((loaded.behavior.card_checks_at_once, loaded.card_checks_at_once()), (1, 1));
+        assert!(loaded.behavior.auto_resume_suspended);
+        assert_eq!(loaded.card_swarm_cap(), 5);
+        assert_eq!(std::fs::read(dir.path().join(SETTINGS_FILE)).unwrap(), old, "loading writes nothing");
+
+        loaded.behavior.card_checks_at_once = 3;
+        store.replace(loaded).unwrap();
+        let on_disk: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join(SETTINGS_FILE)).unwrap()).unwrap();
+        assert_eq!(on_disk["behavior"]["cardChecksAtOnce"], 3);
+        let mut again = SettingsStore::new(dir.path().to_path_buf()).unwrap().snapshot();
+        assert_eq!(again.card_checks_at_once(), 3);
+        for (written, used) in [(0, 1), (8, 8), (999, 8)] {
+            again.behavior.card_checks_at_once = written;
+            assert_eq!(again.card_checks_at_once(), used);
+        }
     }
 
     /// `card_swarm_cap()` clamps a hand-edited or out-of-range value into

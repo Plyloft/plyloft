@@ -3074,6 +3074,9 @@ pub(crate) fn after_window_save(app: &tauri::AppHandle, watcher: &WatcherRegistr
             }
         }
     }
+    if let Some(checks) = tauri::Manager::try_state::<crate::check_queue::CheckQueue>(app) {
+        checks.set_places(saved.card_checks_at_once());
+    }
     watcher.set_enabled(saved.behavior.file_watcher_enabled);
     // A changed (or cleared) PATH override is recorded for every later
     // re-probe and applied now, off this thread: clearing it asks the login

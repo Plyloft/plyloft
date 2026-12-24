@@ -18,6 +18,7 @@ mod card_claim;
 // 1.173.0 (D1): where a project goes live (Railway, GitHub checks), read only.
 mod deploy_map;
 mod card_execution;
+mod check_queue;
 mod checks_consent;
 mod skill_asks;
 mod team_leave_seat;
@@ -417,6 +418,11 @@ fn run_exit_cleanup(app_handle: &tauri::AppHandle, why: &str) {
     // 1.176.0 R5: the automatic Codex update's process tree, and none after.
     if codex_auto_update::shutdown() {
         log::info!("exit: stopped the automatic Codex update");
+    }
+    // Card checks that wait don't start; the running ones end below, with
+    // `kill_active_steps`.
+    if let Some(checks) = app_handle.try_state::<check_queue::CheckQueue>() {
+        checks.close();
     }
     // Plan with two AIs: a running exchange is saved `paused{quit}` before
     // its sessions end below, so it reads "Plyloft quit while …" on the
@@ -1879,9 +1885,12 @@ pub fn run() {
             // frontend orchestrates the polling + 10s grace window.
             app.manage(drain::DrainCoordinator::default());
 
-            // v1.10.x (Phase B): verify pipeline registry. Holds the
-            // single-active-verify queue and per-card recent results.
-            app.manage(verify::VerifyRegistry::default());
+            // Card checks: the line they wait in, and each card's recent
+            // results.
+            let checks = check_queue::CheckQueue::new(initial_settings.card_checks_at_once());
+            checks.tell_window(app.handle().clone());
+            app.manage(verify::VerifyRegistry::on(checks.clone()));
+            app.manage(checks);
             // GH #62: the full step logs of each card's last verify run.
             verify_logs::init(&config_dir);
 
@@ -2374,6 +2383,7 @@ pub fn run() {
             watchdog::watchdog_beat,
             watchdog::watchdog_status,
             watchdog::machine_cpu_percent,
+            check_queue::check_queue_status,
             program_folders::program_folders_check,
             setting_check::setting_check,
             commands::files_order_get,
