@@ -12,11 +12,11 @@ const MAX_BYTES: u64 = 256 * 1024;
 const MAX_WORKSPACES: usize = 50;
 const MAX_CHATS: usize = 32;
 const MAX_LINKS: usize = 64;
+const RETRY: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 20 } else { 2000 });
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Team {
-    #[serde(default)]
     saved_at: i64,
     chats: Vec<Chat>,
     links: Vec<Link>,
@@ -45,6 +45,9 @@ struct Link {
     /// without them.
     #[serde(default)]
     checks: bool,
+    /// It was paused. Named in the offer, and never recreated.
+    #[serde(default)]
+    paused: bool,
 }
 #[derive(Serialize)]
 struct File<'a> {
@@ -53,39 +56,61 @@ struct File<'a> {
 }
 
 impl Link {
+    fn usable(&self) -> bool {
+        !self.checks && !self.paused
+    }
     fn pair(&self, a: &str, b: &str) -> bool {
         (self.from == a && self.to == b) || (self.from == b && self.to == a)
     }
 }
 
 impl Team {
-    /// A hand-edited or damaged entry is dropped whole, never repaired by
-    /// guessing which chat or direction it meant.
-    fn valid(&self) -> bool {
+    /// A hand-edited or damaged link is dropped, never repaired by guessing
+    /// which chat or direction it meant. The others stay. Two entries for the
+    /// same chat or pair contradict each other, so neither counts.
+    fn sane(mut self) -> Option<Self> {
+        if self.chats.len() > MAX_CHATS || self.links.len() > MAX_LINKS {
+            return None;
+        }
         let line = |s: &str| clean(s, 180).is_ok_and(|c| c == s) && !s.chars().any(char::is_control);
+        let all = self.chats.clone();
+        self.chats.retain(|c| {
+            Uuid::parse_str(&c.conversation).is_ok()
+                && matches!(c.provider.as_str(), "Claude" | "Codex")
+                && c.role.as_deref().is_none_or(line)
+                && all.iter().filter(|o| o.conversation == c.conversation).count() == 1
+        });
         let known = |id: &str| self.chats.iter().find(|c| c.conversation == id);
-        !self.links.is_empty()
-            && self.links.len() <= MAX_LINKS
-            && self.chats.len() <= MAX_CHATS
-            && self.chats.iter().enumerate().all(|(i, c)| {
-                Uuid::parse_str(&c.conversation).is_ok()
-                    && matches!(c.provider.as_str(), "Claude" | "Codex")
-                    && c.role.as_deref().is_none_or(line)
-                    && !self.chats[..i].iter().any(|o| o.conversation == c.conversation)
-            })
-            && self.links.iter().enumerate().all(|(i, l)| {
-                l.from != l.to
-                    && line(&l.topic)
-                    && known(&l.from).is_some()
-                    && known(&l.to).is_some()
-                    && !self.links[..i].iter().any(|o| o.pair(&l.from, &l.to))
-                    && l.tasks_to.as_deref().is_none_or(|to| {
-                        let giver = if to == l.from { &l.to } else { &l.from };
-                        l.both
-                            && (to == l.from || to == l.to)
-                            && known(giver).is_some_and(|c| c.orchestrator)
-                    })
-            })
+        let all = self.links.clone();
+        self.links.retain(|l| {
+            l.from != l.to
+                && line(&l.topic)
+                && known(&l.from).is_some()
+                && known(&l.to).is_some()
+                && all.iter().filter(|o| o.pair(&l.from, &l.to)).count() == 1
+                && l.tasks_to.as_deref().is_none_or(|to| {
+                    let giver = if to == l.from { &l.to } else { &l.from };
+                    l.both
+                        && (to == l.from || to == l.to)
+                        && known(giver).is_some_and(|c| c.orchestrator)
+                })
+        });
+        self.chats
+            .retain(|c| self.links.iter().any(|l| l.from == c.conversation || l.to == c.conversation));
+        (!self.links.is_empty()).then_some(self)
+    }
+
+    fn parse(value: &serde_json::Value) -> Option<Self> {
+        fn each<T: serde::de::DeserializeOwned>(list: &serde_json::Value, max: usize) -> Option<Vec<T>> {
+            let list = list.as_array().filter(|l| l.len() <= max)?;
+            Some(list.iter().filter_map(|v| serde_json::from_value(v.clone()).ok()).collect())
+        }
+        Team {
+            saved_at: value["savedAt"].as_i64().unwrap_or(0),
+            chats: each(&value["chats"], MAX_CHATS)?,
+            links: each(&value["links"], MAX_LINKS)?,
+        }
+        .sane()
     }
 }
 
@@ -96,6 +121,9 @@ pub(super) struct Store(Mutex<Saved>);
 #[derive(Default)]
 struct Saved {
     path: Option<PathBuf>,
+    /// The file doesn't hold `teams` yet: the last write failed.
+    dirty: bool,
+    retrying: bool,
     teams: BTreeMap<String, Team>,
 }
 
@@ -126,8 +154,8 @@ fn read(path: &Path) -> std::result::Result<BTreeMap<String, Team>, &'static str
         .into_iter()
         .flatten()
         .filter_map(|(ws, team)| {
-            let team: Team = serde_json::from_value(team.clone()).ok()?;
-            (clean(ws, 256).is_ok_and(|w| w == *ws) && team.valid()).then(|| (ws.clone(), team))
+            let named = clean(ws, 256).is_ok_and(|w| w == *ws);
+            Some((ws.clone(), Team::parse(team).filter(|_| named)?))
         })
         .collect();
     teams.sort_by_key(|(_, t)| std::cmp::Reverse(t.saved_at));
@@ -150,23 +178,53 @@ impl Store {
     pub(super) fn team(&self, ws: &str) -> Option<Team> {
         self.0.lock().teams.get(ws).cloned()
     }
+    /// The last chance for a write that failed, then none.
     pub(super) fn close(&self) {
-        self.0.lock().path = None;
+        let mut saved = self.0.lock();
+        saved.flush();
+        saved.path = None;
+    }
+    /// A failed write would leave a link the person removed in the file. It
+    /// is tried again apart, until it works or Plyloft quits.
+    fn retry(self: &Arc<Self>) {
+        let mut saved = self.0.lock();
+        if !saved.dirty || saved.path.is_none() || std::mem::replace(&mut saved.retrying, true) {
+            return;
+        }
+        drop(saved);
+        let store = Arc::downgrade(self);
+        let spawned = std::thread::Builder::new().name("connect-links".into()).spawn(move || {
+            let mut wait = RETRY;
+            loop {
+                std::thread::sleep(wait);
+                wait = (wait * 2).min(RETRY * 32);
+                let Some(store) = store.upgrade() else { return };
+                let mut saved = store.0.lock();
+                saved.flush();
+                if !saved.dirty || saved.path.is_none() {
+                    saved.retrying = false;
+                    return;
+                }
+            }
+        });
+        if spawned.is_err() {
+            self.0.lock().retrying = false;
+        }
     }
 }
 
 impl Saved {
     fn put(&mut self, ws: &str, team: Option<Team>) {
-        let Some(path) = self.path.clone() else {
+        if self.path.is_none() {
             return;
-        };
+        }
         let same = match (&team, self.teams.get(ws)) {
             (None, None) => true,
             (Some(a), Some(b)) => a.chats == b.chats && a.links == b.links,
             _ => false,
         };
         if same {
-            return;
+            return self.flush();
         }
         match team {
             Some(team) => {
@@ -176,19 +234,38 @@ impl Saved {
                 self.teams.remove(ws);
             }
         }
-        while self.teams.len() > MAX_WORKSPACES {
-            let oldest = self.teams.iter().min_by_key(|(_, t)| t.saved_at);
-            let Some(key) = oldest.map(|(k, _)| k.clone()) else {
-                break;
-            };
+        self.dirty = true;
+        self.flush();
+    }
+
+    fn drop_oldest(&mut self) {
+        let oldest = self.teams.iter().min_by_key(|(_, t)| t.saved_at);
+        if let Some(key) = oldest.map(|(k, _)| k.clone()) {
             self.teams.remove(&key);
         }
-        let file = File {
-            version: VERSION,
-            workspaces: &self.teams,
+    }
+
+    /// Never a file the next start would refuse: the oldest teams go first.
+    fn flush(&mut self) {
+        let Some(path) = self.path.clone().filter(|_| self.dirty) else {
+            return;
         };
-        if let Err(error) = crate::atomic::write_atomic_json(&path, &file) {
-            log::warn!("connect: the links could not be saved: {error}");
+        while self.teams.len() > MAX_WORKSPACES {
+            self.drop_oldest();
+        }
+        let written = loop {
+            let file = File { version: VERSION, workspaces: &self.teams };
+            match serde_json::to_string_pretty(&file) {
+                Ok(text) if text.len() as u64 > MAX_BYTES && !self.teams.is_empty() => self.drop_oldest(),
+                Ok(text) => break crate::atomic::write_atomic_text(&path, &text),
+                Err(error) => break Err(error.to_string()),
+            }
+        };
+        self.dirty = written.is_err();
+        if let Err(error) = written.as_ref().map_err(|e| e.as_str()) {
+            if !self.retrying {
+                log::warn!("connect: the links could not be saved yet: {error}");
+            }
         }
     }
 }
@@ -201,6 +278,8 @@ impl Hub {
         let mut store = self.1 .0.lock();
         self.0.lock().remove(ws);
         store.put(ws, None);
+        drop(store);
+        self.1.retry();
     }
     /// The store lock is held from the picture to the write, so an older
     /// picture never lands over a newer one. No file is written under the
@@ -215,6 +294,8 @@ impl Hub {
             }
         };
         store.put(ws, team);
+        drop(store);
+        self.1.retry();
     }
 }
 
@@ -237,15 +318,25 @@ impl Action {
     }
 }
 
-/// What the window shows of the saved team. No conversation ID leaves here.
+/// What the window shows of the saved team. The press is the person's consent,
+/// so every link is listed whole. No conversation ID leaves here: `from`, `to`
+/// and `tasksTo` are places in `chats`.
 #[derive(Clone, Serialize)]
 pub(super) struct Offer {
     chats: Vec<OfferChat>,
-    /// Links one press recreates now, links still waiting for a chat, and
-    /// links the person draws again because of their GitHub conditions.
-    ready: usize,
-    waiting: usize,
-    checks: usize,
+    links: Vec<OfferLink>,
+}
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OfferLink {
+    from: usize,
+    to: usize,
+    both: bool,
+    topic: String,
+    tasks_to: Option<usize>,
+    /// ready: one press recreates it now. waiting: a chat is missing. checks
+    /// and paused: only the person can draw it again.
+    state: &'static str,
 }
 #[derive(Clone, Serialize)]
 struct OfferChat {
@@ -350,13 +441,27 @@ impl Room {
         }
         team.chats
             .retain(|c| team.links.iter().any(|l| l.from == c.conversation || l.to == c.conversation));
-        let ready = |l: &&Link| at.contains_key(&l.from) && at.contains_key(&l.to);
-        let checks = team.links.iter().filter(|l| l.checks).count();
-        let usable = team.links.iter().filter(|l| !l.checks).filter(ready).count();
+        let place = |id: &str| team.chats.iter().position(|c| c.conversation == id);
         self.team = Some(Offer {
-            ready: usable,
-            waiting: team.links.len() - checks - usable,
-            checks,
+            links: team
+                .links
+                .iter()
+                .filter_map(|l| {
+                    Some(OfferLink {
+                        from: place(&l.from)?,
+                        to: place(&l.to)?,
+                        both: l.both,
+                        topic: l.topic.clone(),
+                        tasks_to: l.tasks_to.as_deref().and_then(place),
+                        state: match l {
+                            l if l.checks => "checks",
+                            l if l.paused => "paused",
+                            l if at.contains_key(&l.from) && at.contains_key(&l.to) => "ready",
+                            _ => "waiting",
+                        },
+                    })
+                })
+                .collect(),
             chats: team
                 .chats
                 .iter()
@@ -384,12 +489,21 @@ impl Room {
         let mut team = self.saved.clone().ok_or("The saved links are no longer available.")?;
         let at = self.holders(&team);
         let (now_open, rest): (Vec<Link>, Vec<Link>) = team.links.into_iter().partition(|l| {
-            !l.checks
+            l.usable()
                 && matches!((at.get(&l.from), at.get(&l.to)), (Some(a), Some(b))
                     if !self.edges.iter().any(|e| e.pair(a, b)))
         });
         if now_open.is_empty() {
             return Err("Open the same conversations again first.".into());
+        }
+        let mut gives = self.task_routes();
+        gives.extend(now_open.iter().filter_map(|l| {
+            let to = l.tasks_to.as_ref()?;
+            let from = if *to == l.from { &l.to } else { &l.from };
+            Some((at[from].clone(), at[to].clone()))
+        }));
+        if team::circle(gives) {
+            return Err("With the links drawn since, chats would give tasks in a circle. Dismiss the saved links and create the ones you want.".into());
         }
         for link in now_open {
             let mut edge = Edge::plain(
@@ -440,7 +554,6 @@ impl Room {
         let mut links: Vec<Link> = self
             .edges
             .iter()
-            .filter(|e| !e.paused)
             .filter_map(|e| {
                 Some(Link {
                     from: thread(&e.from)?,
@@ -452,6 +565,7 @@ impl Room {
                         None => None,
                     },
                     checks: !e.requirements.is_empty(),
+                    paused: e.paused,
                 })
             })
             .collect();
@@ -493,6 +607,7 @@ impl Room {
                 }
             }
         }
+        links.sort_by_key(|l| !l.usable());
         links.truncate(MAX_LINKS);
         let mut keep: Vec<Chat> = vec![];
         links.retain(|l| {
@@ -508,12 +623,12 @@ impl Room {
             keep.extend(new);
             true
         });
-        let team = Team {
+        Team {
             saved_at: now(),
             chats: keep,
             links,
-        };
-        team.valid().then_some(team)
+        }
+        .sane()
     }
 }
 

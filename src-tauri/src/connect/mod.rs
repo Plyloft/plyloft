@@ -846,6 +846,9 @@ impl Room {
                     }
                 }
                 let topic = clean(&topic, 180)?;
+                if topic.chars().any(char::is_control) {
+                    return Err("Choose a single-line topic.".into());
+                }
                 let delegate = delegate.map(|v| clean(&v, 128)).transpose()?;
                 if delegate.as_ref().is_some_and(|sha| !full_commit(sha)) {
                     return Err(
@@ -1003,8 +1006,10 @@ impl Hub {
     fn apply(&self, ws: &str, action: Action, version: Option<u64>) -> Result<Room> {
         let ws = &clean(ws, 256)?;
         let remember = action.shapes_team();
-        // Read before the room lock: `remember` takes the two in this order.
-        let saved = self.1.team(ws);
+        // Only the first time, so nothing later waits for a write. Read before
+        // the room lock: `remember` takes the two in this order.
+        let first = !self.0.lock().get(ws).is_some_and(|r| r.loaded);
+        let saved = if first { self.1.team(ws) } else { None };
         let mut rooms = self.0.lock();
         let room = rooms.entry(ws.clone()).or_default();
         if !room.loaded {
@@ -1024,6 +1029,27 @@ impl Hub {
             self.remember(ws);
         }
         Ok(view)
+    }
+    /// What the window's call gets back. Runs on the main thread.
+    fn command(&self, ws: &str, action: Action, version: Option<u64>) -> Result<Option<Room>> {
+        if matches!(action, Action::View) && version.is_some() {
+            let mut rooms = self.0.lock();
+            if let Some(room) = rooms.get_mut(ws) {
+                room.expire(now());
+                if Some(room.version) == version {
+                    return Ok(None);
+                }
+            }
+        }
+        // A beat every five seconds. The room can be hundreds of kilobytes,
+        // and the file of saved links has nothing to do with it.
+        if let Action::States { states } = action {
+            if let Some(room) = self.0.lock().get_mut(ws).filter(|r| r.enabled) {
+                room.set_states(states);
+            }
+            return Ok(None);
+        }
+        self.apply(ws, action, version).map(Some)
     }
     // A submit or interrupt during an outstanding ask may replace the task
     // even if the CLI keeps the same conversation ID. Never parse or retain
@@ -1166,17 +1192,5 @@ pub(crate) fn connect_control(
     if matches!(&action, Action::Link { requirements, .. } if !requirements.is_empty()) {
         evidence::APP.get_or_init(|| app);
     }
-    if matches!(action, Action::View) && version.is_some() {
-        let mut rooms = registry.connect.0.lock();
-        if let Some(room) = rooms.get_mut(&workspace_id) {
-            room.expire(now());
-            if Some(room.version) == version {
-                return Ok(None);
-            }
-        }
-    }
-    registry
-        .connect
-        .apply(&workspace_id, action, version)
-        .map(Some)
+    registry.connect.command(&workspace_id, action, version)
 }

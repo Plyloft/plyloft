@@ -324,3 +324,44 @@ fn a_state_is_a_closed_word_for_orchestrators_and_goes_stale() {
     assert_eq!(r.state_of("b", at), ChatState::Unknown);
     assert!(serde_json::to_value(&r).unwrap().get("states").is_none());
 }
+
+#[test]
+fn tasks_never_run_in_a_circle() {
+    let mut r = fixture();
+    lead(&mut r, "a", vec![member("d", true)]).unwrap();
+    lead(&mut r, "d", vec![member("b", true)]).unwrap();
+    let edges = r.edges.len();
+    assert!(lead(&mut r, "b", vec![member("a", true)]).is_err());
+    assert_eq!(r.edges.len(), edges);
+    assert!(!r.peer("b").unwrap().orchestrator);
+    lead(&mut r, "b", vec![member("a", false)]).unwrap(); // a plain link is fine
+    // Turning one link round is still a choice of the person.
+    lead(&mut r, "d", vec![member("a", true), member("b", true)]).unwrap();
+    assert!(r.takes_tasks("d", "a") && !r.takes_tasks("a", "d"));
+}
+
+/// The state words go to an orchestrator only, for its own links.
+#[test]
+fn only_an_orchestrator_reads_states_in_peers() {
+    let mut r = team();
+    r.set_states(HashMap::from([
+        ("a".to_owned(), ChatState::Working),
+        ("d".to_owned(), ChatState::AsksPerson),
+        ("f".to_owned(), ChatState::UsageLimit),
+    ]));
+    let links = |r: &Room, me: &str| r.peers_view(me).unwrap()["links"].as_array().unwrap().clone();
+    let seen = links(&r, "a");
+    assert_eq!(seen.len(), 2);
+    let of = |id: &str| seen.iter().find(|l| l["id"] == id).unwrap();
+    assert_eq!((&of("d")["state"], &of("d")["takesTasks"]), (&"asksPerson".into(), &true.into()));
+    assert_eq!((&of("b")["state"], &of("b")["takesTasks"]), (&"unknown".into(), &false.into()));
+    for worker in ["d", "b"] {
+        for link in links(&r, worker) {
+            assert!(link.get("state").is_none() && link.get("takesTasks").is_none());
+        }
+    }
+    assert_eq!(links(&r, "d")[0]["assignsTasks"], true);
+    assert!(links(&r, "b")[0].get("assignsTasks").is_none());
+    r.control(Action::StopOrchestrating { id: "a".into() }).unwrap();
+    assert!(links(&r, "a").iter().all(|l| l.get("state").is_none()));
+}

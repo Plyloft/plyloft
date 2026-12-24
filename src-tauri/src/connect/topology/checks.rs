@@ -58,6 +58,11 @@ fn reopened(old: &Room, keys: &[&str]) -> Room {
     }
     room
 }
+impl Offer {
+    fn count(&self, state: &str) -> usize {
+        self.links.iter().filter(|l| l.state == state).count()
+    }
+}
 fn file(dir: &TempDir) -> String {
     std::fs::read_to_string(dir.path().join(FILE)).unwrap()
 }
@@ -92,7 +97,7 @@ fn one_press_recreates_fresh_links_and_nothing_else() {
     let hub = hub(&dir, Some(reopened(&old, &["a", "b", "d"])));
     let seen = view(&hub);
     let offer = seen.team.unwrap();
-    assert_eq!((offer.ready, offer.waiting, offer.checks), (2, 0, 0));
+    assert_eq!((offer.count("ready"), offer.count("waiting"), offer.count("checks")), (2, 0, 0));
     assert!(seen.edges.is_empty()); // offered, not applied
     assert!(!seen.nodes.iter().any(|p| p.orchestrator));
     {
@@ -114,7 +119,7 @@ fn one_press_recreates_fresh_links_and_nothing_else() {
     // The next restart offers the same team again.
     hub.shutdown();
     let next = self::hub(&dir, Some(reopened(&old, &["a", "b", "d"])));
-    assert_eq!(view(&next).team.unwrap().ready, 2);
+    assert_eq!(view(&next).team.unwrap().count("ready"), 2);
 }
 
 #[test]
@@ -123,7 +128,7 @@ fn a_partial_team_says_what_is_missing_and_keeps_the_rest_on_offer() {
     let old = before_quit(&dir);
     let hub = hub(&dir, Some(reopened(&old, &["a", "d"])));
     let offer = view(&hub).team.unwrap();
-    assert_eq!((offer.ready, offer.waiting), (1, 1));
+    assert_eq!((offer.count("ready"), offer.count("waiting")), (1, 1));
     let state = |offer: &Offer, lead: bool, provider: &str| {
         let c = offer.chats.iter().find(|c| c.orchestrator == lead && c.provider == provider);
         c.unwrap().state
@@ -132,7 +137,7 @@ fn a_partial_team_says_what_is_missing_and_keeps_the_rest_on_offer() {
     assert_eq!(state(&offer, false, "Claude"), "missing");
     let after = act(&hub, Action::RestoreTeam).unwrap();
     assert_eq!(after.edges.len(), 1);
-    assert_eq!(after.team.unwrap().waiting, 1);
+    assert_eq!(after.team.unwrap().count("waiting"), 1);
     // A resumed Claude may go on under a new ID. The remainder follows it.
     let mut b = old.peer("b").unwrap().clone();
     b.id = "new-b".into();
@@ -143,7 +148,7 @@ fn a_partial_team_says_what_is_missing_and_keeps_the_rest_on_offer() {
         r.nodes.push(b.clone());
         r.changed();
     }
-    assert_eq!(view(&hub).team.unwrap().ready, 1);
+    assert_eq!(view(&hub).team.unwrap().count("ready"), 1);
     act(&hub, Action::RestoreTeam).unwrap();
     assert!(file(&dir).contains(b.thread.as_ref().unwrap()));
     assert!(!file(&dir).contains(b.resume_source.as_ref().unwrap()));
@@ -156,7 +161,7 @@ fn never_a_guess_unverified_twice_or_another_conversation() {
     let state = |room: Room| {
         let hub = hub(&dir, Some(room));
         let offer = view(&hub).team.unwrap();
-        assert_eq!(offer.ready, 0);
+        assert_eq!(offer.count("ready"), 0);
         assert!(act(&hub, Action::RestoreTeam).is_err());
         assert!(hub.0.lock()[WS].edges.is_empty());
         offer.chats.iter().find(|c| c.orchestrator).unwrap().state
@@ -179,7 +184,7 @@ fn never_a_guess_unverified_twice_or_another_conversation() {
     r = reopened(&old, &["a", "d"]);
     r.nodes[1].ready = false;
     let hub = hub(&dir, Some(r));
-    assert_eq!(view(&hub).team.unwrap().ready, 0);
+    assert_eq!(view(&hub).team.unwrap().count("ready"), 0);
 }
 
 #[test]
@@ -193,9 +198,9 @@ fn not_now_and_a_drawn_link_are_final() {
         requirements: vec![], from: "new-a".into(), to: "new-d".into(), both: true,
         topic: "Mine".into(), delegate: None, repeat: false,
     }).unwrap();
-    assert_eq!(drawn.team.as_ref().unwrap().ready, 1);
+    assert_eq!(drawn.team.as_ref().unwrap().count("ready"), 1);
     let after = act(&hub, Action::Unlink { id: drawn.edges[0].id.clone() }).unwrap();
-    assert_eq!(after.team.unwrap().ready, 1); // never offered back
+    assert_eq!(after.team.unwrap().count("ready"), 1); // never offered back
     assert!(act(&hub, Action::DismissTeam).unwrap().team.is_none());
     hub.shutdown();
     let next = self::hub(&dir, Some(reopened(&old, &["a", "b", "d"])));
@@ -209,7 +214,7 @@ fn the_offer_shows_before_connect_is_on_and_can_be_dismissed_there() {
     let hub = hub(&dir, None);
     let room = view(&hub);
     assert!(!room.enabled);
-    assert_eq!(room.team.unwrap().waiting, 2);
+    assert_eq!(room.team.unwrap().count("waiting"), 2);
     assert!(act(&hub, Action::RestoreTeam).is_err());
     assert!(act(&hub, Action::DismissTeam).unwrap().team.is_none());
     assert!(!file(&dir).contains(WS));
@@ -248,7 +253,7 @@ fn a_link_with_github_conditions_is_never_recreated_without_them() {
     assert!(!file(&dir).contains("owner/lab"));
     let hub = hub(&dir, Some(reopened(&old, &["a", "d"])));
     let offer = view(&hub).team.unwrap();
-    assert_eq!((offer.ready, offer.checks), (0, 1));
+    assert_eq!((offer.count("ready"), offer.count("checks")), (0, 1));
     assert!(act(&hub, Action::RestoreTeam).is_err());
 }
 
@@ -348,7 +353,7 @@ fn the_file_stays_bounded_and_a_deleted_workspace_leaves_it() {
         link(&mut room, "a", &format!("x{n}"), None);
     }
     let team = room.team_now().unwrap();
-    assert!(team.valid() && team.chats.len() <= MAX_CHATS && !team.links.is_empty());
+    assert!(team.clone().sane().as_ref() == Some(&team) && team.chats.len() <= MAX_CHATS && !team.links.is_empty());
 }
 
 fn off(id: &str) -> Action {
@@ -383,7 +388,7 @@ fn a_role_the_person_took_away_never_comes_back_with_the_rest() {
     // The link to the missing chat stays on offer, as a plain link.
     assert!(!file(&dir).contains("\"orchestrator\": true"), "{}", file(&dir));
     assert!(!file(&dir).contains("\"tasksTo\": \""));
-    assert_eq!(view(&hub).team.unwrap().waiting, 1);
+    assert_eq!(view(&hub).team.unwrap().count("waiting"), 1);
     reopen_b(&hub, &old);
     let after = act(&hub, Action::RestoreTeam).unwrap();
     assert_eq!(after.edges.len(), 2);
@@ -394,7 +399,7 @@ fn a_role_the_person_took_away_never_comes_back_with_the_rest() {
     act(&hub, off("new-a")).unwrap();
     hub.shutdown();
     let next = self::hub(&dir, Some(reopened(&old, &["a", "b", "d"])));
-    assert_eq!(view(&next).team.unwrap().ready, 2);
+    assert_eq!(view(&next).team.unwrap().count("ready"), 2);
     let after = act(&next, Action::RestoreTeam).unwrap();
     assert!(!after.nodes.iter().any(|p| p.orchestrator));
 }
@@ -443,7 +448,7 @@ fn a_pair_the_person_decided_on_before_it_was_checked_is_not_offered_back() {
         }
         hub.0.lock().get_mut(WS).unwrap().nodes[1].ready = true;
         let offer = view(&hub).team.unwrap();
-        assert_eq!((offer.ready, offer.waiting), (0, 1), "{decision}");
+        assert_eq!((offer.count("ready"), offer.count("waiting")), (0, 1), "{decision}");
         let d = old.peer("d").unwrap().thread.clone().unwrap();
         assert!(!file(&dir).contains(&d), "{decision}");
     }
@@ -464,4 +469,179 @@ fn closing_a_chat_forgets_its_links_and_quitting_does_not() {
     hub.shutdown();
     hub.end("pty-b");
     assert!(file(&dir).contains(&b));
+}
+
+#[test]
+fn the_offer_lists_every_link_the_press_would_make() {
+    let dir = TempDir::new().unwrap();
+    let old = before_quit(&dir);
+    let hub = hub(&dir, Some(reopened(&old, &["a", "d"])));
+    let offer = serde_json::to_value(view(&hub).team.unwrap()).unwrap();
+    let links = offer["links"].as_array().unwrap();
+    assert_eq!(links.len(), 2);
+    let who = |n: &serde_json::Value| offer["chats"][n.as_u64().unwrap() as usize]["id"].clone();
+    let ready = links.iter().find(|l| l["state"] == "ready").unwrap();
+    assert_eq!((who(&ready["from"]), who(&ready["to"])), (json!("new-a"), json!("new-d")));
+    assert_eq!((who(&ready["tasksTo"]), &ready["topic"], &ready["both"]), (json!("new-d"), &json!("Team work"), &json!(true)));
+    let waiting = links.iter().find(|l| l["state"] == "waiting").unwrap();
+    assert_eq!(who(&waiting["to"]), json!(null));
+    // What was listed is what is made.
+    let after = act(&hub, Action::RestoreTeam).unwrap();
+    assert_eq!(after.edges.len(), 1);
+    assert_eq!(after.edges[0].tasks_to.as_deref(), Some("new-d"));
+    let text = offer.to_string();
+    for p in &old.nodes {
+        assert!(!text.contains(p.thread.as_ref().unwrap()));
+    }
+}
+
+#[test]
+fn a_paused_link_is_named_and_never_recreated() {
+    let dir = TempDir::new().unwrap();
+    let first = hub(&dir, Some(fixture()));
+    let on = act(&first, lead(true)).unwrap();
+    let old = first.0.lock()[WS].clone();
+    act(&first, Action::Pause { id: on.edges[0].id.clone(), paused: true }).unwrap();
+    first.shutdown();
+    let hub = hub(&dir, Some(reopened(&old, &["a", "b", "d"])));
+    let offer = serde_json::to_value(view(&hub).team.unwrap()).unwrap();
+    let states: Vec<_> = offer["links"].as_array().unwrap().iter().map(|l| l["state"].clone()).collect();
+    assert_eq!(states.len(), 2);
+    assert!(states.contains(&json!("paused")) && states.contains(&json!("ready")));
+    let after = act(&hub, Action::RestoreTeam).unwrap();
+    assert_eq!(after.edges.len(), 1);
+    assert!(act(&hub, Action::RestoreTeam).is_err());
+}
+
+#[test]
+fn one_bad_link_never_takes_the_others_with_it() {
+    let dir = TempDir::new().unwrap();
+    let hub = hub(&dir, Some(fixture()));
+    act(&hub, lead(true)).unwrap();
+    for topic in ["a\tb", "a\nb"] {
+        assert!(act(&hub, draw("f", "b", topic)).is_err());
+    }
+    // A file from before that check, or edited by hand.
+    let id = |n: u8| format!("{n}1111111-1111-4111-8111-111111111111");
+    let chat = |n: u8| json!({"conversation":id(n),"provider":"Claude"});
+    let good = json!({"from":id(1),"to":id(2),"topic":"Good"});
+    let team = json!({"version":1,"workspaces":{WS:{
+        "chats":[chat(1),chat(2),chat(3),{"conversation":id(4),"provider":"Claude","role":"a\nb"},7],
+        "links":[
+            good,
+            {"from":id(1),"to":id(3),"topic":"a\tb"},
+            {"from":id(2),"to":id(4),"topic":"To a damaged chat"},
+            {"from":id(2),"to":id(3),"topic":"Tasks without a mark","both":true,"tasksTo":id(3)},
+            {"to":id(3)}, 7]}}});
+    let path = dir.path().join(FILE);
+    std::fs::write(&path, team.to_string()).unwrap();
+    let teams = read(&path).unwrap();
+    assert_eq!(teams[WS].links.len(), 1);
+    assert_eq!(teams[WS].links[0].topic, "Good");
+    assert_eq!(teams[WS].chats.len(), 2);
+}
+
+#[test]
+fn a_failed_write_is_tried_again_and_a_removed_link_stays_removed() {
+    let dir = TempDir::new().unwrap();
+    let hub = hub(&dir, Some(fixture()));
+    let on = act(&hub, lead(true)).unwrap();
+    let d = hub.0.lock()[WS].peer("d").unwrap().thread.clone().unwrap();
+    let path = dir.path().join(FILE);
+    // Nothing can replace a folder that isn't empty.
+    let block = |on: bool| if on {
+        std::fs::rename(&path, dir.path().join("kept")).unwrap();
+        std::fs::create_dir_all(path.join("in the way")).unwrap();
+    } else {
+        std::fs::remove_dir_all(&path).unwrap();
+        std::fs::rename(dir.path().join("kept"), &path).unwrap();
+    };
+    hub.1 .0.lock().retrying = true; // no other try until told
+    block(true);
+    act(&hub, Action::Unlink { id: on.edges[0].id.clone() }).unwrap();
+    block(false);
+    assert!(file(&dir).contains(&d)); // the old file, still there
+    hub.1 .0.lock().retrying = false;
+    hub.1.retry();
+    let began = std::time::Instant::now();
+    while file(&dir).contains(&d) {
+        assert!(began.elapsed().as_secs() < 5, "never written again");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    // And the quit itself is a last try.
+    let on = act(&hub, draw("a", "f", "Mine")).unwrap();
+    let f = hub.0.lock()[WS].peer("f").unwrap().thread.clone().unwrap();
+    while hub.1 .0.lock().retrying {}
+    hub.1 .0.lock().retrying = true;
+    block(true);
+    act(&hub, Action::Unlink { id: on.edges.last().unwrap().id.clone() }).unwrap();
+    block(false);
+    assert!(file(&dir).contains(&f));
+    hub.quitting();
+    assert!(!file(&dir).contains(&f));
+}
+
+#[test]
+fn a_file_is_never_larger_than_the_next_start_accepts() {
+    let dir = TempDir::new().unwrap();
+    let hub = hub(&dir, None);
+    for n in 0..20 {
+        let mut room = fixture();
+        for x in 0..MAX_CHATS - 4 {
+            let mut p = room.nodes[2].clone();
+            p.id = format!("x{x}");
+            p.thread = Some(id());
+            p.role = Some("\"".repeat(180));
+            room.nodes.push(p);
+        }
+        let ids: Vec<String> = room.nodes.iter().map(|p| p.id.clone()).collect();
+        for (i, a) in ids.iter().enumerate().take(3) {
+            for b in ids.iter().skip(i + 1) {
+                room.edges.push(Edge::plain(a.clone(), b.clone(), true, "\"".repeat(180)));
+            }
+        }
+        let ws = format!("ws-{n}");
+        room.loaded = true;
+        hub.0.lock().insert(ws.clone(), room);
+        hub.remember(&ws);
+    }
+    let path = dir.path().join(FILE);
+    assert!(std::fs::metadata(&path).unwrap().len() <= MAX_BYTES);
+    let teams = read(&path).unwrap();
+    assert!(!teams.is_empty() && teams.contains_key("ws-19"));
+}
+
+/// A second set of saved links can't close a circle with the ones drawn since.
+#[test]
+fn recreating_never_closes_a_circle_of_tasks() {
+    let dir = TempDir::new().unwrap();
+    let old = before_quit(&dir); // a gives tasks to d and b
+    let hub = hub(&dir, Some(reopened(&old, &["a", "b", "d"])));
+    let give = |from: &str, to: &str| Action::Orchestrate {
+        id: from.into(), topic: "t".into(),
+        links: vec![team::Member { id: to.into(), tasks: true }],
+    };
+    act(&hub, give("new-b", "new-a")).unwrap(); // replaces the saved pair
+    act(&hub, give("new-d", "new-b")).unwrap();
+    assert!(act(&hub, Action::RestoreTeam).is_err());
+    assert_eq!(hub.0.lock()[WS].edges.len(), 2);
+}
+
+/// The beat runs on the main thread every five seconds.
+#[test]
+fn a_state_beat_returns_nothing_and_never_waits_for_the_disk() {
+    let dir = TempDir::new().unwrap();
+    let hub = hub(&dir, Some(fixture()));
+    act(&hub, lead(true)).unwrap();
+    let writing = hub.1 .0.lock(); // as during a slow write
+    let (tx, rx) = std::sync::mpsc::channel();
+    let other = hub.clone();
+    std::thread::spawn(move || {
+        let states = HashMap::from([("d".to_owned(), ChatState::Working)]);
+        let _ = tx.send(other.command(WS, Action::States { states }, None).unwrap().is_none());
+    });
+    let answer = rx.recv_timeout(std::time::Duration::from_secs(2));
+    drop(writing);
+    assert_eq!(answer, Ok(true));
+    assert_eq!(hub.0.lock()[WS].states.len(), 1);
 }

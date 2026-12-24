@@ -63,7 +63,30 @@ impl Edge {
     }
 }
 
+/// Whether following who gives tasks to whom leads back to the same chat.
+pub(super) fn circle(mut gives: Vec<(String, String)>) -> bool {
+    loop {
+        let before = gives.len();
+        let takers: HashSet<String> = gives.iter().map(|(_, to)| to.clone()).collect();
+        gives.retain(|(from, _)| takers.contains(from));
+        if gives.len() == before {
+            return before > 0;
+        }
+    }
+}
+
 impl Room {
+    /// Who gives tasks to whom, as the links say now.
+    pub(super) fn task_routes(&self) -> Vec<(String, String)> {
+        self.edges
+            .iter()
+            .filter_map(|e| {
+                let to = e.tasks_to.clone()?;
+                Some((if to == e.from { e.to.clone() } else { e.from.clone() }, to))
+            })
+            .collect()
+    }
+
     /// Every choice is checked before anything changes. Existing links keep
     /// their identity, direction, topic, delegation and pause.
     pub(super) fn orchestrate(&mut self, key: &str, topic: &str, links: Vec<Member>) -> Result<()> {
@@ -93,6 +116,18 @@ impl Room {
             if link.tasks && self.edges.iter().any(|e| e.pair(key, &link.id) && !e.both) {
                 return Err("Tasks need a two-way link. Change that link first.".into());
             }
+        }
+        let mut gives = self.task_routes();
+        for link in &links {
+            gives.retain(|(from, to)| {
+                !(from == key && *to == link.id) && !(link.tasks && *from == link.id && to == key)
+            });
+            if link.tasks {
+                gives.push((key.into(), link.id.clone()));
+            }
+        }
+        if circle(gives) {
+            return Err("These choices would make chats give tasks in a circle. Leave one of them without Takes tasks.".into());
         }
         for link in links {
             let i = self
@@ -253,6 +288,7 @@ impl Room {
                     revision: String::new(),
                     kind: "task",
                     status: "sent",
+                    report: None,
                     reviews: vec![],
                     received: vec![],
                     notices: HashMap::new(),
@@ -288,7 +324,6 @@ impl Room {
             ("received", "accepted") => "accepted",
             ("received", "declined") => "declined",
             ("received" | "accepted", "blocked") => "blocked",
-                    report: None,
             ("accepted", "completed") => "completed",
             _ => {
                 return Err("Report accepted or declined once first, then completed or blocked once.".into())
@@ -311,6 +346,7 @@ impl Room {
             .iter_mut()
             .find(|x| x.id == key)
             .expect("open tasks are retained");
+        let told = note.clone();
         item.progress.push(Progress {
             stage: stage.into(),
             text,
@@ -321,6 +357,9 @@ impl Room {
             item.status = status;
         } else {
             item.close(status);
+            if let Some(x) = self.items.iter_mut().find(|x| x.id == told) {
+                x.report = Some(TaskReport { task: key.into(), state: status });
+            }
         }
         self.changed();
         Ok(())
@@ -346,7 +385,6 @@ impl Room {
         let mut listed: Vec<&Item> = mine().filter(|x| x.open()).collect();
         listed.extend(mine().filter(|x| !x.open()).take(10));
         let mut tasks: Vec<Value> = listed
-        let told = note.clone();
             .iter()
             .map(|x| json!({"task":x.id,"to":x.to[0],"state":x.status}))
             .collect();
@@ -357,9 +395,6 @@ impl Room {
             full["untrustedText"] = json!(excerpt(&item.text, 120));
             if let Some(last) = item.progress.last() {
                 full["untrustedReport"] = json!(excerpt(&last.text, 300));
-            if let Some(x) = self.items.iter_mut().find(|x| x.id == told) {
-                x.report = Some(TaskReport { task: key.into(), state: status });
-            }
             }
             let more = full.to_string().len() - entry.to_string().len();
             if more <= room {
