@@ -648,7 +648,10 @@ export function Terminal({
       const before = useTiles.getState().getTileByPtyId(id)?.codexChange;
       const f = codexScreenFacts(buf.baseY + term.rows, (i) => buf.getLine(i)?.translateToString(true) ?? "");
       useTiles.getState().markCodexScreen(id, f.turn, f.start);
-      if (before !== useTiles.getState().getTileByPtyId(id)?.codexChange) notifyCodexChange(id);
+      const tile = useTiles.getState().getTileByPtyId(id);
+      if (before !== tile?.codexChange) notifyCodexChange(id);
+      // The start screen has no menu over it: `/new`'s own picker is gone.
+      if (f.start && tile?.menuInView) useTiles.getState().markMenu(id, false);
     };
     const schedulePromptBoxScan = (delay = PROMPT_BOX_SETTLE_MS) => {
       if (promptBoxTimer) clearTimeout(promptBoxTimer);

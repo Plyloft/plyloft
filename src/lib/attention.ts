@@ -480,8 +480,10 @@ export function codexStatusPanel(tail: string): boolean {
   if (/←.{0,3}→tabs↑.{0,3}↓selectc?copy(?:a?all|value)?u?usage(?:settings)?escclose$/.test(keys)) return true;
   // With the full status header, require the four remaining actions
   // together. The key for switching tabs may be clipped or omitted.
-  if (!/selectc?copya?allu?usage(?:settings)?(?:esc)?close$/.test(keys)) return false;
-  return tail.replace(/[\s│┃]/g, "").toLowerCase().includes("sessionstatusoverviewconfigurationsession");
+  // At about 56 columns 0.180.0 keeps the keys and only two of the words.
+  if (!/selectc?copya?allu?usage(?:settings)?(?:esc)?close$/.test(keys)
+    && !/←\/?→↑\/↓\/j\/kcalluusageesc$/.test(keys)) return false;
+  return /sessionstatus(?:v\d+(?:\.\d+)*)?overviewconfigurationsession/.test(tail.replace(/[\s│┃]/g, "").toLowerCase());
 }
 
 /** Codex's transcript search bar, drawn under its composer: `Find: <query>`

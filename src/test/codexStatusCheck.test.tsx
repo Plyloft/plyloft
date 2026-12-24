@@ -83,6 +83,23 @@ describe("Codex local session confirmation", () => {
     expect(statusSession(screen(old))).toBeNull();
   });
 
+  it("recognizes the narrow 0.180.0 panel, whose footer drops most words", () => {
+    // Real, Mac walk 2026-12-24, 56 columns (ids replaced).
+    const narrow = [
+      "  >_ Session status                           v0.180.0  ", "", "   Overview   Configuration   Session                   ", "",
+      "  ChatGPT workspace:                                    ", "                      00000000-0000-0000-0000-00000000  ", "                      0000                              ",
+      "  Collaboration mode:  Default                          ", "  Session:                                              ",
+      "                      " + id.slice(0, 32) + "  ", "                      " + id.slice(32), "", "  ←→  ↑/↓/j/k  c all  u usage  esc                      ",
+    ];
+    const text = narrow.join("\n");
+    expect(choiceMenuInView("codex", text)).toBe(true);
+    expect(matchesCodexPromptBox(text)).toBe(false);
+    expect(entered("/status", "› /status", 56).observe(2, 4, 56, () => [], narrow)).toBe(id);
+    // The same words without the panel's own heading, or above a composer.
+    expect(choiceMenuInView("codex", narrow.slice(4).join("\n"))).toBe(false);
+    expect(choiceMenuInView("codex", text + "\n› Ask Codex to do anything")).toBe(false);
+  });
+
   function entered(command = "/status", line = "› /status", cols = 90) {
     const probe = codexStatusCheck();
     for (const key of command) probe.input(key, 2, 1, cols, 8, () => []);
