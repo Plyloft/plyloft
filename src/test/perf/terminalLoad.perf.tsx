@@ -1,8 +1,9 @@
 // Load measures of the terminal tiles, run by hand (scripts/perf): the real
 // `Terminal` component on the real xterm buffer (never opened: jsdom has no
 // layout, so nothing is drawn here — drawing is measured in WebKit by
-// scripts/perf/hidden-draw). What it counts holds on any machine; the times
-// are this process's, to compare before and after on the same one.
+// scripts/perf/hidden-draw). Counts only, no times: turning a plain array into
+// a Uint8Array is some hundred times slower in jsdom than in WebKit
+// (scripts/perf/delivery times it there).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Terminal } from "../../components/Terminal";
 import { useCompare } from "../../store/compareStore";
@@ -138,30 +139,14 @@ afterEach(() => {
 });
 
 describe("terminals under load", () => {
-  // Every tile prints: PACKETS packets of 4 KB each, handed over one by one.
+  // Every tile prints one packet of 4 KB.
   it.each([1, 5, 15, 30])("output delivery, %i tiles all printing", async (count) => {
-    const PACKETS = 40;
     const { view, ids } = await tiles(count, "shell");
     const data = packet(4096, 1);
     let conversions = 0;
     act(() => { for (const id of ids) view.tauri.emit("pty://data", { id, data: counted(data, () => conversions++), offset: 0 }); });
     await settle(60);
-    const times: number[] = [];
-    for (let round = 0; round < ROUNDS; round++) {
-      const started = performance.now();
-      act(() => {
-        for (let p = 0; p < PACKETS; p++) for (const id of ids) view.tauri.emit("pty://data", { id, data, offset: 0 });
-      });
-      times.push(performance.now() - started);
-      await settle(120);
-    }
-    const packets = PACKETS * count;
-    report("delivery", {
-      tiles: count,
-      conversionsPerPacket: conversions / count,
-      msPer100Packets: ms((median(times) / packets) * 100),
-      rounds: times.map(ms),
-    });
+    report("delivery", { tiles: count, conversionsPerPacket: conversions / count });
     view.unmount();
     await settle(20);
   });
@@ -180,15 +165,12 @@ describe("terminals under load", () => {
     const data = packet(1024, 2);
     const BATCHES = 20;
     const perBatch: number[] = [];
-    const times: number[] = [];
     for (let round = 0; round < ROUNDS; round++) {
       const probe = BufferLineProbe.start();
-      const started = performance.now();
       for (let b = 0; b < BATCHES; b++) {
         act(() => { for (const id of ids) view.tauri.emit("pty://data", { id, data, offset: 0 }); });
         await act(async () => { await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); });
       }
-      times.push(performance.now() - started);
       perBatch.push(probe.stop() / (BATCHES * ids.length));
     }
     report("screenReads", {
@@ -196,7 +178,6 @@ describe("terminals under load", () => {
       compareOn: on,
       rowsReadPerBatch: ms(median(perBatch)),
       rounds: perBatch.map(ms),
-      wallMs: times.map(ms),
     });
     view.unmount();
     await settle(20);
@@ -209,12 +190,10 @@ describe("terminals under load", () => {
     act(() => { for (const o of [...observers]) o.run(); });
     const before = view.tauri.callsOf("pty_resize").length;
     grid.fits = 0;
-    const started = performance.now();
     for (let step = 1; step <= 60; step++) {
       if (step % 8 === 0) grid.cols += 1;
       act(() => { for (const o of [...observers]) o.run(); });
     }
-    const took = performance.now() - started;
     await settle(20);
     report("windowDrag", {
       tiles: 15,
@@ -223,7 +202,6 @@ describe("terminals under load", () => {
       refits: grid.fits,
       ptyResizes: view.tauri.callsOf("pty_resize").length - before,
       neededResizes: 7 * 15,
-      wallMs: ms(took),
     });
     view.unmount();
     await settle(20);
