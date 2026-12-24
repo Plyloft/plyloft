@@ -523,9 +523,7 @@ impl Binding {
                     sessions::spawned_at(&peer.pty),
                 );
                 if current.is_none() || current != peer.thread {
-                    if let Some(room) = self.hub.0.lock().get_mut(&self.ws) {
-                        room.remove(&peer.id);
-                    }
+                    self.hub.followed(&peer.pty, peer.account.as_deref(), current.as_deref());
                     return None;
                 }
             }

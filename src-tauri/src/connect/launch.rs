@@ -15,11 +15,7 @@ pub(crate) struct Launch {
 }
 impl Drop for Launch {
     fn drop(&mut self) {
-        if let Some(room) = self.hub.0.lock().get_mut(&self.ws) {
-            if room.peer(&self.key).is_ok() {
-                room.remove(&self.key);
-            }
-        }
+        self.hub.ended(&self.ws, &self.key);
     }
 }
 

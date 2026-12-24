@@ -151,8 +151,12 @@ quitting. Reading it opens nothing. The room offers it, matching only
 conversations identified again (Claude's session file, Codex's verified
 call), lists every link whole, and one press makes fresh ones. What the
 member withdraws (mark, role, tick, link) also leaves the links still on
-offer. Closing one chat (`end`) forgets its links; a quit calls `quitting`
-first, so the chats it ends keep theirs. A failed write is retried apart with
+offer. Closing a tile (`end`, from `pty_kill`, which a terminal also sends when
+it unmounts after its CLI ended) forgets the links that chat was using, never
+the ones still on offer. A CLI that ends by itself (`ended`) only sets them
+aside: written, not offered until the next start. A quit calls `quitting`
+first, so the chats it ends keep theirs. A resumed Claude's saved links follow
+it to its new ID. A muted chat comes back active. A failed write is retried apart with
 a growing wait, and once more at quit. A conversation open twice, a paused
 link and a link with GitHub conditions are never recreated by a guess.
 

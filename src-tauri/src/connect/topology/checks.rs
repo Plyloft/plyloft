@@ -645,3 +645,120 @@ fn a_state_beat_returns_nothing_and_never_waits_for_the_disk() {
     assert_eq!(answer, Ok(true));
     assert_eq!(hub.0.lock()[WS].states.len(), 1);
 }
+
+/// A CLI can stop by itself: `/exit`, a crash, the Mac shutting down before
+/// Plyloft. Its links are kept until the person closes that tile.
+#[test]
+fn a_chat_that_ends_by_itself_keeps_its_links_until_it_is_closed() {
+    for close in [false, true] {
+        let dir = TempDir::new().unwrap();
+        let hub = hub(&dir, Some(fixture()));
+        act(&hub, lead(true)).unwrap();
+        let thread = |key: &str| hub.0.lock()[WS].peer(key).unwrap().thread.clone().unwrap();
+        let (b, d) = (thread("b"), thread("d"));
+        hub.ended(WS, "d");
+        // Nothing talks and nothing is offered back meanwhile.
+        let now = view(&hub);
+        assert!(now.peer("d").is_err() && now.team.is_none());
+        assert_eq!(now.edges.len(), 1);
+        // Another change writes the file again.
+        act(&hub, draw("b", "f", "Other")).unwrap();
+        assert!(file(&dir).contains(&d), "still open as an ended tile");
+        if close {
+            hub.end("pty-d");
+        }
+        assert_eq!(file(&dir).contains(&d), !close);
+        assert!(file(&dir).contains(&b));
+        hub.shutdown();
+        assert_eq!(file(&dir).contains(&d), !close);
+    }
+}
+
+#[test]
+fn ended_chats_follow_every_later_choice_of_the_person() {
+    let dir = TempDir::new().unwrap();
+    // Every chat ends at once, as when the Mac shuts down.
+    let hub = hub(&dir, Some(fixture()));
+    act(&hub, lead(true)).unwrap();
+    let old = hub.0.lock()[WS].clone();
+    for key in ["d", "a", "b"] {
+        hub.ended(WS, key);
+    }
+    hub.remember(WS);
+    hub.shutdown();
+    let next = self::hub(&dir, Some(reopened(&old, &["a", "b", "d"])));
+    assert_eq!(view(&next).team.unwrap().count("ready"), 2);
+    // The other end of a kept link is closed later.
+    let dir = TempDir::new().unwrap();
+    let hub = self::hub(&dir, Some(fixture()));
+    act(&hub, lead(true)).unwrap();
+    let thread = |key: &str| old.peer(key).unwrap().thread.clone().unwrap();
+    let (a, d) = (hub.0.lock()[WS].peer("a").unwrap().thread.clone().unwrap(), thread("d"));
+    hub.ended(WS, "d");
+    hub.end("pty-a");
+    assert!(!file(&dir).contains(&a) && !file(&dir).contains(&d));
+    // The role is taken back while the worker's tile has ended.
+    let dir = TempDir::new().unwrap();
+    let hub = self::hub(&dir, Some(fixture()));
+    act(&hub, lead(true)).unwrap();
+    hub.ended(WS, "d");
+    act(&hub, off("a")).unwrap();
+    assert!(!file(&dir).contains("\"orchestrator\": true"));
+    assert!(!file(&dir).contains("\"tasksTo\": \""));
+}
+
+/// Closing forgets the links in use. The ones still on offer wait for the
+/// person: reopening a chat with Connect needs its tile closed first.
+#[test]
+fn closing_a_chat_leaves_the_offer_alone() {
+    let dir = TempDir::new().unwrap();
+    let (old, hub) = half_restored(&dir);
+    let thread = |key: &str| old.peer(key).unwrap().thread.clone().unwrap();
+    hub.end("new-pty-a");
+    assert_eq!(view(&hub).team.unwrap().count("waiting"), 1);
+    assert!(file(&dir).contains(&thread("a")) && file(&dir).contains(&thread("b")));
+    assert!(!file(&dir).contains(&thread("d")));
+    // Dismiss forgets the offer, not a link kept for an ended tile.
+    let dir = TempDir::new().unwrap();
+    let (old, hub) = half_restored(&dir);
+    hub.ended(WS, "new-d");
+    act(&hub, Action::DismissTeam).unwrap();
+    assert!(file(&dir).contains(old.peer("d").unwrap().thread.as_ref().unwrap()));
+    assert!(!file(&dir).contains(old.peer("b").unwrap().thread.as_ref().unwrap()));
+}
+
+#[test]
+fn the_offer_follows_a_resumed_claude_to_its_new_id() {
+    let dir = TempDir::new().unwrap();
+    let old = before_quit(&dir);
+    let source = old.peer("a").unwrap().thread.clone().unwrap();
+    let mut room = reopened(&old, &["a"]);
+    room.nodes[0].ready = false;
+    room.nodes[0].pending_resume = true;
+    room.nodes[0].resume_source = Some(source.clone());
+    let hub = hub(&dir, Some(room));
+    view(&hub);
+    let new = id();
+    hub.followed("new-pty-a", None, Some(&new));
+    hub.end("new-pty-a"); // closed and resumed again before Recreate
+    hub.remember(WS);
+    assert!(file(&dir).contains(&new) && !file(&dir).contains(&source));
+    // Two tiles on the source: which one goes on is anybody's guess.
+    let mut room = reopened(&old, &["a", "a"]);
+    room.nodes[1].id = "twin".into();
+    room.nodes[0].ready = false;
+    room.nodes[0].pending_resume = true;
+    room.nodes[0].resume_source = Some(source.clone());
+    let dir = TempDir::new().unwrap();
+    let old = before_quit(&dir);
+    let source = old.peer("a").unwrap().thread.clone().unwrap();
+    room.nodes[0].thread = Some(source.clone());
+    room.nodes[0].resume_source = Some(source.clone());
+    room.nodes[1].thread = Some(source.clone());
+    let hub = self::hub(&dir, Some(room));
+    view(&hub);
+    hub.followed("new-pty-a", None, Some(&id()));
+    let rooms = hub.0.lock();
+    let saved = rooms[WS].saved.as_ref().unwrap();
+    assert!(saved.chats.iter().any(|c| c.conversation == source));
+}

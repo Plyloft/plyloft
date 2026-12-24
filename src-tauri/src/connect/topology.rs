@@ -48,6 +48,10 @@ struct Link {
     /// It was paused. Named in the offer, and never recreated.
     #[serde(default)]
     paused: bool,
+    /// In use until a CLI ended by itself. Kept for the next start, not on
+    /// offer now, and forgotten when the person closes a chat it joined.
+    #[serde(skip)]
+    held: bool,
 }
 #[derive(Serialize)]
 struct File<'a> {
@@ -391,6 +395,87 @@ impl Room {
         })
     }
 
+    /// Its CLI ended by itself: `/exit`, a crash, or the Mac shutting down
+    /// before Plyloft. Only the person closing the tile forgets its links.
+    pub(super) fn set_aside(&mut self, key: &str) {
+        let ids = self.conversations(key);
+        let Some(node) = self.nodes.iter().find(|p| p.id == key) else { return };
+        let pty = node.pty.clone();
+        if let Some(now) = self.team_now() {
+            let saved = self.saved.get_or_insert_with(Team::default);
+            for link in now.links {
+                let joined = ids.contains(&link.from) || ids.contains(&link.to);
+                if !joined || saved.links.iter().any(|l| l.pair(&link.from, &link.to)) {
+                    continue;
+                }
+                for chat in &now.chats {
+                    if chat.conversation != link.from && chat.conversation != link.to {
+                        continue;
+                    }
+                    match saved.chats.iter_mut().find(|c| c.conversation == chat.conversation) {
+                        Some(known) => known.clone_from(chat),
+                        None => saved.chats.push(chat.clone()),
+                    }
+                }
+                saved.links.push(Link { held: true, ..link });
+            }
+        }
+        self.ended.insert(pty, ids);
+        self.remove(key);
+    }
+
+    /// The person closed the chat, or it went on to another conversation. Its
+    /// links in use go, also those kept since a CLI ended. The offer stays:
+    /// reopening a chat with Connect can need its tile closed first.
+    pub(super) fn forget_chat(&mut self, pty: &str) -> bool {
+        let live = self.nodes.iter().find(|p| p.pty == pty).map(|p| p.id.clone());
+        let ids = match &live {
+            Some(key) => self.conversations(key),
+            None => match self.ended.remove(pty) {
+                Some(ids) => ids,
+                None => return false,
+            },
+        };
+        if let Some(key) = live {
+            self.remove(&key);
+        }
+        if let Some(team) = &mut self.saved {
+            team.links
+                .retain(|l| !(l.held && (ids.contains(&l.from) || ids.contains(&l.to))));
+        }
+        true
+    }
+
+    /// Whether this chat ended while in a conversation other than `session`.
+    pub(super) fn ended_elsewhere(&self, pty: &str, session: &str) -> bool {
+        self.ended.get(pty).is_some_and(|ids| !ids.iter().any(|id| id == session))
+    }
+
+    /// A resumed Claude goes on under a new ID, and so do its saved links.
+    /// Not while another tile holds the old one: which goes on is a guess.
+    pub(super) fn follow_copy(&mut self, old: &str, new: &str) {
+        let held = |id: &Option<String>| id.as_deref() == Some(old);
+        if self.nodes.iter().filter(|p| held(&p.thread) || held(&p.resume_source)).count() > 1 {
+            return;
+        }
+        let Some(team) = self.saved.as_mut() else { return };
+        if team.chats.iter().any(|c| c.conversation == new) {
+            return;
+        }
+        let ends = team.links.iter_mut().flat_map(|l| [Some(&mut l.from), Some(&mut l.to), l.tasks_to.as_mut()]);
+        for id in ends.flatten().chain(team.chats.iter_mut().map(|c| &mut c.conversation)) {
+            if id == old {
+                *id = new.to_owned();
+            }
+        }
+    }
+
+    pub(super) fn dismiss_team(&mut self) {
+        if let Some(team) = &mut self.saved {
+            team.links.retain(|l| l.held);
+        }
+    }
+
     /// The person took the role back. The saved links with this chat stay on
     /// offer as plain ones, so a later press can't return the mark or a tick.
     pub(super) fn forget_lead(&mut self, key: &str) {
@@ -441,11 +526,25 @@ impl Room {
         }
         team.chats
             .retain(|c| team.links.iter().any(|l| l.from == c.conversation || l.to == c.conversation));
-        let place = |id: &str| team.chats.iter().position(|c| c.conversation == id);
+        // What is held isn't offered, nor a chat that only it joins.
+        let shown: Vec<&Chat> = team
+            .chats
+            .iter()
+            .filter(|c| {
+                let joins = |l: &&Link| l.from == c.conversation || l.to == c.conversation;
+                team.links.iter().filter(|l| !l.held).any(|l| joins(&l))
+            })
+            .collect();
+        if shown.is_empty() {
+            self.saved = Some(team);
+            return;
+        }
+        let place = |id: &str| shown.iter().position(|c| c.conversation == id);
         self.team = Some(Offer {
             links: team
                 .links
                 .iter()
+                .filter(|l| !l.held)
                 .filter_map(|l| {
                     Some(OfferLink {
                         from: place(&l.from)?,
@@ -462,8 +561,7 @@ impl Room {
                     })
                 })
                 .collect(),
-            chats: team
-                .chats
+            chats: shown
                 .iter()
                 .map(|c| {
                     let (state, peer) = self.holder(c);
@@ -489,7 +587,8 @@ impl Room {
         let mut team = self.saved.clone().ok_or("The saved links are no longer available.")?;
         let at = self.holders(&team);
         let (now_open, rest): (Vec<Link>, Vec<Link>) = team.links.into_iter().partition(|l| {
-            l.usable()
+            !l.held
+                && l.usable()
                 && matches!((at.get(&l.from), at.get(&l.to)), (Some(a), Some(b))
                     if !self.edges.iter().any(|e| e.pair(a, b)))
         });
@@ -566,6 +665,7 @@ impl Room {
                     },
                     checks: !e.requirements.is_empty(),
                     paused: e.paused,
+                    held: false,
                 })
             })
             .collect();
@@ -599,6 +699,7 @@ impl Room {
                 let (from, to) = (current(&link.from), current(&link.to));
                 if from != to && !links.iter().any(|l| l.pair(&from, &to)) {
                     links.push(Link {
+                        held: false,
                         tasks_to: link.tasks_to.as_deref().map(current),
                         from,
                         to,

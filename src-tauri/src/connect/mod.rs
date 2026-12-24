@@ -68,6 +68,9 @@ pub(crate) struct Room {
     saved: Option<topology::Team>,
     #[serde(skip)]
     loaded: bool,
+    // Conversations of the tiles whose CLI ended by itself, by PTY.
+    #[serde(skip)]
+    ended: HashMap<String, Vec<String>>,
     #[serde(skip)]
     states: HashMap<String, (ChatState, i64)>,
 }
@@ -427,8 +430,11 @@ impl Room {
         // A link drawn during startup must not authorize the copy.
         self.invalidate(key);
         self.edges.retain(|e| e.from != key && e.to != key);
-        self.nodes[i].thread = Some(session.to_owned());
+        let old = self.nodes[i].thread.replace(session.to_owned());
         self.nodes[i].pending_resume = false;
+        if let Some(old) = old {
+            self.follow_copy(&old, session);
+        }
         self.changed();
         true
     }
@@ -724,7 +730,7 @@ impl Room {
                 if peer.provider != "Codex" || peer.pty != pty {
                     return Err("The Codex session has changed.".into());
                 }
-                self.remove(&id);
+                self.forget_chat(&pty);
                 return Ok(());
             }
             Action::Orchestrate { id, topic, links } => self.orchestrate(&id, &topic, links)?,
@@ -734,7 +740,7 @@ impl Room {
                 return Ok(());
             }
             Action::RestoreTeam => self.restore_team()?,
-            Action::DismissTeam => self.saved = None,
+            Action::DismissTeam => self.dismiss_team(),
             Action::RememberLinks { pty, to } => return self.remember_links(&pty, to),
             Action::RestoreLinks { id, target } => return self.restore_links(&id, &target),
             Action::DismissRestore { id } => return self.dismiss_restore(&id),
@@ -791,6 +797,7 @@ impl Room {
                     self.trials.clear();
                     self.restores.clear();
                     self.saved = None;
+                    self.ended.clear();
                     self.states.clear();
                     self.edges.clear();
                     self.items.clear();
@@ -1113,58 +1120,49 @@ impl Hub {
     }
 
     pub(crate) fn followed(&self, pty: &str, account: Option<&str>, session: Option<&str>) {
-        let mut moved = vec![];
-        for (ws, room) in self.0.lock().iter_mut() {
+        self.each_room(|room| {
             let before = room.version;
-            if let Some(key) = room
-                .nodes
-                .iter()
-                .find(|p| p.pty == pty)
-                .map(|p| p.id.clone())
-            {
-                if !session.is_some_and(|id| room.observe_claude(&key, account, id)) {
-                    room.remove(&key);
+            let key = room.nodes.iter().find(|p| p.pty == pty).map(|p| p.id.clone());
+            match (key, session) {
+                (Some(key), Some(id)) => {
+                    if !room.observe_claude(&key, account, id) {
+                        room.forget_chat(pty);
+                    }
                 }
+                // No conversation to name: the CLI may only be ending.
+                (Some(key), None) => room.set_aside(&key),
+                (None, Some(id)) if room.ended_elsewhere(pty, id) => return room.forget_chat(pty),
+                (None, _) => {}
             }
-            if room.version != before {
-                moved.push(ws.clone());
-            }
-        }
-        for ws in moved {
-            self.remember(&ws);
-        }
+            room.version != before
+        });
     }
 
     // A generation change revokes the old route even when the session
     // file cannot be updated. A stale event must never retire Claude.
     pub(crate) fn retire_codex(&self, pty: &str) {
-        let mut moved = vec![];
-        for (ws, room) in self.0.lock().iter_mut() {
-            if let Some(id) = room.nodes.iter()
-                .find(|p| p.pty == pty && p.provider == "Codex")
-                .map(|p| p.id.clone())
-            {
-                room.remove(&id);
-                moved.push(ws.clone());
-            }
-        }
-        for ws in moved {
-            self.remember(&ws);
-        }
+        self.each_room(|room| {
+            room.nodes.iter().any(|p| p.pty == pty && p.provider == "Codex") && room.forget_chat(pty)
+        });
     }
 
-    /// The chat was closed while Plyloft stays open, so its links go, also
-    /// from the saved ones. A quit calls `quitting` before it ends any chat.
+    /// The person closed the chat while Plyloft stays open. Also called when
+    /// the tile of a CLI that already ended goes (its terminal unmounts).
+    /// A quit calls `quitting` before it ends any chat.
     pub(crate) fn end(&self, pty: &str) {
+        self.each_room(|room| room.forget_chat(pty));
+    }
+    /// The CLI's process is gone. The person closed nothing.
+    fn ended(&self, ws: &str, key: &str) {
+        if let Some(room) = self.0.lock().get_mut(ws) {
+            room.set_aside(key);
+        }
+    }
+    /// Saves what changed after the room lock is released.
+    fn each_room(&self, mut change: impl FnMut(&mut Room) -> bool) {
         let mut moved = vec![];
         for (ws, room) in self.0.lock().iter_mut() {
-            if let Some(id) = room
-                .nodes
-                .iter()
-                .find(|p| p.pty == pty)
-                .map(|p| p.id.clone())
-            {
-                room.remove(&id);
+            if change(room) {
                 moved.push(ws.clone());
             }
         }

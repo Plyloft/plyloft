@@ -2264,8 +2264,11 @@ follow the project you're in, not your first card's.
   offer. Earlier messages, tasks and delegations never come back. A paused
   link and one with GitHub prerequisites are named but not recreated: create
   them again yourself. What you take back stays taken back, also in the links
-  still on offer. Closing a chat while Plyloft is open forgets its links, and
-  quitting keeps them. **Dismiss** forgets these links. Plyloft keeps them on this Mac
+  still on offer. Closing a chat’s terminal while Plyloft is open forgets the
+  links it was using. Quitting keeps them, also for a chat that had ended by
+  itself in a terminal you left open. Links still on offer stay until you
+  recreate them or choose **Dismiss**, which forgets them. Muting isn’t kept:
+  a chat you had muted comes back active. Plyloft keeps them on this Mac
   only, never in your project.
 - **Listening** means the session is waiting to receive one message. After
   delivery, ask it to listen again if needed. If a message is waiting for
