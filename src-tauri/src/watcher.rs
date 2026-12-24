@@ -516,6 +516,54 @@ mod tests {
     }
 
 
+    /// The load measure (docs: scripts/perf): 20,000 deletions, first in an
+    /// excluded folder, then of plain files the cache holds, with a project
+    /// of 20,000 other files. By hand, on a quiet machine:
+    /// `cargo test --lib watcher::tests::measure -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measure, run by hand"]
+    fn measure_twenty_thousand_deletions() {
+        const FILES: usize = 20_000;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for i in 0..FILES {
+            let folder = root.join(format!("src/m{}", i / 100));
+            if i % 100 == 0 {
+                std::fs::create_dir_all(&folder).unwrap();
+            }
+            std::fs::write(folder.join(format!("f{i}.rs")), b"x").unwrap();
+        }
+        let median = |mut rounds: Vec<f64>| {
+            rounds.sort_by(f64::total_cmp);
+            rounds[rounds.len() / 2]
+        };
+        let (mut scans, mut excluded, mut plain) = (vec![], vec![], vec![]);
+        for _ in 0..3 {
+            let started = Instant::now();
+            let mut cache = WorkspaceFileIds::scan(root);
+            scans.push(started.elapsed().as_secs_f64() * 1000.0);
+            let held = cache.cached_paths().len();
+
+            let started = Instant::now();
+            for i in 0..FILES {
+                cache.remove_path(&root.join(format!("target/debug/deps/o{i}.o")));
+            }
+            excluded.push(started.elapsed().as_secs_f64() * 1000.0);
+            assert_eq!(cache.cached_paths().len(), held);
+
+            let started = Instant::now();
+            for i in 0..FILES {
+                cache.remove_path(&root.join(format!("src/m{}/f{i}.rs", i / 100)));
+            }
+            plain.push(started.elapsed().as_secs_f64() * 1000.0);
+            assert_eq!(cache.cached_paths().len(), held - FILES);
+        }
+        println!(
+            "PERF {{\"name\":\"watcherDeletions\",\"files\":{FILES},\"scanMs\":{:.1},\"excludedMs\":{:.1},\"plainMs\":{:.1}}}",
+            median(scans), median(excluded), median(plain)
+        );
+    }
+
     #[test]
     fn a_rename_is_a_removal_of_the_old_name_and_a_creation_of_the_new() {
         use notify::event::{ModifyKind, RenameMode};

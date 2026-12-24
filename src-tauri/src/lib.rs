@@ -277,6 +277,8 @@ mod writer_queue;
 compile_error!("the `test-bridge` feature is for debug builds only; it must never reach a release");
 #[cfg(all(feature = "test-bridge", debug_assertions, any(target_os = "macos", windows)))]
 mod test_bridge;
+#[cfg(all(feature = "test-bridge", debug_assertions, any(target_os = "macos", windows)))]
+mod test_bridge_perf;
 
 use tauri::{DragDropEvent, Emitter, Manager, RunEvent, WindowEvent};
 use serde::Serialize;

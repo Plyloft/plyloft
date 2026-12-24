@@ -797,6 +797,7 @@ impl Server {
             "app_freeze" => self
                 .bridge_call("app.freeze", pick(args, &["what", "secs"]))
                 .map(text),
+            "app_perf" => self.bridge_call("app.perf", pick(args, &["action"])).map(text),
             "builder_inject_block" => self
                 .bridge_call("builder.injectBlock", pick(args, &["card", "lane", "kind", "resetsAt"]))
                 .map(text),
