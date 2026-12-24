@@ -152,16 +152,34 @@ export function lookSoon(ptyId: string): void {
   lastLook.delete(ptyId);
 }
 
+const STATUS_RETRY_MS = 4_000;
+const STATUS_TRIES = 30;
+/** One waiting retry per PTY: a later /status takes its place. */
+const statusRetries = new Map<string, ReturnType<typeof setTimeout>>();
+
 /** A local /status card can disambiguate a return to the same writer.
- *  Never apply its reply across another picker selection, restart or edit. */
-export async function checkResumedCodex(tile: Tile, statusSession: string): Promise<void> {
+ *  Never apply its reply across another picker selection, restart or edit.
+ *  Codex 0.180.0 can take about a minute to leave the earlier conversation's
+ *  file: the id shown stays good for this selection, so it is asked again. */
+export async function checkResumedCodex(tile: Tile, statusSession: string, tries = STATUS_TRIES): Promise<void> {
   const { ptyId, codexChange } = tile;
   if (!ptyId || tile.kind !== "codex" || !named(tile) || tile.cliSessionId || !codexChange || codexChange.freshSince != null) return;
   const got = await terminalTileTitle(ptyId, { ...codexChange, statusSession }).catch(() => null);
   const store = useTiles.getState();
   const current = store.getTileByPtyId(ptyId);
   if (!current || current.id !== tile.id || !named(current) || current.codexChange !== codexChange
-    || current.cliSessionId || got?.cliSessionId !== statusSession) return;
+    || current.cliSessionId) return;
+  if (got?.cliSessionId !== statusSession) {
+    // Another conversation proved by its file ends it.
+    clearTimeout(statusRetries.get(ptyId));
+    statusRetries.delete(ptyId);
+    if (!got?.cliSessionId && tries > 1) statusRetries.set(ptyId, setTimeout(() => {
+      statusRetries.delete(ptyId);
+      const now = useTiles.getState().getTileByPtyId(ptyId);
+      if (now && now.id === tile.id && now.codexChange === codexChange) void checkResumedCodex(now, statusSession, tries - 1);
+    }, STATUS_RETRY_MS));
+    return;
+  }
   store.setCliSession(tile.id, statusSession);
   if (got.title && !current.userName && !tile.userName) {
     store.setTitleLabel(tile.id, got.title, got.titleSource === "user" ? "user" : "auto");
@@ -190,6 +208,8 @@ export function stopTileTitlesForTests(): void {
   timer = null;
   lastLook.clear();
   transferChecks.clear();
+  statusRetries.forEach(clearTimeout);
+  statusRetries.clear();
   urgent.clear();
   movedByContinueOn.clear();
   busy = false;
