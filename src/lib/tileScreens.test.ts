@@ -444,6 +444,17 @@ assert.equal(bad.length, 0, "\n" + bad.join("\n"));
   const winLocal = "  Local  ctrl+x b cycle";
   assert.equal(isCodexStartScreen([...winHead, ...Array(9).fill(" "), winLocal, " ", ...winFoot]), true, "Windows 0.179.0 after /new");
   assert.equal(isCodexStartScreen([...winHead, winLocal, winLocal, ...winFoot]), false);
+  // The same screens are ready for a Compare pass (Windows walk 2026-12-24:
+  // refused on every new Codex tile until a first message by hand).
+  const proof = (rows: string[]) => boxProof("codex", rows).ready;
+  const winFresh = [...winHead, ...Array(3).fill(" "), ...logo, ...Array(4).fill(" "), winLocal, " ", ...winFoot];
+  assert.equal(proof(winFresh), true, "Windows 0.179.0, new tile");
+  assert.equal(proof([...head178, local, B, B, "› Ask Codex to do anything", B, ...winFoot.slice(2)]), true, "Mac, new tile");
+  assert.equal(proof([...winHead, winLocal, winLocal, ...winFoot]), false, "two hints are unknown");
+  assert.equal(proof([winLocal, " ", ...winFoot]), false, "the hint without its banner");
+  assert.equal(proof([...winHead, "• An answer", winLocal, " ", ...winFoot]), false);
+  assert.equal(proof([...winHead, "› Count to three", winLocal, " ", ...winFoot]), false);
+  assert.equal(proof([...winHead, "• Working (2s • esc to interrupt)", winLocal, " ", ...winFoot]), false);
   // Real, Mac walk 2026-12-24, Codex 0.180.0 after /new: dots move around the
   // box, also at the first column. A denser row or words there stay unknown.
   const snow = "⠁             ⠄                         ⠁               ⡀ ⠂ ⠄               ⠄  ⠈             ⠠";

@@ -630,6 +630,9 @@ const CODEX_FOOTER_MAX = 8;
  *  `■` line (`■ Conversation interrupted …`, an error). */
 const CODEX_TURN_END_ROW = /^\s*(?:─\s*)?Worked for (?:\d+h\s*)?(?:\d+m\s*)?\d+s\b|^\s*■\s/;
 const CODEX_BANNER_ROW = />_ OpenAI Codex\b/;
+/** The start screen's one hint above its box, from 0.178.0 (`ctrl+x` on
+ *  Windows). */
+const CODEX_LOCAL_HINT = /^\s+Local\s+(?:⌃x|ctrl\+x) b cycle\s*$/;
 /** Rows that are no content: blank, Codex 0.154's composer animation, its
  *  braille logo. */
 const CODEX_EMPTY_ROW = /^[\s·.•*+˙⠀-⣿]*$/;
@@ -681,7 +684,11 @@ export function codexBoxProof(screen: readonly string[]): BoxProof {
   const running = rows.some((r) => /esc to interrupt/i.test(r) || /^• (Working|Booting|Starting)\b/.test(r));
   let above = box - 1;
   while (above >= 0 && CODEX_EMPTY_ROW.test(rows[above])) above--;
-  const ended =
+  // Under that hint only the banner proves the start screen: a turn's end or
+  // a page scrolled away there is unknown.
+  const hinted = above >= 0 && CODEX_LOCAL_HINT.test(rows[above]);
+  if (hinted) do above--; while (above >= 0 && CODEX_EMPTY_ROW.test(rows[above]));
+  const ended = hinted ? above >= 0 && (CODEX_BANNER_ROW.test(rows[above]) || (above > 0 && CODEX_BANNER_ROW.test(rows[above - 1]))) :
     above < 0 ||
     CODEX_TURN_END_ROW.test(rows[above]) ||
     CODEX_BANNER_ROW.test(rows[above]) ||
@@ -858,7 +865,7 @@ export function codexScreenFacts(
     const row = read(i);
     if (CODEX_DOTS_ROW.test(row)) continue;
     if (localHint) return { turn, start: false };
-    if (/^\s+Local\s+(?:⌃x|ctrl\+x) b cycle\s*$/.test(row)) localHint = true;
+    if (CODEX_LOCAL_HINT.test(row)) localHint = true;
     else if (!/^[\s\u2800-\u28ff]*$/.test(row)) return { turn, start: false };
   }
   // Under the box only its footer: an answer row there means that `›` row is a
