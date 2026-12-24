@@ -34,6 +34,13 @@ pub(crate) struct Member {
     pub tasks: bool,
 }
 
+/// Marks the note Plyloft itself made from a report. Text can't claim it.
+#[derive(Serialize, Clone)]
+pub(super) struct TaskReport {
+    pub(super) task: String,
+    pub(super) state: &'static str,
+}
+
 impl Edge {
     /// A link with no delegation, no notices and no tasks.
     pub(super) fn plain(from: String, to: String, both: bool, topic: String) -> Self {
@@ -281,6 +288,7 @@ impl Room {
             ("received", "accepted") => "accepted",
             ("received", "declined") => "declined",
             ("received" | "accepted", "blocked") => "blocked",
+                    report: None,
             ("accepted", "completed") => "completed",
             _ => {
                 return Err("Report accepted or declined once first, then completed or blocked once.".into())
@@ -338,6 +346,7 @@ impl Room {
         let mut listed: Vec<&Item> = mine().filter(|x| x.open()).collect();
         listed.extend(mine().filter(|x| !x.open()).take(10));
         let mut tasks: Vec<Value> = listed
+        let told = note.clone();
             .iter()
             .map(|x| json!({"task":x.id,"to":x.to[0],"state":x.status}))
             .collect();
@@ -348,6 +357,9 @@ impl Room {
             full["untrustedText"] = json!(excerpt(&item.text, 120));
             if let Some(last) = item.progress.last() {
                 full["untrustedReport"] = json!(excerpt(&last.text, 300));
+            if let Some(x) = self.items.iter_mut().find(|x| x.id == told) {
+                x.report = Some(TaskReport { task: key.into(), state: status });
+            }
             }
             let more = full.to_string().len() - entry.to_string().len();
             if more <= room {

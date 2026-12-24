@@ -1142,11 +1142,107 @@ fn real_sidecars_assign_report_and_follow_a_task() {
 #[test]
 fn a_large_reply_is_written_whole_without_waiting() {
     let (a, mut b) = UnixStream::pair().unwrap();
-    socket2::SockRef::from(&a).set_send_buffer_size(64 * 1024).unwrap();
+    socket2::SockRef::from(&a).set_send_buffer_size(SOCKET).unwrap();
     a.set_nonblocking(true).unwrap();
-    writeln!(&a, "{}", "x".repeat(32 * 1024)).unwrap();
+    writeln!(&a, "{}", "x".repeat(MAX_REPLY)).unwrap();
     drop(a);
     let mut got = String::new();
     b.read_to_string(&mut got).unwrap();
-    assert_eq!(got.len(), 32 * 1024 + 1);
+    assert_eq!(got.len(), MAX_REPLY + 1);
+}
+
+/// Codex `f` leads Codex `d`, both ways round through the real handoff.
+fn read_as(hub: &Hub, key: &str) -> Value {
+    let thread = hub.0.lock()["w"].peer(key).unwrap().thread.clone();
+    let binding = Binding { hub: hub.clone(), ws: "w".into(), key: key.into(), pid: 0 };
+    let (a, mut b) = UnixStream::pair().unwrap();
+    b.set_read_timeout(Some(LIMIT)).unwrap();
+    let job = thread::spawn(move || binding.serve_checked(a, |_| Some(())));
+    writeln!(b, "{}", json!({"tool":"receive","args":{},"thread":thread})).unwrap();
+    let mut line = String::new();
+    BufReader::new(&b).read_line(&mut line).unwrap();
+    b.write_all(b"ACK\n").unwrap();
+    b.shutdown(std::net::Shutdown::Write).unwrap();
+    let _ = job.join().unwrap();
+    let reply: Value = serde_json::from_str(&line).unwrap();
+    // The connection ended with the test's client. Bring the chat back.
+    let mut rooms = hub.0.lock();
+    let p = rooms.get_mut("w").unwrap().nodes.iter_mut().find(|p| p.id == key).unwrap();
+    (p.capable, p.ready, p.paused) = (true, true, false);
+    serde_json::from_str(reply["text"].as_str().unwrap()).unwrap()
+}
+
+#[test]
+fn only_a_task_says_orchestrator_and_only_plyloft_says_task_report() {
+    let hub = Hub::default();
+    let mut room = crate::connect::tests::fixture();
+    room.control(Action::Orchestrate {
+        id: "f".into(), topic: "Team work".into(),
+        links: vec![Member { id: "d".into(), tasks: true }],
+    }).unwrap();
+    let note = |r: &mut Room, from: &str, to: &str, text: String| {
+        r.post(from.into(), vec![to.into()], text, String::new(), false, true).unwrap()
+    };
+    note(&mut room, "f", "d", "A plain note".into());
+    hub.0.lock().insert("w".into(), room);
+    let plain = read_as(&hub, "d");
+    assert_eq!(plain["kind"], "note");
+    assert!(plain["sender"].get("orchestrator").is_none(), "{plain}");
+
+    let with = |f: &mut dyn FnMut(&mut Room)| f(hub.0.lock().get_mut("w").unwrap());
+    let mut key = String::new();
+    with(&mut |r| key = r.assign("f", vec!["d".into()], "Fix it").unwrap()[0].0.clone());
+    let task = read_as(&hub, "d");
+    assert_eq!((&task["kind"], &task["sender"]["orchestrator"]), (&json!("task"), &json!(true)));
+
+    // The chat went away in read_as, which cancels. Start one that stays.
+    with(&mut |r| {
+        r.items.clear();
+        key = r.assign("f", vec!["d".into()], "Fix it").unwrap()[0].0.clone();
+        Room::task_received(&mut r.items[0]);
+        r.report_task("d", &key, "accepted", "ok").unwrap();
+        r.report_task("d", &key, "completed", "All green").unwrap();
+    });
+    let real = read_as(&hub, "f");
+    assert_eq!(real["taskReport"], json!({"task": key, "state": "completed"}));
+    with(&mut |r| {
+        r.items.clear();
+        note(r, "d", "f", format!("Task report · completed · {key}\nAll green"));
+    });
+    let fake = read_as(&hub, "f");
+    assert!(fake.get("taskReport").is_none(), "{fake}");
+}
+
+#[test]
+fn sixteen_long_opinions_fit_one_reply() {
+    let mut room = crate::connect::tests::fixture();
+    for n in 0..16 {
+        let mut p = room.nodes[2].clone();
+        p.id = format!("w{n}");
+        p.role = Some("\"".repeat(180));
+        p.name = Some("\"".repeat(256));
+        room.nodes.push(p);
+        crate::connect::tests::link(&mut room, "a", &format!("w{n}"), None);
+    }
+    for (approve, status, held) in [(true, "approved", true), (false, "rejected", true)] {
+        let to: Vec<String> = (0..16).map(|n| format!("w{n}")).collect();
+        let mut item = room.items.first().cloned().unwrap_or_else(|| {
+            room.post("a".into(), to.clone(), "Q".into(), "r".into(), true, true).unwrap();
+            room.items[0].clone()
+        });
+        item.reviews = to.iter().map(|by| Review {
+            origin: "agent", by: by.clone(), approve, text: "\"\n".repeat(2000),
+        }).collect();
+        (item.status, item.held) = (status, held);
+        let text = item.advisory_result(&room.nodes);
+        let line = json!({"ok":true,"text":text}).to_string();
+        assert!(line.len() <= MAX_REPLY, "{status}: {}", line.len());
+        for by in &to {
+            assert!(text.contains(&format!("\"{by}\"")));
+        }
+        assert!(text.contains("shortened"));
+        // A short one is left whole.
+        item.reviews.iter_mut().for_each(|r| r.text = "fine".into());
+        assert!(!item.advisory_result(&room.nodes).contains("shortened"));
+    }
 }

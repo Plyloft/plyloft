@@ -16,7 +16,7 @@ mod team;
 mod topology;
 use evidence::{Evidence, Requirement};
 use restore::RestoreOffer;
-use team::{ChatState, Member};
+use team::{ChatState, Member, TaskReport};
 #[cfg(test)]
 mod tests;
 #[cfg(target_os = "macos")]
@@ -149,6 +149,7 @@ struct Item {
     reason: Option<String>,
     evidence: Vec<Evidence>,
     progress: Vec<Progress>,
+    report: Option<TaskReport>,
     #[serde(skip)]
     reportable: bool,
     id: String,
@@ -599,6 +600,7 @@ impl Room {
                 reason: None,
                 evidence,
                 progress: vec![],
+                report: None,
                 reportable: false,
                 id: key.clone(),
                 from,
