@@ -3,7 +3,8 @@ use notify_debouncer_full::file_id::{get_file_id, FileId};
 use notify_debouncer_full::{new_debouncer_opt, DebounceEventResult, Debouncer, FileIdCache};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Bound;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -50,19 +51,31 @@ fn skips_in_cache(name: &std::ffi::OsStr) -> bool {
 /// Events under those directories are dropped anyway (`has_noisy_segment`),
 /// so their ids are never needed. This cache skips them, and never follows a
 /// link out of the workspace.
+///
+/// The paths are kept in order: a folder's own come right after it, so a
+/// removal goes straight to them instead of reading every path held — one
+/// path for a file, its subtree for a folder.
 pub struct WorkspaceFileIds {
     root: PathBuf,
-    paths: HashMap<PathBuf, FileId>,
+    paths: BTreeMap<PathBuf, FileId>,
 }
 
 impl WorkspaceFileIds {
     pub fn scan(root: &Path) -> Self {
         let mut cache = Self {
             root: root.to_path_buf(),
-            paths: HashMap::new(),
+            paths: BTreeMap::new(),
         };
         cache.add_path(root);
         cache
+    }
+
+    /// Whether the cache keeps `path`: inside the workspace, and under no
+    /// skipped folder — judged from the workspace down, so one that itself
+    /// lives in a `build/` is kept. What is never added needs no removal.
+    fn keeps(&self, path: &Path) -> bool {
+        path.strip_prefix(&self.root)
+            .is_ok_and(|relative| !relative.components().any(|c| skips_in_cache(c.as_os_str())))
     }
 
     #[cfg(test)]
@@ -77,10 +90,7 @@ impl FileIdCache for WorkspaceFileIds {
     }
 
     fn add_path(&mut self, path: &Path) {
-        let Ok(relative) = path.strip_prefix(&self.root) else {
-            return;
-        };
-        if relative.components().any(|c| skips_in_cache(c.as_os_str())) {
+        if !self.keeps(path) {
             return;
         }
         let walk = walkdir::WalkDir::new(path)
@@ -96,7 +106,19 @@ impl FileIdCache for WorkspaceFileIds {
     }
 
     fn remove_path(&mut self, path: &Path) {
-        self.paths.retain(|p, _| !p.starts_with(path));
+        if !self.keeps(path) {
+            return;
+        }
+        self.paths.remove(path);
+        loop {
+            let after = (Bound::Excluded(path), Bound::Unbounded);
+            let Some((next, _)) = self.paths.range::<Path, _>(after).next() else { return };
+            if !next.starts_with(path) {
+                return;
+            }
+            let next = next.clone();
+            self.paths.remove(&next);
+        }
     }
 
     fn rescan(&mut self) {
@@ -515,6 +537,62 @@ mod tests {
         assert!(cached.contains(&root.join("src/lib.rs")));
     }
 
+
+    #[test]
+    fn a_removal_takes_the_path_and_what_is_under_it_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        // Under a folder named like a skipped one: judged from the root down.
+        let root = &dir.path().join("target/app");
+        // Names that sort around `src/` and `src/a` without being under them.
+        for file in ["src/a", "src/a.rs", "src/a-b/c.rs", "src/a b.rs", "src/deep/one/two.rs", "src.rs", "src-tauri/lib.rs", "srd/x.rs"] {
+            touch(&root.join(file));
+        }
+        let mut cache = WorkspaceFileIds::scan(root);
+        let mut expected = cache.cached_paths();
+        assert!(expected.contains(&root.join("src/deep/one/two.rs")));
+
+        let mut gone = |cache: &mut WorkspaceFileIds, path: PathBuf| {
+            cache.remove_path(&path);
+            expected.retain(|p| !p.starts_with(&path));
+            assert_eq!(cache.cached_paths(), expected, "{}", path.display());
+        };
+        gone(&mut cache, root.join("src/a")); // a file
+        gone(&mut cache, root.join("src/never-there.rs"));
+        gone(&mut cache, root.join("node_modules/react")); // never held
+        gone(&mut cache, dir.path().join("elsewhere"));
+        gone(&mut cache, root.join("src/deep")); // a folder, whole
+        gone(&mut cache, root.join("src"));
+        assert!(cache.cached_paths().contains(&root.join("src-tauri/lib.rs")));
+        gone(&mut cache, root.clone());
+        assert!(cache.cached_paths().is_empty());
+    }
+
+    #[test]
+    fn a_renamed_file_or_folder_keeps_its_id_under_the_new_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        touch(&root.join("src/old/a.rs"));
+        touch(&root.join("target/out.o"));
+        let mut cache = WorkspaceFileIds::scan(root);
+        let id = *cache.cached_file_id(&root.join("src/old/a.rs")).unwrap();
+
+        // As the debouncer does: the old name goes, the new one is read.
+        std::fs::rename(root.join("src/old"), root.join("src/new")).unwrap();
+        cache.remove_path(&root.join("src/old"));
+        cache.add_path(&root.join("src/new"));
+        assert!(cache.cached_file_id(&root.join("src/old/a.rs")).is_none());
+        assert_eq!(cache.cached_file_id(&root.join("src/new/a.rs")), Some(&id));
+
+        // Into a skipped folder: gone. Out of one: held from now on.
+        std::fs::rename(root.join("src/new"), root.join("target/new")).unwrap();
+        cache.remove_path(&root.join("src/new"));
+        cache.add_path(&root.join("target/new"));
+        assert!(!cache.cached_paths().iter().any(|p| p.ends_with("a.rs")));
+        std::fs::rename(root.join("target/new"), root.join("back")).unwrap();
+        cache.remove_path(&root.join("target/new"));
+        cache.add_path(&root.join("back"));
+        assert_eq!(cache.cached_file_id(&root.join("back/a.rs")), Some(&id));
+    }
 
     /// The load measure (docs: scripts/perf): 20,000 deletions, first in an
     /// excluded folder, then of plain files the cache holds, with a project
