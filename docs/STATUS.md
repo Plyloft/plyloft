@@ -11,6 +11,8 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 ## v1.184.0 — Keep track of your chats when you switch or reopen them
 
+**State.** Released on 2026-12-24 for manual installation on Apple Silicon Macs. Windows downloads and both automatic update channels stay on 1.181.0 pending Windows validation.
+
 **Why.** A resumed Codex chat could keep a generic title. Quitting just after moving a Claude chat could make the new copy hard to find. See [Codex Reopen](plans/CODEX_REOPEN.md) and [Connect](plans/CONNECT.md).
 
 **What.**
@@ -19,11 +21,11 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - **Screenshots on Mac.** Drag a floating screenshot into a terminal before the saved file appears. Dropping inserts a path and leaves sending up to you.
 - **Connect.** You can go back before confirming a rejection. Renaming a chat keeps the same request available. Opening a notification checks that the original conversation is still there.
 
-**Verification.** The release highlights check passed for this local candidate. The owner still needs to accept the packaged Mac build. The Windows VM walk and updater promotion remain separate.
+**Verification.** The release highlights check passed. The Windows VM walk and updater promotion remain separate.
 
 ## v1.183.0 — Arrange your terminals and pick up where you left off
 
-**State.** Local candidate for manual installation on Apple Silicon. Windows and both automatic update channels stay on 1.181.0.
+**State.** Released on 2026-12-22 for manual installation on Apple Silicon Macs. Windows and both automatic update channels stay on 1.181.0.
 
 **Why.** Identifying several chats in the same folder and finding the one waiting for a reply took extra steps. See [Codex Reopen](plans/CODEX_REOPEN.md) and [Connect continuity](plans/CONNECT_CONTINUITY.md).
 

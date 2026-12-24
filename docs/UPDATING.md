@@ -65,14 +65,14 @@ the first `Plyloft_<version>_aarch64.dmg`:
 The CI release workflow currently builds Apple Silicon only. To build manually on any Mac:
 
 ```bash
-cd ~/code/atelier
+cd ~/code/plyloft
 git pull
 npm install
 source $HOME/.cargo/env
 npm run tauri build
 ```
 
-Then drag `src-tauri/target/release/bundle/macos/Atelier.app` to `/Applications`.
+Then drag `src-tauri/target/release/bundle/macos/Plyloft.app` to `/Applications`.
 
 This is also the right escape hatch if a release breaks the auto-updater — you can always rebuild from a known-good tag.
 
