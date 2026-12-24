@@ -4,13 +4,13 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
-/** Every name lands in exactly one group. Neighbours (one module's tests,
+/** Every name lands in exactly one group, once: `--exact` runs a
+ *  test that carries `#[test]` twice only once. Neighbours (one module's tests,
  *  often the slow ones) are dealt to different groups. */
 export function group(names, index, total) {
   if (!Number.isInteger(total) || total < 1 || !Number.isInteger(index) || index < 1 || index > total)
     throw Error('Group must be 1 to ' + total);
-  if (new Set(names).size !== names.length) throw Error('Two tests share a name');
-  return [...names].sort().filter((_, i) => i % total === index - 1);
+  return [...new Set(names)].sort().filter((_, i) => i % total === index - 1);
 }
 
 /** The names of `--list --format terse`. */
@@ -28,10 +28,12 @@ export function batches(names, limit = 28000) {
   return out;
 }
 
-/** Whether the run's own total is every test asked for, none failed. */
+/** Whether the run's own total, the last one printed (a test may start this
+ *  program again for a child), is every test asked for, none failed. */
 export function complete(output, asked) {
-  const rows = [...output.matchAll(/^test result: ok\. (\d+) passed; 0 failed; (\d+) ignored;/gm)];
-  return rows.length === 1 && Number(rows[0][1]) + Number(rows[0][2]) === asked;
+  const last = output.trimEnd().split(/\r?\n/).at(-1);
+  const total = /^test result: ok\. (\d+) passed; 0 failed; (\d+) ignored;/.exec(last);
+  return !!total && Number(total[1]) + Number(total[2]) === asked;
 }
 
 function main() {

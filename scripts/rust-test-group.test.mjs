@@ -10,9 +10,9 @@ test('the groups hold every test once', () => {
     assert.ok(Math.max(...all.map(g => g.length)) - Math.min(...all.map(g => g.length)) <= 1);
   }
 });
-test('a wrong group or a repeated name stops the run', () => {
+test('a wrong group stops the run and a repeated name is asked for once', () => {
   for (const [i, n] of [[0, 4], [5, 4], [1, 0], [NaN, 4], [1.5, 4]]) assert.throws(() => group(names, i, n));
-  assert.throws(() => group(['a', 'a'], 1, 1));
+  assert.deepEqual(group(['b', 'a', 'b'], 1, 1), ['a', 'b']);
 });
 test('batches keep every name under the limit', () => {
   const all = batches(names, 1000);
@@ -26,6 +26,8 @@ test('a run that skipped, lost or failed a test is not complete', () => {
   assert.equal(complete(row(8, 0, 2), 10), true);
   assert.equal(complete(row(8, 0, 1), 10), false);
   assert.equal(complete(row(9, 1, 0), 10), false);
+  assert.equal(complete(row(1, 0, 0) + 'test b ... ok\n\n' + row(8, 0, 2) + '\n', 10), true, 'a child printed its own total first');
+  assert.equal(complete(row(8, 0, 2) + 'test b ... ', 10), false, 'cut short');
   assert.equal(complete('', 10), false);
   assert.equal(complete('', 0), false);
 });
