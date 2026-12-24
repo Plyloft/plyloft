@@ -1,3 +1,4 @@
+import { isWindows } from "../../lib/platform";
 import { connectRows, useConnectAttention } from "../../store/connectAttention";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Tile } from "../../store/tileStore";
@@ -493,7 +494,9 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
                   {tile.cliSessionId
                     ? "The conversation is identified. Previous links are closed. "
                     : tile.connectResumePty === tile.ptyId
-                      ? "The previous links are closed. The name may take a minute to appear. "
+                      ? isWindows()
+                        ? "The previous links are closed. Reopen may ask you to choose this chat. "
+                        : "The previous links are closed. Type /status in this terminal. If tabs appear, open Session with the right arrow. "
                       : "The previous links are closed. Start the new conversation before resuming it. "}
                   To reconnect, close this terminal when ready, then choose New → Resume… and create new links.
                 </span>

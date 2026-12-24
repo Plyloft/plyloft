@@ -1595,7 +1595,7 @@ export type TileTitle = {
 
 export type CodexChange = { generation: number; freshSince?: number };
 
-export function terminalTileTitle(ptyId: string, change?: CodexChange, invalidateOnly?: boolean) {
+export function terminalTileTitle(ptyId: string, change?: CodexChange & { statusSession?: string }, invalidateOnly?: boolean) {
   return invoke<TileTitle | null>("terminal_tile_title", { ptyId, ...change, ...(invalidateOnly ? { invalidateOnly } : {}) });
 }
 
@@ -1644,7 +1644,7 @@ export type TerminalSession = {
 };
 
 /** QoL 1.168 (block 4, D11): by workspace, the Claude and Codex sessions open
- *  when Plyloft last quit, in the order they were opened — the offer to
+ *  when Plyloft last quit, in saved grid order when available — the offer to
  *  reopen them, never automatic. Read once at launch. */
 export function terminalReopenOffers() {
   return invoke<Record<string, TerminalSession[]>>("terminal_reopen_offers");
@@ -1686,6 +1686,7 @@ export function terminalSessionsHistoryAll() {
 /** Terminals block P4: a conversation of the project folder, for Resume…:
  *  its name and when it was last written, never what was said. */
 export type TerminalConversation = {
+  earlierAccountCopy?: boolean; // Display only. Each copy remains independently resumable.
   kind: "claude" | "codex";
   cliSessionId: string;
   title: string | null;
@@ -1694,8 +1695,7 @@ export type TerminalConversation = {
   /** A tile of this workspace runs it now. */
   live: boolean;
   livePtyId?: string;
-  /** QoL 1.168: its first message's short title, when the name shown is
-   *  another — two of the same name can be told apart. */
+  /** Short opening when it differs from the title, to distinguish homonyms. */
   opening?: string;
   /** 1.174.0 walk G3b: the copy's folder it ran in, for a conversation of
    *  one of the project's copies; absent for the project folder's own. */
@@ -1737,8 +1737,8 @@ export function tileScreenBlock(text: string) {
   return invoke<TileBlock | null>("tile_screen_block", { text });
 }
 
-export function ptyWrite(id: string, data: Uint8Array) {
-  return invoke<void>("pty_write", { id, data: Array.from(data) });
+export function ptyWrite(id: string, data: Uint8Array, automaticRename?: boolean) {
+  return invoke<void>("pty_write", { id, data: Array.from(data), ...(automaticRename ? { automaticRename } : {}) });
 }
 
 export function ptyResize(id: string, cols: number, rows: number) {

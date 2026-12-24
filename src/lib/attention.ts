@@ -331,7 +331,7 @@ const CODEX_APPROVAL = /(allow|approve|run this command|apply this patch)[^\n]*\
  * only leaves the label at plain "wants-you".
  */
 export function matchesCodexPromptBox(tailText: string): boolean {
-  if (!tailText) return false;
+  if (!tailText || codexStatusPanel(tailText)) return false;
   if (codexComposerEscaped(tailText)) return false;
   return (
     CODEX_HINT.test(tailText) ||
@@ -416,8 +416,13 @@ const CODEX_NOT_AT_COMPOSER =
 // the last composer, never a choice or a title from the transcript alone.
 function codexMenuAboveComposer(rows: readonly string[], chevron: number): boolean {
   if (chevron <= 0) return false;
-  const above = rows.slice(Math.max(0, chevron - 6), chevron).join(" ").replace(/\s+/g, " ").trim();
-  return /(?:^| )↑↓ choose · enter select · esc dismiss · type to continue$/i.test(above);
+  // xterm reflow can split even "dismiss" into "dism" and "iss".
+  // Require the complete control line immediately before the composer.
+  const above = rows.slice(Math.max(0, chevron - 6), chevron).join("\n");
+  const start = above.lastIndexOf("↑↓");
+  if (start < 0 || (start > 0 && !/\s/.test(above[start - 1]))) return false;
+  return above.slice(start).replace(/\s+/g, "").toLowerCase() ===
+    "↑↓choose·enterselect·escdismiss·typetocontinue";
 }
 
 /** The settled rows `matchesCodexComposerIdle` judges — what a refusal logs,
@@ -441,8 +446,11 @@ export function codexComposerRows(tailText: string): string[] {
  * mid-turn and the dictated text waits in the composer, unsent.
  */
 export function matchesCodexComposerIdle(tailText: string): boolean {
-  if (!tailText) return false;
-  const lines = codexComposerRows(tailText);
+  if (!tailText || codexStatusPanel(tailText)) return false;
+  // Keep the normal 12-row check. A wrapped prompt can occupy eight
+  // rows, leaving fewer than six for the picker immediately above it.
+  const rows = settledTail(tailText.split("\n"), 14);
+  const lines = rows.slice(-12);
   if (lines.some((line) => CODEX_NOT_AT_COMPOSER.test(line))) return false;
   let chevron = -1;
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -451,10 +459,29 @@ export function matchesCodexComposerIdle(tailText: string): boolean {
       break;
     }
   }
-  if (chevron < 0 || CODEX_CHOICE_LINE.test(lines[chevron]) || codexMenuAboveComposer(lines, chevron)) return false;
+  if (chevron < 0 || CODEX_CHOICE_LINE.test(lines[chevron]) || codexMenuAboveComposer(rows, chevron + rows.length - lines.length)) return false;
   // Composer, a spacer and the footer sit at the bottom; a few more rows
   // cover a multi-line draft.
   return lines.length - chevron <= 8;
+}
+
+// Codex 0.179 /status replaces the composer with a tabbed view. A
+// previous prompt can still be visible above it. Only a current footer
+// protects input, even if xterm split a word across rows.
+export function codexStatusPanel(tail: string): boolean {
+  if (!tail.includes("←") && !/Session\s+status/i.test(tail)) return false;
+  const footer = settledTail(tail.split("\n"), 8).join("").toLowerCase()
+    .replace(/[\s│┃]/g, "").replace(/[╰└]─+[╯┘]$/, "");
+  if (/←.{0,3}→tabs·.{0,150}·escclose$/.test(footer)) return true;
+
+  // Compact layouts can omit the dots, use a separate key for All or
+  // wrap a shortcut. Keep the action order and the end of screen strict.
+  const keys = footer.replace(/[·•]/g, "");
+  if (/←.{0,3}→tabs↑.{0,3}↓selectc?copy(?:a?all|value)?u?usage(?:settings)?escclose$/.test(keys)) return true;
+  // With the full status header, require the four remaining actions
+  // together. The key for switching tabs may be clipped or omitted.
+  if (!/selectc?copya?allu?usage(?:settings)?(?:esc)?close$/.test(keys)) return false;
+  return tail.replace(/[\s│┃]/g, "").toLowerCase().includes("sessionstatusoverviewconfigurationsession");
 }
 
 /** Codex's transcript search bar, drawn under its composer: `Find: <query>`
@@ -477,6 +504,7 @@ const CODEX_FIND_FOOTER_BELOW = 3;
  */
 export function codexOverlayOpen(tailText: string): boolean {
   if (!tailText) return false;
+  if (codexStatusPanel(tailText)) return true;
   // The settled rows end at the screen's last row with text: the footer.
   const rows = codexComposerRows(tailText);
   const last = rows.length - 1;
@@ -759,6 +787,7 @@ const NUMBERED_CHOICE_ROW = /^[\s│|]*(?:[›❯]\s*)?\d+\.\s/;
  */
 export function choiceMenuInView(vendor: string, tailText: string): boolean {
   if (!tailText) return false;
+  if (vendor === "codex" && codexStatusPanel(tailText)) return true;
   const chevronLine = vendor === "codex" ? CODEX_COMPOSER_LINE : vendor === "claude" ? CLAUDE_CHEVRON_LINE : null;
   const choiceLine = vendor === "codex" ? CODEX_CHOICE_LINE : CLAUDE_CHOICE_LINE;
   if (!chevronLine) return false;

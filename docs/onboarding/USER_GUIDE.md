@@ -1293,16 +1293,27 @@ session. When several conversations have the same name, **Resume…**
 numbers them in the order shown. **Most recent** appears only if one was
 used later than the others. Check the account and time before pressing
 Enter on the focused row.
+
+When Claude copies a chat to another account, **Resume…** shows the
+latest copy first. Use **Show earlier copies** to see previous versions
+and choose one by account and date. If Plyloft cannot confirm the transfer,
+it keeps both conversations in the list.
+
 Plyloft also sends `/rename <your name>` at an idle, empty prompt.
 If you quit with a draft in the prompt, the CLI can still show its older name
 after reopening. Plyloft keeps your edit. A fresh conversation after `/clear`
 and a restart with Continue keep the name. A different named conversation
 selected with `/resume` keeps its own. If you select a row in Codex's
 `/resume` list or start over with `/new` after a turn, the header can
-temporarily show **Conversation unconfirmed** or **New conversation**
-beside the terminal name. On Mac, when Plyloft can identify
-a different conversation in that terminal, it looks up its name. If it
-cannot, use **New → Resume…** to choose the conversation when reopening.
+show **New conversation** while waiting for the first message. For a resumed
+chat that Plyloft cannot identify yet, the header shows **Check chat with
+/status → Session** on Mac or **Reopen may ask you to choose this chat** on Windows.
+You can keep working. A name you set with the pencil identifies the terminal
+but cannot tell Plyloft which conversation to reopen. On Mac, after selecting
+a conversation in Codex, type `/status` at its empty prompt and press Enter
+to help Plyloft check it. If Codex shows tabs, use the right arrow to select
+**Session**. Press Esc to return to the prompt. If the notice stays, choose the chat from history
+the next time you use **Reopen**.
 Choose **Use the automatic name**
 beside the pencil to go back to the conversation's title. Claude itself keeps showing the last name in its own
 prompt border. Its header says what it is doing in a card's words:
@@ -1348,8 +1359,8 @@ and shift the others along, or press **Esc** to cancel. You can also focus
 the title with **Tab** and use the arrow keys, **Home** or **End**.
 Connect numbers and links stay with their sessions. Return to the full grid
 to reorder. After a normal quit, **Reopen** keeps the relative order of the
-Claude and Codex conversations it can identify. Choose unmatched chats
-separately. You create new links yourself after a restart.
+Claude and Codex conversations. For a chat you choose from history during
+Reopen, Plyloft uses its previous position relative to the other reopened chats. You create new links yourself after a restart.
 When Compare groups two pairs in Auto, close Compare or choose a fixed layout
 to arrange the tiles yourself.
 
@@ -1395,7 +1406,7 @@ quit: A, B and 1 more."; the tooltip lists them all) with **Reopen it** (or
 conversation up. If Plyloft cannot tell which conversation was open in a
 Codex terminal, **Choose conversation…** lets you select it from the project’s
 history. **Reopen 3 and choose…**, for example, reopens three known sessions
-first. Check the name and last activity before choosing. Cancel leaves the
+first. Check the name and last activity before choosing the fourth. Cancel leaves the
 choice available in Terminals. To open a past conversation directly, use
 **New → Resume…**. **Not now** puts the line away, and so does opening or
 starting any session in that project; **History › Sessions** and Resume…
@@ -2112,6 +2123,8 @@ follow the project you're in, not your first card's.
   temporary and can change when you reopen the app.
   When you zoom out, cards keep the name, provider and status visible.
   Hover over a title for details or select a link to read its activity.
+  When a link says **Your decision**, select it and choose **Review pending
+  request** to read the question and the replies before you decide.
   The arrow in the middle shows the direction of the pending exchange
   or the last message. A lime trace follows each open request or unread
   message from its sender. It alternates when both chats have sent one.

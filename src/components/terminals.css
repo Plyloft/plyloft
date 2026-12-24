@@ -81,6 +81,37 @@
   text-overflow: ellipsis;
 }
 
+/* Keep recovery instructions out of the draggable title and separate
+   from the folder warning. A native disclosure works with the keyboard. */
+.tile-reopen-help {
+  grid-column: 1 / -1;
+  order: 2;
+  min-width: 0;
+  color: var(--muted);
+  font-weight: 400;
+  padding-block: var(--space-xs);
+}
+.tile-reopen-help summary {
+  cursor: pointer;
+  width: fit-content;
+  max-width: 100%;
+  color: var(--fg);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.tile-reopen-help summary:is(:hover, :focus-visible),
+.tile-reopen-help[open] summary {
+  color: var(--fg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.tile-reopen-help div {
+  padding-top: var(--space-xs);
+  max-width: 64ch;
+  line-height: 1.5;
+}
+.tile-reopen-help code { color: var(--fg); user-select: text; }
+
 /* Expand/restore, close and rename: 22 px icon buttons. */
 .tile-icon-btn {
   display: inline-flex;
@@ -667,6 +698,9 @@
 }
 
 .terminal-drop-hint > span {
+  max-width: 90%;
+  white-space: pre-line;
+  text-align: center;
   padding: var(--space-sm) var(--space-md);
   background: var(--raised);
   border: 1px solid var(--border-strong);
@@ -1215,6 +1249,24 @@
 }
 
 /* Terminals block P4: New › Resume…'s list of conversations. */
+.resume-copies {
+  margin-bottom: var(--space-sm);
+}
+.resume-copies button {
+  background: transparent;
+  border: none;
+  padding: var(--space-xs) 0;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.resume-copies button:focus-visible {
+  outline: var(--focus-w) solid var(--fg);
+  outline-offset: var(--focus-offset);
+}
 .resume-list {
   list-style: none;
   margin: 0;

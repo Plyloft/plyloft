@@ -653,7 +653,7 @@ export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber,
   // current session is verified, keep the tile's label and explain the gap.
   const interimConversation = tile.kind === "codex" && tile.status === "running" && tile.codexChange && !tile.cliSessionId
     ? tile.codexChange.freshSince === undefined
-      ? { label: "Conversation unconfirmed", help: "Plyloft is waiting to identify the conversation selected in Codex." }
+      ? { label: null, help: "Plyloft is waiting to identify the conversation selected in Codex." }
       : { label: "New conversation", help: "Plyloft identifies the new conversation after Codex records its first message." }
     : null;
 
@@ -746,7 +746,7 @@ export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber,
                 aria-valuenow={position ? position.index + 1 : undefined}
               >
                 {tile.label}
-                {interimConversation && <span className="tile-conversation-hint">{interimConversation.label}</span>}
+                {interimConversation?.label && <span className="tile-conversation-hint">{interimConversation.label}</span>}
               </span>
               {renameable && (
                 <button
@@ -853,6 +853,17 @@ export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber,
             <Icon name="close" size="sm" />
           </button>
         </div>
+        {interimConversation?.label === null && (
+          <details className="tile-reopen-help" key={tile.codexChange?.generation}>
+            <summary>{isWindows() ? "Reopen may ask you to choose this chat" : "Check chat with /status → Session"}</summary>
+            <div>
+              {tile.userName ? "Your terminal name is separate from the chat ID. " : ""}
+              Plyloft hasn’t identified this Codex chat yet.
+              {!isWindows() && <> At the empty prompt, type <code>/status</code> and press Enter. If there are tabs, use the right arrow to open Session. Press Esc to return.</>}
+              {" "}You can keep working. If this notice stays, choose the chat from history next time you use Reopen.
+            </div>
+          </details>
+        )}
         <div className="tile-context">
           {connectNumber != null && !accountName && (
             <span className="tile-provider">{KIND_NAME[tile.kind]}</span>

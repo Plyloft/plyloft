@@ -893,17 +893,17 @@ fn quit_grid_hint_cannot_select_another_duplicate_or_identify_a_manual_hint() {
     grid_order(cfg, "ws", 1, ["two", "five", "three", "four", "one"].map(String::from).to_vec());
     assert_eq!(mark_quit(cfg), 5);
     reset_for_tests();
-    assert_eq!(grid_offer_ids(cfg, "ws"), [other, first, manual_a.clone(), manual_b.clone()]);
+    assert_eq!(grid_offer_ids(cfg, "ws"), [manual_b.clone(), other, manual_a.clone(), first]);
     let stamp: serde_json::Value = serde_json::from_slice(&std::fs::read(cfg.join(LAST_QUIT_FILE)).unwrap()).unwrap();
     assert!(stamp["gridV1"].get(&later).is_some());
-    assert!(stamp["gridV1"].get(&manual_a).is_none());
-    assert!(stamp["gridV1"].get(&manual_b).is_none());
+    assert_eq!(stamp["gridV1"][&manual_a], 3);
+    assert_eq!(stamp["gridV1"][&manual_b], 1);
     // No transcript to verify the recorded ids. Order cannot make those
     // resumable or manufacture an id for either manual choice.
     let homes = CliHomes { claude: None, codex: None };
     let recover = reopen_offer_resumable(cfg, "ws", &homes);
     assert!(recover.iter().all(|s| s.row.cli_session_id.is_none()));
-    assert_eq!(recover.into_iter().map(|s| s.row.id).collect::<Vec<_>>(), [manual_a, manual_b]);
+    assert_eq!(recover.into_iter().map(|s| s.row.id).collect::<Vec<_>>(), [manual_b, manual_a]);
 }
 
 // 1.174.0 walk G3 Windows: a Claude tile nobody wrote in leaves no
@@ -2374,7 +2374,107 @@ fn a_failed_codex_transition_revokes_the_identity_until_retry_or_quit() {
         assert_eq!(old.pty_id, None);
     }
     let stamp: serde_json::Value = serde_json::from_slice(&std::fs::read(cfg.join(LAST_QUIT_FILE)).unwrap()).unwrap();
-    assert_eq!(stamp["gridV1"], json!({(&claude): 1}));
+    assert_eq!(stamp["gridV1"], json!({(&claude): 1, (&view.row_id): 2}));
     reset_for_tests();
     assert_eq!(grid_offer_ids(cfg, "ws"), [claude, view.row_id]);
+}
+
+#[test]
+fn a_status_id_alone_does_not_restore_an_unverified_writer_or_lose_the_pencil_name() {
+    let _serial = serial();
+    reset_for_tests();
+    let w = an_older_session(Mtimes::Advance);
+    let id = "0194074a-5000-7000-8000-0123456789ab";
+    a_tile(&w, "d", Some(id));
+    switch_codex("d", 1, Some(100)).unwrap();
+    switch_codex("d", 2, None).unwrap();
+    rename_at("d", "Safety check", 2).unwrap();
+    let title = refresh_with_status("d", None, &w.homes, Some((2, id))).unwrap();
+    assert_eq!(title.cli_session_id, None);
+    assert_eq!(title.title.as_deref(), Some("Safety check"));
+    reset_for_tests();
+}
+
+#[test]
+fn quit_after_claude_transfer_before_the_next_title_poll_recovers_the_copy_and_the_sibling() {
+    let _serial = serial();
+    reset_for_tests();
+    let t = two_accounts();
+    let cfg = t.config.path();
+    let key = claude_project_key(&t.cwd);
+    let main = t.homes.claude.as_ref().unwrap().join("projects").join(&key);
+    write(&main.join("origin.jsonl"), &[claude_line(&t.cwd, "review")]);
+    write(&main.join("other.jsonl"), &[claude_line(&t.cwd, "check")]);
+    std::fs::create_dir_all(t.account_dir.join("projects")).unwrap();
+    crate::platform::link(&main, &t.account_dir.join("projects").join(&key)).unwrap();
+    record_start(cfg, "ws", "b", SessionKind::Claude, &t.cwd, Some("other".into())).unwrap();
+    rename("b", "Control").unwrap();
+    record_start(cfg, "ws", "a", SessionKind::Claude, &t.cwd, Some("origin".into())).unwrap();
+    rename("a", "Review").unwrap();
+    record_end("a");
+    record_start_on(cfg, "ws", "moved", SessionKind::Claude, &t.cwd, Some("origin".into()), Some(ACCOUNT.into())).unwrap();
+    grid_order(cfg, "ws", 1, vec!["b".into(), "moved".into()]);
+    write(&main.join("copy.jsonl"), &[summary_line(&t.cwd)]);
+    write(&t.account_dir.join("sessions/4242.json"), &[json!({"pid":4242,"sessionId":"copy"})]);
+    // No poll. Only the bounded final check knows about the new session.
+    assert_eq!(mark_quit_looking(cfg, t.homes.clone(), [("moved".to_string(), 4242)].into(), QUIT_LOOK_BUDGET), 2);
+    reset_for_tests();
+    let got = reopen_offer_resumable(cfg, "ws", &t.homes);
+    assert_eq!(got.len(), 2);
+    assert_eq!(got[0].row.cli_session_id.as_deref(), Some("other"));
+    assert_eq!(got[0].row.title.as_deref(), Some("Control"));
+    assert_eq!(got[0].row.account, None);
+    assert_eq!(got[1].row.cli_session_id.as_deref(), Some("copy"));
+    assert_eq!(got[1].row.title.as_deref(), Some("Review"));
+    assert_eq!(got[1].row.account.as_deref(), Some(ACCOUNT));
+    crate::ai_accounts::test_root::set(None);
+}
+
+#[test]
+fn resume_only_groups_an_unchanged_source_with_a_proven_account_copy() {
+    let _serial = serial();
+    reset_for_tests();
+    let t = two_accounts();
+    let cfg = t.config.path();
+    let key = claude_project_key(&t.cwd);
+    let main = t.homes.claude.as_ref().unwrap().join("projects").join(&key);
+    let id = || uuid::Uuid::new_v4().to_string();
+    let (parent, child, unrelated) = (id(), id(), id());
+    let file = |session: &str| main.join(format!("{session}.jsonl"));
+    let line = |session: &str, from: &str| json!({
+        "type":"user", "cwd":t.cwd, "sessionId":session, "forkedFrom":{"sessionId":from},
+        "message":{"role":"user","content":"Review"}
+    });
+    write(&file(&parent), &[line(&parent, "")]);
+    set_mtime_ms(&file(&parent), now_ms() - 60_000);
+    std::fs::create_dir_all(t.account_dir.join("projects")).unwrap();
+    crate::platform::link(&main, &t.account_dir.join("projects").join(&key)).unwrap();
+    record_start(cfg, "ws", "original", SessionKind::Claude, &t.cwd, Some(parent.clone())).unwrap();
+    rename("original", "Review").unwrap();
+    record_end("original");
+    record_start_on(cfg, "ws", "moved", SessionKind::Claude, &t.cwd, Some(parent.clone()), Some(ACCOUNT.into())).unwrap();
+    write(&t.account_dir.join("sessions/4242.json"), &[json!({"pid":4242,"sessionId":child})]);
+    write(&file(&child), &[line(&child, &parent)]);
+    // Even an explicit fork with the same title is not itself a transfer.
+    write(&file(&unrelated), &[line(&unrelated, &parent)]);
+    assert!(refresh_title("moved", Some(4242), &t.homes).unwrap().followed);
+    let grouped = || {
+        let options = conversations(cfg, "ws", &t.folder, &t.homes);
+        assert_eq!(options.len(), 3);
+        options.into_iter().filter(|c| c.earlier_account_copy).map(|c| c.cli_session_id).collect::<Vec<_>>()
+    };
+    assert_eq!(grouped(), vec![parent.clone()]);
+    write(&file(&child), &[line(&unrelated, &parent)]);
+    assert!(grouped().is_empty());
+    write(&file(&child), &[line(&child, &unrelated)]);
+    assert!(grouped().is_empty());
+    write(&file(&child), &[line(&child, &parent)]);
+    rename("moved", "Another review").unwrap();
+    assert!(grouped().is_empty());
+    rename("moved", "Review").unwrap();
+    assert_eq!(grouped(), vec![parent.clone()]);
+    record_start(cfg, "ws", "again", SessionKind::Claude, &t.cwd, Some(parent.clone())).unwrap();
+    assert!(grouped().is_empty());
+    reset_for_tests();
+    crate::ai_accounts::test_root::set(None);
 }

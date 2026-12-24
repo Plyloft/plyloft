@@ -1678,7 +1678,16 @@ impl PtyRegistry {
     }
 
     pub fn write(&self, id: &str, data: &[u8]) -> Result<(), String> {
-        if data.contains(&b'\r') || data.contains(&b'\n') || data.contains(&3) {
+        self.write_input(id, data, false)
+    }
+
+    pub(crate) fn write_input(&self, id: &str, data: &[u8], automatic_rename: bool) -> Result<(), String> {
+        let submit = data.contains(&b'\r') || data.contains(&b'\n') || data.contains(&3);
+        if automatic_rename {
+            if !self.connect.prepare_input(id, submit, true) {
+                return Err("connect-rename-deferred".into());
+            }
+        } else if submit {
             self.connect.submitted(id);
         }
         let mut guard = self.sessions.lock();

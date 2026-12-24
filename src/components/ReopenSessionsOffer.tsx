@@ -11,7 +11,7 @@ import {
 } from "../lib/terminalConversations";
 import { machineWords } from "../lib/platform";
 import { resumeConversation } from "../store/resumeConversation";
-import { dismissReopen, useReopen } from "../store/reopenStore";
+import { dismissReopen, restoreReopenPosition, useReopen } from "../store/reopenStore";
 import { pushToast } from "../store/toastStore";
 import { useTiles } from "../store/tileStore";
 import { CBtn } from "./ux";
@@ -58,6 +58,9 @@ export function useReopenOffer(workspaceId: string, env: ShellEnvInfo | null | u
   // the record is put away first, and the page had nothing to show between.
   const [pending, setPending] = useState<TerminalSession[] | null>(null);
   const offered = pending ?? waiting;
+  // Retain quit order and the actual tile ids returned by Resume, including
+  // across a cancelled picker. Pending only contains the remaining hints.
+  const layout = useRef<{ rows: TerminalSession[]; tileIds: Map<string, string> } | null>(null);
 
   // An unmatched terminal is a prompt for the member, never a resume target.
   // Keep the remaining choices across the empty page → grid transition.
@@ -65,16 +68,23 @@ export function useReopenOffer(workspaceId: string, env: ShellEnvInfo | null | u
   const dismiss = useCallback(() => {
     setPending(null);
     setChoosing(false);
-    dismissReopen(workspaceId);
+    if (!layout.current) dismissReopen(workspaceId);
+    layout.current = null;
   }, [workspaceId]);
 
   const busyRef = useRef(false);
   const reopen = useCallback(async () => {
     if (busyRef.current) return;
+    if (layout.current) {
+      setChoosing(true);
+      return;
+    }
     busyRef.current = true;
     setBusy(true);
     const todo = offered.filter((r): r is TerminalSession & { cliSessionId: string } => !!r.cliSessionId);
     const missing = offered.filter(r => !r.cliSessionId);
+    const plan = { rows: offered, tileIds: new Map<string, string>() };
+    layout.current = plan;
     setPending(offered);
     // Put away first: a page drawn again meanwhile offers nothing twice.
     dismissReopen(workspaceId);
@@ -96,10 +106,14 @@ export function useReopenOffer(workspaceId: string, env: ShellEnvInfo | null | u
         env,
       ).catch(() => ({ kind: "failed" as const, message: "Plyloft couldn't open it. Try Resume… for it." }));
       if (out.kind === "failed") failed.push({ title: conversationTitle(r), message: machineWords(out.message) });
-      else opened += 1;
+      else {
+        opened += 1;
+        plan.tileIds.set(r.id, out.tileId);
+      }
     }
     busyRef.current = false;
     setBusy(false);
+    if (!missing.length) layout.current = null;
     setPending(missing.length ? missing : null);
     setChoosing(missing.length > 0);
     const said = reopenOutcome(opened, failed);
@@ -107,8 +121,14 @@ export function useReopenOffer(workspaceId: string, env: ShellEnvInfo | null | u
   }, [offered, workspaceId, env]);
 
   const choice = choosing ? pending?.[0] : undefined;
-  const chosen = () => {
-    setChoosing((pending?.length ?? 0) > 1);
+  const plan = layout.current;
+  const chosen = (tileId: string) => {
+    if (!choice || !plan || plan !== layout.current || plan.tileIds.has(choice.id)) return;
+    plan.tileIds.set(choice.id, tileId);
+    restoreReopenPosition(workspaceId, plan.rows.map(row => plan.tileIds.get(row.id)), tileId);
+    const more = (pending?.length ?? 0) > 1;
+    if (!more) layout.current = null;
+    setChoosing(more);
     setPending(rows => rows && rows.length > 1 ? rows.slice(1) : null);
   };
   return { offered, busy, reopen, dismiss, choice, chosen, cancelChoice: () => setChoosing(false) };

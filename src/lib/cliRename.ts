@@ -17,17 +17,21 @@ export async function passNameToCli(
   wait: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
   current: () => boolean = () => true,
   generation?: number,
-): Promise<void> {
+): Promise<"deferred" | void> {
   const clean = typableName(name);
   if (!clean) return;
   const enc = new TextEncoder();
+  let typed = false;
   try {
-    await ptyWrite(ptyId, enc.encode(`/rename ${clean}`));
+    await ptyWrite(ptyId, enc.encode(`/rename ${clean}`), true);
+    typed = true;
     await wait(SUBMIT_DELAY_MS);
     if (!current()) return;
-    await ptyWrite(ptyId, enc.encode("\r"));
+    await ptyWrite(ptyId, enc.encode("\r"), true);
     if (current()) await terminalTileNamePassed(ptyId, clean, generation);
-  } catch {
-    // The tile ended meanwhile: nothing was passed.
+  } catch (error) {
+    // Only retry a refusal before any text was written. If a review
+    // started during the delay, leave the draft alone and never replay Enter.
+    if (!typed && error === "connect-rename-deferred") return "deferred";
   }
 }

@@ -19,11 +19,24 @@
  */
 import { cardIdOfSessionKey, parseLaneKey } from "./buildBoth.ts";
 import type { BuildLaneId } from "../ipc";
+import type { Tile } from "../store/tileStore";
+
+/** Only in memory. An unchanged tile id can hold another conversation. */
+export function tileNotifyIdentity(tile: Tile): string {
+  return JSON.stringify({
+    kind: tile.kind,
+    ptyId: tile.ptyId,
+    startedAt: tile.startedAt,
+    cliSessionId: tile.cliSessionId,
+    generation: tile.codexChange?.generation,
+    account: tile.account,
+  });
+}
 
 export type NotifyTarget = (
   | { kind: "card"; workspaceId: string; cardId: string }
   | { kind: "session"; workspaceId: string; cardId: string; lane?: BuildLaneId }
-  | { kind: "tile"; workspaceId: string; tileId: string }
+  | { kind: "tile"; workspaceId: string; tileId: string; identity?: string }
   /** Several at once: the Inbox, where they all are. */
   | { kind: "inbox"; workspaceId: string }
 ) & {
@@ -48,6 +61,11 @@ export function armTarget(target: NotifyTarget, now: number): void {
 /** The person moved on themselves: the notification is not news any more. */
 export function dropTarget(): void {
   slot = null;
+}
+
+/** Retire a target which has become stale while the window was away. */
+export function dropTargetIf(stale: (target: NotifyTarget) => boolean): void {
+  if (slot && stale(slot.target)) dropTarget();
 }
 
 export type FocusDecision = { kind: "open"; target: NotifyTarget } | { kind: "offer"; target: NotifyTarget } | null;
@@ -77,9 +95,9 @@ export function personAway(doc: { hidden: boolean; hasFocus(): boolean } | null,
 
 /** The target of a session notification (`waitingNotify.ts` ids:
  *  `tile:<id>` or `builder:<session key>`). */
-export function sessionTarget(id: string, workspaceId: string, name?: string): NotifyTarget | null {
+export function sessionTarget(id: string, workspaceId: string, name?: string, identity?: string): NotifyTarget | null {
   const named = name ? { name } : {};
-  if (id.startsWith("tile:")) return { kind: "tile", workspaceId, tileId: id.slice("tile:".length), ...named };
+  if (id.startsWith("tile:")) return { kind: "tile", workspaceId, tileId: id.slice("tile:".length), ...named, ...(identity !== undefined ? { identity } : {}) };
   if (id.startsWith("builder:")) {
     const key = id.slice("builder:".length);
     // SL-6: a build of a card built by both has its lane in the key.

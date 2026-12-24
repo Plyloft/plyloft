@@ -25,7 +25,8 @@ import { zoomKeyAction } from "../lib/textSize";
 import { textSizeNow, useTextSize, zoomText } from "../store/textZoomStore";
 import { REFIT_AFTER_SIZE_MS, followScreenReader, trailing } from "./terminalReading";
 import { useTiles } from "../store/tileStore";
-import { notifyCodexChange, pendingCliRenameOf } from "../store/tileTitles";
+import { codexStatusCheck } from "../lib/codexStatusCheck";
+import { checkResumedCodex, notifyCodexChange, pendingCliRenameOf } from "../store/tileTitles";
 import { passNameToCli } from "../lib/cliRename";
 import { cliFreshCheck, cliStartVerdict, type TileCli } from "../lib/ptySpawnIpc";
 import { codexStartWaitText } from "../lib/codexUpdateNotice";
@@ -49,8 +50,9 @@ import {
   dragPayloadFor,
 } from "../lib/dropGuard";
 import { addingWords, dragFileCount, dropHintWords } from "../lib/terminalDropWords";
+import { watchTerminalThumbnail } from "../lib/terminalThumbnail";
 import { shellQuoteJoin } from "../lib/shellQuote";
-import { saveDroppedFile, toastDropRefusals, type DropRefusal } from "../lib/droppedFile";
+import { droppedFileItems, saveDroppedFile, toastDropRefusals, type DropRefusal } from "../lib/droppedFile";
 import {
   codexComposerRows,
   matchesCodexComposerIdle,
@@ -63,6 +65,7 @@ import {
   decisionMatcherFor,
   codexComposerHoldsPaste,
   codexOverlayOpen,
+  codexStatusPanel,
   choiceMenuInView,
 } from "../lib/attention";
 import { useCompare } from "../store/compareStore";
@@ -635,9 +638,12 @@ export function Terminal({
     // here).
     const unregisterSelection =
       screenTileId && vendor ? registerTileSelection(screenTileId, () => (term.hasSelection() ? term.getSelection() : "")) : null;
+    const statusCheck = vendor === "codex" ? codexStatusCheck() : null;
     const PROMPT_BOX_SETTLE_MS = 700;
     const PROMPT_BOX_TAIL_ROWS = 20;
-    const schedulePromptBoxScan = () => {
+    let renaming = false;
+    let inputRevision = 0;
+    const schedulePromptBoxScan = (delay = PROMPT_BOX_SETTLE_MS) => {
       if (promptBoxTimer) clearTimeout(promptBoxTimer);
       promptBoxTimer = setTimeout(() => {
         promptBoxTimer = null;
@@ -659,8 +665,12 @@ export function Terminal({
         useTiles.getState().markPromptBox(ptyId, idleNow, emptyNow, draftNow);
         // 1.177.0 Compare: a question or a numbered menu in view (the header
         // may read "Your turn"), kept on the tile for the relay bar's line.
-        if (vendor) useTiles.getState().markMenu(ptyId, decisionMatcherFor(vendor)(tail) || choiceMenuInView(vendor, tail)
-          || (vendor === "codex" && codexResumePickerOpen(visibleRows)));
+        if (vendor) {
+          const localStatus = vendor === "codex" && codexStatusPanel(visibleRows.join("\n"));
+          const menu = localStatus || decisionMatcherFor(vendor)(tail) || choiceMenuInView(vendor, tail)
+            || (vendor === "codex" && codexResumePickerOpen(visibleRows));
+          useTiles.getState().markMenu(ptyId, menu, localStatus);
+        }
         // 1.177.0 Compare: a Codex tile whose buffer is back at its start
         // screen after a turn was on it started a new conversation (`/new`).
         if (vendor === "codex") {
@@ -668,7 +678,16 @@ export function Terminal({
           const before = useTiles.getState().getTileByPtyId(ptyId)?.codexChange;
           const f = codexScreenFacts(buf.baseY + term.rows, (i) => buf.getLine(i)?.translateToString(true) ?? "");
           useTiles.getState().markCodexScreen(ptyId, f.turn, f.start);
-          if (before !== useTiles.getState().getTileByPtyId(ptyId)?.codexChange) notifyCodexChange(ptyId);
+          const current = useTiles.getState().getTileByPtyId(ptyId);
+          if (before !== current?.codexChange) notifyCodexChange(ptyId);
+          const shown = statusCheck?.observe(current?.codexChange?.generation, Date.now(), term.cols, first => {
+            const lines: string[] = [];
+            let end = buf.baseY + visibleRows.length;
+            while (end > buf.baseY && !visibleRows[end - buf.baseY - 1].trim()) end--;
+            for (let i = Math.max(first, end - 96); i < end; i++) lines.push(buf.getLine(i)?.translateToString(true) ?? "");
+            return lines;
+          }, visibleRows);
+          if (shown && current) void checkResumedCodex(current, shown);
         }
         // Terminals block P2: the member's name, passed to the CLI as
         // `/rename` — only at an idle prompt with nothing typed, never over
@@ -696,16 +715,31 @@ export function Terminal({
         // only that grey text (`renameMayType`, review S1-2): never a paste
         // or image placeholder, a character under the cursor, or a row
         // whose cells can't be read.
-        if (idleNow && renameMayType(emptyNow, cells)) {
-          const name = useTiles.getState().takePendingCliRename(ptyId);
-          if (name) {
-            // Round 8 (review M2): the member's rename typed for them is their input.
+        if (!renaming && idleNow && renameMayType(emptyNow, cells)) {
+          const id = ptyId;
+          const tile = useTiles.getState().getTileByPtyId(id);
+          const name = tile?.pendingCliRename;
+          if (name && tile.status === "running") {
+            renaming = true;
             lastInputAt = Date.now();
-            const id = ptyId;
-            const change = useTiles.getState().getTileByPtyId(id)?.codexChange;
-            const stillHere = () => ptyId === id && useTiles.getState().getTileByPtyId(id)?.codexChange === change;
-            void passNameToCli(id, name, undefined, stillHere, change?.generation).finally(() => {
+            const revision = inputRevision;
+            const sameRequest = () => {
+              const current = useTiles.getState().getTileByPtyId(id);
+              return !cancelled && ptyId === id && current?.id === tile.id && current.status === "running"
+                && current.codexChange === tile.codexChange && current.pendingCliRename === name;
+            };
+            const canSubmit = () => sameRequest() && inputRevision === revision;
+            void passNameToCli(id, name, undefined, canSubmit, tile.codexChange?.generation).then(result => {
+              renaming = false;
               lastInputAt = Date.now();
+              if (!sameRequest()) return;
+              // No redraw is guaranteed when the other chat finishes. Retry
+              // only the settled scan, including the empty composer guard.
+              if (result === "deferred") {
+                if (!promptBoxTimer) schedulePromptBoxScan(2000);
+              } else {
+                useTiles.getState().takePendingCliRename(id);
+              }
             });
           }
         }
@@ -719,7 +753,7 @@ export function Terminal({
               shellAtPrompt = false;
             });
         }
-      }, PROMPT_BOX_SETTLE_MS);
+      }, delay);
     };
     // Terminals block P2 walk: a name the member has just given is typed as
     // soon as the prompt is idle and empty — not at the session's next
@@ -1010,6 +1044,17 @@ export function Terminal({
           // (its echo window would hide real output), never a submitted line.
           const input = memberInput(data);
           if (input.typed) {
+            inputRevision++;
+            if (statusCheck && ptyId) {
+              const tile = useTiles.getState().getTileByPtyId(ptyId);
+              // A quick Escape can dismiss the panel before the settled scan.
+              if (data === "\x1b" && tile?.submittedAt != null && codexStatusPanel(screenRows(term).join("\n"))) {
+                useTiles.getState().markMenu(ptyId, true, true);
+              }
+              const generation = !tile?.cliSessionId && tile?.codexChange?.freshSince === undefined
+                ? tile?.codexChange?.generation : undefined;
+              statusCheck.input(data, generation, Date.now(), term.cols, term.buffer.active.baseY, () => screenRows(term));
+            }
             if (weekly?.open()) scheduleReadinessScan();
             weekly?.input(data, input.submitted ? weeklyAccount() : undefined, Date.now(), idleBeforeUsage);
             typedSinceSpawn = true;
@@ -1246,7 +1291,8 @@ export function Terminal({
   }, []);
 
   // v0.7.3: HTML5 drop handlers on the terminal pane. With dragDropEnabled
-  // off (Hard Rule #6), this is the only path for drops to reach the PTY.
+  // off (Hard Rule #6), Finder and internal drags always use HTML5.
+  // A Mac-only sibling view handles single promised PNGs separately.
   // Handles two source types:
   //   1. Internal drag from FilesPanel → dataTransfer text/plain has the
   //      absolute path; write it shell-quoted into the PTY.
@@ -1304,6 +1350,32 @@ export function Terminal({
     }
   }
 
+  useEffect(() => {
+    const node = wrapRef.current;
+    if (!node || !readinessKind) return;
+    return watchTerminalThumbnail(node, {
+      identity: () => {
+        const id = ptyIdRef.current;
+        if (!id || useWorkspaces.getState().activeId !== workspaceId) return null;
+        const tile = useTiles.getState().getTileByPtyId(id);
+        if (!tile || tile.pendingClose || tile.status !== "running" || tileSwitching(tile.id)) return null;
+        return JSON.stringify([tile.id, id, tile.account, tile.cliSessionId, tile.codexChange?.generation]);
+      },
+      hint: (on) => showDropHint(on ? dropHintWords(readinessKind, 1) : null),
+      accept: async (file, current) => {
+        const seq = ++addingSeqRef.current;
+        setAdding(addingWords([file.name]));
+        try {
+          const path = await saveDroppedFile(file);
+          if (!current()) throw new Error("Terminal changed");
+          pasteIntoPty([path]);
+        } finally {
+          if (addingSeqRef.current === seq) setAdding(null);
+        }
+      },
+    });
+  }, [workspaceId, readinessKind, screenTileId]);
+
   async function handleHtmlDrop(e: React.DragEvent<HTMLDivElement>) {
     dragDepthRef.current = 0;
     showDropHint(null);
@@ -1312,23 +1384,19 @@ export function Terminal({
     e.stopPropagation();
     const dt = e.dataTransfer;
     if (!dt) return;
-    // 1. Internal path from FilesPanel, a dragged URL, or any sender that set
-    //    text/plain. `text/uri-list` is read because the pane's marker says
-    //    it takes `uri`: a URL dragged from another browser carries it, and
-    //    on WebKit it can arrive without a text/plain twin.
-    const internalPath =
-      dt.getData("application/x-atelier-path") ||
-      dt.getData("text/plain") ||
-      firstUriListEntry(dt.getData("text/uri-list"));
-    if (internalPath && (!dt.files || dt.files.length === 0)) {
-      pasteIntoPty([internalPath]);
-      return;
-    }
-    // 2. External files from Finder — materialize to cache dir, then paste.
-    if (dt.files && dt.files.length > 0) {
+    const files = dt.files?.length ? Array.from(dt.files)
+      : dragPayloadFor(e).files ? droppedFileItems(dt.items) : [];
+    if (!files) return; // A file was advertised but unavailable. Already explained.
+    if (!files.length) {
+      // Only a genuine path, text or URL drag may paste a text representation.
+      const path =
+        dt.getData("application/x-atelier-path") ||
+        dt.getData("text/plain") ||
+        firstUriListEntry(dt.getData("text/uri-list"));
+      if (path) pasteIntoPty([path]);
+    } else {
       const saved: string[] = [];
       const refused: DropRefusal[] = [];
-      const files = Array.from(dt.files);
       const seq = ++addingSeqRef.current;
       setAdding(addingWords(files.map((f) => f.name)));
       for (const f of files) {
@@ -1374,7 +1442,14 @@ export function Terminal({
     // D4: said for a file or a project path, never for dragged text or a URL.
     const payload = dragPayloadFor(e);
     if (payload.files || payload.path) {
-      showDropHint(dropHintWords(readinessKind, payload.files ? dragFileCount(e.dataTransfer) : 1));
+      const count = payload.files ? dragFileCount(e.dataTransfer) : 1;
+      const label = dropHintWords(readinessKind, count);
+      // A Mac screenshot thumbnail and a saved PNG look alike on hover.
+      // No timer can establish that the promised file has arrived.
+      const items = e.dataTransfer?.items;
+      const possibleThumbnail = !isWindows() && payload.files && count === 1 &&
+        items?.length === 1 && items[0].kind === "file" && items[0].type === "image/png";
+      showDropHint(possibleThumbnail ? label + "\nScreenshot thumbnail? If nothing appears, drag the saved file from Finder." : label);
     }
   }
 

@@ -749,9 +749,41 @@ it("explains delivery at the decision and keeps the blank editor out of the way"
   await user.click(screen.getByRole("button", { name: "Reject" }));
   expect(screen.getByLabelText(/Reason for Integration/)).toBe(document.activeElement);
   expect(screen.getByText(/Terminal permissions stay unchanged/)).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Reject this request?" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Cancel exchange" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Back" }));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Reject" }));
   rerender(<ConnectPanel {...p} state={{...state, items: [{ ...item, origin: "member", held: false }]}} />);
   expect(screen.getByText(/Share the decision with Integration yourself/)).toBeTruthy();
+  expect(p.act).not.toHaveBeenCalled();
+});
+
+it("shows the decision only on its link, and distinguishes a paused link", () => {
+  const item: Item = { ...request, status: "manual", to: ["a"], origin: "agent", held: true,
+    reviews: [{ by: "a", approve: true, origin: "agent", text: "Ready" }] };
+  const p = props({ selected: null, state: { ...state, items: [item],
+    edges: [state.edges[0], { ...state.edges[1], paused: true }] } });
+  const { rerender } = renderUi(<ConnectPanel {...p} />);
+  const rows = within(screen.getByRole("region", { name: "Links" }));
+  expect(rows.getByRole("button", { name: /Integration plan.*Your decision/ })).toBeTruthy();
+  expect(rows.getByRole("button", { name: /Security review.*Paused/ }).textContent).toContain("Paused");
+  rerender(<ConnectPanel {...p} state={{ ...p.state, items: [{ ...request, to: ["a"] }] }} />);
+  expect(rows.getByRole("button", { name: /Integration plan.*1 open/ })).toBeTruthy();
+  expect(rows.queryByText(/Your decision/)).toBeNull();
+  expect(p.act).not.toHaveBeenCalled();
+});
+
+it("opens only the selected link's decision when another request is older", async () => {
+  const item: Item = { ...request, status: "manual", to: ["a"], origin: "agent", held: true,
+    reviews: [{ by: "a", approve: true, origin: "agent", text: "Ready" }] };
+  const earlier = { ...item, id: "other", created: 0, to: ["f"], text: "Other question",
+    reviews: [{ ...item.reviews[0], by: "f" }] };
+  const p = props({ selectedEdge: "ad", state: { ...state, items: [earlier, item] } });
+  const { user, rerender } = renderUi(<ConnectPanel {...p} />);
+  await user.click(screen.getByRole("button", { name: "Review pending request" }));
+  expect(screen.getByRole("heading", { name: item.text })).toBeTruthy();
+  rerender(<ConnectPanel {...p} state={{ ...p.state, items: [earlier] }} />);
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   expect(p.act).not.toHaveBeenCalled();
 });
 

@@ -6,6 +6,9 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DROP_HINT_STALE_MS, Terminal } from "../components/Terminal";
+import * as thumbnails from "../lib/terminalThumbnail";
+import { useWorkspaces } from "../store/workspaceStore";
+import { setPlatformForTests } from "../lib/platform";
 import { useTiles, type Tile } from "../store/tileStore";
 import { act, fireEvent, renderUi, screen, waitFor } from "./render";
 
@@ -47,7 +50,10 @@ vi.mock("@xterm/addon-webgl", () => ({ WebglAddon: class { dispose() {} onContex
 vi.mock("@xterm/addon-search", () => ({ SearchAddon: class { dispose() {} } }));
 vi.mock("@xterm/addon-image", () => ({ ImageAddon: class { dispose() {} } }));
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  setPlatformForTests(null);
+  vi.useRealTimers();
+});
 
 type Kind = "claude" | "codex" | "shell";
 
@@ -91,11 +97,11 @@ async function mounted(kind: Kind, fixtures: Record<string, unknown> = {}) {
 
 /** A dragged Finder file, as WebKit shows it during the drag: types and
  *  items, no `files` yet. */
-function fileDrag(count = 1) {
+function fileDrag(count = 1, type = "image/png") {
   return {
     dataTransfer: {
       types: ["Files"],
-      items: Array.from({ length: count }, () => ({ kind: "file", type: "image/png" })),
+      items: Array.from({ length: count }, () => ({ kind: "file", type })),
       files: [],
       dropEffect: "none",
       getData: () => "",
@@ -122,6 +128,40 @@ function fileDrop(files: File[]) {
 const hint = () => document.querySelector(".terminal-drop-hint")?.textContent ?? null;
 const addingLine = () => document.querySelector(".terminal-drop-adding")?.textContent ?? null;
 
+describe("a Mac thumbnail delivered to a terminal", () => {
+  it.each(["shell", "codex", "claude"] as const)("uses the same cache and PTY paste for %s", async (kind) => {
+    const registration = vi.spyOn(thumbnails, "watchTerminalThumbnail").mockImplementation(() => undefined);
+    useWorkspaces.setState({ activeId: "ws" });
+    const view = await mounted(kind, { fs_save_dropped_file: "/cache/shot.png" });
+    const receiver = registration.mock.calls[registration.mock.calls.length - 1][1];
+    const original = receiver.identity();
+    expect(original).toBeTruthy();
+    await act(async () => receiver.accept(textFile("shot.png", "sample"), () => original === receiver.identity()));
+    expect(view.tauri.callsOf("fs_save_dropped_file")).toHaveLength(1);
+    const writes = view.tauri.callsOf("pty_write");
+    expect(writes).toHaveLength(1);
+    expect(new TextDecoder().decode(Uint8Array.from(writes[0].args.data as number[]))).toBe("'/cache/shot.png' ");
+    act(() => useWorkspaces.setState({ activeId: "other" }));
+    expect(receiver.identity()).toBeNull();
+  });
+
+  it("does not type the path when the destination changed during the save", async () => {
+    const registration = vi.spyOn(thumbnails, "watchTerminalThumbnail").mockImplementation(() => undefined);
+    useWorkspaces.setState({ activeId: "ws" });
+    const view = await mounted("codex", { fs_save_dropped_file: () => {
+      const replacement = { ...tile("codex"), codexChange: { generation: 1 } };
+      useTiles.setState({ byWorkspace: { ws: { tiles: [replacement], expandedTileId: null, detailTileId: null } } });
+      return "/cache/old.png";
+    } });
+    const receiver = registration.mock.calls[registration.mock.calls.length - 1][1];
+    const original = receiver.identity();
+    await act(async () => {
+      await expect(receiver.accept(textFile("old.png", "sample"), () => original === receiver.identity())).rejects.toThrow("Terminal changed");
+    });
+    expect(view.tauri.callsOf("pty_write")).toHaveLength(0);
+  });
+});
+
 describe("a file dragged over a terminal", () => {
   it.each([
     ["claude", 1, "Drop to give Claude this file"],
@@ -130,13 +170,31 @@ describe("a file dragged over a terminal", () => {
     ["shell", 2, "Drop to type these files' paths"],
   ] as const)("a %s tile with %i file(s) says %j, and the tile takes the border", async (kind, count, words) => {
     const { pane, tileNode } = await mounted(kind);
-    fireEvent.dragEnter(pane, fileDrag(count));
-    fireEvent.dragOver(pane, fileDrag(count));
+    fireEvent.dragEnter(pane, fileDrag(count, "text/plain"));
+    fireEvent.dragOver(pane, fileDrag(count, "text/plain"));
     expect(hint()).toBe(words);
     expect(tileNode.classList.contains("tile-drop-active")).toBe(true);
     fireEvent.dragLeave(pane, fileDrag(count));
     expect(hint()).toBeNull();
     expect(tileNode.classList.contains("tile-drop-active")).toBe(false);
+  });
+
+  it("offers a Mac thumbnail tip without treating a hover as a release", async () => {
+    const view = await mounted("codex");
+    vi.useFakeTimers();
+    fireEvent.dragOver(view.pane, fileDrag());
+    expect(hint()).toContain("Screenshot thumbnail?");
+    act(() => vi.advanceTimersByTime(DROP_HINT_STALE_MS + 10));
+    expect(hint()).toBeNull();
+    expect(view.tauri.callsOf("fs_save_dropped_file")).toHaveLength(0);
+    expect(view.tauri.callsOf("pty_write")).toHaveLength(0);
+    for (const other of [fileDrag(2), fileDrag(1, "application/pdf")]) {
+      fireEvent.dragOver(view.pane, other);
+      expect(hint()).not.toContain("Screenshot thumbnail?");
+    }
+    setPlatformForTests("windows");
+    fireEvent.dragOver(view.pane, fileDrag());
+    expect(hint()).toBe("Drop to give Codex this file");
   });
 
   it("stays while the drag moves between the pane's own parts, and goes when it leaves", async () => {
@@ -147,7 +205,7 @@ describe("a file dragged over a terminal", () => {
     fireEvent.dragEnter(inner, fileDrag());
     fireEvent.dragLeave(pane, fileDrag());
     fireEvent.dragOver(inner, fileDrag());
-    expect(hint()).toBe("Drop to give Claude this file");
+    expect(hint()).toContain("Drop to give Claude this file");
     fireEvent.dragLeave(inner, fileDrag());
     expect(hint()).toBeNull();
   });
@@ -186,22 +244,89 @@ describe("a file dragged over a terminal", () => {
     fireEvent.dragOver(inner, fileDrag());
     // A gap of ~550 ms between dragovers is a still pointer, not a gone drag.
     act(() => vi.advanceTimersByTime(600));
-    expect(hint()).toBe("Drop to give Claude this file");
+    expect(hint()).toContain("Drop to give Claude this file");
     act(() => vi.advanceTimersByTime(DROP_HINT_STALE_MS));
     expect(hint()).toBeNull();
     expect(tileNode.classList.contains("tile-drop-active")).toBe(false);
     // Still over the pane: the next dragover shows it again, and leaving one
     // inner part does not hide it — the pane itself is still entered.
     fireEvent.dragOver(inner, fileDrag());
-    expect(hint()).toBe("Drop to give Claude this file");
+    expect(hint()).toContain("Drop to give Claude this file");
     fireEvent.dragLeave(inner, fileDrag());
-    expect(hint()).toBe("Drop to give Claude this file");
+    expect(hint()).toContain("Drop to give Claude this file");
     fireEvent.dragLeave(pane, fileDrag());
     expect(hint()).toBeNull();
   });
 });
 
 describe("a file dropped on a terminal", () => {
+  it("uses a PNG file item if Files is empty, exactly once, never the text twin", async () => {
+    const view = await mounted("codex", { fs_save_dropped_file: "/cache/shot.png" });
+    const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="), c => c.charCodeAt(0));
+    const file = { name: "shot.png", size: png.length, type: "image/png", arrayBuffer: async () => png.slice().buffer };
+    const getAsFile = vi.fn(() => file);
+    fireEvent.drop(view.pane, { dataTransfer: {
+      types: ["Files", "text/plain"], files: [], getData: () => "not a path",
+      items: [{ kind: "file", type: "image/png", getAsFile }],
+    } });
+    await waitFor(() => expect(view.tauri.callsOf("pty_write")).toHaveLength(1));
+    expect(getAsFile).toHaveBeenCalledOnce();
+    expect(view.tauri.callsOf("fs_save_dropped_file")).toHaveLength(1);
+    expect(new TextDecoder().decode(Uint8Array.from(view.tauri.callsOf("pty_write")[0].args.data as number[])))
+      .toBe("'/cache/shot.png' ");
+  });
+
+  it("a promised file with no object gives instructions, never a URL or text paste", async () => {
+    const view = await mounted("codex");
+    fireEvent.drop(view.pane, { dataTransfer: {
+      types: ["Files", "text/uri-list"], files: [], getData: () => "file:///unavailable",
+      items: [{ kind: "file", type: "image/png", getAsFile: () => null }],
+    } });
+    expect(view.tauri.callsOf("pty_write")).toHaveLength(0);
+    expect(view.tauri.callsOf("fs_save_dropped_file")).toHaveLength(0);
+    expect(await screen.findByText(/drag the saved file/i)).toBeTruthy();
+  });
+
+  it("prefers the FileList without reading an item twice", async () => {
+    const view = await mounted("codex", { fs_save_dropped_file: "/cache/shot.png" });
+    const getAsFile = vi.fn();
+    const f = textFile("note.txt", "hello");
+    fireEvent.drop(view.pane, { dataTransfer: {
+      types: ["Files", "text/plain"], files: [f], getData: () => "not a path",
+      items: [{ kind: "file", type: "text/plain", getAsFile }],
+    } });
+    await waitFor(() => expect(view.tauri.callsOf("pty_write")).toHaveLength(1));
+    expect(getAsFile).not.toHaveBeenCalled();
+    expect(view.tauri.callsOf("fs_save_dropped_file")).toHaveLength(1);
+  });
+
+  it("refuses a partial item list even if a later item throws", async () => {
+    const view = await mounted("codex");
+    fireEvent.drop(view.pane, { dataTransfer: {
+      types: ["Files"], files: [], getData: () => "",
+      items: [
+        { kind: "file", getAsFile: () => textFile("one.txt", "hello") },
+        { kind: "file", getAsFile: () => { throw new Error("gone"); } },
+      ],
+    } });
+    expect(await screen.findByText(/drag the saved files/i)).toBeTruthy();
+    expect(view.tauri.callsOf("fs_save_dropped_file")).toHaveLength(0);
+    expect(view.tauri.callsOf("pty_write")).toHaveLength(0);
+  });
+
+  it.each([
+    ["text/plain", "a note"], ["text/uri-list", "https://example.org"], ["application/x-atelier-path", "/code/my file"],
+  ])("preserves a %s drop", async (type, value) => {
+    const view = await mounted("codex");
+    fireEvent.drop(view.pane, { dataTransfer: {
+      types: [type], files: [], items: [], getData: (key: string) => key === type ? value : "",
+    } });
+    const writes = view.tauri.callsOf("pty_write");
+    expect(writes).toHaveLength(1);
+    expect(new TextDecoder().decode(Uint8Array.from(writes[0].args.data as number[]))).toBe(`'${value}' `);
+    expect(view.tauri.callsOf("fs_save_dropped_file")).toHaveLength(0);
+  });
+
   it("says Adding <name>… until the path is typed", async () => {
     let finish: (path: string) => void = () => {};
     const view = await mounted("claude", {

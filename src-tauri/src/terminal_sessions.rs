@@ -389,6 +389,17 @@ impl CodexSwitch {
             && self.previous.as_deref() != Some(id)
             && self.fresh_since.is_none_or(|since| started >= since)
     }
+
+    // Only the current picker generation can corroborate an otherwise
+    // ambiguous return to its previous writer. No timer or name is proof.
+    fn accepts_writer(&self, id: &str, started: i64, status: Option<(u32, &str)>) -> bool {
+        match status {
+            None => self.accepts(id, started),
+            Some((generation, shown)) => !self.pending && generation > 0
+                && generation == self.generation && self.fresh_since.is_none()
+                && shown == id && uuid::Uuid::parse_str(shown).is_ok_and(|u| u.to_string() == shown),
+        }
+    }
 }
 
 #[test]
@@ -400,6 +411,25 @@ fn codex_switch_rejects_the_stale_writer_even_after_a_long_wait() {
     switch.fresh_since = None;
     assert!(!switch.accepts("older", 500));
     assert!(switch.accepts("different", 1));
+}
+
+#[test]
+fn same_codex_writer_needs_a_matching_status_after_resume_only() {
+    let a = "0194074a-5000-7000-8000-0123456789ab";
+    let b = "0194074a-5000-7000-8000-0123456789ac";
+    let mut s = CodexSwitch { generation: 1, previous: Some(a.into()), fresh_since: Some(100), pending: false };
+    assert!(!s.accepts_writer(a, 200, Some((1, a)))); // /new needs a new id
+    s.generation = 2;
+    s.fresh_since = None;
+    assert!(!s.accepts_writer(a, 200, None));
+    assert!(!s.accepts_writer(a, 200, Some((1, a))));
+    assert!(!s.accepts_writer(a, 200, Some((2, b))));
+    assert!(!s.accepts_writer(b, 200, Some((2, a))));
+    assert!(!s.accepts_writer("invalid", 200, Some((2, "invalid"))));
+    assert!(s.accepts_writer(a, 200, Some((2, a))));
+    assert!(s.accepts_writer(b, 200, None));
+    s.pending = true;
+    assert!(!s.accepts_writer(a, 200, Some((2, a))));
 }
 
 /// Returns true once, on a committed transition. The caller also retires the
@@ -681,9 +711,15 @@ pub fn mark_quit_looking(
     budget: std::time::Duration,
 ) -> usize {
     let ptys = live_ptys();
+    // In production the account root is process-wide. The synthetic root
+    // is thread-local, so this short-lived lookup must inherit it explicitly.
+    #[cfg(test)]
+    let test_root = crate::ai_accounts::test_root::get();
     mark_quit_after(
         config_dir,
         move || {
+            #[cfg(test)]
+            crate::ai_accounts::test_root::set(test_root);
             for pty in ptys {
                 let _ = refresh_title(&pty, pids.get(&pty).copied(), &homes);
             }
@@ -748,7 +784,9 @@ pub fn mark_quit(config_dir: &Path) -> usize {
                 } else if row.cli_session_id.is_some() || used_codex {
                     row.open_at_quit = Some(at);
                     n += 1;
-                    if row.cli_session_id.is_some() && crate::pty_tile_id::valid_tile_id(&row.id).is_ok() {
+                    // Position belongs to the row. It grants no identity, even
+                    // when the member has to pick a conversation from history.
+                    if crate::pty_tile_id::valid_tile_id(&row.id).is_ok() {
                         // Resolve the hint at quit: a tile can have moved to
                         // a new conversation and row since the last reorder.
                         let rank = order.and_then(|order| {
@@ -807,7 +845,7 @@ pub fn reopen_offer(config_dir: &Path, workspace_id: &str) -> Vec<ListedSession>
         grid.len() <= MAX_GRID_WORKSPACES * MAX_ROWS
             && grid.iter().all(|(id, rank)| *rank < MAX_ROWS && crate::pty_tile_id::valid_tile_id(id).is_ok())
     }) {
-        let rank_of = |s: &ListedSession| s.row.cli_session_id.as_ref().and_then(|_| grid.get(&s.row.id)).copied();
+        let rank_of = |s: &ListedSession| grid.get(&s.row.id).copied();
         let mut ranks = HashSet::new();
         if out.iter().filter_map(rank_of).all(|rank| ranks.insert(rank)) {
             out.sort_by_key(|s| rank_of(s).unwrap_or(MAX_ROWS));
@@ -1356,6 +1394,14 @@ fn other_live_codex_in(folder: &Path, row_id: &str) -> bool {
 /// large, and a tile starting waits on that lock); what was read is applied
 /// under it, only if the tile is still on the same row.
 pub fn refresh_title(pty_id: &str, pid: Option<u32>, homes: &CliHomes) -> Option<TileTitle> {
+    refresh_with_status(pty_id, pid, homes, None)
+}
+
+/// One freshly displayed session id, never a screen, account or message.
+/// The ordinary direct-child probe and competing live claims still apply.
+pub(crate) fn refresh_with_status(
+    pty_id: &str, pid: Option<u32>, homes: &CliHomes, status: Option<(u32, &str)>,
+) -> Option<TileTitle> {
     let (path, row_id, live, switch) = {
         let guard = store().lock();
         if guard.switch_pending(pty_id) {
@@ -1386,10 +1432,10 @@ pub fn refresh_title(pty_id: &str, pid: Option<u32>, homes: &CliHomes) -> Option
         #[cfg(not(target_os = "macos"))]
         let observed: Option<Option<(String, i64)>> = None;
         adopt = match observed {
-            Some(Some((id, started))) if switch.as_ref().is_none_or(|s| s.accepts(&id, started)) => Some(id),
+            Some(Some((id, started))) if switch.as_ref().map_or(status.is_none(), |s| s.accepts_writer(&id, started, status)) => Some(id),
             // Preserve the legacy path for a fresh terminal on platforms
             // without a writer probe. Never infer a replacement by time.
-            None if switch.as_ref().is_none_or(|s| s.generation <= 1 && s.previous.is_none() && s.fresh_since.is_none()) =>
+            None if status.is_none() && switch.as_ref().is_none_or(|s| s.generation <= 1 && s.previous.is_none() && s.fresh_since.is_none()) =>
                 codex_claim(homes, &rows, &row, &live),
             _ => None,
         };
@@ -1640,6 +1686,9 @@ pub(crate) const CONVERSATIONS_READ_MAX: usize = 200;
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Conversation {
+    /// Resume picker only. Never used for routing, identity or access.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub earlier_account_copy: bool,
     pub kind: SessionKind,
     pub cli_session_id: String,
     pub title: Option<String>,
@@ -1777,6 +1826,30 @@ fn copy_folders(config_dir: &Path, workspace_id: &str, cwd: &Path) -> Vec<PathBu
     out
 }
 
+/// A fork alone could be a deliberate branch. Require the exact row boundary
+/// written by refresh_with_status, following a resume on a different account.
+/// Missing or pruned history and later activity keep both choices visible.
+fn transferred_copy(record: &[ListedSession], cwd: &str, child: &str, parent: &str, parent_write: i64) -> bool {
+    let here = |r: &&SessionRow| r.kind == SessionKind::Claude && r.cwd == cwd;
+    let rows = record.iter().map(|s| &s.row).filter(here);
+    let Some(first) = rows.clone().filter(|r| r.cli_session_id.as_deref() == Some(child))
+        .min_by_key(|r| r.started_at) else { return false };
+    if first.resumed_from.is_some() || parent_write > first.started_at {
+        return false;
+    }
+    let mut prior = rows.filter(|r| r.cli_session_id.as_deref() == Some(parent));
+    if prior.clone().any(|r| r.ended_at.is_none_or(|end| end > first.started_at)) {
+        return false;
+    }
+    let mut boundary = prior.clone().filter(|r| r.ended_at == Some(first.started_at) && r.account == first.account);
+    let Some(moved) = boundary.next() else { return false };
+    if boundary.next().is_some() {
+        return false;
+    }
+    prior.any(|r| moved.resumed_from.as_deref() == Some(r.id.as_str())
+        && r.account != moved.account && r.ended_at.is_some_and(|end| end <= moved.started_at))
+}
+
 /// P4 (owner, 2026-10-21): every Claude and Codex conversation of the
 /// project folder `cwd` from the last [`WINDOW_DAYS`] — Plyloft's tiles' and
 /// any other the member had there, like `claude --resume` — newest first, at
@@ -1800,6 +1873,7 @@ pub fn conversations(config_dir: &Path, workspace_id: &str, cwd: &Path, homes: &
     }
     let wants: Vec<PathBuf> = folders.iter().map(|(f, _)| crate::codex_sessions::normalized(f)).collect();
     let mut out: Vec<Conversation> = Vec::new();
+    let mut forks = HashMap::new();
     let mut read = 0usize;
 
     // The record: the name the tile had, the tile that runs it now, and
@@ -1869,7 +1943,11 @@ pub fn conversations(config_dir: &Path, workspace_id: &str, cwd: &Path, homes: &
             let Some((title, source)) = listed else { continue };
             kept += 1;
             let on = resume_account_in(&record_rows, homes, &claude_homes, &folders[at_folder].0, &id);
+            if let (Some(parent), Some(folder)) = (found.fork_parent, found.cwd) {
+                forks.insert(id.clone(), (parent, folder));
+            }
             out.push(Conversation {
+                earlier_account_copy: false,
                 kind: SessionKind::Claude,
                 cli_session_id: id,
                 title: Some(title),
@@ -1907,6 +1985,7 @@ pub fn conversations(config_dir: &Path, workspace_id: &str, cwd: &Path, homes: &
             let Some((title, source)) = listable(&found) else { continue };
             kept += 1;
             out.push(Conversation {
+                earlier_account_copy: false,
                 kind: SessionKind::Codex,
                 cli_session_id: id,
                 title: Some(title),
@@ -1941,6 +2020,19 @@ pub fn conversations(config_dir: &Path, workspace_id: &str, cwd: &Path, homes: &
     }
     out.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     out.truncate(CONVERSATIONS_MAX);
+    // Only collapse an older, inactive row behind a newer visible successor
+    // of the same name. Ties and unrelated homonyms remain separate.
+    for i in 0..out.len() {
+        let (newer, rest) = out.split_at_mut(i);
+        let old = &mut rest[0];
+        if old.kind != SessionKind::Claude || old.live { continue; }
+        old.earlier_account_copy = newer.iter().any(|c| {
+            if c.kind != SessionKind::Claude || c.cwd != old.cwd || c.title != old.title
+                || c.updated_at <= old.updated_at { return false; }
+            let Some((parent, folder)) = forks.get(&c.cli_session_id) else { return false };
+            parent == &old.cli_session_id && transferred_copy(&record, folder, &c.cli_session_id, parent, old.updated_at)
+        });
+    }
     out
 }
 

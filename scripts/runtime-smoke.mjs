@@ -129,6 +129,7 @@ try {
         },
         invoke: (cmd, args) => {
           // Return shapes the app can survive against
+          if (cmd === "terminal_thumbnail_zone") return Promise.resolve(null);
           if (cmd === "shell_env_info")
             return Promise.resolve(shellEnvSnapshot(shellEnvReprobed));
           if (cmd === "shell_env_retry") {

@@ -7,7 +7,7 @@ No app, credential, site, release, version or updater change in this work.
 
 - Keep both Rust platforms and frontend on every PR. Require matching tree,
   parents and evidence for main. Run the jobs whenever proof is missing.
-- Run one preflight inside the [guided command](../RELEASING.md#guided-mac-release-for-11830).
+- Run one preflight inside the [guided command](../RELEASING.md#guided-mac-release-for-11840).
   Generate notes, check the local guide for the manual 1.183.0 DMG and
   require the exact tag before signing or publishing.
 - Preserve the shared 1.181.0 feed. Check the build receipt on retries and
@@ -41,3 +41,14 @@ Check the integrated candidate with PPVP and the public-source scan.
 Keep release copy subject to owner approval. The next hosted PR and
 merge, final live Claude and Codex walk, Apple signing, public delivery,
 installation and Windows VM testing remain separate.
+
+## 1.184.0 · Private preparation
+
+Owner decision, 2026-12-23. Continue in Direct from a3866876. Prepare
+a manual Apple Silicon download with the local guide for this version
+only. Keep both feeds at 1.181.0. Preserve the checks for the exact tag,
+source, CI, stable feed, retry receipt and all three downloads. Rehearse
+with local bare repositories and simulated external tools. Check the
+desktop tree separately on the Mac mini. Keep the experimental reader
+out of the ordinary source and build. Signing, public actions, site,
+installation and the Windows VM remain separate decisions.

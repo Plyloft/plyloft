@@ -70,6 +70,16 @@
   text-align: left;
   overflow-wrap: anywhere;
 }
+.ux-connect-link-summary > span {
+  display: inline-block;
+  color: var(--fg);
+  font-weight: 500;
+}
+.ux-connect-link-summary > span::before {
+  content: "·";
+  margin-inline: var(--space-sm);
+  color: var(--muted);
+}
 .ux-connect-link-label > span:last-child {
   font-weight: 400;
   font-size: var(--text-sm);

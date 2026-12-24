@@ -23,6 +23,10 @@ import { CBtn, Sheet } from "./ux";
 import { useClaudeAccountRows } from "../store/claudeAccountsStore";
 import { resumeAccountOf, resumeNoteFor, shownAccountName, tileAccountWords } from "../lib/claudeAccountNames";
 
+function earlierCopy(c: TerminalConversation): boolean {
+  return c.kind === "claude" && c.earlierAccountCopy === true && !c.live;
+}
+
 // Display order only. A matching title does not establish a shared history.
 // Do not recommend one conversation over another when the latest times tie.
 function titlePositions(rows: TerminalConversation[]) {
@@ -64,9 +68,10 @@ export function ResumeConversationSheet({
   cwd: string;
   env: ShellEnvInfo | null | undefined;
   onClose: () => void;
-  recovery?: { title?: string; onChosen: () => void };
+  recovery?: { title?: string; onChosen: (tileId: string) => void };
 }) {
   const [rows, setRows] = useState<TerminalConversation[] | null>(null);
+  const [showEarlier, setShowEarlier] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const recovering = !!recovery;
   const [selected, setSelected] = useState(recovering ? -1 : 0);
@@ -130,18 +135,28 @@ export function ResumeConversationSheet({
       [],
     ),
   );
+  const latest = useMemo(() => rows?.filter(c => !earlierCopy(c)) ?? null, [rows]);
+  const earlierCount = (rows?.length ?? 0) - (latest?.length ?? 0);
+  const visible = showEarlier ? rows : latest;
   const shown = useMemo(() => {
     const open = new Set(runningPtys.split("\n"));
-    return rows?.map((c) => (c.live && !(c.livePtyId && open.has(c.livePtyId)) ? { ...c, live: false, livePtyId: undefined } : c)) ?? null;
-  }, [rows, runningPtys]);
+    return visible?.map((c) => (c.live && !(c.livePtyId && open.has(c.livePtyId)) ? { ...c, live: false, livePtyId: undefined } : c)) ?? null;
+  }, [visible, runningPtys]);
   const current = shown?.[selected] ?? null;
   // QoL 1.168 (block 4): two of the same name say how each began, or when.
-  const positions = useMemo(() => titlePositions(rows ?? []), [rows]);
+  const positions = useMemo(() => titlePositions(visible ?? []), [visible]);
   function selectRow(index: number) {
     setSelected(index);
     setMessage(null);
     setAnywayFor(null);
     setInProjectFor(null);
+  }
+  function toggleEarlier() {
+    // Keep the selection on the exact same row, never its old list index.
+    const picked = visible?.[selected];
+    const next = showEarlier ? latest : rows;
+    selectRow(picked && next ? next.indexOf(picked) : -1);
+    setShowEarlier(!showEarlier);
   }
   // The list takes focus once it is there.
   const hasRows = (rows?.length ?? 0) > 0;
@@ -179,7 +194,7 @@ export function ResumeConversationSheet({
         if (c.kind === "codex") setInProjectFor(c);
       } else setMessage(out.message);
       if (out.canOpenAnyway) setAnywayFor(c);
-    } else if (recovery && out.kind === "opened") recovery.onChosen();
+    } else if (recovery && out.kind === "opened") recovery.onChosen(out.tileId);
     else onClose();
   }
 
@@ -220,9 +235,10 @@ export function ResumeConversationSheet({
       title={recovery ? "Choose a Codex conversation" : RESUME_TITLE}
       lede={recovery ? `Plyloft couldn't identify ${recovery.title ? `“${recovery.title}”` : "this terminal"} at quit. Select the conversation to reopen in ${workspaceName}.` : `Claude and Codex conversations in ${workspaceName} from the last ${SESSIONS_WINDOW_DAYS} days, most recently used first. Each opens in a new session where it ran.`}
       onClose={onClose}
+      canDismiss={!recovering || !busy}
       actions={
         <>
-          <CBtn onClick={onClose}>Cancel</CBtn>
+          <CBtn disabled={recovering && busy} onClick={onClose}>Cancel</CBtn>
           <CBtn tone="accent" disabled={!current || busy} onClick={() => void open(current)}>
             {/* QoL 1.168 block 8 (A3): one verb for a live AI session. */}
             {current?.live ? "Open session" : "Resume"}
@@ -230,6 +246,13 @@ export function ResumeConversationSheet({
         </>
       }
     >
+      {earlierCount > 0 && (
+        <div className="resume-copies">
+          <button type="button" disabled={busy} aria-expanded={showEarlier} onClick={toggleEarlier}>
+            {showEarlier ? "Hide" : "Show"} {earlierCount} earlier {earlierCount === 1 ? "copy" : "copies"} from account switches
+          </button>
+        </div>
+      )}
       {rows == null ? (
         <p className="resume-list-note">Looking for conversations…</p>
       ) : rows.length === 0 ? (
@@ -257,6 +280,9 @@ export function ResumeConversationSheet({
                   {kindWords(c)} · {c.live ? "open now" : lastUsed(c.updatedAt, now)}
                 </span>
                 {(() => {
+                  if (visible && earlierCopy(visible[i])) {
+                    return <span className="resume-row-detail">Earlier copy · {timelineWhen(c.updatedAt, now)}</span>;
+                  }
                   const detail = resumeDetail(c, positions.has(i), (at) => timelineWhen(at, now));
                   return detail ? <span className="resume-row-detail">{detail}</span> : null;
                 })()}
@@ -281,6 +307,7 @@ export function ResumeConversationSheet({
         <CBtn
           size="sm"
           tone="quiet"
+          disabled={recovering && busy}
           aria-label="History › Sessions for every project"
           onClick={() => {
             useUi.getState().setHistoryView({ tab: "sessions", workspaceId: null, text: "" });

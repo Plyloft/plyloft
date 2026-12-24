@@ -46,6 +46,8 @@ pub struct Found {
     /// with that conversation (Continue on another account), not a new one.
     /// The summary is never a title. In memory only.
     pub continued: bool,
+    /// Display hint only. Resume also requires a recorded account transfer.
+    pub fork_parent: Option<String>,
 }
 
 impl Found {
@@ -126,6 +128,7 @@ fn typed(text: &str) -> Option<String> {
 pub fn read_claude(path: &Path) -> Found {
     let (head, tail) = head_and_tail(path);
     let mut found = Found::default();
+    let mut first_user = true;
     let mut scan = |line: &str, take_first: bool| {
         let wants_cwd = take_first && found.cwd.is_none() && line.contains("\"cwd\"");
         if !(wants_cwd
@@ -155,6 +158,22 @@ pub fn read_claude(path: &Path) -> Found {
                     || v.get("isSidechain").and_then(Value::as_bool) == Some(true)
                 {
                     return;
+                }
+                // Only the first ordinary user record in the bounded head can
+                // identify a fork. Never search message text for identifiers.
+                if first_user {
+                    first_user = false;
+                    if let (Some(child), Some(parent)) = (
+                        v.get("sessionId").and_then(Value::as_str),
+                        v.pointer("/forkedFrom/sessionId").and_then(Value::as_str),
+                    ) {
+                        if path.file_stem().and_then(|s| s.to_str()) == Some(child)
+                            && child != parent && uuid::Uuid::try_parse(child).is_ok()
+                            && uuid::Uuid::try_parse(parent).is_ok()
+                        {
+                            found.fork_parent = Some(parent.to_owned());
+                        }
+                    }
                 }
                 // 1.181.0: Claude's summary of a compacted conversation is
                 // Claude's, not the member's (as `chat_transcript.rs` and

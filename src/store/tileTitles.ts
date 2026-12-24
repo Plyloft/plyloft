@@ -13,6 +13,17 @@ const SOON_MS = 8_000;
 const LATER_MS = 30_000;
 
 const lastLook = new Map<string, number>();
+// The prompt can appear just before Claude writes the copied session id.
+// Reuse the ordinary clock for at most two retries on this PTY only.
+const transferChecks = new Map<string, number>();
+const urgent = new Set<string>();
+
+export function checkTransferredClaude(tile: Tile): void {
+  if (tile.kind !== "claude" || !tile.ptyId || !named(tile) || !movedByContinueOn.has(tile.id)) return;
+  transferChecks.set(tile.ptyId, 3);
+  urgent.add(tile.ptyId);
+  void look(true);
+}
 /** 1.181.0 (owner, 2026-12-09): tiles Continue on just moved to another
  *  account, by tile id, whose name is passed to Claude's copy of the
  *  conversation even when the conversation gave it (so Claude's own
@@ -31,7 +42,7 @@ function named(tile: Tile): boolean {
   return (tile.kind === "claude" || tile.kind === "codex") && tile.ptyId != null && tile.status === "running";
 }
 
-async function look(): Promise<void> {
+async function look(urgentOnly = false): Promise<void> {
   if (busy) return;
   busy = true;
   try {
@@ -43,10 +54,17 @@ async function look(): Promise<void> {
     // An ended PTY is never looked at again.
     const running = new Set(tiles.map((t) => t.ptyId!));
     for (const ptyId of [...lastLook.keys()]) if (!running.has(ptyId)) lastLook.delete(ptyId);
+    for (const id of transferChecks.keys()) if (!running.has(id)) transferChecks.delete(id);
+    for (const id of urgent) if (!running.has(id)) urgent.delete(id);
     for (const tile of tiles) {
       const ptyId = tile.ptyId!;
-      const every = tile.labelSource ? LATER_MS : SOON_MS;
+      const immediate = urgent.delete(ptyId);
+      if (urgentOnly && !immediate) continue;
+      const left = transferChecks.get(ptyId) ?? 0;
+      const every = left ? 0 : tile.labelSource ? LATER_MS : SOON_MS;
       if (now - (lastLook.get(ptyId) ?? 0) < every) continue;
+      if (left > 1) transferChecks.set(ptyId, left - 1);
+      else transferChecks.delete(ptyId);
       lastLook.set(ptyId, now);
       const got = await terminalTileTitle(ptyId, tile.codexChange).catch(() => null);
       if (!got) continue;
@@ -80,6 +98,7 @@ async function look(): Promise<void> {
         // path (`Terminal`: idle prompt, nothing the member typed). Only
         // into that copy: a `/clear` meanwhile passes nothing.
         movedByContinueOn.delete(current.id);
+        transferChecks.delete(ptyId);
         const kept = got.title?.trim();
         if (got.continued && !got.conversationNamed && !name && kept && current.labelSource === "auto") {
           queueCliRename(current.id, kept);
@@ -98,6 +117,8 @@ async function look(): Promise<void> {
     }
   } finally {
     busy = false;
+    // A transfer can complete while the regular lookup is awaiting IPC.
+    if (urgent.size) void look(true);
   }
 }
 
@@ -131,6 +152,23 @@ export function lookSoon(ptyId: string): void {
   lastLook.delete(ptyId);
 }
 
+/** A local /status card can disambiguate a return to the same writer.
+ *  Never apply its reply across another picker selection, restart or edit. */
+export async function checkResumedCodex(tile: Tile, statusSession: string): Promise<void> {
+  const { ptyId, codexChange } = tile;
+  if (!ptyId || tile.kind !== "codex" || !named(tile) || tile.cliSessionId || !codexChange || codexChange.freshSince != null) return;
+  const got = await terminalTileTitle(ptyId, { ...codexChange, statusSession }).catch(() => null);
+  const store = useTiles.getState();
+  const current = store.getTileByPtyId(ptyId);
+  if (!current || current.id !== tile.id || !named(current) || current.codexChange !== codexChange
+    || current.cliSessionId || got?.cliSessionId !== statusSession) return;
+  store.setCliSession(tile.id, statusSession);
+  if (got.title && !current.userName && !tile.userName) {
+    store.setTitleLabel(tile.id, got.title, got.titleSource === "user" ? "user" : "auto");
+  }
+  lookSoon(ptyId);
+}
+
 /** Retire first. The next normal poll retries a failed notification and
  * checks for a verified writer after Codex has processed the selection. */
 export function notifyCodexChange(ptyId: string): void {
@@ -151,6 +189,8 @@ export function stopTileTitlesForTests(): void {
   if (timer) clearInterval(timer);
   timer = null;
   lastLook.clear();
+  transferChecks.clear();
+  urgent.clear();
   movedByContinueOn.clear();
   busy = false;
 }

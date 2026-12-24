@@ -165,6 +165,33 @@ export async function readDroppedFile(file: File, opts: ReadOptions = {}): Promi
   throw new IncompleteDropError(file.name, second.reason, second.kind);
 }
 
+/** Capture the original objects synchronously at drop time. A file drag
+ *  can carry text too. If no file materializes, never fall back to typing
+ *  that text into the terminal. Only consult items for an empty FileList,
+ *  so a file represented both ways is saved exactly once. */
+export function droppedFileItems(list: DataTransferItemList): File[] | null {
+  const files: File[] = [];
+  const items = Array.from(list ?? []).filter((item) => item.kind === "file");
+  try {
+    for (const item of items) {
+      const file = item.getAsFile();
+      if (!file) break;
+      files.push(file);
+    }
+  } catch {
+    // The source withdrew the file. Do not silently add a partial batch.
+  }
+  if (files.length && files.length === items.length) return files;
+  pushToast({
+    kind: "warn",
+    title: "Nothing was added to the terminal",
+    body: items.length > 1
+      ? "Wait for saving to finish, then drag the saved files again."
+      : "Wait for saving to finish, then drag the saved file again.",
+  });
+  return null;
+}
+
 /** Read a dropped file whole and materialize it in the cache's `dropped/`
  *  directory; Rust refuses bytes that do not arrive at the length read. */
 export async function saveDroppedFile(file: File, opts: ReadOptions = {}): Promise<string> {

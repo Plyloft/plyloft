@@ -9,7 +9,7 @@ import { useCompare } from "../store/compareStore";
 import { useTiles, type Tile } from "../store/tileStore";
 import { useWorkspaces, type Workspace } from "../store/workspaceStore";
 import { useUi } from "../store/uiStore";
-import { registerTileScreen, type TileScreenNow } from "../lib/tileScreen";
+import { liveScreenFacts, registerTileScreen, type TileScreenNow } from "../lib/tileScreen";
 import type { CompareAnswer, ComparePreparedPaste } from "../lib/compareIpc";
 import type { ShellEnvInfo } from "../ipc";
 import { TILE_SHOWN_EVENT } from "../store/tileActions";
@@ -598,6 +598,19 @@ async function deliverAgain(_t: unknown) {
 }
 
 describe("a menu is never an idle box (M2)", () => {
+  it.each([/Put it in its box/, /Send to Codex/])("blocks %s if compact status opened after composing", async (name) => {
+    const t = setup();
+    await t.user.click(await screen.findByRole("button", { name: /Pass to Codex/ }));
+    const rows = ["› Ask Codex to do anything", "  GPT · ~/example", "  ? for shortcuts",
+      "Session status", "Overview Configuration Session", "←/→ tabs   ↑/↓ select   c copy all   u usage   esc close"];
+    const facts = liveScreenFacts("codex", rows, null);
+    expect(facts.decision).toBe(true);
+    expect(facts.promptIdle).toBe(false);
+    t.screens[t.codex.id] = idleScreen(facts);
+    await t.user.click(screen.getByRole("button", { name }));
+    expect(t.tauri.callsOf("pty_write")).toHaveLength(0);
+  });
+
   it("refuses a Put when the live screen shows a numbered menu, and reads the 40-row tail for the block check", async () => {
     const t = setup();
     t.screens[t.codex.id] = idleScreen({ decision: true, blockTail: "THE 40 ROW TAIL" });

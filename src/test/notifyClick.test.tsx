@@ -3,15 +3,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createWaitingNotifier } from "../store/waitingNotifier";
 import { gatedNotify } from "../store/notifyGate";
-import { onWindowFront } from "../store/notifyTargetOpen";
+import { onWindowFront, startNotifyTargets } from "../store/notifyTargetOpen";
 import { setNotificationAccessCache } from "../store/notificationAccessCache";
 import { useWorkspaces, type Workspace } from "../store/workspaceStore";
 import { useSettings } from "../store/settingsStore";
 import { useBuilder } from "../store/builderStore";
 import { useUi } from "../store/uiStore";
 import { useToasts } from "../store/toastStore";
-import { useTiles } from "../store/tileStore";
-import { armTarget } from "../lib/notifyTarget";
+import { useTiles, type Tile } from "../store/tileStore";
+import { armTarget, tileNotifyIdentity } from "../lib/notifyTarget";
 import { act } from "./render";
 import { tauri } from "./tauri";
 
@@ -32,6 +32,33 @@ async function settle() {
 }
 
 const card = (cardId: string) => ({ kind: "card" as const, workspaceId: "b", cardId, name: `Card ${cardId}` });
+
+function seedWaitingTile(kind: Tile["kind"] = "codex"): Tile {
+  const t0 = Date.now() - 600_000;
+  const tile: Tile = {
+    id: "t1", workspaceId: "b", kind, ptyId: "p1", label: "Lyra PPC", cwd: "/tmp",
+    startedAt: t0, status: "running", pendingClose: false, expanded: false,
+    cliSessionId: "conversation-1", codexTurnSeen: kind === "codex", account: kind === "claude" ? "secondary" : undefined,
+    readiness: { lastOutputAt: t0 + 120_000, matcherIdle: true, leftReadyAt: t0 + 60_000 },
+    submittedAt: t0 + 60_000,
+  };
+  useTiles.setState({ byWorkspace: { b: { tiles: [tile], expandedTileId: null, detailTileId: null } } });
+  return tile;
+}
+
+const offer = () => useToasts.getState().toasts.find((t) => t.title === "From the notification: Lyra PPC");
+
+async function notifyWaitingTile(kind: Tile["kind"] = "codex") {
+  vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  setNotificationAccessCache("allowed");
+  const step = createWaitingNotifier();
+  step(Date.now());
+  const tile = seedWaitingTile(kind);
+  step(Date.now());
+  await settle();
+  expect(sent).toHaveLength(1);
+  return tile;
+}
 
 describe("notifications from the window", () => {
   beforeEach(() => {
@@ -70,11 +97,10 @@ describe("notifications from the window", () => {
     // Only the last step, with nothing on top, moves to the tile's workspace
     // (`workspace_set_active`); the steps behind Settings and a sheet don't.
     tauri().allowUnhandled();
-    const tile = { kind: "tile" as const, workspaceId: "b", tileId: "t1", name: "Lyra PPC" };
+    const tile = { kind: "tile" as const, workspaceId: "b", tileId: "t1", name: "Lyra PPC", identity: tileNotifyIdentity(seedWaitingTile()) };
     const expanded = () => useTiles.getState().byWorkspace.b?.expandedTileId ?? null;
     const offered = () => useToasts.getState().toasts.some((t) => t.title === "From the notification: Lyra PPC");
     act(() => {
-      useTiles.setState({ byWorkspace: { b: { tiles: [], expandedTileId: null, detailTileId: null } } });
       useToasts.setState({ toasts: [] });
       useUi.getState().setSettingsOverlayOpen(true);
     });
@@ -149,6 +175,129 @@ describe("notifications from the window", () => {
     again(Date.now());
     await settle();
     expect(sent).toEqual([]);
+  });
+
+  it("a real waiting tile notification opens the same conversation after a rename", async () => {
+    tauri().allowUnhandled();
+    const tile = await notifyWaitingTile();
+    useTiles.getState().setTitleLabel(tile.id, "New label", "user");
+    act(() => onWindowFront(Date.now() + 5_000));
+    expect(useWorkspaces.getState().activeId).toBe("b");
+    expect(useTiles.getState().byWorkspace.b.expandedTileId).toBe(tile.id);
+  });
+
+  it.each(["new", "resume", "restart", "remove", "workspace removal", "Claude account change", "CLI session change"])(
+    "an old notification cannot auto-open a tile after %s", async (change) => {
+      tauri().allowUnhandled();
+      const tile = await notifyWaitingTile(change === "Claude account change" ? "claude" : "codex");
+      const tiles = useTiles.getState();
+      if (change === "new") tiles.markCodexScreen(tile.ptyId!, false, true);
+      if (change === "resume") tiles.markSubmitted(tile.ptyId!, true);
+      if (change === "restart") {
+        tiles.markExited(tile.id, 0);
+        expect(tiles.restartTile(tile.id, "fresh")).toBeTruthy();
+      }
+      if (change === "remove") useTiles.setState({ byWorkspace: {} });
+      if (change === "workspace removal") useWorkspaces.setState({ workspaces: [ws("a", "alpha")] });
+      if (change === "Claude account change") tiles.setTileAccount(tile.id, "main");
+      if (change === "CLI session change") tiles.setCliSession(tile.id, "different");
+      act(() => onWindowFront(Date.now() + 5_000));
+      expect(useWorkspaces.getState().activeId).toBe("a");
+      expect(useTiles.getState().byWorkspace.b?.expandedTileId ?? null).toBeNull();
+      expect(offer()).toBeUndefined();
+    },
+  );
+
+  it("opens a still-current delayed offer when Open is pressed", async () => {
+    tauri().allowUnhandled();
+    const tile = await notifyWaitingTile();
+    act(() => onWindowFront(Date.now() + 60_000));
+    expect(offer()?.action?.label).toBe("Open");
+    act(() => offer()!.action!.onClick());
+    expect(useWorkspaces.getState().activeId).toBe("b");
+    expect(useTiles.getState().byWorkspace.b.expandedTileId).toBe(tile.id);
+  });
+
+  it("keeps the original conversation bound while native notification delivery is pending", async () => {
+    tauri().allowUnhandled();
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    setNotificationAccessCache("allowed");
+    let complete!: () => void;
+    const delivered = new Promise<void>((resolve) => { complete = resolve; });
+    tauri().fixture("notification_send", () => delivered);
+    const step = createWaitingNotifier();
+    step(Date.now());
+    const tile = seedWaitingTile();
+    step(Date.now());
+    await settle();
+    expect(tauri().callsOf("notification_send")).toHaveLength(1);
+    useTiles.getState().markCodexScreen(tile.ptyId!, false, true);
+    complete();
+    await settle();
+    act(() => onWindowFront(Date.now() + 5_000));
+    expect(useWorkspaces.getState().activeId).toBe("a");
+    expect(useTiles.getState().byWorkspace.b.expandedTileId).toBeNull();
+    expect(offer()).toBeUndefined();
+  });
+
+  it("checks a delayed offer again when Open is pressed", async () => {
+    tauri().allowUnhandled();
+    const tile = await notifyWaitingTile();
+    act(() => onWindowFront(Date.now() + 60_000));
+    const action = offer()?.action;
+    expect(action?.label).toBe("Open");
+    useTiles.getState().markSubmitted(tile.ptyId!, true);
+    act(() => action!.onClick());
+    expect(useWorkspaces.getState().activeId).toBe("a");
+    expect(useTiles.getState().byWorkspace.b.expandedTileId).toBeNull();
+  });
+
+  it.each([false, true])("tracks Claude renames before focus and while offered (queued: %s)", async (queued) => {
+    tauri().allowUnhandled();
+    tauri().fixture("notification_access", () => "allowed");
+    const stop = startNotifyTargets();
+    try {
+      const tile = await notifyWaitingTile("claude");
+      const tiles = useTiles.getState();
+      tiles.setTitleLabel(tile.id, "Reviewer", "user");
+      if (queued) useToasts.getState().push({ kind: "warn", title: "Keep me" });
+      act(() => onWindowFront(Date.now() + 60_000));
+      const current = () => useToasts.getState()[queued ? "queue" : "toasts"][0];
+      const first = current();
+      expect(first.title).toBe("From the notification: Reviewer");
+      const history = useToasts.getState().recent;
+      tiles.setTitleLabel(tile.id, "Release reviewer", "user");
+      expect(current().title).toBe("From the notification: Release reviewer");
+      expect(current().id).toBe(first.id);
+      expect(current().action).toBe(first.action);
+      expect(useToasts.getState().recent).toBe(history);
+      if (queued) expect(useToasts.getState().toasts[0].title).toBe("Keep me");
+      act(() => current().action!.onClick());
+      expect(useTiles.getState().byWorkspace.b.expandedTileId).toBe(tile.id);
+    } finally {
+      stop();
+    }
+  });
+
+  it.each([false, true])("retires an old offer when Codex goes to /new (queued: %s)", async (queued) => {
+    tauri().allowUnhandled();
+    tauri().fixture("notification_access", () => "allowed");
+    const stop = startNotifyTargets();
+    try {
+      const tile = await notifyWaitingTile();
+      if (queued) useToasts.getState().push({ kind: "warn", title: "A different message" });
+      act(() => onWindowFront(Date.now() + 60_000));
+      const offers = () => [...useToasts.getState().toasts, ...useToasts.getState().queue].filter((t) => t.title === "From the notification: Lyra PPC");
+      expect(offers()).toHaveLength(1);
+      const action = offers()[0].action!;
+      useTiles.getState().markCodexScreen(tile.ptyId!, false, true);
+      expect(offers()).toHaveLength(0);
+      act(() => action.onClick());
+      expect(useWorkspaces.getState().activeId).toBe("a");
+      expect(useTiles.getState().byWorkspace.b.expandedTileId).toBeNull();
+    } finally {
+      stop();
+    }
   });
 
   it("a burst is three banners, then one that counts the rest", async () => {
