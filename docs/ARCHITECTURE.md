@@ -1550,7 +1550,7 @@ All writes are atomic (tempfile + rename within the same parent dir). Schema add
 
 - **Resizable panel layout**, not draggable rearranging. `react-resizable-panels` uses shell-visibility-scoped `autoSaveId` values for size persistence.
 - **Workspaces "warm" lazily.** First activation stages its `NewWorkspaceShell` hosts; subsequent visits are instant. Quit kills all warmed PTYs.
-- **Terminal tiles don't unmount on mode/workspace switch.** Warmed tile-grid hosts stay mounted and use `visibility: hidden`; PTYs keep running in the background.
+- **Terminal tiles don't unmount on mode/workspace switch.** Warmed tile-grid hosts stay mounted and use `visibility: hidden`; PTYs keep running in the background. A hidden workspace's host is also moved out of the window at its own size (`.tile-grid-host.hidden`, App.css), so xterm stops drawing it; `src/lib/hiddenDraw.ts` holds the selection repaints xterm makes even then and draws the last output on the frame the workspace is shown again (measured by `scripts/perf/hidden-draw`).
 - **Agent runs survive workspace switches** the same way — the agent store updates per-workspace slices independently of which slice is currently rendered.
 - **Cmd-W never hides the window.** It's swallowed at the React layer when no editor tab is open, so power users can't accidentally lose their session.
 - **Editor is single-document at a time.** One CodeMirror EditorView per Code host lifetime; switching tabs swaps the document via Compartment reconfiguration. Its ref-owned container stays rendered so the EditorView never loses its DOM host.

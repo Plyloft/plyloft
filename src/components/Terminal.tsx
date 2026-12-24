@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
@@ -108,6 +108,7 @@ import {
   watchContentScroll,
 } from "../lib/screenChange";
 import { isWindows } from "../lib/platform";
+import { drawShown, holdHiddenDraws } from "../lib/hiddenDraw";
 import { gridSender } from "../lib/builderResize";
 import { guardPty, isPtyClosing, type GuardedPty } from "../lib/ptyGone";
 import { handleAltArrowKey, handleTerminalClipboardKey, terminalKeyAction } from "../lib/terminalKeys";
@@ -334,6 +335,7 @@ export function Terminal({
     });
     term.loadAddon(image);
     term.open(containerRef.current);
+    holdHiddenDraws(term);
     // SL-0 app tester: test-bridge builds read terminals from the buffer
     // (WebGL leaves no text in the DOM). Dropped from every other build.
     if (__PLY_TEST_BRIDGE__) testTerminals()?.add(term);
@@ -1132,7 +1134,12 @@ export function Terminal({
           };
         }
         if (containerRef.current) {
-          resizeObserver = new ResizeObserver(refit);
+          resizeObserver = new ResizeObserver(() => {
+            refit();
+            // Terminals is shown again after another mode (display: none,
+            // no size): as for a workspace shown again, below.
+            if (!workspaceId || useWorkspaces.getState().activeId === workspaceId) drawShown(term);
+          });
           resizeObserver.observe(containerRef.current);
         }
       } catch (e) {
@@ -1200,6 +1207,11 @@ export function Terminal({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cmd, JSON.stringify(args), cwd]);
+
+  // Back in view: what was printed while hidden is on the first frame.
+  useLayoutEffect(() => {
+    if (termInst && wsActive) drawShown(termInst);
+  }, [termInst, wsActive]);
 
   // v1.63.0: GPU renderer, active workspace only. Loading the WebGL addon on
   // every warmed-hidden terminal would blow past the browser's ~16 WebGL
