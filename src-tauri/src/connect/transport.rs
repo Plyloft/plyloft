@@ -51,7 +51,8 @@ fn add_config(node: &Peer, args: &mut Vec<String>, bin: &Path, socket: &Path) ->
 fn compatible(provider: &str, version: Option<&str>) -> bool {
     matches!(
         (provider, version),
-        ("Claude", Some("2.1.353")) | ("Codex", Some("0.178.0" | "0.179.0"))
+        ("Claude", Some("2.1.353" | "2.1.358"))
+            | ("Codex", Some("0.178.0" | "0.179.0" | "0.180.0"))
     )
 }
 impl Endpoint {

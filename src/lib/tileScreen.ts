@@ -795,6 +795,9 @@ export function workStamp(prev: number, at: number, screenChanged: boolean, reba
  *  banner; past it the answer is "not the start screen" (no flag). */
 export const CODEX_SCAN_CAP = 2000;
 
+/** A blank row, or one holding only the single dots Codex 0.180.0 moves
+ *  around its box, above and below it. The logo is denser: not this. */
+const CODEX_DOTS_ROW = /^[\s⠁⠂⠄⡀⠈⠐⠠⢀]*$/;
 const CODEX_BANNER = ">_ OpenAI Codex (v";
 /** A live status row (`• Working (1s • esc to interrupt)`, `• Booting MCP
  *  server …`): drawn above the box and gone after, never an answer. */
@@ -849,13 +852,13 @@ export function codexScreenFacts(
   // Between the folder row and the box: blank rows, or Codex's logo (braille
   // art, drawn when the tile is tall enough: 0.171 and 0.172).
   // 0.178.0 on Mac also shows a single local-mode hint immediately
-  // before the box. It may revoke the old identity, never authorize input.
+  // before the box (`ctrl+x` on Windows, 0.179.0). It may revoke the old identity, never authorize input.
   let localHint = false;
   for (let i = banner + 2; i < box; i++) {
     const row = read(i);
-    if (!row.trim()) continue;
+    if (CODEX_DOTS_ROW.test(row)) continue;
     if (localHint) return { turn, start: false };
-    if (/^\s+Local\s+⌃x b cycle\s*$/.test(row)) localHint = true;
+    if (/^\s+Local\s+(?:⌃x|ctrl\+x) b cycle\s*$/.test(row)) localHint = true;
     else if (!/^[\s\u2800-\u28ff]*$/.test(row)) return { turn, start: false };
   }
   // Under the box only its footer: an answer row there means that `›` row is a
@@ -868,6 +871,7 @@ export function codexScreenFacts(
   let footer = false;
   for (let i = box + 1; i < count; i++) {
     const r = read(i);
+    if (CODEX_DOTS_ROW.test(r)) continue;
     if (codexTurnRow(r) || (r.trim() !== "" && !/^\s/.test(r))) return { turn, start: false };
     if (r.includes("? for shortcuts")) footer = true;
   }

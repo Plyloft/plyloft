@@ -945,7 +945,7 @@ fn trial_candidate(provider: &str, version: &str) -> bool {
     let Ok(n) = patch.parse::<u32>() else { return false; };
     n.to_string() == patch && match (provider, family) {
         ("Claude", "2.1") => n > 353,
-        ("Codex", "0.179") => n > 0,
+        ("Codex", "0.179" | "0.180") => n > 0,
         _ => false,
     }
 }

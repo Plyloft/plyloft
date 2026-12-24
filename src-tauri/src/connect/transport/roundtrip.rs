@@ -654,7 +654,11 @@ fn unmeasured_cli_builds_keep_manual_relay() {
     assert!(compatible("Claude", Some("2.1.353")));
     assert!(compatible("Codex", Some("0.179.0")));
     assert!(!compatible("Codex", Some("0.179.0-beta")));
-    assert!(!compatible("Codex", Some("0.180.0")));
+    assert!(compatible("Codex", Some("0.180.0")));
+    assert!(compatible("Claude", Some("2.1.358")));
+    assert!(!compatible("Codex", Some("0.180.1")));
+    assert!(!compatible("Codex", Some("0.181.0")));
+    assert!(!compatible("Claude", Some("2.1.357")));
     assert!(!compatible("Codex", None));
     assert!(!compatible("Claude", None));
     assert!(!compatible("Claude", Some("2.1.353-beta")));
