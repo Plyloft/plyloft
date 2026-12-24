@@ -869,6 +869,23 @@ describe("Connect version trials", () => {
     }
   });
 
+  it("on Windows the Links help and a new message promise no automatic exchange", async () => {
+    setPlatformForTests("windows");
+    try {
+      const { user, rerender } = renderUi(<ConnectPanel {...props({ selected: null, state: { ...state, edges: [], items: [] } })} />);
+      const links = screen.queryByRole("tab", { name: /Links/ }) ?? screen.queryByRole("button", { name: /^Links/ });
+      if (links) await user.click(links);
+      expect(screen.getByText(/Copy each message and paste it in the other chat\./)).toBeTruthy();
+      expect(screen.queryByText(/Listening means|Wake Claude/)).toBeNull();
+      rerender(<ConnectPanel {...props()} />);
+      await user.click(screen.getByRole("button", { name: /^Messages/ }));
+      expect(screen.getByText(/After posting, copy the message and paste it in the other chat/)).toBeTruthy();
+      expect(screen.queryByText(/with their Connect tools/)).toBeNull();
+    } finally {
+      setPlatformForTests(null);
+    }
+  });
+
   it("explains unknown or ineligible versions and offers no trial for them", () => {
     const p = props({ state: manual(null, false) });
     const { rerender } = renderUi(<ConnectPanel {...p} />);
