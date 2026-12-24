@@ -1014,7 +1014,12 @@ export function faintFg(fg: CellFg): boolean {
 export function inputRowHasDraft(cells: readonly InputCell[]): boolean {
   const at = cells.findIndex((c) => c.ch === "❯" || c.ch === ">" || c.ch === "›");
   if (at < 0) return false;
-  return cells.slice(at + 1).some((c) => c.plain && c.ch.trim() !== "" && c.ch !== "│" && c.ch !== "|");
+  const row = cells.slice(at + 1);
+  // Codex 0.180.0 moves single dots over its row, some as bright as typing.
+  // They are decoration only while its own faint words are there: those go
+  // with the first character typed.
+  const placeholder = cells[at].ch === "›" && row.some((c) => !c.plain && /\p{L}/u.test(c.ch));
+  return row.some((c) => c.plain && c.ch.trim() !== "" && c.ch !== "│" && c.ch !== "|" && !(placeholder && /^[⠁⠂⠄⡀⠈⠐⠠⢀]$/.test(c.ch)));
 }
 
 export function promptBoxMatcherFor(cmd: string): (tail: string) => boolean {

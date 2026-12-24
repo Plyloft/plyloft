@@ -466,6 +466,7 @@ assert.equal(bad.length, 0, "\n" + bad.join("\n"));
   assert.equal(isCodexStartScreen(fresh180(snow, "      ⠠⢀⠐        ⠄        ⠄         ⠠")), true, "0.180.0 after /new");
   assert.equal(isCodexStartScreen(fresh180(snow, snow)), true, "dots at the first column under the box");
   assert.equal(proof(fresh180(snow, snow)), true, "0.180.0 is ready for a pass while its dots move");
+  assert.equal(proof(fresh180(snow, snow).map(r => r.replace("› Ask Codex to do anything", "›⠁Ask Codex to do anything⡀"))), true, "a dot right after the chevron");
   assert.equal(proof(fresh180(snow, "⠁ a message ⠄")), false);
   assert.equal(proof(fresh180(snow, snow).filter(r => !r.includes("GPT-6.3"))), false, "dots are no model row");
   assert.equal(isCodexStartScreen(fresh180(logo[1], snow)), false);

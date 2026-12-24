@@ -107,6 +107,21 @@ describe("Codex local session confirmation", () => {
     return probe;
   }
 
+  it("waits through a tab still being drawn, and stops once the composer is back", () => {
+    const current = [...tabs, "  Session: " + id, controls];
+    const half = [...tabs, "  Account: someone"];
+    const check = entered();
+    check.input("\x1b[C", 2, 3, 90, 8, () => half);
+    expect(check.observe(2, 4, 90, () => card, [...tabs, controls])).toBeNull();
+    check.input("\x1b[C", 2, 5, 90, 8, () => half);
+    expect(check.observe(2, 6, 90, () => card, half)).toBeNull();
+    expect(check.observe(2, 7, 90, () => card, current)).toBe(id);
+    const closed = entered();
+    expect(closed.observe(2, 4, 90, () => card, [...tabs, controls])).toBeNull();
+    expect(closed.observe(2, 5, 90, () => card, card)).toBeNull();
+    expect(closed.observe(2, 6, 90, () => card, current)).toBeNull();
+  });
+
   it("follows only the new local panel across tabs until a labelled session is drawn", () => {
     const overview = [...tabs, "  Workspace: " + id, controls];
     const current = [...tabs, "  ChatGPT workspace: 00000000-0000-0000-0000-000000000000", "  Session: " + id, controls];

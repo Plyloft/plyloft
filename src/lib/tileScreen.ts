@@ -622,7 +622,7 @@ export function claudeTurnOver(screen: readonly string[]): boolean {
  *  is no box); its footer rows indented under it, the idle one ending with
  *  `? for shortcuts` (a long folder wraps it over several rows: Mac walk
  *  2026-11-25); text typed in the box takes that row away. */
-const CODEX_BOX_ROW = /^›(?:\s|$)/;
+const CODEX_BOX_ROW = /^›(?:[\s⠁⠂⠄⡀⠈⠐⠠⢀]|$)/;
 const CODEX_BOX_CHOICE = /^›\s+\d+\.\s/;
 const CODEX_FOOTER_NOT_IDLE = /esc to|press enter|enter to|enter select|^\s*\d+\.\s/i;
 const CODEX_FOOTER_MAX = 8;

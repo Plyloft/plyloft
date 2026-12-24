@@ -19,6 +19,15 @@ assert.equal(inputRowHasDraft(row("❯ ")), false);
 assert.equal(inputRowHasDraft(row("❯ d ", 4, 3)), true);
 // Codex: its placeholder is dim, a draft is plain.
 assert.equal(inputRowHasDraft(row("› Ask Codex to do anything", 2)), false);
+// Codex 0.180.0 (Mac walk 2026-12-24): dots as bright as typing move over the
+// placeholder's row. With the placeholder gone, whatever is there was typed.
+const drawn = (parts: [string, boolean][]): InputCell[] => parts.flatMap(([text, plain]) => [...text].map((ch) => ({ ch, plain })));
+assert.equal(inputRowHasDraft(drawn([["›⠁", true], ["Ask Codex to do anything", false], ["⡀        ⠈    ⠁ ⠁", true]])), false);
+assert.equal(inputRowHasDraft(drawn([["› fix the test   ⠈  ⠁", true]])), true);
+assert.equal(inputRowHasDraft(drawn([["›⠁", true], ["Ask Codex to do anything", false], ["  ⠈ x", true]])), true, "a typed letter counts anyway");
+assert.equal(inputRowHasDraft(drawn([["› ⠁⠃", true]])), true, "Braille the member typed");
+assert.equal(inputRowHasDraft(drawn([["› ⠁", true]])), true, "one dot with no placeholder is unknown: a draft");
+assert.equal(inputRowHasDraft(drawn([["❯ ⠁", true], ["Try it", false]])), true, "Claude draws no dots there");
 assert.equal(inputRowHasDraft(row("› fix the tests")), true);
 // The box's own side rules are no text.
 assert.equal(inputRowHasDraft(row("│ ❯           │")), false);
