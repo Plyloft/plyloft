@@ -3,6 +3,7 @@ import { RuleEditor, WorkDetails, describeRule, validRules } from "./Prerequisit
 import { Icon } from "../ux/Icon";
 import { linkPaused, type ConnectAction, type ConnectState } from "../../lib/connectIpc";
 import { exchangeWaits, isOutstanding, outstanding, summarizeWaits, requestAge } from "../../lib/connectActivity";
+import { isWindows } from "../../lib/platform";
 import { CopyButton } from "../CopyButton";
 import { CBtn, CheckLine, Select, TextField } from "../ux";
 import type { GraphNode, LinkPreview } from "./Graph";
@@ -210,6 +211,16 @@ function ManualSession({ peer, state, act, busy }: { peer: Peer } & Pick<Props, 
   const version = peer.version;
   const optedIn = !!version && state.trials?.[peer.provider] === version;
   const eligible = !!version && peer.trialAvailable && !optedIn;
+  // No chat opened here can have the tools: never send the person to open another.
+  if (isWindows()) {
+    return (
+      <div className="ux-connect-manual-copy">
+        <p className="ux-connect-panel-hint">
+          On Windows, Connect works by copy and paste. Link this chat, prepare a request, then paste it in the other chat. Automatic exchange is only available on Mac.
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="ux-connect-manual-copy">
       <p className="ux-connect-panel-hint">
@@ -680,6 +691,7 @@ function Compose({
         You are posting on behalf of the selected session.{" "}
         {ask
           ? "All requested reviews must arrive without objections before you can approve. An objection rejects the request. You relay the decision back to the requesting session yourself."
+          : isWindows() ? "After posting, copy the message and paste it in the other chat."
           : "Connected agents can pick this up with their Connect tools during a turn."}
       </p>
       {guarded && <p className="ux-connect-panel-alert">This link requires GitHub checks. Ask the requesting agent to use Connect with its full work commit.</p>}
@@ -1423,12 +1435,19 @@ export function ConnectPanel(props: Props) {
               </section>
               <details className="ux-connect-panel-help" open={state.edges.length === 0 || undefined}>
                 <summary>How sessions receive messages</summary>
-                <p>
-                  Listening means a chat is waiting for a message. Other chats may need a new turn.
-                  Ask the agent to receive messages during a turn. For older chats, copy messages manually.
-                  On a verified two-way Codex and Claude link, Wake Claude for reviews can send a local notice for a new review request.
-                  Pausing or disconnecting does not undo work in a terminal.
-                </p>
+                {isWindows() ? (
+                  <p>
+                    Copy each message and paste it in the other chat.
+                    Pausing or disconnecting does not undo work in a terminal.
+                  </p>
+                ) : (
+                  <p>
+                    Listening means a chat is waiting for a message. Other chats may need a new turn.
+                    Ask the agent to receive messages during a turn. For older chats, copy messages manually.
+                    On a verified two-way Codex and Claude link, Wake Claude for reviews can send a local notice for a new review request.
+                    Pausing or disconnecting does not undo work in a terminal.
+                  </p>
+                )}
               </details>
               </>}
             </>
@@ -1472,7 +1491,7 @@ export function ConnectPanel(props: Props) {
       )}
       {state.enabled && !state.paused && (
         <footer className="ux-connect-session-status" aria-label="Session status">
-          <span>{state.nodes.length ? `Tools ready · ${readyCount}/${state.nodes.length}` : "No sessions"}</span>
+          <span>{!state.nodes.length ? "No sessions" : isWindows() ? "Manual copy" : `Tools ready · ${readyCount}/${state.nodes.length}`}</span>
           {readyCount > 0 && (
             <span title={listeners.length ? listeners.map(n => name(nodes, n.id)).join(", ") : "No chat is waiting for a message"}>
               Listening · {listeners.length}

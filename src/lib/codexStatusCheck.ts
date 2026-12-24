@@ -80,8 +80,7 @@ export function codexStatusCheck() {
       // Never send keys. The member moves through the CLI tabs. Any other
       // input (especially Escape) cancels the observation immediately.
       if (pending && pending.generation === generation && pending.cols === cols
-        && /^(?:\x1b(?:\[|O)[CD]|\t|\x1b\[Z)$/.test(data)
-        && codexStatusPanel(read().join("\n"))) return;
+        && /^(?:\x1b(?:\[|O)[CD]|\t|\x1b\[Z)$/.test(data)) return;
       pending = null;
       if (generation !== inputGeneration) prefix = 0;
       inputGeneration = generation;
@@ -128,7 +127,8 @@ export function codexStatusCheck() {
         return id;
       }
       if (pending.tabs) {
-        pending = null;
+        // A tab half drawn is not a closed panel. The composer back is.
+        if (!visible || matchesCodexComposerIdle(settledTail(visible, 16).join("\n"))) pending = null;
         return null;
       }
       if (pending.firstRow === null) return null;

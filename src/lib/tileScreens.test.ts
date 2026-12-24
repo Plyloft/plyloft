@@ -440,6 +440,38 @@ assert.equal(bad.length, 0, "\n" + bad.join("\n"));
   assert.equal(isCodexStartScreen([...head178, local, "› 1. Use current Git worktree", ...box.slice(1)]), false);
   assert.equal(isCodexStartScreen([...head178, local, "› draft", B]), false);
   assert.equal(isCodexStartScreen([...head178, "• An answer", local, ...box]), false);
+  // Real, Windows walk 2026-12-24, 0.179.0: the hint spells the key out.
+  const winLocal = "  Local  ctrl+x b cycle";
+  assert.equal(isCodexStartScreen([...winHead, ...Array(9).fill(" "), winLocal, " ", ...winFoot]), true, "Windows 0.179.0 after /new");
+  assert.equal(isCodexStartScreen([...winHead, winLocal, winLocal, ...winFoot]), false);
+  // The same screens are ready for a Compare pass (Windows walk 2026-12-24:
+  // refused on every new Codex tile until a first message by hand).
+  const proof = (rows: string[]) => boxProof("codex", rows).ready;
+  const winFresh = [...winHead, ...Array(3).fill(" "), ...logo, ...Array(4).fill(" "), winLocal, " ", ...winFoot];
+  assert.equal(proof(winFresh), true, "Windows 0.179.0, new tile");
+  assert.equal(proof([...head178, local, B, B, "› Ask Codex to do anything", B, ...winFoot.slice(2)]), true, "Mac, new tile");
+  assert.equal(proof([...winHead, winLocal, winLocal, ...winFoot]), false, "two hints are unknown");
+  assert.equal(proof([winLocal, " ", ...winFoot]), false, "the hint without its banner");
+  assert.equal(proof([...winHead, "• An answer", winLocal, " ", ...winFoot]), false);
+  assert.equal(proof([...winHead, "› Count to three", winLocal, " ", ...winFoot]), false);
+  assert.equal(proof([...winHead, "• Working (2s • esc to interrupt)", winLocal, " ", ...winFoot]), false);
+  // Real, Mac walk 2026-12-24, Codex 0.180.0 after /new: dots move around the
+  // box, also at the first column. A denser row or words there stay unknown.
+  const snow = "⠁             ⠄                         ⠁               ⡀ ⠂ ⠄               ⠄  ⠈             ⠠";
+  const foot180 = ["  GPT-6.3 Astra low · ~/Library/Application Support/com.mbadv.ply.test/app-tester/sandboxes/compare-1177/app", "  ← for agents · ? for shortcuts"];
+  const fresh180 = (above: string, below: string) => [
+    B, "  >_ OpenAI Codex (v0.180.0)", "     ~/Library/Application Support/com.mbadv.ply.test/app-tester/sandboxes/compare-1177/app",
+    ...Array(9).fill(B), local, B, above, "› Ask Codex to do anything           ⠂                      ⠁  ⠁⠈  ⢀", below, ...foot180,
+  ];
+  assert.equal(isCodexStartScreen(fresh180(snow, "      ⠠⢀⠐        ⠄        ⠄         ⠠")), true, "0.180.0 after /new");
+  assert.equal(isCodexStartScreen(fresh180(snow, snow)), true, "dots at the first column under the box");
+  assert.equal(proof(fresh180(snow, snow)), true, "0.180.0 is ready for a pass while its dots move");
+  assert.equal(proof(fresh180(snow, snow).map(r => r.replace("› Ask Codex to do anything", "›⠁Ask Codex to do anything⡀"))), true, "a dot right after the chevron");
+  assert.equal(proof(fresh180(snow, "⠁ a message ⠄")), false);
+  assert.equal(proof(fresh180(snow, snow).filter(r => !r.includes("GPT-6.3"))), false, "dots are no model row");
+  assert.equal(isCodexStartScreen(fresh180(logo[1], snow)), false);
+  assert.equal(isCodexStartScreen(fresh180(snow, "• An answer ⠁")), false);
+  assert.equal(isCodexStartScreen(fresh180("⠁ old task ⠄", snow)), false);
   assert.equal(codexTurnInBuffer(["▸ Worked for 30m 30s • 12:22", B, ...box]), true);
   // Review round 3: a first message taller than the screen, no answer in view.
   assert.equal(

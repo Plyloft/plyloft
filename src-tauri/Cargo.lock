@@ -234,7 +234,7 @@ dependencies = [
 
 [[package]]
 name = "atelier"
-version = "1.184.0"
+version = "1.184.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

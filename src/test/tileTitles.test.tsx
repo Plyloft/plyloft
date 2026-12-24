@@ -1,7 +1,7 @@
 // Terminals block P2: Claude and Codex tiles take their conversation's
 // name; a name the member gives wins, is passed to the CLI only at an empty
 // input line, and a label another tile has gets " · 2".
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { codexStatusCheck } from "../lib/codexStatusCheck";
 import { useTiles } from "../store/tileStore";
 import { checkTransferredClaude, passNameAfterContinueOn, checkResumedCodex, lookForTileTitles, stopTileTitlesForTests } from "../store/tileTitles";
@@ -191,6 +191,46 @@ describe("Codex conversation changes in the same terminal", () => {
     expect(tile().connectResumePty).toBe("codex-pty");
     expect(tauri.callsOf("pty_write")).toHaveLength(0);
     expect(tauri.callsOf("terminal_tile_title")[2].args).toEqual({ ptyId: "codex-pty", generation: 2, statusSession: "old" });
+  });
+
+  it("asks again for the session /status showed while Codex still holds the earlier file, and stops at another selection", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let writer: string | null = null;
+      const { tauri } = renderUi(<div />, { fixtures: {
+        terminal_tile_title: () => ({ rowId: "current", cliSessionId: writer, title: null }),
+      } });
+      const tile = running();
+      const s = useTiles.getState();
+      const checks = () => tauri.callsOf("terminal_tile_title").filter(c => c.args.statusSession).length;
+      s.markSubmitted("codex-pty", true);
+      await checkResumedCodex(tile(), "old");
+      await checkResumedCodex(tile(), "old");
+      await act(() => vi.advanceTimersByTimeAsync(8_100));
+      expect(checks()).toBe(4); // one chain, not two
+      expect(tile().cliSessionId).toBeUndefined();
+      writer = "old";
+      await act(() => vi.advanceTimersByTimeAsync(4_000));
+      expect(tile().cliSessionId).toBe("old");
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+      expect(checks()).toBe(5);
+
+      writer = null;
+      s.markSubmitted("codex-pty", true);
+      await checkResumedCodex(tile(), "old");
+      s.markSubmitted("codex-pty", true); // another row picked
+      writer = "old";
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+      expect(checks()).toBe(6);
+      expect(tile().cliSessionId).toBeUndefined();
+
+      writer = null;
+      await checkResumedCodex(tile(), "old");
+      await act(() => vi.advanceTimersByTimeAsync(300_000));
+      expect(checks()).toBe(6 + 30);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("restores the title after /new and /resume only with matching status and native evidence", async () => {

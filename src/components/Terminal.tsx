@@ -643,6 +643,16 @@ export function Terminal({
     const PROMPT_BOX_TAIL_ROWS = 20;
     let renaming = false;
     let inputRevision = 0;
+    const noteCodexScreen = (id: string) => {
+      const buf = term.buffer.active;
+      const before = useTiles.getState().getTileByPtyId(id)?.codexChange;
+      const f = codexScreenFacts(buf.baseY + term.rows, (i) => buf.getLine(i)?.translateToString(true) ?? "");
+      useTiles.getState().markCodexScreen(id, f.turn, f.start);
+      const tile = useTiles.getState().getTileByPtyId(id);
+      if (before !== tile?.codexChange) notifyCodexChange(id);
+      // The start screen has no menu over it: `/new`'s own picker is gone.
+      if (f.start && tile?.menuInView) useTiles.getState().markMenu(id, false);
+    };
     const schedulePromptBoxScan = (delay = PROMPT_BOX_SETTLE_MS) => {
       if (promptBoxTimer) clearTimeout(promptBoxTimer);
       promptBoxTimer = setTimeout(() => {
@@ -675,11 +685,8 @@ export function Terminal({
         // screen after a turn was on it started a new conversation (`/new`).
         if (vendor === "codex") {
           const buf = term.buffer.active;
-          const before = useTiles.getState().getTileByPtyId(ptyId)?.codexChange;
-          const f = codexScreenFacts(buf.baseY + term.rows, (i) => buf.getLine(i)?.translateToString(true) ?? "");
-          useTiles.getState().markCodexScreen(ptyId, f.turn, f.start);
+          noteCodexScreen(ptyId);
           const current = useTiles.getState().getTileByPtyId(ptyId);
-          if (before !== current?.codexChange) notifyCodexChange(ptyId);
           const shown = statusCheck?.observe(current?.codexChange?.generation, Date.now(), term.cols, first => {
             const lines: string[] = [];
             let end = buf.baseY + visibleRows.length;
@@ -824,6 +831,9 @@ export function Terminal({
           const usage = weekly.observe(visibleRows, account, Date.now(), usageBlocked(probe));
           if (account && usage) useClaudeAccounts.getState().noteWeekly(account, usage);
         }
+        // Codex 0.180.0 keeps moving dots around a new conversation's box:
+        // the settled scan may never run there, and the old links must close.
+        if (readinessKind === "codex") noteCodexScreen(id);
         ({ idle, status, signature, waiting, background, running } = probe);
       }
       const scannedAt = Date.now();

@@ -83,12 +83,44 @@ describe("Codex local session confirmation", () => {
     expect(statusSession(screen(old))).toBeNull();
   });
 
+  it("recognizes the narrow 0.180.0 panel, whose footer drops most words", () => {
+    // Real, Mac walk 2026-12-24, 56 columns (ids replaced).
+    const narrow = [
+      "  >_ Session status                           v0.180.0  ", "", "   Overview   Configuration   Session                   ", "",
+      "  ChatGPT workspace:                                    ", "                      00000000-0000-0000-0000-00000000  ", "                      0000                              ",
+      "  Collaboration mode:  Default                          ", "  Session:                                              ",
+      "                      " + id.slice(0, 32) + "  ", "                      " + id.slice(32), "", "  ←→  ↑/↓/j/k  c all  u usage  esc                      ",
+    ];
+    const text = narrow.join("\n");
+    expect(choiceMenuInView("codex", text)).toBe(true);
+    expect(matchesCodexPromptBox(text)).toBe(false);
+    expect(entered("/status", "› /status", 56).observe(2, 4, 56, () => [], narrow)).toBe(id);
+    // The same words without the panel's own heading, or above a composer.
+    expect(choiceMenuInView("codex", narrow.slice(4).join("\n"))).toBe(false);
+    expect(choiceMenuInView("codex", text + "\n› Ask Codex to do anything")).toBe(false);
+  });
+
   function entered(command = "/status", line = "› /status", cols = 90) {
     const probe = codexStatusCheck();
     for (const key of command) probe.input(key, 2, 1, cols, 8, () => []);
     probe.input("\r", 2, 2, cols, 8, () => [...card, line]);
     return probe;
   }
+
+  it("waits through a tab still being drawn, and stops once the composer is back", () => {
+    const current = [...tabs, "  Session: " + id, controls];
+    const half = [...tabs, "  Account: someone"];
+    const check = entered();
+    check.input("\x1b[C", 2, 3, 90, 8, () => half);
+    expect(check.observe(2, 4, 90, () => card, [...tabs, controls])).toBeNull();
+    check.input("\x1b[C", 2, 5, 90, 8, () => half);
+    expect(check.observe(2, 6, 90, () => card, half)).toBeNull();
+    expect(check.observe(2, 7, 90, () => card, current)).toBe(id);
+    const closed = entered();
+    expect(closed.observe(2, 4, 90, () => card, [...tabs, controls])).toBeNull();
+    expect(closed.observe(2, 5, 90, () => card, card)).toBeNull();
+    expect(closed.observe(2, 6, 90, () => card, current)).toBeNull();
+  });
 
   it("follows only the new local panel across tabs until a labelled session is drawn", () => {
     const overview = [...tabs, "  Workspace: " + id, controls];

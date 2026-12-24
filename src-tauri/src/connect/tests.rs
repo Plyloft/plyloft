@@ -1009,7 +1009,9 @@ fn trial_only_covers_new_canonical_patches() {
     for s in ["2.1.353", "2.1.0999", "2.1.+355", "2.1.355-rc", "2.1.355+1", "2.2.0", "2.1.355\n"] {
         assert!(!trial_candidate("Claude", s));
     }
+    assert!(trial_candidate("Codex", "0.180.1"));
     assert!(!trial_candidate("Codex", "0.180.0"));
+    assert!(!trial_candidate("Codex", "0.181.0"));
     assert!(!trial_candidate("Other", "0.179.1"));
 }
 

@@ -622,7 +622,7 @@ export function claudeTurnOver(screen: readonly string[]): boolean {
  *  is no box); its footer rows indented under it, the idle one ending with
  *  `? for shortcuts` (a long folder wraps it over several rows: Mac walk
  *  2026-11-25); text typed in the box takes that row away. */
-const CODEX_BOX_ROW = /^›(?:\s|$)/;
+const CODEX_BOX_ROW = /^›(?:[\s⠁⠂⠄⡀⠈⠐⠠⢀]|$)/;
 const CODEX_BOX_CHOICE = /^›\s+\d+\.\s/;
 const CODEX_FOOTER_NOT_IDLE = /esc to|press enter|enter to|enter select|^\s*\d+\.\s/i;
 const CODEX_FOOTER_MAX = 8;
@@ -630,6 +630,12 @@ const CODEX_FOOTER_MAX = 8;
  *  `■` line (`■ Conversation interrupted …`, an error). */
 const CODEX_TURN_END_ROW = /^\s*(?:─\s*)?Worked for (?:\d+h\s*)?(?:\d+m\s*)?\d+s\b|^\s*■\s/;
 const CODEX_BANNER_ROW = />_ OpenAI Codex\b/;
+/** A blank row, or one holding only the single dots Codex 0.180.0 moves
+ *  around its box, above and below it. The logo is denser: not this. */
+const CODEX_DOTS_ROW = /^[\s⠁⠂⠄⡀⠈⠐⠠⢀]*$/;
+/** The start screen's one hint above its box, from 0.178.0 (`ctrl+x` on
+ *  Windows). */
+const CODEX_LOCAL_HINT = /^\s+Local\s+(?:⌃x|ctrl\+x) b cycle\s*$/;
 /** Rows that are no content: blank, Codex 0.154's composer animation, its
  *  braille logo. */
 const CODEX_EMPTY_ROW = /^[\s·.•*+˙⠀-⣿]*$/;
@@ -672,7 +678,7 @@ export function codexBoxProof(screen: readonly string[]): BoxProof {
     }
   }
   if (box < 0 || !CODEX_BOX_ROW.test(rows[box]) || CODEX_BOX_CHOICE.test(rows[box])) return NO_BOX;
-  const footer = rows.slice(box + 1);
+  const footer = rows.slice(box + 1).filter((r) => !CODEX_DOTS_ROW.test(r));
   // Under the box only its own indented rows: a row at the first column there
   // means the `›` row is a message in a pager or a menu, not the box.
   if (footer.some((r) => r.trim() !== "" && !/^\s/.test(r))) return NO_BOX;
@@ -681,7 +687,11 @@ export function codexBoxProof(screen: readonly string[]): BoxProof {
   const running = rows.some((r) => /esc to interrupt/i.test(r) || /^• (Working|Booting|Starting)\b/.test(r));
   let above = box - 1;
   while (above >= 0 && CODEX_EMPTY_ROW.test(rows[above])) above--;
-  const ended =
+  // Under that hint only the banner proves the start screen: a turn's end or
+  // a page scrolled away there is unknown.
+  const hinted = above >= 0 && CODEX_LOCAL_HINT.test(rows[above]);
+  if (hinted) do above--; while (above >= 0 && CODEX_EMPTY_ROW.test(rows[above]));
+  const ended = hinted ? above >= 0 && (CODEX_BANNER_ROW.test(rows[above]) || (above > 0 && CODEX_BANNER_ROW.test(rows[above - 1]))) :
     above < 0 ||
     CODEX_TURN_END_ROW.test(rows[above]) ||
     CODEX_BANNER_ROW.test(rows[above]) ||
@@ -849,13 +859,13 @@ export function codexScreenFacts(
   // Between the folder row and the box: blank rows, or Codex's logo (braille
   // art, drawn when the tile is tall enough: 0.171 and 0.172).
   // 0.178.0 on Mac also shows a single local-mode hint immediately
-  // before the box. It may revoke the old identity, never authorize input.
+  // before the box (`ctrl+x` on Windows, 0.179.0). It may revoke the old identity, never authorize input.
   let localHint = false;
   for (let i = banner + 2; i < box; i++) {
     const row = read(i);
-    if (!row.trim()) continue;
+    if (CODEX_DOTS_ROW.test(row)) continue;
     if (localHint) return { turn, start: false };
-    if (/^\s+Local\s+⌃x b cycle\s*$/.test(row)) localHint = true;
+    if (CODEX_LOCAL_HINT.test(row)) localHint = true;
     else if (!/^[\s\u2800-\u28ff]*$/.test(row)) return { turn, start: false };
   }
   // Under the box only its footer: an answer row there means that `›` row is a
@@ -868,6 +878,7 @@ export function codexScreenFacts(
   let footer = false;
   for (let i = box + 1; i < count; i++) {
     const r = read(i);
+    if (CODEX_DOTS_ROW.test(r)) continue;
     if (codexTurnRow(r) || (r.trim() !== "" && !/^\s/.test(r))) return { turn, start: false };
     if (r.includes("? for shortcuts")) footer = true;
   }
