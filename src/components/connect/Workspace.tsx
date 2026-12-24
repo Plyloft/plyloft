@@ -69,7 +69,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     if (isWindows()) return;
     let live = true;
     connectControl(ws, { op: "view" }, null)
-      .then((next) => { if (live && next) setState((s) => (next.version >= s.version ? next : s)); })
+      .then((next) => { if (live && next && !next.enabled) setState((s) => (next.version >= s.version ? next : s)); })
       .catch(() => {});
     return () => { live = false; };
   }, [ws]);
@@ -88,6 +88,22 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
       );
       await refresh();
       return false;
+    } finally {
+      setBusy(false);
+      lock.current = false;
+    }
+  };
+  // Off, nothing polls: chats opened since then have moved the version on.
+  const turnOn = async () => {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    try {
+      const at = await connectControl(ws, { op: "view" }, null);
+      setState(await connectControl(ws, { op: "enable", enabled: true }, at?.version ?? null));
+    } catch (e) {
+      setError(typeof e === "string" ? e : "Connect could not confirm the change. Check the latest messages.");
+      setMode("map");
     } finally {
       setBusy(false);
       lock.current = false;
@@ -678,7 +694,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
         <div className="ux-connect-restore-head">
           <span>Connect linked {state.team.chats.length} chats here last time. Turn it on before you reopen them.</span>
           <div className="ux-connect-restore-actions">
-            <CBtn size="sm" disabled={busy} onClick={() => void act({ op: "enable", enabled: true })}>Turn on Connect</CBtn>
+            <CBtn size="sm" disabled={busy} onClick={() => void turnOn()}>Turn on Connect</CBtn>
             <CBtn size="sm" tone="quiet" onClick={() => setLater(true)}>Not now</CBtn>
           </div>
         </div>

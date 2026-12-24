@@ -242,6 +242,7 @@ describe("in Terminals", () => {
         terminal_conversations: [], ai_accounts_list: [], tile_screen_block: null,
         connect_control: ({ action, version }: { action: ConnectAction; version: number | null }) => {
           if (action.op === "view") return version === state.version ? null : state;
+          if (action.op !== "states" && version !== state.version) throw "Connect changed.";
           sent.push(action);
           if (action.op === "enable") state = { ...state, enabled: action.enabled, version: state.version + 1 };
           return state;
@@ -257,6 +258,7 @@ describe("in Terminals", () => {
     const line = await screen.findByRole("region", { name: "Connect links from last time" });
     expect(line.textContent).toContain("Connect linked 3 chats here last time.");
     expect(r.sent).toEqual([]);
+    r.set({}); // a tile opened meanwhile, and nothing polls while Connect is off
     await r.user.click(within(line).getByRole("button", { name: "Turn on Connect" }));
     await waitFor(() => expect(r.sent).toEqual([{ op: "enable", enabled: true }]));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Connect links from last time" })).toBeNull());
@@ -275,6 +277,7 @@ describe("in Terminals", () => {
     useTiles.getState().setPtyId(tile.id, "pty-a");
     const r = mount(room({ nodes: [peer("a")], edges: [] }));
     r.tauri.allowUnhandled(); // the tile's own reads
+    await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
     await act(async () => { await new Promise((done) => setTimeout(done, 100)); });
     expect(r.sent.some((a) => a.op === "states")).toBe(false);
     r.set({ nodes: [peer("a", { orchestrator: true })] });
