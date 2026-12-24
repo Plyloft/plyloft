@@ -1,10 +1,12 @@
+# The full checks run locally: scripts/ppvp.sh and vitest on a Mac, the Rust
+# suite in a Windows VM (CONTRIBUTING.md). GitHub runs them only for a pull
+# request from a fork, one labelled `github-checks`, or on request.
 name: ci
 
 on:
   pull_request:
-  push:
-    branches:
-      - main
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,32 +19,13 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
-  reuse:
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      matched: ${{ steps.proof.outputs.matched }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - id: proof
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.event.before }}
-        run: node scripts/release-ci.mjs reuse "$GITHUB_SHA" "$BEFORE"
-      - name: Reused PR checks
-        if: steps.proof.outputs.matched == 'true'
-        run: echo "All three jobs passed on the same merge tree."
-
   frontend:
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.matched != 'true' }}
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'github-checks') ||
+      (github.event.action != 'labeled' &&
+       (github.event.pull_request.head.repo.full_name != github.repository ||
+        contains(github.event.pull_request.labels.*.name, 'github-checks')))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -74,8 +57,12 @@ jobs:
 
   # One Mac: GitHub often has none free, and a second one doubled that wait.
   rust-mac:
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.matched != 'true' }}
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'github-checks') ||
+      (github.event.action != 'labeled' &&
+       (github.event.pull_request.head.repo.full_name != github.repository ||
+        contains(github.event.pull_request.labels.*.name, 'github-checks')))
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -122,6 +109,10 @@ jobs:
   # The same job windows-check.yml runs (sidecar, cargo check, cargo test);
   # the NSIS bundle and the frontend job of windows-check stay manual.
   rust-windows:
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.matched != 'true' }}
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'github-checks') ||
+      (github.event.action != 'labeled' &&
+       (github.event.pull_request.head.repo.full_name != github.repository ||
+        contains(github.event.pull_request.labels.*.name, 'github-checks')))
     uses: ./.github/workflows/windows-rust.yml
