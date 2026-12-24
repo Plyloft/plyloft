@@ -266,7 +266,7 @@ and the release commit are on `origin/main`.
    everything passes it prints the release line:
 
    ```bash
-   RELEASE_NOTES="$(cat /Users/mb/.plyloft-release-notes-X.Y.Z.txt)" ./scripts/release.sh
+   RELEASE_NOTES="$(cat ~/.plyloft-release-notes-X.Y.Z.txt)" ./scripts/release.sh
    ```
 
    The notes are read from that file (the first run drafts it from the
@@ -297,26 +297,11 @@ private key at `~/.tauri/ply.key`, and `gh` authenticated (plus `jq`).
 ./scripts/release.sh
 ```
 
-For the v1.90.2 Phase 4 reviewer PATH release, the canonical Terminal.app
-invocation is:
+With release notes, on one line from Terminal.app (`release-preflight.sh`
+prints this line when it passes):
 
 ```bash
-cd /Users/mb/code/atelier
-RELEASE_NOTES="Ply 1.90.2 — Reviewer probe reliability: provider version checks now inherit Ply's cached GUI-safe PATH, restoring Codex capability detection, and Claude's proof label matches its verified dontAsk harness." ./scripts/release.sh
-```
-
-For the v1.92.1 Phase 6 installed-gate correction, use:
-
-```bash
-cd /Users/mb/code/atelier
-RELEASE_NOTES="Ply 1.92.1 — Evidence-backed Knowledge generation now allows a bounded five-minute Claude startup window while preserving explicit retry and no automatic paid replay." ./scripts/release.sh
-```
-
-For the v1.93.0 UX hierarchy fidelity release, use:
-
-```bash
-cd /Users/mb/code/atelier
-RELEASE_NOTES="Ply 1.93.0 — A clearer guided workflow: contextual Knowledge, honest Commands, one current workspace shell, project-first workspace creation, and optional Terminals tile layouts." ./scripts/release.sh
+RELEASE_NOTES="$(cat ~/.plyloft-release-notes-X.Y.Z.txt)" ./scripts/release.sh
 ```
 
 The version bump, release commit, and `git push origin main` must already be
