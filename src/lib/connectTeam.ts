@@ -17,7 +17,9 @@ export function chatState(tile: Observed, stage: ClaudeChatReadiness | undefined
   if (!r || stage === "starting" || stage === "ended") return "unknown";
   if (r.waiting) return "asksPerson";
   if (r.running || r.background) return "working";
-  if (r.viewingUsage || tile.lastOutputAt == null) return "unknown";
+  // null: the prompt matcher can't answer. The header may still guess Ready
+  // from silence; another chat is never told that guess.
+  if (r.viewingUsage || r.matcherIdle == null || tile.lastOutputAt == null) return "unknown";
   const header = tileHeaderStatusFor(tile.kind, r, tile.startedAt, now);
   if (header.ready) return "yourTurn";
   if (header.workingSince <= tile.startedAt && now - tile.startedAt < STARTING_MS) return "unknown";

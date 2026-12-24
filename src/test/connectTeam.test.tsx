@@ -247,8 +247,12 @@ describe("in Terminals", () => {
           if (action.op === "enable") state = { ...state, enabled: action.enabled, version: state.version + 1 };
           return state;
         },
+      { ...tile, readiness: { ...idle, matcherIdle: null } }, // the matcher can't answer: the header only guesses
       },
     });
+    // What the screen itself shows still counts without the matcher.
+    expect(chatState({ ...tile, readiness: { ...idle, matcherIdle: null, running: true } }, undefined, at)).toBe("working");
+    expect(chatState({ ...tile, readiness: { ...idle, matcherIdle: null, waiting: true } }, undefined, at)).toBe("asksPerson");
     return { ...r, sent, set: (next: Partial<ConnectState>) => { state = { ...state, ...next, version: state.version + 1 }; } };
   }
   afterEach(() => useTiles.setState({ byWorkspace: {} }));
