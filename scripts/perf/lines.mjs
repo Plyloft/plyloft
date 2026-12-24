@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // Prints numbered lines at a fixed rate, for the load walk: one run per shell
 // tile of Plyloft Test, then `app_perf` (action lines) says whether every
-// line reached its terminal in order. No AI, nothing written to disk.
+// line reached its terminal in order (`expected`: how many were started). No AI, nothing written to disk.
 //
 //   node scripts/perf/lines.mjs --id A1 [--rate 200] [--seconds 60]
 //
 // Keep rate × seconds under Settings › Scrollback, or the first lines leave
-// the terminal before they can be checked (what is left still is).
+// the terminal before they can be checked, and the check fails.
 const args = process.argv.slice(2);
 const option = (name, fallback) => {
   const at = args.indexOf(`--${name}`);

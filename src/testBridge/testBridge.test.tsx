@@ -8,7 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { resetRefs } from "./tree";
 import { dispatch, snapshot } from "./index";
 import { parseChord } from "./input";
-import { delayStats, numberedLines } from "./perf";
+import { allArrived, delayStats, numberedLines } from "./perf";
 import { registry, type RegisteredTerm } from "./terminals";
 
 let host: HTMLDivElement;
@@ -251,12 +251,20 @@ describe("the load probe", () => {
     ]);
   });
 
+  it("passes only with every generator there, each from its first line", () => {
+    const run = (id: string, from: number) => numberedLines([`PLYPERF ${id} ${from}`, `PLYPERF ${id} ${from + 1}`, `PLYPERF ${id} end ${from + 1}`])[0];
+    expect(allArrived([run("A", 1), run("B", 1)], 2)).toBe(true);
+    expect(allArrived([run("A", 1)], 2)).toBe(false); // B never printed
+    expect(allArrived([run("A", 1), run("B", 3)], 2)).toBe(false); // B's start is lost
+  });
+
   it("answers start, stop and lines through the bridge", async () => {
     await expect(dispatch("ui.perf", { action: "stop" })).rejects.toThrow("not running");
     await dispatch("ui.perf", { action: "start" });
     await new Promise((r) => setTimeout(r, 80));
     const stopped = (await dispatch("ui.perf", { action: "stop" })) as { js: { samples: number } };
     expect(stopped.js.samples).toBeGreaterThan(0);
-    expect(await dispatch("ui.perf", { action: "lines" })).toMatchObject({ terminals: 0, ok: false });
+    expect(await dispatch("ui.perf", { action: "lines", expected: 1 })).toMatchObject({ terminals: 0, ok: false });
+    await expect(dispatch("ui.perf", { action: "lines" })).rejects.toThrow("expected");
   });
 });

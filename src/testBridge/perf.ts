@@ -96,7 +96,17 @@ function start() {
   };
 }
 
-/** `ui.perf`: `start`, `stop` (the delays since) or `lines` (the check). */
+/** Every generator that was started (`expected`) is there whole: from its
+ *  first line, so the scrollback must hold them all, to its last. */
+export function allArrived(runs: readonly NumberedLines[], expected: number): boolean {
+  return (
+    runs.length === expected &&
+    runs.every((r) => r.first === 1 && r.missing === 0 && r.outOfOrder === 0 && r.ended === r.last)
+  );
+}
+
+/** `ui.perf`: `start`, `stop` (the delays since) or `lines` (the check, with
+ *  how many generators were started: `expected`). */
 export function perf(params: Record<string, unknown>): unknown {
   switch (params.action) {
     case "start":
@@ -109,13 +119,12 @@ export function perf(params: Record<string, unknown>): unknown {
       return { ...result, visible: document.visibilityState === "visible" };
     }
     case "lines": {
+      const expected = params.expected;
+      if (typeof expected !== "number" || !Number.isInteger(expected) || expected < 1)
+        throw new Error("lines needs expected: how many generators were started");
       const terminals = [...registry()] as RegisteredTerm[];
       const runs = terminals.flatMap((term) => numberedLines(linesOf(term)));
-      return {
-        terminals: terminals.length,
-        runs,
-        ok: runs.length > 0 && runs.every((r) => r.missing === 0 && r.outOfOrder === 0 && r.ended === r.last),
-      };
+      return { terminals: terminals.length, expected, runs, ok: allArrived(runs, expected) };
     }
     default:
       throw new Error("action must be start, stop or lines");

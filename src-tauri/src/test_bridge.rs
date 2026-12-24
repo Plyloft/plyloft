@@ -379,9 +379,9 @@ fn handle_line(line: &str, token: &str, app: &AppHandle) -> (Value, bool, bool) 
     (reply, true, false)
 }
 
-/// `{action: "start" | "stop" | "lines"}`: `stop` answers the delays since
+/// `{action: "start" | "stop" | "lines", expected?}`: `stop` answers the delays since
 /// `start` (`main`: the app's main thread; `js` and `frames`: the page);
-/// `lines` checks the numbered lines in every terminal.
+/// `lines` checks the numbered lines in every terminal, of `expected` runs.
 fn app_perf(app: &AppHandle, params: &Value) -> Result<Value, String> {
     let page = |action: &str| ui_call(app, "ui.perf", json!({ "action": action }));
     match params.get("action").and_then(Value::as_str) {
@@ -396,7 +396,10 @@ fn app_perf(app: &AppHandle, params: &Value) -> Result<Value, String> {
             result["main"] = main.unwrap_or(Value::Null);
             Ok(result)
         }
-        Some("lines") => page("lines"),
+        Some("lines") => {
+            let expected = params.get("expected").cloned().unwrap_or(Value::Null);
+            ui_call(app, "ui.perf", json!({ "action": "lines", "expected": expected }))
+        }
         _ => Err("action must be start, stop or lines".into()),
     }
 }
