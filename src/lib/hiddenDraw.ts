@@ -1,5 +1,5 @@
-// A hidden workspace's terminals draw nothing, and show their last output on
-// the very frame they come back.
+// A hidden workspace's terminals draw nothing, and their last output is drawn
+// as the workspace comes back, before the frame.
 //
 // `.tile-grid-host.hidden` (App.css) moves the host out of the window, so
 // xterm 6 pauses its renderer. Two things are left, and xterm offers no public
@@ -62,7 +62,8 @@ export function drawShown(term: object): void {
   const service = renderServiceOf(term);
   if (!service?._isPaused || !service._needsFullRefresh) return;
   // A frame the program is still sending is not shown half done (xterm's own
-  // rule); its end draws it.
+  // rule); its end draws it, or xterm's one-second limit when the program
+  // died without ending it: until then the old screen stays.
   if ((term as { _core?: Core })._core?.coreService?.decPrivateModes?.synchronizedOutput) return;
   try {
     service._pausedResizeTask.flush();

@@ -1134,12 +1134,7 @@ export function Terminal({
           };
         }
         if (containerRef.current) {
-          resizeObserver = new ResizeObserver(() => {
-            refit();
-            // Terminals is shown again after another mode (display: none,
-            // no size): as for a workspace shown again, below.
-            if (!workspaceId || useWorkspaces.getState().activeId === workspaceId) drawShown(term);
-          });
+          resizeObserver = new ResizeObserver(refit);
           resizeObserver.observe(containerRef.current);
         }
       } catch (e) {
@@ -1208,7 +1203,10 @@ export function Terminal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cmd, JSON.stringify(args), cwd]);
 
-  // Back in view: what was printed while hidden is on the first frame.
+  // The workspace is back in view: what was printed while it was hidden is
+  // drawn before the frame, by the DOM renderer a hidden terminal has (images
+  // and command-block marks follow a frame later). Not for Terminals shown
+  // after another mode: there WebGL stays loaded, and draws a frame late.
   useLayoutEffect(() => {
     if (termInst && wsActive) drawShown(termInst);
   }, [termInst, wsActive]);
