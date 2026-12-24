@@ -17,6 +17,9 @@ short.
 
 ## What a pull request must pass
 
+The maintainer runs the checks locally, on a Mac and in a Windows VM. GitHub
+runs them only for a pull request from a fork.
+
 - `./scripts/ppvp.sh` passes (see `docs/PPVP.md`). On a machine with the dev
   server running the count differs; what matters is that it passes.
 - A new persisted field comes with a test that loads a file written without it.
