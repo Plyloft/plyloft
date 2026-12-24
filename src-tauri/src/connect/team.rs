@@ -124,6 +124,7 @@ impl Room {
         if let Some(p) = self.nodes.iter_mut().find(|p| p.id == key) {
             p.orchestrator = false;
         }
+        self.forget_lead(key);
         Ok(())
     }
 

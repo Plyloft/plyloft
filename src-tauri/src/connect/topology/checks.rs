@@ -350,3 +350,118 @@ fn the_file_stays_bounded_and_a_deleted_workspace_leaves_it() {
     let team = room.team_now().unwrap();
     assert!(team.valid() && team.chats.len() <= MAX_CHATS && !team.links.is_empty());
 }
+
+fn off(id: &str) -> Action {
+    Action::StopOrchestrating { id: id.into() }
+}
+fn draw(from: &str, to: &str, topic: &str) -> Action {
+    Action::Link {
+        requirements: vec![], from: from.into(), to: to.into(), both: true,
+        topic: topic.into(), delegate: None, repeat: false,
+    }
+}
+/// `a` and `d` came back and their link was recreated. `b` is still missing.
+fn half_restored(dir: &TempDir) -> (Room, Hub) {
+    let old = before_quit(dir);
+    let hub = hub(dir, Some(reopened(&old, &["a", "d"])));
+    act(&hub, Action::RestoreTeam).unwrap();
+    (old, hub)
+}
+fn reopen_b(hub: &Hub, old: &Room) {
+    let b = reopened(old, &["b"]).nodes.remove(0);
+    let mut rooms = hub.0.lock();
+    let r = rooms.get_mut(WS).unwrap();
+    r.nodes.push(b);
+    r.changed();
+}
+
+#[test]
+fn a_role_the_person_took_away_never_comes_back_with_the_rest() {
+    let dir = TempDir::new().unwrap();
+    let (old, hub) = half_restored(&dir);
+    act(&hub, off("new-a")).unwrap();
+    // The link to the missing chat stays on offer, as a plain link.
+    assert!(!file(&dir).contains("\"orchestrator\": true"), "{}", file(&dir));
+    assert!(!file(&dir).contains("\"tasksTo\": \""));
+    assert_eq!(view(&hub).team.unwrap().waiting, 1);
+    reopen_b(&hub, &old);
+    let after = act(&hub, Action::RestoreTeam).unwrap();
+    assert_eq!(after.edges.len(), 2);
+    assert!(!after.nodes.iter().any(|p| p.orchestrator));
+    assert!(after.edges.iter().all(|e| e.tasks_to.is_none()));
+    // Nor at a restart in between.
+    let (old, hub) = half_restored(&dir);
+    act(&hub, off("new-a")).unwrap();
+    hub.shutdown();
+    let next = self::hub(&dir, Some(reopened(&old, &["a", "b", "d"])));
+    assert_eq!(view(&next).team.unwrap().ready, 2);
+    let after = act(&next, Action::RestoreTeam).unwrap();
+    assert!(!after.nodes.iter().any(|p| p.orchestrator));
+}
+
+#[test]
+fn a_cleared_or_changed_text_role_stays_that_way() {
+    let dir = TempDir::new().unwrap();
+    let hub = hub(&dir, Some(fixture()));
+    act(&hub, lead(true)).unwrap();
+    act(&hub, Action::Role { id: "a".into(), role: Some("Old role".into()) }).unwrap();
+    let old = hub.0.lock()[WS].clone();
+    hub.shutdown();
+    let hub = self::hub(&dir, Some(reopened(&old, &["a", "d"])));
+    act(&hub, Action::RestoreTeam).unwrap();
+    act(&hub, Action::Role { id: "new-a".into(), role: None }).unwrap();
+    assert!(!file(&dir).contains("Old role"));
+    reopen_b(&hub, &old);
+    let after = act(&hub, Action::RestoreTeam).unwrap();
+    assert_eq!(after.peer("new-a").unwrap().role, None);
+}
+
+#[test]
+fn a_pair_the_person_decided_on_before_it_was_checked_is_not_offered_back() {
+    for decision in ["unlink", "untick", "pause"] {
+        let dir = TempDir::new().unwrap();
+        let old = before_quit(&dir);
+        let mut room = reopened(&old, &["a", "d"]);
+        room.nodes[1].ready = false; // Codex, not checked yet
+        let hub = hub(&dir, Some(room));
+        view(&hub);
+        let drawn = act(&hub, draw("new-a", "new-d", "Mine")).unwrap();
+        let edge = drawn.edges[0].id.clone();
+        match decision {
+            "unlink" => drop(act(&hub, Action::Unlink { id: edge }).unwrap()),
+            "pause" => {
+                act(&hub, Action::Pause { id: edge.clone(), paused: true }).unwrap();
+                act(&hub, Action::Unlink { id: edge }).unwrap();
+            }
+            _ => {
+                act(&hub, Action::Orchestrate {
+                    id: "new-a".into(), topic: "t".into(),
+                    links: vec![team::Member { id: "new-d".into(), tasks: false }],
+                }).unwrap();
+                act(&hub, Action::Unlink { id: edge }).unwrap();
+            }
+        }
+        hub.0.lock().get_mut(WS).unwrap().nodes[1].ready = true;
+        let offer = view(&hub).team.unwrap();
+        assert_eq!((offer.ready, offer.waiting), (0, 1), "{decision}");
+        let d = old.peer("d").unwrap().thread.clone().unwrap();
+        assert!(!file(&dir).contains(&d), "{decision}");
+    }
+}
+
+/// One rule: a chat closed while Plyloft stays open takes its links with it.
+/// Chats that end with Plyloft keep them.
+#[test]
+fn closing_a_chat_forgets_its_links_and_quitting_does_not() {
+    let dir = TempDir::new().unwrap();
+    let hub = hub(&dir, Some(fixture()));
+    act(&hub, lead(true)).unwrap();
+    let d = hub.0.lock()[WS].peer("d").unwrap().thread.clone().unwrap();
+    let b = hub.0.lock()[WS].peer("b").unwrap().thread.clone().unwrap();
+    assert!(file(&dir).contains(&d));
+    hub.end("pty-d");
+    assert!(!file(&dir).contains(&d) && file(&dir).contains(&b));
+    hub.shutdown();
+    hub.end("pty-b");
+    assert!(file(&dir).contains(&b));
+}

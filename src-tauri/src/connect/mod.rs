@@ -711,6 +711,7 @@ impl Room {
                 {
                     return Err("Choose a single-line role.".into());
                 }
+                self.settle_role(&id, &role);
                 if let Some(peer) = self.nodes.iter_mut().find(|p| p.id == id) {
                     peer.role = role;
                 }
@@ -1097,11 +1098,10 @@ impl Hub {
                     room.remove(&key);
                 }
             }
-            if session.is_some() && room.version != before {
+            if room.version != before {
                 moved.push(ws.clone());
             }
         }
-        // Without a session the chat may only be ending with Plyloft.
         for ws in moved {
             self.remember(&ws);
         }
@@ -1125,21 +1125,31 @@ impl Hub {
         }
     }
 
+    /// The chat was closed while Plyloft stays open, so its links go, also
+    /// from the saved ones. A quit calls `quitting` before it ends any chat.
     pub(crate) fn end(&self, pty: &str) {
-        for room in self.0.lock().values_mut() {
+        let mut moved = vec![];
+        for (ws, room) in self.0.lock().iter_mut() {
             if let Some(id) = room
                 .nodes
                 .iter()
                 .find(|p| p.pty == pty)
                 .map(|p| p.id.clone())
             {
-                room.remove(&id)
+                room.remove(&id);
+                moved.push(ws.clone());
             }
         }
+        for ws in moved {
+            self.remember(&ws);
+        }
+    }
+    /// Chats end with Plyloft from here on. The saved teams stay as they are.
+    pub(crate) fn quitting(&self) {
+        self.1.close();
     }
     pub(crate) fn shutdown(&self) {
-        // Chats end with Plyloft from here on. The saved teams stay as they are.
-        self.1.close();
+        self.quitting();
         self.0.lock().clear()
     }
 }

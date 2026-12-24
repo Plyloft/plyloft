@@ -292,18 +292,59 @@ impl Room {
             .collect()
     }
 
+    /// A saved chat can stand under the ID it was resumed from.
+    fn conversations(&self, key: &str) -> Vec<String> {
+        let node = self.nodes.iter().find(|p| p.id == key);
+        node.map_or(vec![], |p| {
+            [&p.thread, &p.resume_source].into_iter().flatten().cloned().collect()
+        })
+    }
+
+    /// The person took the role back. The saved links with this chat stay on
+    /// offer as plain ones, so a later press can't return the mark or a tick.
+    pub(super) fn forget_lead(&mut self, key: &str) {
+        let ids = self.conversations(key);
+        let Some(team) = &mut self.saved else { return };
+        for chat in team.chats.iter_mut().filter(|c| ids.contains(&c.conversation)) {
+            chat.orchestrator = false;
+        }
+        for link in &mut team.links {
+            let giver = match &link.tasks_to {
+                Some(to) if *to == link.from => &link.to,
+                Some(_) => &link.from,
+                None => continue,
+            };
+            if ids.contains(giver) {
+                link.tasks_to = None;
+            }
+        }
+    }
+
+    /// The role the person sets now, or clears, replaces the saved one.
+    pub(super) fn settle_role(&mut self, key: &str, role: &Option<String>) {
+        let ids = self.conversations(key);
+        for chat in self.saved.iter_mut().flat_map(|t| &mut t.chats) {
+            if ids.contains(&chat.conversation) {
+                chat.role.clone_from(role);
+            }
+        }
+    }
+
     /// A link the person has drawn between two of those chats replaces the
-    /// saved one for good, also if it is removed later.
+    /// saved one for good, also if it is unticked, paused or removed later,
+    /// and also when a chat was not checked yet.
     pub(super) fn settle_team(&mut self) {
         self.team = None;
         let Some(mut team) = self.saved.take() else {
             return;
         };
+        for edge in &self.edges {
+            let (a, b) = (self.conversations(&edge.from), self.conversations(&edge.to));
+            team.links.retain(|l| {
+                !(a.contains(&l.from) && b.contains(&l.to) || a.contains(&l.to) && b.contains(&l.from))
+            });
+        }
         let at = self.holders(&team);
-        team.links.retain(|l| match (at.get(&l.from), at.get(&l.to)) {
-            (Some(a), Some(b)) => !self.edges.iter().any(|e| e.pair(a, b)),
-            _ => true,
-        });
         if team.links.is_empty() {
             return;
         }
