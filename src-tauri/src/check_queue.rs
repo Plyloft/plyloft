@@ -101,7 +101,7 @@ impl CheckQueue {
         Self(Arc::new(Shared { state: Mutex::new(state), told: Mutex::new(None) }))
     }
 
-    pub fn tell_window(&self, app: tauri::AppHandle) {
+    pub fn tell_window<R: tauri::Runtime>(&self, app: tauri::AppHandle<R>) {
         self.on_change(move |status| {
             let _ = app.emit(CHANGED_EVENT, status);
         });
@@ -144,6 +144,23 @@ impl CheckQueue {
     /// 1 for the next in line; 0 when it isn't waiting.
     pub fn position(&self, id: u64) -> usize {
         self.0.state.lock().waiting.iter().position(|w| w.id == id).map_or(0, |at| at + 1)
+    }
+
+    /// The workspace whose check one in line waits for, when it isn't a place:
+    /// there is a free one, and that check uses its checkout.
+    pub fn waits_for(&self, id: u64) -> Option<String> {
+        let s = self.0.state.lock();
+        if s.running.len() >= s.places {
+            return None;
+        }
+        let at = s.waiting.iter().position(|w| w.id == id)?;
+        let check = &s.waiting[at].check;
+        s.running
+            .iter()
+            .map(|(_, running)| running)
+            .chain(s.waiting.range(..at).map(|w| &w.check))
+            .find(|other| other.shares_a_checkout(check))
+            .map(|other| other.workspace_id.clone())
     }
 
     pub fn status(&self) -> Status {

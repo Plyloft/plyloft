@@ -13,7 +13,7 @@
 //! with the last build, and records those sources relative to the package
 //! root, so two worktrees of one repo look like the same crate: a worktree
 //! whose files are older than another card's last build reuses that card's
-//! compiled code. Verify runs one at a time, so cleaning the workspace's
+//! compiled code. Two Verifies never share a target (`check_queue`), so cleaning the workspace's
 //! own packages from the shared target first makes them rebuild from this
 //! card while every dependency stays compiled. Builder sessions run cargo
 //! whenever they like, with nothing in between to reset, so they keep

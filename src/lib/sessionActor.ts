@@ -216,7 +216,7 @@ export type ActorCard = Pick<KanbanCard, "lastRunStatus"> &
  *
  * - A Challenger review running: "Codex · reviewing · 2m" (its start is
  *   the review's `at`). It outranks the Builder, which waits for it.
- * - Plyloft's checks: "Running checks" — no vendor actor.
+ * - Plyloft's checks: "Running checks", "Checks waiting" in line — no vendor actor.
  * - The live session: its state (`liveBuilderSessionState`, the Builder
  *   header's rule) with the vendor named — "Claude · building · 4m" while
  *   it works (the clock runs from the session's start or the last message
@@ -242,9 +242,8 @@ export function cardActor(input: {
   if (review?.status === "running") {
     return said([NAME[review.provider], "reviewing"], "running", clock(now - review.at));
   }
-  if (card.verifyStatus === "queued" || card.verifyStatus === "running") {
-    return said(["Running checks"], "running");
-  }
+  if (card.verifyStatus === "queued") return said(["Checks waiting"], "running");
+  if (card.verifyStatus === "running") return said(["Running checks"], "running");
   if (!builder?.ptyId) return null;
   const live = input.live && input.live.ptyId === builder.ptyId ? input.live : null;
   if (!live) return null;

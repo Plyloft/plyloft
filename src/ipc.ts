@@ -9694,7 +9694,7 @@ export function shipUnverifiedCount() {
 // ── Verify pipeline (v1.10.x Phase B) ──────────────────
 
 export type VerifyStateOut =
-  | { kind: "queued"; position: number }
+  | { kind: "queued"; position: number; workspace?: string }
   | { kind: "running"; step: string; startedAt: number }
   | { kind: "passed" }
   | { kind: "failed"; reason: string }

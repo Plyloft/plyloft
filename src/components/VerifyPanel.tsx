@@ -2,6 +2,8 @@ import { pushErrorToast } from "../lib/errorToast";
 import { useEffect, useState } from "react";
 import { isChecksHold } from "../lib/checksConsent";
 import { useVerify } from "../store/verifyStore";
+import { useWorkspaces } from "../store/workspaceStore";
+import { queuedWords } from "../lib/checkQueue";
 import {
   verifyRevealLog,
   type KanbanCard,
@@ -62,6 +64,7 @@ export function VerifyPanel({ card, offerFix = true }: Props) {
   const refresh = useVerify((s) => s.refresh);
   const start = useVerify((s) => s.start);
   const bootstrapListeners = useVerify((s) => s.bootstrapListeners);
+  const workspaces = useWorkspaces((s) => s.workspaces);
   const [asking, setAsking] = useState(false);
 
   // Subscribe to verify events once globally; refresh this card's row
@@ -188,8 +191,8 @@ export function VerifyPanel({ card, offerFix = true }: Props) {
           {status.state.kind === "running" && status.state.step && status.state.step !== "no-verify"
             ? ` · ${status.state.step}`
             : null}
-          {status.state.kind === "queued" && status.state.position > 0
-            ? ` (number ${status.state.position} in line)`
+          {status.state.kind === "queued"
+            ? queuedWords(status.state, (id) => workspaces.find((w) => w.id === id)?.name)
             : null}
         </StatusLine>
       )}

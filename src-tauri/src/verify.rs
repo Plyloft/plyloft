@@ -63,7 +63,13 @@ pub struct VerifyJobStatus {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum VerifyStateOut {
-    Queued { position: usize },
+    Queued {
+        position: usize,
+        /// The workspace whose checks it waits for, when a place is free but
+        /// they use the same checkout (`CheckQueue::waits_for`).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        workspace: Option<String>,
+    },
     Running { step: String, started_at: i64 },
     Passed,
     Failed { reason: String },
@@ -430,7 +436,7 @@ impl VerifyRegistry {
                 let job = inner.queue.remove(at).expect("the position just found").job;
                 inner.active.push(ActiveJob {
                     job: job.clone(),
-                    state: VerifyStateOut::Queued { position: 0 },
+                    state: VerifyStateOut::Queued { position: 0, workspace: None },
                     steps: Vec::new(),
                     started_at: now_millis(),
                 });
@@ -453,7 +459,10 @@ impl VerifyRegistry {
             verify_run_id: queued.job.verify_run_id,
             workspace_id: queued.job.workspace_id,
             card_id: queued.job.card_id,
-            state: VerifyStateOut::Queued { position: queued.turn.map_or(0, |turn| self.line.position(turn)) },
+            state: VerifyStateOut::Queued {
+                position: queued.turn.map_or(0, |turn| self.line.position(turn)),
+                workspace: queued.turn.and_then(|turn| self.line.waits_for(turn)),
+            },
             steps: Vec::new(),
         }
     }
@@ -555,7 +564,7 @@ impl VerifyRegistry {
         } else {
             inner.active.push(ActiveJob {
                 job,
-                state: VerifyStateOut::Queued { position: 0 },
+                state: VerifyStateOut::Queued { position: 0, workspace: None },
                 steps: Vec::new(),
                 started_at: now_millis(),
             });
@@ -901,7 +910,6 @@ pub(crate) fn run_script_checks_in(
                     &path_env,
                     Capture::new(None, CAPTURE_TAIL_BYTES, CAPTURE_LOG_BYTES),
                     stop,
-                    Priority::Normal,
                 );
                 if matches!(ran, Err(StepError::Stopped)) {
                     out.stopped = true;
@@ -1642,7 +1650,6 @@ pub(crate) fn run_bounded_command_in(
         path,
         Capture::new(None, COMMAND_TAIL_BYTES, 0),
         stop,
-        Priority::Normal,
     );
     let elapsed_ms = started.elapsed().as_millis() as u64;
     match out {
@@ -2038,14 +2045,6 @@ fn run_with_timeout(
     )
 }
 
-/// A card's checks ask for less than what the person is using; a release or
-/// a copy being prepared, which somebody waits for, doesn't.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Priority {
-    Normal,
-    Lower,
-}
-
 fn run_with_limits(
     repo_root: &Path,
     cmd: &[&str],
@@ -2055,7 +2054,7 @@ fn run_with_limits(
     path: &str,
     capture: Capture,
 ) -> Result<StepOutput, StepError> {
-    run_with_limits_in(&STEP_GROUPS, repo_root, cmd, bash_prelude, extra_env, timeout, path, capture, None, Priority::Lower)
+    run_with_limits_in(&STEP_GROUPS, repo_root, cmd, bash_prelude, extra_env, timeout, path, capture, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2070,7 +2069,6 @@ fn run_with_limits_in(
     mut capture: Capture,
     // 1.174.0 (DR2): set by *Stop the release* — the group is killed now.
     stop: Option<&std::sync::atomic::AtomicBool>,
-    priority: Priority,
 ) -> Result<StepOutput, StepError> {
     #[cfg(unix)]
     use std::io::Read;
@@ -2088,9 +2086,6 @@ fn run_with_limits_in(
 
     let mut command =
         build_verify_command(repo_root, &bash_cmd, path, extra_env).map_err(StepError::Unavailable)?;
-    if priority == Priority::Lower {
-        crate::platform::own_group_at_lower_priority(&mut command);
-    }
     let (mut child, _group) = groups.spawn(&mut command).map_err(StepError::Spawn)?;
     let pgid = child.id() as crate::platform::Pgid;
     // The process group created at spawn, whose id is the child's pid. While
@@ -2470,7 +2465,7 @@ mod tests {
         assert!(registry.is_inflight(&workspace.id, "card-1"));
         assert!(matches!(
             registry.status(&workspace.id, "card-1").unwrap().state,
-            VerifyStateOut::Queued { position: 0 }
+            VerifyStateOut::Queued { position: 0, .. }
         ));
         assert_eq!(
             kanban
@@ -2590,8 +2585,8 @@ mod tests {
         let (first, end) = runs.next();
         assert_eq!(first, "a");
         assert!(matches!(registry.status("ws", "a").unwrap().state, VerifyStateOut::Running { ref step, .. } if step == "a"));
-        assert!(matches!(registry.status("other", "b").unwrap().state, VerifyStateOut::Queued { position: 1 }));
-        assert!(matches!(registry.status("ws", "c").unwrap().state, VerifyStateOut::Queued { position: 2 }));
+        assert!(matches!(registry.status("other", "b").unwrap().state, VerifyStateOut::Queued { position: 1, workspace: None }));
+        assert!(matches!(registry.status("ws", "c").unwrap().state, VerifyStateOut::Queued { position: 2, workspace: None }));
         assert_eq!(registry.count_inflight(), 3);
         assert!(runs.nothing());
         end.send(true).unwrap();
@@ -2628,6 +2623,8 @@ mod tests {
         }
         running[1].1.send(false).unwrap();
         assert!(runs.nothing(), "a place is free, but a1 still runs in the same workspace");
+        let waits = serde_json::to_value(registry.status("ws", "a2").unwrap().state).unwrap();
+        assert_eq!(waits, serde_json::json!({"kind": "queued", "position": 1, "workspace": "ws"}));
         running[0].1.send(false).unwrap();
         let (next, end) = runs.next();
         assert_eq!(next, "a2");
@@ -3250,20 +3247,6 @@ mod tests_old {
         let body = body.split_once("\n}\n").unwrap().0;
         assert!(body.contains("run_with_limits_in(\n                    &STEP_GROUPS,"), "{body}");
         assert!(include_str!("lib.rs").contains("let verify_steps = verify::kill_active_steps();"));
-    }
-
-    /// A card's checks give way to the person's own work.
-    #[cfg(unix)]
-    #[test]
-    fn a_step_and_what_it_starts_run_at_a_lower_priority() {
-        let repo = tempfile::tempdir().unwrap();
-        let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into());
-        let step = ["sh -c 'ps -o nice= -p $$'"];
-        let capture = Capture::new(None, 1024, 0);
-        let out = run_with_limits(repo.path(), &step, None, &[], Duration::from_secs(20), &path, capture).ok().unwrap();
-        // SAFETY: reads this process's own value.
-        let own = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
-        assert_eq!(out.tail.trim(), 20.min(own.max(5)).to_string());
     }
 
     /// Challenger P2 on #62: a background process a step leaves printing

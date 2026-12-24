@@ -13,8 +13,8 @@ import { useShip } from "./shipStore";
 
 /**
  * v1.10.x (Phase B): UI mirror of the global verify queue. The backend
- * runs at most one verify pipeline at a time across all workspaces; this
- * store caches the most recent status per (workspace, card) so the
+ * runs as many verify pipelines at once as Card checks at once says, never
+ * two in one checkout; this store caches the most recent status per (workspace, card) so the
  * Verifying column + VerifyPanel render without polling per-cell.
  *
  * The store subscribes to `verify://progress` + `verify://done` events

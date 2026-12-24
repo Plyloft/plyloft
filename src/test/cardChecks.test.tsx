@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BuildsRunsPage } from "../components/settings/BuildsRunsPage";
 import { CardChecksLine } from "../components/CardChecksLine";
-import { CARD_CHECKS_HINT, cardChecksChoices, cardChecksLine } from "../lib/checkQueue";
+import { CARD_CHECKS_HINT, cardChecksChoices, cardChecksLine, queuedWords } from "../lib/checkQueue";
 import { useSettings } from "../store/settingsStore";
 import { DEFAULT_SETTINGS } from "../lib/settingsShape";
 import { act, renderUi, screen, waitFor } from "./render";
@@ -23,6 +23,13 @@ describe("card checks at once", () => {
     });
     // A workspace removed meanwhile has no name to say.
     expect(cardChecksLine({ running: ["gone"], waiting: 1 }, names)?.running).toBe("Card checks");
+  });
+
+  it("says what a card waits for: the checks that use its folder, or its turn", () => {
+    expect(queuedWords({ position: 1, workspace: "w1" }, names)).toBe(" · waiting for the checks in Atelier");
+    expect(queuedWords({ position: 1, workspace: "gone" }, names)).toBe(" (number 1 in line)");
+    expect(queuedWords({ position: 2 }, names)).toBe(" (number 2 in line)");
+    expect(queuedWords({ position: 0 }, names)).toBe("");
   });
 
   it("follows the line in the sidebar", async () => {

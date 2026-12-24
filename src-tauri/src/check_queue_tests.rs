@@ -52,13 +52,16 @@ fn one_at_a_time_in_order_and_a_dropped_place_starts_the_next() {
 fn a_shared_checkout_is_used_by_one_at_a_time_and_its_wait_takes_no_place() {
     let line = Line::new(2);
     line.join("a1", check("a", &["/a", "/a/1"]));
-    line.join("a2", check("a", &["/a", "/a/2"]));
-    line.join("other name, same folder", check("b", &["/a"]));
+    let a2 = line.join("a2", check("a", &["/a", "/a/2"]));
+    let b = line.join("other name, same folder", check("b", &["/a"]));
     line.join("c1", check("c", &["/c"]));
     let mut held = line.started();
     assert_eq!(names(&held), ["a1", "c1"]);
+    assert_eq!(line.queue.waits_for(b), None, "no place is free: it waits for one");
     drop(held.remove(1));
     assert!(line.started().is_empty(), "a place is free, and nobody can use it yet");
+    assert_eq!(line.queue.waits_for(a2).as_deref(), Some("a"));
+    assert_eq!(line.queue.waits_for(b).as_deref(), Some("a"));
     line.join("d1", check("d", &["/d"]));
     held.extend(line.started());
     assert_eq!(names(&held), ["a1", "d1"], "the ones that wait for /a hold nobody else up");
@@ -120,10 +123,10 @@ fn nothing_starts_once_plyloft_quits() {
     assert_eq!(line.queue.status(), Status::default());
 }
 
-/// Many threads change it together: what is told last is how it ended, and
-/// no change is told before one that came earlier.
+/// Many threads change it together: it is told by one at a time, and what is
+/// told last is how it ended.
 #[test]
-fn changes_are_told_in_the_order_they_happen() {
+fn it_is_told_by_one_at_a_time_and_last_of_how_it_ended() {
     for _ in 0..50 {
         let queue = CheckQueue::new(8);
         let told = Arc::new(Mutex::new(Vec::new()));
@@ -166,4 +169,18 @@ fn a_link_or_a_folder_inside_names_the_same_checkout() {
     }
     let gone = dir.path().join("gone");
     assert_eq!(checkout_of(&gone), gone);
+}
+
+/// The name and the shape `checkQueueIpc.ts` listens for.
+#[test]
+fn the_window_hears_a_change() {
+    use tauri::Listener;
+    let app = tauri::test::mock_builder().build(tauri::test::mock_context(tauri::test::noop_assets())).unwrap();
+    let (tx, rx) = channel();
+    app.listen_any("check-queue://changed", move |event| tx.send(event.payload().to_string()).unwrap());
+    let line = Line::new(1);
+    line.queue.tell_window(app.handle().clone());
+    line.join("a", check("w", &[]));
+    let told: serde_json::Value = serde_json::from_str(&rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()).unwrap();
+    assert_eq!(told, serde_json::json!({"running": ["w"], "waiting": 0}));
 }

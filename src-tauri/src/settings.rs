@@ -633,6 +633,14 @@ where
         .collect())
 }
 
+fn whole_number_or_one<'de, D>(deserializer: D) -> Result<u32, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value.as_u64().map_or(1, |n| u32::try_from(n).unwrap_or(u32::MAX).max(1)))
+}
+
 /// 1.174.0 (A4): Next improvement's slate on this computer, per area of a
 /// workspace (`<workspaceId>::<area>`, the section's key). Written by the
 /// frontend; local only, never shared. Absent in every earlier settings.json
@@ -1072,7 +1080,9 @@ pub struct BehaviorSettings {
     pub max_concurrent_card_swarms: u32,
     /// How many cards run their checks (Verify) at once on this computer.
     /// Read through [`Settings::card_checks_at_once`].
-    #[serde(default = "default_card_checks_at_once")]
+    /// Anything but a whole number from 1 up reads as 1, never as a broken
+    /// file.
+    #[serde(default = "default_card_checks_at_once", deserialize_with = "whole_number_or_one")]
     pub card_checks_at_once: u32,
     /// v1.35.0 (memory): when true, the per-workspace memory injection at
     /// card dispatch (Increment 2, v1.36.0) ALSO pulls from the global
@@ -2834,6 +2844,18 @@ mod tests {
         for (written, used) in [(0, 1), (8, 8), (999, 8)] {
             again.behavior.card_checks_at_once = written;
             assert_eq!(again.card_checks_at_once(), used);
+        }
+    }
+
+    #[test]
+    fn a_card_checks_at_once_nobody_can_use_reads_as_one_and_costs_nothing_else() {
+        for (written, used) in [("-1", 1), ("0", 1), ("1.5", 1), ("\"2\"", 1), ("null", 1), ("[]", 1), ("2", 2), ("99999999999", 8)] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = format!(r#"{{ "schemaVersion": 1, "behavior": {{ "autoResumeSuspended": true, "cardChecksAtOnce": {written} }} }}"#);
+            std::fs::write(dir.path().join(SETTINGS_FILE), file).unwrap();
+            let loaded = SettingsStore::new(dir.path().to_path_buf()).unwrap().snapshot();
+            assert_eq!(loaded.card_checks_at_once(), used, "{written}");
+            assert!(loaded.behavior.auto_resume_suspended, "{written}: the rest of the file is kept");
         }
     }
 
