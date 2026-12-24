@@ -92,6 +92,7 @@ function TeamStep({ peer, state, nodes, busy, act, done }: Omit<Props, "onSelect
           {tooLong && <p role="alert">Shorten the topic to 180 bytes.</p>}
         </>
       )}
+      {chosen.length > LIMIT && <p className="ux-connect-panel-hint">One orchestrator can have up to {LIMIT} chats here. Disconnect one first.</p>}
       {cancelled > 0 && (
         <p className="ux-connect-panel-hint">
           Saving cancels {cancelled} open {cancelled === 1 ? "task" : "tasks"} for {list(stopped.map((id) => chatName(nodes, id)))}.

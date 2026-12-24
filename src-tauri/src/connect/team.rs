@@ -2,6 +2,7 @@
 //! chats take tasks from it, a coarse state of those chats, and the tasks.
 //! The mark opens no route by itself and no task is ever a permission.
 use super::*;
+#[cfg(any(test, target_os = "macos"))]
 use progress::Progress;
 
 const TEAM_LIMIT: usize = 16;
