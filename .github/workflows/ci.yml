@@ -72,15 +72,12 @@ jobs:
       - name: ux-check
         run: node scripts/ux-check.mjs
 
-  rust-mac-tests:
+  # One Mac: GitHub often has none free, and a second one doubled that wait.
+  rust-mac:
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.matched != 'true' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        group: [1, 2]
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       # The tests make throwaway repositories and compare file contents byte
       # for byte: they need an author identity, and no CRLF conversion. Set
@@ -103,7 +100,7 @@ jobs:
           workspaces: src-tauri
           shared-key: mac-tests
           # The repository's 10 GB hold main's copy only.
-          save-if: ${{ github.ref == 'refs/heads/main' && matrix.group == 1 }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # tauri's generate_context! needs the frontendDist folder (../dist) to
       # exist at compile time. The lib tests never load it, so an empty
       # placeholder is enough; no frontend build is needed here.
@@ -119,17 +116,8 @@ jobs:
       # refuse or kill it the way a real Mac does; the hosted runner's
       # virtual machine does not. They stay in the local gate
       # (scripts/ppvp.sh), on a real Mac.
-      - name: cargo test (lib), group ${{ matrix.group }} of 2
-        run: node scripts/rust-test-group.mjs ${{ matrix.group }} 2 --skip broken_mach_o
-
-  # `scripts/release-ci.mjs` reads this name: it passes only when both groups did.
-  rust-mac:
-    needs: [reuse, rust-mac-tests]
-    if: ${{ !cancelled() && needs.reuse.outputs.matched != 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - run: test "${{ needs.rust-mac-tests.result }}" = success
+      - name: cargo test (lib)
+        run: node scripts/rust-test-group.mjs 1 1 --skip broken_mach_o
 
   # The same job windows-check.yml runs (sidecar, cargo check, cargo test);
   # the NSIS bundle and the frontend job of windows-check stay manual.
