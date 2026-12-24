@@ -6,7 +6,9 @@ use super::*;
 use progress::Progress;
 
 const TEAM_LIMIT: usize = 16;
+#[cfg(any(test, target_os = "macos"))]
 const OPEN_PER_CHAT: usize = 5;
+#[cfg(any(test, target_os = "macos"))]
 const OPEN_PER_ORCHESTRATOR: usize = 20;
 /// A collected task may be worked on this long before it closes by itself.
 #[cfg(any(test, target_os = "macos"))]
