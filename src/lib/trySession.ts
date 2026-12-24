@@ -189,10 +189,7 @@ export async function stopTrySessionOrThrow(
 }
 
 async function subscribeOutput(tileId: string, cb: (data: Uint8Array) => void): Promise<() => void> {
-  return onPtyData((ptyId, data) => {
-    const tile = useTiles.getState().getTileByPtyId(ptyId);
-    if (tile?.id === tileId) cb(data);
-  });
+  return onPtyData((_id, data) => cb(data), (ptyId) => useTiles.getState().getTileByPtyId(ptyId)?.id === tileId);
 }
 
 /**

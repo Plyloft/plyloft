@@ -1002,9 +1002,7 @@ export function Terminal({
         // CLI's last words and its exit all reach this tile. Under the id
         // asked for until the spawn returns, then the one it returned (the
         // same, from this backend).
-        unlistenData = await onPtyData((eventId, data) => {
-          if (eventId === (ptyId ?? wantedId)) gate.push({ kind: "data", data });
-        });
+        unlistenData = await onPtyData((_id, data) => gate.push({ kind: "data", data }), (id) => id === (ptyId ?? wantedId));
         unlistenExit = await onPtyExit((eventId, code) => {
           if (eventId === (ptyId ?? wantedId)) gate.push({ kind: "exit", code });
         });

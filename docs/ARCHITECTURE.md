@@ -906,7 +906,7 @@ Events: `plan://state` (the current exchange without its messages, the lanes' st
 
 - `chat://state` — `{workspaceId, cardId, vendor, status idle|starting|working|ready|stopped, reason?, attention?, usage, ptyId?}` — a card chat's state (part 1).
 - `chat://messages` — `{workspaceId, cardId, vendor, messages}` — added or changed chat messages, by `id` (streamed Codex text at most every 150 ms).
-- `pty://data` — `{id, data}` — every chunk read from a PTY's stdout.
+- `pty://data` — `{id, data, offset}` — every chunk read from a PTY's stdout. The window has one listener for it (`src/lib/ptyDataHub.ts`, behind `ipc.ts::onPtyData`): a packet is turned into bytes once and handed, synchronously and in order, only to the readers whose `wants` takes its id. `pty://exit` keeps one listener per reader (rare, nothing to convert).
 - `pty://exit` — `{id, code}`.
 - `fs://changed` — `{workspaceId, path, kind}` — file watcher.
 - `search://result` / `search://done` — streaming search.
