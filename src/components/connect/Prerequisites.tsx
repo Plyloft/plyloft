@@ -86,11 +86,11 @@ export function WorkDetails({ item }: {item: Item}) {
         </p>
       </div>
     ))}
-    {item.progress?.map((p) => (
-      <div className="ux-connect-review" key={p.note}>
+    {item.progress?.map((p, i) => (
+      <div className="ux-connect-review" key={"report-" + i}>
         <strong>Agent report · {p.stage}</strong>
         <p className="ux-connect-message-text">{p.text}</p>
-        <p className="ux-connect-panel-hint">{new Date(p.at).toLocaleTimeString()} · Reported by the requesting session</p>
+        <p className="ux-connect-panel-hint">{new Date(p.at).toLocaleTimeString()} · Reported by {item.kind === "task" ? "the chat that got the task" : "the requesting session"}</p>
       </div>
     ))}
   </>;

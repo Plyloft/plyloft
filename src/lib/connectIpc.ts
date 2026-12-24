@@ -15,7 +15,12 @@ export interface Peer {
   pending_resume?: boolean;
   capable: boolean;
   paused: boolean;
+  /** The person's mark on this launch. */
+  orchestrator?: boolean;
 }
+
+/** The only words about a chat's screen that ever leave the window. */
+export type ChatState = "working" | "yourTurn" | "asksPerson" | "usageLimit" | "unknown";
 
 export interface Requirement {
   repo: string;
@@ -36,21 +41,24 @@ export interface Edge {
   remaining?: number;
   until?: number;
   wake?: number;
+  /** The end that takes tasks from the other one, an orchestrator. */
+  tasksTo?: string | null;
 }
 
 export interface Item {
   topic?: string | null;
   reason?: string | null;
   evidence?: { rule: Requirement; state: "pending" | "verified" | "failed" | "different" | "unknown"; checked: number }[];
-  progress?: { stage: "resumed" | "completed" | "blocked"; text: string; at: number; note: string }[];
+  progress?: { stage: "resumed" | "accepted" | "completed" | "blocked" | "declined"; text: string; at: number; note: string }[];
   id: string;
   from: string;
   to: string[];
   text: string;
   revision: string;
-  kind: "note" | "ask";
+  kind: "note" | "ask" | "task";
   status:
-    "waiting" | "manual" | "approved" | "rejected" | "cancelled" | "expired" | "uncertain" | "sent" | "read";
+    "waiting" | "manual" | "approved" | "rejected" | "cancelled" | "expired" | "uncertain" | "sent" | "read" |
+    "received" | "accepted" | "completed" | "blocked" | "declined";
   reviews: { by: string; origin?: "agent" | "member"; approve: boolean; text: string }[];
   received: string[];
   notices?: Record<string, "sent" | "unavailable">;
@@ -69,7 +77,17 @@ export interface RestoreOffer {
   links: { requirements?: Requirement[]; id: string; counterpart: string; outgoing: boolean; both: boolean; topic: string }[];
 }
 
+/** The links saved before the last quit, while the person decides. */
+export interface TeamOffer {
+  chats: { id: string | null; provider: string; role: string | null; orchestrator: boolean;
+    state: "open" | "unverified" | "missing" | "twice" | "paused" }[];
+  ready: number;
+  waiting: number;
+  checks: number;
+}
+
 export interface ConnectState {
+  team?: TeamOffer | null;
   restores?: RestoreOffer[];
   trials?: Record<string, string>;
   /** A verified receive call is open. An idle session with tools is not listening. */
@@ -99,6 +117,10 @@ export type ConnectAction =
   | { op: "dismissRestore"; id: string }
   | { op: "standby"; id: string; enabled: boolean }
   | { op: "wake"; id: string; enabled: boolean }
+  | { op: "orchestrate"; id: string; topic: string; links: { id: string; tasks: boolean }[] }
+  | { op: "stopOrchestrating"; id: string }
+  | { op: "states"; states: Record<string, ChatState> }
+  | { op: "restoreTeam" | "dismissTeam" }
   | { op: "enable"; enabled: boolean }
   | { op: "trial"; id: string; version: string }
   | { op: "link"; repeat?: boolean; requirements?: Requirement[]; from: string; to: string; both: boolean; topic: string; delegate: string | null }

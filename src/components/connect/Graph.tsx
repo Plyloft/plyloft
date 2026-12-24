@@ -22,6 +22,7 @@ export type GraphNode = {
   paused: boolean;
   ready: boolean;
   direction?: string;
+  orchestrator?: boolean;
 };
 
 export type GraphEdge = {
@@ -846,6 +847,8 @@ export function ConnectGraph({
                 decision: "For you",
                 receipt: "Receipt",
                 message: "Message",
+                task: "Task",
+                work: "Working",
               };
               const label = `${from} ${edge.both ? "↔" : "→"} ${to}${edge.paused ? ", paused" : activity ? `, ${activity.label.toLowerCase()} · ${activity.age}${activity.count === 1 ? " old" : ""}` : ""}`;
               const badge = edge.paused
@@ -1036,7 +1039,7 @@ export function ConnectGraph({
               selected === node.id ||
               chosenEdge?.from === node.id ||
               chosenEdge?.to === node.id;
-            const summary = overview ? [node.name, node.provider, node.account,
+            const summary = overview ? [node.name, node.orchestrator && "Orchestrator", node.provider, node.account,
               node.status, node.activityHint, waitLabel || (node.detail !== node.status && node.detail)]
               .filter(Boolean).join(" · ") : undefined;
             const classes = [
@@ -1069,7 +1072,7 @@ export function ConnectGraph({
                     className="ux-connect-graph-node-title"
                     title={`${summary ?? node.name} · Drag to move, double-click to resize`}
                     aria-label={`Select ${node.name}`}
-                    aria-description={summary || node.activityHint || undefined}
+                    aria-description={summary || [node.orchestrator && "Orchestrator", node.activityHint].filter(Boolean).join(" · ") || undefined}
                     aria-pressed={active}
                     onPointerDown={(e) => startDrag(e, "node", node.id)}
                     onClick={() => selectNode(node.id)}
@@ -1082,6 +1085,7 @@ export function ConnectGraph({
                         <span className="ux-connect-graph-interrupt" aria-hidden="true">! </span>
                       )}{node.name}</strong>
                       <small>
+                        {node.orchestrator && <span className="ux-connect-graph-lead">Orchestrator · </span>}
                         {node.provider}{node.sessionNumber != null && ` #${node.sessionNumber}`}
                         {node.account ? ` · ${node.account}` : ""}
                       </small>
@@ -1104,7 +1108,7 @@ export function ConnectGraph({
                     data-tone={
                       node.paused
                         ? "paused"
-                        : node.attention || node.activity ||
+                        : node.attention || (node.activity && node.activity.phases.some((p) => p !== "work")) ||
                             waitLabel ||
                             node.status === "Your decision"
                           ? "attention"

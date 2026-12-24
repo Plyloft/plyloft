@@ -826,3 +826,46 @@
 .ux-connect-link-detail .ux-connect-panel-alert {
   margin-top: var(--space-md);
 }
+
+/* A chat's part in the team. Hairlines only, like the rest of the panel. */
+.ux-connect-team {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+section.ux-connect-team {
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-md);
+}
+.ux-connect-panel-help > .ux-connect-team {
+  margin-top: var(--space-sm);
+}
+.ux-connect-team-chats {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ux-connect-team-chats > li {
+  display: grid;
+  gap: var(--space-xs);
+  padding-block: var(--space-sm);
+  overflow-wrap: anywhere;
+}
+.ux-connect-team-chats > li + li {
+  border-top: 1px solid var(--border);
+}
+.ux-connect-team-chats > li > * + * {
+  margin-inline-start: var(--space-lg);
+}
+.ux-connect-team-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+.ux-connect-item-status:is([data-status="completed"])::before {
+  background: var(--ok);
+}
+.ux-connect-item-status:is([data-status="blocked"], [data-status="declined"])::before {
+  background: var(--warn);
+}

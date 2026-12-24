@@ -619,3 +619,8 @@
   color: var(--warn);
   font-weight: 750;
 }
+
+.ux-connect-graph-lead {
+  color: var(--fg);
+  font-weight: 600;
+}

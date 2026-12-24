@@ -2217,6 +2217,48 @@ follow the project you're in, not your first card's.
   available for ordinary receipt. Changing a participating link, muting
   a participant or submitting a new prompt after listening starts can
   also end the window. An item already handed off cannot be recalled.
+- **The orchestrator** (Mac only) is a chat you choose to give tasks to
+  the others and follow them. Select its card and open **Make this the
+  orchestrator**. Tick the chats to link and, for each, whether it **Takes
+  tasks**. **Make orchestrator** creates the missing two-way links in one
+  go. Links you already have stay as they are. Nothing is ticked for you
+  and no decision is delegated. The card then says **Orchestrator**.
+  Copy two messages and send each once, at a free prompt: **Copy
+  orchestrator message** in the orchestrator’s details, and **Copy tasks
+  message** in the details of each chat that takes tasks. The second one is
+  your permission for that chat to take tasks. The chat then waits for them
+  in an open turn, which uses your plan. Its own permission prompts still
+  apply, and you answer them in its terminal.
+  The orchestrator sees whether each linked chat is working, on your turn,
+  asking you something or at its usage limit. It gets that one word, never
+  what is on the screen, or “unknown” when Plyloft isn’t sure. It can’t
+  approve for you or give permissions.
+  A chat you open later is never linked by itself. The details of both
+  chats show **Not linked**. Use **Choose chats…** in the orchestrator’s
+  details to add it. One orchestrator is usually enough. You can make
+  another with **Make this another orchestrator**. **Stop being the
+  orchestrator…** keeps the links and cancels its open tasks.
+- **Messages** lists each task with its state: queued, received, working on
+  it, reported completed or blocked, or declined. States and reports are the
+  chat’s own word, so check the work that matters. **Cancel task** closes a
+  task. If the chat already received it, it is told to stop at its next
+  report, so stop it in its terminal if it is working now. A task waits up
+  to 35 minutes to be received, then the chat has up to four hours to report.
+  Pausing, muting, disconnecting, replacing the link or starting a new
+  conversation also cancels its tasks. A chat can hold up to 5 open tasks
+  and an orchestrator up to 20.
+- **After a restart** the chats don’t talk until you say so. If Connect had
+  links here, Terminals says so. Choose **Turn on Connect** before you
+  reopen the chats, then open Connect. **Recreate the links from last
+  time?** lists the chats and what is missing. One press on **Recreate**
+  makes fresh links between the same conversations that are open again,
+  with the orchestrator, roles and who takes tasks. Plyloft matches the
+  conversation itself, never a title or the time. A Codex chat counts once
+  it has answered the setup message. Links to chats still missing stay on
+  offer. Earlier messages, tasks and delegations never come back, a paused
+  link isn’t kept, and links with GitHub prerequisites have to be created
+  again. **Dismiss** forgets these links. Plyloft keeps them on this Mac
+  only, never in your project.
 - **Listening** means the session is waiting to receive one message. After
   delivery, ask it to listen again if needed. If a message is waiting for
   Codex, use **Open** beside the recipient in **Messages**. This brings
@@ -2251,7 +2293,8 @@ follow the project you're in, not your first card's.
   enabled, Plyloft also sends a reminder at ten minutes if you are away from
   that workspace. It leaves out names and message text.
 - **Pause all** cancels pending exchanges and revokes delegations and wake notices.
-  **Turn off** clears the workspace's links and messages, as does quitting.
+  **Turn off** clears the workspace's links and messages for good. Quitting
+  clears them too, and the next launch can offer the links again.
   Each CLI can retain its own history. Reconnect after switching accounts.
 <!-- tour:terminals.layouts -->
 - **Arrange your sessions**. Drag a session by its title to move it in the

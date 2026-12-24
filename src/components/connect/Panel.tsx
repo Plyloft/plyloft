@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import { OrchestratorSection } from "./Orchestrator";
 import { RuleEditor, WorkDetails, describeRule, validRules } from "./Prerequisites";
 import { Icon } from "../ux/Icon";
 import { linkPaused, type ConnectAction, type ConnectState } from "../../lib/connectIpc";
@@ -422,6 +423,7 @@ function LinkEditor({
       {existing && (
         <p className="ux-connect-panel-hint">
           Replacing the link clears its old delegation and cancels outstanding exchanges.
+          {existing.tasksTo && " It also stops tasks on this link until you choose the orchestrator’s chats again."}
         </p>
       )}
       {pending.length > 0 && (
@@ -477,6 +479,7 @@ function LinkDetails({
         <dl className="ux-connect-facts">
           <div><dt>Direction</dt><dd>{edge.both ? "Two-way" : "One-way"}</dd></div>
           <div><dt>Decision by</dt><dd>{delegation ? name(nodes, edge.to) : "You after reviews"}</dd></div>
+          {edge.tasksTo && <div><dt>Takes tasks</dt><dd>{name(nodes, edge.tasksTo)}</dd></div>}
           <div><dt>Open exchanges</dt><dd>{pending.length}</dd></div>
         </dl>
         {nextDecision && (
@@ -713,6 +716,11 @@ const STATUS: Record<Item["status"], string> = {
   cancelled: "Cancelled",
   expired: "Expired",
   uncertain: "Receipt uncertain",
+  received: "Received",
+  accepted: "Working on it",
+  completed: "Reported completed",
+  blocked: "Reported blocked",
+  declined: "Declined",
 };
 
 function ManualReview({
@@ -844,6 +852,7 @@ function ItemCard({
   const tooLong = new TextEncoder().encode(reason.trim()).length > 1000;
   const pending = isOutstanding(item);
   const ask = item.kind === "ask";
+  const task = item.kind === "task";
   const complete = item.to.every((id) => item.reviews.some((review) => review.by === id));
   const veto = item.reviews.some((review) => !review.approve);
   const paused =
@@ -921,7 +930,7 @@ function ItemCard({
         {pending && <span className="ux-connect-age" data-long={activity?.long || undefined} title="Time since exchange was posted">{requestAge(item.created, now)} old</span>}
         <span>
           {item.origin === "member" ? "Posted by you · " : item.origin === "agent" ? "Agent · " : ""}
-          {ask ? "Review request" : "Message"}
+          {ask ? "Review request" : task ? "Task" : "Message"}
         </span>
       </div>
       <strong className="ux-connect-pair-title">
@@ -955,7 +964,7 @@ function ItemCard({
       {pending && !paused && manualTargets.map((id) => {
         const peer = state.nodes.find((p) => p.id === id);
         const window = state.standby?.[id];
-        if (!peer?.capable || peer.provider.toLowerCase() !== "codex" || state.listening?.includes(id)
+        if (task || !peer?.capable || peer.provider.toLowerCase() !== "codex" || state.listening?.includes(id)
           || (window?.waiting && window.sources.includes(item.from))) return null;
         return (
           <div className="ux-connect-panel-hint" key={id}>
@@ -1074,14 +1083,19 @@ function ItemCard({
           </footer>}
         </>
       )}
-      {!ask && (
+      {task && item.status === "sent" && !paused && !manualTargets.some((id) => state.listening?.includes(id) || state.standby?.[id]?.waiting) && (
+        <p className="ux-connect-panel-hint">
+          {name(nodes, item.to[0])} is not listening. Its details have the message that makes it wait for tasks.
+        </p>
+      )}
+      {!ask && !task && (
         <p className="ux-connect-panel-hint">
           {item.received.length} of {item.to.length} recipients received this through their terminal
           connection.
           {pending && <span> Awaiting receipt from {item.to.filter((id) => !item.received.includes(id)).map((id) => name(nodes, id)).join(", ")}.</span>}
         </p>
       )}
-      {pending && !paused && manualTargets.length > 0 && (
+      {pending && !task && !paused && manualTargets.length > 0 && (
         <div className="ux-connect-manual-copy">
           <p className="ux-connect-panel-hint">
             Copy for {manualTargets.map((id) => name(nodes, id)).join(", ")}. Paste as a message when the
@@ -1125,15 +1139,18 @@ function ItemCard({
         </CBtn>
         {pending && (
           <CBtn size="sm" tone="quiet" disabled={busy || rejecting} onClick={() => setCancelling(!cancelling)}>
-            Cancel exchange
+            {task ? "Cancel task" : "Cancel exchange"}
           </CBtn>
         )}
       </div>}
       {pending && cancelling && (
         <div className="ux-connect-panel-alert">
-          <p>Cancel this exchange and discard its outstanding delivery?</p>
+          <p>{task ? item.status === "sent"
+            ? "Cancel this task before it is received?"
+            : "Cancel this task? The chat is told to stop at its next report. Stop it in its terminal if it is working now."
+            : "Cancel this exchange and discard its outstanding delivery?"}</p>
           <div className="ux-connect-actions">
-            <CBtn onClick={() => setCancelling(false)}>Keep exchange</CBtn>
+            <CBtn onClick={() => setCancelling(false)}>{task ? "Keep task" : "Keep exchange"}</CBtn>
             <CBtn tone="danger" disabled={busy} onClick={() => void act({ op: "cancel", id: item.id })}>
               Confirm cancel
             </CBtn>
@@ -1316,6 +1333,8 @@ export function ConnectPanel(props: Props) {
                         {!state.paused && !peer.paused && (
                           <SessionRole key={"role-" + peer.id} peer={peer} act={act} busy={busy} />
                         )}
+                        <OrchestratorSection key={"team-" + peer.id + !!peer.orchestrator} peer={peer} state={state} nodes={nodes}
+                          busy={busy} act={act} onSelect={onSelect} onFocus={props.onFocus} />
                         {!state.paused && !peer.paused && !peer.capable && (
                           <ManualSession key={`${peer.id}:${peer.version}:${!!peer.trialAvailable}`} peer={peer} state={state} act={act} busy={busy} />
                         )}
@@ -1429,7 +1448,7 @@ export function ConnectPanel(props: Props) {
                       />
                       {node.sessionNumber != null && `#${node.sessionNumber} · `}{node.name}
                     </span>
-                    <small>{peerStatus(state.nodes.find((peer) => peer.id === node.id), state, node)}</small>
+                    <small>{node.orchestrator && "Orchestrator · "}{peerStatus(state.nodes.find((peer) => peer.id === node.id), state, node)}</small>
                   </CBtn>
                 ))}
               </section>

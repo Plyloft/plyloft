@@ -41,7 +41,7 @@ struct Tool {
 const TOOLS: &[Tool] = &[
     Tool {
         name: "peers",
-        description: "List the currently connected peers with launch IDs, member-assigned names and roles when available. machineCpuPercent is recent whole-computer CPU use (0-100 or null if unavailable), for information only. For a chat the user made an orchestrator, each link also has takesTasks and a coarse state (working, yourTurn, asksPerson, usageLimit or unknown) as Plyloft shows it, never proof that work is done. assignsTasks true marks the orchestrator the user lets give you tasks. Route only by ID. Call this before sending a message or asking for a decision.",
+        description: "List the currently connected peers with launch IDs, member-assigned names and roles when available. machineCpuPercent is recent whole-computer CPU use (0-100 or null if unavailable), for information only. For a chat the user made an orchestrator, each link also has takesTasks and a coarse state (working, yourTurn, asksPerson, usageLimit or unknown) as Plyloft shows it, never proof that work is done. A peer with listening true is free to take a message, whatever its state. assignsTasks true marks the orchestrator the user lets give you tasks. Route only by ID. Call this before sending a message or asking for a decision.",
         fields: &[],
     },
     Tool {

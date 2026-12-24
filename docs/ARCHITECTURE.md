@@ -119,6 +119,35 @@ addressed session under normal delivery and acknowledgement checks. A sent
 notice is not evidence that Claude received the request. No automatic retry.
 The room remains the authority for receipt, votes, cancellation and expiry.
 
+**Orchestrator, tasks and saved links.** `connect/team.rs` holds the mark the
+member gives a launch (`Peer.orchestrator`) and, per two-way link, the end
+that takes tasks from the other (`Edge.tasks_to`). `connect_control` gains
+`orchestrate` (validates every chat first, then creates only the missing
+two-way links with no delegation), `stopOrchestrating`, `states`,
+`restoreTeam` and `dismissTeam`. The mark alone opens no route. It is
+refused off macOS and ends with the launch, its conversation or Connect.
+While an orchestrator exists, the window sends `states`: one closed word per
+chat (`lib/connectTeam.ts::chatState`, from what the tile header shows). The
+room forgets each after 20 seconds, never puts them in its projection, and
+only the orchestrator's `peers` reads them, as `unknown` when stale.
+The sidecar tools `assign` and `tasks` are the orchestrator's. `assign`
+queues one item per recipient, all or none, and returns at once. The item
+travels through the existing receive, standby and acknowledgement paths. Its
+route (mark, two-way link, tick, nobody paused) is checked again under the
+lock at the handoff. The recipient's `report` moves it from received to
+accepted or declined, then completed or blocked. Peer text stays untrusted
+data, and the consent to take tasks is in the message the member pastes.
+A task has 4,000 bytes, 35 minutes to be received and four hours to be
+reported. A chat holds at most 5 open tasks and an orchestrator 20.
+`connect/topology.rs` keeps the topology alone in `connect-teams.json`: the
+conversation IDs, mark, roles and links with direction, topic, who takes
+tasks and whether they had GitHub conditions. It is read once at startup and
+written after a change of topology, outside the room lock, never while
+quitting. Reading it opens nothing. The room offers it, matching only
+conversations identified again (Claude's session file, Codex's verified
+call), and one press makes fresh links. A conversation open twice, a paused
+link and a link with GitHub conditions are never recreated by a guess.
+
 After workspace opt-in on macOS, the tile preflight probes the selected
 CLI with a bounded version check. Each proof belongs to one workspace,
 provider and PTY. The spawn checks the executable, PATH and process image.
@@ -973,6 +1002,17 @@ The navigation sidebar and mode-switched center are the current shell. `gridVisi
 ~/Library/Application Support/com.mbadv.ply/          migrated once from com.matteo.atelier
 ├── workspaces.json                                  v0.1.0  workspaces + active id
 │                                                            v0.5.0: + accentColor: Option<String>
+├── connect-teams.json                               Connect orchestrator (`connect/topology.rs`): {version 1,
+│                                                            workspaces: {<ws>: {savedAt, chats[{conversation, provider,
+│                                                            orchestrator?, role?}], links[{from, to, both?, topic,
+│                                                            tasksTo?, checks?}]}}}. from/to/tasksTo are conversation
+│                                                            IDs. Topology only: no name, message, task, delegation,
+│                                                            account or folder. At most 256 KB, 50 workspaces (oldest
+│                                                            dropped), 32 chats and 64 links each. An invalid entry is
+│                                                            dropped, a damaged or oversized file ignored and replaced
+│                                                            at the next change; one of a newer version is neither read
+│                                                            nor written. An entry goes with Turn off, Dismiss (what
+│                                                            wasn't recreated) and its workspace.
 ├── projects/<ws>/copies.json                        1.173.0 A2  {schemaVersion 1, copies[{ id copy-<short8>, name,
 │                                                            branch plyloft/copy-…, path, baseBranch, baseCommit,
 │                                                            baseSource?, baseNote?, createdAt, state active|trashed,
