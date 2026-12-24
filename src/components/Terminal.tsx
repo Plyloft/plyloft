@@ -68,6 +68,7 @@ import {
   codexStatusPanel,
   choiceMenuInView,
 } from "../lib/attention";
+import { compareClock } from "../lib/compareClock";
 import { useCompare } from "../store/compareStore";
 import { tileSwitching } from "../store/continueOnActions";
 import { comparePassNow } from "../store/compareActions";
@@ -75,7 +76,7 @@ import { effectiveCenterMode, useUi } from "../store/uiStore";
 import { MAIN_ACCOUNT_ID } from "../lib/claudeAccountNames";
 import { usagePromptClear, weeklyUsageWatcher } from "../lib/claudeWeeklyUsage";
 import { useClaudeAccounts } from "../store/claudeAccountsStore";
-import { codexResumePickerOpen, codexScreenFacts, liveScreenFacts, noteTileInput, registerTileScreen, registerTileSelection, screenShape, workStamp } from "../lib/tileScreen";
+import { codexResumePickerOpen, codexScreenFacts, liveScreenFacts, noteTileInput, registerTileScreen, registerTileSelection, screenShape } from "../lib/tileScreen";
 import { inputRowCells } from "../lib/inputRow";
 import { renameMayType } from "../lib/renameGate";
 import { DictationController } from "../lib/dictationController";
@@ -370,8 +371,14 @@ export function Terminal({
     // 1.177.0 Compare (walk round 4): the quiet clock Compare reads counts
     // only output that changed what the tile shows and was not its own
     // resize redraw — a focus change's re-sent modes, a repaint of the same
-    // screen, never restart it. Claude and Codex tiles only.
-    const compareWatch = screenTileId && cliVendorOf(vendorCmd) ? screenChangeTracker() : null;
+    // screen, never restart it. Claude and Codex tiles only, and only while
+    // Compare is on in the workspace: it reads the screen at every drawn
+    // batch. On Windows the tile's own stamp reads it anyway.
+    const compareClocks = screenTileId && cliVendorOf(vendorCmd) ? compareClock(() => screenRows(term).join("\n")) : null;
+    const keepCompareClocks = () => {
+      const on = byScreen || !workspaceId || useCompare.getState().byWorkspace[workspaceId]?.on === true;
+      compareClocks?.keep(on, lastDataStamp);
+    };
     // Scrolled while a batch was parsed: real output even when the screen it
     // leaves reads as before (the same line printed again and again).
     // Reset as each batch is handed to xterm, so a wheel scroll between
@@ -384,14 +391,10 @@ export function Terminal({
       term.write(data, () => {
         const scrolled = scrolledInBatch;
         scrolledInBatch = false;
-        if (compareWatch && ptyId) {
-          const drawnAt = Date.now();
-          const changed = compareWatch.changed(screenRows(term).join("\n"), scrolled);
-          lastWorkStamp = workStamp(lastWorkStamp, drawnAt, changed, rebaselineUntil, sizeChangedAt);
-          // Round 8: drawn and changed, redraws included (Compare's echo check).
-          if (changed) lastDrawnStamp = drawnAt;
-        }
-        if (byScreen && ptyId && screenWatch.changed(screenRows(term).join("\n"), scrolled)) {
+        // One read of the screen for both.
+        const screen = ptyId && (byScreen || compareClocks?.keeping()) ? screenRows(term).join("\n") : null;
+        if (screen !== null) compareClocks?.drew({ at: Date.now(), screen, scrolled, rebaselineUntil, sizeChangedAt });
+        if (byScreen && ptyId && screen !== null && screenWatch.changed(screen, scrolled)) {
           useTiles.getState().markOutput(ptyId);
           // A shell's readiness counts the same output: PowerShell under
           // ConPTY has no PTY probe and no command blocks, so output quiet
@@ -608,10 +611,8 @@ export function Terminal({
     };
     // 1.177.0 Compare: the screen now, read on demand (never stored).
     let lastDataStamp = 0;
-    // Review H1: the last output that was not this tile's own resize redraw.
-    let lastWorkStamp = 0;
-    // Round 8 (review M1): the last batch xterm drew that changed the screen.
-    let lastDrawnStamp = 0;
+    keepCompareClocks();
+    const unsubCompare = compareClocks ? useCompare.subscribe(keepCompareClocks) : null;
     const unregisterScreen =
       screenTileId && vendor
         ? registerTileScreen(screenTileId, () => {
@@ -623,8 +624,8 @@ export function Terminal({
                 !usageBlocked(readinessProbe(vendor, rows)),
               overlay: vendor === "codex" && codexOverlayOpen(settledTail(rows, 20).join("\n")),
               lastOutputAt: lastDataStamp > 0 ? lastDataStamp : null,
-              lastWorkOutputAt: lastWorkStamp > 0 ? lastWorkStamp : null,
-              lastDrawnAt: lastDrawnStamp > 0 ? lastDrawnStamp : null,
+              lastWorkOutputAt: compareClocks?.workAt(lastDataStamp) ?? null,
+              lastDrawnAt: compareClocks?.drawnAt() ?? null,
               lastInputAt,
               holds: (text) => (vendor === "codex" ? codexComposerHoldsPaste(settledTail(rows, 20).join("\n"), text) : null),
               shape: screenShape(rows),
@@ -1169,6 +1170,7 @@ export function Terminal({
       dictation?.dispose();
       unregisterScreen?.();
       unregisterSelection?.();
+      unsubCompare?.();
       term.textarea?.removeEventListener("blur", onDictationBlur);
       if (promptBoxTimer) clearTimeout(promptBoxTimer);
       unsubPendingRename();
