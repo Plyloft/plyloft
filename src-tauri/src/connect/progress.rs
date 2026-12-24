@@ -3,10 +3,10 @@ use super::*;
 
 #[derive(Clone, Serialize)]
 pub(super) struct Progress {
-    stage: String,
-    text: String,
-    at: i64,
-    note: String,
+    pub(super) stage: String,
+    pub(super) text: String,
+    pub(super) at: i64,
+    pub(super) note: String,
 }
 
 impl Room {

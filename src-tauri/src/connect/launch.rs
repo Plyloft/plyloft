@@ -87,6 +87,7 @@ impl Launch {
             trial_available: false,
             paused: false,
             ready: false,
+            orchestrator: false,
             capable: false,
             thread: None,
             pid: None,

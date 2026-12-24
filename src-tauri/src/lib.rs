@@ -1305,6 +1305,8 @@ pub fn run() {
             // 1.179.0 (C1): where the Claude account folders are, so every
             // reader derives an account's folder as its commands made it.
             ai_accounts::init(&config_dir);
+            // Which chats Connect had linked, offered again, never applied.
+            app.state::<pty::PtyRegistry>().connect.open_teams(&config_dir);
             // A card's chat: its sessions, killed on quit (`run_exit_cleanup`)
             // and when their card is deleted; idle ones suspended.
             {

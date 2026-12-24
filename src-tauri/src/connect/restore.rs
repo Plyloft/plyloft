@@ -266,6 +266,7 @@ impl Room {
                 until: 0,
                 wake: 0,
                 wake_until: 0,
+                tasks_to: None,
             });
         }
         self.restores.retain(|r| r.id != offer_id);

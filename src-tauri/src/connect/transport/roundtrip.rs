@@ -170,6 +170,7 @@ fn real_sidecars_roundtrip_and_disconnect() {
             provider: "Codex".into(),
             capable: true,
             ready: false,
+            orchestrator: false,
             paused: false,
             thread: None,
             pid: None,
@@ -535,6 +536,7 @@ fn launch_injection_preserves_accounts_knowledge_and_codex_resume() {
         provider: "Claude".into(),
         capable: false,
         ready: false,
+        orchestrator: false,
         paused: false,
         pid: None,
         epoch: 0,
@@ -592,6 +594,7 @@ fn a_missing_cli_flush_ack_is_uncertain_and_never_replayed() {
             provider: "Codex".into(),
             capable: true,
             ready: true,
+            orchestrator: false,
             paused: false,
             thread: Some(id()),
             pid: None,
@@ -955,4 +958,195 @@ fn disappearing_worktree_stops_the_approved_handoff() {
     let item = &rooms["w"].items[0];
     assert_eq!(item.status, "cancelled");
     assert!(!item.held && !item.reportable);
+}
+
+/// `a` leads and `d` takes tasks. A task for `d` is queued.
+fn tasked() -> (Hub, String, Option<String>) {
+    use crate::connect::tests::fixture;
+    let hub = Hub::default();
+    let mut room = fixture();
+    // No real Claude process stands behind the fixture's sender.
+    room.nodes[0].ready = false;
+    let thread = room.peer("d").unwrap().thread.clone();
+    room.control(Action::Orchestrate {
+        id: "a".into(),
+        topic: "Team work".into(),
+        links: vec![Member { id: "d".into(), tasks: true }],
+    })
+    .unwrap();
+    let key = room.assign("a", vec!["d".into()], "synthetic task").unwrap()[0].0.clone();
+    hub.0.lock().insert("w".into(), room);
+    (hub, key, thread)
+}
+
+fn receive_once(
+    hub: &Hub,
+    thread: &Option<String>,
+    during: impl Fn(&str) + Send + 'static,
+    after: impl FnOnce(&Hub),
+    ack: bool,
+) -> Value {
+    let binding = Binding { hub: hub.clone(), ws: "w".into(), key: "d".into(), pid: 0 };
+    let (a, mut b) = UnixStream::pair().unwrap();
+    b.set_read_timeout(Some(LIMIT)).unwrap();
+    let job = thread::spawn(move || {
+        binding.serve_checked(a, |id| {
+            during(id);
+            Some(())
+        })
+    });
+    writeln!(b, "{}", json!({"tool":"receive","args":{},"thread":thread})).unwrap();
+    let mut line = String::new();
+    BufReader::new(&b).read_line(&mut line).unwrap();
+    after(hub);
+    if ack {
+        b.write_all(b"ACK\n").unwrap();
+    }
+    b.shutdown(std::net::Shutdown::Write).unwrap();
+    let _ = job.join().unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+
+#[test]
+fn a_task_is_received_only_once_the_cli_acknowledged_it() {
+    for ack in [true, false] {
+        let (hub, key, thread) = tasked();
+        let reply = receive_once(&hub, &thread, |_| {}, |_| {}, ack);
+        assert_eq!(reply["ok"], true);
+        let body: Value = serde_json::from_str(reply["text"].as_str().unwrap()).unwrap();
+        assert_eq!((&body["kind"], &body["request"]), (&json!("task"), &json!(key)));
+        assert_eq!(body["sender"]["orchestrator"], true);
+        assert!(body["scope"].as_str().unwrap().contains("gives no permission"));
+        let status = hub.0.lock()["w"].items[0].status;
+        assert_eq!(status, if ack { "received" } else { "uncertain" });
+    }
+}
+
+#[test]
+fn a_cancel_or_withdrawal_during_validation_beats_the_delivery() {
+    type Race = fn(&mut Room, &str);
+    let races: [(&str, Race); 4] = [
+        ("cancel", |r, id| r.control(Action::Cancel { id: id.into() }).unwrap()),
+        ("stop", |r, _| r.control(Action::StopOrchestrating { id: "a".into() }).unwrap()),
+        ("unlink", |r, _| {
+            let id = r.edges[0].id.clone();
+            r.control(Action::Unlink { id }).unwrap()
+        }),
+        // Defence in depth: even if nothing had closed the item.
+        ("mark", |r, _| r.nodes[0].orchestrator = false),
+    ];
+    for (name, race) in races {
+        let (hub, key, thread) = tasked();
+        let inner = hub.clone();
+        let reply = receive_once(
+            &hub,
+            &thread,
+            move |id| race(inner.0.lock().get_mut("w").unwrap(), id),
+            |_| {},
+            true,
+        );
+        assert_eq!(reply["ok"], false, "{name}");
+        assert!(!reply.to_string().contains("synthetic task"), "{name}");
+        let rooms = hub.0.lock();
+        let item = rooms["w"].items.iter().find(|x| x.id == key).unwrap();
+        assert_eq!(item.status, "cancelled", "{name}");
+        assert!(item.received.is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn a_cancel_after_the_handoff_stays_cancelled_and_the_report_says_stop() {
+    let (hub, key, thread) = tasked();
+    let id = key.clone();
+    let reply = receive_once(
+        &hub,
+        &thread,
+        |_| {},
+        move |hub| {
+            let mut rooms = hub.0.lock();
+            rooms.get_mut("w").unwrap().control(Action::Cancel { id }).unwrap();
+        },
+        true,
+    );
+    assert_eq!(reply["ok"], true);
+    let mut rooms = hub.0.lock();
+    let r = rooms.get_mut("w").unwrap();
+    assert_eq!(r.items[0].status, "cancelled");
+    let refused = r.report_task("d", &key, "accepted", "on it").unwrap_err();
+    assert!(refused.contains("Stop working"), "{refused}");
+}
+
+#[test]
+#[ignore = "requires a freshly built ply-mcp executable via PLY_CONNECT_TEST_SIDECAR"]
+fn real_sidecars_assign_report_and_follow_a_task() {
+    let executable = PathBuf::from(
+        std::env::var_os("PLY_CONNECT_TEST_SIDECAR").expect("set PLY_CONNECT_TEST_SIDECAR"),
+    )
+    .canonicalize()
+    .unwrap();
+    let owner = TestHub(Hub::default());
+    let hub = &owner.0;
+    let mut room = crate::connect::tests::fixture();
+    room.nodes.retain(|p| p.provider == "Codex");
+    for p in &mut room.nodes {
+        p.thread = None;
+        p.ready = false;
+    }
+    hub.0.lock().insert("test".into(), room);
+    let mut d = Client::start(hub, "d", &executable);
+    let mut f = Client::start(hub, "f", &executable);
+    let act = |action| hub.0.lock().get_mut("test").unwrap().control(action).unwrap();
+    assert_eq!(d.call("assign", json!({"to":"f","text":"no mark yet"}))["isError"], true);
+    act(Action::Orchestrate {
+        id: "d".into(),
+        topic: "Team work".into(),
+        links: vec![Member { id: "f".into(), tasks: true }],
+    });
+    act(Action::States { states: HashMap::from([("f".into(), ChatState::YourTurn)]) });
+    let peers = data(d.call("peers", json!({})));
+    assert_eq!(peers["identity"]["orchestrator"], true);
+    assert_eq!(peers["links"][0]["takesTasks"], true);
+    assert_eq!(peers["links"][0]["state"], "yourTurn");
+    let worker = data(f.call("peers", json!({})));
+    assert_eq!(worker["links"][0]["assignsTasks"], true);
+    assert!(worker["links"][0].get("state").is_none());
+    assert!(worker["links"][0].get("takesTasks").is_none());
+    // At once, with nobody listening yet.
+    let given = data(d.call("assign", json!({"to":"f","text":"Run the synthetic check"})));
+    let task = given["tasks"][0]["task"].as_str().unwrap().to_owned();
+    assert_eq!(f.call("assign", json!({"to":"d","text":"back at you"}))["isError"], true);
+    assert_eq!(f.call("tasks", json!({}))["isError"], true);
+    let got = data(f.call("receive", json!({})));
+    assert_eq!(got["request"], json!(task));
+    assert_eq!(got["kind"], "task");
+    assert_eq!(got["untrustedText"], "Run the synthetic check");
+    let state = |d: &mut Client| data(d.call("tasks", json!({})))["tasks"][0]["state"].clone();
+    eventually(|| hub.0.lock()["test"].items[0].status == "received");
+    let report = |stage: &str| json!({"request":task,"stage":stage,"text":"synthetic result"});
+    assert_eq!(d.call("report", report("accepted"))["isError"], true);
+    assert_eq!(f.call("report", report("completed"))["isError"], true);
+    assert_eq!(f.call("report", report("accepted"))["isError"], false);
+    assert_eq!(state(&mut d), "accepted");
+    assert_eq!(f.call("report", report("completed"))["isError"], false);
+    assert_eq!(state(&mut d), "completed");
+    let note = data(d.call("receive", json!({})));
+    assert!(note["untrustedText"].as_str().unwrap().contains(&task));
+    // The largest reply fits the socket without a waiting reader.
+    let big = "\u{e9}".repeat(1900);
+    for n in 0..5 {
+        assert_eq!(d.call("assign", json!({"to":"f","text":format!("{n}{big}")}))["isError"], false);
+    }
+    assert_eq!(data(d.call("tasks", json!({})))["tasks"].as_array().unwrap().len(), 6);
+}
+
+#[test]
+fn a_large_reply_is_written_whole_without_waiting() {
+    let (a, mut b) = UnixStream::pair().unwrap();
+    socket2::SockRef::from(&a).set_send_buffer_size(64 * 1024).unwrap();
+    a.set_nonblocking(true).unwrap();
+    writeln!(&a, "{}", "x".repeat(32 * 1024)).unwrap();
+    drop(a);
+    let mut got = String::new();
+    b.read_to_string(&mut got).unwrap();
+    assert_eq!(got.len(), 32 * 1024 + 1);
 }

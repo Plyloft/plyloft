@@ -12,8 +12,11 @@ use progress::Progress;
 mod evidence;
 mod restore;
 mod standby;
+mod team;
+mod topology;
 use evidence::{Evidence, Requirement};
 use restore::RestoreOffer;
+use team::{ChatState, Member};
 #[cfg(test)]
 mod tests;
 #[cfg(target_os = "macos")]
@@ -45,7 +48,7 @@ fn clean(s: &str, limit: usize) -> Result<String> {
     Ok(s.to_owned())
 }
 #[derive(Clone, Default)]
-pub(crate) struct Hub(Arc<Mutex<HashMap<String, Room>>>);
+pub(crate) struct Hub(Arc<Mutex<HashMap<String, Room>>>, Arc<topology::Store>);
 #[derive(Default, Serialize, Clone)]
 pub(crate) struct Room {
     enabled: bool,
@@ -59,6 +62,14 @@ pub(crate) struct Room {
     // IDs only. A verified receive is waiting, not a delivery receipt.
     listening: HashSet<String>,
     standby: HashMap<String, standby::Standby>,
+    // The saved team still to be decided on, as the window may show it.
+    team: Option<topology::Offer>,
+    #[serde(skip)]
+    saved: Option<topology::Team>,
+    #[serde(skip)]
+    loaded: bool,
+    #[serde(skip)]
+    states: HashMap<String, (ChatState, i64)>,
 }
 #[derive(Serialize, Clone)]
 struct Peer {
@@ -77,6 +88,8 @@ struct Peer {
     capable: bool,
     ready: bool,
     paused: bool,
+    // The person's mark on this launch. It opens no route by itself.
+    orchestrator: bool,
     #[serde(skip)]
     thread: Option<String>,
     #[serde(skip)]
@@ -106,6 +119,9 @@ struct Edge {
     wake: u8,
     #[serde(skip)]
     wake_until: i64,
+    // The end that takes tasks from the other, chosen by the person.
+    #[serde(rename = "tasksTo")]
+    tasks_to: Option<String>,
 }
 impl Edge {
     fn revoke(&mut self) {
@@ -161,6 +177,7 @@ impl Item {
     fn open(&self) -> bool {
         matches!(self.status, "waiting" | "manual" | "sent")
             || (self.held && self.status == "approved")
+            || matches!(self.status, "received" | "accepted")
     }
     fn protected_review(&self, peer: &str) -> bool {
         self.kind == "ask"
@@ -225,6 +242,19 @@ pub(crate) enum Action {
         id: String,
         enabled: bool,
     },
+    Orchestrate {
+        id: String,
+        topic: String,
+        links: Vec<Member>,
+    },
+    StopOrchestrating {
+        id: String,
+    },
+    States {
+        states: HashMap<String, ChatState>,
+    },
+    RestoreTeam,
+    DismissTeam,
     CheckRelay {
         id: String,
     },
@@ -379,7 +409,9 @@ impl Room {
             return false;
         }
         if node.thread.as_deref() == Some(session) {
-            self.nodes[i].pending_resume = false;
+            if std::mem::take(&mut self.nodes[i].pending_resume) {
+                self.changed(); // now it can be offered for a link or a saved team
+            }
             return true;
         }
         if !node.pending_resume
@@ -535,6 +567,7 @@ impl Room {
             // Recipients are distinct and bounded above. Their display order
             // must not change the identity of an open exchange.
             x.open()
+                && x.kind != "task"
                 && x.from == from
                 && x.text == text
                 && x.revision == revision
@@ -543,14 +576,7 @@ impl Room {
         }) {
             return Err("This request is already open.".into());
         }
-        if self.items.len() >= MAX_ITEMS {
-            let i = self
-                .items
-                .iter()
-                .rposition(|x| !x.open() && !x.held && !x.reportable)
-                .ok_or("Resolve an open request first.")?;
-            self.items.remove(i);
-        }
+        self.reserve(1)?;
         let created = now();
         let key = id();
         let deadline = grant.map(|i| self.edges[i].until).unwrap_or(created + TTL);
@@ -638,7 +664,7 @@ impl Room {
         Ok(())
     }
     fn control(&mut self, action: Action) -> Result<()> {
-        if !self.enabled && !matches!(action, Action::Enable { .. } | Action::View) {
+        if !self.enabled && !matches!(action, Action::Enable { .. } | Action::View | Action::DismissTeam) {
             return Err("Enable Connect first.".into());
         }
         match action {
@@ -698,6 +724,14 @@ impl Room {
                 self.remove(&id);
                 return Ok(());
             }
+            Action::Orchestrate { id, topic, links } => self.orchestrate(&id, &topic, links)?,
+            Action::StopOrchestrating { id } => self.stop_orchestrating(&id)?,
+            Action::States { states } => {
+                self.set_states(states);
+                return Ok(());
+            }
+            Action::RestoreTeam => self.restore_team()?,
+            Action::DismissTeam => self.saved = None,
             Action::RememberLinks { pty, to } => return self.remember_links(&pty, to),
             Action::RestoreLinks { id, target } => return self.restore_links(&id, &target),
             Action::DismissRestore { id } => return self.dismiss_restore(&id),
@@ -753,6 +787,8 @@ impl Room {
                     self.invalidate("*");
                     self.trials.clear();
                     self.restores.clear();
+                    self.saved = None;
+                    self.states.clear();
                     self.edges.clear();
                     self.items.clear();
                     self.paused = false;
@@ -760,6 +796,7 @@ impl Room {
                         p.paused = false;
                         p.name = None;
                         p.role = None;
+                        p.orchestrator = false;
                         if p.trial {
                             p.ready = false;
                             p.capable = false;
@@ -843,6 +880,7 @@ impl Room {
                     until: now() + TTL,
                     wake: 0,
                     wake_until: 0,
+                    tasks_to: None,
                 });
             }
             Action::Revoke { id } => {
@@ -960,15 +998,29 @@ impl Hub {
             && r.trials.get(provider).is_some_and(|v| v == version))
     }
     fn apply(&self, ws: &str, action: Action, version: Option<u64>) -> Result<Room> {
+        let ws = &clean(ws, 256)?;
+        let remember = action.shapes_team();
+        // Read before the room lock: `remember` takes the two in this order.
+        let saved = self.1.team(ws);
         let mut rooms = self.0.lock();
-        let room = rooms.entry(clean(ws, 256)?).or_default();
+        let room = rooms.entry(ws.clone()).or_default();
+        if !room.loaded {
+            room.loaded = true;
+            room.saved = saved;
+        }
         room.expire(now());
-        if !matches!(action, Action::View) && Some(room.version) != version {
+        if !matches!(action, Action::View | Action::States { .. }) && Some(room.version) != version {
             return Err("Connect changed. Check the latest state before trying again.".into());
         }
         room.control(action)?;
         room.expire(now());
-        Ok(room.clone())
+        room.settle_team();
+        let view = room.clone();
+        drop(rooms);
+        if remember {
+            self.remember(ws);
+        }
+        Ok(view)
     }
     // A submit or interrupt during an outstanding ask may replace the task
     // even if the CLI keeps the same conversation ID. Never parse or retain
@@ -1032,7 +1084,9 @@ impl Hub {
     }
 
     pub(crate) fn followed(&self, pty: &str, account: Option<&str>, session: Option<&str>) {
-        for room in self.0.lock().values_mut() {
+        let mut moved = vec![];
+        for (ws, room) in self.0.lock().iter_mut() {
+            let before = room.version;
             if let Some(key) = room
                 .nodes
                 .iter()
@@ -1043,19 +1097,31 @@ impl Hub {
                     room.remove(&key);
                 }
             }
+            if session.is_some() && room.version != before {
+                moved.push(ws.clone());
+            }
+        }
+        // Without a session the chat may only be ending with Plyloft.
+        for ws in moved {
+            self.remember(&ws);
         }
     }
 
     // A generation change revokes the old route even when the session
     // file cannot be updated. A stale event must never retire Claude.
     pub(crate) fn retire_codex(&self, pty: &str) {
-        for room in self.0.lock().values_mut() {
+        let mut moved = vec![];
+        for (ws, room) in self.0.lock().iter_mut() {
             if let Some(id) = room.nodes.iter()
                 .find(|p| p.pty == pty && p.provider == "Codex")
                 .map(|p| p.id.clone())
             {
-                room.remove(&id)
+                room.remove(&id);
+                moved.push(ws.clone());
             }
+        }
+        for ws in moved {
+            self.remember(&ws);
         }
     }
 
@@ -1072,6 +1138,8 @@ impl Hub {
         }
     }
     pub(crate) fn shutdown(&self) {
+        // Chats end with Plyloft from here on. The saved teams stay as they are.
+        self.1.close();
         self.0.lock().clear()
     }
 }
