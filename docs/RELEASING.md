@@ -54,17 +54,25 @@ A missing receipt or changed artifacts require a new full run.
 A download failure can leave public files without a source tag. Never
 promote the partial release.
 
-### CI after a merge
+### Where the checks run
 
-All PRs run frontend, macOS Rust and Windows Rust. On a push to main,
-`reuse` checks the latest same-repository CI run for the second parent.
-Its successful frontend step records the exact GitHub test merge commit.
-The Git tree and both parents must match the new main merge, including
-the previous tip. A missing proof, changed tree, API error, direct push,
-squash or rebase runs the full jobs. The guided release accepts a green
-main run with all three jobs successful or the explicit reuse step and
-all three jobs skipped. A cancelled job blocks release. This check covers
-CI only. The Windows VM walk remains separate.
+The checks run once, on the final commit, on computers we own. GitHub does
+not repeat them.
+
+- **On a Mac:** `./scripts/ppvp.sh` and the full `npx vitest run`.
+- **In the Windows VM:** the Rust suite, before every release that has a
+  Windows build. After a change to code only Windows compiles, also before
+  the merge.
+- **On GitHub:** `ci` runs by itself only for a pull request from a fork. Add
+  the `github-checks` label or start it by hand when a machine is missing.
+  Nothing runs on a push to `main` or on a Dependabot branch.
+  `release-windows` stays, because the updater signing key lives there.
+
+The pull request says which commit was checked, where, and the counts. A
+later commit needs the checks it invalidated again.
+
+The guided `--mac-only` path of 1.183.0 and 1.184.0 also asked for a green
+`ci` run on `main`. Those versions are out; ordinary releases don't ask.
 
 ### Manual Mac download for 1.182.0
 

@@ -1,10 +1,12 @@
+# The full checks run locally: scripts/ppvp.sh and vitest on a Mac, the Rust
+# suite in a Windows VM (CONTRIBUTING.md). GitHub runs them only for a pull
+# request from a fork, one labelled `github-checks`, or on request.
 name: ci
 
 on:
   pull_request:
-  push:
-    branches:
-      - main
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,32 +19,13 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
-  reuse:
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      matched: ${{ steps.proof.outputs.matched }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - id: proof
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.event.before }}
-        run: node scripts/release-ci.mjs reuse "$GITHUB_SHA" "$BEFORE"
-      - name: Reused PR checks
-        if: steps.proof.outputs.matched == 'true'
-        run: echo "All three jobs passed on the same merge tree."
-
   frontend:
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.matched != 'true' }}
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'github-checks') ||
+      (github.event.action != 'labeled' &&
+       (github.event.pull_request.head.repo.full_name != github.repository ||
+        contains(github.event.pull_request.labels.*.name, 'github-checks')))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -72,15 +55,16 @@ jobs:
       - name: ux-check
         run: node scripts/ux-check.mjs
 
-  rust-mac-tests:
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.matched != 'true' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        group: [1, 2]
+  # One Mac: GitHub often has none free, and a second one doubled that wait.
+  rust-mac:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'github-checks') ||
+      (github.event.action != 'labeled' &&
+       (github.event.pull_request.head.repo.full_name != github.repository ||
+        contains(github.event.pull_request.labels.*.name, 'github-checks')))
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       # The tests make throwaway repositories and compare file contents byte
       # for byte: they need an author identity, and no CRLF conversion. Set
@@ -103,7 +87,7 @@ jobs:
           workspaces: src-tauri
           shared-key: mac-tests
           # The repository's 10 GB hold main's copy only.
-          save-if: ${{ github.ref == 'refs/heads/main' && matrix.group == 1 }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # tauri's generate_context! needs the frontendDist folder (../dist) to
       # exist at compile time. The lib tests never load it, so an empty
       # placeholder is enough; no frontend build is needed here.
@@ -119,21 +103,16 @@ jobs:
       # refuse or kill it the way a real Mac does; the hosted runner's
       # virtual machine does not. They stay in the local gate
       # (scripts/ppvp.sh), on a real Mac.
-      - name: cargo test (lib), group ${{ matrix.group }} of 2
-        run: node scripts/rust-test-group.mjs ${{ matrix.group }} 2 --skip broken_mach_o
-
-  # `scripts/release-ci.mjs` reads this name: it passes only when both groups did.
-  rust-mac:
-    needs: [reuse, rust-mac-tests]
-    if: ${{ !cancelled() && needs.reuse.outputs.matched != 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - run: test "${{ needs.rust-mac-tests.result }}" = success
+      - name: cargo test (lib)
+        run: node scripts/rust-test-group.mjs 1 1 --skip broken_mach_o
 
   # The same job windows-check.yml runs (sidecar, cargo check, cargo test);
   # the NSIS bundle and the frontend job of windows-check stay manual.
   rust-windows:
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.matched != 'true' }}
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'github-checks') ||
+      (github.event.action != 'labeled' &&
+       (github.event.pull_request.head.repo.full_name != github.repository ||
+        contains(github.event.pull_request.labels.*.name, 'github-checks')))
     uses: ./.github/workflows/windows-rust.yml

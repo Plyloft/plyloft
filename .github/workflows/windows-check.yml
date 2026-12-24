@@ -4,10 +4,6 @@ name: windows-check
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - "windows/**"
-      - "next/windows-sidebar"
 
 env:
   CARGO_TERM_COLOR: never
