@@ -9,6 +9,19 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
+## v1.184.1 — Connect and Compare follow Codex 0.180.0
+
+**State.** In preparation, not released. The version that brings Windows up to date from 1.181.0.
+
+**Why.** Codex 0.180.0 draws moving dots around its input box. Plyloft could take them for text you typed, and Connect left that version on manual copy. On Windows, Connect promised an automatic exchange that only works on Mac.
+
+**What.**
+- **Connect.** The automatic exchange on Mac accepts Codex 0.180.0 and Claude Code 2.1.358. On Windows, Connect now says that it works by copy and paste.
+- **Compare.** You can pass an answer to a Codex terminal you just opened. Codex's moving dots no longer count as a draft, and text you typed is still protected.
+- **Codex.** `/new` is recognised on Windows and with the moving dots. The narrow `/status` panel is read, and the menu notice goes away when you close it.
+
+**Known limits.** After `/resume`, Codex 0.180.0 keeps the previous conversation open for about a minute, so the title can take that long to change. After `/new`, close and reopen a Codex chat to use Connect's tools in it again. The header can say Working for a few seconds after you close a Codex panel.
+
 ## v1.184.0 — Keep track of your chats when you switch or reopen them
 
 **State.** Released on 2026-12-24 for manual installation on Apple Silicon Macs. Windows downloads and both automatic update channels stay on 1.181.0 pending Windows validation.

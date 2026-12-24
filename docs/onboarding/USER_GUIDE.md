@@ -1312,7 +1312,9 @@ You can keep working. A name you set with the pencil identifies the terminal
 but cannot tell Plyloft which conversation to reopen. On Mac, after selecting
 a conversation in Codex, type `/status` at its empty prompt and press Enter
 to help Plyloft check it. If Codex shows tabs, use the right arrow to select
-**Session**. Press Esc to return to the prompt. If the notice stays, choose the chat from history
+**Session**. Recent Codex versions can take about a minute to leave the
+previous conversation, so the title can take that long to appear.
+Press Esc to return to the prompt. If the notice stays, choose the chat from history
 the next time you use **Reopen**.
 Choose **Use the automatic name**
 beside the pencil to go back to the conversation's title. Claude itself keeps showing the last name in its own
@@ -2099,11 +2101,12 @@ follow the project you're in, not your first card's.
   waiting before you start another build or test suite. Connect agents can
   read the same percentage. Plyloft leaves the choice of when to start to
   you and your agents.
-- **Connect** opens a canvas over the grid on Mac. In Plyloft
-  1.181.0 for Windows, use **Compare** to pass an answer between two sessions.
+- **Connect** opens a canvas over the grid. On Windows it works by copy and
+  paste: you copy each message and paste it in the other chat. Automatic
+  exchange is only available on Mac.
   On an Apple Silicon Mac, enable Connect before opening new terminals.
-  The experimental tools support Claude Code 2.1.353 and Codex 0.178.0
-  or 0.179.0. If Connect offers a trial for a newer patch, confirm the
+  The experimental tools support Claude Code 2.1.353 and 2.1.358, and Codex
+  0.178.0, 0.179.0 and 0.180.0. If Connect offers a trial for a newer patch, confirm the
   exact version in that chat’s details, then open a new chat. This choice
   lasts in this workspace until you turn off Connect or quit Plyloft.
   A positive review still needs your approval. A negative review stops

@@ -740,3 +740,10 @@ A name you choose with the pencil stays with the conversation when Claude copies
 **Verification and limits**
 
 Tested with synthetic conversations on macOS. The experimental tools target Claude Code 2.1.353 and Codex 0.178.0 or 0.179.0. Use manual copy on Windows, with other versions, or in terminals opened before enabling Connect. A ready chat may still need a turn to receive messages. Timed listening stops after six messages or 35 minutes, whichever comes first. Links and pending exchanges live in memory. Recheck connections when you restart or change conversations.
+
+## 24 dicembre · Codex 0.180.0 e Windows
+
+- **Versioni ammesse su Mac:** Claude Code 2.1.353 e 2.1.358, Codex 0.178.0, 0.179.0 e 0.180.0. Su Windows resta la copia manuale, ora dichiarata nel pannello e nell’introduzione.
+- **`/new` in Codex 0.180.0:** il collegamento si chiude (due prove su due). Codex riavvia il componente degli strumenti, che Plyloft accetta una sola volta per terminale. Per riaverli si chiude e si riapre la chat.
+- **`/resume` in Codex 0.180.0:** il processo tiene aperto in scrittura anche il file della conversazione precedente per 60 secondi, misurati a intervalli di 2 secondi. Finché i file sono due Plyloft non sceglie. Il titolo giusto è arrivato 61–65 secondi dopo la scelta in quattro prove su quattro. Passando subito da una conversazione a un’altra, il titolo della prima non è mai comparso.
+- **Limite della prova:** il riconoscimento arriva quando Codex lascia il file, anche senza `/status`. La ripetizione del controllo di `/status` è coperta solo dai test automatici.
