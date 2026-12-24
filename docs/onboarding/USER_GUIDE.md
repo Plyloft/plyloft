@@ -2101,6 +2101,13 @@ follow the project you're in, not your first card's.
   waiting before you start another build or test suite. Connect agents can
   read the same percentage. Plyloft leaves the choice of when to start to
   you and your agents.
+- **Card checks wait their turn.** The checks Plyloft runs on a card share
+  one line for all your workspaces: one card at a time to start with.
+  **Settings › Cards › AI and models › Card checks at once** changes the
+  number. Cards of the same workspace, or of two workspaces in the same
+  repository folder, always go one at a time. While checks run, a line under
+  **Computer CPU** says where, and how many cards wait. Only these checks are
+  counted: what you or an AI start in a terminal never waits.
 - **Connect** opens a canvas over the grid. On Windows it works by copy and
   paste: you copy each message and paste it in the other chat. Automatic
   exchange is only available on Mac.
@@ -2784,6 +2791,7 @@ models. **Details › Technical** shows what the last session and review ran on.
 | Where Plyloft looks for the claude, codex, git and gh commands | Settings › Look and feel › **Editor and terminals** › Program folders (left empty: what your login shell reports) |
 | Screen reader support (VoiceOver, Narrator, NVDA) in the terminal you're typing in | Settings › Look and feel › **Appearance** › Accessibility |
 | Which AI builds your cards, models | Settings › Cards › **AI and models** |
+| How many cards run their checks at once on this computer | Settings › Cards › **AI and models** › Card checks at once |
 | One card's models | The card › **Change…** at the end of its facts line |
 | Claude accounts, which one new sessions use, safety copies | Settings › Cards › **AI and models** › Claude accounts (safety copies: ⋯ on the Primary row) |
 | Notifications, and whether they get through | Settings › Look and feel › **Notifications** |

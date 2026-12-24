@@ -290,6 +290,7 @@ beforeEach(() => {
     // 1.173.0 (H1): Diagnostics › Responsiveness — no freezes, unless a test
     // gives some.
     machine_cpu_percent: null,
+    check_queue_status: { running: [], waiting: 0 },
     watchdog_status: { startedAt: 0, episodes: [], lines: [], previousRun: null },
     // 1.179.0 (C1): AI and models' Claude accounts — Main alone unless a
     // test gives more.

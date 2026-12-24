@@ -27,6 +27,7 @@
 
 import { ALL_ENTRIES, MOVED_ROWS, PARTS, type EntryId } from "./settingsNav.ts";
 import { HIDDEN_FILES_HINT } from "./hiddenFiles.ts";
+import { CARD_CHECKS_HINT } from "./checkQueue.ts";
 import {
   BUILD_FIELDS,
   GENERAL_FIELDS,
@@ -437,6 +438,13 @@ const ROW_ENTRIES: RowEntry[] = [
     hint: "A tile a card opened closes itself a few seconds after the run ends. Tiles you opened yourself always stay.",
     synonyms: ["tiles", "auto close"],
     fields: ["behavior.autoCloseFinishedRunTiles"],
+  },
+  {
+    page: "claude-codex",
+    label: "Card checks at once",
+    hint: CARD_CHECKS_HINT,
+    synonyms: ["verify", "queue", "waiting", "line", "parallel", "tests", "slow", "cpu"],
+    fields: ["behavior.cardChecksAtOnce"],
   },
   {
     page: "claude-codex",

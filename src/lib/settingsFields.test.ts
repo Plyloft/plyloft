@@ -117,6 +117,7 @@ const OLD_SECTION_ROWS: Record<string, EntryId> = {
   "behavior.autoCloseFinishedRunTiles": "claude-codex",
   "behavior.runHistoryRetention.days": "claude-codex",
   "behavior.runHistoryRetention.maxRuns": "claude-codex",
+  "behavior.cardChecksAtOnce": "claude-codex",
   "behavior.injectGlobalMemories": "claude-codex",
   // 1.174.0 (DS1): Notifications is a page of its own, with its own reset.
   "behavior.notifyOnAgentDone": "notifications",
@@ -302,6 +303,7 @@ const changed: Settings = {
     notifyOnSessionWaiting: false,
     autoResumeSuspended: true,
     autoCloseFinishedRunTiles: false,
+    cardChecksAtOnce: 3,
     commandBlocksEnabled: true,
     injectGlobalMemories: true,
     openOn: "board",
