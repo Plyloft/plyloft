@@ -107,6 +107,7 @@ import {
   watchContentScroll,
 } from "../lib/screenChange";
 import { isWindows } from "../lib/platform";
+import { gridSender } from "../lib/builderResize";
 import { guardPty, isPtyClosing, type GuardedPty } from "../lib/ptyGone";
 import { handleAltArrowKey, handleTerminalClipboardKey, terminalKeyAction } from "../lib/terminalKeys";
 import { terminalFormShortcut } from "../lib/shortcuts";
@@ -1017,13 +1018,13 @@ export function Terminal({
           return;
         }
         spawnAt = Date.now();
+        const spawned = { cols: term.cols, rows: term.rows };
         ptyId = await ptySpawn({
           cmd,
           args,
           cwd: cwd ?? null,
           workspaceId: workspaceId ?? null,
-          cols: term.cols,
-          rows: term.rows,
+          ...spawned,
           tryTarget: tryTarget ?? null,
           cli: cli ?? null,
           id: wantedId,
@@ -1037,7 +1038,9 @@ export function Terminal({
         ptyIdRef.current = ptyId;
         // Closing the tile kills the PTY before the xterm unmounts: its blur
         // and the grid's reflow must not reach a gone session (lib/ptyGone).
-        if (ptyId) pty = guardPty(ptyId, { write: ptyWrite, resize: ptyResize });
+        // A size the PTY has already isn't sent again (`lib/builderResize`).
+        const sendGrid = gridSender((cols, rows) => ptyResize(ptyId ?? wantedId, cols, rows), spawned);
+        if (ptyId) pty = guardPty(ptyId, { write: ptyWrite, resize: (_id, cols, rows) => sendGrid(cols, rows) });
         if (onPtyId && ptyId) onPtyId(ptyId);
         // GH #70: a shell already idle at its prompt is judged by the
         // foreground probe, whatever it printed (now never lost: R7).
