@@ -12,7 +12,7 @@
 # This is the OWNER's release path. The signing/notary credentials never leave
 # this machine. install-local.sh stays the unsigned fast-iteration path.
 #
-# Usage: ./scripts/release.sh --mac-only [--publish-only]  guided 1.183.0 release
+# Usage: ./scripts/release.sh --mac-only [--publish-only]  guided 1.183.0 or 1.184.0 release
 #        ./scripts/release.sh                 build, sign, notarize, staple, publish
 #        ./scripts/release.sh --publish-only  publish this version's already built,
 #                                             notarized artifacts again (no build,

@@ -439,9 +439,14 @@ function LinkDetails({
   act,
   onDraft,
   onFocus,
+  onDecision,
   now = Date.now(),
-}: Pick<Props, "state" | "nodes" | "busy" | "act" | "onDraft" | "onFocus" | "now"> & { edge: Edge }) {
+}: Pick<Props, "state" | "nodes" | "busy" | "act" | "onDraft" | "onFocus" | "now"> & {
+  edge: Edge;
+  onDecision: (id: string) => void;
+}) {
   const pending = affected(state, edge);
+  const nextDecision = !linkPaused(state, edge) && outstanding(pending).find(decisionReady);
   const [removing, setRemoving] = useCancellationConfirmation(edge, pending);
   const pair = state.nodes.filter((p) => p.id === edge.from || p.id === edge.to);
   const claude = pair.find((p) => p.provider === "Claude");
@@ -463,6 +468,13 @@ function LinkDetails({
           <div><dt>Decision by</dt><dd>{delegation ? name(nodes, edge.to) : "You after reviews"}</dd></div>
           <div><dt>Open exchanges</dt><dd>{pending.length}</dd></div>
         </dl>
+        {nextDecision && (
+          <div className="ux-connect-actions">
+            <CBtn tone="strong" onClick={() => onDecision(nextDecision.id)}>
+              Review pending request <Icon name="opens" size="sm" />
+            </CBtn>
+          </div>
+        )}
         {edge.requirements?.map((r, i) => <p key={i} className="ux-connect-panel-hint">Required · {describeRule(r)}</p>)}
         {delegation && <p className="ux-connect-panel-hint">
           {`${edge.remaining ?? 1} left · ${Math.max(0, Math.ceil(((edge.until ?? now) - now) / 60000))} min left · Delegated to ${name(nodes, edge.to)} for revision ${delegation}`}
@@ -775,6 +787,13 @@ function decisionReady(item: Item) {
     item.to.every(id => item.reviews.some(review => review.by === id && review.approve));
 }
 
+function LinkActivity({ state, edge }: { state: ConnectState; edge: Edge }) {
+  if (linkPaused(state, edge)) return <span>Paused</span>;
+  const pending = affected(state, edge);
+  if (!pending.length) return null;
+  return <span>{pending.some(decisionReady) ? "Your decision" : `${pending.length} open`}</span>;
+}
+
 function ItemCard({
   item,
   detail = false,
@@ -800,6 +819,14 @@ function ItemCard({
   }, [detail, reveal?.request, item.id]);
   const [cancelling, setCancelling] = useState(false);
   const [rejecting, setRejecting] = useState(false);
+  const rejectButton = useRef<HTMLButtonElement>(null);
+  const restoreRejectFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!rejecting && restoreRejectFocus.current) {
+      restoreRejectFocus.current = false;
+      rejectButton.current?.focus();
+    }
+  }, [rejecting]);
   const [reason, setReason] = useState("");
   const reasonId = useId();
   const tooLong = new TextEncoder().encode(reason.trim()).length > 1000;
@@ -968,7 +995,7 @@ function ItemCard({
           {veto && <p className="ux-connect-panel-alert">An objection blocks approval.</p>}
           {detail && (
             <div className="ux-connect-outcome">
-              <h3>What happens next</h3>
+              <h3>{rejecting ? "Reject this request?" : "Who gets your decision"}</h3>
               <p id={consequence}>{item.held
                 ? `Connect will queue your decision for ${requester}.`
                 : `Share the decision with ${requester} yourself.`} Terminal permissions stay unchanged.</p>
@@ -981,7 +1008,7 @@ function ItemCard({
                 : `Share the decision with ${name(nodes, item.from)} yourself.`} Terminal permissions stay unchanged.
             </p>
           )}
-          {detail && (
+          {detail && !rejecting && !cancelling && (
             <div className="ux-connect-actions ux-connect-secondary">
               <CBtn tone="quiet" onClick={() => onFocus([item.from, ...item.to])}>
                 <Icon name="maximize" size="sm" /> Focus sessions
@@ -1000,7 +1027,11 @@ function ItemCard({
                 onChange={event => setReason(event.target.value)} />
               {tooLong && <p id={reasonId + "-error"} role="alert">Shorten the reason to 1000 bytes.</p>}
               <div className="ux-connect-actions">
-                <CBtn disabled={busy} onClick={() => { setReason(""); setRejecting(false); }}>Back</CBtn>
+                <CBtn disabled={busy} onClick={() => {
+                  restoreRejectFocus.current = true;
+                  setReason("");
+                  setRejecting(false);
+                }}>Back</CBtn>
                 <CBtn tone="strong" aria-describedby={consequence} disabled={busy || tooLong}
                   onClick={() => void act({ op: "decide", id: item.id, approve: false,
                     ...(reason.trim() ? { reason: reason.trim() } : {}) })}>Confirm rejection</CBtn>
@@ -1022,7 +1053,8 @@ function ItemCard({
               >
                 Approve
               </CBtn>
-              <CBtn disabled={busy} onClick={() => { setCancelling(false); setRejecting(true); }}>
+              <CBtn ref={rejectButton} disabled={busy} aria-describedby={detail ? consequence : undefined}
+                onClick={() => { setCancelling(false); setRejecting(true); }}>
                 Reject
               </CBtn>
             </div>
@@ -1248,7 +1280,10 @@ export function ConnectPanel(props: Props) {
                     </div>
                   )}
                   {edge ? (
-                    <LinkDetails key={edge.id} {...props} edge={edge} />
+                    <LinkDetails key={edge.id} {...props} edge={edge} onDecision={(id) => {
+                      setView("messages");
+                      setDecision(id);
+                    }} />
                   ) : (
                     peer && (
                       <div className="ux-connect-panel-box">
@@ -1349,13 +1384,12 @@ export function ConnectPanel(props: Props) {
                   >
                     <span className="ux-connect-link-label">
                       <PairTitle nodes={nodes} edge={edge} />
-                      <span>{edge.topic}</span>
+                      <span className="ux-connect-link-summary">
+                        {edge.topic}
+                        <LinkActivity state={state} edge={edge} />
+                      </span>
                     </span>
-                    {linkPaused(state, edge) ? (
-                      <Icon name="status" size="sm" label="Paused" />
-                    ) : (
-                      <Icon name="opens" size="sm" />
-                    )}
+                    <Icon name="opens" size="sm" />
                   </CBtn>
                 ))}
                 {state.edges.length === 0 && (

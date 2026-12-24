@@ -1,9 +1,9 @@
 # Releasing Plyloft for Windows
 
-> **1.182.0 and 1.183.0.** Leave 1.181.0 as Latest on both platforms. Wait for the
-> [manual Mac release and VM validation](../RELEASING.md#guided-mac-release-for-11830).
+> **1.182.0, 1.183.0 and 1.184.0.** Leave 1.181.0 as Latest on both platforms. Wait for the
+> [manual Mac release and VM validation](../RELEASING.md#guided-mac-release-for-11840).
 > Use `publish=false` for the VM build. Publishing and promotion are separate
-> owner decisions. For 1.183.0 the matching guide must also be on the site
+> owner decisions. For 1.183.0 and 1.184.0 the matching guide must also be on the site
 > before promoting the shared updater.
 
 The Mac release stays as it is ([RELEASING](../RELEASING.md), `scripts/release.sh`).

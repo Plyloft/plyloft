@@ -996,18 +996,23 @@ mod live {
     fn a_claude_session_back_fresh_gets_the_re_seed() {
         let rig = rig((true, false));
         card(&rig, "c1");
+        // Arm the fake before starting. The driver can send the revision
+        // before the test thread observes the end of the critique.
+        let hold = rig.root.path().join("hold-revision");
+        std::fs::write(&hold, "").unwrap();
         rig.plans.start("ws", "c1", ChatVendor::Claude, "Mind the CSV.", &[]).unwrap();
-        wait_for("the critique answered", || {
-            rig.plans.latest("ws", "c1").is_some_and(|e| e.turns.len() == 3 && e.turns[1].outcome == Some(TurnOutcome::Answered))
+        wait_for("the revision held by Claude", || {
+            log(&rig).contains(" holding turn") && rig.plans.latest("ws", "c1").is_some_and(|e| {
+                e.turns.len() == 3 && e.turns[1].outcome == Some(TurnOutcome::Answered)
+                    && e.turns[2].role == TurnRole::Revise && e.turns[2].sent_message_id.is_some()
+                    && e.turns[2].outcome.is_none()
+            })
         });
-        // The revision runs slow; stop it there.
-        std::fs::write(rig.root.path().join("slow"), "").unwrap();
-        wait_for("the revision under way", || log(&rig).matches("msg[").count() >= 3);
-        std::thread::sleep(Duration::from_millis(300));
         rig.plans.stop("ws", "c1").unwrap();
         let paused = wait_status(&rig, "c1", ExchangeStatus::Paused);
         assert_eq!(paused.pause.unwrap().reason, "You stopped Claude's revision.");
-        std::fs::remove_file(rig.root.path().join("slow")).unwrap();
+        assert_eq!(paused.turns[2].outcome, Some(TurnOutcome::Stopped));
+        std::fs::remove_file(hold).unwrap();
         // The proposer's session ends and its transcript goes.
         let proposer = ChatKey::plan("ws", "c1", &paused.id, PlanRole::Proposer);
         rig.chats.plan_end(&proposer);

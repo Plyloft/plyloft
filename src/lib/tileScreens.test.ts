@@ -755,6 +755,10 @@ assert.equal(bad.length, 0, "\n" + bad.join("\n"));
   for (const action of ["put", "send"] as const) {
     assert.ok(deliveryGate("codex", recapFacts, { ...open, vendor: "codex", turn: "done" }, action));
   }
+  const narrow = [...recap.slice(0, 3), "  ↑↓ choose · enter select · esc dism", "iss · type to continue", ...recap.slice(5)];
+  for (const action of ["put", "send"] as const) {
+    assert.ok(deliveryGate("codex", factsOf("codex", narrow, false), { ...open, vendor: "codex", turn: "done" }, action));
+  }
   assert.equal(factsOf("codex", recap.slice(-4), false).question, false);
   // Real (Mac capture walk 2026-11-26, cap 3, Claude Code 2.1.332): a NAMED
   // session idle — the name inside the rule above the box, right-aligned.

@@ -10,9 +10,10 @@ RELEASES_REPO="MatteoB-adv/ply-releases"
 
 # Owner decision for Connect. Tie the exception to the version so that a
 # plain invocation and --publish-only cannot accidentally promote this tag.
-guided_mac_release() { [[ "$VERSION" == 1.183.0 ]]; }
-# Owner decision 2026-12-22. Never inherit this exception on a later release.
-local_guide_only() { [[ "$GUIDED" == 1 && "$VERSION" == 1.183.0 ]]; }
+guided_mac_release() { [[ "$VERSION" == 1.183.0 || "$VERSION" == 1.184.0 ]]; }
+# Owner decisions 2026-12-22 and 2026-12-23. Keep the local guide opt-in
+# independent so future guided releases still require the site by default.
+local_guide_only() { [[ "$GUIDED" == 1 && ( "$VERSION" == 1.183.0 || "$VERSION" == 1.184.0 ) ]]; }
 manual_mac_release() { [[ "$VERSION" == 1.182.0 ]] || guided_mac_release; }
 
 # Check both the release GitHub calls latest and its updater manifest. Only

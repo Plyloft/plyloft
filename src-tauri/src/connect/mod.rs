@@ -162,6 +162,11 @@ impl Item {
         matches!(self.status, "waiting" | "manual" | "sent")
             || (self.held && self.status == "approved")
     }
+    fn protected_review(&self, peer: &str) -> bool {
+        self.kind == "ask"
+            && self.involves(peer)
+            && (self.open() || self.relayable || self.reportable || self.held)
+    }
     fn involves(&self, peer: &str) -> bool {
         self.from == peer || self.to.iter().any(|p| p == peer)
     }
@@ -969,7 +974,33 @@ impl Hub {
     // even if the CLI keeps the same conversation ID. Never parse or retain
     // terminal input. A reviewer can still initiate receive in a new turn.
     pub(crate) fn submitted(&self, pty: &str) {
-        for room in self.0.lock().values_mut() {
+        self.prepare_input(pty, true, false);
+    }
+
+    // The automatic flag can only refuse a write. Recheck both the name
+    // and its delayed Enter against the live room, under the same lock as
+    // invalidation. An ordinary keyboard write never waits for a decision.
+    pub(crate) fn prepare_input(&self, pty: &str, submit: bool, automatic_rename: bool) -> bool {
+        let mut rooms = self.0.lock();
+        if automatic_rename {
+            for room in rooms.values_mut().filter(|r| r.enabled) {
+                if !room.nodes.iter().any(|p| p.pty == pty) {
+                    continue;
+                }
+                room.expire(now());
+                if room.nodes.iter().filter(|p| p.pty == pty).any(|p| {
+                    room.listening.contains(&p.id)
+                        || room.standby.get(&p.id).is_some_and(|s| s.started)
+                        || room.items.iter().any(|x| x.protected_review(&p.id))
+                }) {
+                    return false;
+                }
+            }
+        }
+        if !submit {
+            return true;
+        }
+        for room in rooms.values_mut() {
             if !room.enabled {
                 continue;
             }
@@ -982,10 +1013,7 @@ impl Hub {
                 changed = true;
             }
             for x in &mut room.items {
-                if (!x.open() && !x.relayable && !x.reportable && !x.held)
-                    || x.kind != "ask"
-                    || !x.involves(&peer.id)
-                {
+                if !x.protected_review(&peer.id) {
                     continue;
                 }
                 if x.reportable || x.from == peer.id || x.reviews.iter().any(|r| r.by == peer.id) {
@@ -1000,6 +1028,7 @@ impl Hub {
                 room.changed();
             }
         }
+        true
     }
 
     pub(crate) fn followed(&self, pty: &str, account: Option<&str>, session: Option<&str>) {

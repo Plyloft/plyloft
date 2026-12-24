@@ -159,8 +159,22 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn native_ticks_advance() {
+        use std::time::{Duration, Instant};
+        // macOS may return the same snapshot for several hundred ms.
+        // Retry only identical samples. A failed read or a backwards
+        // counter must still fail immediately.
         let first = counters().unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        assert!(percent(first, counters().unwrap()).is_some());
+        let start = Instant::now();
+        let limit = Duration::from_secs(3);
+        loop {
+            let remaining = limit.saturating_sub(start.elapsed());
+            assert!(!remaining.is_zero(), "CPU counters did not advance in 3s");
+            std::thread::sleep(remaining.min(Duration::from_millis(100)));
+            let next = counters().unwrap();
+            if next != first {
+                assert!(percent(first, next).is_some());
+                break;
+            }
+        }
     }
 }

@@ -3,6 +3,7 @@ mod app_nap;
 mod platform;
 mod legacy_install;
 mod microphone;
+mod thumbnail;
 mod notification_access;
 mod dictation;
 mod agents;
@@ -2317,6 +2318,7 @@ pub fn run() {
             commands::fs_read_text_file,
             commands::fs_write_text_file,
             commands::fs_save_dropped_file,
+            thumbnail::terminal_thumbnail_zone,
             commands::fs_watch_workspace,
             commands::claude_review_trust_status,
             commands::fs_unwatch_workspace,

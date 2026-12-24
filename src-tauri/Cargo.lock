@@ -234,11 +234,12 @@ dependencies = [
 
 [[package]]
 name = "atelier"
-version = "1.183.0"
+version = "1.184.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "block2 0.6.2",
+ "cc",
  "chrono",
  "core-foundation 0.10.1",
  "core-foundation-sys",

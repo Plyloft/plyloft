@@ -11,7 +11,7 @@ import {
   waitingNotification,
   type WaitingTracker,
 } from "../lib/waitingNotify";
-import { sessionTarget } from "../lib/notifyTarget";
+import { sessionTarget, tileNotifyIdentity } from "../lib/notifyTarget";
 import { cardIdOfSessionKey } from "../lib/buildBoth";
 import { gatedNotify } from "./notifyGate";
 
@@ -34,8 +34,9 @@ export function createWaitingNotifier(): (now: number) => void {
   let tracker: WaitingTracker = EMPTY_TRACKER;
   return (now) => {
     const kanban = useKanban.getState().byWorkspace;
+    const tiles = useTiles.getState().byWorkspace;
     const ended = turnsEnded({
-      tilesByWorkspace: useTiles.getState().byWorkspace,
+      tilesByWorkspace: tiles,
       builders: useBuilder.getState().byCard,
       cardTitle: (ws, id) => kanban[ws]?.cards.find((c) => c.id === id)?.title ?? null,
       now,
@@ -64,12 +65,18 @@ export function createWaitingNotifier(): (now: number) => void {
       // self-check, or the press itself) is not waiting for the person; the
       // card says so, and its result is the card notifier's.
       if (key && (builders.selfCheck[key] || builders.doneBusy[key])) continue;
+      // Capture the conversation before the async native send. By the time
+      // its banner is clicked, the same tile may have become another chat.
+      const tile = s.id.startsWith("tile:")
+        ? tiles[s.workspaceId]?.tiles.find((t) => t.id === s.id.slice("tile:".length))
+        : null;
+      if (s.id.startsWith("tile:") && (!tile || tile.pendingClose)) continue;
       const name = workspaces.find((w) => w.id === s.workspaceId)?.name ?? "Another workspace";
       gatedNotify({
         // One card, once a minute, whichever notifier tells it.
         cardKey: key ? `${s.workspaceId}::${cardIdOfSessionKey(key)}` : null,
         ...waitingNotification(s, name),
-        target: sessionTarget(s.id, s.workspaceId, s.where),
+        target: sessionTarget(s.id, s.workspaceId, s.where, tile ? tileNotifyIdentity(tile) : undefined),
       });
     }
   };

@@ -349,6 +349,29 @@ fn old_view_cannot_approve_or_rearm_a_different_generation() {
 }
 
 #[test]
+fn automatic_rename_waits_for_both_sides_of_a_review_but_never_blocks_user_input() {
+    let hub = Hub::default();
+    let mut room = fixture();
+    link(&mut room, "d", "b", None);
+    let key = ask(&mut room, "d", &["b"]).unwrap();
+    hub.0.lock().insert("test".into(), room);
+    assert!(!hub.prepare_input("pty-d", false, true));
+    assert!(!hub.prepare_input("pty-b", false, true));
+    assert!(hub.prepare_input("pty-a", true, true));
+    vote(hub.0.lock().get_mut("test").unwrap(), &key, "b", true).unwrap();
+    for pty in ["pty-d", "pty-b"] {
+        assert!(!hub.prepare_input(pty, true, true));
+    }
+    assert_eq!(hub.0.lock()["test"].items[0].status, "manual");
+    hub.submitted("pty-b");
+    assert_eq!(hub.0.lock()["test"].items[0].status, "cancelled");
+    assert!(!hub.prepare_input("pty-b", false, true));
+    // The transport releases the held request when it returns the cancellation.
+    hub.0.lock().get_mut("test").unwrap().items[0].held = false;
+    assert!(hub.prepare_input("pty-b", false, true));
+}
+
+#[test]
 fn input_during_a_wait_cannot_reuse_a_vote_on_a_new_task() {
     for actor in ["d", "a"] {
         let hub = Hub::default();

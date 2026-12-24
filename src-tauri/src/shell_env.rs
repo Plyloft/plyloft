@@ -1637,7 +1637,7 @@ fn version_at_least(v: (u32, u32, u32), min: (u32, u32, u32)) -> bool {
 mod tests {
     use super::*;
 
-    // The stubs below are `/bin/sh` scripts made executable with mode bits.
+    // The Unix stubs below are scripts made executable with mode bits.
     /// GH #236, the #147 pre-warm: exec a freshly written stub once with
     /// `PLY_TEST_PREWARM` set (every stub here exits at once on it) and wait
     /// for it with no deadline. macOS assesses a new executable on its first
@@ -1665,28 +1665,41 @@ mod tests {
         }
     }
 
-    /// A pre-warmed executable `name` in a temp dir that prints `answer` and
-    /// exits, leaving a backgrounded subshell (its pid in `pid`) holding its
-    /// stdout for 30 s. The subshell touches `released` only once its 30 s
-    /// are up, just before it lets go of the pipe: a probe that returns while
-    /// `released` is missing did not wait for the pipe (GH #236: a marker
-    /// instead of an elapsed-time bound).
+    /// One child holds the probe's output open. Wait for it to be ready
+    /// before the probe exits. A shell running (sleep 30; touch ...) &
+    /// can still be spawning sleep when the process group is killed.
     #[cfg(unix)]
     fn exits_leaving_a_grandchild(name: &str, answer: &str) -> Grandchild {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        let pid = dir.path().join("pid");
-        let released = dir.path().join("released");
         let tool = dir.path().join(name);
-        std::fs::write(
-            &tool,
-            format!(
-                "#!/bin/sh\n[ -n \"$PLY_TEST_PREWARM\" ] && exit 0\necho '{answer}'\n(sleep 30; touch \"{}\") &\necho $! > \"{}\"\n",
-                released.display(),
-                pid.display()
-            ),
-        )
-        .unwrap();
+        let pid = tool.with_extension("pid");
+        let released = tool.with_extension("released");
+        // Like the pipe-holder tests in worktrees.rs, use Perl so the
+        // sleeping process itself holds stdout and creates the marker.
+        let stub = r#"#!/usr/bin/perl
+use strict;
+use warnings;
+exit 0 if $ENV{PLY_TEST_PREWARM};
+pipe(my $reader, my $writer) or die $!;
+my $child = fork();
+die $! unless defined $child;
+if ($child == 0) {
+    close $reader;
+    open(my $pid, '>', "$0.pid") or die $!;
+    print $pid "$$\n";
+    close $pid or die $!;
+    syswrite($writer, "R") == 1 or die $!;
+    close $writer;
+    sleep 30;
+    open(my $marker, '>', "$0.released") or die $!;
+    exit 0;
+}
+close $writer;
+sysread($reader, my $ready, 1) == 1 or die "missing pipe holder";
+print '__ANSWER__', "\n";
+"#;
+        std::fs::write(&tool, stub.replace("__ANSWER__", answer)).unwrap();
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
         prewarm(&tool);
         assert!(!pid.exists(), "the pre-warm is not the probe");

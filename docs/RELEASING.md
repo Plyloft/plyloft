@@ -4,7 +4,12 @@ This guide covers the one-time setup to enable signed, notarized, auto-updating 
 
 **Current owner path:** signed releases are cut from the owner's Mac with [`scripts/release.sh`](#signed-release--auto-update-publish-scriptsreleasesh) — build → sign → notarize → staple → publish to the public feed. No workflow builds the Mac release: a tag push starts nothing. The Windows installer is the one release made on GitHub Actions, by the manual **release-windows** workflow.
 
-### Guided Mac release for 1.183.0
+### Guided Mac release for 1.184.0
+
+The owner approved preparing a manual Apple Silicon download for 1.184.0
+on 2026-12-23. This repeats the 1.183.0 exception for this version only.
+Keep site publication, Windows and both updater feeds separate. Publishing
+still requires the owner’s decision after verification.
 
 After the version PR has merged, use a clean, current `main` checkout of
 `Plyloft/plyloft` on the signing Mac. Keep the usual PPVP, owner reviews,
@@ -22,14 +27,14 @@ The owner runs one command in Terminal.
    lockfiles, installed dependencies, Apple and sign-in configuration, and
    the stable 1.181.0 manifest for both platforms.
 2. It generates and checks a local copy of the guide from the exact commit
-   at `~/.plyloft-guide-1.183.0-<commit>.md`. The owner deferred site publication
-   for the manual 1.183.0 DMG only. The command needs no site checkout,
+   at `~/.plyloft-guide-1.184.0-<commit>.md`. The owner deferred site publication
+   for the manual 1.184.0 DMG only. The command needs no site checkout,
    performs no site fetch or write, and leaves the shared changelog alone.
    Publish and verify the corresponding guide before promoting updates.
 3. Read the commit, destination and notes. Edit the file shown and rerun
-   if needed. The default is `~/.plyloft-release-notes-1.183.0.txt`, with
+   if needed. The default is `~/.plyloft-release-notes-1.184.0.txt`, with
    `PLY_RELEASE_NOTES_FILE` available for an existing file. Press Return to
-   cancel. Type `v1.183.0` to authorize signing, public uploads and the
+   cancel. Type `v1.184.0` to authorize signing, public uploads and the
    source tag. The updater password is requested separately.
 4. The script signs and notarizes, validates the DMG, publishes with
    `--latest=false`, downloads the public DMG, updater archive and manifest,
@@ -213,7 +218,7 @@ app release.
 
 ### The two commands
 
-For 1.183.0 use the [guided Mac release](#guided-mac-release-for-11830) above.
+For 1.184.0 use the [guided Mac release](#guided-mac-release-for-11840) above.
 
 The owner releases from two Macs: the site is published from the Mac mini, the
 app from the MacBook (`scripts/release.sh`). Each half has one script that does
@@ -382,8 +387,8 @@ archive's `Info.plist` `CFBundleShortVersionString` must equal that version.
 
 #### The user guide on the site
 
-> **Manual 1.183.0 Mac download only.** The owner deferred publishing the
-> guide on 2026-12-22. Both the full run and an upload retry verify the local
+> **Manual 1.183.0 and 1.184.0 Mac downloads.** The owner deferred the site
+> guide for these releases. Both the full run and an upload retry verify the local
 > guide from the exact release commit. Keep 1.181.0 as Latest until the
 > Windows walk, site guide and separate owner decision.
 

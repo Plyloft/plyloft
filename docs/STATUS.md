@@ -9,6 +9,18 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
+## v1.184.0 — Keep track of your chats when you switch or reopen them
+
+**Why.** A resumed Codex chat could keep a generic title. Quitting just after moving a Claude chat could make the new copy hard to find. See [Codex Reopen](plans/CODEX_REOPEN.md) and [Connect](plans/CONNECT.md).
+
+**What.**
+- **Codex.** After a switch, a hint shows how to verify the chat with `/status` and Session. Confirming the same chat can bring its title back. Old Connect links stay closed.
+- **Claude accounts.** Reopen looks for the copied conversation on the destination account after a transfer.
+- **Screenshots on Mac.** Drag a floating screenshot into a terminal before the saved file appears. Dropping inserts a path and leaves sending up to you.
+- **Connect.** You can go back before confirming a rejection. Renaming a chat keeps the same request available. Opening a notification checks that the original conversation is still there.
+
+**Verification.** The release highlights check passed for this local candidate. The owner still needs to accept the packaged Mac build. The Windows VM walk and updater promotion remain separate.
+
 ## v1.183.0 — Arrange your terminals and pick up where you left off
 
 **State.** Local candidate for manual installation on Apple Silicon. Windows and both automatic update channels stay on 1.181.0.

@@ -53,6 +53,25 @@ export const FIRST_HIGHLIGHTS = "1.167.0";
 /** Newest first. Every release from 1.167.0 on has one. */
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
   {
+    version: "1.184.0",
+    date: "2026-12-24",
+    title: "Keep track of your chats when you switch or reopen them",
+    points: [
+      {
+        text: "After /resume in Codex, follow the hint to open /status and choose Session if the chat name is missing. Confirming the name keeps old Connect links closed.",
+      },
+      {
+        text: "Switching Claude accounts? Reopen can find the copied chat even if you quit just after the transfer.",
+      },
+      {
+        text: "Drag a Mac screenshot straight from the floating thumbnail into a terminal. You can drop it before the file appears in Finder.",
+      },
+      {
+        text: "In Connect, you can go back before confirming a rejection. A request stays open if you rename the same chat.",
+      },
+    ],
+  },
+  {
     version: "1.183.0",
     date: "2026-12-22",
     title: "Arrange your terminals and pick up where you left off",

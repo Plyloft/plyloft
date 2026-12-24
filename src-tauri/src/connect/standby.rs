@@ -189,6 +189,7 @@ mod checks {
             .standby_call("d", &ticket)
             .unwrap();
         hub.submitted("pty-f");
+        assert!(!hub.prepare_input("pty-d", true, true));
         assert!(hub.0.lock()["test"].standby.contains_key("d"));
         hub.submitted("pty-d");
         assert!(hub.0.lock()["test"].standby.is_empty());

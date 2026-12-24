@@ -61,6 +61,34 @@ async function openResume(fixtures: Record<string, unknown>) {
 }
 
 describe("New › Resume…", () => {
+  it("collapses only confirmed older Claude copies and keeps selection on the same row", async () => {
+    const rows = [
+      { ...CONVERSATIONS[0], cliSessionId: "latest" },
+      { ...CONVERSATIONS[0], cliSessionId: "earlier", earlierAccountCopy: true, updatedAt: now - 900_000 },
+      { ...CONVERSATIONS[0], cliSessionId: "homonym", updatedAt: now - 950_000 },
+      { ...CONVERSATIONS[0], cliSessionId: "live", earlierAccountCopy: true, live: true },
+      { ...CONVERSATIONS[1], earlierAccountCopy: true },
+    ];
+    const r = await openResume({ terminal_conversations: rows, terminal_resume_check: { kind: "ready" } });
+    expect(await screen.findAllByRole("option")).toHaveLength(4);
+    await r.user.keyboard("{ArrowDown}");
+    const toggle = screen.getByRole("button", { name: /Show 1 earlier copy/ });
+    act(() => toggle.focus());
+    await r.user.keyboard("{Enter}");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getAllByRole("option")[2].getAttribute("aria-selected")).toBe("true");
+    expect(r.tauri.callsOf("terminal_resume_check")).toHaveLength(0);
+    await r.user.click(screen.getByRole("option", { name: /Earlier copy/ }));
+    await r.user.click(toggle);
+    expect(screen.queryByRole("option", { selected: true })).toBeNull();
+    expect((screen.getByRole("button", { name: "Resume" }) as HTMLButtonElement).disabled).toBe(true);
+    await r.user.click(toggle);
+    await r.user.click(screen.getByRole("option", { name: /Earlier copy/ }));
+    await r.user.keyboard("{Enter}");
+    await waitFor(() => expect(tiles()).toHaveLength(1));
+    expect(r.tauri.callsOf("terminal_resume_check")[0].args.cliSessionId).toBe("earlier");
+  });
+
   it("uses the focused conversation when focus moves between identical titles before Enter", async () => {
     const rows = [0, 1, 2].map((i) => ({
       ...CONVERSATIONS[0], cliSessionId: "copy-" + i, updatedAt: now - (5 + i) * 60_000,

@@ -375,7 +375,10 @@ describe("a press", () => {
       let unregister: (() => void) | undefined;
       try {
         claudeTile();
-        grid({ continue_on_check: CHECKED, continue_on_close: CHECKED, continue_on_link: null });
+        const { tauri } = grid({
+          continue_on_check: CHECKED, continue_on_close: CHECKED, continue_on_link: null,
+          terminal_tile_title: { rowId: "copy", cliSessionId: "moved", followed: true, continued: true, account: WORK.id },
+        });
         await pressWork();
         await waitFor(() => expect(tiles()[0].account).toBe("acct0001"));
         const id = tiles()[0].id;
@@ -397,6 +400,8 @@ describe("a press", () => {
         if (outcome === "replaced") act(() => useTiles.getState().setPtyId(id, "pty-3"));
         await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
         expect(sessionRows(tiles(), [])[0].spokenState).not.toBe("Claude setup needs you");
+        expect(tauri.callsOf("terminal_tile_title")).toHaveLength(outcome === "opened" ? 1 : 0);
+        if (outcome === "opened") expect(tiles()[0].cliSessionId).toBe("moved");
         await act(async () => { useTiles.getState().markExited(id, 0); });
         const line = document.querySelector<HTMLElement>('[data-ply-continue-on="failed"]');
         if (outcome !== "interrupted") {

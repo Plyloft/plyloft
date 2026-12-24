@@ -1571,20 +1571,21 @@ pub fn terminal_tile_title(
     generation: Option<u32>,
     fresh_since: Option<i64>,
     invalidate_only: Option<bool>,
+    status_session: Option<String>,
 ) -> Option<crate::terminal_sessions::TileTitle> {
     if let Some(generation) = generation {
-        // Retire before disk I/O. If the record cannot be saved, the old
-        // conversation must still lose access to Connect.
-        if generation > 0 {
-            registry.connect.retire_codex(&pty_id);
+        // Revoke before disk I/O, even if saving fails or the same chat returns.
+        if generation > 0 { registry.connect.retire_codex(&pty_id); }
+        if crate::terminal_sessions::switch_codex(&pty_id, generation, fresh_since).is_err() {
+            return None;
         }
-        crate::terminal_sessions::switch_codex(&pty_id, generation, fresh_since).ok()?;
         if invalidate_only == Some(true) {
             return None;
         }
     }
     let pid = registry.process_id(&pty_id);
-    let title = crate::terminal_sessions::refresh_title(&pty_id, pid, &crate::terminal_sessions::CliHomes::real());
+    let title = crate::terminal_sessions::refresh_with_status(&pty_id, pid, &crate::terminal_sessions::CliHomes::real(),
+        generation.zip(status_session.as_deref()));
     if let Some(view) = title.as_ref().filter(|t| t.followed) {
         registry.connect.followed(&pty_id, view.account.as_deref(), view.cli_session_id.as_deref());
     }
@@ -1989,9 +1990,10 @@ pub fn pty_write(
     registry: State<'_, PtyRegistry>,
     id: String,
     data: Vec<u8>,
+    automatic_rename: Option<bool>,
 ) -> Result<(), String> {
     refuse_plan_pty(&app, &id)?;
-    registry.write(&id, &data)
+    registry.write_input(&id, &data, automatic_rename.unwrap_or(false))
 }
 
 /// #47: a shell tile's prompt is idle — the shell itself holds the

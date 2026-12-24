@@ -4,12 +4,15 @@
 // conversation). After a `/clear` the name is queued again for the new one.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Terminal } from "../components/Terminal";
+import { setPlatformForTests } from "../lib/platform";
+import { passNameToCli } from "../lib/cliRename";
 import { Tile as TileView } from "../components/Tile";
 import { useTiles, type Tile } from "../store/tileStore";
 import { lookForTileTitles, lookSoon, stopTileTitlesForTests } from "../store/tileTitles";
 import { act, renderUi, screen, waitFor } from "./render";
 
 let screenRows: string[] = ["❯ "];
+let memberKey: ((text: string) => void) | undefined;
 // 1.181.0: rows whose cells the test draws (the input row's), each cell dim
 // (Claude's grey suggestion) or plain (the member's typing). Other rows have
 // no cell API, as before: the text alone decides there.
@@ -63,6 +66,10 @@ vi.mock("@xterm/xterm", () => {
         },
       });
     }
+    onData(handler: (data: string) => void) {
+      memberKey = handler;
+      return { dispose() { memberKey = undefined; } };
+    }
     write(_data: string | Uint8Array, done?: () => void) {
       done?.();
     }
@@ -102,6 +109,51 @@ function tile(): Tile {
 const typed = (view: ReturnType<typeof renderUi>) =>
   view.tauri.callsOf("pty_write").map((c) => new TextDecoder().decode(new Uint8Array(c.args.data as number[])));
 
+it("tracks a resumed Codex tile through the local status tabs without sending any extra keys", async () => {
+  const id = "0194074a-5000-7000-8000-0123456789ab";
+  screenRows = ["Resume a previous session", "  Synthetic", "enter resume · esc exit · ↑/↓ browse"];
+  const codex: Tile = { ...tile(), kind: "codex", label: "Before", cliSessionId: id };
+  act(() => useTiles.setState({ byWorkspace: { ws: { tiles: [codex], expandedTileId: null, detailTileId: null } } }));
+  const current = () => useTiles.getState().getTileByPtyId("pty-1")!;
+  const view = renderUi(<Terminal cmd="codex" cli="codex" workspaceId="ws" readiness="codex" />, {
+    fixtures: { pty_spawn: "pty-1", cli_fresh_check: null, pty_resize: null, pty_write: null, tile_screen_block: null,
+      terminal_tile_title: ({ statusSession }: Record<string, unknown>) => statusSession === id
+        ? { rowId: "current", cliSessionId: id, title: "Recovered", titleSource: "user" } : null },
+  });
+  view.tauri.allowUnhandled();
+  const draw = (rows: string[]) => act(() => {
+    screenRows = rows;
+    view.tauri.emit("pty://data", { id: "pty-1", data: bytes("redraw") });
+  });
+  await waitFor(() => expect(memberKey).toBeTypeOf("function"));
+  act(() => memberKey!("\r"));
+  expect(current().cliSessionId).toBeUndefined();
+  draw(["› /statu"]); // The last letter has not been painted at Enter.
+  act(() => { memberKey!("/status"); memberKey!("\r"); });
+  const panel = (field: string) => ["Session status", "Overview Configuration Session", field,
+    "←/→ tabs   ↑/↓ select   c copy all   u usage   esc close"];
+  draw(panel("Workspace: " + id));
+  await waitFor(() => expect(current().menuInView).toBe(true), { timeout: 3000 });
+  expect(current().cliSessionId).toBeUndefined();
+  act(() => { memberKey!("\x1b[C"); memberKey!("\x1b[C"); });
+  draw(panel("Session: " + id));
+  await waitFor(() => expect(current().label).toBe("Recovered"), { timeout: 3000 });
+  expect(current().cliSessionId).toBe(id);
+  expect(current().connectResumePty).toBe("pty-1");
+  expect(current().submittedAt).toBeUndefined(); // a local panel cannot finish a turn
+  act(() => memberKey!("\x1b"));
+  draw(["› Ask Codex to do anything", "  GPT · ~/example", "  ? for shortcuts"]);
+  await waitFor(() => expect(current().menuInView).toBe(false), { timeout: 3000 });
+  expect(typed(view).join("")).toBe("\r/status\r\x1b[C\x1b[C\x1b");
+  act(() => { memberKey!("real turn"); memberKey!("\r"); });
+  expect(current().submittedAt).toBeTypeOf("number");
+  act(() => { memberKey!("/status"); memberKey!("\r"); });
+  draw(panel("Session: " + id));
+  act(() => memberKey!("\x1b"));
+  expect(current().submittedAt).toBeUndefined();
+  expect(current().cliSessionId).toBe(id);
+});
+
 describe("a member's tile name reaches the CLI", () => {
   it("is typed at an idle, empty prompt right away, with no output in between", async () => {
     screenRows = IDLE;
@@ -121,6 +173,50 @@ describe("a member's tile name reaches the CLI", () => {
     // Recorded as passed only once submitted.
     await waitFor(() => expect(view.tauri.callsOf("terminal_tile_name_passed").map((c) => c.args)).toEqual([{ ptyId: "pty-1", name: "My work" }]));
     expect(useTiles.getState().byWorkspace.ws.tiles[0].pendingCliRename).toBeUndefined();
+  });
+
+  it("keeps a guarded rename pending until the review ends, without replaying Enter", async () => {
+    screenRows = IDLE;
+    act(() => useTiles.setState({ byWorkspace: { ws: { tiles: [tile()], expandedTileId: null, detailTileId: null } } }));
+    const current = () => useTiles.getState().getTileByPtyId("pty-1")!;
+    let busy = true;
+    const writes: string[] = [];
+    const view = renderUi(<Terminal cmd="claude" cli="claude" workspaceId="ws" readiness="claude" />, {
+      fixtures: { pty_spawn: "pty-1", cli_fresh_check: null, pty_resize: null, tile_screen_block: null,
+        terminal_tile_name_passed: null,
+        pty_write: ({ data, automaticRename }: Record<string, unknown>) => {
+          if (busy && automaticRename) throw "connect-rename-deferred";
+          writes.push(new TextDecoder().decode(new Uint8Array(data as number[])));
+        } },
+    });
+    view.tauri.allowUnhandled();
+    await waitFor(() => expect(view.tauri.listeners("pty://data")).toBe(1));
+    act(() => useTiles.getState().markUserLabel("t1", "New title"));
+    await waitFor(() => expect(typed(view).length).toBeGreaterThan(0), { timeout: 3000 });
+    expect(writes).toEqual([]);
+    expect(current().pendingCliRename).toBe("New title");
+    expect(view.tauri.callsOf("terminal_tile_name_passed")).toHaveLength(0);
+    busy = false;
+    await waitFor(() => expect(writes).toEqual(["/rename New title", "\r"]), { timeout: 5000 });
+    expect(view.tauri.callsOf("pty_write").every(c => c.args.automaticRename)).toBe(true);
+    await waitFor(() => expect(current().pendingCliRename).toBeUndefined());
+    expect(view.tauri.callsOf("terminal_tile_name_passed")).toHaveLength(1);
+  });
+
+  it("never retries a partial rename if a review opens between the two writes", async () => {
+    let busy = false;
+    const writes: string[] = [];
+    const view = renderUi(<div />, { fixtures: {
+      pty_write: ({ data, automaticRename }: Record<string, unknown>) => {
+        if (busy && automaticRename) throw "connect-rename-deferred";
+        writes.push(new TextDecoder().decode(new Uint8Array(data as number[])));
+      },
+    } });
+    const result = await passNameToCli("pty-1", "New title", async () => { busy = true; });
+    expect(result).not.toBe("deferred");
+    expect(writes).toEqual(["/rename New title"]);
+    expect(typed(view)).toEqual(["/rename New title", "\r"]);
+    expect(view.tauri.callsOf("terminal_tile_name_passed")).toHaveLength(0);
   });
 
   // 1.181.0: a chat with turns behind it shows Claude's grey suggestion in
@@ -371,13 +467,13 @@ describe("Codex's interim conversation title", () => {
       lookSoon("pty-1");
       await act(async () => { await lookForTileTitles(); });
     };
-    return { verify };
+    return { verify, user: view.user, tauri: view.tauri };
   }
 
   it("keeps the tile's identity and pencil name while a resumed conversation is unconfirmed, then shows successive verified names", async () => {
-    const { verify } = seedTitle();
+    const { verify, user, tauri } = seedTitle();
     const store = useTiles.getState();
-    const hint = "Conversation unconfirmed";
+    const hint = "Check chat with /status → Session";
     expect(screen.getByRole("slider", { name: "Position of First chat" })).toBeTruthy();
     expect(screen.queryByText(hint)).toBeNull();
 
@@ -385,14 +481,20 @@ describe("Codex's interim conversation title", () => {
     expect(screen.queryByText("First chat")).toBeNull();
     const fallback = store.getTileByPtyId("pty-1")!.label;
     const title = screen.getByRole("slider", { name: `Position of ${fallback}`, description: /waiting to identify the conversation selected in Codex/ });
-    expect(title.textContent).toBe(fallback + hint);
-    expect(screen.getByText(hint)).toBeTruthy();
+    expect(title.textContent).toBe(fallback);
+    expect(screen.getByText(hint).closest("details")?.open).toBe(false);
+    expect(screen.getByText(hint).tagName).toBe("SUMMARY");
+    expect(tauri.callsOf("pty_write")).toHaveLength(0);
 
     act(() => {
       expect(store.renameTile("ws", "t1", "My pencil name").ok).toBe(true);
       store.markUserLabel("t1", "My pencil name");
     });
-    expect(screen.getByRole("slider", { name: "Position of My pencil name" }).textContent).toBe("My pencil name" + hint);
+    expect(screen.getByRole("slider", { name: "Position of My pencil name" }).textContent).toBe("My pencil name");
+    await user.click(screen.getByText(hint));
+    expect(screen.getByText("/status").closest("details")?.open).toBe(true);
+    expect(screen.getByText(/terminal name is separate/).closest("details")?.open).toBe(true);
+    expect(tauri.callsOf("pty_write")).toHaveLength(0);
     await verify("second", "Second chat");
     expect(screen.getByRole("slider", { name: "Position of My pencil name" })).toBeTruthy();
     expect(screen.queryByText(hint)).toBeNull();
@@ -406,6 +508,20 @@ describe("Codex's interim conversation title", () => {
     expect(screen.queryByText(hint)).toBeNull();
   });
 
+  it("keeps the history fallback on Windows without advertising the Mac Session check", async () => {
+    setPlatformForTests("windows");
+    try {
+      const { user, tauri } = seedTitle();
+      act(() => useTiles.getState().markSubmitted("pty-1", true));
+      await user.click(screen.getByText("Reopen may ask you to choose this chat"));
+      expect(screen.queryByText(/\/status/)).toBeNull();
+      expect(screen.getByText(/choose the chat from history/)).toBeTruthy();
+      expect(tauri.callsOf("pty_write")).toHaveLength(0);
+    } finally {
+      setPlatformForTests(null);
+    }
+  });
+
   it("explains a fresh prompt until its first message's conversation is identified, and clears the hint when the tile ends", async () => {
     const { verify } = seedTitle();
     const store = useTiles.getState();
@@ -416,7 +532,7 @@ describe("Codex's interim conversation title", () => {
     startNew();
     const fallback = store.getTileByPtyId("pty-1")!.label;
     expect(screen.queryByText("First chat")).toBeNull();
-    expect(screen.queryByText("Conversation unconfirmed")).toBeNull();
+    expect(screen.queryByText(/Check chat with|Reopen may ask you/)).toBeNull();
     expect(screen.getByRole("slider", { name: `Position of ${fallback}`, description: /after Codex records its first message/ }).textContent).toBe(fallback + "New conversation");
     await verify("new", "Fresh chat");
     expect(screen.getByRole("slider", { name: "Position of Fresh chat" })).toBeTruthy();

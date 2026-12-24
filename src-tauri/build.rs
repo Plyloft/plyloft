@@ -1,5 +1,12 @@
 fn main() {
     conpty_bundle();
+    #[cfg(target_os = "macos")]
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=src/thumbnail.m");
+        cc::Build::new().file("src/thumbnail.m").flag("-fobjc-arc").compile("ply_thumbnail");
+        println!("cargo:rustc-link-lib=framework=ImageIO");
+        println!("cargo:rustc-link-lib=framework=AppKit");
+    }
     // Windows spike: Tauri links its Common Controls v6 manifest into the app
     // binary only, and a test binary without it dies before main with
     // STATUS_ENTRYPOINT_NOT_FOUND. On MSVC the same manifest is embedded by

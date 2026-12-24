@@ -63,7 +63,7 @@ import { tileNow } from "./tileRestart";
 import { useCompare } from "./compareStore";
 import { discardPreviousLinks, rememberPreviousLinks, useConnectRestores } from "./connectRestore";
 import { connectControl } from "../lib/connectIpc";
-import { passNameAfterContinueOn } from "./tileTitles";
+import { checkTransferredClaude, passNameAfterContinueOn } from "./tileTitles";
 import { markContinueOnExplained, useClaudeAccounts } from "./claudeAccountsStore";
 
 /** W2 (owner 2026-12-03): what the tile's live screen says of its box now,
@@ -534,6 +534,8 @@ function watchLaunch(tileId: string, from: ContinueSide, to: ContinueSide, conve
 export function observeContinueLaunch(tile: Tile, state: "setup" | "available"): void {
   const launch = launches.get(tile.id);
   if (!launch || !tile.ptyId || launch.ptyId !== tile.ptyId) return;
-  if (state === "available") launches.delete(tile.id);
-  else launch.setup = true;
+  if (state === "available") {
+    launches.delete(tile.id);
+    checkTransferredClaude(tile);
+  } else launch.setup = true;
 }

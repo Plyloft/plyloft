@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { terminalReopenDismiss, terminalReopenOffers, type TerminalSession } from "../ipc";
-import { useTiles } from "./tileStore";
+import { tilesInGridOrder, useTiles } from "./tileStore";
 
 /**
  * QoL 1.168 (block 4, D5, owner D11): what each workspace's Terminals offers
@@ -50,6 +50,32 @@ export function dismissReopen(workspaceId: string): void {
     useReopen.setState({ byWorkspace: next });
   }
   void terminalReopenDismiss(workspaceId).catch(() => {});
+}
+
+/** Insert an explicitly recovered tile at its former position relative to
+ *  the nearest surviving restored tile. Only this new tile moves, leaving
+ *  any other tiles (and their current order) alone. The ids come from
+ *  successful resume actions, never titles or guessed conversation ids. */
+export function restoreReopenPosition(workspaceId: string, slots: (string | undefined)[], tileId: string): void {
+  const slot = slots.indexOf(tileId);
+  if (slot < 0) return;
+  useTiles.setState((s) => {
+    const ws = s.byWorkspace[workspaceId];
+    if (!ws) return s;
+    const ordered = tilesInGridOrder(ws.tiles, ws.gridOrder);
+    const oldIndex = ordered.findIndex(t => t.id === tileId);
+    if (oldIndex < 0) return s;
+    const available = new Set(ordered.filter(t => !t.pendingClose).map(t => t.id));
+    const present = (id: string | undefined) => id !== undefined && available.has(id);
+    const next = slots.slice(slot + 1).find(present);
+    const previous = slots.slice(0, slot).reverse().find(present);
+    const gridOrder = ordered.map(t => t.id);
+    gridOrder.splice(oldIndex, 1);
+    const index = next ? gridOrder.indexOf(next) : previous ? gridOrder.indexOf(previous) + 1 : gridOrder.length;
+    if (oldIndex === index) return s;
+    gridOrder.splice(index, 0, tileId);
+    return { byWorkspace: { ...s.byWorkspace, [workspaceId]: { ...ws, gridOrder } } };
+  });
 }
 
 type TilesState = ReturnType<typeof useTiles.getState>;

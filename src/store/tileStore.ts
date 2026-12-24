@@ -238,7 +238,8 @@ function changedCodex(tile: Tile, tiles: Tile[], resume: boolean): Tile {
       generation: (tile.codexChange?.generation ?? 0) + 1,
       ...(resume ? {} : { freshSince: tile.submittedAt ?? Date.now() }),
     },
-    codexTurnSeen: false, newConversation: true,
+    // A picker choice or /new is not an answer from the new conversation.
+    submittedAt: undefined, codexTurnSeen: false, newConversation: true,
     connectResumePty: resume ? tile.ptyId ?? undefined : undefined,
   };
 }
@@ -366,7 +367,7 @@ interface TileStore {
    *  name wins from now on and is passed to the CLI when it can be. */
   markUserLabel: (tileId: string, label: string) => void;
   /** P3: what the tile's session waits on the member for (Terminal's scan). */
-  markMenu: (ptyId: string, menu: boolean) => void;
+  markMenu: (ptyId: string, menu: boolean, localStatus?: boolean) => void;
   markSetup: (workspaceId: string, tileId: string, ptyId: string, setup: boolean) => void;
   /** Codex's settled scan of its whole buffer: `turn` a turn is on it,
    *  `start` it is the start screen (`lib/tileScreen`). */
@@ -1089,14 +1090,18 @@ export const useTiles = create<TileStore>((set, get) => ({
       tiles[index] = { ...tiles[index], setupPty };
       return { byWorkspace: { ...s.byWorkspace, [workspaceId]: { ...ws, tiles } } };
     }),
-  markMenu: (ptyId, menu) =>
+  markMenu: (ptyId, menu, localStatus = false) =>
     set((s) => {
       for (const [wsId, ws] of Object.entries(s.byWorkspace)) {
         const idx = ws.tiles.findIndex((t) => t.ptyId === ptyId);
         if (idx < 0) continue;
-        if ((ws.tiles[idx].menuInView ?? false) === menu) return s;
+        const tile = ws.tiles[idx];
+        // The local Codex panel produces output but no agent turn. Forget
+        // its submission before the prompt returns and triggers a reminder.
+        const submittedAt = localStatus && tile.kind === "codex" ? undefined : tile.submittedAt;
+        if ((tile.menuInView ?? false) === menu && tile.submittedAt === submittedAt) return s;
         const updated = [...ws.tiles];
-        updated[idx] = { ...ws.tiles[idx], menuInView: menu };
+        updated[idx] = { ...tile, menuInView: menu, submittedAt };
         return { byWorkspace: { ...s.byWorkspace, [wsId]: { ...ws, tiles: updated } } };
       }
       return s;

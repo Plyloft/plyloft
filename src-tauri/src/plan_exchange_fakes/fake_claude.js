@@ -66,11 +66,12 @@ function reply(message) {
   fs.mkdirSync(path.join(root, "pastes"), { recursive: true });
   fs.writeFileSync(path.join(root, "pastes", `${pid}-${n}.txt`), message);
   entry({ type: "user", uuid: `u-${pid}-${n}`, promptSource: "typed", message: { role: "user", content: message } });
-  if (has("slow")) {
+  if (has("slow") || (has("hold-revision") && message.includes("----- critique -----"))) {
     cur = `m-${pid}-${n}`;
     entry({ type: "assistant", uuid: `a-${pid}-${n}`, message: { id: cur, model: "fake", content: [{ type: "text", text: "Thinking" }], stop_reason: null } });
     working = true;
     busy();
+    log(`claude ${pid} holding turn`);
     return;
   }
   let ans;

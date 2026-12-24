@@ -101,7 +101,7 @@ stub security 'echo "  1) ABCDEF \"$IDENTITY\""'
 stub npm '
 if [[ "${FAKE_ORIGIN:-}" == 1 && "${STALE_OUTPUT:-}" != 1 ]]; then
   b=src-tauri/target/aarch64-apple-darwin/release/bundle
-  touch "$b/dmg/Plyloft_1.183.0_aarch64.dmg" "$b/macos/Plyloft.app.tar.gz" "$b/macos/Plyloft.app.tar.gz.sig"
+  touch "$b/dmg/Plyloft_${GUIDED_FIXTURE_VERSION}_aarch64.dmg" "$b/macos/Plyloft.app.tar.gz" "$b/macos/Plyloft.app.tar.gz.sig"
 fi
 exit 0'
 export IDENTITY
@@ -787,7 +787,7 @@ stub curl '
 while (( $# )); do
   case "$1" in
     --output) dest="$2"; shift ;;
-    https://github.com/*/releases/download/v1.183.0/*) asset="${1##*/}" ;;
+    https://github.com/*/releases/download/v"$GUIDED_FIXTURE_VERSION"/*) asset="${1##*/}" ;;
   esac
   shift
 done
@@ -799,25 +799,26 @@ case "$asset" in
   latest.json) cp "$bundle/$asset" "$dest" ;;
   *) exit 64 ;;
 esac'
-VERSION=1.183.0
-root="$(guide_root guided)"
+for VERSION in 1.183.0 1.184.0; do
+export GUIDED_FIXTURE_VERSION="$VERSION"
+root="$(guide_root "guided-$VERSION")"
 mkdir -p "$root/home/.tauri" "$root/node_modules" "$root/src/lib" "$root/src/components"
-echo 'clientInfo: { name: "ply", title: "Plyloft", version: "1.183.0" },' >"$root/src/components/CodexSession.tsx"
+printf 'clientInfo: { name: "ply", title: "Plyloft", version: "%s" },\n' "$VERSION" >"$root/src/components/CodexSession.tsx"
 echo key >"$root/home/.tauri/ply.key"
 echo 'export function highlightsFor() { return { title:"Example", points:[{text:"One"}] }; }' >"$root/src/lib/releaseHighlights.ts"
 cp "$SCRIPT_DIR/release-preflight.sh" "$SCRIPT_DIR/release-ci.mjs" "$root/scripts/"
 cp "$SCRIPT_DIR/lib/manual-release.sh" "$root/scripts/lib/"
 echo node_modules/ >>"$root/.gitignore"
-echo '{"version":"1.183.0","packages":{"":{"version":"1.183.0"}}}' >"$root/package-lock.json"
+printf '{"version":"%s","packages":{"":{"version":"%s"}}}\n' "$VERSION" "$VERSION" >"$root/package-lock.json"
 echo '{"packages":{}}' >"$root/node_modules/.package-lock.json"
-printf '[[package]]\nname = "atelier"\nversion = "1.183.0"\n' >"$root/src-tauri/Cargo.lock"
+printf '[[package]]\nname = "atelier"\nversion = "%s"\n' "$VERSION" >"$root/src-tauri/Cargo.lock"
 git -C "$root" add -A && git -C "$root" commit -qm setup && git -C "$root" push -q origin main
 guided() { run_release "$root" "$root/out" --mac-only "$@"; }
 stopped() {
   grep -Fq "$1" "$root/out" || fail "expected $1: $(<"$root/out")"
   no_origin_tag "$root" "$1"
 }
-run_release "$root" "$root/out" && fail "unqualified 1.183.0"
+run_release "$root" "$root/out" && fail "unqualified $VERSION"
 stopped 'requires --mac-only'
 run_release "$root" "$root/out" --publish-only && fail "unqualified retry"
 stopped 'requires --mac-only'
@@ -839,7 +840,7 @@ grep -q Example "$root/out" || fail "missing generated notes"
 grep -Eq '^(npm|build-sidecar|xcrun notarytool submit|gh release (create|upload|edit))' "$root/calls.log" && fail "mutated before approval"
 node "$SCRIPT_DIR/site-guide.mjs" --check --guide "$root/docs/onboarding/USER_GUIDE.md" --out "$local_guide" || fail "missing local guide"
 pass "guided release requires the intended origin, verified local guide, successful CI and explicit confirmation"
-export TEST_INPUT=$'v1.183.0\nupdater-key-password'
+export TEST_INPUT="v$VERSION"$'\nupdater-key-password'
 : >"$root/calls.log"
 STALE_OUTPUT=1 guided && fail "reused outputs from an earlier build"
 stopped 'stale build output'
@@ -849,10 +850,10 @@ stopped 'Public download missing or different'
 [[ "$(grep -c '^xcrun notarytool history' "$root/calls.log")" == 1 ]] || fail "duplicate notary check"
 [[ "$(grep -c '^security find-identity' "$root/calls.log")" == 1 ]] || fail "duplicate identity check"
 [[ "$(grep -c '^check-account-config ' "$root/calls.log")" == 1 ]] || fail "duplicate sign-in check"
-grep -q '^gh release create v1.183.0 ' "$root/calls.log" && grep -q ' --latest=false$' "$root/calls.log" || fail "unsafe create"
+grep -Fq "gh release create v$VERSION " "$root/calls.log" && grep -q ' --latest=false$' "$root/calls.log" || fail "unsafe create"
 pass "one preflight, one build, invalid public download stops before source tag"
 bundle="$root/src-tauri/target/$TARGET/release/bundle"
-dmg="$bundle/dmg/Plyloft_1.183.0_aarch64.dmg"
+dmg="$bundle/dmg/Plyloft_${VERSION}_aarch64.dmg"
 : >"$root/calls.log"
 echo changed >>"$dmg"
 guided --publish-only && fail "mixed artifacts"
@@ -860,14 +861,32 @@ stopped 'Missing or changed artifacts'
 echo current >"$dmg"
 grep -Eq '^gh release (create|upload|edit)' "$root/calls.log" && fail "uploaded a different build"
 GH_TAG_EXISTS=1 guided --publish-only || fail "guided retry: $(<"$root/out")"
-grep -q '^gh release edit v1.183.0 .* --notes ' "$root/calls.log" && grep -q ' --draft=false --latest=false$' "$root/calls.log" || fail "unsafe retry"
+grep -F "gh release edit v$VERSION " "$root/calls.log" | grep -q ' --notes ' && grep -q ' --draft=false --latest=false$' "$root/calls.log" || fail "unsafe retry"
 grep -Eq '^(npm|build-sidecar|security|xcrun notarytool)' "$root/calls.log" && fail "retry rebuilt or called the notary"
 [[ "$(grep -c '^curl ' "$root/calls.log")" == 3 ]] || fail "public assets not verified"
 [[ "$(origin_tag "$root")" == "$(head_of "$root")" ]] || fail "guided tag missing"
 pass "retry matches the artifact receipt, verifies all three downloads, tags without rebuilding"
 [[ ! -e "$PLY_SITE_REPO" ]] || fail "created the site checkout"
 grep -Fq "$PLY_SITE_REPO" "$root/calls.log" && fail "contacted the site repo"
-unset TEST_INPUT FAKE_ORIGIN PLY_SITE_REPO
+unset TEST_INPUT FAKE_ORIGIN PLY_SITE_REPO GUIDED_FIXTURE_VERSION
+done
+# Later releases, including patches, require an explicit owner decision.
+(
+  source "$SCRIPT_DIR/lib/release-checks.sh"
+  for VERSION in 1.183.0 1.184.0; do
+    GUIDED=0
+    local_guide_only && fail "unguided guide exemption for $VERSION"
+    GUIDED=1
+    local_guide_only || fail "missing guide exemption for $VERSION"
+    manual_mac_release || fail "missing stable feed protection for $VERSION"
+  done
+  for VERSION in 1.184.1 1.185.0 1.184.0-beta.1; do
+    guided_mac_release && fail "guided exception inherited by $VERSION"
+    manual_mac_release && fail "manual exception inherited by $VERSION"
+    local_guide_only && fail "guide exemption inherited by $VERSION"
+  done
+  pass "manual download and local guide exemptions end at the approved versions"
+)
 VERSION=1.182.0
 root="$(make_root feedguard)"
 STABLE_TAG=v1.182.0 run_release "$root" "$root/out" --publish-only && fail "published over a changed stable release"
