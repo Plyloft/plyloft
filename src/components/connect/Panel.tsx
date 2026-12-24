@@ -930,7 +930,7 @@ function ItemCard({
         {pending && <span className="ux-connect-age" data-long={activity?.long || undefined} title="Time since exchange was posted">{requestAge(item.created, now)} old</span>}
         <span>
           {item.origin === "member" ? "Posted by you · " : item.origin === "agent" ? "Agent · " : ""}
-          {ask ? "Review request" : task ? "Task" : "Message"}
+          {ask ? "Review request" : task ? "Task" : item.report ? "Task report" : "Message"}
         </span>
       </div>
       <strong className="ux-connect-pair-title">

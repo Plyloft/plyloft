@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConnectGraph, type GraphNode } from "../components/connect/Graph";
 import { ConnectPanel } from "../components/connect/Panel";
-import { TeamRestore } from "../components/connect/Restore";
+import { ConnectRestore, TeamRestore } from "../components/connect/Restore";
 import { TileGrid } from "../components/TileGrid";
 import { exchangeWaits, isOutstanding, nextStep, outstanding, summarizeWaits } from "../lib/connectActivity";
-import type { ConnectAction, ConnectState, Edge, Item, Peer, TeamOffer } from "../lib/connectIpc";
-import { chatState, orchestratorInstructions, taskInstructions } from "../lib/connectTeam";
+import type { ConnectAction, ConnectState, Edge, Item, Peer, StateBeat, TeamOffer } from "../lib/connectIpc";
+import { approvalLimits, chatState, orchestratorInstructions, taskInstructions } from "../lib/connectTeam";
 import { setPlatformForTests } from "../lib/platform";
 import { connectRows } from "../store/connectAttention";
+import { useConnectRestores } from "../store/connectRestore";
 import { resetCopiesListenerForTests } from "../store/copiesStore";
 import { useTiles } from "../store/tileStore";
 import { useUi } from "../store/uiStore";
@@ -118,6 +119,50 @@ describe("naming an orchestrator", () => {
     expect(p.act).toHaveBeenCalledWith({ op: "stopOrchestrating", id: "a" });
   });
 
+  it("doesn't deny a delegation the chat already holds", () => {
+    const now = Date.now();
+    const held = team({ edges: [edge("a", "d", { tasksTo: "d", delegate: "1".repeat(40), until: now + 60_000 })] });
+    expect(approvalLimits(team(), "a", now)).toBe("It can’t approve for you or give permissions.");
+    expect(approvalLimits(held, "a", now + 60_001)).toBe("It can’t approve for you or give permissions.");
+    panel(held, "a");
+    const section = within(screen.getByRole("region", { name: "Orchestrator" }));
+    expect(section.queryByText(/can’t approve for you/)).toBeNull();
+    expect(section.getByText(/You already delegated review decisions on one of its links/)).toBeTruthy();
+  });
+
+  it("says that a wait ends, and that a normal end is no failure", () => {
+    const lead = panel(team(), "a");
+    expect(screen.getByText(/After 35 minutes with nothing new a chat stops listening\. Send its message again/)).toBeTruthy();
+    lead.unmount();
+    panel(team(), "d");
+    expect(screen.getByText(/After 35 minutes with nothing new a chat stops listening/)).toBeTruthy();
+    for (const text of [taskInstructions, orchestratorInstructions]) {
+      expect(text).toContain("If receive ends with Wait expired, nothing went wrong");
+      expect(text).toContain("I will send this message again");
+    }
+    expect(taskInstructions.indexOf("Wait expired")).toBeLessThan(taskInstructions.indexOf("If a call fails in any other way"));
+    expect(orchestratorInstructions).toContain("Only a message with taskReport is a report on a task");
+  });
+
+  it("warns when a tick turns a task route round", async () => {
+    const { p, user } = panel(team({
+      edges: [edge("a", "f", { tasksTo: "f" })], items: [task("accepted", { to: ["f"] })],
+    }), "f");
+    await user.click(screen.getByText("Make this another orchestrator"));
+    expect(screen.queryByText(/no longer give tasks/)).toBeNull();
+    await user.click(screen.getByRole("checkbox", { name: "Lead takes tasks" }));
+    expect(screen.getByText("Lead will no longer give tasks to this chat. 1 open task is cancelled.")).toBeTruthy();
+    expect(p.act).not.toHaveBeenCalled();
+  });
+
+  it("moves the focus into the step and back", async () => {
+    const { user } = panel(team(), "a");
+    await user.click(screen.getByRole("button", { name: "Choose chats…" }));
+    expect(screen.getByRole("list", { name: "Chats to link" }).contains(document.activeElement)).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Choose chats…" }));
+  });
+
   it("is never offered on Windows, to a muted chat or without tools", () => {
     for (const change of [{ capable: false }, { paused: true }, { pending_resume: true }]) {
       const r = panel(room({ nodes: [peer("a", change), peer("d")] }), "a");
@@ -147,6 +192,15 @@ describe("tasks", () => {
     await user.click(screen.getByRole("button", { name: "Cancel task" }));
     await user.click(screen.getByRole("button", { name: "Confirm cancel" }));
     expect(p.act).toHaveBeenCalledWith({ op: "cancel", id: "t1" });
+  });
+
+  it("names a real report, whatever a plain message claims", () => {
+    const note = (extra: Partial<Item>) => task("sent", { id: "n", kind: "note", from: "d", to: ["a"], text: "Task report · completed", ...extra });
+    const real = panel(team({ items: [note({ report: { task: "t1", state: "completed" } })] }), null, { messageSelection: 1 });
+    expect(screen.getByText(/Agent · Task report/)).toBeTruthy();
+    real.unmount();
+    panel(team({ items: [note({})] }), null, { messageSelection: 1 });
+    expect(screen.getByText(/Agent · Message/)).toBeTruthy();
   });
 
   it("keeps the reports of a finished task", () => {
@@ -193,13 +247,21 @@ describe("the state an orchestrator reads", () => {
       { ...tile, readiness: undefined }, { ...tile, lastOutputAt: undefined }, { ...tile, status: "done" as const },
       { ...tile, readiness: { ...idle, viewingUsage: true } }, { ...tile, pendingClose: true }, { ...tile, kind: "shell" as const },
       { ...tile, readiness: { ...idle, matcherIdle: false } }, // silent for minutes, yet not at its prompt
+      { ...tile, readiness: { ...idle, matcherIdle: null } }, // the matcher can't answer: the header only guesses
     ]) expect(chatState(unsure, undefined, at)).toBe("unknown");
     expect(chatState(tile, "starting", at)).toBe("unknown");
+    // What the screen itself shows still counts without the matcher.
+    expect(chatState({ ...tile, readiness: { ...idle, matcherIdle: null, running: true } }, undefined, at)).toBe("working");
+    expect(chatState({ ...tile, readiness: { ...idle, matcherIdle: null, waiting: true } }, undefined, at)).toBe("asksPerson");
   });
 });
 
 const offer: TeamOffer = {
-  ready: 1, waiting: 1, checks: 1,
+  links: [
+    { from: 0, to: 1, both: true, topic: "Team work", tasksTo: 1, state: "ready" },
+    { from: 2, to: 0, both: false, topic: "Docs review", tasksTo: null, state: "waiting" },
+    { from: 1, to: 2, both: true, topic: "Guarded", tasksTo: null, state: "checks" },
+  ],
   chats: [
     { id: "a", provider: "Claude", role: null, orchestrator: true, state: "open" },
     { id: "d", provider: "Codex", role: "Tests", orchestrator: false, state: "open" },
@@ -218,10 +280,38 @@ describe("after a restart", () => {
     expect(send.mock.calls).toEqual([[{ op: "restoreTeam" }]]);
     await user.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(send).toHaveBeenLastCalledWith({ op: "dismissTeam" });
-    rerender(<TeamRestore state={room({ team: { ...offer, ready: 0, waiting: 1 } })} nodes={nodes} act={send} busy={false} />);
+    rerender(<TeamRestore state={room({ team: { ...offer, links: [offer.links[1]] } })} nodes={nodes} act={send} busy={false} />);
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Recreate 1 link" }).disabled).toBe(true);
     rerender(<TeamRestore state={room({ team: null })} nodes={nodes} act={send} busy={false} />);
     expect(screen.queryByRole("region", { name: "Links from last time" })).toBeNull();
+  });
+
+  it("lists what the press authorizes: direction, topic and who takes tasks", () => {
+    renderUi(<TeamRestore state={room({ team: { ...offer, links: [...offer.links.slice(0, 2),
+      { from: 1, to: 2, both: true, topic: "On hold", tasksTo: null, state: "paused" }] } })} nodes={nodes} act={vi.fn()} busy={false} />);
+    const links = within(screen.getByRole("list", { name: "Links" })).getAllByRole("listitem").map((li) => li.textContent);
+    expect(links).toEqual([
+      "Lead ↔ TestsTeam workTests takes tasks from Lead",
+      "Claude chat → LeadDocs reviewWaits for a chat above",
+      "Tests ↔ Claude chatOn holdNot recreated: paused",
+    ]);
+    expect(screen.getByText("1 link was paused. Create it again yourself.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Recreate 1 of 2 links" })).toBeTruthy();
+  });
+
+  it("says that the role and tasks don't follow a Continue on", () => {
+    const tile = { id: "t", ptyId: "pty-a", status: "running" } as never;
+    useConnectRestores.setState({ byTile: { t: { workspaceId: "w", offerId: "o", account: null } } } as never);
+    const link = { id: "l", counterpart: "d", outgoing: true, both: true, topic: "Team work" };
+    const show = (team: boolean) => renderUi(<ConnectRestore ws="w" tiles={[tile]} nodes={nodes} act={vi.fn()} busy={false}
+      state={room({ restores: [{ id: "o", source: "old", target: { id: "a" }, links: [link], team }] })} />);
+    const first = show(true);
+    expect(screen.getByText(/orchestrator role and who takes tasks don’t follow/)).toBeTruthy();
+    first.unmount();
+    show(false);
+    expect(screen.getByText("Restore previous links?")).toBeTruthy();
+    expect(screen.queryByText(/don’t follow/)).toBeNull();
+    useConnectRestores.setState({ byTile: {} });
   });
 });
 
@@ -236,29 +326,26 @@ describe("in Terminals", () => {
     useWorkspaces.setState({ workspaces: [ws], activeId: ws.id });
     useUi.getState().setCenterMode(ws.id, "terminals");
     let state = first;
-    const sent: ConnectAction[] = [];
+    const sent: (ConnectAction | StateBeat)[] = [];
     const r = renderUi(<TileGrid env={env} workspace={ws} />, {
       fixtures: {
         terminal_conversations: [], ai_accounts_list: [], tile_screen_block: null,
-        connect_control: ({ action, version }: { action: ConnectAction; version: number | null }) => {
+        connect_control: ({ action, version }: { action: ConnectAction | StateBeat; version: number | null }) => {
           if (action.op === "view") return version === state.version ? null : state;
           if (action.op !== "states" && version !== state.version) throw "Connect changed.";
           sent.push(action);
+          if (action.op === "states") return null;
           if (action.op === "enable") state = { ...state, enabled: action.enabled, version: state.version + 1 };
           return state;
         },
-      { ...tile, readiness: { ...idle, matcherIdle: null } }, // the matcher can't answer: the header only guesses
       },
     });
-    // What the screen itself shows still counts without the matcher.
-    expect(chatState({ ...tile, readiness: { ...idle, matcherIdle: null, running: true } }, undefined, at)).toBe("working");
-    expect(chatState({ ...tile, readiness: { ...idle, matcherIdle: null, waiting: true } }, undefined, at)).toBe("asksPerson");
     return { ...r, sent, set: (next: Partial<ConnectState>) => { state = { ...state, ...next, version: state.version + 1 }; } };
   }
   afterEach(() => useTiles.setState({ byWorkspace: {} }));
 
   it("asks to turn Connect on before the chats come back, and does nothing alone", async () => {
-    const r = mount({ ...room({ team: { ...offer, ready: 0, waiting: 2 } }), enabled: false, version: 0, nodes: [] });
+    const r = mount({ ...room({ team: { ...offer, links: [offer.links[1]] } }), enabled: false, version: 0, nodes: [] });
     const line = await screen.findByRole("region", { name: "Connect links from last time" });
     expect(line.textContent).toContain("Connect linked 3 chats here last time.");
     expect(r.sent).toEqual([]);

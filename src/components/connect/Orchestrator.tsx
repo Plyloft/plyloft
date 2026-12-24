@@ -1,6 +1,6 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ConnectAction, ConnectState } from "../../lib/connectIpc";
-import { between, canJoinTeam, orchestratorInstructions, orchestrators, taskInstructions, tasksFrom } from "../../lib/connectTeam";
+import { approvalLimits, between, canJoinTeam, orchestratorInstructions, orchestrators, taskInstructions, tasksFrom } from "../../lib/connectTeam";
 import { isWindows } from "../../lib/platform";
 import { CopyButton } from "../CopyButton";
 import { CBtn, CheckLine, TextField } from "../ux";
@@ -19,6 +19,7 @@ type Props = {
 type Choice = { link: boolean; tasks: boolean };
 
 const LIMIT = 16;
+const WAIT = "After 35 minutes with nothing new a chat stops listening. Send its message again to restart it.";
 const chatName = (nodes: GraphNode[], id: string) => {
   const node = nodes.find((n) => n.id === id);
   if (!node) return "Former session";
@@ -44,11 +45,19 @@ function TeamStep({ peer, state, nodes, busy, act, done }: Omit<Props, "onSelect
   const stopped = rows.filter((r) => r.before.tasks && !r.tasks).map((r) => r.p.id);
   const cancelled = state.items.filter((i) => i.kind === "task" && i.from === peer.id && stopped.includes(i.to[0]) &&
     ["sent", "received", "accepted"].includes(i.status)).length;
+  // A task route runs one way. Taking tasks from here ends the other one.
+  const turned = rows.filter((r) => r.tasks && r.edge?.tasksTo === peer.id).map((r) => r.p.id);
+  const turnedTasks = state.items.filter((i) => i.kind === "task" && i.to[0] === peer.id && turned.includes(i.from) &&
+    ["sent", "received", "accepted"].includes(i.status)).length;
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    form.current?.querySelector<HTMLElement>("input:not(:disabled), button:not(:disabled)")?.focus();
+  }, []);
   const tooLong = new TextEncoder().encode(topic.trim()).length > 180;
   const change = (id: string, next: Choice) => setChoices((c) => ({ ...c, [id]: next }));
   const makes = added ? ` and create ${added} ${added === 1 ? "link" : "links"}` : "";
   return (
-    <form className="ux-connect-team" onSubmit={async (e) => {
+    <form ref={form} className="ux-connect-team" onSubmit={async (e) => {
       e.preventDefault();
       if (busy || !topic.trim() || tooLong || chosen.length > LIMIT) return;
       if (await act({
@@ -98,6 +107,12 @@ function TeamStep({ peer, state, nodes, busy, act, done }: Omit<Props, "onSelect
           Saving cancels {cancelled} open {cancelled === 1 ? "task" : "tasks"} for {list(stopped.map((id) => chatName(nodes, id)))}.
         </p>
       )}
+      {turned.length > 0 && (
+        <p className="ux-connect-panel-hint">
+          {list(turned.map((id) => chatName(nodes, id)))} will no longer give tasks to this chat.
+          {turnedTasks > 0 && ` ${turnedTasks} open ${turnedTasks === 1 ? "task is" : "tasks are"} cancelled.`}
+        </p>
+      )}
       <div className="ux-connect-actions">
         <CBtn type="button" onClick={done}>Cancel</CBtn>
         <CBtn type="submit" tone="strong" disabled={busy || !topic.trim() || tooLong || chosen.length > LIMIT}>
@@ -112,8 +127,19 @@ function TeamStep({ peer, state, nodes, busy, act, done }: Omit<Props, "onSelect
 export function OrchestratorSection({ peer, state, nodes, busy, act, onSelect, onFocus }: Props) {
   const [editing, setEditing] = useState(false);
   const [stopping, setStopping] = useState(false);
+  // The step closes under the focus. Give it back to what opened it.
+  const opener = useRef<HTMLDivElement>(null);
+  const summary = useRef<HTMLElement>(null);
+  const giveBack = useRef(false);
+  useEffect(() => {
+    if (editing || !giveBack.current) return;
+    giveBack.current = false;
+    (summary.current ?? opener.current?.querySelector<HTMLElement>("button:last-of-type"))?.focus();
+  }, [editing]);
   if (isWindows() || state.paused || !canJoinTeam(peer)) return null;
-  const step = <TeamStep peer={peer} state={state} nodes={nodes} busy={busy} act={act} done={() => setEditing(false)} />;
+  const limits = approvalLimits(state, peer.id, Date.now());
+  const done = () => { giveBack.current = true; setEditing(false); };
+  const step = <TeamStep peer={peer} state={state} nodes={nodes} busy={busy} act={act} done={done} />;
   if (peer.orchestrator) {
     const linked = state.edges.filter((e) => e.from === peer.id || e.to === peer.id)
       .map((e) => ({ edge: e, id: e.from === peer.id ? e.to : e.from }));
@@ -128,19 +154,19 @@ export function OrchestratorSection({ peer, state, nodes, busy, act, onSelect, o
           {workers.length
             ? `Takes tasks: ${list(workers.map((w) => chatName(nodes, w.id)))}.`
             : "No linked chat takes tasks yet."}
-          {" "}It sees who is working or waiting. It can’t approve for you or give permissions.
+          {" "}It sees who is working or waiting. {limits}
         </p>
         {editing ? step : (
           <>
             {others.length > 0 && (
               <p className="ux-connect-panel-hint">Not linked: {list(others.map((p) => chatName(nodes, p.id)))}.</p>
             )}
-            <div className="ux-connect-actions">
+            <div className="ux-connect-actions" ref={opener}>
               <CopyButton size="sm" label="Copy orchestrator message" announce="Orchestrator message copied" text={orchestratorInstructions} />
               <CBtn size="sm" onClick={() => onFocus([peer.id])}>Open chat</CBtn>
               <CBtn size="sm" onClick={() => { setStopping(false); setEditing(true); }}>Choose chats…</CBtn>
             </div>
-            <p className="ux-connect-panel-hint">Send the message once in this chat. Each chat that takes tasks has its own message in its details.</p>
+            <p className="ux-connect-panel-hint">Send the message once in this chat. Each chat that takes tasks has its own message in its details. {WAIT}</p>
             {stopping ? (
               <div className="ux-connect-actions" role="group" aria-label="Stop orchestrating">
                 <span className="ux-connect-panel-hint">
@@ -166,7 +192,7 @@ export function OrchestratorSection({ peer, state, nodes, busy, act, onSelect, o
         <section className="ux-connect-team" aria-label="Tasks for this chat">
           <strong>Takes tasks from {list(givers.map((p) => chatName(nodes, p.id)))}</strong>
           <p className="ux-connect-panel-hint">
-            Send this message once in the chat to allow it. The chat waits for tasks in an open turn, which uses your plan. Its own permission prompts still apply.
+            Send this message once in the chat to allow it. The chat waits for tasks in an open turn, which uses your plan. {WAIT} Its own permission prompts still apply.
           </p>
           <div className="ux-connect-actions">
             <CopyButton size="sm" label="Copy tasks message" announce="Tasks message copied" text={taskInstructions} />
@@ -181,11 +207,11 @@ export function OrchestratorSection({ peer, state, nodes, busy, act, onSelect, o
         </p>
       ))}
       <details className="ux-connect-panel-help" open={editing} onToggle={(e) => setEditing(e.currentTarget.open)}>
-        <summary>{leads.length ? "Make this another orchestrator" : "Make this the orchestrator"}</summary>
+        <summary ref={summary}>{leads.length ? "Make this another orchestrator" : "Make this the orchestrator"}</summary>
         <p>
           {leads.length
             ? `${list(leads.map((p) => chatName(nodes, p.id)))} already has this role. One orchestrator is usually enough.`
-            : "It gives tasks to the chats you choose and collects their reports. It can’t approve for you or give permissions."}
+            : `It gives tasks to the chats you choose and collects their reports. ${limits}`}
         </p>
         {editing && step}
       </details>

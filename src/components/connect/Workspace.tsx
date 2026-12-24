@@ -452,7 +452,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     overdue ? `${overdue} over 10m` : "",
     excluded ? `${excluded} outside Connect` : "",
     hasOffer ? "Restore links" : "",
-    enabled && !state.paused && state.team?.ready ? "Recreate links" : "",
+    enabled && !state.paused && state.team?.links.some((l) => l.state === "ready") ? "Recreate links" : "",
   ].filter(Boolean);
   const button = (
     <CBtn

@@ -128,7 +128,8 @@ two-way links with no delegation), `stopOrchestrating`, `states`,
 refused off macOS and ends with the launch, its conversation or Connect.
 While an orchestrator exists, the window sends `states`: one closed word per
 chat (`lib/connectTeam.ts::chatState`, from what the tile header shows). The
-room forgets each after 20 seconds, never puts them in its projection, and
+room forgets each after 20 seconds, never puts them in its projection, answers
+the beat with nothing and without touching the saved links' lock, and
 only the orchestrator's `peers` reads them, as `unknown` when stale.
 The sidecar tools `assign` and `tasks` are the orchestrator's. `assign`
 queues one item per recipient, all or none, and returns at once. The item
@@ -139,13 +140,20 @@ accepted or declined, then completed or blocked. Peer text stays untrusted
 data, and the consent to take tasks is in the message the member pastes.
 A task has 4,000 bytes, 35 minutes to be received and four hours to be
 reported. A chat holds at most 5 open tasks and an orchestrator 20.
+Task routes can't form a circle. The note made from a report carries
+`report` (`taskReport` for the agent), which only the backend sets. A reply is
+at most 48 KB, so the 64 KB socket holds it whole; longer opinions are cut.
 `connect/topology.rs` keeps the topology alone in `connect-teams.json`: the
 conversation IDs, mark, roles and links with direction, topic, who takes
-tasks and whether they had GitHub conditions. It is read once at startup and
+tasks and whether they had GitHub conditions or were paused. It is read once at startup and
 written after a change of topology, outside the room lock, never while
 quitting. Reading it opens nothing. The room offers it, matching only
 conversations identified again (Claude's session file, Codex's verified
-call), and one press makes fresh links. A conversation open twice, a paused
+call), lists every link whole, and one press makes fresh ones. What the
+member withdraws (mark, role, tick, link) also leaves the links still on
+offer. Closing one chat (`end`) forgets its links; a quit calls `quitting`
+first, so the chats it ends keep theirs. A failed write is retried apart with
+a growing wait, and once more at quit. A conversation open twice, a paused
 link and a link with GitHub conditions are never recreated by a guess.
 
 After workspace opt-in on macOS, the tile preflight probes the selected
@@ -1005,10 +1013,10 @@ The navigation sidebar and mode-switched center are the current shell. `gridVisi
 ├── connect-teams.json                               Connect orchestrator (`connect/topology.rs`): {version 1,
 │                                                            workspaces: {<ws>: {savedAt, chats[{conversation, provider,
 │                                                            orchestrator?, role?}], links[{from, to, both?, topic,
-│                                                            tasksTo?, checks?}]}}}. from/to/tasksTo are conversation
+│                                                            tasksTo?, checks?, paused?}]}}}. from/to/tasksTo are conversation
 │                                                            IDs. Topology only: no name, message, task, delegation,
 │                                                            account or folder. At most 256 KB, 50 workspaces (oldest
-│                                                            dropped), 32 chats and 64 links each. An invalid entry is
+│                                                            dropped), 32 chats and 64 links each. An invalid link is
 │                                                            dropped, a damaged or oversized file ignored and replaced
 │                                                            at the next change; one of a newer version is neither read
 │                                                            nor written. An entry goes with Turn off, Dismiss (what

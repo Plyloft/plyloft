@@ -23,37 +23,68 @@ const CHAT_STATE = {
   paused: "Muted",
 } as const;
 
+const LINK_STATE = {
+  waiting: "Waits for a chat above",
+  checks: "Not recreated: GitHub prerequisites",
+  paused: "Not recreated: paused",
+} as const;
+
 /** The links saved before Plyloft last quit. One press makes fresh ones
- *  between the conversations that are open again, and nothing by itself. */
+ *  between the conversations that are open again, and nothing by itself. The
+ *  press is the consent, so every link it makes is listed whole. */
 export function TeamRestore({ state, nodes, act, busy }: Omit<Props, "ws" | "tiles">) {
   const team = state.team;
   if (!team || state.paused) return null;
   const has = (word: keyof typeof CHAT_STATE) => team.chats.some((c) => c.state === word);
   const codex = team.chats.some((c) => c.state === "unverified" && c.provider === "Codex");
-  const total = team.ready + team.waiting;
+  const names = team.chats.map((chat, i) => {
+    const node = nodes.find((n) => n.id === chat.id);
+    if (node) return `${node.sessionNumber == null ? "" : `#${node.sessionNumber} `}${sessionName(node)}`;
+    const alike = team.chats.filter((c) => !nodes.some((n) => n.id === c.id) && c.provider === chat.provider);
+    return alike.length > 1 ? `${chat.provider} chat ${team.chats.slice(0, i + 1).filter((c) => alike.includes(c)).length}` : `${chat.provider} chat`;
+  });
+  const count = (word: string) => team.links.filter((l) => l.state === word).length;
+  const ready = count("ready");
+  const total = ready + count("waiting");
+  const kept = (n: number, one: string, many: string) => n > 0 && (
+    <span className="ux-connect-restore-note">
+      {n === 1 ? one : `${n} ${many}`} Create {n === 1 ? "it" : "them"} again yourself.
+    </span>
+  );
   return (
     <section className="ux-connect-restore" aria-label="Links from last time">
       <div className="ux-connect-restore-head">
         <strong>{state.enabled ? "Recreate the links from last time?" : "Connect linked these chats last time"}</strong>
         <div className="ux-connect-restore-actions">
           {state.enabled && total > 0 && (
-            <CBtn disabled={busy || !team.ready} onClick={() => void act({ op: "restoreTeam" })}>
-              {team.waiting && team.ready ? `Recreate ${team.ready} of ${total} links` : `Recreate ${total} ${total === 1 ? "link" : "links"}`}
+            <CBtn disabled={busy || !ready} onClick={() => void act({ op: "restoreTeam" })}>
+              {ready && ready < total ? `Recreate ${ready} of ${total} links` : `Recreate ${total} ${total === 1 ? "link" : "links"}`}
             </CBtn>
           )}
           <CBtn tone="quiet" disabled={busy} onClick={() => void act({ op: "dismissTeam" })}>Dismiss</CBtn>
         </div>
       </div>
-      <ul className="ux-connect-restore-links">
-        {team.chats.map((chat, i) => {
-          const node = nodes.find((n) => n.id === chat.id);
-          return (
-            <li key={i}>
-              <span>{[node ? sessionName(node) : chat.provider, chat.orchestrator && "Orchestrator", chat.role].filter(Boolean).join(" · ")}</span>
-              <span className="ux-connect-restore-topic">{CHAT_STATE[chat.state]}</span>
-            </li>
-          );
-        })}
+      <ul className="ux-connect-restore-links" aria-label="Chats">
+        {team.chats.map((chat, i) => (
+          <li key={i}>
+            <span>{[names[i], chat.orchestrator && "Orchestrator", chat.role].filter(Boolean).join(" · ")}</span>
+            <span className="ux-connect-restore-topic">{CHAT_STATE[chat.state]}</span>
+          </li>
+        ))}
+      </ul>
+      <ul className="ux-connect-restore-links" aria-label="Links">
+        {team.links.map((link, i) => (
+          <li key={i}>
+            <span>{names[link.from]} {link.both ? "↔" : "→"} {names[link.to]}</span>
+            <span className="ux-connect-restore-topic">{link.topic}</span>
+            {link.tasksTo != null && (
+              <span className="ux-connect-restore-topic">
+                {names[link.tasksTo]} takes tasks from {names[link.tasksTo === link.from ? link.to : link.from]}
+              </span>
+            )}
+            {link.state !== "ready" && <span className="ux-connect-restore-topic">{LINK_STATE[link.state]}</span>}
+          </li>
+        ))}
       </ul>
       <span className="ux-connect-restore-note">Until you recreate them, these chats don’t talk. Earlier messages, tasks and delegations stay closed.</span>
       {!state.enabled && <span className="ux-connect-restore-note">Enable Connect first, then reopen the chats with New → Resume….</span>}
@@ -62,11 +93,8 @@ export function TeamRestore({ state, nodes, act, busy }: Omit<Props, "ws" | "til
       )}
       {state.enabled && codex && <span className="ux-connect-restore-note">Select the Codex chat on the canvas and send it the setup message, so Connect can check its conversation.</span>}
       {has("twice") && <span className="ux-connect-restore-note">Close one of the chats that show the same conversation.</span>}
-      {team.checks > 0 && (
-        <span className="ux-connect-restore-note">
-          {team.checks === 1 ? "1 link had" : `${team.checks} links had`} GitHub prerequisites. Create {team.checks === 1 ? "it" : "them"} again yourself.
-        </span>
-      )}
+      {kept(count("checks"), "1 link had GitHub prerequisites.", "links had GitHub prerequisites.")}
+      {kept(count("paused"), "1 link was paused.", "links were paused.")}
     </section>
   );
 }
@@ -118,6 +146,7 @@ export function ConnectRestore({ ws, state, tiles, nodes, act, busy }: Props) {
           })}
         </ul>
         <span className="ux-connect-restore-note">The links start with manual decisions and no wake permission. Earlier requests and decisions remain closed.</span>
+        {offer.team && <span className="ux-connect-restore-note">The orchestrator role and who takes tasks don’t follow. Choose them again in the chat’s details.</span>}
         {waiting && <span className="ux-connect-restore-note">Wait for Claude to finish opening the conversation, or ask it to list its Connect peers.</span>}
       </section>
     );

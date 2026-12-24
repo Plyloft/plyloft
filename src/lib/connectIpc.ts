@@ -59,6 +59,8 @@ export interface Item {
   status:
     "waiting" | "manual" | "approved" | "rejected" | "cancelled" | "expired" | "uncertain" | "sent" | "read" |
     "received" | "accepted" | "completed" | "blocked" | "declined";
+  /** Set by Plyloft on a report about a task, never by the text itself. */
+  report?: { task: string; state: "completed" | "blocked" | "declined" } | null;
   reviews: { by: string; origin?: "agent" | "member"; approve: boolean; text: string }[];
   received: string[];
   notices?: Record<string, "sent" | "unavailable">;
@@ -74,6 +76,8 @@ export interface RestoreOffer {
   target?: { id: string } | null;
   id: string;
   source: string;
+  /** The source was an orchestrator or a link carried tasks. Not restored. */
+  team?: boolean;
   links: { requirements?: Requirement[]; id: string; counterpart: string; outgoing: boolean; both: boolean; topic: string }[];
 }
 
@@ -81,9 +85,10 @@ export interface RestoreOffer {
 export interface TeamOffer {
   chats: { id: string | null; provider: string; role: string | null; orchestrator: boolean;
     state: "open" | "unverified" | "missing" | "twice" | "paused" }[];
-  ready: number;
-  waiting: number;
-  checks: number;
+  /** Every link the press would make, and those it wouldn't. `from`, `to` and
+   *  `tasksTo` are places in `chats`. */
+  links: { from: number; to: number; both: boolean; topic: string; tasksTo: number | null;
+    state: "ready" | "waiting" | "checks" | "paused" }[];
 }
 
 export interface ConnectState {
@@ -107,6 +112,8 @@ export interface ConnectState {
   items: Item[];
 }
 
+export type StateBeat = { op: "states"; states: Record<string, ChatState> };
+
 export type ConnectAction =
   | { op: "view" }
   | { op: "names"; names: Record<string, string | null> }
@@ -119,7 +126,6 @@ export type ConnectAction =
   | { op: "wake"; id: string; enabled: boolean }
   | { op: "orchestrate"; id: string; topic: string; links: { id: string; tasks: boolean }[] }
   | { op: "stopOrchestrating"; id: string }
-  | { op: "states"; states: Record<string, ChatState> }
   | { op: "restoreTeam" | "dismissTeam" }
   | { op: "enable"; enabled: boolean }
   | { op: "trial"; id: string; version: string }
@@ -135,12 +141,18 @@ export function connectControl(
   action: { op: "view" },
   version: number | null,
 ): Promise<ConnectState | null>;
+/** A state beat has no answer: the room it would return can be large. */
+export function connectControl(
+  workspaceId: string,
+  action: StateBeat,
+  version: null,
+): Promise<null>;
 export function connectControl(
   workspaceId: string,
   action: ConnectAction,
   version: number | null,
 ): Promise<ConnectState>;
-export function connectControl(workspaceId: string, action: ConnectAction, version: number | null) {
+export function connectControl(workspaceId: string, action: ConnectAction | StateBeat, version: number | null) {
   return invoke<ConnectState | null>("connect_control", { workspaceId, action, version });
 }
 
