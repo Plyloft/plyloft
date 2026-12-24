@@ -3,6 +3,7 @@ import { RuleEditor, WorkDetails, describeRule, validRules } from "./Prerequisit
 import { Icon } from "../ux/Icon";
 import { linkPaused, type ConnectAction, type ConnectState } from "../../lib/connectIpc";
 import { exchangeWaits, isOutstanding, outstanding, summarizeWaits, requestAge } from "../../lib/connectActivity";
+import { isWindows } from "../../lib/platform";
 import { CopyButton } from "../CopyButton";
 import { CBtn, CheckLine, Select, TextField } from "../ux";
 import type { GraphNode, LinkPreview } from "./Graph";
@@ -210,6 +211,16 @@ function ManualSession({ peer, state, act, busy }: { peer: Peer } & Pick<Props, 
   const version = peer.version;
   const optedIn = !!version && state.trials?.[peer.provider] === version;
   const eligible = !!version && peer.trialAvailable && !optedIn;
+  // No chat opened here can have the tools: never send the person to open another.
+  if (isWindows()) {
+    return (
+      <div className="ux-connect-manual-copy">
+        <p className="ux-connect-panel-hint">
+          On Windows, Connect works by copy and paste. Link this chat, prepare a request, then paste it in the other chat. Automatic exchange is only available on Mac.
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="ux-connect-manual-copy">
       <p className="ux-connect-panel-hint">
@@ -1472,7 +1483,7 @@ export function ConnectPanel(props: Props) {
       )}
       {state.enabled && !state.paused && (
         <footer className="ux-connect-session-status" aria-label="Session status">
-          <span>{state.nodes.length ? `Tools ready · ${readyCount}/${state.nodes.length}` : "No sessions"}</span>
+          <span>{!state.nodes.length ? "No sessions" : isWindows() ? "Manual copy" : `Tools ready · ${readyCount}/${state.nodes.length}`}</span>
           {readyCount > 0 && (
             <span title={listeners.length ? listeners.map(n => name(nodes, n.id)).join(", ") : "No chat is waiting for a message"}>
               Listening · {listeners.length}

@@ -561,8 +561,12 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
             <h2>Connect your terminals</h2>
             <p>Let chats exchange updates and ask each other for reviews in this workspace.</p>
             <ol>
-              <li><strong>Open two chats</strong> with New after enabling Connect. Chats already open stay in manual mode.</li>
-              <li><strong>Select each chat</strong> on the canvas. Follow its setup instructions until both show Tools ready.</li>
+              {isWindows() ? (
+                <li><strong>Open two chats</strong> with New. You copy each message and paste it in the other chat.</li>
+              ) : (<>
+                <li><strong>Open two chats</strong> with New after enabling Connect. Chats already open stay in manual mode.</li>
+                <li><strong>Select each chat</strong> on the canvas. Follow its setup instructions until both show Tools ready.</li>
+              </>)}
               <li><strong>Drag + to the other chat.</strong> Choose a topic, direction and who can approve. Save the link.</li>
             </ol>
             <p className="ux-connect-intro-note">
@@ -572,7 +576,9 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
             <CBtn tone="accent" disabled={busy} onClick={() => void act({ op: "enable", enabled: true })}>
               Enable Connect here
             </CBtn>
-            <p className="ux-connect-intro-note">Connect tools need a compatible version of Claude Code or Codex on Mac. Select a manual chat on the canvas to see its version and options.</p>
+            <p className="ux-connect-intro-note">{isWindows()
+              ? "Automatic exchange between chats is only available on Mac."
+              : "Connect tools need a compatible version of Claude Code or Codex on Mac. Select a manual chat on the canvas to see its version and options."}</p>
             <p className="ux-connect-one-off"><strong>Sharing one answer?</strong> Use Compare to select or edit a reply before passing it between Claude and Codex. No link needed.</p>
           </div>
         ) : (

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ConnectPanel } from "../components/connect/Panel";
 import type { GraphNode } from "../components/connect/Graph";
 import type { ConnectState, Item } from "../lib/connectIpc";
+import { setPlatformForTests } from "../lib/platform";
 import { act, fireEvent, renderUi, screen, within } from "./render";
 
 const nodes: GraphNode[] = [
@@ -852,6 +853,20 @@ describe("Connect version trials", () => {
     expect(screen.queryByRole("button", { name: "Try this version…" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Copy setup message" })).toBeNull();
     expect(p.onFocus).not.toHaveBeenCalled();
+  });
+
+  it("on Windows says it works by copy and paste, and asks for no other chat or version", () => {
+    setPlatformForTests("windows");
+    try {
+      const p = props({ state: manual("0.179.2", true) });
+      renderUi(<ConnectPanel {...p} />);
+      expect(screen.getByText(/On Windows, Connect works by copy and paste/)).toBeTruthy();
+      expect(screen.queryByText(/open another chat|Open a supported chat/)).toBeNull();
+      expect(screen.queryByText(/Tools ready ·/)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Try this version…" })).toBeNull();
+    } finally {
+      setPlatformForTests(null);
+    }
   });
 
   it("explains unknown or ineligible versions and offers no trial for them", () => {
