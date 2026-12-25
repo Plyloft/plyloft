@@ -2800,6 +2800,12 @@ function forgetScreens(): void {
   screensShownNo = screensReadNo;
 }
 
+/** 1.186.0: when a read last answered. */
+let screensReadAt = 0;
+export function builderScreensReadAt(): number {
+  return screensReadAt;
+}
+
 /** The last screen read of `key`'s session, unless a terminal here shows it. */
 export function builderScreenOf(key: string): BuilderSessionScreen | null {
   return screens.get(key) ?? null;
@@ -2823,6 +2829,7 @@ export function refreshBuilderScreens(): Promise<boolean> {
         screensShownNo = no;
         screens = new Map((list ?? []).map((s) => [s.key, s]));
         screensReadFailing = false;
+        screensReadAt = Date.now();
         useBuilderScreensRead.setState((s) => ({ n: s.n + 1 }));
         flushHiddenHeld();
       }

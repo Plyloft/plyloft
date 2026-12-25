@@ -4,7 +4,7 @@ import { useSettings } from "./settingsStore";
 import { useTiles } from "./tileStore";
 import { useBuilder } from "./builderStore";
 import { useKanban } from "./kanbanStore";
-import { seenBuildersNow, useHiddenBuilders } from "./sessionStates";
+import { buildersForNews, useHiddenBuilders } from "./sessionStates";
 import {
   EMPTY_TRACKER,
   sessionsToNotify,
@@ -38,7 +38,7 @@ export function createWaitingNotifier(): (now: number) => void {
     const tiles = useTiles.getState().byWorkspace;
     const ended = turnsEnded({
       tilesByWorkspace: tiles,
-      builders: seenBuildersNow(),
+      builders: buildersForNews(now),
       cardTitle: (ws, id) => kanban[ws]?.cards.find((c) => c.id === id)?.title ?? null,
       now,
     });

@@ -94,6 +94,8 @@ export interface OffScreenSession {
   lastOutputAt: number | null;
   rows?: readonly string[];
   contentChangedAt?: number | null;
+  /** The read after which that content was seen to change; null: not yet. */
+  contentChangedAfter?: number | null;
 }
 
 export interface OffScreenJudgement {

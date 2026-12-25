@@ -8,7 +8,8 @@ import { sessionRows } from "../lib/sessionRows";
 import { turnsEnded } from "../lib/waitingNotify";
 import { refreshBuilderScreens, setBuilderObserved, useBuilder } from "../store/builderStore";
 import { useKanban } from "../store/kanbanStore";
-import { STALE_MS, seenBuildersNow, sessionStatesNow, startSessionStates, updateHiddenBuilders } from "../store/sessionStates";
+import { sessionsToNotify, EMPTY_TRACKER, type WaitingTracker } from "../lib/waitingNotify";
+import { STALE_MS, buildersForNews, seenBuildersNow, sessionStatesNow, startSessionStates, updateHiddenBuilders } from "../store/sessionStates";
 
 const RULE = "─".repeat(40);
 const BOX = [RULE, "❯", RULE, "  ⏵⏵ auto mode on (shift+tab to cycle)"];
@@ -64,7 +65,8 @@ describe.each([["never opened here", false], ["closed mid-turn", true]])("a card
     expect(row()).toBe("Claude · your turn");
     expect(inbox()).toEqual(["stopped"]);
     expect(turnsEnded({ tilesByWorkspace: {}, builders: seenBuildersNow(), cardTitle: () => "T", now: Date.now() })).toHaveLength(1);
-    await screenIs(NO_PROOF);
+    // Its content was seen to change since.
+    await screenIs(NO_PROOF, 60_000, { contentChangedAfter: Date.now() - 61_000 });
     expect(state().kind).toBe("unknown");
     expect(row()).toBe("Claude · session open");
     expect(inbox()).toEqual([]);
@@ -114,4 +116,85 @@ it("with the card closed a message shows on its row, and goes at the next empty 
   await screenIs(ENDED);
   await vi.waitFor(() => expect(tauri().callsOf("pty_write")).toHaveLength(1));
   expect(row()).not.toContain("waiting");
+});
+
+describe("a turn already over is no news", () => {
+  let tracker: WaitingTracker = EMPTY_TRACKER;
+  const notified = (now = Date.now()) => {
+    const ended = turnsEnded({ tilesByWorkspace: {}, builders: buildersForNews(now), cardTitle: () => "T", now });
+    const { notify, next } = sessionsToNotify(tracker, ended, null, now);
+    tracker = next;
+    return notify.length;
+  };
+  const atYourTurn = () => {
+    useBuilder.getState().attach("c1", "ws", "pty1", "claude");
+    setBuilderObserved("c1", true);
+    useBuilder.getState().markOutput("c1");
+    useBuilder.getState().markPromptBox("c1", true, true, false, true);
+    return state().since;
+  };
+  const first = { contentChangedAt: Date.now(), contentChangedAfter: null };
+  beforeEach(() => {
+    tracker = EMPTY_TRACKER;
+  });
+
+  it.each([["with its done line", ENDED], ["without it", NO_PROOF]])("closing its card, %s", async (_n, rows) => {
+    const since = atYourTurn();
+    expect(notified()).toBe(0);
+    setBuilderObserved("c1", false);
+    // Leaving the terminal made Claude print, and it is the first reading.
+    await screenIs(rows, 0, { ...first, contentChangedAt: Date.now() });
+    expect(state()).toEqual({ kind: "yourTurn", since });
+    expect(notified()).toBe(0);
+    await screenIs(rows, 0, { ...first, contentChangedAt: Date.now() });
+    expect(state().since).toBe(since);
+    expect(notified()).toBe(0);
+  });
+
+  it("the computer waking up", async () => {
+    const since = atYourTurn();
+    setBuilderObserved("c1", false);
+    await screenIs(ENDED, 60_000, { contentChangedAfter: 5 });
+    notified();
+    const woke = Date.now() + 3 * 60_000;
+    // Before any answer: nothing is known, and nothing is news.
+    expect(sessionStatesNow(woke)["builder:c1"].kind).toBe("unknown");
+    expect(seenBuildersNow(woke).c1).toBeUndefined();
+    expect(notified(woke)).toBe(0);
+    updateHiddenBuilders(woke);
+    expect(notified(woke)).toBe(0);
+    // The first reading after the gap counts the content as changed now.
+    await screenIs(ENDED, 0, { contentChangedAfter: 5 });
+    expect(state()).toEqual({ kind: "yourTurn", since });
+    expect(notified()).toBe(0);
+  });
+
+  it("a session read as not known stays so on waking, never at work", async () => {
+    await screenIs(NO_PROOF, 60_000, { contentChangedAfter: 5 });
+    expect(state().kind).toBe("unknown");
+    await screenIs(NO_PROOF, 0, { contentChangedAfter: 5 });
+    expect(state().kind).toBe("unknown");
+  });
+
+  it("a turn that ran since is news", async () => {
+    const since = atYourTurn();
+    setBuilderObserved("c1", false);
+    await screenIs(ENDED, 0, first);
+    notified();
+    await screenIs(RUNNING, 0, { contentChangedAfter: Date.now() });
+    expect(state().kind).toBe("working");
+    expect(notified()).toBe(0);
+    await screenIs(ENDED, 60_000, { contentChangedAfter: Date.now() + 1 });
+    expect(state().kind).toBe("yourTurn");
+    expect(state().since).not.toBe(since);
+    expect(notified()).toBe(1);
+  });
+});
+
+it("a working session is never your turn because the readings stopped", async () => {
+  await screenIs(RUNNING, 500);
+  expect(state().kind).toBe("working");
+  const later = Date.now() + STALE_MS + 1;
+  expect(seenBuildersNow(later).c1).toBeUndefined();
+  expect(sessionStatesNow(later)["builder:c1"].kind).toBe("unknown");
 });
