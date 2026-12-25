@@ -104,34 +104,54 @@ export interface OffScreenJudgement {
 
 const seconds = (ms: number) => `${Math.round(Math.max(0, ms) / 1000)}s`;
 
-export function offScreenJudgement(s: OffScreenSession, now: number): OffScreenJudgement {
-  if (s.exited) return { state: null, why: "its process ended" };
-  const byOutput = (said: string): OffScreenJudgement => {
-    if (s.lastOutputAt != null && now - s.lastOutputAt < OFF_SCREEN_WORKING_MS) {
-      return { state: "working", why: `${said}, printed ${seconds(now - s.lastOutputAt)} ago` };
-    }
-    return { state: null, why: `${said}, nothing printed for 2 minutes` };
-  };
-  if (!Array.isArray(s.rows)) return byOutput("screen not read");
+/** What the screen proves, for every surface; `offScreenJudgement` is the
+ *  quit's more careful reading of the same. Null: its process ended. */
+export interface OffScreenState {
+  state: "working" | "asks" | "yourTurn" | "unknown";
+  /** When the rows above its composer last changed; null when not known. */
+  since: number | null;
+  /** States and times only, never screen text. */
+  why: string;
+}
+
+export function offScreenState(s: OffScreenSession, now: number): OffScreenState | null {
+  if (s.exited) return null;
+  const since = s.contentChangedAt ?? null;
+  const unknown = (why: string): OffScreenState => ({ state: "unknown", since, why });
+  if (!Array.isArray(s.rows)) return unknown("screen not read");
   const read = readBuilderScreen(s.vendor ?? "", s.rows);
-  if (read === null) return byOutput("nothing drawn");
-  if (read === "asking") return { state: "waiting", why: "a question in view" };
+  if (read === null) return unknown("nothing drawn");
+  if (read === "asking") return { state: "asks", since, why: "a question in view" };
   // A first reading counts as a change now.
-  const quiet = s.contentChangedAt == null ? 0 : Math.max(0, now - s.contentChangedAt);
+  const quiet = since == null ? 0 : Math.max(0, now - since);
+  const working = (why: string): OffScreenState => ({ state: "working", since, why });
   if (read === "running") {
-    if (quiet < OFF_SCREEN_HUNG_MS) return { state: "working", why: `turn running, screen changed ${seconds(quiet)} ago` };
-    return byOutput(`turn line unchanged for ${seconds(quiet)}`);
+    if (quiet < OFF_SCREEN_HUNG_MS) return working(`turn running, screen changed ${seconds(quiet)} ago`);
+    return unknown(`turn line unchanged for ${seconds(quiet)}`);
   }
   const shape = read === "idle" ? "at its prompt" : "screen not recognised";
-  if (quiet < OFF_SCREEN_SETTLE_MS) return { state: "working", why: `${shape}, screen changed ${seconds(quiet)} ago` };
-  // Review MF1: nothing only with proof the turn ended — its own done line
-  // last above the composer — and no byte for as long. Else 1.176.2's rule.
+  if (quiet < OFF_SCREEN_SETTLE_MS) return working(`${shape}, screen changed ${seconds(quiet)} ago`);
+  // Review MF1: over only with proof the turn ended — its own done line last
+  // above the composer — and no byte for as long. Else 1.176.2's rule.
   const printed = s.lastOutputAt == null ? Infinity : now - s.lastOutputAt;
   if (read === "idle" && turnDoneAboveComposer(s.vendor ?? "", settledTail(s.rows, SCAN_ROWS).join("\n"))) {
-    if (printed >= OFF_SCREEN_SETTLE_MS) return { state: null, why: `turn over, screen unchanged for ${seconds(quiet)}` };
-    return { state: "working", why: `turn over, but printed ${seconds(printed)} ago` };
+    if (printed >= OFF_SCREEN_SETTLE_MS) return { state: "yourTurn", since, why: `turn over, screen unchanged for ${seconds(quiet)}` };
+    return working(`turn over, but printed ${seconds(printed)} ago`);
   }
-  return byOutput(`${read === "idle" ? "at its prompt with no turn-done line" : shape}, screen unchanged for ${seconds(quiet)}`);
+  return unknown(`${read === "idle" ? "at its prompt with no turn-done line" : shape}, screen unchanged for ${seconds(quiet)}`);
+}
+
+export function offScreenJudgement(s: OffScreenSession, now: number): OffScreenJudgement {
+  const seen = offScreenState(s, now);
+  if (!seen) return { state: null, why: "its process ended" };
+  if (seen.state === "asks") return { state: "waiting", why: seen.why };
+  if (seen.state === "working") return { state: "working", why: seen.why };
+  if (seen.state === "yourTurn") return { state: null, why: seen.why };
+  // Not known: a quit counts it as at work while it printed lately.
+  if (s.lastOutputAt != null && now - s.lastOutputAt < OFF_SCREEN_WORKING_MS) {
+    return { state: "working", why: `${seen.why}, printed ${seconds(now - s.lastOutputAt)} ago` };
+  }
+  return { state: null, why: `${seen.why}, nothing printed for 2 minutes` };
 }
 
 export function offScreenQuitState(s: OffScreenSession, now: number): "working" | "waiting" | null {

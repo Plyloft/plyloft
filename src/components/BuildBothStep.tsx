@@ -24,14 +24,15 @@ import {
 } from "../lib/buildBoth";
 import { DiffFiles } from "./CardReviewPanel";
 import { shownLaneKey, useBuildBoth } from "../store/buildBothStore";
-import { builderResumedIdle, useBuilder } from "../store/builderStore";
+import { useBuilder } from "../store/builderStore";
 import { actorStateWords, laneActor, type ActorWords } from "../lib/sessionActor";
 import { TRUST_LABEL, trustHelper } from "../lib/trustQuestion";
 import { sessionBlockHeadline, sessionBlockSentence } from "../lib/sessionBlock";
 import { FINISH_AGAIN_LABEL, FINISH_BUSY_LABEL, FINISH_LABEL, resumeFailedHelper } from "../lib/cardLifecycle";
 import { ago } from "../lib/cardPage";
 import { confirmSheet } from "../store/confirmStore";
-import { earlyFinishSheet } from "../lib/finishAndCheck";
+import { UnsentMessages } from "./UnsentMessages";
+import { finishSheetNow } from "../store/finishAndCheck";
 import { BuilderSession } from "./BuilderSession";
 import { WorktreeSetupNote } from "./BuilderRunStep";
 import { CBtn, Callout, Details, Segmented, Sheet, StateWord } from "./ux";
@@ -45,7 +46,7 @@ import { MarkdownText } from "./MarkdownText";
  *  as the card's own Builder's does (`earlyFinishSheet`); Esc and Enter keep
  *  it working. */
 async function finishLane(workspaceId: string, cardId: string, lane: BuildLaneId): Promise<void> {
-  const sheet = earlyFinishSheet(useBuilder.getState().byCard[laneKey(cardId, lane)], Date.now(), builderResumedIdle(laneKey(cardId, lane)));
+  const sheet = finishSheetNow(laneKey(cardId, lane));
   if (sheet && !(await confirmSheet(sheet))) return;
   await useBuildBoth.getState().done(workspaceId, cardId, lane);
 }
@@ -97,6 +98,7 @@ export function BuildBothStep({ card }: { card: KanbanCard }) {
           ? " One build ended without a result: the other is the one to pick."
           : ` Press ${FINISH_LABEL} on each when it's finished; the Reviewer then compares the two, and you pick the one the card continues with.`}
       </p>
+      <UnsentMessages card={card} />
       <Segmented<BuildLaneId>
         label="Build"
         value={shown}

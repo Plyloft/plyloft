@@ -616,6 +616,7 @@ fn mark_card_queued(
     // missing card stays a silent no-op, as the old `if let Some` was.
     match kanban.with_card(workspace_id, card_id, |card| {
         card.verify_status = VerifyStatus::Queued;
+        crate::undelivered_checks::forget(card);
         Ok(())
     }) {
         Ok(()) => Ok(()),
@@ -1315,6 +1316,12 @@ fn persist_outcome(
     // v1.33.0: atomic single-card RMW. Was `load()` + whole-board `save()`.
     let saved = kanban.with_card(&job.workspace_id, &job.card_id, |card| {
         card.verify_status = if newer { VerifyStatus::Queued } else { status };
+        // In the same write as the result: a crash leaves both or neither.
+        if newer {
+            crate::undelivered_checks::forget(card);
+        } else {
+            crate::undelivered_checks::record(card, &entry);
+        }
         card.verify_history.push(entry);
         while card.verify_history.len() > MAX_VERIFY_HISTORY {
             card.verify_history.remove(0);
@@ -2598,6 +2605,8 @@ mod tests {
                 crate::kanban::KanbanColumnId::InProgress,
             );
             card.verify_status = VerifyStatus::Queued;
+            card.builder =
+                Some(serde_json::from_str(r#"{"vendor":"claude","ptyId":"p","snapshots":[]}"#).unwrap());
             kanban.save("ws", vec![card]).unwrap();
             let registry = VerifyRegistry::default();
             registry.set_inflight_for_test("ws", "c", false);
@@ -2622,6 +2631,8 @@ mod tests {
             assert_eq!(saved.verify_status, VerifyStatus::Queued);
             assert_eq!(saved.verify_history.last().unwrap().status, status);
             assert_eq!(settled_status(saved.verify_status, false), VerifyStatus::None, "after a quit here");
+            // 1.186.0: nor is it told to the Builder.
+            assert_eq!(saved.builder.unwrap().undelivered_checks, None);
 
             // The first is gone; the second's own result stands.
             let second = {

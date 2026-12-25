@@ -1497,6 +1497,14 @@ with unsaved changes asks first: **Save and close**, **Don't save** or
 lost: files with unsaved changes (**Save all and quit**), or a Claude or
 Codex session in the middle of a turn.
 
+**Messages that wait.** Plyloft gives a Builder its messages, such as your
+line comments, only at its empty prompt. Until then the session's row in the
+sidebar says "1 message waiting". If Plyloft closes first, the message isn't
+lost: the card shows it, and the **Inbox** says so. Press **Send** once the
+Builder is at its prompt, **Copy** to paste it yourself, or **Discard**.
+Plyloft never sends it by itself after a restart. The result of the checks
+works the same way.
+
 **Done and the archive.** A card reaches **Done** when it ships; dragging a
 card onto Done doesn't move it ("Done fills when a card ships"). To put a
 card away without shipping it, drag it onto **Archived** at the bottom of

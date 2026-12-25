@@ -67,6 +67,7 @@ import { showPlanRefusal } from "./planPrompts";
 import { effectiveBuilderVendor, resumeFoundNothing } from "../lib/cardPage";
 import { missingBranchOf } from "../lib/projectSetup";
 import { resumedWithoutTurn } from "../lib/sessionActor";
+import { noteOrigin } from "../lib/heldOrigins";
 import { boundedStartApplies } from "../lib/firstCardGuide";
 import { effectiveBuilderPermissions, type BuilderPermissions } from "../lib/builderPermissions";
 import { startRefusal, vendorReadiness, VENDOR_NAME } from "../lib/vendorReadiness";
@@ -114,6 +115,8 @@ import { sameSessionBlocks, sessionBlocksFrom, type SessionBlocks } from "../lib
 import { builderSessionGone } from "../lib/needsYou";
 import { cardIdOfSessionKey, noChecksSetUp } from "../lib/buildBoth";
 import { builderSessionScreens, type BuilderSessionScreen } from "../lib/builderScreensIpc";
+import { readBuilderScreen } from "../lib/builderScreenState";
+import { builderVerdictCopied } from "../lib/undeliveredIpc";
 import { workSavedToastWords } from "../lib/finishAndCheck";
 import type { ShipMode } from "../lib/shipVia";
 import {
@@ -540,6 +543,8 @@ function flushHeld(cardId: string, idle: boolean | null): void {
   const flush = idle !== false && !draftInTheWay(cardId, rt) && !writeUnderWay(rt.ptyId);
   let toFlush: string[] = [];
   let flushed: ReturnType<HeldMessageWaiters["take"]> | null = null;
+  // Known as on their way before they leave the queue.
+  if (flush && rt.pending.length > 0) flushingTexts.set(cardId, rt.pending);
   useBuilder.setState((s) => {
     const cur = s.byCard[cardId];
     if (!cur) return s;
@@ -561,10 +566,14 @@ function flushHeld(cardId: string, idle: boolean | null): void {
   if (flush) stopHeldValve(cardId);
   if (toFlush.length > 0) {
     const attempt = writePaste(rt.ptyId, toFlush.join("\n\n")).then(
-      () => flushed?.(),
+      () => {
+        messagesTaken(cardId, toFlush);
+        flushed?.();
+      },
       (e) => {
         // 1.184.2: the screen read at the write isn't the empty prompt:
         // nothing was typed, so they wait again, in front.
+        flushingTexts.delete(cardId);
         if (isBoxNotFree(e) && holdAgain(cardId, rt.ptyId, toFlush, since)) {
           flushed?.putBack();
           return;
@@ -575,7 +584,9 @@ function flushHeld(cardId: string, idle: boolean | null): void {
     );
     flushing.set(cardId, attempt);
     void attempt.finally(() => {
-      if (flushing.get(cardId) === attempt) flushing.delete(cardId);
+      if (flushing.get(cardId) !== attempt) return;
+      flushing.delete(cardId);
+      flushingTexts.delete(cardId);
     });
   }
 }
@@ -583,6 +594,21 @@ function flushHeld(cardId: string, idle: boolean | null): void {
 /** 1.184.2: each card's held messages on their way into the session now, out of
  *  `pending` meanwhile. */
 const flushing = new Map<string, Promise<void>>();
+const flushingTexts = new Map<string, string[]>();
+
+/** 1.186.0: Plyloft's messages a session hasn't taken yet: held for its
+ *  prompt, or on their way. */
+export function untakenMessages(cardId: string): string[] {
+  return [...(flushingTexts.get(cardId) ?? []), ...(useBuilder.getState().byCard[cardId]?.pending ?? [])];
+}
+let messagesTaken: (cardId: string, texts: readonly string[]) => void = () => {};
+/** `heldMessages.ts`: messages that went in, or that the person took. */
+export function onMessagesTaken(told: typeof messagesTaken): void {
+  messagesTaken = told;
+}
+export function heldMessageCount(): number {
+  return Object.keys(useBuilder.getState().byCard).reduce((n, key) => n + untakenMessages(key).length, 0);
+}
 
 /** 1.184.2: messages the session's screen didn't take go back in front of
  *  what is held for its prompt. False when that session is gone. */
@@ -698,6 +724,7 @@ export async function takeWaitingMessage(workspaceId: string, cardId: string, te
     return cur ? { byCard: { ...s.byCard, [cardId]: { ...cur, pending: rest, boxUnread: rest.length > 0 && cur.boxUnread } } } : s;
   });
   if (rest.length === 0) stopHeldValve(cardId);
+  messagesTaken(cardId, pending.slice(from, to));
   heldWaiters.take(cardId, pending.slice(from, to))(new CopiedByHand());
   return true;
 }
@@ -1600,6 +1627,7 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
     const hold = (front = false) => {
       // As `Back to the Builder` holds its message: the flush of the held
       // messages settles this wait, and a session that ends first rejects it.
+      noteOrigin(cardId, text, key ?? "notice");
       const held = heldWaiters.wait(cardId, text);
       set((s) => {
         const cur = s.byCard[cardId];
@@ -2373,6 +2401,9 @@ export function setBuilderObserved(cardId: string, observed: boolean): void {
   const count = (observedHosts.get(cardId) ?? 0) + (observed ? 1 : -1);
   if (count > 0) observedHosts.set(cardId, count);
   else observedHosts.delete(cardId);
+  // 1.186.0: a card just closed is read at once, not at the next poll.
+  if (observed && count === 1) useBuilderScreensRead.setState((s) => ({ n: s.n + 1 }));
+  else if (count === 0 && useBuilder.getState().byCard[cardId]) readHiddenScreensAgain();
 }
 
 /** The running self-check wants the whole screen scanned for its
@@ -2427,6 +2458,51 @@ export function noteFixRoundSent(cardId: string, kind: "findings" | "checks" | "
   });
 }
 
+/** The session the card itself names and whether a message of Plyloft's may go
+ *  in by itself now; null when none is open here. With no terminal showing it,
+ *  the backend's last look at its screen says so. */
+export function sessionForMessage(workspaceId: string, cardId: string): { ptyId: string; idle: boolean; draft: boolean } | null {
+  const rt = useBuilder.getState().byCard[cardId];
+  const onCard = cardInWorkspace(useKanban.getState().byWorkspace, workspaceId, cardId)?.builder?.ptyId;
+  if (!rt || !onCard || rt.ptyId !== onCard) return null;
+  const screen = isBuilderObserved(cardId) ? null : builderScreenOf(cardId);
+  const atPrompt = isBuilderObserved(cardId)
+    ? rt.promptBoxIdle === true
+    : screen == null
+      ? // Not read yet: what its terminal last said, and the write looks again.
+        rt.promptBoxIdle === true
+      : !screen.exited && readBuilderScreen(screen.vendor, screen.rows ?? []) === "idle";
+  // 1.172.0 E2: Codex's transcript search open over the composer is
+  // not a prompt to type into — the message waits until it is closed.
+  // 1.184.2: after the messages that already wait, as every other sender.
+  const idle = atPrompt && rt.pending.length === 0 && rt.boxRefused !== true && overlayOpenNow(cardId) !== true && !draftInTheWay(cardId, rt);
+  return { ptyId: rt.ptyId, idle, draft: rt.composerDraft === true };
+}
+
+/** Whether that session takes it, on its screen of this moment. */
+export async function sessionTakesMessage(cardId: string, ptyId: string): Promise<boolean> {
+  const deps = freeBoxDeps(cardId, ptyId);
+  const seen = writeUnderWay(ptyId) ? null : await deps.read();
+  if (seen && !deps.held() && noDraft(cardId, ptyId)(seen, deps.shown())) return true;
+  boxWasNotFree(cardId);
+  return false;
+}
+
+/** 1.186.0: a live session whose card was never opened here has no runtime,
+ *  so nothing could be sent to it: give it one, as its terminal would. */
+export function ensureBuilderRuntime(card: Pick<KanbanCard, "id" | "workspaceId" | "builder">): void {
+  const b = card.builder;
+  if (!b?.ptyId || useBuilder.getState().byCard[card.id]) return;
+  useBuilder.getState().attach(card.id, card.workspaceId, b.ptyId, b.vendor);
+  useBuilder.setState((s) => ({ byCard: { ...s.byCard, [card.id]: { ...s.byCard[card.id], startedAt: b.startedAt } } }));
+}
+
+function noteVerdictCopied(workspaceId: string, cardId: string, at: number, copied: boolean): void {
+  void builderVerdictCopied(workspaceId, cardId, at, copied)
+    .then(() => useKanban.getState().loadFromDisk(workspaceId, true))
+    .catch((e) => console.warn("builder: the copied review wasn't recorded on the card", e));
+}
+
 /** GH #135: what `lib/verdictDelivery.ts` needs of this store, the card
  *  and the backend. The coordinator holds the rules; this holds nothing
  *  but the wiring, so the rules are unit-tested without Tauri. */
@@ -2444,30 +2520,22 @@ function verdictDeps(workspaceId: string, cardId: string): VerdictDeliveryDeps {
     // one, and `verdictOwed` matches a delivery against the card's: a
     // write recorded against the other would look, once the card caught
     // up, like a session that already had a verdict it never got.
-    session: () => {
-      const rt = useBuilder.getState().byCard[cardId];
-      const onCard = cardInWorkspace(useKanban.getState().byWorkspace, workspaceId, cardId)?.builder
-        ?.ptyId;
-      if (!rt || !onCard || rt.ptyId !== onCard) return null;
-      // 1.172.0 E2: Codex's transcript search open over the composer is
-      // not a prompt to type into — the verdict waits until it is closed.
-      // 1.184.2: after the messages that already wait, as every other sender.
-      return { ptyId: rt.ptyId, idle: rt.promptBoxIdle === true && rt.pending.length === 0 && rt.boxRefused !== true && overlayOpenNow(cardId) !== true && !draftInTheWay(cardId, rt), draft: rt.composerDraft === true };
-    },
+    session: () => sessionForMessage(workspaceId, cardId),
     write: (ptyId, text) => writePaste(ptyId, text),
-    ready: async (ptyId) => {
-      const deps = freeBoxDeps(cardId, ptyId);
-      const seen = writeUnderWay(ptyId) ? null : await deps.read();
-      if (seen && !deps.held() && noDraft(cardId, ptyId)(seen, deps.shown())) return true;
-      boxWasNotFree(cardId);
-      return false;
-    },
-    unsent: () =>
+    ready: (ptyId) => sessionTakesMessage(cardId, ptyId),
+    unsent: () => {
+      const copied = useBuilder.getState().verdictDelivery[cardId]?.state === "copied";
       useBuilder.setState((s) => {
         const verdictDelivery = { ...s.verdictDelivery };
         delete verdictDelivery[cardId];
         return { verdictDelivery };
-      }),
+      });
+      // 1.186.0: a copy remembered from before a restart is taken back too.
+      const onCard = cardInWorkspace(useKanban.getState().byWorkspace, workspaceId, cardId)?.builder;
+      if (onCard?.copiedVerdict != null && (copied || onCard.copiedVerdict === onCard.undeliveredVerdict?.at)) {
+        noteVerdictCopied(workspaceId, cardId, onCard.copiedVerdict, false);
+      }
+    },
     acknowledge: async (snapshotN, at) => {
       await builderVerdictDelivered(workspaceId, cardId, snapshotN, at);
       await useKanban.getState().loadFromDisk(workspaceId, true);
@@ -2476,6 +2544,8 @@ function verdictDeps(workspaceId: string, cardId: string): VerdictDeliveryDeps {
       useBuilder.setState((s) => ({
         verdictDelivery: { ...s.verdictDelivery, [cardId]: delivery },
       }));
+      // 1.186.0: a restart doesn't send what the person took to send.
+      if (delivery.state === "copied") noteVerdictCopied(workspaceId, cardId, delivery.at, true);
       // 1.175.0 F5: the Reviewer's findings, written into the session.
       // Recorded again as it is acknowledged: noted once per review.
       if (delivery.state === "sent") noteFixRoundSent(cardId, "findings", delivery.ptyId, `findings:${delivery.at}`);
@@ -2530,6 +2600,8 @@ async function sendHandedOverOnce(
       return writePaste(ptyId, text);
     },
     queue: (text) => {
+      // The card keeps what the review handed over.
+      noteOrigin(cardId, text, null);
       const waited = heldWaiters.wait(cardId, text);
       useBuilder.setState((s) => {
         const cur = s.byCard[cardId];
@@ -2645,8 +2717,28 @@ const SCREENS_READ_STALE_MS = 10_000;
 let screensReadNo = 0;
 let screensReadFailing = false;
 let screensShownNo = 0;
+/** 1.186.0: counts the reads that changed what is known of the Builders no
+ *  terminal shows (`sessionStates.ts` follows it). */
+export const useBuilderScreensRead = create<{ n: number }>(() => ({ n: 0 }));
+
+/** A read that leaves after this moment: one under way left the card out. */
+function readHiddenScreensAgain(): void {
+  const under = screensRead?.promise ?? Promise.resolve(true);
+  void under.then(() => refreshBuilderScreens());
+}
+
+/** What waits for a Builder no terminal shows goes at its next empty prompt,
+ *  not at the valve's next look: the write reads the screen again. */
+function flushHiddenHeld(): void {
+  for (const [key, rt] of Object.entries(useBuilder.getState().byCard)) {
+    if (rt.pending.length === 0 || isBuilderObserved(key) || rt.boxRefused || rt.boxUnread || rt.composerEscaped) continue;
+    const screen = screens.get(key);
+    if (screen && !screen.exited && readBuilderScreen(screen.vendor, screen.rows ?? []) === "idle") flushHeld(key, null);
+  }
+}
 
 function forgetScreens(): void {
+  if (screens.size > 0) useBuilderScreensRead.setState((s) => ({ n: s.n + 1 }));
   screens = new Map();
   screensShownNo = screensReadNo;
 }
@@ -2672,7 +2764,10 @@ export function refreshBuilderScreens(): Promise<boolean> {
     (list) => {
       if (no > screensShownNo) {
         screensShownNo = no;
-        screens = new Map(list.map((s) => [s.key, s]));
+        screens = new Map((list ?? []).map((s) => [s.key, s]));
+        screensReadFailing = false;
+        useBuilderScreensRead.setState((s) => ({ n: s.n + 1 }));
+        flushHiddenHeld();
       }
       return true;
     },
@@ -2680,6 +2775,7 @@ export function refreshBuilderScreens(): Promise<boolean> {
       // 1.176.2 (S1): said once per run of failures.
       if (!screensReadFailing) console.warn("builder: the off-screen Builders couldn't be read", e);
       screensReadFailing = true;
+      useBuilderScreensRead.setState((s) => ({ n: s.n + 1 }));
       return false;
     },
   );

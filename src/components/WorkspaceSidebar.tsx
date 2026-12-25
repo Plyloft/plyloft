@@ -10,6 +10,7 @@ import { showTile } from "../store/tileActions";
 import { useKanban } from "../store/kanbanStore";
 import { useBuilder } from "../store/builderStore";
 import { useContinueOn } from "../store/continueOnActions";
+import { seenBuilders, useHiddenBuilders } from "../store/sessionStates";
 import type { KanbanCard, ShellEnvInfo } from "../ipc";
 import { useNeedsYou, useNow } from "../hooks/useNeedsYou";
 import { EMPTY_ARRAY } from "../lib/empties";
@@ -262,7 +263,10 @@ function WorkspaceSection({
   // CL-7: who is working — the Builder runtimes the attached xterms keep
   // (last output, the prompt scans). Read, never polled: the one-second
   // clock above already redraws these rows.
-  const byKey = useBuilder((s) => s.byCard);
+  // 1.186.0: with a card closed, as the backend reads its screen.
+  const byCard = useBuilder((s) => s.byCard);
+  const hidden = useHiddenBuilders((s) => s.byKey);
+  const byKey = useMemo(() => seenBuilders(byCard, hidden), [byCard, hidden]);
   const sentAt = useBuilder((s) => s.sentAt);
   const submittedAt = useBuilder((s) => s.submittedAt);
   const doneAt = useBuilder((s) => s.doneAt);
@@ -280,8 +284,8 @@ function WorkspaceSection({
     // ConPTY scan saying Ready) redraws both, and a ticker that paused or
     // lags must not leave the row on an older verdict than its header.
     const rowTiles = tiles.map((t) => (continueOn[t.id]?.working ? { ...t, moving: true } : t));
-    return sessionRows(rowTiles, cards, Math.max(now, Date.now()), { byKey, sentAt, submittedAt, doneAt, presentOf });
-  }, [tiles, cards, now, byKey, sentAt, submittedAt, doneAt, presenter, continueOn]);
+    return sessionRows(rowTiles, cards, Math.max(now, Date.now()), { byKey, sentAt, submittedAt, doneAt, presentOf, pendingOf: (key) => byCard[key]?.pending.length ?? 0 });
+  }, [tiles, cards, now, byKey, byCard, sentAt, submittedAt, doneAt, presenter, continueOn]);
   // GH #117: the count is the rows listed beneath, Builders included.
   const liveCount = terminalsCount(rows);
   return (

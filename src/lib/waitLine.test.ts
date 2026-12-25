@@ -33,8 +33,13 @@ assert.deepEqual(
   { what: "Reviewing", since: NOW - 180_000 },
 );
 assert.deepEqual(
-  waitLine({ rule: "base", state: "checking", headline: "Running checks", card: { builder: builder() } }),
-  { what: "Running checks", since: NOW - 40_000 },
+  waitLine({ rule: "base", state: "checking", headline: "Running checks", card: { builder: builder() }, checksSince: NOW - 5_000 }),
+  { what: "Running checks", since: NOW - 5_000 },
+);
+// 1.186.0: never from the save, when the checks' own start isn't known.
+assert.equal(
+  waitLine({ rule: "base", state: "checking", headline: "Checks waiting", card: { builder: builder() } })?.since,
+  null,
 );
 // Another rule speaking, or no wait: nothing.
 assert.equal(waitLine({ rule: "handed-over", state: "challenger-reviewing", headline: "x", card: { builder: builder({ review }) } }), null);

@@ -98,6 +98,7 @@ pub fn apply(c: &mut KanbanCard) {
         b.review = None;
         b.waiting_review = None;
         b.undelivered_verdict = None;
+        b.undelivered_checks = None;
     }
 }
 

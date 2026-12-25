@@ -12,6 +12,7 @@ import { quitAsks, type QuitLoss, type QuitReason } from "../lib/quitGuard";
 import { useTiles } from "./tileStore";
 import {
   builderResumedIdle,
+  heldMessageCount,
   builderScreenOf,
   builderScreens,
   freshBuilderScreens,
@@ -291,7 +292,15 @@ export function workingNow(now = Date.now(), opts: { unsure?: boolean } = {}): R
 }
 
 export function quitLossNow(opts: { unsure?: boolean } = {}): QuitLoss {
-  return { files: unsavedFiles(), working: workingNow(Date.now(), opts) };
+  return {
+    files: unsavedFiles(),
+    working: workingNow(Date.now(), opts),
+    terminals: Object.values(useTiles.getState().byWorkspace).reduce(
+      (n, w) => n + w.tiles.filter((t) => t.kind === "shell" && t.status === "running" && !t.pendingClose).length,
+      0,
+    ),
+    messages: heldMessageCount(),
+  };
 }
 
 export interface QuitAskState {

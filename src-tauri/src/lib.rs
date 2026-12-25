@@ -250,7 +250,9 @@ mod swarms;
 mod templates;
 mod trash;
 mod try_session;
+mod held_messages;
 mod settings_recovery;
+mod undelivered_checks;
 mod unreadable_notices;
 #[cfg(test)]
 mod team_gate_allowed_ipc_tests;
@@ -2771,7 +2773,11 @@ pub fn run() {
             commands::builder_review_again,
             commands::builder_review_retry,
             commands::builder_verdict_delivered,
+            undelivered_checks::builder_checks_delivered,
+            undelivered_checks::builder_verdict_copied,
             settings_recovery::settings_recovered,
+            held_messages::held_messages_load,
+            held_messages::held_messages_save,
             commands::builder_close,
             commands::builder_session_ended,
             commands::session_skill_drift,

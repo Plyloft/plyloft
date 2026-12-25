@@ -34,6 +34,10 @@ export type QuitReason = "quit" | "update";
 export interface QuitLoss {
   files: UnsavedFile[];
   working: RunningCounts;
+  /** 1.186.0: terminals open, and Plyloft's messages not sent yet: said, never
+   *  a reason to ask. */
+  terminals?: number;
+  messages?: number;
 }
 
 export function workingTotal(c: RunningCounts): number {
@@ -139,6 +143,17 @@ function capitalized(text: string): string {
 /** The update sheet's own sentence (`updateWords.updateConfirmBody`), for a
  *  quit sheet whose work ended while it was open. */
 export const NOTHING_STOPS = "Nothing is running, so nothing stops.";
+/** 1.186.0: the same with a terminal open, which may be running a command. */
+export const ONLY_TERMINALS_STOP = "No AI work or checks are running. Commands in your terminals will stop.";
+
+/** 1.186.0: Plyloft's messages still waiting for a Builder's empty prompt.
+ *  They stay on their cards, unsent (`heldMessages.ts`). */
+export function heldMessagesLine(n: number): string | null {
+  if (n <= 0) return null;
+  return n === 1
+    ? "1 message from Plyloft hasn't reached its Builder yet. It stays on its card, and you send it from there."
+    : `${n} messages from Plyloft haven't reached their Builder yet. They stay on their cards, and you send them from there.`;
+}
 
 export interface QuitSheetWords {
   title: string;
@@ -172,7 +187,7 @@ export function quitSheetWords(
     const update = reason === "update";
     return {
       title: update ? "Restart Plyloft to update?" : "Quit Plyloft?",
-      lede: NOTHING_STOPS,
+      lede: loss.terminals ? ONLY_TERMINALS_STOP : NOTHING_STOPS,
       workingNote: null,
       saveAll: null,
       anyway: update ? "Restart anyway" : "Quit Plyloft",

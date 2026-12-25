@@ -264,6 +264,8 @@ beforeEach(() => {
     project_list_notice: null,
     // 1.186.0: every setting read; no message left from another run.
     settings_recovered: null,
+    held_messages_load: [],
+    held_messages_save: null,
     project_list_trouble: null,
     // 1.175.0 F2: Setup's solo/team deduction asks GitHub once step 3 is
     // behind — nothing found, unless a test says otherwise.

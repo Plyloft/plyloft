@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 
 import { NOTHING_RUNNING } from "./closeChoice.ts";
 import {
+  heldMessagesLine,
   fileNames,
   limitLine,
   quitAsks,
@@ -192,3 +193,12 @@ console.log("quitGuard.test.ts: ok");
   );
   console.log("quitGuard: usage limit note ok");
 }
+
+// 1.186.0: with a terminal open the sheet doesn't say nothing stops; the
+// messages that wait are said, and neither makes a quit ask.
+const idleShell: QuitLoss = { files: [], working: { ...NOTHING_RUNNING }, terminals: 1, messages: 2 };
+assert.equal(quitSheetWords(idleShell, "quit", ask).lede, "No AI work or checks are running. Commands in your terminals will stop.");
+assert.equal(quitAsks(idleShell, ask), false);
+assert.equal(heldMessagesLine(0), null);
+assert.match(heldMessagesLine(1)!, /^1 message from Plyloft hasn't /);
+assert.match(heldMessagesLine(2)!, /^2 messages from Plyloft haven't /);

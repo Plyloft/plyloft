@@ -112,6 +112,9 @@ import { startNotifyTargets } from "./store/notifyTargetOpen";
 import { startSignInReads } from "./store/signInReads";
 import { startPrAutoFix } from "./store/prAutoFixStore";
 import { startFixRound } from "./store/fixRoundStore";
+import { startHeldMessages, unsentRows, useUnsent } from "./store/heldMessages";
+import { startChecksDelivery } from "./store/checksDelivery";
+import { seenBuildersNow, startSessionStates } from "./store/sessionStates";
 import { startPrDraftEarly } from "./store/prDraftEarlyStore";
 import { startSentToGitHub } from "./store/sentToGitHubStore";
 import { cardLiveSourcesNow, checksIn, liveInboxCards } from "./hooks/useCardLive";
@@ -370,6 +373,9 @@ function App() {
     // G7: Fix failing checks by itself follows the cards whose switch is on.
     startPrAutoFix();
     startFixRound();
+    startChecksDelivery();
+    startSessionStates();
+    void startHeldMessages();
     startPrDraftEarly();
     startSentToGitHub();
     // Skills hub H2: the team library's "Updated …" record, and the toast a
@@ -1021,7 +1027,7 @@ function App() {
       const now = Date.now();
       const waiting = waitingSessions({
         tilesByWorkspace: useTiles.getState().byWorkspace,
-        builders: useBuilder.getState().byCard,
+        builders: seenBuildersNow(),
         cardTitle: (ws, id) => cardsByWs[ws]?.cards.find((c) => c.id === id)?.title ?? null,
         now,
         trustAsking: useBuilder.getState().trustAsking,
@@ -1075,6 +1081,7 @@ function App() {
       const total = attentionCounts(feed, [
         ...foldWaitingIntoCardRows(waiting, feed, loaded),
         ...currentConnectRows(useConnectAttention.getState().byWorkspace, now),
+        ...unsentRows(useUnsent.getState().list, cardsByWs),
       ]).total;
       // v1.154.1 (walk G1), UX P-F: which Builders wait on their CLI's trust
       // question, Claude's bypass warning or its usage limit.

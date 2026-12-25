@@ -3550,6 +3550,8 @@ export interface BuilderState {
    *  sent. Recorded when the review settles, cleared when the Builder
    *  receives it. Absent otherwise, and on cards before it. */
   undeliveredVerdict?: UndeliveredVerdict | null;
+  undeliveredChecks?: import("./lib/checksDelivery").UndeliveredChecks | null;
+  copiedVerdict?: number | null;
   /** CL-5: every review round the ledger folded for this card, oldest
    *  first. Absent on cards before it (Activity then shows the latest
    *  review alone). Failed, interrupted and skipped reviews are not rounds. */

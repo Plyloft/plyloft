@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { CBtn, Sheet } from "./ux";
-import { fileNames, quitSheetWords, saveFailedLine, type QuitLoss } from "../lib/quitGuard";
+import { fileNames, heldMessagesLine, quitSheetWords, saveFailedLine, type QuitLoss } from "../lib/quitGuard";
 import { saveFiles, unsavedFiles } from "../lib/editorSave";
 import {
   answerQuit,
@@ -206,6 +206,7 @@ function QuitGuardSheetView() {
         </p>
       )}
       {words.workingNote && <p className="ux-sheet-text">{words.workingNote}</p>}
+      {heldMessagesLine(loss.messages ?? 0) && <p className="ux-sheet-text">{heldMessagesLine(loss.messages ?? 0)}</p>}
       {mergeNote && (
         <p className="ux-sheet-text" data-ply-quit-merges>
           {mergeNote}

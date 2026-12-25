@@ -1,3 +1,4 @@
+import { heldMessagesLine } from "../lib/quitGuard";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -10,7 +11,7 @@ import {
   type WindowsCloseAction,
 } from "../lib/closeChoice";
 import { useTiles } from "../store/tileStore";
-import { useBuilder } from "../store/builderStore";
+import { heldMessageCount, useBuilder } from "../store/builderStore";
 import { useAgents } from "../store/agentStore";
 import { useVerify } from "../store/verifyStore";
 import { useShip } from "../store/shipStore";
@@ -190,6 +191,7 @@ function WindowsCloseSheetView({
       }
     >
       <p className="ux-sheet-text">{stopSentence(counts)}</p>
+      {heldMessagesLine(heldMessageCount()) && <p className="ux-sheet-text">{heldMessagesLine(heldMessageCount())}</p>}
       {/* 1.171.0 B2 (K4): Quit leaves these to Plyloft's next start. */}
       {mergeNote && (
         <p className="ux-sheet-text" data-ply-quit-merges>
