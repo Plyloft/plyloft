@@ -298,6 +298,7 @@ beforeEach(() => {
     // 1.173.0 (H1): Diagnostics › Responsiveness — no freezes, unless a test
     // gives some.
     machine_cpu_percent: null,
+    machine_load: { cores: 10, busyCores: null, busy: false, heaviest: null, sessions: [] },
     check_queue_status: { running: [], waiting: 0 },
     check_start_anyway: true,
     verify_list_inflight: [],

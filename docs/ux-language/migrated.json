@@ -3,6 +3,7 @@
     "src/components/ReopenAllOffer.tsx",
     "src/components/WhileAway.tsx",
     "src/components/MachineCpu.tsx",
+    "src/components/MachineLoad.tsx",
     "src/components/CardChecksLine.tsx",
     "src/components/connect/Graph.tsx",
     "src/components/connect/Orchestrator.tsx",

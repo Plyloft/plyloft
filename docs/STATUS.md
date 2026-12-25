@@ -9,6 +9,21 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
+## Unreleased — See which session keeps the computer busy
+
+**Where.** For Mac and Windows.
+
+**Why.** With several sessions working, the computer could be full with nothing saying which one to look at: what weighs is often not the AI but the emulator, tests and databases it started.
+
+**What.**
+- **What your sessions use.** The arrow beside **Computer CPU** lists open sessions, Builders and card checks, the heaviest first: about how many cores, how much memory, and the names of the heaviest programs. It counts what each one started, short-lived programs too. Press one to go to it. The same figures are in the tooltip of the session's row.
+- **The computer is busy.** After a whole minute at 90% or more, one quiet line under **Computer CPU** names the session that uses the most and opens it. When the load isn't from your sessions, it says so. It goes when a minute averages under 75%.
+- **Plyloft only tells you.** It stops, slows and reorders nothing. Only names of programs, never what they were started with, and nothing is saved.
+
+**Known limits.** Figures are averages over 20 seconds, a minute while the computer is busy. On Mac, a program that detaches before Plyloft first sees it counts as another program, and so does what a detached one did after the last look before it ended. Programs of another user (`sudo`) count only when they end, and their memory doesn't. On Windows, an app opened from a session counts for it, and a computer with more than 64 logical processors has no figure for the whole computer.
+
+**Verification.** Focused automated checks, some with real processes on a Mac. A look at 1,600 processes takes 3.6 ms, 0.07% of a core at the fastest pace (development build). The Windows part compiles and hasn't run yet. Not walked yet.
+
 ## v1.186.0 — Always know what is going on, and nothing gets lost
 
 **State.** Merged on 2026-12-25 (pull request 43). Not released yet.

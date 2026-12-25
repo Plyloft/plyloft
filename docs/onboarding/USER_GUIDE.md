@@ -2135,6 +2135,14 @@ follow the project you're in, not your first card's.
   waiting before you start another build or test suite. Connect agents can
   read the same percentage. Plyloft leaves the choice of when to start to
   you and your agents.
+- **What your sessions use**: the arrow beside **Computer CPU** lists your
+  open sessions and card checks, the heaviest first, with about how many of
+  this computer's cores and how much memory each one uses, counting the
+  programs it started, and the names of the heaviest. Press one to go to it. A session's
+  tooltip in the sidebar says the same. When the computer has been full for a
+  minute, a line there says **The computer is busy** and which session uses
+  the most, or that it is mostly other programs. Plyloft only tells you: it
+  never stops or slows anything. The names aren't saved.
 - **Card checks wait their turn.** The checks Plyloft runs on a card share
   one line for all your workspaces: one card at a time to start with.
   **Settings › Cards › AI and models › Card checks at once** changes the
