@@ -3,7 +3,6 @@ import type { FieldProvenanceLike, LibraryReportLike, LibraryStateLike } from ".
 import type { SetupRunEvidence } from "./lib/setupEvidence";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { createPtyDataHub, type PtyDataHandler, type PtyDataPayload } from "./lib/ptyDataHub";
 import { markPtyClosing } from "./lib/ptyGone";
 import { normalizeCopyEntry, normalizeCopyStartPoint, normalizeCopyView, type ChangedFiles, type CopyEntry, type CopyStartPoint, type CopyView } from "./lib/copies";
 export type { ChangedFiles, CopyEntry, CopyPr, CopyStartPoint, CopyView, ProjectCopyState } from "./lib/copies";
@@ -1766,13 +1765,7 @@ export function ptyKill(id: string) {
   return invoke<void>("pty_kill", { id });
 }
 
-const ptyData = createPtyDataHub((onPacket) => listen<PtyDataPayload>("pty://data", (e) => onPacket(e.payload)));
-
-/** PTY output, through the window's one listener (`lib/ptyDataHub.ts`): only
- *  for the ids `wants` takes (absent: all). Never write into the bytes. */
-export function onPtyData(handler: PtyDataHandler, wants?: (id: string) => boolean): Promise<UnlistenFn> {
-  return ptyData.subscribe(handler, wants);
-}
+export { onPtyData } from "./lib/ptyDataIpc";
 
 export function onPtyExit(
   handler: (id: string, code: number | null) => void,

@@ -40,7 +40,7 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - **Large deletions** in a project folder keep Plyloft less busy: removing 20,000 files went from about 2.5–3 s to about 0.5 s of processor time.
 - **Working** in a tile's header no longer starts over when Compare is switched on or off during a turn.
 
-**Known limits.** Coming back to a workspace can still leave pieces of an earlier screen in Claude's scrollback, as before. Overall processor use with a full Mac was not compared. Not walked on Windows.
+**Known limits.** Coming back to a workspace, or zooming the window, can still leave pieces of an earlier screen in Claude's scrollback, as before; the visible part is right. *Working* can still start over when Compare is switched off just before you send to Codex. Overall processor use with a full Mac was not compared. Not walked on Windows.
 
 **Verification.** Automated checks, and walkthroughs on a Mac on 2026-12-25 with 15 terminals of 19,000 lines each and with real Claude and Codex chats.
 
