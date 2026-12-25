@@ -4,6 +4,7 @@
 // it forever. A session that keeps printing (a running turn's spinner) keeps
 // holding it.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { boxOf } from "./freeBox";
 import { tauri } from "./tauri";
 import { setPlatformForTests } from "../lib/platform";
 import { HELD_VALVE_MS, draftHoldNotice, heldValveDue, useBuilder, writeBuilderInput } from "../store/builderStore";
@@ -30,13 +31,16 @@ afterEach(() => {
 });
 
 describe("the held-message valve", () => {
-  it("writes a held message after two silent minutes, once", async () => {
+  it("writes a held message once the screen is the free prompt box, however long that takes", async () => {
+    // 1.184.2: two silent minutes are no proof any more.
+    tauri().fixture("builder_box_read", boxOf("claude", ["A screen nobody knows"]));
     const queued = vi.fn();
     const delivery = useBuilder.getState().deliverWhenIdle("c1", "[Plyloft] hello", queued)!;
     expect(queued).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(HELD_VALVE_MS - 20_000);
+    await vi.advanceTimersByTimeAsync(3 * HELD_VALVE_MS);
     expect(writes()).toEqual([]);
-    await vi.advanceTimersByTimeAsync(40_000);
+    tauri().fixture("builder_box_read", boxOf("claude"));
+    await vi.advanceTimersByTimeAsync(20_000);
     await delivery;
     expect(writes()).toHaveLength(1);
     expect(writes()[0]).toContain("[Plyloft] hello");

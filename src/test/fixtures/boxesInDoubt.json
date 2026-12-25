@@ -1,0 +1,696 @@
+{
+ "about": "Screens that are the CLI's free prompt box, and ones that look like it and are not. Read by src/lib/promptBoxState.test.ts and src-tauri/src/typed_box.rs. The Recap is the walk of 2026-12-25 (codex 0.180.0).",
+ "screens": [
+  {
+   "name": "claude: a branch named rescue in the status line",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  app  feature/rescue",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ]
+  },
+  {
+   "name": "claude: a branch named fix/esc-key",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  app  fix/esc-key",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ]
+  },
+  {
+   "name": "claude: a branch named description-api",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  app  description-api",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ]
+  },
+  {
+   "name": "claude: a cut name in the status line",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)",
+    "  app  my-notes…"
+   ]
+  },
+  {
+   "name": "claude: the word queued in the status line",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  2 jobs queued",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ]
+  },
+  {
+   "name": "claude: a status line of six rows",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  app",
+    "  main",
+    "  Opus 5.6",
+    "  42% context",
+    "  $1.20",
+    "  12 min",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ]
+  },
+  {
+   "name": "claude: a prompt sign in the status line",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  ❯ main  node 24",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ]
+  },
+  {
+   "name": "claude: a numbered row in the status line",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  5. sprint",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ]
+  },
+  {
+   "name": "claude: a rule in the status line",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  main  Opus 5.6",
+    "  ──────────────────────────────",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ]
+  },
+  {
+   "name": "claude: a turn running over a status line",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  app  main",
+    "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt"
+   ]
+  },
+  {
+   "name": "claude: a turn running, its words cut",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  app  main",
+    "  ⏵⏵ auto mode on · es…"
+   ]
+  },
+  {
+   "name": "claude: a turn running over a tall status line",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  app",
+    "  main",
+    "  Opus 5.6",
+    "  42% context",
+    "  $1.20",
+    "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt"
+   ]
+  },
+  {
+   "name": "claude: messages queued behind a turn",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  Press up to edit queued messages",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ]
+  },
+  {
+   "name": "claude: esc again to clear",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  esc again to clear"
+   ]
+  },
+  {
+   "name": "claude: a list with the keys under the box",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  ❯ main",
+    "    reviewer",
+    "  ↑/↓ to select · enter to view",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ]
+  },
+  {
+   "name": "claude: two choices under the box",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  ❯ 1. Yes",
+    "    2. No",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ]
+  },
+  {
+   "name": "claude: a question under the box",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  Continue here?",
+    "  ❯ Yes",
+    "    No",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ]
+  },
+  {
+   "name": "claude: a menu without numbers under the box",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  ❯ Yes",
+    "    No",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ]
+  },
+  {
+   "name": "claude: a menu of names under the box",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  ❯ main",
+    "    reviewer",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ]
+  },
+  {
+   "name": "claude: a menu without numbers, its second choice selected",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "    Yes",
+    "  ❯ No",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ]
+  },
+  {
+   "name": "claude: a question that doesn't end on its mark",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  Continue? (runs rm)",
+    "  ❯ Yes",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ]
+  },
+  {
+   "name": "claude: a prompt sign among other rows of a status line",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  app  main",
+    "  ❯ node 24",
+    "  42% context",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ]
+  },
+  {
+   "name": "claude: a tall question without a sign",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  Continue? (runs rm)",
+    "  Yes",
+    "  No",
+    "  Later",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ]
+  },
+  {
+   "name": "claude: a prompt sign with nothing that proves the box",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  ❯ main"
+   ]
+  },
+  {
+   "name": "claude: a tall list with nothing that proves the box",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  a",
+    "  b",
+    "  c",
+    "  d",
+    "  e",
+    "  f"
+   ]
+  },
+  {
+   "name": "claude: a rule drawn last",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  main",
+    "  ──────────────────────────────"
+   ]
+  },
+  {
+   "name": "codex: the hints alone under a finished turn",
+   "vendor": "codex",
+   "state": "free",
+   "rows": [
+    "─ Worked for 3s • 11:22",
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  ? for shortcuts"
+   ]
+  },
+  {
+   "name": "codex: the hints alone on the first screen",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  ? for shortcuts"
+   ]
+  },
+  {
+   "name": "codex: its Recap over an empty box",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    ">_ OpenAI Codex (v0.180.0)",
+    "     ~/code/app",
+    "",
+    "  Local  ^x b cycle",
+    "",
+    "  Your 2026 Codex Recap",
+    "",
+    "› Watch now",
+    "  Don’t ask again for 2026",
+    "",
+    "  ↑↓ choose · enter select · esc dismiss · type to continue",
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ]
+  },
+  {
+   "name": "codex: its Recap over a typed message, as drawn",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    ">_ OpenAI Codex (v0.180.0)",
+    "     ~/code/app",
+    "",
+    "  Local  ^x b cycle",
+    "",
+    "  Your 2026 Codex Recap",
+    "",
+    "› Watch now",
+    "  Don’t ask again for 2026",
+    "",
+    "  ↑↓ choose · enter select · esc dismiss · type to continue",
+    "",
+    "› Use ply_connect peers once to check Connect availability. Do not send messages or",
+    "  take any other action.",
+    "",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ]
+  },
+  {
+   "name": "codex: its Recap in a narrow terminal",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    ">_ OpenAI Codex (v0.180.0)",
+    "     ~/code/app",
+    "",
+    "  Local  ^x b cycle",
+    "",
+    "  Your 2026 Codex Recap",
+    "",
+    "› Watch now",
+    "  Don’t ask again for 2026",
+    "",
+    "  ↑↓ choose · enter",
+    "select · esc dism",
+    "iss · type to continue",
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ]
+  },
+  {
+   "name": "codex: its Recap with a dot moving under the keys",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    ">_ OpenAI Codex (v0.180.0)",
+    "     ~/code/app",
+    "",
+    "  Local  ^x b cycle",
+    "",
+    "  Your 2026 Codex Recap",
+    "",
+    "› Watch now",
+    "  Don’t ask again for 2026",
+    "",
+    "  ↑↓ choose · enter select · esc dismiss · type to continue",
+    "      ⠂",
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ]
+  },
+  {
+   "name": "codex: its Recap with a dot at the end of the keys",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    ">_ OpenAI Codex (v0.180.0)",
+    "     ~/code/app",
+    "",
+    "  Local  ^x b cycle",
+    "",
+    "  Your 2026 Codex Recap",
+    "",
+    "› Watch now",
+    "  Don’t ask again for 2026",
+    "",
+    "  ↑↓ choose · enter select · esc dismiss · type to continue  ⠐",
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ]
+  },
+  {
+   "name": "codex: its Recap with a dot before the keys",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    ">_ OpenAI Codex (v0.180.0)",
+    "     ~/code/app",
+    "",
+    "  Local  ^x b cycle",
+    "",
+    "  Your 2026 Codex Recap",
+    "",
+    "› Watch now",
+    "  Don’t ask again for 2026",
+    "",
+    "⠈↑↓ choose · enter select · esc dismiss · type to continue",
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ]
+  },
+  {
+   "name": "codex: its Recap, the keys cut",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    ">_ OpenAI Codex (v0.180.0)",
+    "     ~/code/app",
+    "",
+    "  Local  ^x b cycle",
+    "",
+    "  Your 2026 Codex Recap",
+    "",
+    "› Watch now",
+    "  Don’t ask again for 2026",
+    "",
+    "  ↑↓ choose · enter select · esc dis…",
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ]
+  },
+  {
+   "name": "codex: its Recap, the keys cut early",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    ">_ OpenAI Codex (v0.180.0)",
+    "     ~/code/app",
+    "",
+    "  Local  ^x b cycle",
+    "",
+    "  Your 2026 Codex Recap",
+    "",
+    "› Watch now",
+    "  Don’t ask again for 2026",
+    "",
+    "  ↑↓ choose · ent…",
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ]
+  },
+  {
+   "name": "codex: its Recap in a narrow terminal, a dot in the middle",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    ">_ OpenAI Codex (v0.180.0)",
+    "     ~/code/app",
+    "",
+    "  Local  ^x b cycle",
+    "",
+    "  Your 2026 Codex Recap",
+    "",
+    "› Watch now",
+    "  Don’t ask again for 2026",
+    "",
+    "  ↑↓ choose · enter  ·",
+    "select · esc dism",
+    "iss · type to continue",
+    "   ⠄",
+    "› Ask Codex to do anything",
+    "",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ]
+  },
+  {
+   "name": "codex: its model picker cut, the chosen row empty",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    "  Credits:             62500 credits",
+    "",
+    "  Select Model and Effort",
+    "",
+    "›",
+    "                            and everyday work.",
+    "  2. GPT-6.2-Astra          Our most capable model for"
+   ]
+  },
+  {
+   "name": "codex: its Recap, the keys cut without a mark",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    ">_ OpenAI Codex (v0.180.0)",
+    "     ~/code/app",
+    "",
+    "  Local  ^x b cycle",
+    "",
+    "  Your 2026 Codex Recap",
+    "",
+    "› Watch now",
+    "  Don’t ask again for 2026",
+    "",
+    "  ↑↓ choose · enter select · esc dis",
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ]
+  },
+  {
+   "name": "codex: the Recap's keys left above a finished answer",
+   "vendor": "codex",
+   "state": "free",
+   "rows": [
+    ">_ OpenAI Codex (v0.180.0)",
+    "     ~/code/app",
+    "",
+    "  Local  ^x b cycle",
+    "",
+    "  Your 2026 Codex Recap",
+    "",
+    "› Watch now",
+    "  Don’t ask again for 2026",
+    "",
+    "  ↑↓ choose · enter select · esc dismiss · type to continue",
+    "• Completed",
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ]
+  },
+  {
+   "name": "codex: the box after the Recap is gone",
+   "vendor": "codex",
+   "state": "free",
+   "rows": [
+    ">_ OpenAI Codex (v0.180.0)",
+    "     ~/code/app",
+    "",
+    "  Local  ^x b cycle",
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ]
+  }
+ ]
+}

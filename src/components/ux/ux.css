@@ -4476,6 +4476,25 @@ h3.ux-card-field-label {
 .ux-card-session-line .ux-state {
   color: var(--fg);
 }
+/* 1.184.2: a message of Plyloft's that waits, with its text to copy. */
+.ux-waiting-message {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-sm);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: var(--type-small);
+  line-height: var(--type-small-lh);
+}
+.ux-waiting-message > p {
+  margin: 0;
+}
+.ux-waiting-message > .ux-output {
+  width: 100%;
+  margin: 0;
+}
 .ux-card-session-note {
   display: flex;
   flex-wrap: wrap;

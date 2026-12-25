@@ -1164,11 +1164,13 @@ pub(crate) fn asks_for_folder_trust(screen: &str) -> bool {
         return false;
     }
     let before = &flat[..confirm];
-    let Some(question) = before.rfind("quicksafetycheck") else {
+    // Claude Code 2.1.358 (walk 2026-12-25): "Trust this repository? … Yes, I
+    // trust this repository".
+    let Some(question) = before.rfind("quicksafetycheck").max(before.rfind("trustthisrepository?")) else {
         return false;
     };
     let options = &before[question..];
-    options.contains("yes,itrustthisfolder")
+    (options.contains("yes,itrustthisfolder") || options.contains("yes,itrustthisrepository"))
         && (options.contains("no,exit") || options.contains("no,continuewithoutthesepermissions"))
 }
 

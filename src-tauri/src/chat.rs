@@ -169,6 +169,15 @@ pub(crate) fn composer_text(text: &str) -> String {
     format!(" {}", clean_text(text))
 }
 
+/// 1.184.2: Claude is idle at what is proven to be its box (`typed_box.rs`), on
+/// its screen read now: asked right before each paste.
+fn takes_paste(screen: &crate::chat_screen::ChatScreen) -> bool {
+    let rows = screen.rows();
+    crate::chat_screen::composer_idle(&rows) && crate::typed_box::claude_box_shown(&rows, cfg!(windows))
+}
+
+const NOT_AT_PROMPT: &str = "Claude isn't at its prompt right now (its screen shows something else); nothing was sent. Look at Claude's screen, or try again in a moment.";
+
 /// The bytes that put `message` into a ready Claude composer and submit it:
 /// a bracketed paste (a multi-line message stays one block), then CR.
 pub(crate) fn paste_bytes(message: &str) -> Vec<u8> {
@@ -1403,15 +1412,11 @@ impl ChatRegistry {
         // A live Claude takes a paste only at its idle composer.
         let live_claude = match &slot.proc {
             Some(Proc::Claude(claude)) if claude.sessions.contains(&claude.pty_id) => {
-                let rows = claude.screen.rows();
-                self.inner.log_screen("send: may Plyloft paste?", &rows);
-                if !crate::chat_screen::composer_idle(&rows) {
-                    return Err(
-                        "Claude isn't at its prompt right now (its screen shows something else); nothing was sent. Look at Claude's screen, or try again in a moment."
-                            .into(),
-                    );
+                self.inner.log_screen("send: may Plyloft paste?", &claude.screen.rows());
+                if !takes_paste(&claude.screen) {
+                    return Err(NOT_AT_PROMPT.into());
                 }
-                Some((claude.sessions.clone(), claude.pty_id.clone()))
+                Some((claude.sessions.clone(), claude.pty_id.clone(), claude.screen.clone()))
             }
             _ => None,
         };
@@ -1427,7 +1432,9 @@ impl ChatRegistry {
         slot.last_used = Instant::now();
         let sent = match vendor {
             ChatVendor::Claude => match live_claude {
-                Some((sessions, pty_id)) => {
+                // 1.184.2: the saves above took a moment: read again.
+                Some((_, _, screen)) if !takes_paste(&screen) => Err(NOT_AT_PROMPT.into()),
+                Some((sessions, pty_id, _)) => {
                     slot.pending.push_back(Pending { id: message.id.clone(), pasted_at: Some(Instant::now()) });
                     sessions.write(&pty_id, &paste_bytes(claude_prompt))
                 }
@@ -2670,8 +2677,23 @@ impl Inner {
             slot.turn_close = read.turn_close;
             slot.composer_idle = read.composer_idle;
             slot.quiet_since = Instant::now().checked_sub(read.quiet_for).unwrap_or_else(Instant::now);
-            // A resumed session's message, pasted once its composer is idle.
-            if read.stop.is_none() && read.exited.is_none() && read.composer_idle && !read.turn_open {
+            // A resumed session's message, pasted once its composer is idle
+            // and (1.184.2) proven to be its box. One that never is, with
+            // nothing the chat asks the person to answer there: the message
+            // counts as not taken, and the chat says so below.
+            let waits = read.stop.is_none() && read.exited.is_none() && !read.turn_open;
+            let shown = read.composer_idle && read.box_shown;
+            if waits && !shown && read.attention.is_none() && read.quiet_for >= self.limits.echo_timeout {
+                if let Some((_, id)) = slot.held.take() {
+                    let long_ago = Instant::now().checked_sub(self.limits.echo_timeout);
+                    for pending in slot.pending.iter_mut().filter(|p| p.id == id) {
+                        pending.pasted_at = long_ago.or(Some(Instant::now()));
+                    }
+                }
+            }
+            // 1.184.2: on the screen of this moment; if it changed, a later poll's.
+            let still = matches!(&slot.proc, Some(Proc::Claude(claude)) if takes_paste(&claude.screen));
+            if waits && shown && still {
                 if let Some((prompt, id)) = slot.held.take() {
                     let sent = match &slot.proc {
                         Some(Proc::Claude(claude)) => claude.sessions.write(&claude.pty_id, &paste_bytes(&prompt)),
@@ -3393,6 +3415,8 @@ struct ClaudeRead {
     /// Claude's idle composer is the last thing drawn: a held message may
     /// be pasted.
     composer_idle: bool,
+    /// 1.184.2: its box waits, positively (`typed_box::claude_box_shown`).
+    box_shown: bool,
     /// Claude moved to another transcript (its new session id).
     switched: Option<String>,
     /// The turn was closed: Claude sat at its idle composer with the
@@ -3600,6 +3624,7 @@ impl ClaudeWatch {
                 turn_close: fold.turn_close(),
                 quiet_for: last_draw.elapsed().min(last_growth.elapsed()),
                 composer_idle: idle,
+                box_shown: idle && crate::typed_box::claude_box_shown(&rows, cfg!(windows)),
                 switched,
                 stuck,
                 attention,

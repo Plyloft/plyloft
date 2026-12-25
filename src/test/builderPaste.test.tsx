@@ -5,6 +5,7 @@
 // never submitted with Ply's message.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tauri } from "./tauri";
+import { boxOf, codexHolding, FREE_BOX } from "./freeBox";
 import { setPlatformForTests } from "../lib/platform";
 import { useToasts } from "../store/toastStore";
 import {
@@ -40,6 +41,19 @@ afterEach(() => {
 
 const msg = "[Plyloft] self-check\nline two";
 
+/** What the card's terminal shows: Codex's free box until the paste is in. The
+ *  backend draws the same session: the paste in the box, then after the first
+ *  Enter that screen too. */
+const oncePasted = (screen: () => string) => {
+  tauri().fixture("builder_box_read", () => {
+    const [paste, ...after] = writes();
+    if (paste === undefined) return boxOf("codex");
+    // eslint-disable-next-line no-control-regex
+    return boxOf("codex", after.length === 0 ? codexHolding(paste.replace(/\x1b\[20[01]~/g, "")) : screen().split("\n"));
+  });
+  return () => (writes().length === 0 ? FREE_BOX.codex.join("\n") : screen());
+};
+
 describe("writePaste", () => {
   it("chains the paste and a separate Enter for Codex on Windows", async () => {
     setPlatformForTests("windows");
@@ -67,6 +81,26 @@ describe("writePaste", () => {
     ]);
   });
 
+  // 1.184.2: the Enter sends the pasted text, so the box has to show it.
+  it("waits with the Enter until the pasted text is on screen, and never sends it without", async () => {
+    setPlatformForTests("windows");
+    for (const shows of [true, false]) {
+      tauri().fixture("pty_write", null);
+      attach("codex");
+      const before = writes().length;
+      const drawnAt = Date.now() + 4_000;
+      tauri().fixture("builder_box_read", () =>
+        boxOf("codex", shows && writes().length === before + 1 && Date.now() >= drawnAt ? codexHolding(msg) : FREE_BOX.codex),
+      );
+      const done = writePaste("pty1", msg).then(() => "sent", (e: Error) => e.message);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(writes().length).toBe(before + 1);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(await done).toBe(shows ? "sent" : PASTE_STILL_UNSENT);
+      expect(writes().slice(before + 1)).toEqual(shows ? ["\r"] : []);
+    }
+  });
+
   // 1.170.0 F1 (Windows walk 2026-10-26): the live screen still shows the
   // paste unsent after the Enter — the Enter goes once more, nothing else.
   it("sends the Enter again while Codex's composer on screen still holds the paste", async () => {
@@ -76,7 +110,7 @@ describe("writePaste", () => {
     const held = ["• Done.", "", "› [Pasted Content 3210 chars]", "", "  GPT-6-Astra default · C:\\tmp"].join("\n");
     const empty = ["› [Pasted Content 3210 chars]", "", "• Working (1s • esc to interrupt)", "", "› Ask Codex to do anything", "", "  GPT-6-Astra default · C:\\tmp"].join("\n");
     const enters = () => writes().filter((w) => w === "\r").length;
-    const off = registerBuilderScreen("c1", () => (enters() < 2 ? held : empty));
+    const off = registerBuilderScreen("c1", oncePasted(() => (enters() < 2 ? held : empty)));
     try {
       const done = writePaste("pty1", msg);
       await vi.advanceTimersByTimeAsync(8_000);
@@ -99,7 +133,7 @@ describe("writePaste", () => {
     // Quiet after the paste's own redraw; never quiet once the Enter went.
     tauri().fixture("builder_last_output_at", () => (writes().includes("\r") ? Date.now() : pastedAt + 20));
     const working = ["› [Pasted Content 3210 chars]", "", "• Working (1s • esc to interrupt)", "", "› Ask Codex to do anything"].join("\n");
-    const off = registerBuilderScreen("c1", () => working);
+    const off = registerBuilderScreen("c1", oncePasted(() => working));
     try {
       const done = writePaste("pty1", msg);
       writeBuilderInput("pty1", "a");
@@ -202,7 +236,7 @@ describe("writePaste", () => {
     setBuilderObserved("c1", true);
     const text = "[Plyloft] Fix: a \u2192 b \u201cc\u201d and \u2018d\u2019";
     const held = ["• Done.", "", "› [Plyloft] Fix: a -> b \"c\" and 'd'", "", "  GPT-6.1-Sol default · C:\\tmp"].join("\n");
-    const off = registerBuilderScreen("c1", () => held);
+    const off = registerBuilderScreen("c1", oncePasted(() => held));
     const plainPaste = `${PASTE_START}[Plyloft] Fix: a -> b "c" and 'd'${PASTE_END}`;
     try {
       const first = writePaste("pty1", text).then(
@@ -236,8 +270,9 @@ describe("writePaste", () => {
     useBuilder.setState((s) => ({
       selfCheck: { ...s.selfCheck, c1: { workspaceId: "ws", startedAt: Date.now(), deliveredAt: null, message, token: "tok-e2" } },
     }));
-    let screen = ["› Ask Codex to do anything", "", "Find: ", "Type to find · full transcript · esc cancel"].join("\n");
-    const off = registerBuilderScreen("c1", () => screen);
+    const find = ["› Ask Codex to do anything", "", "Find: ", "Type to find · full transcript · esc cancel"].join("\n");
+    let screen = () => find;
+    const off = registerBuilderScreen("c1", () => screen());
     const toasts = () => useToasts.getState().toasts.filter((t) => t.title === "Re-reading didn't reach the Builder");
     try {
       const a = deliverSelfCheck("c1");
@@ -250,7 +285,7 @@ describe("writePaste", () => {
       expect(toasts()).toHaveLength(1);
       expect(toasts()[0].body).toMatch(/Press Esc in the session/);
       // The search closed; the message then sits in the composer unsent.
-      screen = ["• Done.", "", `› ${message}`, "", "  GPT-6.1-Sol default"].join("\n");
+      screen = oncePasted(() => ["• Done.", "", `› ${message}`, "", "  GPT-6.1-Sol default"].join("\n"));
       const c = deliverSelfCheck("c1");
       await vi.advanceTimersByTimeAsync(15_000);
       expect(await c).toBe(true);
@@ -298,7 +333,7 @@ describe("writePaste", () => {
     const held = [...interrupted, "›", ...paragraphs.slice(2).map((l) => (l ? `  ${l}` : "")), "", "", footer].join("\n");
     const taken = [...paragraphs.slice(5).map((l) => `  ${l}`), "", "• Working (1s • esc to interrupt)", "", "› Ask Codex to do anything", "", footer].join("\n");
     const enters = () => writes().filter((w) => w === "\r").length;
-    const off = registerBuilderScreen("c1", () => (enters() < 2 ? held : taken));
+    const off = registerBuilderScreen("c1", oncePasted(() => (enters() < 2 ? held : taken)));
     try {
       const done = deliverSelfCheck("c1");
       await vi.advanceTimersByTimeAsync(15_000);
@@ -368,7 +403,7 @@ describe("writePaste", () => {
     setBuilderObserved("c1", true);
     const text = "[Plyloft] The Reviewer approved it, nothing else is needed.";
     let screen = ["• Done.", "", `› ${text}`, "", "  GPT-6.1-Sol default"].join("\n");
-    const off = registerBuilderScreen("c1", () => screen);
+    const off = registerBuilderScreen("c1", oncePasted(() => screen));
     try {
       const first = writePaste("pty1", text).then(
         () => "resolved",
@@ -381,13 +416,19 @@ describe("writePaste", () => {
       screen = [`› ${text}`, "", "• Working (1s • esc to interrupt)", "", "› Ask Codex to do anything", "", "  GPT-6.1-Sol default"].join("\n");
       await vi.advanceTimersByTimeAsync(2_000);
       // The same words in the box again (typed by the person, say): it is
-      // no longer Plyloft's unsent paste, so the send pastes its own copy
-      // rather than submitting theirs.
+      // no longer Plyloft's unsent paste, so nothing is sent nor pasted onto
+      // it (1.184.2). With the box empty the send pastes its own copy.
       screen = ["• Done.", "", `› ${text}`, "", "  GPT-6.1-Sol default"].join("\n");
+      const pastes = () => writes().filter((w) => w.startsWith(PASTE_START)).length;
+      const onto = writePaste("pty1", text).catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await onto;
+      expect(pastes()).toBe(1);
+      screen = FREE_BOX.codex.join("\n");
       const again = writePaste("pty1", text).catch(() => undefined);
       await vi.advanceTimersByTimeAsync(15_000);
       await again;
-      expect(writes().filter((w) => w.startsWith(PASTE_START))).toHaveLength(2);
+      expect(pastes()).toBe(2);
     } finally {
       off();
       setBuilderObserved("c1", false);
@@ -544,14 +585,15 @@ describe("writeBuilderInput", () => {
     expect(writes().slice(-1)[0]).toBe("z");
   });
 
-  it("is never held on the Mac", async () => {
+  it("is never held on the Mac: a message whose screen is still being read gives way", async () => {
     setPlatformForTests("mac");
     attach("codex");
-    const done = writePaste("pty1", msg);
+    // 1.184.2: the key is in the box before the message, which would join it.
+    const refused = expect(writePaste("pty1", msg)).rejects.toThrow(/isn't at its prompt/);
     writeBuilderInput("pty1", "k");
-    await done;
+    await refused;
     await vi.advanceTimersByTimeAsync(0);
-    expect(writes()).toEqual([`${PASTE_START}${msg}${PASTE_END}\r`, "k"]);
+    expect(writes()).toEqual(["k"]);
   });
 });
 

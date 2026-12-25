@@ -165,4 +165,12 @@ for (const [vendor, windows] of [["claude", false], ["codex", false], ["claude",
   const res = await pasteIntoTile("plan", { ...base, vendor: "codex", windows: true, submit: true }, r.deps);
   assert.equal(res.ok, true);
 }
+// 1.184.2: a question that came after the paste gets no Enter (Windows' Codex).
+{
+  const r = rig();
+  const asking = { ...r.deps, screen: () => { const s = r.deps.screen()!; return r.writes.length > 0 ? { ...s, decision: true } : s; } };
+  const res = await pasteIntoTile("plan", { ...base, vendor: "codex", windows: true, submit: true }, asking);
+  assert.equal(res.ok === false && res.written, true);
+  assert.deepEqual(r.writes, [`${ESC}[200~plan${ESC}[201~`]);
+}
 console.log("pasteIntoTile ok");

@@ -197,7 +197,7 @@ describe("Terminals › New › In a new copy…", () => {
         "Not in the copy3 changed files in your project folder, and 1 saved step that main on this Mac has but GitHub doesn't. They stay where they are.",
       ),
     );
-    expect(dialog.textContent).toContain("Claude will ask once to trust the copy's folder: choose “Yes, I trust this folder”.");
+    expect(dialog.textContent).toContain("Claude will ask once to trust the copy's folder: choose “Yes, I trust…”.");
     fireEvent.click(within(dialog).getByRole("button", { name: "Shell" }));
     expect(dialog.textContent).not.toContain("will ask once to trust");
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "x" } });
@@ -285,7 +285,7 @@ describe("Terminals › New › In a new copy…", () => {
     });
     render([copy]);
     await waitFor(() =>
-      expect(screen.getByText("Claude asks this for every new copy: the folder is the copy Plyloft just made of your project. Choose “Yes, I trust this folder” in the terminal.")).toBeTruthy(),
+      expect(screen.getByText("Claude asks this for every new copy: the folder is the copy Plyloft just made of your project. Choose “Yes, I trust…” in the terminal.")).toBeTruthy(),
     );
     // Only in a copy: the project folder's tile has no line.
     expect(document.querySelectorAll(".tile-copy-trust")).toHaveLength(1);

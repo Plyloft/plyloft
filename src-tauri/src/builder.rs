@@ -740,6 +740,11 @@ const TRUST_SCAN_BYTES: usize = 24 * 1024;
 /// "2. Back to Agent Command Center" and its hint "enter continue · esc back".
 const TRUST_MARKERS: &[&str] = &[
     "yes,itrustthisfolder",
+    // Claude Code 2.1.358 (walk 2026-12-25): "Trust this repository? … Files
+    // here can run code without asking. › No, exit / Yes, I trust this
+    // repository … enter to confirm · esc to cancel".
+    "yes,itrustthisrepository",
+    "trustthisrepository?",
     "isthisaprojectyoucreatedoroneyoutrust",
     "doyoutrustthefilesinthisfolder",
     "doyoutrustthecontentsofthisdirectory",
@@ -881,47 +886,6 @@ pub fn trust_question_pending(tail: &[u8]) -> bool {
     }
     let screen = &text[from..];
     TRUST_NO_CHOICES.iter().any(|m| screen.contains(m)) && TRUST_KEY_HINTS.iter().any(|m| after.contains(m))
-}
-
-/// Whether the trust question's words are on screen with nothing the CLI
-/// draws once answered after them — even half drawn (no key hint yet).
-pub(crate) fn trust_words_on_screen(tail: &[u8]) -> bool {
-    let text = visible_squashed(tail);
-    TRUST_MARKERS
-        .iter()
-        .filter_map(|m| text.rfind(m).map(|at| at + m.len()))
-        .max()
-        .is_some_and(|end| !PAST_TRUST_MARKERS.iter().any(|m| text[end..].contains(m)))
-}
-
-/// Whether this tail draws anything a person can read (not only escape
-/// sequences and blank space).
-pub(crate) fn has_visible_text(tail: &[u8]) -> bool {
-    !visible_squashed(tail).is_empty()
-}
-
-/// What Claude Code draws once its REPL waits for the first prompt (squashed
-/// as [`visible_squashed`]): the idle footer "? for shortcuts", the 2.1.x
-/// mode line "… (shift+tab to cycle)", or the empty input's placeholder
-/// `❯ Try "…"` (recorded on 2.1.287).
-const CLAUDE_REPL_READY_MARKERS: &[&str] = &["forshortcuts", "shift+tabtocycle", "\u{276f}try\""];
-
-/// N14 walk F10: whether this tail of a Claude session's output shows its
-/// REPL ready for typed input — past the folder-trust question if it was
-/// asked (only what follows the question's last marker counts), and not
-/// stopped at it. Text typed into the trust question is lost and its Enter
-/// picks the highlighted choice, which in 2.1.x is "No, exit".
-pub(crate) fn claude_repl_ready(tail: &[u8]) -> bool {
-    if trust_question_pending(tail) {
-        return false;
-    }
-    let text = visible_squashed(tail);
-    let after_trust = TRUST_MARKERS
-        .iter()
-        .filter_map(|m| text.rfind(m).map(|at| at + m.len()))
-        .max()
-        .map_or(text.as_str(), |end| &text[end..]);
-    CLAUDE_REPL_READY_MARKERS.iter().any(|m| after_trust.contains(m))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -5286,44 +5250,6 @@ mod tests {
         // A cut escape sequence at the end does not panic.
         assert!(!trust_question_pending(b"\x1b[38;5"));
         assert!(!trust_question_pending(b"\x1b]0;title"));
-    }
-
-    /// Claude Code 2.1.287's first screen in a trusted folder, as the N14
-    /// walk's intake transcript recorded it: banner, the empty input with its
-    /// placeholder, and the mode line.
-    const CLAUDE_REPL_IDLE: &str = " \x1b[38;5;174m\u{2590}\u{259b}\u{2588}\u{2588}\u{2588}\u{259c}\u{258c}\x1b[39m \
-        \x1b[1mClaude Code\x1b[22m v2.1.287\r\n\u{259d}\u{259c}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{259b}\u{2598} \
-        Opus 5.5 (1M context) \u{b7} Claude Max\r\n  ~/sandboxes/2026-10-02-gates/beta\r\n\r\n\
-        \u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\r\n\
-        \u{276f}\u{a0}\x1b[2mTry \"write a test for <filepath>\"\x1b[22m\r\n\
-        \u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\r\n  \
-        \x1b[38;5;211m\u{23f5}\u{23f5} auto mode on\x1b[39m\x1b[2m (shift+tab to cycle)\x1b[22m\r\n";
-
-    /// N14 walk F10: the intake types its first prompt only once Claude's
-    /// REPL is ready — never into the folder-trust question.
-    #[test]
-    fn claudes_repl_is_ready_only_past_the_trust_question() {
-        // A trusted folder: the REPL straight away.
-        assert!(claude_repl_ready(CLAUDE_REPL_IDLE.as_bytes()));
-        // The pre-2.1 footer alone.
-        assert!(claude_repl_ready(b"\x1b[2J> \r\n  ? for shortcuts\r\n"));
-        // Nothing drawn yet, or only the banner: not yet.
-        assert!(!claude_repl_ready(b""));
-        assert!(!claude_repl_ready(b"\x1b[?2004h\x1b[?25l"));
-        assert!(!claude_repl_ready(" \x1b[1mClaude Code\x1b[22m v2.1.287\r\n".as_bytes()));
-        // At the trust question, in either order of its choices.
-        assert!(!claude_repl_ready(CLAUDE_TRUST.as_bytes()));
-        let recorded = "Accessing workspace:\r\n\r\n /Users/o/beta\r\n\r\n \
-            Quick safety check: Is this a project you created or one you trust?\r\n\r\n \
-            \x1b[36m\u{276f} No, exit\x1b[39m\r\n   Yes, I trust this folder\r\n\r\n \
-            \x1b[2mEnter to confirm \u{b7} Esc to cancel\x1b[22m\r\n";
-        assert!(!claude_repl_ready(recorded.as_bytes()));
-        // Answered Yes: the REPL draws after it.
-        assert!(claude_repl_ready(format!("{recorded}\x1b[2J\x1b[H{CLAUDE_REPL_IDLE}").as_bytes()));
-        // Answered, but the REPL is not drawn yet: still not ready.
-        assert!(!claude_repl_ready(format!("{recorded}\x1b[2J\x1b[H").as_bytes()));
-        // A ready marker before the question does not count past it.
-        assert!(!claude_repl_ready(format!("? for shortcuts\r\n{recorded}").as_bytes()));
     }
 
     #[test]

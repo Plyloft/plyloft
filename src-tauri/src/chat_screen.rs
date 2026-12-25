@@ -85,7 +85,7 @@ impl ChatScreen {
             .enumerate()
             .map(|(index, row)| {
                 let row = row.replace('\u{a0}', " ");
-                let row = if may_hold_a_suggestion(&row) { without_ghost_text(screen, index as u16, cols) } else { row };
+                let row = if may_hold_a_suggestion(&row) { without_ghost_text(screen, index as u16, cols, '❯') } else { row };
                 row.trim_end().to_string()
             })
             .collect()
@@ -142,11 +142,24 @@ fn is_ghost(cell: &vt100::Cell) -> bool {
     }
 }
 
+/// The CLI's cursor block sits on the first letter of its suggestion and
+/// draws it inverted, not grey: the letter is the suggestion's when all the
+/// rest of the row is. One letter alone under the block is the person's.
+fn suggestion_starts_under_cursor(screen: &vt100::Screen, row: u16, cols: u16, from: u16) -> bool {
+    let shown = |cell: &&vt100::Cell| !cell.contents().trim_matches([' ', '\u{a0}']).is_empty();
+    let mut cells = (from..cols).filter_map(|col| screen.cell(row, col)).filter(shown);
+    cells.next().is_some_and(|first| first.inverse() && !is_ghost(first)) && {
+        let mut rest = cells.peekable();
+        rest.peek().is_some() && rest.all(is_ghost)
+    }
+}
+
 /// The row rebuilt from its cells, with every ghost cell after the chevron
 /// drawn as a space.
-fn without_ghost_text(screen: &vt100::Screen, row: u16, cols: u16) -> String {
+pub(crate) fn without_ghost_text(screen: &vt100::Screen, row: u16, cols: u16, chevron: char) -> String {
     let mut out = String::new();
     let mut after_chevron = false;
+    let mut under_cursor = false;
     for col in 0..cols {
         let Some(cell) = screen.cell(row, col) else { break };
         if cell.is_wide_continuation() {
@@ -154,13 +167,18 @@ fn without_ghost_text(screen: &vt100::Screen, row: u16, cols: u16) -> String {
         }
         let contents = cell.contents();
         let text = if contents.is_empty() { " " } else { contents };
-        if after_chevron && is_ghost(cell) {
+        let first = under_cursor && !text.trim_matches([' ', '\u{a0}']).is_empty();
+        if first {
+            under_cursor = false;
+        }
+        if after_chevron && (first || is_ghost(cell)) {
             out.push_str(&" ".repeat(text.chars().count().max(1)));
         } else {
             out.push_str(&text.replace('\u{a0}', " "));
         }
-        if text.contains('❯') {
+        if text.contains(chevron) && !after_chevron {
             after_chevron = true;
+            under_cursor = suggestion_starts_under_cursor(screen, row, cols, col + 1);
         }
     }
     out
@@ -290,6 +308,12 @@ pub(crate) fn composer_idle(rows: &[String]) -> bool {
         row.contains("esc to interrupt")
             || row.contains("press up to edit queued messages")
             || row.contains("ctrl+b to run in background")
+            // 1.184.2: a question's own key hint, whatever is drawn above it.
+            || row.contains("esc to cancel")
+            || row.contains("esc to exit")
+            || row.contains("enter to confirm")
+            || row.contains("enter to select")
+            || row.contains("enter to continue")
     })
 }
 

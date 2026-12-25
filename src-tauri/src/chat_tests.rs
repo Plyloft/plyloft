@@ -505,6 +505,8 @@ reply() {{
 }}
 if [ -n "$resume" ] && [ -f "$proj/../limit-on-resume" ]; then
   printf "\033[2J\033[H\033[1;1H  You've hit your limit · resets 3pm\033[3;1H  ❯ 1. Stop and wait for limit to reset\033[4;1H    2. Upgrade your plan"
+elif [ -n "$resume" ] && [ -f "$proj/../tall-on-resume" ]; then
+  idle; printf '\033[7;1H\033[2K  a\033[8;1H  b\033[9;1H  c\033[10;1H  d\033[11;1H  e\033[5;3H'
 elif [ -n "$prompt" ]; then
   reply "$prompt"
 else
@@ -819,6 +821,29 @@ done
         let chat = snapshot(&rig, "card-1");
         assert!(chat.messages.iter().any(|m| m.id == lost.id && m.is_error), "marked not sent");
         assert!(gone(*pids(&rig).last().unwrap()));
+    }
+
+    /// Idle, but never proven to be its box: the message isn't typed, and the
+    /// chat says so instead of waiting on it for ever.
+    #[test]
+    fn a_resumed_session_whose_box_never_shows_reports_the_message_and_types_nothing() {
+        let rig = rig();
+        rig.registry.open("ws", "card-1", ChatVendor::Claude).unwrap();
+        send(&rig, "card-1", "one", &[]).unwrap();
+        wait_ready(&rig, "card-1");
+        rig.registry.close("ws", "card-1").unwrap();
+        std::fs::write(rig.claude_config.join("projects/tall-on-resume"), "").unwrap();
+        let lost = send(&rig, "card-1", "two", &[]).unwrap();
+        wait_for("the notice", || {
+            snapshot(&rig, "card-1").messages.iter().any(|m| m.role == "notice" && m.text.contains("didn't take"))
+        });
+        assert!(!log(&rig).contains("msg[ two]"), "nothing was typed: {}", log(&rig));
+        assert_eq!(snapshot(&rig, "card-1").messages.iter().filter(|m| m.id == lost.id && m.is_error).count(), 1);
+        // A live send is refused on the same screen, and leaves nothing behind.
+        let refused = send(&rig, "card-1", "three", &[]).unwrap_err();
+        assert!(refused.contains("isn't at its prompt"), "{refused}");
+        assert!(snapshot(&rig, "card-1").messages.iter().all(|m| m.text != "three"));
+        assert!(!log(&rig).contains("msg[ three]"));
     }
 
     #[test]

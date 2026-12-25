@@ -9,6 +9,7 @@
  * merge. Nothing here pushes.
  */
 import type { KanbanCard, ShipConflict, ShipConflictMessage } from "../ipc.ts";
+import { isCopiedByHand } from "./handedOverDelivery.ts";
 import { sanitizeForPaste } from "./lineComments.ts";
 import { targetName } from "./worktreeBase.ts";
 
@@ -117,7 +118,8 @@ export function shipConflictToast(
   };
 }
 
-export type ResolveOutcome = "sent" | "failed";
+/** `copied`: the person took it to send themselves (`CopiedByHand`). */
+export type ResolveOutcome = "sent" | "copied" | "failed";
 
 export interface ResolveDeps {
   /** `card_ship_conflict_start`: starts the merge, returns the message. */
@@ -188,6 +190,7 @@ export async function askBuilderToResolve(deps: ResolveDeps): Promise<ResolveOut
   try {
     await written;
   } catch (e) {
+    if (isCopiedByHand(e)) return "copied";
     deps.notify(
       "error",
       "The message didn't reach the Builder",

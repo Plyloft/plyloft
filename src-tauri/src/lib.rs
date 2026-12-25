@@ -70,6 +70,9 @@ mod instruction_files;
 mod installed_self_check;
 mod intake;
 mod builder;
+mod builder_box;
+mod typed_box;
+mod typed_prompt;
 mod builder_screens;
 // 1.176.3: the off-screen screen rules in Rust — `content_rows` cuts the
 // grid's content clock (read by the window's judgement); the rest is the
@@ -171,6 +174,7 @@ mod proposals;
 mod prompts;
 mod pty;
 mod pty_tile_id;
+mod pty_writer;
 mod publish_filter;
 mod pinned_read;
 mod project_folder;
@@ -2796,6 +2800,10 @@ pub fn run() {
             commands::builder_last_output_at,
             commands::builder_session_blocks,
             builder_screens::builder_session_screens,
+            builder_box::builder_box_read,
+            builder_box::builder_box_write,
+            typed_prompt::typed_prompt_waiting,
+            typed_prompt::typed_prompt_take,
             commands::intake_ended_cards,
             commands::card_plan_challenge_set,
             commands::card_plan_challenge_clear,

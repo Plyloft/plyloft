@@ -38,7 +38,7 @@ assert.equal(sameTrustAsking({ a: { workspaceId: "w", vendor: "claude" } }, { a:
 // The words: who asks, and where to answer. Plyloft never answers.
 assert.equal(
   trustHelper("claude"),
-  "Claude asks this once for this project: the folder is your project's copy for this card. Choose “Yes, I trust this folder” in the session.",
+  "Claude asks this once for this project: the folder is your project's copy for this card. Choose “Yes, I trust…” in the session.",
 );
 // 1.171.0 D2: Codex wasn't measured — no "once", no button name.
 assert.equal(
@@ -130,7 +130,7 @@ assert.equal(
   sameTrustAsking({ c5: { workspaceId: "w", vendor: "claude" } }, { c5: { workspaceId: "w", vendor: "claude", intake: true } }),
   false,
 );
-assert.equal(intakeTrustHelper("claude"), "Claude asks this once for this project: the folder is your project. Choose “Yes, I trust this folder” in the terminal.");
+assert.equal(intakeTrustHelper("claude"), "Claude asks this once for this project: the folder is your project. Choose “Yes, I trust…” in the terminal.");
 const intakeRows = waitingSessions({
   tilesByWorkspace: {},
   builders: {},

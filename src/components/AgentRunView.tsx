@@ -28,6 +28,7 @@ import { registerTestTerminal } from "../testBridge/registerTerminal";
 import { useAgents } from "../store/agentStore";
 import { pushToast } from "../store/toastStore";
 import { RunChangesPanel } from "./RunChangesPanel";
+import { TypedPromptNotice } from "./WaitingMessage";
 import { failure, type Failure } from "../lib/failure";
 import { FailureText } from "./ux/FailureText";
 import { pushErrorToast } from "../lib/errorToast";
@@ -325,6 +326,7 @@ export function AgentRunView({ run, workspaceCwd, compact, readOnly = false }: P
         <div className="agent-run-error">{stripCliMarks(run.error)}</div>
       )}
       <div ref={containerRef} className="agent-run-term" />
+      {isLive && run.runtimeMode === "repl" && run.ptyId && !readOnly && <TypedPromptNotice ptyId={run.ptyId} />}
       {isFinished && (
         <details className="agent-run-changes-block">
           <summary>File changes</summary>

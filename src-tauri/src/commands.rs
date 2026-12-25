@@ -19368,13 +19368,12 @@ pub fn intake_start(
 /// then polls `intake_read_draft` and finally calls `intake_apply` to
 /// commit the proposal.
 #[tauri::command]
-pub fn intake_conclude(
-    app: tauri::AppHandle,
-    intake_registry: State<'_, IntakeRegistry>,
-    pty_registry: State<'_, PtyRegistry>,
-    card_id: String,
-) -> Result<(), String> {
-    intake::send_conclude_sentinel(&app, &pty_registry, &intake_registry, &card_id)
+pub async fn intake_conclude(app: tauri::AppHandle, card_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        intake::send_conclude_sentinel(&app.state::<PtyRegistry>(), &app.state::<IntakeRegistry>(), &card_id)
+    })
+    .await
+    .map_err(|e| format!("finish planning: {e}"))?
 }
 
 /// Kill the intake PTY for a card, delete the (possibly partial) draft,

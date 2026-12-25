@@ -10,6 +10,7 @@ import {
   verdictAckRetryIn,
   scheduleVerdictAck,
   verdictSentByHand,
+  verdictTakenByHand,
   type VerdictAckTimers,
   verdictNeedsAcknowledging,
   verdictNeedsSending,
@@ -17,6 +18,7 @@ import {
   type VerdictDelivery,
   type VerdictDeliveryDeps,
 } from "./verdictDelivery.ts";
+import { BOX_NOT_FREE_ERROR } from "./writeAtFreeBox.ts";
 import { OVERLAY_ALREADY_OPEN, OVERLAY_TOOK_PASTE, PASTE_STILL_UNSENT } from "./builderInject.ts";
 
 // GH #135: the verdict reaches the Builder even when the card was closed
@@ -762,6 +764,83 @@ for (const why of [OVERLAY_TOOK_PASTE, OVERLAY_ALREADY_OPEN, PASTE_STILL_UNSENT]
   const v = world();
   v.state.record = { at: 42, ptyId: "pty-1", state: "failed", error: "pty closed" };
   assert.equal(await verdictSentByHand("c1", "pty-1", v.deps), false);
+}
+
+// 1.184.2: the screen read at the write asks something: nothing was typed, so
+// the verdict is owed as before, no error is shown, and it goes at the prompt.
+{
+  const v = world();
+  const write = v.deps.write;
+  const deps: VerdictDeliveryDeps = {
+    ...v.deps,
+    write: () => Promise.reject(new Error(BOX_NOT_FREE_ERROR)),
+    unsent: () => {
+      v.state.record = null;
+    },
+  };
+  assert.equal(await deliverVerdict("c-ask", owedNow(v), deps, "auto"), "busy");
+  assert.equal(v.state.record, null);
+  assert.deepEqual([v.state.toasts, v.state.acks], [[], []]);
+  await deliverVerdict("c-ask", owedNow(v), { ...deps, write }, "auto");
+  assert.equal(v.state.writes.length, 1);
+  assert.equal((v.state.record as VerdictDelivery | null)?.state, "sent");
+}
+
+// …and where the session is looked at first, nothing is recorded: the card
+// doesn't say "sending" at each try. A verdict replaced during the look stays.
+{
+  const v = world();
+  const seen: string[] = [];
+  const record = v.deps.record;
+  const deps = { ...v.deps, record: (d: VerdictDelivery) => (seen.push(d.state), record(d)) };
+  assert.equal(await deliverVerdict("c-look", owedNow(v), { ...deps, ready: async () => false }, "auto"), "busy");
+  assert.deepEqual([seen, v.state.writes], [[], []]);
+  const replaced = async () => {
+    v.state.card.builder!.undeliveredVerdict = { snapshotN: 7, at: 43 };
+    v.state.card.builder!.review = { ...v.state.card.builder!.review!, at: 43 };
+    return true;
+  };
+  assert.equal(await deliverVerdict("c-look", owedNow(v), { ...deps, ready: replaced }, "auto"), "not-owed");
+  assert.deepEqual([seen, v.state.writes], [[], []]);
+  assert.equal(await deliverVerdict("c-look", owedNow(v), { ...deps, ready: async () => true }, "auto"), "sent");
+  assert.equal(v.state.writes.length, 1);
+}
+
+// Copied by the person to send it themselves: not received, not said to be
+// sent, and never typed by Plyloft on its own, in this session or the next.
+{
+  const v = world();
+  const owed = owedNow(v);
+  assert.equal(await verdictTakenByHand("c-hand", "pty-1", "other words", v.deps), false);
+  assert.equal(await verdictTakenByHand("c-hand", "pty-1", owed.message, v.deps), true);
+  const copied = owedNow(v);
+  assert.equal(copied.delivery, "copied");
+  assert.deepEqual([v.state.writes, v.state.acks], [[], []]);
+  assert.doesNotMatch(`${copied.line} ${copied.status}`, /[Ss]ent to|has the/);
+  assert.equal(verdictSendsItself(copied), false);
+  assert.equal(await verdictTakenByHand("c-hand", "pty-1", owed.message, v.deps), false);
+  // A send asked just before the copy, too.
+  assert.equal(await deliverVerdict("c-hand", owed, v.deps, "auto"), "not-owed");
+  // A press still sends it: the person's own.
+  assert.equal(verdictNeedsSending(copied), true);
+  assert.equal(await deliverVerdict("c-hand", copied, v.deps, "press"), "sent");
+  assert.equal(v.state.writes.length, 1);
+}
+
+// Copied while an attempt is under way: the screen refuses it, so the copy
+// stands; or it lands, and the copy is told the message has gone.
+for (const free of [false, true]) {
+  const v = world();
+  const owed = owedNow(v);
+  let look: (free: boolean) => void = () => {};
+  const deps = { ...v.deps, ready: () => new Promise<boolean>((resolve) => (look = resolve)) };
+  const sent = deliverVerdict("c-race", owed, deps, "auto");
+  const taken = verdictTakenByHand("c-race", "pty-1", owed.message, deps);
+  look(free);
+  assert.equal(await sent, free ? "sent" : "busy");
+  assert.equal(await taken, !free);
+  assert.equal(v.state.writes.length, free ? 1 : 0);
+  if (!free) assert.equal(owedNow(v).delivery, "copied");
 }
 
 console.log("verdict delivery tests passed");

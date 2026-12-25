@@ -139,6 +139,7 @@
     "src/components/SettingConflictHost.tsx",
     "src/components/UnattendedAsksNote.tsx",
     "src/components/UnsavedWorkLine.tsx",
+    "src/components/WaitingMessage.tsx",
     "src/components/WhenItMerges.tsx",
     "src/components/settings/AdoptDirectionSheet.tsx",
     "src/components/settings/AreasPage.tsx",

@@ -26,6 +26,7 @@ import {
   prWaitsForReview,
 } from "./prStatus.ts";
 import { challengerRequestedChanges } from "./cardLifecycle.ts";
+import { isCopiedByHand } from "./handedOverDelivery.ts";
 import { sanitizeForPaste } from "./lineComments.ts";
 import { SEND_FIXES_LABEL, sendFixesLine } from "./deliveryWords.ts";
 
@@ -339,7 +340,8 @@ export function pushedLine(prNumber: number): string {
   return `Pushed to pull request #${prNumber}; checks on GitHub run on it again.`;
 }
 
-export type FixOutcome = "sent" | "failed";
+/** `copied`: the person took it to send themselves (`CopiedByHand`). */
+export type FixOutcome = "sent" | "copied" | "failed";
 
 /** 1.174.0 A2 (P7): what ⋯ › Fix with the Builder sends on an open pull
  *  request, in the toasts' words. */
@@ -471,6 +473,7 @@ export async function fixWithBuilder(deps: FixDeps): Promise<FixOutcome> {
   try {
     await written;
   } catch (e) {
+    if (isCopiedByHand(e)) return "copied";
     deps.notify(
       "error",
       "The fix didn't reach the Builder",
