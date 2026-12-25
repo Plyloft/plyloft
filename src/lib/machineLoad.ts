@@ -24,8 +24,11 @@ export type PartLoad = Pick<SessionLoad, "cores" | "memoryBytes" | "programs">;
 export type MachineLoad = {
   cores: number;
   busyCores: number | null;
+  /** Of those, what sessions and checks that ended since used. */
+  endedCores: number;
   busy: boolean;
-  /** While busy, what it is said to be busy with (`Says`). */
+  /** While busy, what it is said to be busy with (`Says`); null when what
+   *  weighed most has just ended. */
   says: "session" | "together" | "unplaced" | "others" | null;
   heaviest: string | null;
   /** Sessions run, and there is no figure of now yet. */
@@ -153,7 +156,7 @@ export function sessionsCores(load: MachineLoad): number {
  *  session, so it is never called "other programs". */
 export function everythingElseWords(load: MachineLoad): string | null {
   if (load.busyCores == null) return null;
-  const known = sessionsCores(load) + (load.plyloft?.cores ?? 0) + (load.unplaced?.cores ?? 0);
+  const known = sessionsCores(load) + load.endedCores + (load.plyloft?.cores ?? 0) + (load.unplaced?.cores ?? 0);
   return upper(coresWords(Math.max(0, load.busyCores - known), load.cores));
 }
 

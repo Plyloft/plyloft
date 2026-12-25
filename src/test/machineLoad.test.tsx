@@ -13,7 +13,7 @@ const session = (id: string, over: Partial<SessionLoad> = {}): SessionLoad => ({
   id, kind: "provider-tile", workspaceId: "w", cardId: null, cores: 1, memoryBytes: GB, programs: [], ...over,
 });
 const load = (over: Partial<MachineLoad> = {}): MachineLoad => ({
-  cores: 10, busyCores: 5, busy: false, says: null, heaviest: null, reading: false, sessions: [], plyloft: null, unplaced: null, ...over,
+  cores: 10, busyCores: 5, endedCores: 0, busy: false, says: null, heaviest: null, reading: false, sessions: [], plyloft: null, unplaced: null, ...over,
 });
 const card = (over: object) => ({ id: "c1", title: "Fix the totals", ...over }) as unknown as KanbanCard;
 const names: LoadNames = {
@@ -42,6 +42,8 @@ describe("the words", () => {
     expect(loadWords({ cores: null, memoryBytes: GB, programs: [] }, 10)).toBe("About 1.0 GB of memory");
     const part = (cores: number) => ({ cores, memoryBytes: GB, programs: [] });
     expect(everythingElseWords(load({ busyCores: 9, sessions: [session("p1", { cores: 3 })], plyloft: part(1), unplaced: part(2) }))).toBe("About 3 of 10 cores");
+    // What a check that has just ended used isn't of something else.
+    expect(everythingElseWords(load({ busyCores: 9, endedCores: 3, sessions: [session("p1", { cores: 3 })] }))).toBe("About 3 of 10 cores");
     expect(everythingElseWords(load({ busyCores: null }))).toBeNull();
   });
 });
@@ -96,6 +98,8 @@ describe("the line while the computer is busy", () => {
     const sign = busySign(l, named(l));
     expect(sign).toMatchObject({ who: "Your sessions, as far as Plyloft can see", uses: "About half a core", opens: null });
     expect(sign?.title).toContain("or from ones a session started that Plyloft can't follow");
+    // What weighed most has just ended.
+    expect(busySign({ ...l, says: null }, named(l))).toBeNull();
     // The named session ended a moment ago: no line, whoever it would blame.
     const gone = load({ busy: true, says: "session", heaviest: "p9", busyCores: 10, sessions: [session("p1")] });
     expect(busySign(gone, named(gone))).toBeNull();

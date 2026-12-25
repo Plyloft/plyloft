@@ -117,9 +117,11 @@ pub struct MachineLoad {
     pub cores: usize,
     /// All that runs on it; `None` when not known.
     pub busy_cores: Option<f64>,
+    /// Of those, what sessions and checks that ended since used.
+    pub ended_cores: f64,
     /// It has been for a minute.
     pub busy: bool,
-    /// While it is.
+    /// While it is; `None` when what weighed most has just ended.
     pub says: Option<Says>,
     /// With [`Says::Session`], which.
     pub heaviest: Option<String>,
@@ -146,12 +148,33 @@ impl<T: Copy> Track<T> {
             self.0.pop_front();
         }
     }
+    /// When the last one is.
+    fn last_at(&self) -> u64 {
+        self.0.back().map_or(0, |(at, _)| *at)
+    }
     /// The first of the last `long` and the last one, when they differ.
     fn over(&self, long: u64) -> Option<(u64, T, T)> {
         let &(end, last) = self.0.back()?;
         let from = self.0.iter().rev().skip(1).find(|(at, _)| end.saturating_sub(*at) >= long);
         let &(start, first) = from.or_else(|| self.0.front())?;
         (end > start).then_some((end - start, first, last))
+    }
+}
+
+impl Track<u64> {
+    /// What was added after `from`, as if it had grown evenly between looks.
+    fn after(&self, from: u64) -> u64 {
+        let Some(&(_, last)) = self.0.back() else { return 0 };
+        let next = self.0.iter().position(|(at, _)| *at > from);
+        let then = match next {
+            None => last,
+            Some(0) => self.0[0].1,
+            Some(i) => {
+                let ((a, was), (b, is)) = (self.0[i - 1], self.0[i]);
+                was + (is.saturating_sub(was) as f64 * (from - a) as f64 / (b - a) as f64) as u64
+            }
+        };
+        last.saturating_sub(then)
     }
 }
 
@@ -214,6 +237,11 @@ pub struct Watch<S: Processes> {
     busy: bool,
     says: Option<Says>,
     heaviest: Option<String>,
+    /// What the sessions that ended in the last minute had used.
+    ended: Vec<Track<u64>>,
+    /// Busy when the minute was started again: it isn't over until a whole
+    /// one is under [`CALM`].
+    still: bool,
     before: Option<HashSet<u32>>,
     /// The two clocks at the last look (`watchdog::os_clock`): neither
     /// follows the time of day.
@@ -235,6 +263,8 @@ impl<S: Processes> Watch<S> {
             busy: false,
             says: None,
             heaviest: None,
+            ended: Vec::new(),
+            still: false,
             before: None,
             last: None,
             listed: 0,
@@ -248,19 +278,22 @@ impl<S: Processes> Watch<S> {
         let slept = last.is_some_and(|(a, t)| total.saturating_sub(t).abs_diff(awake.saturating_sub(a)) > 250);
         if slept {
             self.start_again();
+            self.still = false;
+            self.ended.clear();
             let parts = self.parts.iter_mut().flat_map(|(a, b)| [a, b]);
             for uses in self.sessions.values_mut().map(|s| &mut s.uses).chain(parts) {
                 uses.work = Track::new();
             }
         }
-        let heavy: Vec<String> =
-            self.sessions.iter().filter(|(id, s)| self.weighs(id, self.cores_of(&s.uses))).map(|(id, _)| id.clone()).collect();
-        self.look_at_sessions(awake, last.map(|(a, _)| a).filter(|_| !slept), roots);
-        // What it did is still in the computer's last minute, and would be
-        // said of something else.
-        if heavy.iter().any(|id| !self.sessions.contains_key(id)) {
+        let gone = self.look_at_sessions(awake, last.map(|(a, _)| a).filter(|_| !slept), roots);
+        // The one the line was about: what it did is still in the computer's
+        // last minute, so that starts again.
+        if gone.iter().any(|s| self.heaviest.as_ref() == Some(&s.root.id)) {
+            self.still = self.busy;
             self.start_again();
         }
+        self.ended.extend(gone.into_iter().map(|s| s.uses.work));
+        self.ended.retain(|work| work.last_at() + MINUTE > awake);
         match ticks {
             Some(ticks) => self.machine.push(awake, ticks),
             None => self.machine = Track::new(),
@@ -277,20 +310,17 @@ impl<S: Processes> Watch<S> {
         self.heaviest = None;
     }
 
-    /// Whether what `id` used shows in the computer's figure.
-    fn weighs(&self, id: &str, cores: Option<f64>) -> bool {
-        self.heaviest.as_deref() == Some(id) || cores.is_some_and(|cores| cores >= WORTH_NAMING * STILL_WORTH)
-    }
-
-    fn look_at_sessions(&mut self, awake: u64, previous: Option<u64>, roots: Vec<Root>) {
+    /// Answers the sessions that ended.
+    fn look_at_sessions(&mut self, awake: u64, previous: Option<u64>, roots: Vec<Root>) -> Vec<Session> {
         let ids: HashSet<&str> = roots.iter().map(|r| r.id.as_str()).collect();
-        self.sessions.retain(|id, _| ids.contains(id.as_str()));
+        let over: Vec<String> = self.sessions.keys().filter(|id| !ids.contains(id.as_str())).cloned().collect();
+        let mut gone: Vec<Session> = over.iter().filter_map(|id| self.sessions.remove(id)).collect();
         if roots.is_empty() {
             self.before = None;
             self.strays = Strays::default();
             self.parts = None;
             self.listed = 0;
-            return;
+            return gone;
         }
         let table = Table::of(self.system.list());
         self.listed = table.len();
@@ -303,6 +333,7 @@ impl<S: Processes> Watch<S> {
             own_groups: &self.own_groups,
             own_pid: std::process::id(),
             since: over,
+            most,
         };
         let mut claimed = HashSet::new();
         for root in roots {
@@ -312,7 +343,10 @@ impl<S: Processes> Watch<S> {
                 uses: Use::new(),
             });
             // Its own process is over: so is the session.
-            let Some(look) = session.tree.look(root.pid, &around, &mut claimed) else { continue };
+            let Some(look) = session.tree.look(root.pid, &around, &mut claimed) else {
+                gone.push(session);
+                continue;
+            };
             session.uses.add(look, awake, previous, over, most);
             session.root = root;
             self.sessions.insert(session.root.id.clone(), session);
@@ -322,6 +356,7 @@ impl<S: Processes> Watch<S> {
         parts.0.add(plyloft, awake, previous, over, most);
         parts.1.add(unplaced, awake, previous, over, most);
         self.before = Some(table.pids());
+        gone
     }
 
     fn window(&self) -> u64 {
@@ -336,18 +371,29 @@ impl<S: Processes> Watch<S> {
 
     fn cores_of(&self, uses: &Use) -> Option<f64> {
         let (span, first, last) = uses.work.over(self.window())?;
-        let places = last.saturating_sub(first) as f64 / (span as f64 * 1e6);
-        Some(places * self.cores as f64 / self.logical as f64)
+        Some(self.in_cores(last.saturating_sub(first), span))
+    }
+
+    fn in_cores(&self, work: u64, span: u64) -> f64 {
+        work as f64 / (span as f64 * 1e6) * self.cores as f64 / self.logical as f64
+    }
+
+    /// Of the computer's figure over `long`, what sessions that ended used.
+    fn cores_of_ended(&self, long: u64) -> f64 {
+        let Some((span, ..)) = self.machine.over(long) else { return 0.0 };
+        let from = self.machine.last_at().saturating_sub(span);
+        self.in_cores(self.ended.iter().map(|work| work.after(from)).sum(), span)
     }
 
     fn judge(&mut self) {
         match self.used(MINUTE) {
             Some((span, used)) if span + ALMOST >= MINUTE => {
-                if used >= BUSY {
+                if used >= if self.still { CALM } else { BUSY } {
                     self.busy = true;
                 } else if used < CALM {
                     self.busy = false;
                 }
+                self.still = false;
             }
             Some(_) => {}
             // Just woken, or the system stopped saying.
@@ -367,22 +413,25 @@ impl<S: Processes> Watch<S> {
         let (first, most) = each.first().copied().unwrap_or_default();
         let floor = WORTH_NAMING.max(self.cores as f64 * WORTH_NAMING_OF_ALL);
         let unplaced = self.parts.as_ref().and_then(|(_, unplaced)| self.cores_of(unplaced)).unwrap_or_default();
+        // One that ended is in the computer's minute too. When it weighed
+        // more than what would be said, nothing is: it would be blamed for it.
+        let ended = self.cores_of_ended(MINUTE);
         if unplaced >= floor && unplaced > most {
-            return Some((Says::Unplaced, None));
+            return (unplaced > ended).then_some((Says::Unplaced, None));
         }
         let ours: f64 = each.iter().map(|(_, cores)| cores).sum();
         let bar = if matches!(self.says, Some(Says::Session | Says::Together)) { STILL_OURS } else { OURS };
         if ours < all * bar {
-            return Some((Says::Others, None));
+            return (ours + ended < all * bar).then_some((Says::Others, None));
         }
         let named = self.heaviest.as_deref().and_then(|id| each.iter().find(|(other, _)| *other == id));
-        Some(match named {
+        match named {
             Some(&(id, cores)) if cores >= floor * STILL_WORTH && most < cores * CLEARLY_MORE => {
-                (Says::Session, Some(id.to_string()))
+                Some((Says::Session, Some(id.to_string())))
             }
-            _ if most >= floor => (Says::Session, Some(first.to_string())),
-            _ => (Says::Together, None),
-        })
+            _ if most >= floor => (most > ended).then(|| (Says::Session, Some(first.to_string()))),
+            _ => (ours > ended).then_some((Says::Together, None)),
+        }
     }
 
     fn told(&self) -> MachineLoad {
@@ -412,6 +461,7 @@ impl<S: Processes> Watch<S> {
         MachineLoad {
             cores: self.cores,
             busy_cores: self.used(self.window()).map(|(_, used)| round(f64::from(used) / 100.0 * self.cores as f64)),
+            ended_cores: round(self.cores_of_ended(self.window())),
             busy: self.busy,
             says: self.says,
             heaviest: self.heaviest.clone(),
@@ -682,12 +732,16 @@ fn of_now(load: MachineLoad, age: u64, running: &HashSet<String>) -> MachineLoad
 }
 
 fn still_running(mut load: MachineLoad, running: &HashSet<String>) -> MachineLoad {
-    let weighed = |s: &SessionLoad| {
-        load.heaviest.as_ref() == Some(&s.id) || s.cores.is_some_and(|cores| cores >= WORTH_NAMING * STILL_WORTH)
-    };
-    // As `Watch::start_again`, which comes with the next look.
-    if load.sessions.iter().any(|s| !running.contains(&s.id) && weighed(s)) {
+    let (open, over): (Vec<_>, Vec<_>) = load.sessions.iter().partition(|s| running.contains(&s.id));
+    let sum = |all: &[&SessionLoad]| all.iter().filter_map(|s| s.cores).sum::<f64>();
+    let named = over.iter().any(|s| load.heaviest.as_ref() == Some(&s.id));
+    let together = load.says == Some(Says::Together) && sum(&open) <= sum(&over);
+    load.ended_cores += sum(&over);
+    // As the next look will have it.
+    if named {
         (load.busy, load.says, load.heaviest, load.busy_cores) = (false, None, None, None);
+    } else if together {
+        load.says = None;
     }
     load.sessions.retain(|session| running.contains(&session.id));
     load

@@ -12,6 +12,7 @@ struct Fake {
     from: HashMap<u32, u32>,
     /// `None`: the system doesn't say who answers for a process.
     ours: Option<HashSet<u32>>,
+    services: HashSet<u32>,
 }
 
 impl Processes for Fake {
@@ -35,6 +36,9 @@ impl Processes for Fake {
     }
     fn ours(&self, pid: u32) -> Option<bool> {
         self.ours.as_ref().map(|ours| ours.contains(&pid))
+    }
+    fn service(&self, pid: u32) -> bool {
+        self.services.contains(&pid)
     }
 }
 
@@ -74,7 +78,7 @@ impl Scene {
     }
     fn look(&mut self) -> Option<Look> {
         let table = Table::of(self.fake.list());
-        let around = Around { system: &self.fake, table: &table, before: self.before.as_ref(), own_groups: &[0, 1, 10], own_pid: 10, since: 5 * S };
+        let around = Around { system: &self.fake, table: &table, before: self.before.as_ref(), own_groups: &[0, 1, 10], own_pid: 10, since: 5 * S, most: 50 * S };
         let mut claimed = HashSet::new();
         let look = self.tree.look(100, &around, &mut claimed);
         self.apart = self.strays.look(&around, &claimed);
@@ -239,6 +243,7 @@ fn a_server_whose_starter_was_seen_is_the_sessions() {
 fn a_server_whose_starter_nobody_saw_is_counted_apart() {
     let mut s = Scene::new();
     s.fake.ours = Some(HashSet::from([300, 400]));
+    s.fake.services = HashSet::from([400, 500]);
     // 299 came and went. 400 is the window's helper, 500 another app's.
     s.fake.from = HashMap::from([(100, 10), (300, 299), (301, 300), (400, 1), (500, 1)]);
     s.put(400, 1, 400, 400, "com.apple.WebKit.WebContent", 2, 0, 0);
@@ -255,6 +260,48 @@ fn a_server_whose_starter_nobody_saw_is_counted_apart() {
     s.used(300, S, 3 * S);
     s.look();
     assert_eq!((s.apart.0.work, s.apart.1.work), (0, 4 * S), "with what it waited for");
+}
+
+/// `(cmd &)`, `nohup cmd &`: macOS says "started by the system" of one that
+/// starts its program after its parent ended.
+#[test]
+fn what_a_shell_leaves_behind_is_not_plyloft() {
+    let mut s = Scene::new();
+    s.fake.ours = Some(HashSet::from([300]));
+    s.fake.from = HashMap::from([(100, 10), (300, 1)]);
+    s.look();
+    s.put(300, 1, 300, 300, "perl", 8, 4 * S, 0);
+    s.look();
+    assert_eq!((s.apart.0.work, s.apart.1.work), (0, 4 * S));
+}
+
+#[test]
+fn a_strays_number_given_to_another_is_asked_again() {
+    let mut s = Scene::new();
+    s.fake.ours = Some(HashSet::new());
+    s.fake.from = HashMap::from([(100, 10), (300, 299)]);
+    s.put(300, 1, 300, 300, "firefox", 8, 0, 0);
+    s.look();
+    s.fake.ours = Some(HashSet::from([300]));
+    s.put(300, 1, 300, 300, "postgres", 9, 4 * S, 0);
+    s.look();
+    s.used(300, 2 * S, 0);
+    s.look();
+    assert_eq!(s.apart.1.work, 2 * S);
+}
+
+/// 80 minutes of eight cores come back at once: they aren't of now.
+#[test]
+fn a_long_sudo_make_that_ends_is_no_peak() {
+    let mut s = Scene::new();
+    s.look();
+    unreadable(&mut s, 101, "sudo");
+    for _ in 0..121 {
+        s.look();
+    }
+    s.end(101);
+    s.used(100, S, 8 * 600 * S);
+    assert_eq!(s.look().unwrap().work, S);
 }
 
 #[test]
@@ -329,7 +376,7 @@ fn real_short_lived_and_detached_processes_are_counted() {
     let mut tree = Tree::default();
     let mut look = |before: Option<&HashSet<u32>>, tree: &mut Tree| {
         let table = Table::of(system.list());
-        let around = Around { system: &system, table: &table, before, own_groups: &own, own_pid: std::process::id(), since: 0 };
+        let around = Around { system: &system, table: &table, before, own_groups: &own, own_pid: std::process::id(), since: 0, most: u64::MAX };
         let look = tree.look(root, &around, &mut HashSet::new());
         (look, table.pids())
     };

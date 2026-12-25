@@ -299,7 +299,7 @@ beforeEach(() => {
     // gives some.
     machine_cpu_percent: null,
     machine_load: {
-      cores: 10, busyCores: null, busy: false, says: null, heaviest: null, reading: false, sessions: [], plyloft: null, unplaced: null,
+      cores: 10, busyCores: null, endedCores: 0, busy: false, says: null, heaviest: null, reading: false, sessions: [], plyloft: null, unplaced: null,
     },
     check_queue_status: { running: [], waiting: 0 },
     check_start_anyway: true,
