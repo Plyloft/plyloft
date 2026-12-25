@@ -1092,6 +1092,13 @@ fn real_sidecars_assign_report_and_follow_a_task() {
         p.thread = None;
         p.ready = false;
     }
+    let work = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let done = crate::platform::git_command().args(args).current_dir(work.path()).output().unwrap();
+        assert!(done.status.success());
+    };
+    git(&["init", "-q", "-b", "main"]);
+    room.nodes.iter_mut().find(|p| p.id == "f").unwrap().cwd = work.path().to_string_lossy().into_owned();
     hub.0.lock().insert("test".into(), room);
     let mut d = Client::start(hub, "d", &executable);
     let mut f = Client::start(hub, "f", &executable);
@@ -1127,9 +1134,16 @@ fn real_sidecars_assign_report_and_follow_a_task() {
     assert_eq!(f.call("report", report("completed"))["isError"], true);
     assert_eq!(f.call("report", report("accepted"))["isError"], false);
     assert_eq!(state(&mut d), "accepted");
+    let read = |d: &mut Client| data(d.call("tasks", json!({})))["tasks"][0]["plyloftFacts"].clone();
+    let facts = read(&mut d);
+    assert_eq!((&facts["branch"], &facts["changeSinceReceived"]), (&json!("main"), &json!("none")));
+    assert!(facts["sharedFolder"].is_null()); // no session records here
+    std::fs::write(work.path().join("made.txt"), "by whom").unwrap();
     assert_eq!(f.call("report", report("completed"))["isError"], false);
     assert_eq!(state(&mut d), "completed");
+    assert_eq!((&read(&mut d)["changeSinceReceived"], &read(&mut d)["filesChanged"]), (&json!("seen"), &json!(1)));
     let note = data(d.call("receive", json!({})));
+    assert_eq!(note["plyloftFacts"]["filesChanged"], 1);
     assert!(note["untrustedText"].as_str().unwrap().contains(&task));
     // The largest reply fits the socket without a waiting reader.
     let big = "\u{e9}".repeat(1900);

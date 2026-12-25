@@ -10,6 +10,7 @@ mod launch;
 mod progress;
 use progress::Progress;
 mod evidence;
+pub(crate) mod facts;
 mod restore;
 mod standby;
 mod team;
@@ -48,7 +49,11 @@ fn clean(s: &str, limit: usize) -> Result<String> {
     Ok(s.to_owned())
 }
 #[derive(Clone, Default)]
-pub(crate) struct Hub(Arc<Mutex<HashMap<String, Room>>>, Arc<topology::Store>);
+pub(crate) struct Hub(
+    Arc<Mutex<HashMap<String, Room>>>,
+    Arc<topology::Store>,
+    Arc<std::sync::OnceLock<crate::coordination::CoordinationRegistry>>,
+);
 #[derive(Default, Serialize, Clone)]
 pub(crate) struct Room {
     enabled: bool,
@@ -153,6 +158,14 @@ struct Item {
     evidence: Vec<Evidence>,
     progress: Vec<Progress>,
     report: Option<TaskReport>,
+    // Plyloft's own reading of the chat's folder: before the task was handed
+    // over (never leaves the backend), and when the chat reported its end.
+    #[serde(skip)]
+    start: Option<Arc<facts::Start>>,
+    facts: Option<facts::TaskFacts>,
+    // When the chat's CLI took a task. None for anything else.
+    #[serde(rename = "receivedAt")]
+    received_at: Option<i64>,
     #[serde(skip)]
     reportable: bool,
     id: String,
@@ -612,6 +625,9 @@ impl Room {
                 evidence,
                 progress: vec![],
                 report: None,
+                start: None,
+                facts: None,
+                received_at: None,
                 reportable: false,
                 id: key.clone(),
                 from,

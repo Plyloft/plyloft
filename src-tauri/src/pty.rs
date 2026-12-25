@@ -1405,6 +1405,7 @@ impl PtyRegistry {
     }
 
     pub fn set_coordination(&self, registry: crate::coordination::CoordinationRegistry) {
+        self.connect.follow_folders(registry.clone());
         let _ = self.coordination.set(registry);
     }
 

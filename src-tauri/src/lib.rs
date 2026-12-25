@@ -2290,6 +2290,7 @@ pub fn run() {
             chat::chat_attachment_remove,
             compare::compare_tile_answer,
             connect::connect_control,
+            connect::facts::connect_team_facts,
             compare::compare_prepare_paste,
             plan_exchange::plan_exchange_start,
             plan_exchange::plan_exchange_get,
