@@ -182,7 +182,7 @@ export interface LostProposal {
 export type ProposedCard = { id: string; title: string; text: string; area: string | null };
 /** The board the sheet was opened on. The backend creates on no other. */
 export type ProposalBoard = { mode: "local" | "githubIssues"; repo: string | null };
-export type ProposalOutcome = { created: string[]; failed: { id: string; reason: string } | null; /** Created here, with no issue on GitHub yet. */ waiting: number };
+export type ProposalOutcome = { created: string[]; failed: { id: string; reason: string } | null; /** Issues still on their way to GitHub. */ following: number; /** Issues the next Sync makes. */ waiting: number };
 
 export type StateBeat = { op: "states"; states: Record<string, ChatState> };
 

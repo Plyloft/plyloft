@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { connectCardsCreate, type ConnectAction, type Proposal, type ProposalBoard, type ProposedCard } from "../../lib/connectIpc";
+import { connectCardsCreate, type ConnectAction, type Proposal, type ProposalBoard, type ProposalOutcome, type ProposedCard } from "../../lib/connectIpc";
 import { pickerAreas } from "../../lib/areaPicker";
 import { areaChoiceLabel } from "../../lib/cardArea";
 import { githubCardWriteBlocked, TEAM_BOARD_READ_ONLY_MESSAGE } from "../../lib/teamGateCardWrites";
@@ -32,11 +32,17 @@ const wrong = (c: Edit) => wrongTitle(c) ?? wrongText(c);
 /** What GitHub takes for somebody's name, not an address or an @ alone. */
 const NAMES = /(^|[^\w@.+-])@[a-z\d]/i;
 
-/** The cards are on the Board, and GitHub hears of them later. */
-function issuesLater(waiting: number, made: number): string {
-  if (!waiting) return "";
-  if (waiting >= made) return made === 1 ? "Its issue arrives at the next Sync." : "Their issues arrive at the next Sync.";
-  return waiting === 1 ? "The issue of 1 of them arrives at the next Sync." : `The issues of ${waiting} of them arrive at the next Sync.`;
+/** The cards are on the Board, and GitHub hears of some a little later. */
+function issuesLater({ following, waiting, created }: ProposalOutcome): string {
+  const say = (n: number, one: string, many: string) => {
+    if (!n) return "";
+    if (n >= created.length) return n === 1 ? `Its issue ${one}.` : `Their issues ${many}.`;
+    return n === 1 ? `The issue of 1 of them ${one}.` : `The issues of ${n} of them ${many}.`;
+  };
+  return [
+    say(following, "follows in a moment", "follow in a moment"),
+    say(waiting, "arrives at the next Sync", "arrive at the next Sync"),
+  ].filter(Boolean).join(" ");
 }
 
 /** Where new cards of a project go. */
@@ -142,7 +148,7 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
     try {
       const result = await connectCardsCreate(ws, first.id, send, board);
       setMade(result.created);
-      const later = issuesLater(result.waiting, result.created.length);
+      const later = issuesLater(result);
       if (!result.failed) {
         if (!later) return close(true);
         kept.delete(first.id);
