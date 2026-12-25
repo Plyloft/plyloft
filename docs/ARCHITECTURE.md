@@ -167,13 +167,20 @@ changed in a folder, never which chat changed it.
 `connect/proposals.rs` holds the cards an orchestrator proposes
 (`propose_cards`: 1–10 cards, a title of 120 characters, a text of 4,000
 bytes, 32 KB in all, one waiting per orchestrator, 5 an hour; refused whole,
-never cut). Hidden and direction-changing characters are removed and Plyloft's
-own issue marks made plain text. A proposal lives in the room, in memory, and
+never cut). Hidden and direction-changing characters and blank glyphs are removed
+(one variation selector or joiner at a time stays, where an emoji or a Persian
+word needs it), more than two empty lines in a row become two, and Plyloft's
+own issue marks are made plain text. The sheet shows every text whole. A
+proposal lives in the room, in memory, and
 goes when its chat closes, stops being an orchestrator, or Connect is turned
-off. Only the window's `connect_cards_create` makes cards: off the main
+off. When it goes without a press in Connect (the chat ended, Continue on, no
+longer verified) `Room.lost` keeps whose it was and how many cards weren't
+created, never their text, until the person dismisses it. Only the window's `connect_cards_create` makes cards: off the main
 thread, one press at a time, one card after the other through
 `kanban_card_create` (the plan's rule, the area, the issue on a GitHub board),
-stopping at the first failure. Each card has its ID from the proposal on, so
+stopping at the first failure. The sheet pins the board's mode and repository
+when it opens and every card is checked against them; the answer counts the
+cards whose issue isn't on GitHub yet. Each card has its ID from the proposal on, so
 another press makes only the rest. `cards` gives the orchestrator fixed words
 about those cards, with the title it gave, read from this computer's board.
 A Continue on offer (`connect/restore.rs`) also remembers the mark, the role

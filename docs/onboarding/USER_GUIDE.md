@@ -2275,9 +2275,15 @@ follow the project you're in, not your first card's.
   and the Inbox say **Proposes 3 cards**. Choose **Review**, read each text,
   change it, reorder the cards or untick the ones you don’t want, then
   **Create**. Each text becomes the instructions of whoever builds that card.
-  On a GitHub Issues board the sheet says how many issues it creates and
-  where. The new cards wait in Not started like any other: nothing starts by
-  itself. **Dismiss** creates nothing. The orchestrator can then read how
+  On a GitHub Issues board the sheet says how many issues it creates, where,
+  and that anyone who can read that repository can read them. If the board
+  changes while the sheet is open, close it and open it again. When an issue
+  can’t be made at once, the sheet says that it arrives at the next Sync. The
+  new cards wait in Not started like any other: nothing starts by
+  itself. **Dismiss** creates nothing. A proposal goes with its chat: if you
+  use **Continue on** before you decide, or Plyloft can’t verify the chat any
+  more, the Inbox and Connect say that the cards weren’t created. Ask the
+  orchestrator again. The orchestrator can then read how
   these cards are going, and no others on the Board. After Plyloft restarts
   the cards stay, but the orchestrator no longer follows them.
 - **Messages** lists each task with its state: queued, received, working on
@@ -2323,7 +2329,8 @@ follow the project you're in, not your first card's.
   retires the old links and cancels pending exchanges, even if you
   cancel a later folder prompt. To reconnect, close the terminal when
   ready, choose **New → Resume…** and create new links.
-- **Continue on** cancels exchanges and removes the old links. Finish any
+- **Continue on** cancels exchanges, removes the old links and drops a
+  proposal of cards you haven’t decided on, so decide first. Finish any
   setup in Claude. On the canvas, review the sessions, directions and
   topics and any GitHub prerequisites under **Restore previous links?**. Choose **Restore links** or
   **Dismiss**. Restored links have manual decisions and wake notices off.
