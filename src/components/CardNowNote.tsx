@@ -7,6 +7,7 @@ import { machineWords } from "../lib/platform";
 import { autoFixOffered } from "../lib/prAutoFixOffer";
 import { putOnGithubNote } from "../lib/putOnGithub";
 import { usePutOnGithub } from "../store/putOnGithubStore";
+import { useWaitsForMemory } from "../store/verifyStore";
 import { useWorkspaces } from "../store/workspaceStore";
 import { CheckStartAnyway } from "./CheckStartAnyway";
 import { AutoFixOffer, useTurnedOnShown } from "./AutoFixOffer";
@@ -30,6 +31,7 @@ export function CardNowNote({
   onlyHere: boolean | null | undefined;
 }) {
   const ws = useWorkspaces((s) => s.workspaces.find((w) => w.id === card.workspaceId));
+  const forMemory = useWaitsForMemory(card);
   const turnedOn = useTurnedOnShown(card);
   const justPut = usePutOnGithub((s) => s.justPut[card.workspaceId] ?? null);
   const ship = actionId === "ship";
@@ -42,7 +44,7 @@ export function CardNowNote({
     // Undo whatever the primary becomes (walk 7), until the try ends.
     autoFixOffer: turnedOn || (actionId === "pr-fix" && autoFixOffered(card, ws)),
   });
-  if (checking) return <CheckStartAnyway card={card} />;
+  if (checking && forMemory) return <CheckStartAnyway card={card} />;
   switch (id) {
     case "putOnGithub":
       return <CardShipNote workspaceId={card.workspaceId} project={ws?.name ?? ""} words={null} noRemote={onlyHere === true} />;
