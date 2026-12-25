@@ -9,6 +9,22 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
+## Unreleased — Answer Claude's questions in the Inbox
+
+**Where.** For Mac, for now. Off until you turn it on.
+
+**Why.** The Inbox showed what a session asks, but answering meant opening it.
+
+**What.**
+- **Settings › Cards › AI and models › Answer Claude's questions in the Inbox.** With it on, when Claude asks you to choose, the question and its options are on its row in the Inbox. One choice goes with a press. Several questions, or several choices, are read again before they go. You can write your own answer too.
+- **Only your answer is sent**, to the chat that asked. Nothing is picked or suggested for you. **Just answered** shows for a minute what Claude got, and the chat keeps it.
+- **Answer in the chat** gives the question back to Claude's own menu, at any time. So does opening the session from the Inbox, and about 10 minutes without an answer.
+- **Permissions, plans, folder trust and sign-ins** stay in the chat, as before. Your own Claude hooks keep working.
+
+**Known limits.** On Windows the setting isn't there yet: the check on who may ask needs its own version for Windows, tried on a real PC. Only for Claude 2.1.358 or later, and for chats opened after turning it on. While a question waits, the chat says that it is in Plyloft's Inbox and doesn't show it, also when you are in that chat. Pressing Esc there declines it, as in Claude's own menu. A question with drawings to compare is asked in the chat. If one of your own hooks also answers that question, Claude may ask in the chat after you answered. Card planning chats and Codex still ask in the chat.
+
+**Verification.** An experiment with the real Claude 2.1.358 in a test folder (2026-12-25): one and several choices, own words, time over, a hook that fails or is stopped, Esc, a resumed and a background session, and the person's own hooks. Automated checks. Not walked in the app yet.
+
 ## v1.186.0 — Always know what is going on, and nothing gets lost
 
 **State.** Merged on 2026-12-25 (pull request 43). Not released yet.

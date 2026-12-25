@@ -1095,6 +1095,36 @@ text, at most 200 characters, what looks like a secret in a command masked
 (`lib/maskSecrets.ts`), never the answers the person gave, never kept, logged, sent or notified, and
 nothing when they can't be read for certain. A question is never answered from there.
 
+**Claude's own question, answered in the Inbox** (1.187.0,
+`inbox_questions/`, `behavior.answerQuestionsInInbox`, off by default, Mac
+only for now). With the setting on, a Claude tile or a card's Builder (Claude
+Code 2.1.358 or later) starts with one more entry in the `--settings` Plyloft
+passes to that session: a `PreToolUse` hook on `AskUserQuestion` alone, which
+runs the bundled `ply-mcp --ask <socket>`. With it off the arguments are the
+same as before, byte for byte. Hooks add up: the person's own still run, and
+their "ask" or "deny" wins over the answer.
+
+- Claude Code hands the question over *before* it draws it, so the chat shows
+  only "The question is in Plyloft's Inbox" (`statusMessage`). The state is
+  `asks` from `askedInInboxAt` on the tile and the Builder's runtime, which
+  stands over what the screen says; off screen, `SessionFactsNow.asked`.
+- The socket is one a session, in a `0700` folder, and hears only the helper
+  whose parent is that very Claude (peer pid, parent pid, program path).
+  Claude gives a hook its own process session, so Connect's membership check
+  would refuse it.
+- Each question gets an id for that one time. `inbox_question_answer` takes
+  the id with its PTY, options by their place and the person's words; Rust
+  builds the texts, refuses anything incomplete (Claude would read it as
+  "didn't answer") and answers once. "Sent" is said only after the helper
+  confirmed that it wrote the answer to Claude.
+- It goes back to the chat, where Claude asks as usual, on *Answer in the
+  chat*, on opening the session from the Inbox, after 9 minutes 30 (Claude stops the
+  hook at 10), when the setting goes off, when the window doesn't say within
+  5 seconds that it shows it, when no row can show it, when the Inbox
+  couldn't show it whole (a preview, an unknown field), and on any failure.
+- The change event carries nothing; the texts come with
+  `inbox_questions_list` and stay in memory, never logged or saved by Plyloft.
+
 **Next one waiting** (`store/nextWaiting.ts`) goes through what the Inbox
 counts (`store/needsYouNow.ts`, which the app's own tick reads too), the
 live sessions that wait first (with the cards whose Builder asks), then the

@@ -80,7 +80,14 @@ touching live state; an implementation request does not authorize resetting it.
   unknown: not into a question, a menu, a turn in progress or a box holding
   the member's typing. A selection is read from the source tile once, at the
   press that opens the composer, and what goes is what the composer showed.
-  Plyloft answers no screen of an AI. The answers it reads from the CLIs' own
+  Plyloft answers no screen of an AI, with one exception (owner,
+  2026-12-25, 1.187.0, `inbox_questions`, off by default): it may hand Claude
+  the answer the person chose to Claude's own multiple-choice question
+  (`AskUserQuestion`), through Claude Code's documented hook, to the exact
+  session and question that asked. Never a key pressed or the screen read for
+  it, never a default, suggested or completed answer; permissions, plans,
+  folder trust and sign-ins stay in the chat; in doubt the question goes back
+  to the chat. The answers it reads from the CLIs' own
   conversation files, the member's edits and selections stay in memory: never
   logged, never persisted. With two pairs, the shortcut and every write act on the
   pair the member is in, and *Include my question* adds only the member's
