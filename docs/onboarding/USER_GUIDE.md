@@ -1215,7 +1215,11 @@ failed**, *Session closed* → **Resume**); a card whose run or checks failed
 is there too, first. A row stays until what it asks is done; looking at it
 doesn't take it away, except a session's finished turn, which leaves the
 list once you have looked at it. A session that only waits for its usage limit to reset stays in gray and
-isn't counted; a session nobody has typed into isn't listed. Below come
+isn't counted; a session nobody has typed into isn't listed. A session that
+asks shows its question on the row, to read; you answer it in the session.
+**Next one waiting for you** (**⌘⇧D**, **Ctrl+Shift+D** on Windows, from
+anywhere) opens what has waited longest, in whatever project it is; press it
+again for the next. Below come
 **Working**, **On hold** (a card in line for a free slot, or one whose
 Builder was working when Plyloft closed: *Paused when Plyloft closed*, with
 **Resume**; two or more paused are one row that opens the Board) and
@@ -1229,6 +1233,13 @@ the Board, a card's **→ Merge** opens the card). With nothing there, the Inbox
 *Nothing needs you* and offers **Go to the Board**. Clicking one of
 Plyloft's notifications opens the card or session it is about; back in
 Plyloft a while later, a message offers **Open** instead.
+
+**While you were away.** When you come back after 10 minutes or more without
+using Plyloft, or after the computer slept, the Inbox starts with what
+happened meanwhile: checks that passed or failed, reviews, pull requests
+merged, sessions and runs that finished or stopped, messages that weren't
+sent. Each line opens its place; **Dismiss** takes the list away. When
+nothing happened, there is no list.
 
 **Notes above the Board.** When Plyloft has something to tell you about the
 project — something that doesn't work, a shared setup to decide on, a
@@ -1413,7 +1424,11 @@ first. Check the name and last activity before choosing the fourth. Cancel leave
 choice available in Terminals. To open a past conversation directly, use
 **New → Resume…**. **Not now** puts the line away, and so does opening or
 starting any session in that project; **History › Sessions** and Resume…
-still have them, with **Resume**. Nothing reopens on its own. When you have closed every session, the page says so and points to
+still have them, with **Resume**. Nothing reopens on its own.
+The **Inbox** lists them for every project, under **Open when Plyloft quit**:
+**Reopen all 7**, for example, or one project's **Reopen them**. They open one at a
+time while you stay where you are; **Stop** lets the one that is starting
+finish and leaves the others there. When you have closed every session, the page says so and points to
 Resume….
 
 **Work in a copy without a card.** To try something from a terminal
@@ -1525,7 +1540,8 @@ dragging it does. A card changes column as its work moves, so **⌥←** and
 opens the card's menu, the same as a right-click: **Open**, **Move up**,
 **Move down**, **Move to** another column (off, with the reason), **Archive**
 and **Delete card…**. **⌘K** (**Ctrl+K**) finds a card from anywhere by its
-title or its issue number (**#42**). **Review a pull request…** is in the
+title or its issue number (**#42**), also one of another project, and an open
+session by its name. **Review a pull request…** is in the
 Board's **⋯** and in **⌘K**.
 
 **Seeing it running.** Once the Builder has made a change, the card has a
@@ -2051,7 +2067,9 @@ follow the project you're in, not your first card's.
 <!-- tour:inbox.open -->
 - **Open the Inbox**: everything waiting for you. **Needs you** shows each card
   as the Board does, with its state and its one press; scripts waiting for
-  your OK and things that were refused are there too. **News** sits below and **Clear the
+  your OK and things that were refused are there too. **Next one waiting for
+  you** (**⌘⇧D** / **Ctrl+Shift+D**) opens what has waited longest, and after
+  a while away the page starts with what happened meanwhile. **News** sits below and **Clear the
   news** clears it on its own.
 <!-- tour:inbox.every-project -->
 - **One Inbox for every project**: each row names its project, and the number

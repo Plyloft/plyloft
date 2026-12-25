@@ -9,6 +9,23 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
+## Unreleased — The Inbox takes you to what waits, and says what happened while you were away
+
+**State.** In preparation, not released. For Mac and Windows.
+
+**Why.** With many projects open, finding which session waits meant opening each one, and coming back after an hour meant looking around for what had changed.
+
+**What.**
+- **The question, in the Inbox.** A session that asks shows its own words on its row, to read; you answer in the session. When Plyloft can't read them for certain, it says "Asks you something". The words are never saved or put in a notification.
+- **Next one waiting for you** (**⌘⇧D**, **Ctrl+Shift+D** on Windows, also in **⌘K** and in the Inbox) opens the session or card that has waited longest, in any project.
+- **⌘K** finds open sessions by name, and the cards of your other projects.
+- **Reopen what was open.** After a restart the Inbox lists every project's sessions in one place: **Reopen all**, or one project. They open one at a time, **Stop** leaves the rest on offer, and nothing reopens by itself.
+- **While you were away.** After 10 minutes without using Plyloft, or after the computer slept, the Inbox says what happened: checks passed or failed, reviews, pull requests merged, runs and sessions that finished or stopped, messages not sent. Each line opens its place. With nothing to say, it isn't there.
+
+**Known limits.** While you were away shows a card's last checks, not how many there were. A session whose first words gave it its name reads "Claude session" there. A message you sent before you left and that never went in is under **Needs you** only. A session that was already over when Plyloft came back isn't told of.
+
+**Verification.** Automated checks. The walkthrough in the app and on Windows is still to do.
+
 ## Unreleased — What each session is doing, true with its card closed too
 
 **State.** In preparation, not released. For Mac and Windows.
