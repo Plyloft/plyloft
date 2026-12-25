@@ -1423,11 +1423,13 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
     set((s) => ({ sentAt: { ...s.sentAt, [cardId]: now } }));
   },
   trustAsking: {},
-  setTrustAsking: (next) => {
+  setTrustAsking: (read) => {
+    const next = beforeItsQuestion(read, get().byCard);
     if (!sameTrustAsking(get().trustAsking, next)) set({ trustAsking: next });
   },
   sessionBlocks: {},
-  setSessionBlocks: (next) => {
+  setSessionBlocks: (read) => {
+    const next = beforeItsQuestion(read, get().byCard);
     if (!sameSessionBlocks(get().sessionBlocks, next)) set({ sessionBlocks: next });
   },
   errorByCard: {},
@@ -1558,7 +1560,8 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
         // Given back or answered: the next scan says what is on screen.
         byCard[key] = { ...rt, askedInInboxAt: asked, ...(asked != null ? { questionInView: true, turnIdle: false, promptBoxIdle: false } : {}) };
       }
-      return changed ? { byCard } : s;
+      if (!changed) return s;
+      return { byCard, trustAsking: beforeItsQuestion(s.trustAsking, byCard), sessionBlocks: beforeItsQuestion(s.sessionBlocks, byCard) };
     }),
 
   noteResize: (cardId) => {
@@ -2483,6 +2486,14 @@ export async function deliverSelfCheck(cardId: string): Promise<boolean> {
   } finally {
     delivering.delete(cardId);
   }
+}
+
+/** 1.187.0: a trust question or a limit still on the screen of a session
+ *  whose own question waits in the Inbox is older than it: not a mark. */
+function beforeItsQuestion<T extends object>(marks: T, byCard: Record<string, BuilderRuntime>): T {
+  const old = Object.keys(marks).filter((key) => byCard[key]?.askedInInboxAt != null);
+  if (old.length === 0) return marks;
+  return Object.fromEntries(Object.entries(marks).filter(([key]) => !old.includes(key))) as T;
 }
 
 /** Cards whose live terminal (`BuilderSession`) is attached now. Only its

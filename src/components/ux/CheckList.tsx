@@ -55,8 +55,8 @@ export function CheckRow({
 
 /**
  * 1.187.0: one of the choices of a question somebody asked (Claude's, in the
- * Inbox), drawn as CheckRow: pressed at once (`press`), or picked one
- * (`radio`) or more (`checkbox`) at a time. Never picked beforehand.
+ * Inbox), drawn as CheckRow: picked one (`radio`) or more (`checkbox`) at a
+ * time. Never picked beforehand; picking sends nothing.
  */
 export function ChoiceRow({
   kind,
@@ -66,7 +66,7 @@ export function ChoiceRow({
   hint,
   children,
 }: {
-  kind: "press" | "radio" | "checkbox";
+  kind: "radio" | "checkbox";
   /** The radio's group. */
   name?: string;
   checked?: boolean;
@@ -80,13 +80,6 @@ export function ChoiceRow({
       {hint && <span className="ux-check-row-hint">{hint}</span>}
     </span>
   );
-  if (kind === "press") {
-    return (
-      <button type="button" className="ux-check-row ux-choice-press" onClick={() => onPick(true)}>
-        {words}
-      </button>
-    );
-  }
   return (
     <label className="ux-check-row">
       <input type={kind} className="ux-checkbox" name={name} checked={checked} onChange={(e) => onPick(e.target.checked)} />

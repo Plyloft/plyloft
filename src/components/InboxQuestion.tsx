@@ -1,16 +1,17 @@
-import { useId, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
+import { answerWords, isAnswered, pressTooSoon } from "../lib/inboxAnswer";
 import { maskSecrets } from "../lib/maskSecrets";
 import type { AskedNow, AskedQuestion, GivenAnswer } from "../lib/inboxQuestionsIpc";
-import { useInboxQuestions } from "../store/askedInInbox";
-import { answerInInbox, askedOf } from "../store/inboxQuestions";
+import { useInboxQuestions, type LeftUnanswered } from "../store/askedInInbox";
+import { answerInInbox, forgetLeft, keepDraft } from "../store/inboxQuestions";
 import { pushErrorToast } from "../lib/errorToast";
 import { CBtn, ChoiceRow, Group, Row, Section, TextField } from "./ux";
 
 /**
  * 1.187.0: Claude's own question under its Inbox row, with its options. Only
- * the person answers: nothing is picked, marked or suggested for them, and an
- * answer goes once, to this question. One question with one choice goes with
- * the press; anything more is read again before it goes.
+ * the person answers: nothing is picked, marked or suggested for them. A
+ * choice only selects; "Send to Claude" sends, once, to this question. More
+ * than one choice or question is read again before it goes.
  */
 export const ANSWER_IN_THE_CHAT = "Answer in the chat";
 export const REVIEW_ANSWERS = "Review your answers";
@@ -18,10 +19,12 @@ export const SEND_TO_CLAUDE = "Send to Claude";
 export const CHANGE_ANSWERS = "Change";
 export const OTHER_ANSWER = "Another answer";
 export const JUST_ANSWERED = "Just answered";
+export const LEFT_THE_INBOX = "No longer waiting here";
+export const YOUR_WORDS = "Not sent. You had:";
 export const ANSWER_NOT_SENT = "Your answer may not have reached Claude";
 export const OTHER_MAX = 2_000;
 
-const said = (text: string) => maskSecrets(text);
+export const questionLabel = (name: string) => `Claude's question in “${name}”`;
 
 export function expiryLine(expiresAt: number): string {
   const at = new Date(expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -29,71 +32,127 @@ export function expiryLine(expiresAt: number): string {
 }
 
 const nothing = (): GivenAnswer => ({ choices: [], other: null });
-const isAnswered = (a: GivenAnswer) => a.choices.length > 0 || Boolean(a.other?.trim());
 
-function answerWords(q: AskedQuestion, a: GivenAnswer): string {
-  const labels = [...a.choices].sort((x, y) => x - y).map((i) => said(q.options[i].label));
-  return [...labels, ...(a.other?.trim() ? [a.other.trim()] : [])].join(", ");
+/** Where the keyboard goes when the question it was in has left: what is
+ *  said of it, else the next question, else the page. */
+function focusAfter(id: string): void {
+  requestAnimationFrame(() => {
+    const at = document.activeElement;
+    if (at && at !== document.body && at.isConnected) return;
+    const next =
+      document.querySelector<HTMLElement>(`[data-ply-inbox-left="${CSS.escape(id)}"]`) ??
+      document.querySelector<HTMLElement>("[data-ply-inbox-question]") ??
+      document.querySelector<HTMLElement>("[data-ply-inbox]");
+    next?.focus({ preventScroll: next.hasAttribute("data-ply-inbox") });
+  });
 }
 
-export function InboxQuestion({ asked, title }: { asked: AskedNow; title: string }) {
-  const { questions } = asked;
-  const oneChoice = questions.length === 1 && !questions[0].multiSelect;
-  const [answers, setAnswers] = useState<GivenAnswer[]>(() => questions.map(nothing));
-  const [reviewing, setReviewing] = useState(false);
-  const [busy, setBusy] = useState(false);
+/** Since when this question stands where it is on the page. Measured at each
+ *  draw (the Inbox draws once a second) and at the press itself, so whatever
+ *  moved it is seen, a row above it included. */
+function useStandsStill() {
+  const ref = useRef<HTMLDivElement>(null);
+  const place = useRef<{ top: number; since: number } | null>(null);
+  const moved = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    const page = el.closest(".ux-page-column");
+    const top = Math.round(el.getBoundingClientRect().top - (page?.getBoundingClientRect().top ?? 0));
+    if (place.current?.top !== top) place.current = { top, since: Date.now() };
+  }, []);
+  useLayoutEffect(moved);
+  const tooSoon = () => {
+    moved();
+    return pressTooSoon(place.current?.since ?? 0, Date.now());
+  };
+  /** Other buttons in the same place: as if it had moved. */
+  const changed = () => {
+    if (place.current) place.current.since = Date.now();
+  };
+  return { ref, tooSoon, changed };
+}
 
-  const send = async (given: GivenAnswer[]) => {
-    if (busy) return;
+export function InboxQuestion({ asked, name }: { asked: AskedNow; name: string }) {
+  const { id, questions } = asked;
+  const oneChoice = questions.length === 1 && !questions[0].multiSelect;
+  const draft = useInboxQuestions((s) => s.drafts[id]);
+  const answers = draft?.answers ?? questions.map(nothing);
+  const reviewing = draft?.reviewing ?? false;
+  const [busy, setBusy] = useState(false);
+  const pressed = useRef(false);
+  const { ref, tooSoon, changed } = useStandsStill();
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    return () => {
+      if (el?.contains(document.activeElement)) focusAfter(id);
+    };
+  }, [id, ref]);
+
+  const send = async () => {
+    if (pressed.current) return;
+    pressed.current = true;
+    // The button goes off: the keyboard stays with the question.
+    ref.current?.focus({ preventScroll: true });
     setBusy(true);
     try {
-      await answerInInbox(asked, title, given.map((a) => ({ choices: a.choices, other: a.other?.trim() || null })));
+      await answerInInbox(asked, name, answers.map((a) => ({ choices: a.choices, other: a.other?.trim() || null })));
     } catch (e) {
       pushErrorToast(ANSWER_NOT_SENT, e);
+    } finally {
+      pressed.current = false;
       setBusy(false);
     }
   };
-  const change = (i: number, next: GivenAnswer) => setAnswers((all) => all.map((a, n) => (n === i ? next : a)));
+  const change = (i: number, next: GivenAnswer) => keepDraft(id, answers.map((a, n) => (n === i ? next : a)), false);
+  const step = (review: boolean) => {
+    changed();
+    keepDraft(id, answers, review);
+    ref.current?.focus({ preventScroll: true });
+  };
   const all = answers.every(isAnswered);
 
   return (
-    <div className="ux-inbox-question" data-ply-inbox-question="">
+    <div
+      ref={ref}
+      className="ux-inbox-question"
+      data-ply-inbox-question=""
+      role="group"
+      aria-label={questionLabel(name)}
+      tabIndex={-1}
+      onClickCapture={(e) => {
+        if (!tooSoon()) return;
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+    >
       {reviewing ? (
         <dl className="ux-inbox-answers">
           {questions.map((q, i) => (
             <div key={q.question}>
-              <dt>{said(q.question)}</dt>
+              <dt>{maskSecrets(q.question)}</dt>
               <dd>{answerWords(q, answers[i])}</dd>
             </div>
           ))}
         </dl>
       ) : (
         questions.map((q, i) => (
-          <QuestionFields
-            key={q.question}
-            q={q}
-            answer={answers[i]}
-            busy={busy}
-            onChange={(next) => change(i, next)}
-            onPick={oneChoice ? (n) => void send([{ choices: [n], other: null }]) : undefined}
-          />
+          <QuestionFields key={q.question} q={q} answer={answers[i]} busy={busy} onChange={(next) => change(i, next)} />
         ))
       )}
       <div className="ux-inbox-question-foot">
         <span className="ux-inbox-when">{expiryLine(asked.expiresAt)}</span>
         {reviewing && (
-          <CBtn size="sm" tone="quiet" disabled={busy} onClick={() => setReviewing(false)}>
+          <CBtn size="sm" tone="quiet" disabled={busy} onClick={() => step(false)}>
             {CHANGE_ANSWERS}
           </CBtn>
         )}
         {oneChoice || reviewing ? (
-          (reviewing || isAnswered(answers[0])) && (
-            <CBtn size="sm" disabled={busy || !all} onClick={() => void send(answers)}>
-              {busy ? "Sending…" : SEND_TO_CLAUDE}
-            </CBtn>
-          )
+          <CBtn size="sm" disabled={busy || !all} onClick={() => void send()}>
+            {busy ? "Sending…" : SEND_TO_CLAUDE}
+          </CBtn>
         ) : (
-          <CBtn size="sm" disabled={!all} onClick={() => setReviewing(true)}>
+          <CBtn size="sm" disabled={!all} onClick={() => step(true)}>
             {REVIEW_ANSWERS}
           </CBtn>
         )}
@@ -107,39 +166,35 @@ function QuestionFields({
   answer,
   busy,
   onChange,
-  onPick,
 }: {
   q: AskedQuestion;
   answer: GivenAnswer;
   busy: boolean;
   onChange: (next: GivenAnswer) => void;
-  /** One question, one choice: the press is the answer. */
-  onPick?: (choice: number) => void;
 }) {
   const name = useId();
   return (
     <fieldset className="ux-inbox-question-part" disabled={busy}>
-      <legend>{said(q.question)}</legend>
+      <legend>{maskSecrets(q.question)}</legend>
       <div className="ux-check-list">
         {q.options.map((o, i) => (
           <ChoiceRow
             key={o.label}
-            kind={onPick ? "press" : q.multiSelect ? "checkbox" : "radio"}
+            kind={q.multiSelect ? "checkbox" : "radio"}
             name={name}
             checked={answer.choices.includes(i)}
-            hint={o.description ? said(o.description) : undefined}
+            hint={o.description ? maskSecrets(o.description) : undefined}
             onPick={(next) => {
-              if (onPick) onPick(i);
-              else if (!q.multiSelect) onChange({ choices: [i], other: null });
+              if (!q.multiSelect) onChange({ choices: [i], other: null });
               else onChange({ ...answer, choices: next ? [...answer.choices, i] : answer.choices.filter((c) => c !== i) });
             }}
           >
-            {said(o.label)}
+            {maskSecrets(o.label)}
           </ChoiceRow>
         ))}
       </div>
       <TextField
-        label={`${OTHER_ANSWER}: ${said(q.question)}`}
+        label={`${OTHER_ANSWER}: ${maskSecrets(q.question)}`}
         placeholder={OTHER_ANSWER}
         maxLength={OTHER_MAX}
         value={answer.other ?? ""}
@@ -151,32 +206,77 @@ function QuestionFields({
   );
 }
 
-/** What the person answered in the last minute, as Claude got it. */
-export function JustAnsweredRows() {
-  const answered = useInboxQuestions((s) => s.answered);
-  if (answered.length === 0) return null;
+/** A question that left without an answer, and what the person had written. */
+function Left({ left, named }: { left: LeftUnanswered; named?: boolean }) {
   return (
-    <Section title={JUST_ANSWERED}>
-      <Group label={JUST_ANSWERED}>
-        {answered.map((a) => (
-          <Row
-            key={a.id}
-            kind="item"
-            label={a.title}
-            hint={a.lines.map((l) => (
-              <span key={l.question} className="ux-inbox-answered">
-                {`${said(l.question)} → ${said(l.answer)}`}
-              </span>
-            ))}
-          />
-        ))}
-      </Group>
-    </Section>
+    <div className="ux-inbox-left" data-ply-inbox-left={left.id} role="group" aria-label={questionLabel(left.name)} tabIndex={-1}>
+      <span className="ux-inbox-answered">{named ? `“${left.name}”: ${left.line}` : left.line}</span>
+      {left.written.length > 0 && (
+        <>
+          <span className="ux-inbox-answered">{YOUR_WORDS}</span>
+          {left.written.map((l) => (
+            <span key={l.question} className="ux-inbox-answered">{`${maskSecrets(l.question)} → ${l.answer}`}</span>
+          ))}
+          <span className="ux-inbox-left-foot">
+            <CBtn size="sm" tone="quiet" onClick={() => forgetLeft(left.id)}>
+              Dismiss
+            </CBtn>
+          </span>
+        </>
+      )}
+    </div>
   );
 }
 
-/** The question under a row, when its session waits with one here. */
-export function useAsked(session: string | undefined): AskedNow | null {
-  return askedOf(session, useInboxQuestions((s) => s.waiting));
+export function LeftUnderRow({ session }: { session: string }) {
+  const left = useInboxQuestions((s) => s.left);
+  return left.filter((l) => l.session === session).map((l) => <Left key={l.id} left={l} />);
 }
 
+/** Below every row: what the person answered in the last minute, as Claude
+ *  got it, and the questions that left while their row did too. */
+export function JustAnsweredRows({ rows }: { rows: readonly { session?: { id: string }; asked?: AskedNow }[] }) {
+  const answered = useInboxQuestions((s) => s.answered);
+  const left = useInboxQuestions((s) => s.left).filter((l) => !rows.some((r) => !r.asked && r.session?.id === l.session));
+  return (
+    <>
+      {left.length > 0 && (
+        <Section title={LEFT_THE_INBOX}>
+          <Group label={LEFT_THE_INBOX}>
+            {left.map((l) => (
+              <Left key={l.id} left={l} named />
+            ))}
+          </Group>
+        </Section>
+      )}
+      {answered.length > 0 && (
+        <Section title={JUST_ANSWERED}>
+          <Group label={JUST_ANSWERED}>
+            {answered.map((a) => (
+              <Row
+                key={a.id}
+                kind="item"
+                label={a.name}
+                hint={a.lines.map((l) => (
+                  <span key={l.question} className="ux-inbox-answered">
+                    {`${maskSecrets(l.question)} → ${maskSecrets(l.answer)}`}
+                  </span>
+                ))}
+              />
+            ))}
+          </Group>
+        </Section>
+      )}
+    </>
+  );
+}
+
+/** What just happened to a question, for a screen reader. */
+export function InboxQuestionsSaid() {
+  const said = useInboxQuestions((s) => s.said);
+  return (
+    <p className="ux-sr-only" role="status">
+      {said}
+    </p>
+  );
+}

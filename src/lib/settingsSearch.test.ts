@@ -945,6 +945,8 @@ const PAGES_OF_FILE: Record<string, EntryId[]> = {
   // 1.180.0 (E4): the sheets that section opens (the switch to Main's skills
   // and settings, Safety copies); no setting rows of their own.
   "ClaudeAccountSheets.tsx": [],
+  // 1.187.0: a line under a row of Builds and runs, no row of its own.
+  "InboxAnswersNote.tsx": [],
   // CL-4: the workspace's own models, drawn inside AI and models; 1.174.0
   // (DS4): and the team's suggestions, drawn inside General.
   "WorkspaceModelsSection.tsx": ["claude-codex", "general"],

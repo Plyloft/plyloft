@@ -144,7 +144,10 @@ export function seenBuilders(
   for (const key of keys) {
     const { runtime, ptyId } = hidden[key];
     // 1.187.0: a question that waits in the Inbox is known without a screen.
-    if (runtime && (!old || askedInInboxAt(ptyId) != null)) out[key] = { ...runtime, pending: byCard[key]?.pending ?? runtime.pending };
+    const askedAt = askedInInboxAt(ptyId);
+    if (runtime && (!old || askedAt != null)) {
+      out[key] = { ...runtime, pending: byCard[key]?.pending ?? runtime.pending, ...(askedAt != null ? { askedInInboxAt: askedAt } : {}) };
+    }
     else delete out[key];
   }
   return out;

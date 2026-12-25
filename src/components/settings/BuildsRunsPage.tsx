@@ -7,6 +7,7 @@ import { ChooseField, ResetThisPage, SettingsPage, TextRow, ToggleRow } from "./
 import { useMacSettings } from "./useMacSettings";
 import { CARD_CHECKS_HINT, cardChecksChoices } from "../../lib/checkQueue";
 import { newCardsLine } from "../../lib/settingsShape";
+import { InboxAnswersNote } from "./InboxAnswersNote";
 import { WorkspaceModelsSection, catalogName, onlyInTitle } from "./WorkspaceModelsSection";
 import { ClaudeAccountsSection } from "./ClaudeAccountsSection";
 import { useWorkspaces } from "../../store/workspaceStore";
@@ -309,12 +310,15 @@ export function BuildsRunsPage({
             hint="Card work always gets the workspace's own notes. On, it also gets the ones that live only here."
           />
           {isMac() && (
-            <ToggleRow
-              mac={mac}
-              field={field("behavior.answerQuestionsInInbox")}
-              label="Answer Claude's questions in the Inbox"
-              hint="Off, Claude asks in the chat. On, its questions with choices wait in the Inbox for about 10 minutes, then go back to the chat. Only your own answer is sent. Permissions, plans and sign-ins stay in the chat. For Claude chats opened from now on."
-            />
+            <>
+              <ToggleRow
+                mac={mac}
+                field={field("behavior.answerQuestionsInInbox")}
+                label="Answer Claude's questions in the Inbox"
+                hint="Off, Claude asks in the chat. On, its questions with choices wait in the Inbox for about 10 minutes, then go back to the chat. Only your own answer is sent. Permissions, plans and sign-ins stay in the chat. For Claude chats opened from now on."
+              />
+              <InboxAnswersNote on={mac.value(field("behavior.answerQuestionsInInbox")) === true} />
+            </>
           )}
         </Group>
       </Section>

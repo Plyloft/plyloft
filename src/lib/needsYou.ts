@@ -296,7 +296,11 @@ export function waitingSessions(input: {
     });
   }
   const trust = input.trustAsking ?? {};
+  // 1.187.0: Claude asks a question only once past those: one that waits in
+  // the Inbox makes an earlier mark an old one.
+  const asked = (key: string) => input.builders[key]?.askedInInboxAt != null;
   for (const [key, q] of Object.entries(trust)) {
+    if (asked(key)) continue;
     const card = cardIdOfSessionKey(key);
     const lane = parseLaneKey(key)?.lane;
     out.push({
@@ -312,7 +316,7 @@ export function waitingSessions(input: {
   }
   const blocks = input.sessionBlocks ?? {};
   for (const [key, q] of Object.entries(blocks)) {
-    if (trust[key]) continue;
+    if (trust[key] || asked(key)) continue;
     const card = cardIdOfSessionKey(key);
     const lane = parseLaneKey(key)?.lane;
     out.push({
@@ -328,7 +332,7 @@ export function waitingSessions(input: {
     });
   }
   for (const [cardId, b] of Object.entries(input.builders)) {
-    if (trust[cardId] || blocks[cardId]) continue;
+    if ((trust[cardId] || blocks[cardId]) && !asked(cardId)) continue;
     // PR #347 walk: a closed or ended session is not waiting.
     if (input.card && builderSessionGone(cardId, b, input.card, input.loaded)) continue;
     const a = deriveTileAttention(

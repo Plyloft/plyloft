@@ -1136,7 +1136,8 @@ export const useTiles = create<TileStore>((set, get) => ({
         // 1.174.0 E2 (Challenger 1): an ended session asks nothing any more;
         // a scan that settles after the exit changes nothing.
         if (isEnded(tile.status)) return s;
-        if (question === null && tile.askedInInboxAt != null) question = "decision";
+        // What the screen still shows is older than the question that waits.
+        if (tile.askedInInboxAt != null) question = "decision";
         const at = question === "usageLimit" ? (resetsAt ?? null) : null;
         if ((tile.question ?? null) === question && (tile.questionResetsAt ?? null) === at) return s;
         const updated = [...ws.tiles];
@@ -1156,7 +1157,7 @@ export const useTiles = create<TileStore>((set, get) => ({
           if (t.askedInInboxAt === asked) return t;
           changed = true;
           // Given back or answered: the next scan says what is on screen.
-          return { ...t, askedInInboxAt: asked, ...(asked != null ? { question: t.question ?? ("decision" as const) } : {}) };
+          return { ...t, askedInInboxAt: asked, ...(asked != null ? { question: "decision" as const, questionResetsAt: null } : {}) };
         });
         if (tiles.some((t, i) => t !== ws.tiles[i])) byWorkspace[wsId] = { ...ws, tiles };
       }

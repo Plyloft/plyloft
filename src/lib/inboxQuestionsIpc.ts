@@ -39,6 +39,18 @@ export function inboxQuestionRelease(id: string) {
   return invoke<void>("inbox_question_release", { id });
 }
 
+/** What keeps the setting from working now (`WithoutEffect` in Rust). */
+export type WithoutEffect = {
+  claude: "old" | "unknown" | null;
+  version: string | null;
+  needs: string;
+  chats: ("ownSettings" | "launcher")[];
+};
+
+export function inboxQuestionsWithoutEffect() {
+  return invoke<WithoutEffect>("inbox_questions_without_effect");
+}
+
 export function onInboxQuestionsChanged(handler: () => void) {
   return listen("inbox-questions://changed", () => handler());
 }
