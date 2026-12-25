@@ -128,8 +128,8 @@ const helpers = [
   W.selfCheckWaitSentence(),
   W.selfCheckWhat("Claude", true),
   W.selfCheckWhat("Codex", false),
-  W.reviewWaitSentence("Codex", "Claude", false),
-  W.reviewWaitSentence("Claude", "Codex", true),
+  W.reviewWaitSentence("Codex", "Claude", null),
+  W.reviewWaitSentence("Claude", "Codex", "running"),
   W.waitTitle("Claude is re-reading its work", 80_000),
 ];
 const shown = [
@@ -244,7 +244,7 @@ assert.equal(
   "Then your checks run and the Reviewer reviews it. You can leave this; Plyloft tells you when it's done.",
 );
 assert.equal(
-  W.reviewWaitSentence("Codex", "Claude", true),
+  W.reviewWaitSentence("Codex", "Claude", "running"),
   "Codex is reviewing Claude's work without changing it, and your checks are running. You can leave this; Plyloft tells you when it's done.",
 );
 assert.equal(W.waitTitle("Running checks", 80_000), "Running checks · 1m 20s");

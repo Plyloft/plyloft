@@ -23,6 +23,7 @@ import { useAgents } from "./agentStore";
 import { useKanban } from "./kanbanStore";
 import { useSwarms } from "./swarmStore";
 import { useVerify } from "./verifyStore";
+import { liveChecksOf } from "../lib/liveChecks";
 import { useShip } from "./shipStore";
 import { useSettings } from "./settingsStore";
 import { cardIdOfSessionKey, parseLaneKey } from "../lib/buildBoth";
@@ -285,7 +286,8 @@ export function workingNow(now = Date.now(), opts: { unsure?: boolean } = {}): R
     verifyJobs: useVerify.getState().inflight.length,
     shipping: useShip.getState().shipping,
   });
-  return { ...counts, waiting, limited: limitedCount, terminals: 0 };
+  const checksWaiting = useVerify.getState().inflight.filter((job) => liveChecksOf(job) === "queued").length;
+  return { ...counts, checksWaiting, waiting, limited: limitedCount, terminals: 0 };
 }
 
 export function quitLossNow(opts: { unsure?: boolean } = {}): QuitLoss {

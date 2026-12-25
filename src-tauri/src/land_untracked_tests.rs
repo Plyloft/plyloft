@@ -689,6 +689,28 @@ fn ship_card_leaves_unrelated_untracked_files_out_of_the_release() {
     assert_eq!(fx.status(), "?? .claude/\n?? notes/", "still untracked, nothing else pending");
 }
 
+/// A saved "Passed" is older than checks that wait or run now: neither Ship
+/// nor Ship batch goes by it, and nothing is merged, committed or tagged.
+#[test]
+fn a_release_waits_for_checks_in_line_or_running_whatever_the_card_says() {
+    for queued in [true, false] {
+        let fx = Fixture::new(&[("card.txt", "card\n")]).with_version_file();
+        let old = fx.main();
+        let verify = crate::verify::VerifyRegistry::default();
+        verify.set_inflight_for_test(&fx.ws_id, CARD_ID, queued);
+        fx.app.manage(verify);
+        let r = registries();
+        assert_eq!(
+            fx.ship_card(&r).unwrap_err().to_string(),
+            "ship blocked: verify is currently running for this card"
+        );
+        let batch = fx.ship_batch(&r).unwrap_err().to_string();
+        assert!(batch.starts_with("ship_batch blocked:") && batch.contains("`Running`"), "{batch}");
+        assert_eq!(fx.main(), old);
+        assert_eq!(git(&fx.ws, &["tag", "--list"]), "");
+    }
+}
+
 /// The same through the whole `ship_batch`.
 #[test]
 fn ship_batch_leaves_unrelated_untracked_files_out_of_the_release() {

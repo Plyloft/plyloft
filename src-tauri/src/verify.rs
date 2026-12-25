@@ -9,9 +9,10 @@
 //!
 //! Phase C adds the sandbox `tauri build`. Phase D adds Claude-as-QA.
 //!
-//! Concurrency (decision 11): exactly one verify runs at a time across
-//! all workspaces. New verify_start calls queue. The active worker drains
-//! the queue when it finishes.
+//! Concurrency: a Verify runs when it has a place in `check_queue`: first
+//! come first served, one at a time unless Settings says more, and never two
+//! in one checkout or of one workspace (they share its build folder,
+//! `build_cache`).
 //!
 //! State machine:
 //!   `Queued` → `Running { step }` → `Passed` | `Failed { reason }` |
@@ -30,6 +31,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter};
 
+use crate::check_queue::{checkout_of, Check, CheckQueue, Place};
 use crate::kanban::{
     KanbanStore, VerifyEntry, VerifyStatus, VerifyStepResult,
 };
@@ -61,7 +63,13 @@ pub struct VerifyJobStatus {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum VerifyStateOut {
-    Queued { position: usize },
+    Queued {
+        position: usize,
+        /// The workspace whose checks it waits for, when a place is free but
+        /// they use the same checkout (`CheckQueue::waits_for`).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        workspace: Option<String>,
+    },
     Running { step: String, started_at: i64 },
     Passed,
     Failed { reason: String },
@@ -104,7 +112,13 @@ pub struct VerifyRequest {
     /// this `false` (serde default) so a re-verify doesn't spam the issue.
     #[serde(default)]
     pub post_outcome_issue: bool,
+    /// The card has work that checks already running didn't see. Without it
+    /// a card in line or running is refused ([`VerifyRegistry::admit`]).
+    #[serde(default)]
+    pub new_work: bool,
 }
+
+const ALREADY_CHECKING: &str = "The checks are already waiting or running for this card.";
 
 #[derive(Debug, Clone)]
 struct VerifyJob {
@@ -112,6 +126,9 @@ struct VerifyJob {
     workspace_id: String,
     card_id: String,
     repo_root: PathBuf,
+    /// What no other check may use meanwhile: the workspace's own checkout
+    /// and the one it runs in ([`checkout_of`]).
+    checkouts: Vec<PathBuf>,
     post_outcome_issue: bool,
     /// Content tree the pipeline started on (see `VerifyEntry::tree_sha`);
     /// filled in by `run_pipeline`.
@@ -181,14 +198,17 @@ struct ActiveJob {
 #[derive(Clone, Default)]
 pub struct VerifyRegistry {
     inner: Arc<Mutex<VerifyInner>>,
+    /// Never called with `inner` locked: a place can be given on the spot.
+    line: CheckQueue,
 }
 
 #[derive(Default)]
 struct VerifyInner {
-    /// FIFO queue of pending jobs.
-    queue: VecDeque<VerifyJob>,
-    /// Currently-running job (if any).
-    active: Option<ActiveJob>,
+    /// Jobs with no place yet, in the order they came.
+    queue: VecDeque<QueuedJob>,
+    /// The ones that have their place: more than one only for different
+    /// workspaces.
+    active: Vec<ActiveJob>,
     /// Most recent terminal status per workspace+card. Read by
     /// `verify_status` IPC so the frontend can display a freshly-cleared
     /// result.
@@ -198,11 +218,23 @@ struct VerifyInner {
     deferred_auto: HashSet<String>,
 }
 
+#[derive(Debug, Clone)]
+struct QueuedJob {
+    job: VerifyJob,
+    /// Its turn in the line; `None` until its start is committed.
+    turn: Option<u64>,
+}
+
+impl VerifyInner {
+    fn active_mut(&mut self, verify_run_id: &str) -> Option<&mut ActiveJob> {
+        self.active.iter_mut().find(|active| active.job.verify_run_id == verify_run_id)
+    }
+}
+
 #[must_use = "dropping an unstarted deferred verification rolls back its registry record"]
 pub(crate) struct DeferredVerify {
     inner: Arc<Mutex<VerifyInner>>,
     verify_run_id: String,
-    starts_worker: bool,
     armed: bool,
 }
 
@@ -221,81 +253,25 @@ impl Drop for DeferredVerify {
         if !self.armed {
             return;
         }
-        let mut inner = self.inner.lock();
-        if inner
-            .active
-            .as_ref()
-            .is_some_and(|active| active.job.verify_run_id == self.verify_run_id)
-        {
-            inner.active = None;
-            return;
-        }
-        if let Some(index) = inner
-            .queue
-            .iter()
-            .position(|job| job.verify_run_id == self.verify_run_id)
-        {
-            inner.queue.remove(index);
-        }
+        self.inner.lock().queue.retain(|queued| queued.job.verify_run_id != self.verify_run_id);
     }
 }
 
+/// A running Verify's record and its place, let go together when the run
+/// ends — by [`Self::finish`], or by the drop when its worker panics.
 struct ActiveVerifyGuard {
     inner: Arc<Mutex<VerifyInner>>,
     verify_run_id: String,
-    continue_with: Option<Box<dyn FnOnce(VerifyJob) + Send>>,
-    armed: bool,
+    place: Option<Place>,
 }
 
 impl ActiveVerifyGuard {
-    fn new(
-        inner: Arc<Mutex<VerifyInner>>,
-        verify_run_id: String,
-        continue_with: impl FnOnce(VerifyJob) + Send + 'static,
-    ) -> Self {
-        Self {
-            inner,
-            verify_run_id,
-            continue_with: Some(Box::new(continue_with)),
-            armed: true,
-        }
-    }
-
-    /// Preserve the historical normal-path drain timing. Drop invokes the
-    /// same exact-ID drain only as a panic/forgotten-exit backstop.
     fn finish(&mut self) {
-        if !self.armed {
-            return;
-        }
-        self.armed = false;
-        let next = {
-            let mut inner = self.inner.lock();
-            if !inner
-                .active
-                .as_ref()
-                .is_some_and(|active| active.job.verify_run_id == self.verify_run_id)
-            {
-                log::error!(
-                    "verify worker {} no longer owns the active registry slot",
-                    self.verify_run_id
-                );
-                return;
-            }
-            inner.active = None;
-            let next = inner.queue.pop_front();
-            if let Some(job) = next.as_ref() {
-                inner.active = Some(ActiveJob {
-                    job: job.clone(),
-                    state: VerifyStateOut::Queued { position: 0 },
-                    steps: Vec::new(),
-                    started_at: now_millis(),
-                });
-            }
-            next
-        };
-        if let (Some(job), Some(continue_with)) = (next, self.continue_with.take()) {
-            continue_with(job);
-        }
+        let Some(place) = self.place.take() else { return };
+        self.inner.lock().active.retain(|active| active.job.verify_run_id != self.verify_run_id);
+        // After the record is gone, and with nothing locked: this starts
+        // the next job.
+        drop(place);
     }
 }
 
@@ -312,11 +288,26 @@ fn now_millis() -> i64 {
         .unwrap_or(0)
 }
 
+/// The moment it was asked for, and never one given before: records are
+/// found by it, and two workspaces can ask in the same millisecond.
+fn new_run_id() -> String {
+    static LAST: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+    let now = now_millis();
+    let next = |last: i64| Some(now.max(last + 1));
+    let order = std::sync::atomic::Ordering::SeqCst;
+    let last = LAST.fetch_update(order, order, next).unwrap_or(now);
+    format!("verify-{}", now.max(last + 1))
+}
+
 fn job_key(workspace_id: &str, card_id: &str) -> String {
     format!("{workspace_id}::{card_id}")
 }
 
 impl VerifyRegistry {
+    pub(crate) fn on(line: CheckQueue) -> Self {
+        Self { inner: Arc::default(), line }
+    }
+
     /// Publish a verify job into the authoritative active/queued registry
     /// without launching its worker. The card-execution gate uses this split
     /// so opposing work sees the job before the gate is released, while no
@@ -357,11 +348,12 @@ impl VerifyRegistry {
                 .unwrap_or_else(|| PathBuf::from(&ws.cwd)),
         };
 
-        let verify_run_id = format!("verify-{}", now_millis());
+        let verify_run_id = new_run_id();
         let job = VerifyJob {
             verify_run_id: verify_run_id.clone(),
             workspace_id: req.workspace_id.clone(),
             card_id: req.card_id.clone(),
+            checkouts: vec![checkout_of(Path::new(&ws.cwd)), checkout_of(&repo_root)],
             repo_root,
             post_outcome_issue: req.post_outcome_issue,
             start_tree: None,
@@ -376,24 +368,12 @@ impl VerifyRegistry {
             &job.workspace_id,
             &job.card_id,
         ));
-        let starts_worker = inner.active.is_none();
-        if starts_worker {
-            // Publish the active record now; the caller starts its worker only
-            // after releasing the card-execution gate.
-            let job_clone = job.clone();
-            inner.active = Some(ActiveJob {
-                job: job_clone,
-                state: VerifyStateOut::Queued { position: 0 },
-                steps: Vec::new(),
-                started_at: now_millis(),
-            });
-        } else {
-            inner.queue.push_back(job);
-        }
+        // Published now; the caller asks for its place only after releasing
+        // the card-execution gate.
+        inner.queue.push_back(QueuedJob { job, turn: None });
         Ok(DeferredVerify {
             inner: self.inner.clone(),
             verify_run_id,
-            starts_worker,
             armed: true,
         })
     }
@@ -406,18 +386,11 @@ impl VerifyRegistry {
     ) -> Result<(), String> {
         let job = {
             let inner = self.inner.lock();
-            if deferred.starts_worker {
-                inner.active.as_ref().and_then(|active| {
-                    (active.job.verify_run_id == deferred.verify_run_id)
-                        .then(|| active.job.clone())
-                })
-            } else {
-                inner
-                    .queue
-                    .iter()
-                    .find(|job| job.verify_run_id == deferred.verify_run_id)
-                    .cloned()
-            }
+            inner
+                .queue
+                .iter()
+                .find(|queued| queued.job.verify_run_id == deferred.verify_run_id)
+                .map(|queued| queued.job.clone())
         };
         let Some(job) = job else {
             log::error!(
@@ -438,23 +411,66 @@ impl VerifyRegistry {
         // the job (here and in the registry's own copy): a run held for the
         // checks' OK puts exactly that back — a Skipped card stays Skipped.
         let before = kanban.get_card(&job.workspace_id, &job.card_id).ok().map(|card| card.verify_status);
-        let mut job = job;
-        job.status_before = before;
+        if let Some(queued) =
+            self.inner.lock().queue.iter_mut().find(|queued| queued.job.verify_run_id == job.verify_run_id)
         {
-            let mut inner = self.inner.lock();
-            if let Some(active) = inner.active.as_mut().filter(|active| active.job.verify_run_id == job.verify_run_id) {
-                active.job.status_before = before;
-            }
-            if let Some(queued) = inner.queue.iter_mut().find(|queued| queued.verify_run_id == job.verify_run_id) {
-                queued.status_before = before;
-            }
+            queued.job.status_before = before;
         }
         let _ = mark_card_queued(kanban, &job.workspace_id, &job.card_id);
-        if deferred.starts_worker {
-            self.spawn_worker(app, job);
-        }
         deferred.disarm();
+        self.take_turn(&job, move |job, inner, completion| run_pipeline(app, job, inner, completion));
         Ok(())
+    }
+
+    /// Get in line. With its place the job becomes active and
+    /// `run`s on a thread of its own, holding the place until it finishes.
+    fn take_turn(
+        &self,
+        job: &VerifyJob,
+        run: impl FnOnce(VerifyJob, Arc<Mutex<VerifyInner>>, &mut ActiveVerifyGuard) + Send + 'static,
+    ) {
+        let check = Check { workspace_id: job.workspace_id.clone(), checkouts: job.checkouts.clone() };
+        let inner = self.inner.clone();
+        let id = job.verify_run_id.clone();
+        let turn = self.line.join(check, move |place| {
+            let job = {
+                let mut inner = inner.lock();
+                let Some(at) = inner.queue.iter().position(|queued| queued.job.verify_run_id == id) else {
+                    log::error!("verify {id} has its place but no registry record");
+                    return;
+                };
+                let job = inner.queue.remove(at).expect("the position just found").job;
+                inner.active.push(ActiveJob {
+                    job: job.clone(),
+                    state: VerifyStateOut::Queued { position: 0, workspace: None },
+                    steps: Vec::new(),
+                    started_at: now_millis(),
+                });
+                job
+            };
+            let mut completion = ActiveVerifyGuard { inner: inner.clone(), verify_run_id: id, place: Some(place) };
+            thread::spawn(move || run(job, inner, &mut completion));
+        });
+        if let Some(queued) =
+            self.inner.lock().queue.iter_mut().find(|queued| queued.job.verify_run_id == job.verify_run_id)
+        {
+            queued.turn = Some(turn);
+        }
+    }
+
+    /// As the window is told it: 1 for the next in line, 0 when it is about
+    /// to start.
+    fn queued_status(&self, queued: QueuedJob) -> VerifyJobStatus {
+        VerifyJobStatus {
+            verify_run_id: queued.job.verify_run_id,
+            workspace_id: queued.job.workspace_id,
+            card_id: queued.job.card_id,
+            state: VerifyStateOut::Queued {
+                position: queued.turn.map_or(0, |turn| self.line.position(turn)),
+                workspace: queued.turn.and_then(|turn| self.line.waits_for(turn)),
+            },
+            steps: Vec::new(),
+        }
     }
 
     /// Authoritative active/queued query. The persisted card field is only a
@@ -463,14 +479,28 @@ impl VerifyRegistry {
         let inner = self.inner.lock();
         inner
             .active
-            .as_ref()
-            .is_some_and(|active| {
-                active.job.workspace_id == workspace_id && active.job.card_id == card_id
-            })
-            || inner
-                .queue
-                .iter()
-                .any(|job| job.workspace_id == workspace_id && job.card_id == card_id)
+            .iter()
+            .map(|active| &active.job)
+            .chain(inner.queue.iter().map(|queued| &queued.job))
+            .any(|job| job.workspace_id == workspace_id && job.card_id == card_id)
+    }
+
+    /// Whether checks asked for now join the line. `Some(run)`: the ones in
+    /// line will look at this very work, they are these. Call it under the
+    /// card's gate, with nothing between it and [`Self::enqueue_deferred`].
+    pub(crate) fn admit(&self, req: &VerifyRequest) -> Result<Option<String>, String> {
+        if !req.new_work {
+            return if self.is_inflight(&req.workspace_id, &req.card_id) { Err(ALREADY_CHECKING.into()) } else { Ok(None) };
+        }
+        let mut inner = self.inner.lock();
+        let waiting = inner
+            .queue
+            .iter_mut()
+            .find(|queued| queued.job.workspace_id == req.workspace_id && queued.job.card_id == req.card_id);
+        Ok(waiting.map(|queued| {
+            queued.job.post_outcome_issue |= req.post_outcome_issue;
+            queued.job.verify_run_id.clone()
+        }))
     }
 
     pub(crate) fn defer_auto_verify(&self, workspace_id: &str, card_id: &str) {
@@ -504,77 +534,34 @@ impl VerifyRegistry {
         workspace_id: &str,
         card_id: &str,
     ) -> Option<VerifyJobStatus> {
-        let inner = self.inner.lock();
-        if let Some(active) = inner.active.as_ref() {
-            if active.job.workspace_id == workspace_id
-                && active.job.card_id == card_id
-            {
-                return Some(VerifyJobStatus {
-                    verify_run_id: active.job.verify_run_id.clone(),
-                    workspace_id: active.job.workspace_id.clone(),
-                    card_id: active.job.card_id.clone(),
-                    state: active.state.clone(),
-                    steps: active.steps.clone(),
-                });
+        let queued = {
+            let inner = self.inner.lock();
+            let mine = |job: &VerifyJob| job.workspace_id == workspace_id && job.card_id == card_id;
+            if let Some(active) = inner.active.iter().find(|active| mine(&active.job)) {
+                return Some(active_status(active));
             }
-        }
-        for (idx, q) in inner.queue.iter().enumerate() {
-            if q.workspace_id == workspace_id && q.card_id == card_id {
-                return Some(VerifyJobStatus {
-                    verify_run_id: q.verify_run_id.clone(),
-                    workspace_id: q.workspace_id.clone(),
-                    card_id: q.card_id.clone(),
-                    state: VerifyStateOut::Queued { position: idx + 1 },
-                    steps: Vec::new(),
-                });
+            match inner.queue.iter().find(|queued| mine(&queued.job)) {
+                Some(queued) => queued.clone(),
+                None => return inner.recent.get(&job_key(workspace_id, card_id)).cloned(),
             }
-        }
-        inner.recent.get(&job_key(workspace_id, card_id)).cloned()
+        };
+        Some(self.queued_status(queued))
     }
 
     /// Snapshot of all in-flight jobs (active + queued). Read by
     /// `ship_audit` so the audit modal warns when a verify is running.
     pub fn list_inflight(&self) -> Vec<VerifyJobStatus> {
-        let inner = self.inner.lock();
-        let mut out = Vec::new();
-        if let Some(active) = inner.active.as_ref() {
-            out.push(VerifyJobStatus {
-                verify_run_id: active.job.verify_run_id.clone(),
-                workspace_id: active.job.workspace_id.clone(),
-                card_id: active.job.card_id.clone(),
-                state: active.state.clone(),
-                steps: active.steps.clone(),
-            });
-        }
-        for (idx, q) in inner.queue.iter().enumerate() {
-            out.push(VerifyJobStatus {
-                verify_run_id: q.verify_run_id.clone(),
-                workspace_id: q.workspace_id.clone(),
-                card_id: q.card_id.clone(),
-                state: VerifyStateOut::Queued { position: idx + 1 },
-                steps: Vec::new(),
-            });
-        }
+        let (mut out, queued) = {
+            let inner = self.inner.lock();
+            (inner.active.iter().map(active_status).collect::<Vec<_>>(), inner.queue.clone())
+        };
+        out.extend(queued.into_iter().map(|queued| self.queued_status(queued)));
         out
     }
 
     pub fn count_inflight(&self) -> usize {
         let inner = self.inner.lock();
-        let active = if inner.active.is_some() { 1 } else { 0 };
-        active + inner.queue.len()
-    }
-
-    fn spawn_worker(&self, app: AppHandle, job: VerifyJob) {
-        let inner = self.inner.clone();
-        let registry = self.clone();
-        thread::spawn(move || {
-            let continuation_app = app.clone();
-            let mut completion =
-                ActiveVerifyGuard::new(inner.clone(), job.verify_run_id.clone(), move |next| {
-                    registry.spawn_worker(continuation_app, next);
-                });
-            run_pipeline(app, job, inner, &mut completion);
-        });
+        inner.active.len() + inner.queue.len()
     }
 
     #[cfg(test)]
@@ -589,6 +576,7 @@ impl VerifyRegistry {
             workspace_id: workspace_id.to_string(),
             card_id: card_id.to_string(),
             repo_root: PathBuf::new(),
+            checkouts: Vec::new(),
             post_outcome_issue: false,
             start_tree: None,
             status_before: None,
@@ -596,15 +584,25 @@ impl VerifyRegistry {
         };
         let mut inner = self.inner.lock();
         if queued {
-            inner.queue.push_back(job);
+            inner.queue.push_back(QueuedJob { job, turn: None });
         } else {
-            inner.active = Some(ActiveJob {
+            inner.active.push(ActiveJob {
                 job,
-                state: VerifyStateOut::Queued { position: 0 },
+                state: VerifyStateOut::Queued { position: 0, workspace: None },
                 steps: Vec::new(),
                 started_at: now_millis(),
             });
         }
+    }
+}
+
+fn active_status(active: &ActiveJob) -> VerifyJobStatus {
+    VerifyJobStatus {
+        verify_run_id: active.job.verify_run_id.clone(),
+        workspace_id: active.job.workspace_id.clone(),
+        card_id: active.job.card_id.clone(),
+        state: active.state.clone(),
+        steps: active.steps.clone(),
     }
 }
 
@@ -640,7 +638,7 @@ fn run_pipeline(
     let shared = crate::build_cache::verify_env(&app, &job.workspace_id, &job.repo_root);
     // Held until this function returns, every early return included: the
     // Doctor's Clear can't remove the target under the run.
-    let _shared_target = (!shared.is_empty()).then(crate::build_cache::hold_shared_target);
+    let _shared_target = shared.first().map(|(_, target)| crate::build_cache::hold_shared_target(Path::new(target)));
     if !shared.is_empty() {
         use crate::build_cache::SharedTarget;
         match crate::build_cache::reset_shared_target(&job.repo_root, &shared) {
@@ -689,7 +687,7 @@ fn run_pipeline(
                 // one it is about to execute.
                 if !crate::checks_consent::checks_allowed_for(&project_config_state, &job.workspace_id, pipeline) {
                     hold_for_consent(&app, &inner, &kanban_state, &job);
-                    let _ = app.emit("verify://done", &job.verify_run_id);
+                    emit_done(&app, &job);
                     finish_and_wake(&app, &job, completion);
                     return;
                 }
@@ -709,10 +707,10 @@ fn run_pipeline(
                 // Empty / absent pipeline — onboarded project has
                 // explicitly opted out of verify. Auto-pass with no
                 // steps.
-                set_running(&inner, "no-verify");
+                set_running(&inner, &job, "no-verify");
                 let _ = app.emit("verify://progress", &job.verify_run_id);
                 finalize_pass(&app, &inner, &kanban_state, &job);
-                let _ = app.emit("verify://done", &job.verify_run_id);
+                emit_done(&app, &job);
                 finish_and_wake(&app, &job, completion);
                 return;
             }
@@ -722,7 +720,7 @@ fn run_pipeline(
     // No project_config: fall back to the hardcoded Atelier pipeline.
 
     // Mark Running: cargo-test
-    set_running(&inner, "cargo-test");
+    set_running(&inner, &job, "cargo-test");
     let _ = app.emit("verify://progress", &job.verify_run_id);
     let cargo_result = run_step(
         &job.repo_root,
@@ -733,7 +731,7 @@ fn run_pipeline(
         "cargo-test",
         log_dir.as_deref(),
     );
-    push_step(&inner, cargo_result.clone());
+    push_step(&inner, &job, cargo_result.clone());
     let _ = app.emit("verify://progress", &job.verify_run_id);
 
     if !cargo_result.passed {
@@ -745,7 +743,7 @@ fn run_pipeline(
             .and_then(detect_capacity_stall)
         {
             finalize_capacity_stall(&inner, &job, detail);
-            let _ = app.emit("verify://done", &job.verify_run_id);
+            emit_done(&app, &job);
             finish_and_wake(&app, &job, completion);
             return;
         }
@@ -756,16 +754,16 @@ fn run_pipeline(
             &job,
             cargo_result.reason.clone().unwrap_or_default(),
         );
-        let _ = app.emit("verify://done", &job.verify_run_id);
+        emit_done(&app, &job);
         finish_and_wake(&app, &job, completion);
         return;
     }
 
     // Mark Running: ppvp-sh (read from HEAD per decision 14)
-    set_running(&inner, "ppvp-sh");
+    set_running(&inner, &job, "ppvp-sh");
     let _ = app.emit("verify://progress", &job.verify_run_id);
     let ppvp_result = run_ppvp_from_head(&job.repo_root, &job.build_env, log_dir.as_deref());
-    push_step(&inner, ppvp_result.clone());
+    push_step(&inner, &job, ppvp_result.clone());
     let _ = app.emit("verify://progress", &job.verify_run_id);
 
     if !ppvp_result.passed {
@@ -775,7 +773,7 @@ fn run_pipeline(
             .and_then(detect_capacity_stall)
         {
             finalize_capacity_stall(&inner, &job, detail);
-            let _ = app.emit("verify://done", &job.verify_run_id);
+            emit_done(&app, &job);
             finish_and_wake(&app, &job, completion);
             return;
         }
@@ -786,13 +784,13 @@ fn run_pipeline(
             &job,
             ppvp_result.reason.clone().unwrap_or_default(),
         );
-        let _ = app.emit("verify://done", &job.verify_run_id);
+        emit_done(&app, &job);
         finish_and_wake(&app, &job, completion);
         return;
     }
 
     finalize_pass(&app, &inner, &kanban_state, &job);
-    let _ = app.emit("verify://done", &job.verify_run_id);
+    emit_done(&app, &job);
     finish_and_wake(&app, &job, completion);
 }
 
@@ -813,7 +811,7 @@ fn run_config_pipeline(
     use tauri::Manager;
     for (idx, entry) in pipeline.iter().enumerate() {
         let step_kind = step_kind_label(entry, idx);
-        set_running(inner, &step_kind);
+        set_running(inner, job, &step_kind);
         let _ = app.emit("verify://progress", &job.verify_run_id);
 
         // A capacity stall is read from a script's output, and from a
@@ -853,13 +851,13 @@ fn run_config_pipeline(
                 (result, capacity)
             }
         };
-        push_step(inner, result.clone());
+        push_step(inner, job, result.clone());
         let _ = app.emit("verify://progress", &job.verify_run_id);
 
         if !result.passed {
             if let Some(detail) = capacity {
                 finalize_capacity_stall(inner, job, detail);
-                let _ = app.emit("verify://done", &job.verify_run_id);
+                emit_done(app, job);
                 finish_and_wake(app, job, completion);
                 return;
             }
@@ -870,14 +868,14 @@ fn run_config_pipeline(
                 job,
                 result.reason.clone().unwrap_or_default(),
             );
-            let _ = app.emit("verify://done", &job.verify_run_id);
+            emit_done(app, job);
             finish_and_wake(app, job, completion);
             return;
         }
     }
 
     finalize_pass(app, inner, kanban, job);
-    let _ = app.emit("verify://done", &job.verify_run_id);
+    emit_done(app, job);
     finish_and_wake(app, job, completion);
 }
 
@@ -1000,9 +998,9 @@ fn shell_quote(s: &str) -> String {
     }
 }
 
-fn set_running(inner: &Arc<Mutex<VerifyInner>>, step: &str) {
+fn set_running(inner: &Arc<Mutex<VerifyInner>>, job: &VerifyJob, step: &str) {
     let mut i = inner.lock();
-    if let Some(active) = i.active.as_mut() {
+    if let Some(active) = i.active_mut(&job.verify_run_id) {
         active.state = VerifyStateOut::Running {
             step: step.to_string(),
             started_at: now_millis(),
@@ -1010,9 +1008,9 @@ fn set_running(inner: &Arc<Mutex<VerifyInner>>, step: &str) {
     }
 }
 
-fn push_step(inner: &Arc<Mutex<VerifyInner>>, step: VerifyStepResult) {
+fn push_step(inner: &Arc<Mutex<VerifyInner>>, job: &VerifyJob, step: VerifyStepResult) {
     let mut i = inner.lock();
-    if let Some(active) = i.active.as_mut() {
+    if let Some(active) = i.active_mut(&job.verify_run_id) {
         active.steps.push(step);
     }
 }
@@ -1025,7 +1023,7 @@ fn finalize_pass(
 ) {
     let steps = {
         let mut i = inner.lock();
-        if let Some(active) = i.active.as_mut() {
+        if let Some(active) = i.active_mut(&job.verify_run_id) {
             active.state = VerifyStateOut::Passed;
             active.steps.clone()
         } else {
@@ -1035,9 +1033,9 @@ fn finalize_pass(
 
     let summary = pass_summary(steps.len());
     let _ = persist_outcome(
+        inner,
         kanban,
-        &job.workspace_id,
-        &job.card_id,
+        job,
         VerifyStatus::Passed,
         VerifyEntry {
             verify_run_id: job.verify_run_id.clone(),
@@ -1123,11 +1121,18 @@ fn post_outcome_if_requested(app: &AppHandle, job: &VerifyJob, passed: bool, ste
 /// (`build_both::after_lane_verify` reads the registry's state).
 pub(crate) const CHECKS_NEED_OK: &str = "The checks need your OK";
 
+/// A run ended with what it had to save saved: the board first, so a window
+/// that never saw the run (a project with no checks) still reads its result.
+fn emit_done(app: &AppHandle, job: &VerifyJob) {
+    crate::kanban::emit_kanban_changed(app, &job.workspace_id);
+    let _ = app.emit("verify://done", &job.verify_run_id);
+}
+
 fn hold_for_consent(app: &AppHandle, inner: &Arc<Mutex<VerifyInner>>, kanban: &KanbanStore, job: &VerifyJob) {
     let state = VerifyStateOut::Failed { reason: CHECKS_NEED_OK.to_string() };
     {
         let mut i = inner.lock();
-        if let Some(active) = i.active.as_mut() {
+        if let Some(active) = i.active_mut(&job.verify_run_id) {
             active.state = state.clone();
         }
         i.recent.insert(
@@ -1172,6 +1177,18 @@ pub(crate) fn held_card(card: &mut crate::kanban::KanbanCard, at: i64, before: O
     card.checks_hold = Some(crate::checks_consent::ChecksHold { at });
 }
 
+/// The status Ship goes by. A card stays `Queued` when Plyloft quit during
+/// its checks: those never finished. While checks wait or run, no saved
+/// result covers the card's work.
+pub(crate) fn settled_status(saved: VerifyStatus, in_flight: bool) -> VerifyStatus {
+    match saved {
+        VerifyStatus::Queued | VerifyStatus::Running if !in_flight => VerifyStatus::None,
+        VerifyStatus::Queued => VerifyStatus::Queued,
+        _ if in_flight => VerifyStatus::Running,
+        status => status,
+    }
+}
+
 /// A run of the card's checks is starting: it no longer waits for the OK.
 fn clear_checks_hold(kanban: &KanbanStore, job: &VerifyJob) {
     if crate::build_both::parse_lane_key(&job.card_id).is_some() {
@@ -1193,7 +1210,7 @@ fn finalize_capacity_stall(
 ) {
     let steps = {
         let mut i = inner.lock();
-        if let Some(active) = i.active.as_mut() {
+        if let Some(active) = i.active_mut(&job.verify_run_id) {
             active.state = VerifyStateOut::CapacityStall {
                 detail: detail.clone(),
             };
@@ -1225,7 +1242,7 @@ fn finalize_fail(
 ) {
     let steps = {
         let mut i = inner.lock();
-        if let Some(active) = i.active.as_mut() {
+        if let Some(active) = i.active_mut(&job.verify_run_id) {
             active.state = VerifyStateOut::Failed {
                 reason: reason.clone(),
             };
@@ -1239,9 +1256,9 @@ fn finalize_fail(
 
     let summary = format!("verify failed: {}", short_tail(&reason, 200));
     let _ = persist_outcome(
+        inner,
         kanban,
-        &job.workspace_id,
-        &job.card_id,
+        job,
         VerifyStatus::Failed,
         VerifyEntry {
             verify_run_id: job.verify_run_id.clone(),
@@ -1267,22 +1284,45 @@ fn finalize_fail(
     );
 }
 
+/// Whether the card has a run asked for after this one, in line or running:
+/// that one looks at newer work, and the card's status is its to say.
+fn newer_run(inner: &Mutex<VerifyInner>, job: &VerifyJob) -> bool {
+    let inner = inner.lock();
+    inner
+        .queue
+        .iter()
+        .map(|queued| &queued.job)
+        .chain(inner.active.iter().map(|active| &active.job))
+        .any(|other| {
+            other.verify_run_id != job.verify_run_id
+                && other.workspace_id == job.workspace_id
+                && other.card_id == job.card_id
+        })
+}
+
 fn persist_outcome(
+    inner: &Mutex<VerifyInner>,
     kanban: &KanbanStore,
-    workspace_id: &str,
-    card_id: &str,
+    job: &VerifyJob,
     status: VerifyStatus,
     entry: VerifyEntry,
 ) -> Result<(), String> {
+    // The registry's lock and the board's are never held together. A run that
+    // got in line between the look and the write is found by the look after
+    // it, one that comes later writes `Queued` itself; and none of the card
+    // can end meanwhile, this run still holds the checkout.
+    let newer = newer_run(inner, job);
     // v1.33.0: atomic single-card RMW. Was `load()` + whole-board `save()`.
-    match kanban.with_card(workspace_id, card_id, |card| {
-        card.verify_status = status;
+    let saved = kanban.with_card(&job.workspace_id, &job.card_id, |card| {
+        card.verify_status = if newer { VerifyStatus::Queued } else { status };
         card.verify_history.push(entry);
         while card.verify_history.len() > MAX_VERIFY_HISTORY {
             card.verify_history.remove(0);
         }
         Ok(())
-    }) {
+    });
+    match saved {
+        Ok(()) if !newer && newer_run(inner, job) => mark_card_queued(kanban, &job.workspace_id, &job.card_id),
         Ok(()) => Ok(()),
         Err(e) if e.contains("not found") => Ok(()),
         Err(e) => Err(e),
@@ -2392,7 +2432,6 @@ fn claude_qa_step_stub() -> VerifyStepResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
 
     #[test]
     fn a_pass_with_no_steps_says_no_checks_are_set_up() {
@@ -2441,12 +2480,13 @@ mod tests {
             workspace_id: workspace.id.clone(),
             card_id: crate::build_both::lane_key("card-1", lane),
             post_outcome_issue: false,
+            new_work: false,
         };
         let err = registry.enqueue_deferred(&kanban, &workspaces, request("b")).err().unwrap();
         assert!(err.contains("copy of the repository is gone"), "{err}");
         assert!(!registry.is_inflight(&workspace.id, "card-1#both-b"));
         let deferred = registry.enqueue_deferred(&kanban, &workspaces, request("a")).unwrap();
-        let root = registry.inner.lock().active.as_ref().unwrap().job.repo_root.clone();
+        let root = registry.inner.lock().queue[0].job.repo_root.clone();
         assert_eq!(root, lane_wt.path());
         assert!(registry.is_inflight(&workspace.id, "card-1#both-a"));
         assert!(!registry.is_inflight(&workspace.id, "card-1"), "the card itself has no Verify");
@@ -2485,15 +2525,15 @@ mod tests {
                     workspace_id: workspace.id.clone(),
                     card_id: "card-1".into(),
                     post_outcome_issue: false,
+                    new_work: false,
                 },
             )
             .unwrap();
         assert!(!registry.has_deferred_auto_verify(&workspace.id, "card-1"));
-        assert!(deferred.starts_worker);
         assert!(registry.is_inflight(&workspace.id, "card-1"));
         assert!(matches!(
             registry.status(&workspace.id, "card-1").unwrap().state,
-            VerifyStateOut::Queued { position: 0 }
+            VerifyStateOut::Queued { position: 0, .. }
         ));
         assert_eq!(
             kanban
@@ -2504,6 +2544,94 @@ mod tests {
         );
         drop(deferred);
         assert!(!registry.is_inflight(&workspace.id, "card-1"));
+    }
+
+    /// *Run the checks* never doubles them; work saved on the card since is
+    /// checked once more, however many times it is asked.
+    #[test]
+    fn a_card_in_line_or_running_is_refused_and_new_work_joins_once() {
+        let press = |card: &str| -> VerifyRequest {
+            serde_json::from_value(serde_json::json!({"workspaceId": "ws", "cardId": card})).unwrap()
+        };
+        let new_work = |card: &str| VerifyRequest { new_work: true, ..press(card) };
+        let registry = VerifyRegistry::default();
+        assert_eq!(registry.admit(&press("a")), Ok(None));
+        registry.set_inflight_for_test("ws", "line", true);
+        registry.set_inflight_for_test("ws", "runs", false);
+        for card in ["line", "runs"] {
+            assert_eq!(registry.admit(&press(card)), Err(ALREADY_CHECKING.to_string()));
+        }
+        assert_eq!(registry.admit(&press("other")), Ok(None));
+
+        assert_eq!(registry.admit(&new_work("runs")), Ok(None), "those running saw the work before");
+        let waiting = Some("verify-test-ws-line-true".to_string());
+        let auto = VerifyRequest { post_outcome_issue: true, ..new_work("line") };
+        assert_eq!(registry.admit(&auto), Ok(waiting.clone()));
+        assert_eq!(registry.admit(&new_work("line")), Ok(waiting));
+        let inner = registry.inner.lock();
+        assert_eq!(inner.queue.len(), 1);
+        assert!(inner.queue[0].job.post_outcome_issue, "the outcome asked for is still posted");
+    }
+
+    #[test]
+    fn every_end_tells_the_board_before_the_checks() {
+        let source = include_str!("verify.rs").split("mod tests").next().unwrap();
+        assert_eq!(source.matches("app.emit(\"verify://done\"").count(), 1);
+        let body = source.split("fn emit_done(").nth(1).unwrap();
+        assert!(body.find("emit_kanban_changed(").unwrap() < body.find("verify://done").unwrap());
+    }
+
+    /// The first run's result, with the card's second in line (or just
+    /// started), is history: the card still waits for the second.
+    #[test]
+    fn a_result_never_speaks_for_the_newer_run() {
+        for (status, second_in_line) in
+            [(VerifyStatus::Passed, true), (VerifyStatus::Failed, true), (VerifyStatus::Passed, false)]
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let kanban = KanbanStore::new(dir.path().to_path_buf()).unwrap();
+            let mut card = crate::kanban::KanbanCard::new(
+                "c".into(),
+                "ws".into(),
+                "test".into(),
+                None,
+                crate::kanban::KanbanColumnId::InProgress,
+            );
+            card.verify_status = VerifyStatus::Queued;
+            kanban.save("ws", vec![card]).unwrap();
+            let registry = VerifyRegistry::default();
+            registry.set_inflight_for_test("ws", "c", false);
+            let mut first = registry.inner.lock().active[0].job.clone();
+            first.verify_run_id = "first".into();
+            registry.inner.lock().active[0].job.verify_run_id = "first".into();
+            registry.set_inflight_for_test("ws", "c", second_in_line);
+            registry.set_inflight_for_test("ws", "another", true);
+            let end = |run: &VerifyJob, status: VerifyStatus| {
+                let entry = VerifyEntry {
+                    verify_run_id: run.verify_run_id.clone(),
+                    status,
+                    ended_at: 1,
+                    summary: None,
+                    steps: Vec::new(),
+                    tree_sha: None,
+                };
+                persist_outcome(&registry.inner, &kanban, run, status, entry).unwrap();
+                kanban.get_card("ws", "c").unwrap()
+            };
+            let saved = end(&first, status);
+            assert_eq!(saved.verify_status, VerifyStatus::Queued);
+            assert_eq!(saved.verify_history.last().unwrap().status, status);
+            assert_eq!(settled_status(saved.verify_status, false), VerifyStatus::None, "after a quit here");
+
+            // The first is gone; the second's own result stands.
+            let second = {
+                let mut inner = registry.inner.lock();
+                inner.active.retain(|a| a.job.verify_run_id != "first");
+                let queued = inner.queue.iter().find(|q| q.job.card_id == "c").map(|q| q.job.clone());
+                queued.unwrap_or_else(|| inner.active[0].job.clone())
+            };
+            assert_eq!(end(&second, status).verify_status, status);
+        }
     }
 
     #[test]
@@ -2541,6 +2669,17 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_queue_with_no_run_counts_as_not_checked() {
+        assert_eq!(settled_status(VerifyStatus::Queued, false), VerifyStatus::None);
+        for saved in [VerifyStatus::Passed, VerifyStatus::Failed, VerifyStatus::Skipped, VerifyStatus::None] {
+            assert_eq!(settled_status(saved, true), VerifyStatus::Running);
+            assert_eq!(settled_status(saved, false), saved);
+        }
+        assert_eq!(settled_status(VerifyStatus::Queued, true), VerifyStatus::Queued);
+        assert_eq!(settled_status(VerifyStatus::Failed, false), VerifyStatus::Failed);
+    }
+
+    #[test]
     fn deferred_drop_rolls_back_only_its_matching_queued_record() {
         let registry = VerifyRegistry::default();
         registry.set_inflight_for_test("ws", "active", false);
@@ -2549,16 +2688,16 @@ mod tests {
             workspace_id: "ws".into(),
             card_id: "queued".into(),
             repo_root: PathBuf::new(),
+            checkouts: Vec::new(),
             post_outcome_issue: false,
             start_tree: None,
             status_before: None,
             build_env: Vec::new(),
         };
-        registry.inner.lock().queue.push_back(queued);
+        registry.inner.lock().queue.push_back(QueuedJob { job: queued, turn: None });
         let deferred = DeferredVerify {
             inner: registry.inner.clone(),
             verify_run_id: "verify-queued".into(),
-            starts_worker: false,
             armed: true,
         };
         drop(deferred);
@@ -2566,56 +2705,136 @@ mod tests {
         assert!(!registry.is_inflight("ws", "queued"));
     }
 
-    #[test]
-    fn panicking_worker_guard_clears_only_its_job_and_advances_the_queue() {
-        let registry = VerifyRegistry::default();
-        registry.set_inflight_for_test("ws", "panics", false);
-        let active_run_id = registry
-            .inner
-            .lock()
-            .active
-            .as_ref()
-            .unwrap()
-            .job
-            .verify_run_id
-            .clone();
-        registry.inner.lock().queue.push_back(VerifyJob {
-            verify_run_id: "verify-next".into(),
-            workspace_id: "ws".into(),
-            card_id: "next".into(),
-            repo_root: PathBuf::new(),
-            post_outcome_issue: false,
-            start_tree: None,
-            status_before: None,
-            build_env: Vec::new(),
-        });
-        let continued = Arc::new(AtomicBool::new(false));
-        let continued_after_panic = continued.clone();
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _guard = ActiveVerifyGuard::new(
-                registry.inner.clone(),
-                active_run_id,
-                move |next| {
-                    assert_eq!(next.verify_run_id, "verify-next");
-                    continued_after_panic.store(true, Ordering::SeqCst);
-                },
-            );
-            panic!("exercise worker unwind");
-        }));
-        assert!(result.is_err());
-        assert!(!registry.is_inflight("ws", "panics"));
-        assert!(registry.is_inflight("ws", "next"));
-        assert!(continued.load(Ordering::SeqCst));
+    fn test_job(registry: &VerifyRegistry, ws: &str, card: &str) -> VerifyJob {
+        registry.set_inflight_for_test(ws, card, true);
+        registry.inner.lock().queue.back().unwrap().job.clone()
+    }
+
+    /// A run that says it started and ends when told.
+    struct Runs {
+        started: std::sync::mpsc::Receiver<(String, std::sync::mpsc::Sender<bool>)>,
+        tell: std::sync::mpsc::Sender<(String, std::sync::mpsc::Sender<bool>)>,
+    }
+
+    impl Runs {
+        fn new() -> Self {
+            let (tell, started) = std::sync::mpsc::channel();
+            Self { started, tell }
+        }
+        fn turn(&self, registry: &VerifyRegistry, job: &VerifyJob) {
+            let tell = self.tell.clone();
+            registry.take_turn(job, move |job, inner, completion| {
+                set_running(&inner, &job, &job.card_id);
+                let (end, ended) = std::sync::mpsc::channel();
+                tell.send((job.card_id.clone(), end)).unwrap();
+                if ended.recv_timeout(Duration::from_secs(20)).unwrap() {
+                    panic!("exercise worker unwind");
+                }
+                completion.finish();
+            });
+        }
+        fn next(&self) -> (String, std::sync::mpsc::Sender<bool>) {
+            self.started.recv_timeout(Duration::from_secs(20)).unwrap()
+        }
+        fn nothing(&self) -> bool {
+            self.started.recv_timeout(Duration::from_millis(150)).is_err()
+        }
     }
 
     #[test]
-    fn stale_worker_guard_never_clears_a_newer_active_job() {
+    fn verifies_run_one_at_a_time_and_a_panicking_one_starts_the_next() {
         let registry = VerifyRegistry::default();
-        registry.set_inflight_for_test("ws", "newer", false);
-        let mut stale =
-            ActiveVerifyGuard::new(registry.inner.clone(), "verify-stale".into(), |_| {});
-        stale.finish();
-        assert!(registry.is_inflight("ws", "newer"));
+        let runs = Runs::new();
+        let (a, b, c) = (test_job(&registry, "ws", "a"), test_job(&registry, "other", "b"), test_job(&registry, "ws", "c"));
+        for job in [&a, &b, &c] {
+            runs.turn(&registry, job);
+        }
+        let (first, end) = runs.next();
+        assert_eq!(first, "a");
+        assert!(matches!(registry.status("ws", "a").unwrap().state, VerifyStateOut::Running { ref step, .. } if step == "a"));
+        assert!(matches!(registry.status("other", "b").unwrap().state, VerifyStateOut::Queued { position: 1, workspace: None }));
+        assert!(matches!(registry.status("ws", "c").unwrap().state, VerifyStateOut::Queued { position: 2, workspace: None }));
+        assert_eq!(registry.count_inflight(), 3);
+        assert!(runs.nothing());
+        end.send(true).unwrap();
+        let (second, end) = runs.next();
+        assert_eq!(second, "b");
+        assert!(!registry.is_inflight("ws", "a"), "its record went with the panic");
+        end.send(false).unwrap();
+        let (third, end) = runs.next();
+        assert_eq!(third, "c");
+        end.send(false).unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        while registry.count_inflight() > 0 {
+            assert!(Instant::now() < until);
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Two places: another workspace runs beside it, a second one of the
+    /// same workspace waits, and each run's own state stays its own.
+    #[test]
+    fn with_two_places_the_same_workspace_still_verifies_one_at_a_time() {
+        let registry = VerifyRegistry::on(CheckQueue::new(2));
+        let runs = Runs::new();
+        for (ws, card) in [("ws", "a1"), ("ws", "a2"), ("other", "b1")] {
+            let job = test_job(&registry, ws, card);
+            runs.turn(&registry, &job);
+        }
+        let mut running = [runs.next(), runs.next()];
+        running.sort_by(|x, y| x.0.cmp(&y.0));
+        assert_eq!([running[0].0.as_str(), running[1].0.as_str()], ["a1", "b1"]);
+        for (ws, card) in [("ws", "a1"), ("other", "b1")] {
+            let state = registry.status(ws, card).unwrap().state;
+            assert!(matches!(state, VerifyStateOut::Running { ref step, .. } if step == card), "{state:?}");
+        }
+        running[1].1.send(false).unwrap();
+        assert!(runs.nothing(), "a place is free, but a1 still runs in the same workspace");
+        let waits = serde_json::to_value(registry.status("ws", "a2").unwrap().state).unwrap();
+        assert_eq!(waits, serde_json::json!({"kind": "queued", "position": 1, "workspace": "ws"}));
+        running[0].1.send(false).unwrap();
+        let (next, end) = runs.next();
+        assert_eq!(next, "a2");
+        end.send(false).unwrap();
+    }
+
+    /// A project opened twice, once as a folder inside it: with places to
+    /// spare, the second waits for the checkout and takes no place.
+    #[test]
+    fn two_workspaces_on_one_checkout_verify_one_at_a_time() {
+        let config = tempfile::tempdir().unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(repo.path().join(".git")).unwrap();
+        std::fs::create_dir_all(repo.path().join("web")).unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let workspaces = WorkspaceStore::new(config.path().to_path_buf()).unwrap();
+        let kanban = KanbanStore::new(config.path().to_path_buf()).unwrap();
+        let line = CheckQueue::new(2);
+        let registry = VerifyRegistry::on(line.clone());
+        let runs = Runs::new();
+        for (card, folder) in [("root", repo.path().into()), ("web", repo.path().join("web")), ("far", elsewhere.path().into())] {
+            let ws = workspaces.create(card.into(), folder.to_string_lossy().into_owned()).unwrap();
+            let request = VerifyRequest { workspace_id: ws.id, card_id: card.into(), post_outcome_issue: false, new_work: false };
+            let mut deferred = registry.enqueue_deferred(&kanban, &workspaces, request).unwrap();
+            deferred.disarm();
+            let job = registry.inner.lock().queue.back().unwrap().job.clone();
+            runs.turn(&registry, &job);
+        }
+        let mut running = [runs.next(), runs.next()];
+        running.sort_by(|x, y| x.0.cmp(&y.0));
+        assert_eq!([running[0].0.as_str(), running[1].0.as_str()], ["far", "root"]);
+        assert!(runs.nothing());
+        running[1].1.send(false).unwrap();
+        let (next, end) = runs.next();
+        assert_eq!(next, "web");
+        end.send(false).unwrap();
+        running[0].1.send(false).unwrap();
+    }
+
+    #[test]
+    fn run_ids_never_repeat() {
+        let ids: HashSet<String> = (0..500).map(|_| new_run_id()).collect();
+        assert_eq!(ids.len(), 500);
     }
 
     #[test]

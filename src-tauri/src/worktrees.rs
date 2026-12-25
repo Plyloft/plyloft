@@ -317,6 +317,11 @@ pub fn shared_target_dir(workspace_cwd: &Path) -> PathBuf {
     workspace_cwd.join(WORKTREES_DIR).join(SHARED_TARGET_DIR)
 }
 
+/// The workspace's shared Cargo target, as `CARGO_TARGET_DIR` names it.
+pub(crate) fn shared_target_at(workspace_cwd: &Path) -> PathBuf {
+    resolved_path(&shared_target_dir(workspace_cwd))
+}
+
 /// The environment a Verify run in `run_cwd` gets for the shared build
 /// cache: `CARGO_TARGET_DIR` when `enabled` and `run_cwd` is one of this
 /// workspace's card worktrees. A run in the main checkout keeps its own
@@ -345,7 +350,7 @@ pub fn shared_build_env(workspace_cwd: &Path, run_cwd: &Path, enabled: bool) -> 
     // untracked folder in the main checkout. So this writes the root's
     // ignore file ([`ensure_gitignore`]) when it hands out the target.
     ensure_gitignore(workspace_cwd);
-    let target = resolved_path(&shared_target_dir(workspace_cwd));
+    let target = shared_target_at(workspace_cwd);
     vec![("CARGO_TARGET_DIR".to_string(), target.to_string_lossy().into_owned())]
 }
 

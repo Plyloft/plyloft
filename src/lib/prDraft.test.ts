@@ -246,7 +246,7 @@ check("left: no question", !questionLeftByDraft(true, "template", false));
   assert.equal(draftRow({ requestId: null, commit: "aaa", askedAt: 1, skip: "this press opens no pull request" }, "aaa", "Claude"), null, "no pull request: nothing to say");
   assert.equal(draftRow(null, "aaa", "Claude"), null);
   assert.equal(
-    reviewWithDraftSentence("Codex", "Claude", true),
+    reviewWithDraftSentence("Codex", "Claude", "running"),
     "Codex is reviewing Claude's work without changing it, and your checks are running. Meanwhile Claude writes the pull request's title and description. You can leave this; Plyloft tells you when it's done.",
   );
   console.log("prDraft F6: ok");

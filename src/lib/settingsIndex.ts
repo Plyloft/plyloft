@@ -27,6 +27,7 @@
 
 import { ALL_ENTRIES, MOVED_ROWS, PARTS, type EntryId } from "./settingsNav.ts";
 import { HIDDEN_FILES_HINT } from "./hiddenFiles.ts";
+import { CARD_CHECKS_HINT } from "./checkQueue.ts";
 import {
   BUILD_FIELDS,
   GENERAL_FIELDS,
@@ -440,6 +441,13 @@ const ROW_ENTRIES: RowEntry[] = [
   },
   {
     page: "claude-codex",
+    label: "Card checks at once",
+    hint: CARD_CHECKS_HINT,
+    synonyms: ["verify", "queue", "waiting", "line", "parallel", "tests", "slow", "cpu"],
+    fields: ["behavior.cardChecksAtOnce"],
+  },
+  {
+    page: "claude-codex",
     label: "Give card work the notes kept on this Mac",
     hint: "Card work always gets the workspace's own notes. On, it also gets the ones that live only here.",
     synonyms: ["memories", "notes", "library"],
@@ -476,7 +484,7 @@ const ROW_ENTRIES: RowEntry[] = [
     // Windows (W4): the Mac's close always hides, so only Windows draws it.
     page: "appearance",
     label: "When I close the window",
-    hint: "Plyloft can keep running in the notification area, so sessions and builds go on, or quit completely.",
+    hint: "Plyloft can keep running in the notification area, so sessions and card checks go on, or quit completely.",
     synonyms: ["close", "quit", "exit", "tray", "notification area", "background", "alt+f4"],
     fields: ["behavior.windowsCloseAction"],
     when: ["isWindows"],

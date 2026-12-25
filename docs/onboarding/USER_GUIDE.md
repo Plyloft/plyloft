@@ -472,9 +472,10 @@ A card is one task. Its life:
    that reviews the change; it can't edit — reviews it. (The **?** beside
    **Reviewer** on the card's facts line says the same.) Meanwhile the
    card says what is happening and for how long (**Claude is re-reading its
-   work · 1m 20s**, then **Running checks**, **Reviewing**); you can leave
-   it, and Plyloft tells you when it's done. If the work isn't finished, tell
-   the agent what's missing instead. An AI session is always in one of five
+   work · 1m 20s**, then **Running checks**, or **Checks waiting** until
+   it's their turn, and **Reviewing**); you can leave it, and Plyloft tells
+   you when it's done. If the work isn't finished, tell the agent what's
+   missing instead. An AI session is always in one of five
    states, the same on the card, the Board, the Inbox and Terminals:
    **Working**, **Asks you something**, **Your turn** (it says it's done:
    check it, or tell it what's missing — the card moves to Needs you),
@@ -2101,6 +2102,13 @@ follow the project you're in, not your first card's.
   waiting before you start another build or test suite. Connect agents can
   read the same percentage. Plyloft leaves the choice of when to start to
   you and your agents.
+- **Card checks wait their turn.** The checks Plyloft runs on a card share
+  one line for all your workspaces: one card at a time to start with.
+  **Settings › Cards › AI and models › Card checks at once** changes the
+  number. Cards of the same workspace, or of two workspaces in the same
+  repository folder, always go one at a time. While checks run, a line under
+  **Computer CPU** says where, and how many cards wait. Only these checks are
+  counted: what you or an AI start in a terminal never waits.
 - **Connect** opens a canvas over the grid. On Windows it works by copy and
   paste: you copy each message and paste it in the other chat. Automatic
   exchange is only available on Mac.
@@ -2844,6 +2852,7 @@ models. **Details › Technical** shows what the last session and review ran on.
 | Where Plyloft looks for the claude, codex, git and gh commands | Settings › Look and feel › **Editor and terminals** › Program folders (left empty: what your login shell reports) |
 | Screen reader support (VoiceOver, Narrator, NVDA) in the terminal you're typing in | Settings › Look and feel › **Appearance** › Accessibility |
 | Which AI builds your cards, models | Settings › Cards › **AI and models** |
+| How many cards run their checks at once on this computer | Settings › Cards › **AI and models** › Card checks at once |
 | One card's models | The card › **Change…** at the end of its facts line |
 | Claude accounts, which one new sessions use, safety copies | Settings › Cards › **AI and models** › Claude accounts (safety copies: ⋯ on the Primary row) |
 | Notifications, and whether they get through | Settings › Look and feel › **Notifications** |

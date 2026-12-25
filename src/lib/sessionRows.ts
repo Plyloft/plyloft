@@ -11,6 +11,7 @@ import type { TileStatusKind } from "./playfulStatus.ts";
 import type { Readiness } from "./tileHeaderStatus.ts";
 import { cardActor, laneActor, type ActorCard, type ActorWords, type LiveSession } from "./sessionActor.ts";
 import { laneKey } from "./buildBoth.ts";
+import { withLiveChecks } from "./liveChecks.ts";
 import { cardSessionWords, type CardPresentation } from "./cardPresentation.ts";
 import type { BuildBoth, BuildLaneId, KanbanCard } from "../ipc.ts";
 import { pausedLabel, SESSION_WORDS } from "./deliveryWords.ts";
@@ -142,7 +143,7 @@ export type LiveSessions = {
   doneAt?: Readonly<Record<string, number | undefined>>;
   /** P-A (UX P1 point 2): what the card says (`presentCard`) — a question
    *  its session waits on is said in the card's words, on every surface. */
-  presentOf?: (cardId: string) => Pick<CardPresentation, "rule" | "headline" | "dot" | "waiting"> | null;
+  presentOf?: (cardId: string) => Pick<CardPresentation, "rule" | "headline" | "dot" | "waiting" | "checks"> | null;
 };
 
 const ACTOR_DOT: Record<ActorWords["dot"], SessionDot> = {
@@ -176,7 +177,7 @@ export function builderRowState(
   const rule = presented?.rule;
   if (vendor && card.builder?.startedAt != null) {
     const actor = cardActor({
-      card: card as ActorCard,
+      card: withLiveChecks(card as ActorCard, presented?.checks),
       live: live?.byKey[card.id] ?? null,
       sentAt: live?.sentAt?.[card.id] ?? null,
       submittedAt: live?.submittedAt?.[card.id] ?? null,

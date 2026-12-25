@@ -22,3 +22,21 @@
   font-variant-numeric: tabular-nums;
   color: var(--fg);
 }
+.ux-card-checks {
+  display: flex;
+  gap: var(--space-sm);
+  padding: 0 var(--space-sm) var(--space-xs);
+  font-size: var(--type-caption);
+  line-height: var(--type-caption-lh);
+  color: var(--muted);
+}
+/* On two lines when narrow: the workspace's name is what tells them apart. */
+.ux-card-checks-running {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ux-card-checks-waiting {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}

@@ -116,7 +116,7 @@ export async function askOutsideFiles(workspaceId: string, cardId: string): Prom
     pushToast({ kind: "info", ...leftOutToast(done.leftOut.length, out.area.name, done.sha != null) });
     if (done.sha) {
       if (done.builder) await useBuilder.getState().done(workspaceId, cardId);
-      else await useVerify.getState().start({ workspaceId, cardId });
+      else await useVerify.getState().start({ workspaceId, cardId, newWork: true });
     }
   } catch (e) {
     const failure = plainFailure(e);

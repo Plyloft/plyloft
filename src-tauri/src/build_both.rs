@@ -1685,6 +1685,7 @@ fn start_lane_verify(app: &AppHandle, workspace_id: &str, card_id: &str, lane: &
                     workspace_id: workspace_id.to_string(),
                     card_id: key.clone(),
                     post_outcome_issue: false,
+                    new_work: true,
                 },
             )
         },

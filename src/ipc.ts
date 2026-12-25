@@ -9693,7 +9693,7 @@ export function shipUnverifiedCount() {
 // ── Verify pipeline (v1.10.x Phase B) ──────────────────
 
 export type VerifyStateOut =
-  | { kind: "queued"; position: number }
+  | { kind: "queued"; position: number; workspace?: string }
   | { kind: "running"; step: string; startedAt: number }
   | { kind: "passed" }
   | { kind: "failed"; reason: string }
@@ -9713,6 +9713,9 @@ export interface VerifyJobStatus {
 export interface VerifyRequestPayload {
   workspaceId: string;
   cardId: string;
+  /** For work just saved on the card: checks already running looked at the
+   *  work before it, so these wait behind them instead of being refused. */
+  newWork?: boolean;
 }
 
 export function verifyStart(request: VerifyRequestPayload) {

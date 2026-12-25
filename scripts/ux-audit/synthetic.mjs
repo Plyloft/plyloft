@@ -17,7 +17,7 @@ export function syntheticState(repo, now = Date.now()) {
     behavior: {
       fileWatcherEnabled: true, externalWriteReloadStrategy: "promptIfDirty", notifyOnAgentDone: true, notifyOnSessionWaiting: true,
       runHistoryRetention: { days: null, maxRuns: null }, commandBlocksEnabled: false,
-      autoResumeSuspended: false, autoCloseFinishedRunTiles: true,
+      autoResumeSuspended: false, autoCloseFinishedRunTiles: true, cardChecksAtOnce: 1,
       injectGlobalMemories: false, openOn: "board", discussionSynthesizer: "claude", builderVendor: "claude",
       models: { claude: { builder: null, challenger: null }, codex: { builder: null, challenger: null, builderReasoning: null, challengerReasoning: null } },
       dictation: { enabled: true, model: "small", language: "auto" },

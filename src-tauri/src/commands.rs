@@ -3077,6 +3077,9 @@ pub(crate) fn after_window_save(app: &tauri::AppHandle, watcher: &WatcherRegistr
             }
         }
     }
+    if let Some(checks) = tauri::Manager::try_state::<crate::check_queue::CheckQueue>(app) {
+        checks.set_places(saved.card_checks_at_once());
+    }
     watcher.set_enabled(saved.behavior.file_watcher_enabled);
     // A changed (or cleared) PATH override is recorded for every later
     // re-probe and applied now, off this thread: clearing it asks the login
@@ -13302,7 +13305,7 @@ pub async fn pr_review_merge_head(
                         &app.state::<WorkspaceStore>(),
                         &app.state::<AgentRegistry>(),
                         &app.state::<SwarmRegistry>(),
-                        VerifyRequest { workspace_id: workspace_id.clone(), card_id: card_id.clone(), post_outcome_issue: false },
+                        VerifyRequest { workspace_id: workspace_id.clone(), card_id: card_id.clone(), post_outcome_issue: false, new_work: true },
                     ) {
                         log::warn!("pr_review: {card_id}: merged and built; Verify didn't start: {e}");
                     }
@@ -14517,6 +14520,7 @@ fn ship_tree_gate(
                         workspace_id: card.workspace_id.clone(),
                         card_id: card.id.clone(),
                         post_outcome_issue: false,
+                        new_work: true,
                     },
                 )
             })?;

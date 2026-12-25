@@ -101,6 +101,12 @@ const refuseRuns = (v: unknown): string | null => {
   return r.ok ? null : r.message;
 };
 
+/** 1 to 8, as the backend reads it (`Settings::card_checks_at_once`). */
+function cardChecksAtOnce(v: unknown): number {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.min(8, Math.max(1, n)) : DEFAULT_SETTINGS.behavior.cardChecksAtOnce;
+}
+
 const onOff = (v: unknown) => (v ? "on" : "off");
 const pathWords = (v: unknown) => orNull(v) ?? (isWindows() ? "your default shell" : "your login shell");
 const modelWords = (v: unknown) => orNull(v) ?? CLI_DEFAULT_LABEL;
@@ -495,6 +501,15 @@ export const MAC_FIELDS: MacField[] = [
     read: (s) => s.behavior.autoCloseFinishedRunTiles,
     write: (s, v) => behavior(s, { autoCloseFinishedRunTiles: v === true }),
     words: onOff,
+  },
+  {
+    id: "behavior.cardChecksAtOnce",
+    page: "claude-codex",
+    label: "Card checks at once",
+    kind: "choice",
+    read: (s) => cardChecksAtOnce(s.behavior.cardChecksAtOnce),
+    write: (s, v) => behavior(s, { cardChecksAtOnce: cardChecksAtOnce(v) }),
+    words: (v) => String(cardChecksAtOnce(v)),
   },
   {
     id: "behavior.injectGlobalMemories",
