@@ -85,7 +85,7 @@ impl ChatScreen {
             .enumerate()
             .map(|(index, row)| {
                 let row = row.replace('\u{a0}', " ");
-                let row = if may_hold_a_suggestion(&row) { without_ghost_text(screen, index as u16, cols) } else { row };
+                let row = if may_hold_a_suggestion(&row) { without_ghost_text(screen, index as u16, cols, '❯') } else { row };
                 row.trim_end().to_string()
             })
             .collect()
@@ -144,7 +144,7 @@ fn is_ghost(cell: &vt100::Cell) -> bool {
 
 /// The row rebuilt from its cells, with every ghost cell after the chevron
 /// drawn as a space.
-fn without_ghost_text(screen: &vt100::Screen, row: u16, cols: u16) -> String {
+pub(crate) fn without_ghost_text(screen: &vt100::Screen, row: u16, cols: u16, chevron: char) -> String {
     let mut out = String::new();
     let mut after_chevron = false;
     for col in 0..cols {
@@ -159,7 +159,7 @@ fn without_ghost_text(screen: &vt100::Screen, row: u16, cols: u16) -> String {
         } else {
             out.push_str(&text.replace('\u{a0}', " "));
         }
-        if text.contains('❯') {
+        if text.contains(chevron) {
             after_chevron = true;
         }
     }
@@ -290,6 +290,12 @@ pub(crate) fn composer_idle(rows: &[String]) -> bool {
         row.contains("esc to interrupt")
             || row.contains("press up to edit queued messages")
             || row.contains("ctrl+b to run in background")
+            // 1.184.2: a question's own key hint, whatever is drawn above it.
+            || row.contains("esc to cancel")
+            || row.contains("esc to exit")
+            || row.contains("enter to confirm")
+            || row.contains("enter to select")
+            || row.contains("enter to continue")
     })
 }
 

@@ -544,14 +544,15 @@ describe("writeBuilderInput", () => {
     expect(writes().slice(-1)[0]).toBe("z");
   });
 
-  it("is never held on the Mac", async () => {
+  it("is never held on the Mac: a message whose screen is still being read gives way", async () => {
     setPlatformForTests("mac");
     attach("codex");
-    const done = writePaste("pty1", msg);
+    // 1.184.2: the key is in the box before the message, which would join it.
+    const refused = expect(writePaste("pty1", msg)).rejects.toThrow(/isn't at its prompt/);
     writeBuilderInput("pty1", "k");
-    await done;
+    await refused;
     await vi.advanceTimersByTimeAsync(0);
-    expect(writes()).toEqual([`${PASTE_START}${msg}${PASTE_END}\r`, "k"]);
+    expect(writes()).toEqual(["k"]);
   });
 });
 

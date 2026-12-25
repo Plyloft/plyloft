@@ -8,6 +8,7 @@ import { resetPressesForTests } from "../lib/pressOnce";
 import { afterEach, beforeEach, vi } from "vitest";
 import { cleanup, configure } from "@testing-library/react";
 import { installTauriStub, tauri } from "./tauri";
+import { freeBoxes } from "./freeBox";
 import { resetCopiesListenerForTests, useCopies } from "../store/copiesStore";
 import { stopRestoredReadsForTests } from "../store/kanbanStore";
 import { resetDefinitionReadsForTests } from "../store/definitionReadStore";
@@ -297,6 +298,7 @@ beforeEach(() => {
     // No session runs on the account Remove's sheet opens for.
     ai_account_remove_blocked: null,
   });
+  freeBoxes(tauri());
 });
 
 afterEach(() => {

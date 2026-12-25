@@ -1,5 +1,8 @@
 import { ptyWrite, terminalTileNamePassed } from "../ipc";
+import { useTiles } from "../store/tileStore";
 import { typableName } from "./renameGate";
+import { endsOnKeyHint, rowHoldsCommand } from "./promptBoxState";
+import { tileScreenNow, type TileScreenNow } from "./tileScreen";
 
 /**
  * Terminals block P2, walk of blocks A+B: the member's name typed into the
@@ -11,6 +14,13 @@ import { typableName } from "./renameGate";
  */
 export const SUBMIT_DELAY_MS = 400;
 
+/** 1.184.2: the tile's screen now; null when it can't be read, or asks. */
+function screenAsksNothing(ptyId: string): TileScreenNow | null {
+  const tile = useTiles.getState().getTileByPtyId(ptyId);
+  const live = tile ? tileScreenNow(tile.id) : null;
+  return live && !live.decision && !live.overlay && !endsOnKeyHint(live.tail.split("\n")) ? live : null;
+}
+
 export async function passNameToCli(
   ptyId: string,
   name: string,
@@ -20,13 +30,18 @@ export async function passNameToCli(
 ): Promise<"deferred" | void> {
   const clean = typableName(name);
   if (!clean) return;
+  // Only into the CLI's own box: a menu or a question would take the keys.
+  const before = screenAsksNothing(ptyId);
+  if (!before || before.boxDrawn === false) return "deferred";
   const enc = new TextEncoder();
   let typed = false;
   try {
     await ptyWrite(ptyId, enc.encode(`/rename ${clean}`), true);
     typed = true;
     await wait(SUBMIT_DELAY_MS);
-    if (!current()) return;
+    // A question drawn since: the command stays in the box, unsent.
+    const after = screenAsksNothing(ptyId);
+    if (!current() || !after || !rowHoldsCommand(after.tail, "/rename")) return;
     await ptyWrite(ptyId, enc.encode("\r"), true);
     if (current()) await terminalTileNamePassed(ptyId, clean, generation);
   } catch (error) {

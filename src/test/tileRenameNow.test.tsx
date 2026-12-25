@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Terminal } from "../components/Terminal";
 import { setPlatformForTests } from "../lib/platform";
 import { passNameToCli } from "../lib/cliRename";
+import { liveScreenFacts, registerTileScreen, type TileScreenNow } from "../lib/tileScreen";
+import questions from "./fixtures/agentQuestions.json";
 import { Tile as TileView } from "../components/Tile";
 import { useTiles, type Tile } from "../store/tileStore";
 import { lookForTileTitles, lookSoon, stopTileTitlesForTests } from "../store/tileTitles";
@@ -154,12 +156,24 @@ it("tracks a resumed Codex tile through the local status tabs without sending an
   expect(current().cliSessionId).toBe(id);
 });
 
+const IDLE_ROW = (text: string) => ["────────────", `❯ ${text}`, "────────────", "? for shortcuts"];
+/** The CLI draws what is typed into its box, and empties it at the Enter. */
+function drawTyped({ data }: Record<string, unknown>): null {
+  const text = new TextDecoder().decode(new Uint8Array(data as number[]));
+  screenCells = {};
+  screenRows = IDLE_ROW(text === "\r" ? "" : text);
+  return null;
+}
+const tileScreen = (rows: string[]): TileScreenNow => ({
+  ...liveScreenFacts("claude", rows, null), overlay: false, lastOutputAt: 0, lastInputAt: 0, holds: () => null,
+});
+
 describe("a member's tile name reaches the CLI", () => {
   it("is typed at an idle, empty prompt right away, with no output in between", async () => {
     screenRows = IDLE;
     act(() => useTiles.setState({ byWorkspace: { ws: { tiles: [tile()], expandedTileId: null, detailTileId: null } } }));
-    const view = renderUi(<Terminal cmd="claude" cli="claude" workspaceId="ws" readiness="claude" />, {
-      fixtures: { pty_spawn: "pty-1", cli_fresh_check: null, pty_resize: null, pty_prompt_state: null, pty_prompt_idle: false, pty_write: null, tile_screen_block: null, terminal_tile_name_passed: null },
+    const view = renderUi(<Terminal cmd="claude" cli="claude" workspaceId="ws" readiness="claude" screenTileId="t1" />, {
+      fixtures: { pty_spawn: "pty-1", cli_fresh_check: null, pty_resize: null, pty_prompt_state: null, pty_prompt_idle: false, pty_write: drawTyped, tile_screen_block: null, terminal_tile_name_passed: null },
     });
     view.tauri.allowUnhandled();
     await waitFor(() => expect(view.tauri.listeners("pty://data")).toBe(1));
@@ -181,11 +195,12 @@ describe("a member's tile name reaches the CLI", () => {
     const current = () => useTiles.getState().getTileByPtyId("pty-1")!;
     let busy = true;
     const writes: string[] = [];
-    const view = renderUi(<Terminal cmd="claude" cli="claude" workspaceId="ws" readiness="claude" />, {
+    const view = renderUi(<Terminal cmd="claude" cli="claude" workspaceId="ws" readiness="claude" screenTileId="t1" />, {
       fixtures: { pty_spawn: "pty-1", cli_fresh_check: null, pty_resize: null, tile_screen_block: null,
         terminal_tile_name_passed: null,
         pty_write: ({ data, automaticRename }: Record<string, unknown>) => {
           if (busy && automaticRename) throw "connect-rename-deferred";
+          drawTyped({ data });
           writes.push(new TextDecoder().decode(new Uint8Array(data as number[])));
         } },
     });
@@ -212,11 +227,33 @@ describe("a member's tile name reaches the CLI", () => {
         writes.push(new TextDecoder().decode(new Uint8Array(data as number[])));
       },
     } });
-    const result = await passNameToCli("pty-1", "New title", async () => { busy = true; });
+    act(() => useTiles.setState({ byWorkspace: { ws: { tiles: [tile()], expandedTileId: null, detailTileId: null } } }));
+    let rows = IDLE;
+    const off = registerTileScreen("t1", () => tileScreen(rows));
+    const result = await passNameToCli("pty-1", "New title", async () => { busy = true; rows = IDLE_ROW("/rename New title"); });
+    off();
     expect(result).not.toBe("deferred");
     expect(writes).toEqual(["/rename New title"]);
     expect(typed(view)).toEqual(["/rename New title", "\r"]);
     expect(view.tauri.callsOf("terminal_tile_name_passed")).toHaveLength(0);
+  });
+
+  // 1.184.2: Plyloft answers no screen of an AI.
+  it("types nothing at a question, and no Enter at one that came after the command", async () => {
+    act(() => useTiles.setState({ byWorkspace: { ws: { tiles: [tile()], expandedTileId: null, detailTileId: null } } }));
+    const view = renderUi(<div />, { fixtures: { pty_write: null } });
+    const ask = questions.screens.filter((q) => q.vendor === "claude").map((q) => q.rows);
+    let rows: string[] = [];
+    const off = registerTileScreen("t1", () => tileScreen(rows));
+    for (rows of ask) expect(await passNameToCli("pty-1", "New title", async () => {})).toBe("deferred");
+    expect(typed(view)).toEqual([]);
+    for (const question of ask) {
+      rows = IDLE;
+      await passNameToCli("pty-1", "New title", async () => { rows = question; });
+    }
+    expect(typed(view)).toEqual(ask.map(() => "/rename New title"));
+    off();
+    expect(await passNameToCli("pty-1", "New title", async () => {})).toBe("deferred");
   });
 
   // 1.181.0: a chat with turns behind it shows Claude's grey suggestion in
@@ -226,14 +263,14 @@ describe("a member's tile name reaches the CLI", () => {
     { ch: " ", dim: false },
     ...[...text].map((ch, i) => ({ ch, dim, inverse: i === inverseAt })),
   ];
-  const IDLE_WITH = (text: string) => ["────────────", `❯ ${text}`, "────────────", "? for shortcuts"];
+  const IDLE_WITH = IDLE_ROW;
 
   async function renamedOn(text: string, dim: boolean, name = "My work", inverseAt?: number) {
     screenRows = IDLE_WITH(text);
     screenCells = { 1: inputRow(text, dim, inverseAt) };
     act(() => useTiles.setState({ byWorkspace: { ws: { tiles: [tile()], expandedTileId: null, detailTileId: null } } }));
-    const view = renderUi(<Terminal cmd="claude" cli="claude" workspaceId="ws" readiness="claude" />, {
-      fixtures: { pty_spawn: "pty-1", cli_fresh_check: null, pty_resize: null, pty_prompt_state: null, pty_prompt_idle: false, pty_write: null, tile_screen_block: null, terminal_tile_name_passed: null },
+    const view = renderUi(<Terminal cmd="claude" cli="claude" workspaceId="ws" readiness="claude" screenTileId="t1" />, {
+      fixtures: { pty_spawn: "pty-1", cli_fresh_check: null, pty_resize: null, pty_prompt_state: null, pty_prompt_idle: false, pty_write: drawTyped, tile_screen_block: null, terminal_tile_name_passed: null },
     });
     view.tauri.allowUnhandled();
     await waitFor(() => expect(view.tauri.listeners("pty://data")).toBe(1));
@@ -290,8 +327,8 @@ describe("a member's tile name reaches the CLI", () => {
     screenRows = IDLE_WITH("run the tests");
     screenCells = {};
     act(() => useTiles.setState({ byWorkspace: { ws: { tiles: [tile()], expandedTileId: null, detailTileId: null } } }));
-    const view = renderUi(<Terminal cmd="claude" cli="claude" workspaceId="ws" readiness="claude" />, {
-      fixtures: { pty_spawn: "pty-1", cli_fresh_check: null, pty_resize: null, pty_prompt_state: null, pty_prompt_idle: false, pty_write: null, tile_screen_block: null, terminal_tile_name_passed: null },
+    const view = renderUi(<Terminal cmd="claude" cli="claude" workspaceId="ws" readiness="claude" screenTileId="t1" />, {
+      fixtures: { pty_spawn: "pty-1", cli_fresh_check: null, pty_resize: null, pty_prompt_state: null, pty_prompt_idle: false, pty_write: drawTyped, tile_screen_block: null, terminal_tile_name_passed: null },
     });
     view.tauri.allowUnhandled();
     await waitFor(() => expect(view.tauri.listeners("pty://data")).toBe(1));

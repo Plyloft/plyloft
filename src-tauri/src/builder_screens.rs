@@ -156,6 +156,22 @@ impl ScreenGrids {
         Frame { rows, size, cursor, cursor_hidden, alternate_screen, content_changed_at: grid.content_changed_at }
     }
 
+    /// 1.184.2 (`builder_box.rs`): every row of `source`'s screen now, the
+    /// CLI's own suggestion (faint or grey) left out of its input row.
+    pub(crate) fn box_rows(&self, source: &ScreenSource, size: Option<(u16, u16)>, now: i64) -> Vec<String> {
+        let mut rows = self.frame(source, size, now).rows;
+        let chevron = if source.vendor == "codex" { '›' } else { '❯' };
+        let grids = self.0.lock();
+        let Some(grid) = grids.get(&source.pty_id) else { return rows };
+        let screen = grid.parser.screen();
+        for (index, row) in rows.iter_mut().enumerate() {
+            if row.trim_start_matches([' ', '│', '|']).starts_with(chevron) {
+                *row = crate::chat_screen::without_ghost_text(screen, index as u16, screen.size().1, chevron).trim_end().to_string();
+            }
+        }
+        rows
+    }
+
     /// Lets go of the grids of sessions no longer read.
     pub(crate) fn keep_only(&self, pty_ids: &HashSet<&str>) {
         self.0.lock().retain(|id, _| pty_ids.contains(id.as_str()));
@@ -215,7 +231,7 @@ pub(crate) fn retain_live_blocks(
     blocks.retain(|b| b.intake || pty_of(&b.key).is_none_or(|pty| !exited(&pty)));
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)

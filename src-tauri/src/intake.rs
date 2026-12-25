@@ -273,13 +273,6 @@ fn transcript_tail(buf: &parking_lot::Mutex<Vec<u8>>) -> Vec<u8> {
     bytes[bytes.len().saturating_sub(PRIMING_SCAN_BYTES)..].to_vec()
 }
 
-/// N14 walk F10: how long the priming waits, with no trust question on
-/// screen, for Claude's REPL to show it is ready before typing anyway (a
-/// Claude build whose idle screen none of the markers match).
-const PRIMING_FALLBACK_MS: u64 = 8_000;
-/// …and only once the screen has drawn something and then stayed still
-/// this long (Challenger P3a): never into a question still being drawn.
-const PRIMING_STILL_MS: u64 = 1_500;
 /// How often the priming thread reads the transcript while it waits.
 const PRIMING_POLL_MS: u64 = 100;
 /// Once the REPL is drawn, a moment for it to take input.
@@ -287,28 +280,6 @@ const PRIMING_SETTLE_MS: u64 = 300;
 /// The priming stops waiting after this long (the idle sweeper ends an
 /// intake left an hour anyway).
 const PRIMING_GIVE_UP_MS: u64 = 60 * 60 * 1000;
-
-/// N14 walk F10: whether the intake may type its first prompt now. Before,
-/// it typed after a fixed 1.5 s: in a folder Claude didn't trust yet the
-/// text landed in the trust question and its Enter chose the highlighted
-/// "No, exit", so the intake died with code 1 and no one had answered.
-/// Now: as soon as the REPL is ready; never while the trust question is on
-/// screen (the person answers it in the intake terminal, however long that
-/// takes); and after [`PRIMING_FALLBACK_MS`] without a question, as before
-/// — only once something is on screen and it has not changed for
-/// [`PRIMING_STILL_MS`] (`still_for`).
-pub(crate) fn priming_may_write(tail: &[u8], waited_without_question: Duration, still_for: Duration) -> bool {
-    if crate::builder::claude_repl_ready(tail) {
-        return true;
-    }
-    if crate::builder::trust_question_pending(tail) {
-        return false;
-    }
-    waited_without_question >= Duration::from_millis(PRIMING_FALLBACK_MS)
-        && still_for >= Duration::from_millis(PRIMING_STILL_MS)
-        && crate::builder::has_visible_text(tail)
-        && !crate::builder::trust_words_on_screen(tail)
-}
 
 /// v1.17.0 (Cycle E.5): cutoff used by the launch-time intake idle
 /// sweeper. Intakes whose **last activity** is older than `now - this`
@@ -1748,37 +1719,30 @@ pub fn start_intake(
             log::warn!("intake: IntakeRegistry state unavailable for priming wait");
             return;
         };
-        let mut quiet_since = Instant::now();
-        let mut seen_len = 0usize;
-        let mut still_since = Instant::now();
+        let screen = crate::typed_box::TypedScreen::new(&pty_id_for_priming, "claude", transcript_for_priming);
+        let size = || app_for_priming.try_state::<PtyRegistry>().and_then(|reg| reg.screen_size(&pty_id_for_priming));
+        let alive = || {
+            !exited_for_priming.load(Ordering::Relaxed)
+                && intakes.pty_id_for(&card_id_for_priming).as_deref() == Some(pty_id_for_priming.as_str())
+        };
+        // 1.184.2: only Claude's own prompt box takes it, read twice: a
+        // question may come in the moment the REPL takes to settle.
+        let mut settled = false;
         loop {
-            if exited_for_priming.load(Ordering::Relaxed)
-                || intakes.pty_id_for(&card_id_for_priming).as_deref() != Some(pty_id_for_priming.as_str())
-            {
+            if !alive() {
                 return;
             }
-            let len = transcript_for_priming.lock().len();
-            if len != seen_len {
-                seen_len = len;
-                still_since = Instant::now();
-            }
-            let tail = transcript_tail(&transcript_for_priming);
-            if crate::builder::trust_question_pending(&tail) {
-                quiet_since = Instant::now();
-            }
-            if priming_may_write(&tail, quiet_since.elapsed(), still_since.elapsed()) {
-                if !crate::builder::claude_repl_ready(&tail) {
-                    log::warn!("intake: Claude's REPL never looked ready; typing the first prompt anyway");
-                }
+            let free = screen.takes_text(size());
+            if free && settled {
                 break;
             }
+            settled = free;
             if started.elapsed() >= Duration::from_millis(PRIMING_GIVE_UP_MS) {
-                log::warn!("intake: still at the trust question after an hour; not typing the first prompt");
+                log::warn!("intake: Claude never came to its prompt; not typing the first prompt");
                 return;
             }
-            thread::sleep(Duration::from_millis(PRIMING_POLL_MS));
+            thread::sleep(Duration::from_millis(if free { PRIMING_SETTLE_MS } else { PRIMING_POLL_MS }));
         }
-        thread::sleep(Duration::from_millis(PRIMING_SETTLE_MS));
 
         // 4. Two-write submit.
         let reg = match app_for_priming.try_state::<PtyRegistry>() {
@@ -1793,6 +1757,10 @@ pub fn start_intake(
             return;
         }
         thread::sleep(Duration::from_millis(PRIMING_SUBMIT_DELAY_MS));
+        if !screen.takes_enter(size, alive) {
+            log::warn!("intake: the first prompt isn't in Claude's box; its Enter was not typed");
+            return;
+        }
         if let Err(e) = reg.write(&pty_id_for_priming, b"\r") {
             log::warn!("intake: priming submit write failed for pty {pty_id_for_priming}: {e}");
         }
@@ -1806,13 +1774,24 @@ pub fn start_intake(
 fn write_conclude_submission(
     body: &[u8],
     mut write: impl FnMut(&[u8]) -> Result<(), String>,
-    wait_before_submit: impl FnOnce(),
+    may_submit: impl FnOnce() -> bool,
 ) -> Result<(), String> {
     write(body).map_err(|e| format!("write conclude sentinel: {e}"))?;
-    wait_before_submit();
+    if !may_submit() {
+        return Err(CONCLUDE_UNSENT.into());
+    }
     write(b"\r").map_err(|e| format!("write conclude submit: {e}"))
 }
 
+/// 1.184.2: Finish planning found the session asking something, or at work.
+/// `cardPage.ts::intakeConcludeError` reads these words.
+const CONCLUDE_NOT_AT_PROMPT: &str = "The conversation isn't at its empty prompt, so nothing was typed.";
+/// …or its text went in and a question came before its Enter.
+const CONCLUDE_UNSENT: &str = "The request is in the conversation's message box, not sent.";
+/// How long Finish planning waits for a turn to end.
+const CONCLUDE_WAIT: Duration = Duration::from_secs(10);
+
+/// Blocks while it waits for the prompt: never on the main thread.
 pub fn send_conclude_sentinel(
     app: &AppHandle,
     pty_registry: &PtyRegistry,
@@ -1823,11 +1802,22 @@ pub fn send_conclude_sentinel(
         .get(card_id)
         .ok_or_else(|| format!("no active intake for card {card_id}"))?;
     let pty_id = session.pty_id.clone();
+    let screen = crate::typed_box::TypedScreen::new(&pty_id, &session.vendor, session.transcript_buf.clone());
+    let pressed = Instant::now();
+    while !screen.takes_text(pty_registry.screen_size(&pty_id)) {
+        if pressed.elapsed() >= CONCLUDE_WAIT || session.exited.load(Ordering::Relaxed) {
+            return Err(CONCLUDE_NOT_AT_PROMPT.into());
+        }
+        thread::sleep(Duration::from_millis(PRIMING_POLL_MS));
+    }
     if !submits_after_quiet(&session.vendor, cfg!(windows)) {
         return write_conclude_submission(
             CONCLUDE_SENTINEL.as_bytes(),
             |data| pty_registry.write(&pty_id, data),
-            || thread::sleep(Duration::from_millis(PRIMING_SUBMIT_DELAY_MS)),
+            || {
+                thread::sleep(Duration::from_millis(PRIMING_SUBMIT_DELAY_MS));
+                screen.takes_enter(|| pty_registry.screen_size(&pty_id), || !session.exited.load(Ordering::Relaxed))
+            },
         );
     }
     // OB-14 (Windows port, PORT_STATUS): Codex under ConPTY reads the
@@ -1849,6 +1839,10 @@ pub fn send_conclude_sentinel(
             }
         }
         if let Some(reg) = app.try_state::<PtyRegistry>() {
+            if !screen.takes_enter(|| reg.screen_size(&pty_id), || !session.exited.load(Ordering::Relaxed)) {
+                log::warn!("intake: {CONCLUDE_UNSENT}");
+                return;
+            }
             if let Err(e) = reg.write(&pty_id, b"\r") {
                 log::warn!("intake: conclude submit write failed for pty {pty_id}: {e}");
             }
@@ -2734,7 +2728,10 @@ mod tests {
                 writes.push(bytes.to_vec());
                 Ok(())
             },
-            || waited.set(true),
+            || {
+                waited.set(true);
+                true
+            },
         )
         .expect("submission succeeds");
 
@@ -2755,7 +2752,10 @@ mod tests {
                 calls.set(calls.get() + 1);
                 Err("body unavailable".into())
             },
-            || waited.set(true),
+            || {
+                waited.set(true);
+                true
+            },
         )
         .expect_err("body failure must stop submission");
 
@@ -2780,7 +2780,7 @@ mod tests {
                     Err("submit unavailable".into())
                 }
             },
-            || {},
+            || true,
         )
         .expect_err("submit failure must remain distinct");
 
@@ -3027,42 +3027,32 @@ mod tests {
 
     /// Its REPL once ready: input placeholder and mode line (2.1.287).
     const RECORDED_REPL: &str = "\x1b[2J\x1b[H \x1b[1mClaude Code\x1b[22m v2.1.287\r\n \
-        Opus 5.5 (1M context) \u{b7} Claude Max\r\n\r\n\u{2500}\u{2500}\u{2500}\u{2500}\r\n\
-        \u{276f} \x1b[2mTry \"write a test for <filepath>\"\x1b[22m\r\n\u{2500}\u{2500}\u{2500}\u{2500}\r\n  \
+        Opus 5.5 (1M context) \u{b7} Claude Max\r\n\r\n\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\r\n\
+        \u{276f} \x1b[2mTry \"write a test for <filepath>\"\x1b[22m\r\n\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\r\n  \
         \u{23f5}\u{23f5} auto mode on (shift+tab to cycle)\r\n";
 
+    /// 1.184.2: the first prompt waits for Claude's own box, however long: at
+    /// its trust question, on a screen it doesn't know, with nothing drawn.
     #[test]
-    fn the_first_prompt_waits_at_the_trust_question_however_long() {
-        let hour = Duration::from_secs(3600);
-        assert!(!priming_may_write(RECORDED_TRUST.as_bytes(), Duration::ZERO, Duration::ZERO));
-        assert!(!priming_may_write(RECORDED_TRUST.as_bytes(), hour, hour));
-        // The person said Yes: the REPL draws and the prompt goes in.
-        let answered = format!("{RECORDED_TRUST}{RECORDED_REPL}");
-        assert!(priming_may_write(answered.as_bytes(), Duration::ZERO, Duration::ZERO));
-    }
-
-    #[test]
-    fn the_first_prompt_goes_in_once_the_repl_is_ready_or_after_the_fallback() {
-        let fallback = Duration::from_millis(PRIMING_FALLBACK_MS);
-        let still = Duration::from_millis(PRIMING_STILL_MS);
-        // A trusted folder: no question, the REPL straight away.
-        assert!(priming_may_write(RECORDED_REPL.as_bytes(), Duration::ZERO, Duration::ZERO));
-        // A screen no marker matches: not before the fallback…
-        let unknown = b"\x1b[2J Claude Code v9\r\n > \r\n";
-        assert!(!priming_may_write(unknown, Duration::from_millis(1500), still));
-        // …nor while it is still being drawn (Challenger P3a)…
-        assert!(!priming_may_write(unknown, fallback, Duration::from_millis(200)));
-        // …but once it has stood still past the fallback, it gets the prompt.
-        assert!(priming_may_write(unknown, fallback, still));
-        // Nothing visible drawn yet (only start-up escapes): never blind.
-        let noise = b"\x1b[?2004h\x1b[?1004h\x1b[?25l";
-        assert!(!priming_may_write(noise, Duration::from_secs(60), Duration::from_secs(60)));
-        assert!(!priming_may_write(b"", Duration::from_secs(60), Duration::from_secs(60)));
-        // A question half drawn (its key hint not out yet): its words are
-        // on screen, so no fallback types into it, however still.
-        let half = RECORDED_TRUST.split("Enter to confirm").next().unwrap();
-        assert!(!crate::builder::trust_question_pending(half.as_bytes()));
-        assert!(!priming_may_write(half.as_bytes(), Duration::from_secs(60), Duration::from_secs(60)));
+    fn the_first_prompt_waits_for_claude_s_box() {
+        let buf = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let screen = crate::typed_box::TypedScreen::new("pty-1", "claude", buf.clone());
+        let size = Some((32, 120));
+        assert!(!screen.takes_text(size));
+        buf.lock().extend_from_slice(b"\x1b[?2004h\x1b[?1004h\x1b[?25l");
+        assert!(!screen.takes_text(size));
+        buf.lock().extend_from_slice(RECORDED_TRUST.as_bytes());
+        assert!(!screen.takes_text(size));
+        buf.lock().extend_from_slice(b"\x1b[2J\x1b[H Claude Code v9\r\n > \r\n");
+        assert!(!screen.takes_text(size), "an unknown screen is no box");
+        buf.lock().extend_from_slice(RECORDED_REPL.as_bytes());
+        assert!(screen.takes_text(size));
+        assert!(!crate::typed_box::holds_text("claude", &screen.rows(size), false), "nothing typed yet: no Enter");
+        // The prompt drawn in the box: its Enter may go. A question over it: not.
+        buf.lock().extend_from_slice("\x1b[5;1H\x1b[2K\u{276f} Card title: x".as_bytes());
+        assert!(screen.takes_enter(|| size, || true));
+        buf.lock().extend_from_slice(RECORDED_TRUST.as_bytes());
+        assert!(!crate::typed_box::holds_text("claude", &screen.rows(size), false));
     }
 
     /// Challenger P2: an intake whose Claude exited at the question (its

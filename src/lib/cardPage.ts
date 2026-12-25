@@ -1565,7 +1565,9 @@ export function intakeConcludeError(
       ? `${who} didn't write the plan in time.`
       : /parse/i.test(message)
         ? `${who}'s plan couldn't be read.`
-        : `Plyloft couldn't ask ${who} for the plan.`,
+        : /at its empty prompt/i.test(message)
+          ? `${who} is still working or is asking you something, so Plyloft typed nothing.`
+          : `Plyloft couldn't ask ${who} for the plan.`,
     untouched: "The conversation is still open, and the card's brief is as it was.",
     todo: `${FINISH_PLANNING_AGAIN_LABEL}, or keep talking in the conversation.`,
     actions: [

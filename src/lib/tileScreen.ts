@@ -505,6 +505,39 @@ export function claudeBoxProof(screen: readonly string[]): BoxProof {
   return { drawn: true, ready, turnOver, idleShape: ready, askedShape: false, boxMode, running, asks, promptLast: claudePromptLast(rows, top) };
 }
 
+/**
+ * 1.184.2, for a Builder's session (`promptBoxState.ts`): Claude's box as
+ * `claudeBoxProof` finds it, or null when it is not what the screen's bottom
+ * shows. `quiet`: one row between its rules, nothing in its footer or in the
+ * rows after the last finished turn shows work. Words of a running turn
+ * anywhere else on screen (an answer that quotes them) don't count here.
+ */
+export function claudeQuietBox(
+  screen: readonly string[],
+): { quiet: boolean; known: boolean; asks: boolean; input: string; footer: string } | null {
+  const rows = settledTail(screen, screen.length);
+  const proof = claudeBoxProof(rows);
+  if (!proof.drawn) return null;
+  let bottom = rows.length - 1;
+  while (bottom >= 0 && !CLAUDE_BOTTOM_RULE.test(rows[bottom])) bottom--;
+  let top = bottom - 1;
+  while (top >= 0 && !CLAUDE_TOP_RULE.test(rows[top])) top--;
+  if (top < 0) return null;
+  const footer = rows.slice(bottom + 1).join(" ").replace(/\s+/g, " ").trim();
+  const lost = bottom === rows.length - 1;
+  return {
+    quiet:
+      top + 2 === bottom &&
+      !claudeFooterRunning(footer) &&
+      !CLAUDE_FOOTER_ESC.test(footer) &&
+      !claudeSpinnerAfterLastDone(rows, top),
+    known: lost ? proof.boxMode === true : CLAUDE_IDLE_FOOTER.test(footer) || CLAUDE_MODE_FOOTER.test(footer),
+    asks: proof.asks === true || claudeMenuAboveBox(rows, top),
+    input: rows[top + 1],
+    footer,
+  };
+}
+
 /** 1.181.0: whether the member's own prompt row is the last thing above the
  *  box (blank and wrapped rows skipped). No row that starts it found: true
  *  (can't tell, so never the proof). */

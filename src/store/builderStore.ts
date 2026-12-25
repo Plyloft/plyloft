@@ -40,6 +40,9 @@ import {
 } from "../lib/selfCheck";
 import { FINISH_LABEL, noNewSnapshotToast } from "../lib/cardLifecycle";
 import { codexComposerHoldsPaste, codexOverlayOpen, outputRestartsSilence } from "../lib/attention";
+import { builderBoxRead, builderBoxWrite } from "../lib/builderBoxIpc";
+import { mayEnterAfterPaste } from "../lib/promptBoxState";
+import { BOX_NOT_FREE_ERROR, isBoxNotFree, writeWhen, type FreeBoxDeps } from "../lib/writeAtFreeBox";
 import {
   codexScreenHelp,
   isCodexOverlayError,
@@ -48,6 +51,7 @@ import {
   OVERLAY_TOOK_PASTE,
   PASTE_STILL_UNSENT,
   pasteBytes,
+  SUBMIT,
   SUBMIT_CONFIRM_MS,
   plainForKeys,
   submitsSeparately,
@@ -191,6 +195,13 @@ export interface BuilderRuntime {
    *  Plyloft's messages wait until it is sent or cleared. Not `promptBoxIdle`:
    *  the turn is over all the same, and Now still says so. */
   composerDraft?: boolean;
+  /** 1.184.2: a held message is overdue and the session's screen isn't one
+   *  Plyloft knows as its empty prompt: it still waits, and the terminal says
+   *  so. */
+  boxUnread?: boolean;
+  /** 1.184.2: the screen just refused a message (`BOX_NOT_FREE_ERROR`); looked
+   *  at again shortly. */
+  boxRefused?: boolean;
   /** Messages held until the session is at its prompt. */
   pending: string[];
 }
@@ -198,7 +209,7 @@ export interface BuilderRuntime {
 /** 2026-10-15: what the Builder's terminal shows while a message of
  *  Plyloft's waits on the member's `!` or `/` draft; null otherwise. */
 export function draftHoldNotice(
-  rt: Pick<BuilderRuntime, "composerEscaped" | "composerDraft" | "pending" | "questionInView"> | undefined,
+  rt: Pick<BuilderRuntime, "composerEscaped" | "composerDraft" | "boxUnread" | "pending" | "questionInView"> | undefined,
   /** 1.174.5: a message waits that isn't among the held ones (the self-check, a verdict). */
   alsoWaiting = false,
 ): string | null {
@@ -207,6 +218,9 @@ export function draftHoldNotice(
   }
   if (rt?.composerDraft && !rt.questionInView && (rt.pending.length > 0 || alsoWaiting)) {
     return "A Plyloft message is waiting: send or clear what you typed in the Builder's prompt.";
+  }
+  if (rt?.boxUnread && !rt.questionInView && rt.pending.length > 0) {
+    return "A Plyloft message is waiting: it goes in once the Builder is back at its empty prompt.";
   }
   return null;
 }
@@ -512,15 +526,16 @@ function flushHeld(cardId: string, idle: boolean | null): void {
   const rt = useBuilder.getState().byCard[cardId];
   if (!rt) return;
   // 1.174.5: never onto what the person typed; it goes once that's gone.
-  const flush = idle !== false && !draftInTheWay(cardId, rt);
+  // 1.184.2: nor while another message is on its way: they keep their order.
+  const flush = idle !== false && !draftInTheWay(cardId, rt) && !writeUnderWay(rt.ptyId);
   let toFlush: string[] = [];
-  let settleFlushed: (error?: unknown) => void = () => {};
+  let flushed: ReturnType<HeldMessageWaiters["take"]> | null = null;
   useBuilder.setState((s) => {
     const cur = s.byCard[cardId];
     if (!cur) return s;
     toFlush = flush ? cur.pending : [];
     // GH #129: the messages this flush writes, taken with them.
-    if (flush) settleFlushed = heldWaiters.take(cardId);
+    if (flush) flushed = heldWaiters.take(cardId);
     return {
       byCard: {
         ...s.byCard,
@@ -532,16 +547,41 @@ function flushHeld(cardId: string, idle: boolean | null): void {
       },
     };
   });
+  const since = heldSince.get(cardId);
   if (flush) stopHeldValve(cardId);
   if (toFlush.length > 0) {
     void writePaste(rt.ptyId, toFlush.join("\n\n")).then(
-      () => settleFlushed(),
+      () => {
+        markBoxUnread(cardId, false);
+        flushed?.();
+      },
       (e) => {
+        // 1.184.2: the screen read at the write isn't the empty prompt:
+        // nothing was typed, so they wait again, in front.
+        if (isBoxNotFree(e) && holdAgain(cardId, rt.ptyId, toFlush, since)) {
+          flushed?.putBack();
+          return;
+        }
         console.warn("builder: pending injection failed", e);
-        settleFlushed(e);
+        flushed?.(isBoxNotFree(e) ? new Error(SESSION_ENDED_ERROR) : e);
       },
     );
   }
+}
+
+/** 1.184.2: messages the session's screen didn't take go back in front of
+ *  what is held for its prompt. False when that session is gone. */
+function holdAgain(cardId: string, ptyId: string, texts: string[], since?: number): boolean {
+  if (useBuilder.getState().byCard[cardId]?.ptyId !== ptyId) return false;
+  useBuilder.setState((s) => {
+    const cur = s.byCard[cardId];
+    return cur ? { byCard: { ...s.byCard, [cardId]: { ...cur, pending: [...texts, ...cur.pending] } } } : s;
+  });
+  // Held since the first try, not since this one.
+  if (since !== undefined) heldSince.set(cardId, Math.min(since, heldSince.get(cardId) ?? since));
+  startHeldValve(cardId);
+  if (since !== undefined && Date.now() - since >= HELD_VALVE_MS) markBoxUnread(cardId, true);
+  return true;
 }
 
 /** Walk H1: watch a card's held messages; open the valve when due. */
@@ -559,12 +599,20 @@ function startHeldValve(cardId: string): void {
     // would run in the shell. It waits, and the terminal says why
     // (`draftHoldNotice`); clearing the draft delivers it.
     if (rt.composerEscaped === true || draftInTheWay(cardId, rt)) return;
-    if (heldValveDue({ heldSince: since, lastOutputAt: rt.lastOutputAt, startedAt: rt.startedAt }, Date.now())) {
-      console.warn(`builder: ${cardId}: a held message waited ${HELD_VALVE_MS / 1000}s with the session silent; writing it`);
-      flushHeld(cardId, null);
-    }
+    // 1.184.2: the valve no longer types into a screen it can't read. It asks
+    // again, and the write itself decides on the screen of that moment: a card
+    // whose terminal isn't shown has no scan to say the prompt came back.
+    const due = heldValveDue({ heldSince: since, lastOutputAt: rt.lastOutputAt, startedAt: rt.startedAt }, Date.now());
+    if (due || rt.promptBoxIdle === true || !isBuilderObserved(cardId)) flushHeld(cardId, null);
   }, HELD_VALVE_TICK_MS);
   heldValveTimers.set(cardId, timer);
+}
+
+function markBoxUnread(cardId: string, on: boolean): void {
+  useBuilder.setState((s) => {
+    const cur = s.byCard[cardId];
+    return cur && (cur.boxUnread ?? false) !== on ? { byCard: { ...s.byCard, [cardId]: { ...cur, boxUnread: on } } } : s;
+  });
 }
 
 function pushbackAcceptedMessage(n: number): string {
@@ -735,19 +783,92 @@ function cardOfPty(ptyId: string): string | null {
   return Object.entries(useBuilder.getState().byCard).find(([, rt]) => rt.ptyId === ptyId)?.[0] ?? null;
 }
 
+/** 1.184.2: what a write of Plyloft's into a Builder's session reads and
+ *  asks at that moment (`lib/writeAtFreeBox.ts`). */
+function freeBoxDeps(cardId: string, ptyId: string): FreeBoxDeps {
+  return {
+    read: () => builderBoxRead(ptyId),
+    shown: () => shownScreenNow(cardId),
+    held: () => {
+      const rt = useBuilder.getState().byCard[cardId];
+      if (rt?.ptyId !== ptyId || rt.composerEscaped === true) return true;
+      // Windows' Codex: what the person types from here on waits behind this
+      // message (`writeBuilderInput`); it is in no box yet.
+      return !pasteChains.has(ptyId) && draftInTheWay(cardId, rt);
+    },
+    write: async (rows, data) => {
+      const written = await builderBoxWrite(ptyId, rows, data);
+      // CL-7: a paste of Plyloft's is submitted with it — a new turn.
+      if (written) useBuilder.getState().noteSubmitted(cardId);
+      return written;
+    },
+    now: () => Date.now(),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  };
+}
+
+/** One write at a time into each session: a second message reads the screen
+ *  only once the first is in. */
+const freeWrites = new Map<string, Promise<unknown>>();
+function afterEarlierWrites<T>(ptyId: string, write: () => Promise<T>): Promise<T> {
+  const mine = (freeWrites.get(ptyId) ?? Promise.resolve()).catch(() => {}).then(write);
+  freeWrites.set(ptyId, mine);
+  const done = () => {
+    if (freeWrites.get(ptyId) === mine) freeWrites.delete(ptyId);
+  };
+  mine.then(done, done);
+  return mine;
+}
+
+/** A message is on its way into this session: the next waits behind it. */
+function writeUnderWay(ptyId: string): boolean {
+  return freeWrites.has(ptyId) || pasteChains.has(ptyId);
+}
+
+/** The scan said "at its prompt" (its matcher takes a question for one, which
+ *  the card's "asks you" rests on) and the screen read at the write isn't the
+ *  empty box: nothing goes by itself until the screen is looked at again. */
+function boxWasNotFree(cardId: string): void {
+  const set = (on: boolean) =>
+    useBuilder.setState((s) => {
+      const cur = s.byCard[cardId];
+      return cur && (cur.boxRefused ?? false) !== on ? { byCard: { ...s.byCard, [cardId]: { ...cur, boxRefused: on } } } : s;
+    });
+  set(true);
+  clearTimeout(boxRescans.get(cardId));
+  boxRescans.set(
+    cardId,
+    setTimeout(() => {
+      boxRescans.delete(cardId);
+      set(false);
+      rescanBuilderScreen(cardId);
+    }, BOX_RESCAN_MS),
+  );
+}
+const boxRescans = new Map<string, ReturnType<typeof setTimeout>>();
+const BOX_RESCAN_MS = 3_000;
+
 /** Ply's message into a Builder PTY: the paste and its Enter in one write,
  *  or — Codex on Windows — the paste, then the Enter once it has settled.
+ *  1.184.2: only into the session's free prompt box, read right then;
+ *  anywhere else it rejects with `BOX_NOT_FREE_ERROR` and nothing is typed.
  *  Exported for its tests. */
 export async function writePaste(ptyId: string, text: string): Promise<void> {
   const entry = Object.entries(useBuilder.getState().byCard).find(([, rt]) => rt.ptyId === ptyId);
-  // CL-7: a paste of Plyloft's is submitted with it — a new turn.
-  if (entry) useBuilder.getState().noteSubmitted(entry[0]);
-  if (!entry || !submitsSeparately(entry[1].vendor, isWindows())) {
-    await ptyWrite(ptyId, pasteBytes(text));
+  if (!entry) throw new Error(BOX_NOT_FREE_ERROR);
+  const deps = freeBoxDeps(entry[0], ptyId);
+  const intoFreeBox = async (bytes: Uint8Array) => {
+    if (!(await afterEarlierWrites(ptyId, () => writeWhen(deps, bytes)))) {
+      boxWasNotFree(entry[0]);
+      throw new Error(BOX_NOT_FREE_ERROR);
+    }
+  };
+  if (!submitsSeparately(entry[1].vendor, isWindows())) {
+    await intoFreeBox(pasteBytes(text));
     // 1.172.0 B3 (self-check leftover): a paste the CLI draws nothing for
     // stamped the activity beacon all the same; the live terminal looks
     // at its screen again, so its last scan isn't older than that.
-    rescanBuilderScreen(entry?.[0] ?? null);
+    rescanBuilderScreen(entry[0]);
     return;
   }
   // Windows: Codex takes an Enter inside the paste as part of it
@@ -759,7 +880,13 @@ export async function writePaste(ptyId: string, text: string): Promise<void> {
     .catch(() => {})
     .then(() =>
       writePasteThenSubmit(text, {
-        write: (bytes) => ptyWrite(ptyId, bytes),
+        write: intoFreeBox,
+        enter: () =>
+          afterEarlierWrites(ptyId, () =>
+            writeWhen({ ...deps, held: () => false }, new TextEncoder().encode(SUBMIT), (seen) =>
+              mayEnterAfterPaste(seen.rows, plainForKeys(text)),
+            ),
+          ),
         lastOutputAt: () => builderLastOutputAt(cardId),
         // E2: the composer is compared with what was typed in — the text
         // as plain keys (`pasteBodyBytes`).
@@ -830,6 +957,18 @@ export function rescanBuilderScreen(cardId: string | null): void {
     list[list.length - 1]();
   } catch (e) {
     console.warn("builder: screen rescan failed", e);
+  }
+}
+
+/** 1.184.2: the card's screen as its live terminal shows it now; null when
+ *  no terminal shows it. */
+function shownScreenNow(cardId: string): string | null {
+  const readers = screenReaders.get(cardId);
+  if (!readers || readers.length === 0 || !isBuilderObserved(cardId)) return null;
+  try {
+    return readers[readers.length - 1]();
+  } catch {
+    return null;
   }
 }
 
@@ -1322,18 +1461,15 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
     if (slot && exclusiveDeliveries.has(slot)) {
       return Promise.reject(new Error(ALREADY_DELIVERING_ERROR));
     }
-    if (opts?.noHold && (rt.promptBoxIdle !== true || rt.pending.length > 0 || rt.composerEscaped === true || draftInTheWay(cardId, rt))) {
+    if (opts?.noHold && (rt.promptBoxIdle !== true || rt.pending.length > 0 || rt.composerEscaped === true || draftInTheWay(cardId, rt) || writeUnderWay(rt.ptyId))) {
       return Promise.reject(new Error(NOT_AT_PROMPT_ERROR));
     }
     // v1.154.1 (J5): a Fix paste or line comments are new work.
     get().noteSent(cardId);
-    let delivery: Promise<void>;
-    if (rt.promptBoxIdle === true && !draftInTheWay(cardId, rt)) {
-      delivery = writePaste(rt.ptyId, text);
-    } else {
+    const hold = () => {
       // As `Back to the Builder` holds its message: the flush of the held
       // messages settles this wait, and a session that ends first rejects it.
-      delivery = heldWaiters.wait(cardId);
+      const held = heldWaiters.wait(cardId);
       set((s) => {
         const cur = s.byCard[cardId];
         if (!cur) return s;
@@ -1342,7 +1478,18 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
       if (!get().byCard[cardId]) heldWaiters.take(cardId)(new Error(SESSION_ENDED_ERROR));
       else startHeldValve(cardId);
       onQueued?.();
-    }
+      return held;
+    };
+    const delivery: Promise<void> =
+      rt.promptBoxIdle === true && !draftInTheWay(cardId, rt) && !writeUnderWay(rt.ptyId)
+        ? writePaste(rt.ptyId, text).catch((e) => {
+            // 1.184.2: not at its prompt after all, nothing typed.
+            if (!isBoxNotFree(e)) throw e;
+            if (opts?.noHold) throw new Error(NOT_AT_PROMPT_ERROR);
+            if (get().byCard[cardId]?.ptyId !== rt.ptyId) throw new Error(SESSION_ENDED_ERROR);
+            return hold();
+          })
+        : hold();
     if (!slot) return delivery;
     exclusiveDeliveries.add(slot);
     return delivery.finally(() => exclusiveDeliveries.delete(slot));
@@ -1372,10 +1519,11 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
     setDraftQuestion(cardId, false); // U25: anything sent makes it a new turn.
     const rt = get().byCard[cardId];
     if (!rt) return;
-    if (rt.promptBoxIdle === true && !draftInTheWay(cardId, rt)) {
-      void writePaste(rt.ptyId, text).catch((e) =>
-        console.warn("builder: injection failed", e),
-      );
+    if (rt.promptBoxIdle === true && !draftInTheWay(cardId, rt) && !writeUnderWay(rt.ptyId)) {
+      void writePaste(rt.ptyId, text).catch((e) => {
+        if (isBoxNotFree(e) && holdAgain(cardId, rt.ptyId, [text])) return;
+        console.warn("builder: injection failed", e);
+      });
       return;
     }
     set((s) => {
@@ -1385,6 +1533,7 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
         byCard: { ...s.byCard, [cardId]: { ...cur, pending: [...cur.pending, text] } },
       };
     });
+    startHeldValve(cardId);
   },
 
   start: async (workspaceId, cardId, retry, account) => {
@@ -2169,9 +2318,15 @@ function verdictDeps(workspaceId: string, cardId: string): VerdictDeliveryDeps {
       if (!rt || !onCard || rt.ptyId !== onCard) return null;
       // 1.172.0 E2: Codex's transcript search open over the composer is
       // not a prompt to type into — the verdict waits until it is closed.
-      return { ptyId: rt.ptyId, idle: rt.promptBoxIdle === true && overlayOpenNow(cardId) !== true && !draftInTheWay(cardId, rt), draft: rt.composerDraft === true };
+      return { ptyId: rt.ptyId, idle: rt.promptBoxIdle === true && rt.boxRefused !== true && overlayOpenNow(cardId) !== true && !draftInTheWay(cardId, rt), draft: rt.composerDraft === true };
     },
     write: (ptyId, text) => writePaste(ptyId, text),
+    unsent: () =>
+      useBuilder.setState((s) => {
+        const verdictDelivery = { ...s.verdictDelivery };
+        delete verdictDelivery[cardId];
+        return { verdictDelivery };
+      }),
     acknowledge: async (snapshotN, at) => {
       await builderVerdictDelivered(workspaceId, cardId, snapshotN, at);
       await useKanban.getState().loadFromDisk(workspaceId, true);

@@ -17,6 +17,7 @@ import {
   type VerdictDelivery,
   type VerdictDeliveryDeps,
 } from "./verdictDelivery.ts";
+import { BOX_NOT_FREE_ERROR } from "./writeAtFreeBox.ts";
 import { OVERLAY_ALREADY_OPEN, OVERLAY_TOOK_PASTE, PASTE_STILL_UNSENT } from "./builderInject.ts";
 
 // GH #135: the verdict reaches the Builder even when the card was closed
@@ -762,6 +763,26 @@ for (const why of [OVERLAY_TOOK_PASTE, OVERLAY_ALREADY_OPEN, PASTE_STILL_UNSENT]
   const v = world();
   v.state.record = { at: 42, ptyId: "pty-1", state: "failed", error: "pty closed" };
   assert.equal(await verdictSentByHand("c1", "pty-1", v.deps), false);
+}
+
+// 1.184.2: the screen read at the write asks something: nothing was typed, so
+// the verdict is owed as before, no error is shown, and it goes at the prompt.
+{
+  const v = world();
+  const write = v.deps.write;
+  const deps: VerdictDeliveryDeps = {
+    ...v.deps,
+    write: () => Promise.reject(new Error(BOX_NOT_FREE_ERROR)),
+    unsent: () => {
+      v.state.record = null;
+    },
+  };
+  assert.equal(await deliverVerdict("c-ask", owedNow(v), deps, "auto"), "busy");
+  assert.equal(v.state.record, null);
+  assert.deepEqual([v.state.toasts, v.state.acks], [[], []]);
+  await deliverVerdict("c-ask", owedNow(v), { ...deps, write }, "auto");
+  assert.equal(v.state.writes.length, 1);
+  assert.equal((v.state.record as VerdictDelivery | null)?.state, "sent");
 }
 
 console.log("verdict delivery tests passed");

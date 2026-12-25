@@ -19,6 +19,7 @@ import { PR_DRAFT_POLL_MS, earlyDraftAtShip, type EarlyDraft, type PrDraftOutcom
 import { cardPrDraftForget, cardPrDraftPrepareEarly, cardPrDraftRead } from "../lib/prDraftIpc";
 import { canDeliver } from "../lib/selfCheck";
 import { builderDraftInTheWay, selfCheckDeps, useBuilder, writePaste } from "./builderStore";
+import { isBoxNotFree } from "../lib/writeAtFreeBox";
 import { useKanban } from "./kanbanStore";
 import { useFixRound } from "./fixRoundStore";
 
@@ -128,7 +129,15 @@ export async function stepEarlyDraft(card: KanbanCard, now = Date.now()): Promis
         setEntry(card.id, { requestId: null, commit: tip.sha, askedAt: now, skip: "busy", failedAtIdle: idleAt });
         return;
       }
-      await writePaste(pty, ask.message);
+      try {
+        await writePaste(pty, ask.message);
+      } catch (e) {
+        // 1.184.2: nothing was typed; asked again at the next idle prompt.
+        if (!isBoxNotFree(e)) throw e;
+        await cardPrDraftForget(card.workspaceId, card.id, ask.requestId).catch(() => {});
+        setEntry(card.id, { requestId: null, commit: tip.sha, askedAt: now, skip: "busy", failedAtIdle: idleAt });
+        return;
+      }
       setEntry(card.id, { requestId: ask.requestId, commit: tip.sha, askedAt: now });
     } catch (e) {
       console.warn("prDraftEarly: the draft wasn't asked for", e);

@@ -89,9 +89,11 @@ export async function pasteIntoTile(
           },
           // No Enter if the member typed into the tile since the paste began:
           // it would submit their keys with ours (ConPTY interleaves them).
+          // 1.184.2: nor when a question came since: that Enter would answer it.
           stillWanted: () => {
-            const typed = deps.screen()?.lastInputAt;
-            return typed !== undefined && typed <= pasteStart && (options.stillWanted?.() ?? true);
+            const s = deps.screen();
+            if (!s || s.decision || (s.boxDrawn === false && s.holds(plainForKeys(text)) !== true)) return false;
+            return s.lastInputAt <= pasteStart && (options.stillWanted?.() ?? true);
           },
           now: deps.now,
           sleep: deps.sleep,

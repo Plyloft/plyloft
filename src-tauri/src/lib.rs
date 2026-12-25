@@ -69,6 +69,8 @@ mod instruction_files;
 mod installed_self_check;
 mod intake;
 mod builder;
+mod builder_box;
+mod typed_box;
 mod builder_screens;
 // 1.176.3: the off-screen screen rules in Rust — `content_rows` cuts the
 // grid's content clock (read by the window's judgement); the rest is the
@@ -2777,6 +2779,8 @@ pub fn run() {
             commands::builder_last_output_at,
             commands::builder_session_blocks,
             builder_screens::builder_session_screens,
+            builder_box::builder_box_read,
+            builder_box::builder_box_write,
             commands::intake_ended_cards,
             commands::card_plan_challenge_set,
             commands::card_plan_challenge_clear,

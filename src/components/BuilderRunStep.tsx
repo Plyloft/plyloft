@@ -278,7 +278,7 @@ export function BuilderRunStep({
   // prompt here rather than in the pending queue, so a review superseded
   // (or a pushback accepted) while it waited cannot still reach the
   // Builder — by then the card owes nothing and this does nothing.
-  const promptIdle = rt?.promptBoxIdle === true;
+  const promptIdle = rt?.promptBoxIdle === true && rt.boxRefused !== true;
   useEffect(() => {
     if (!liveSession || !owedVerdict) return;
     if (promptIdle && verdictSendsItself(owedVerdict)) {

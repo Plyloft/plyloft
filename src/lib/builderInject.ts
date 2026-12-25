@@ -188,6 +188,11 @@ export interface PasteSubmitDeps {
    *  it off, the pair changed) and no Enter is sent (`ENTER_NOT_WANTED`).
    *  Absent: always wanted — the Builder is unchanged. */
   stillWanted?(): boolean;
+  /** 1.184.2: each Enter Plyloft writes. It reads the screen and writes only
+   *  while that is the composer with the text in it; false: nothing was
+   *  written, the text stays there unsent (`PASTE_STILL_UNSENT`). Absent:
+   *  written as is (Compare checks in `stillWanted`). */
+  enter?(): Promise<boolean>;
   now(): number;
   sleep(ms: number): Promise<void>;
 }
@@ -271,6 +276,11 @@ function screenUnread(deps: PasteSubmitDeps): boolean {
   return holds === null && overlay === null;
 }
 
+async function writeEnter(deps: PasteSubmitDeps): Promise<void> {
+  if (!deps.enter) return deps.write(new TextEncoder().encode(SUBMIT));
+  if (!(await deps.enter())) throw new Error(PASTE_STILL_UNSENT);
+}
+
 /** Write the paste, wait until the session printed after it and has been
  *  quiet for `PASTE_SETTLE_QUIET_MS` (or `pasteSettleMaxMs(text)` passed),
  *  then write the Enter, and confirm it (`SUBMIT_CONFIRM_MS`). Resolves
@@ -292,7 +302,7 @@ export async function writePasteThenSubmit(
   // try — another paste would stack a second copy on it. Only the Enter.
   if (deps.alreadyPasted?.() === true && deps.composerHoldsPaste?.() === true) {
     if (deps.stillWanted && !deps.stillWanted()) throw new Error(ENTER_NOT_WANTED);
-    await deps.write(new TextEncoder().encode(SUBMIT));
+    await writeEnter(deps);
     await confirmSubmit(deps);
     return result;
   }
@@ -322,7 +332,7 @@ export async function writePasteThenSubmit(
   // search) — an Enter there would act in it, not submit anything.
   if (overlaySeen(deps)) throw new Error(OVERLAY_TOOK_PASTE);
   if (deps.stillWanted && !deps.stillWanted()) throw new Error(ENTER_NOT_WANTED);
-  await deps.write(new TextEncoder().encode(SUBMIT));
+  await writeEnter(deps);
   if (deps.composerHoldsPaste || deps.overlayOpen) await confirmSubmit(deps);
   return result;
 }
@@ -357,7 +367,7 @@ async function confirmSubmit(deps: PasteSubmitDeps): Promise<void> {
     if (last !== null && now - Math.max(last, enterAt) < PASTE_SETTLE_QUIET_MS) continue;
     if (deps.stillWanted && !deps.stillWanted()) throw new Error(ENTER_NOT_WANTED);
     retries += 1;
-    await deps.write(new TextEncoder().encode(SUBMIT));
+    await writeEnter(deps);
     deps.resubmitted?.(retries);
     enterAt = deps.now();
   }

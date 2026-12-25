@@ -6,6 +6,8 @@
  * no Tauri import — so it is unit-tested under node.
  */
 
+import { isBoxNotFree } from "./writeAtFreeBox.ts";
+
 export type HandedOverDeliveryState = "queued" | "sent" | "failed";
 
 /** One delivery of one hand-over (`HandedOverRequest.at`) into one Builder
@@ -45,13 +47,14 @@ export async function deliverHandedOver(
   const session = deps.session();
   if (!session) return null;
   const base = { handedOverAt, ptyId: session.ptyId };
-  let pending: Promise<void>;
-  if (session.idle) {
-    pending = deps.write(session.ptyId, text);
-  } else {
+  const hold = () => {
     deps.report({ ...base, state: "queued" });
-    pending = deps.queue(text);
-  }
+    return deps.queue(text);
+  };
+  // 1.184.2: the screen read at the write may still say no: it waits too.
+  const pending = session.idle
+    ? deps.write(session.ptyId, text).catch((e) => (isBoxNotFree(e) ? hold() : Promise.reject(e)))
+    : hold();
   try {
     await pending;
   } catch (error) {
@@ -86,15 +89,21 @@ export class HeldMessageWaiters {
     });
   }
 
-  /** Take the card's current waiters; settle them with the result. */
-  take(cardId: string): (error?: unknown) => void {
+  /** Take the card's current waiters; settle them with the result, or (1.184.2)
+   *  put them back in front of any that came since: nothing was written. */
+  take(cardId: string): ((error?: unknown) => void) & { putBack: () => void } {
     const list = this.byCard.get(cardId) ?? [];
     this.byCard.delete(cardId);
-    return (error?: unknown) => {
+    const settle = (error?: unknown) => {
       for (const waiter of list) {
         if (error === undefined) waiter.resolve();
         else waiter.reject(error);
       }
     };
+    return Object.assign(settle, {
+      putBack: () => {
+        if (list.length > 0) this.byCard.set(cardId, [...list, ...(this.byCard.get(cardId) ?? [])]);
+      },
+    });
   }
 }

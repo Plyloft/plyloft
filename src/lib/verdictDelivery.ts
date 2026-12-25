@@ -1,4 +1,5 @@
 import { codexScreenHelp, isCodexOverlayError, PASTE_STILL_UNSENT } from "./builderInject.ts";
+import { isBoxNotFree } from "./writeAtFreeBox.ts";
 import type { VerdictOwed } from "./challengerReview.ts";
 
 /**
@@ -124,6 +125,9 @@ export interface VerdictDeliveryDeps {
   acknowledge(snapshotN: number, at: number): Promise<void>;
   /** Keep this session's delivery. */
   record(delivery: VerdictDelivery): void;
+  /** 1.184.2: nothing was typed (the session wasn't at its prompt after all):
+   *  the verdict is unsent again and goes at the next prompt. */
+  unsent?(): void;
   now(): number;
   notify(kind: "info" | "warn" | "error", title: string, body: string): void;
   /** Tests: the write's bound (`VERDICT_WRITE_TIMEOUT_MS`). */
@@ -203,7 +207,7 @@ async function sendOnce(
     }
     return "no-session";
   }
-  if (!session.idle) {
+  const waits = () => {
     if (reason === "press") {
       // A failed write is not retried on its own, so the press has to be
       // kept: without this the promise below is one Ply does not keep.
@@ -226,8 +230,9 @@ async function sendOnce(
           : "The verdict goes in by itself as soon as the Builder is back at its prompt.",
       );
     }
-    return "busy";
-  }
+    return "busy" as const;
+  };
+  if (!session.idle) return waits();
   const base = { at: owed.at, ptyId: session.ptyId };
   // 1.171.0 C2 (K3): from the first byte the Builder is getting it; the card
   // says so (never "doesn't have it yet") until the write lands or fails.
@@ -247,6 +252,10 @@ async function sendOnce(
   try {
     await Promise.race([writing, timeout]);
   } catch (error) {
+    if (isBoxNotFree(error) && deps.unsent) {
+      deps.unsent();
+      return waits();
+    }
     const text = error instanceof Error ? error.message : String(error ?? "");
     const why = text.trim() || "The review could not be written into the Builder session.";
     // 1.172.0 E2: Codex's transcript search took it — it goes in again by
