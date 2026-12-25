@@ -77,6 +77,8 @@ import { MAIN_ACCOUNT_ID } from "../lib/claudeAccountNames";
 import { usagePromptClear, weeklyUsageWatcher } from "../lib/claudeWeeklyUsage";
 import { useClaudeAccounts } from "../store/claudeAccountsStore";
 import { codexResumePickerOpen, codexScreenFacts, liveScreenFacts, noteTileInput, registerTileScreen, registerTileSelection, screenShape } from "../lib/tileScreen";
+import { questionRecheck } from "../lib/questionGone";
+import type { TileQuestion } from "../lib/tileStatusLine";
 import { inputRowCells } from "../lib/inputRow";
 import { welcomeOnly } from "../lib/freshClaude";
 import { renameMayType } from "../lib/renameGate";
@@ -826,6 +828,14 @@ export function Terminal({
       workingAtRedraw = scanMemory.lastVerdict === false || now - scanMemory.activityAt < READY_QUIET_MS;
       rebaselineUntil = now + RESIZE_REBASELINE_MS;
     };
+    const recheckQuestion = questionRecheck<TileQuestion>({
+      shown: () => (ptyId ? useTiles.getState().getTileByPtyId(ptyId)?.question ?? null : null),
+      read: async (screen) => {
+        const decision = vendor != null && decisionMatcherFor(vendor)(screen.split("\n").slice(-PROMPT_BOX_TAIL_ROWS).join("\n"));
+        return (await tileScreenBlock(screen)) ?? (decision ? { kind: "decision" } : null);
+      },
+      set: (now) => { if (ptyId && !cancelled) useTiles.getState().markQuestion(ptyId, now?.kind ?? null, now?.resetsAt ?? null); },
+    });
     const scanReadiness = async () => {
       const id = ptyId;
       if (!id || !readinessKind) return;
@@ -860,6 +870,8 @@ export function Terminal({
         // Codex 0.180.0 keeps moving dots around a new conversation's box:
         // the settled scan may never run there, and the old links must close.
         if (readinessKind === "codex") noteCodexScreen(id);
+        // Nor would it see that a question was answered.
+        recheckQuestion(() => settledTail(visibleRows, 40).join("\n"));
         ({ idle, status, signature, waiting, background, running } = probe);
         welcome = welcomeOnly({ kind: readinessKind, resumed: resumesConversation(readinessKind, args), sent: sentSinceSpawn, rows: visibleRows, cells: readinessKind === "claude" ? inputRowCells(term, "claude") : null });
       }
