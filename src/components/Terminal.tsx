@@ -812,7 +812,8 @@ export function Terminal({
     /** When this tile last refitted while its header read Ready: its late
      *  repaint settles (B3 walk). 0: never, or it was working. */
     let refitAt = 0;
-    /** The header didn't read Ready when the last redraw window opened. */
+    /** The header didn't read Ready when the last redraw window opened, or
+     *  a live status row was drawn since. */
     let workingAtRedraw = false;
     const openRebaseline = () => {
       const now = Date.now();
@@ -877,6 +878,8 @@ export function Terminal({
         screen: readinessKind !== "shell",
         running,
       });
+      // A turn that starts inside the window: its text counts there too.
+      if (status !== null && scanMemory.lastVerdict === false) workingAtRedraw = true;
       const verdict = scanMemory.lastVerdict ?? null;
       useTiles.getState().markReadiness(id, readinessKind, {
         lastOutputAt: scanMemory.activityAt,
