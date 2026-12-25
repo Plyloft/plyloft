@@ -69,7 +69,7 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 ## v1.186.0 — Always know what is going on, and nothing gets lost
 
-**State.** Merged on 2026-12-25 (pull request 43). Not released yet.
+**State.** Merged on 2026-12-25 (pull request 43). Released on 2026-12-25 for Mac and Windows.
 
 **What.**
 - **Inbox.** It shows what each session asks, in its own words. **Next one waiting for you** (**⌘⇧D**, **Ctrl+Shift+D** on Windows) takes you to the session that has waited longest, in any project.
