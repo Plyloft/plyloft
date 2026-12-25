@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { ConnectState, Item, TeamFacts } from "../../lib/connectIpc";
 import { chatFactWords, sharedWords, taskFactWords, taskPlaceWords, useTeamFacts } from "../../lib/connectFacts";
 import { requestAge } from "../../lib/connectActivity";
-import { isListening, openTasksOf, orchestrators, takersOf, taskOpen, tasksFrom, teamOf } from "../../lib/connectTeam";
+import { isListening, openProposals, openTasksOf, orchestrators, proposes, takersOf, taskOpen, tasksFrom, teamOf } from "../../lib/connectTeam";
 import { reported, reportedAt, unreadReports, useConnectReports } from "../../store/connectReports";
 import { CBtn } from "../ux";
 import type { GraphNode } from "./Graph";
@@ -18,6 +18,8 @@ type Props = {
   onFocus: (ids: string[]) => void;
   /** Shows the exchange in Messages. */
   onOpen: (id: string) => void;
+  /** Opens a proposal of cards. */
+  onReview?: (id: string) => void;
 };
 
 const STAGE: Partial<Record<Item["status"], string>> = {
@@ -53,7 +55,7 @@ export function TaskFactLines({ facts, ended, name }: {
   );
 }
 
-function Member({ peer, state, nodes, facts, now, onFocus }: Omit<Props, "ws" | "shown" | "onOpen"> & {
+function Member({ peer, state, nodes, facts, now, onFocus }: Omit<Props, "ws" | "shown" | "onOpen" | "onReview"> & {
   peer: ConnectState["nodes"][number]; facts: TeamFacts;
 }) {
   const node = nodes.find((n) => n.id === peer.id);
@@ -120,7 +122,7 @@ function StartPart({ lead, several, state, nodes, onFocus }: Pick<Props, "state"
 
 type Waiting = { key: string; who: string; what: string; button: string; open: () => void };
 
-export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen }: Props) {
+export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen, onReview }: Props) {
   const facts = useTeamFacts(ws, shown);
   const { seen, see } = useConnectReports();
   const name = (id: string) => nodeName(nodes, id);
@@ -135,6 +137,9 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
     }),
     ...state.items.filter((i) => i.status === "manual" && [i.from, ...i.to].some(member)).map((i) => ({
       key: i.id, who: name(i.from), what: "Needs your decision", button: "Decide", open: () => onOpen(i.id),
+    })),
+    ...openProposals(state).map((p) => ({
+      key: p.id, who: name(p.from), what: proposes(p), button: "Review", open: () => onReview?.(p.id),
     })),
     ...[...reports].sort((a, b) => Number(b.status !== "completed") - Number(a.status !== "completed") || reportedAt(a) - reportedAt(b))
       .map((i) => ({

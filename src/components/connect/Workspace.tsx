@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Tile } from "../../store/tileStore";
 import { useClaudeAccountRows } from "../../store/claudeAccountsStore";
 import { accountName } from "../../lib/claudeAccountNames";
-import { connectControl, linkPaused, type ConnectAction, type ConnectState, type Item } from "../../lib/connectIpc";
+import { connectControl, linkPaused, type ConnectAction, type ConnectState, type Item, type Proposal } from "../../lib/connectIpc";
 import { setConnectWaits } from "../../lib/connectWaiting";
 import { type ConnectTileBadge, activityDetail, directionLabel, exchangeWaits, isOutstanding, nextStep, outstanding, requestAge, summarizeWaits, useConnectClock } from "../../lib/connectActivity";
 import { ConnectGraph, type GraphNode, type GraphEdge, type LinkPreview } from "./Graph";
@@ -13,9 +13,10 @@ import { tileQuestionWords } from "../../lib/tileStatusLine";
 import { useConnectRestores } from "../../store/connectRestore";
 import { useContinueOn } from "../../store/continueOnActions";
 import { ConnectRestore, TeamRestore } from "./Restore";
-import { chatState, teamShown } from "../../lib/connectTeam";
+import { chatState, openProposals, teamShown } from "../../lib/connectTeam";
 import { reported, unreadReports, useConnectReports } from "../../store/connectReports";
 import { FocusMessages } from "./StartTeam";
+import { ProposalSheet } from "./Proposal";
 import { ConnectPanel } from "./Panel";
 import { CBtn } from "../ux";
 import { Icon } from "../ux/Icon";
@@ -213,14 +214,14 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
   useEffect(() => () => useConnectAttention.getState().publish(ws, []), [ws]);
   useEffect(() => {
     const store = useConnectAttention.getState();
-    if (!enabled || state.paused || !items.length) {
+    if (!enabled || state.paused || !(items.length || state.proposals?.length)) {
       store.publish(ws, []);
       return;
     }
     const labels = new Map(peers.map((p) => [p.id, {
       tileId: live.get(p.pty)!.id, label: peerName(p.id), provider: p.provider,
     }]));
-    store.publish(ws, connectRows(ws, items, labels, now, seen));
+    store.publish(ws, connectRows(ws, items, labels, now, seen, state.proposals));
   }, [ws, state, tiles, switches, now, seen]);
   const waitingIds = peers
     .filter((p) => state.standby?.[p.id]?.waiting || pendingItems.some((x) => x.from === p.id))
@@ -408,6 +409,14 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     showMessages((n) => n + 1);
   };
   useEffect(() => { if (reveal) setReveal(null); }, [reveal]);
+  // Only a press opens a proposal. Kept as it was then: the sheet outlives
+  // the chat that proposed it, with what the person wrote.
+  const [review, setReview] = useState<{ proposal: Proposal; who: string } | null>(null);
+  const proposals = openProposals(state);
+  const onReview = (id: string) => {
+    const proposal = proposals.find((p) => p.id === id);
+    if (proposal) setReview({ proposal, who: peerName(proposal.from) });
+  };
   // Opened is read, shown where it is kept.
   const openReport = (id: string) => {
     useConnectReports.getState().see([id]);
@@ -419,6 +428,10 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
   useEffect(() => {
     if (!target || useConnectAttention.getState().target !== target) return;
     useConnectAttention.setState({ target: null });
+    if (proposals.some((p) => p.id === target.request)) {
+      onReview(target.request);
+      return;
+    }
     const item = enabled && items.find((item) => item.id === target.request);
     if (!item || !(pending(item) || item.status === "sent" || reported(item))) return;
     showGrid();
@@ -468,6 +481,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     recover.length ? "Account switch failed" : "",
     attention ? `${attention} for you` : "",
     enabled && terminals.size ? `${terminals.size} in terminal` : "",
+    enabled && proposals.length ? `${proposals.length} ${proposals.length === 1 ? "proposal" : "proposals"}` : "",
     overdue ? `${overdue} over 10m` : "",
     enabled && unread.length ? `${unread.length} ${unread.length === 1 ? "report" : "reports"}` : "",
     excluded ? `${excluded} outside Connect` : "",
@@ -484,7 +498,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
           ? grid
           : () => {
               if (attention || overdue) showFirst();
-              else if (unread.length && teamShown(state)) { setPanel(true); showTeam((n) => n + 1); }
+              else if ((proposals.length || unread.length) && teamShown(state)) { setPanel(true); showTeam((n) => n + 1); }
               else if (unread.length) openReport(unread[0].id);
               open();
             }
@@ -505,7 +519,11 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
       )}
     </CBtn>
   );
-  const overlay =
+  const sheet = review && (
+    <ProposalSheet key={review.proposal.id} ws={ws} first={review.proposal} who={review.who}
+      live={state.proposals?.find((p) => p.id === review.proposal.id)} act={act} onClose={() => setReview(null)} />
+  );
+  const canvas =
     enabled || visible ? (
       <div className="ux-connect-workspace" hidden={!visible} inert={!visible}>
         <div className="ux-connect-strip">
@@ -697,12 +715,14 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
                 onFocus={onFocus}
                 act={act}
                 busy={busy}
+                onReview={onReview}
               />
             </div>
           </div>
         )}
       </div>
     ) : null;
+  const overlay = canvas || sheet ? <>{canvas}{sheet}</> : null;
   return {
     button,
     enabled,

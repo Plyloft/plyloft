@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { OrchestratorSection } from "./Orchestrator";
 import { TaskFactLines, TeamView } from "./Team";
-import { teamShown } from "../../lib/connectTeam";
+import { openProposals, teamShown } from "../../lib/connectTeam";
 import { reported, unreadReports, useConnectReports } from "../../store/connectReports";
 import { RuleEditor, WorkDetails, describeRule, validRules } from "./Prerequisites";
 import { Icon } from "../ux/Icon";
@@ -37,6 +37,7 @@ type Props = {
   onFocus: (ids: string[]) => void;
   act: (action: ConnectAction) => Promise<boolean>;
   busy: boolean;
+  onReview?: (proposal: string) => void;
 };
 
 function name(nodes: GraphNode[], id: string) {
@@ -1204,6 +1205,11 @@ export function ConnectPanel(props: Props) {
   const hasTeam = teamShown(state);
   if (view === "team" && !hasTeam) setView("links");
   const unread = useConnectReports((s) => unreadReports(state.items, state.nodes, s.seen).length);
+  const proposed = openProposals(state).length;
+  const teamWaits = [
+    proposed && `${proposed} ${proposed === 1 ? "proposal" : "proposals"}`,
+    unread && `${unread} ${unread === 1 ? "report" : "reports"}`,
+  ].filter(Boolean);
   // A report opened from the team is read, and shown where it is kept.
   const [opened, setOpened] = useState<{ request: string } | null>(null);
   const openExchange = (id: string) => {
@@ -1296,7 +1302,7 @@ export function ConnectPanel(props: Props) {
         </CBtn>
         {hasTeam && (
           <CBtn active={view === "team"} aria-pressed={view === "team"} onClick={() => setView("team")}>
-            Team {unread > 0 && <span data-pending aria-label={unread === 1 ? "1 report" : `${unread} reports`}>{unread}</span>}
+            Team {teamWaits.length > 0 && <span data-pending aria-label={teamWaits.join(", ")}>{unread + proposed}</span>}
           </CBtn>
         )}
       </div>
@@ -1312,7 +1318,7 @@ export function ConnectPanel(props: Props) {
           )}
           {view === "team" ? (
             <TeamView ws={props.ws} shown={props.shown} state={state} nodes={nodes} now={props.now ?? Date.now()}
-              onFocus={props.onFocus} onOpen={openExchange} />
+              onFocus={props.onFocus} onOpen={openExchange} onReview={props.onReview} />
           ) : view === "links" ? (
             <>
               {nodes.length < 2 && (

@@ -1,5 +1,5 @@
 import type { ClaudeChatReadiness } from "./claudeChatReadiness";
-import type { ChatState, ConnectState, Edge, Item, Peer } from "./connectIpc";
+import type { ChatState, ConnectState, Edge, Item, Peer, Proposal } from "./connectIpc";
 import { isWindows } from "./platform";
 import { tileHeaderStatusFor } from "./tileHeaderStatus";
 import { idleWarning, STARTING_MS } from "./tileStatusLine";
@@ -37,6 +37,13 @@ export const between = (edge: Pick<Edge, "from" | "to">, a: string, b: string) =
   (edge.from === a && edge.to === b) || (edge.from === b && edge.to === a);
 
 export const orchestrators = (state: ConnectState) => state.nodes.filter((p) => p.orchestrator);
+
+/** What waits for the person's press, oldest first. */
+export const openProposals = (state: Pick<ConnectState, "proposals">) => (state.proposals ?? []).filter((p) => p.stage === "open");
+export const proposes = (p: Proposal) => {
+  const made = p.cards.filter((c) => c.created).length;
+  return `Proposes ${p.cards.length} ${p.cards.length === 1 ? "card" : "cards"}${made ? `, ${made} created` : ""}`;
+};
 
 /** Whether Connect's panel has its Team tab. */
 export const teamShown = (state: ConnectState) => !isWindows() && !state.paused && orchestrators(state).length > 0;
@@ -85,6 +92,7 @@ export const orchestratorInstructions =
   "Follow the tasks with ply_connect tasks and collect reports with ply_connect receive. Only a message with taskReport is a report on a task, and it is that chat's own word, so check what matters. " +
   "Where there are plyloftFacts, Plyloft read them itself in that chat's folder: they are not the chat's word and not proof that the work is right. Tell me when a chat reports completed and no change was seen. " +
   "If receive ends with Wait expired, nothing went wrong: check tasks once, tell me what is still open and finish. I will send this message again if I want you to go on. " +
+  "When I ask you for cards or to split work, use ply_connect propose_cards once: I read them in Plyloft and create them myself, and nothing starts by itself. ply_connect cards says later what became of them. " +
   "When a peer's state is asksPerson or usageLimit, tell me and never answer for it. Never approve anything for me. A task gives no permissions. If something is unclear, ask me here.";
 
 export const taskInstructions =

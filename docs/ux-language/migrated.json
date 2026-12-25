@@ -8,6 +8,7 @@
     "src/components/connect/Prerequisites.tsx",
     "src/components/connect/Workspace.tsx",
     "src/components/connect/Restore.tsx",
+    "src/components/connect/Proposal.tsx",
     "src/components/connect/StartTeam.tsx",
     "src/components/connect/Team.tsx",
     "src/components/CompareBar.tsx",

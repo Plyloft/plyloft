@@ -485,6 +485,32 @@ describe("in Terminals", () => {
     useConnectReports.setState({ seen: new Set() });
   });
 
+  it("opens proposed cards only on a press, also from the Inbox, and keeps them on screen if the chat goes", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const tile = useTiles.getState().addClaudeTile(ws.id, ws.cwd, { label: "Lead", cliSessionId: "pty-a", account: "main" });
+    useTiles.getState().setPtyId(tile.id, "pty-a");
+    const proposals = [{ id: "plan", from: "a", at: 1, stage: "open" as const, cleaned: false,
+      cards: [{ id: "c1", title: "Fix the test", text: "How", area: null, created: false }] }];
+    const r = mount(room({ nodes: [peer("a", { orchestrator: true })], edges: [], proposals }));
+    r.tauri.allowUnhandled();
+    const button = () => screen.getByTitle("Coordinate terminal sessions in this workspace");
+    await r.user.click(button());
+    await pass(1500);
+    await r.user.click(screen.getByRole("button", { name: "Back to grid" }));
+    expect(button().textContent).toContain("1 proposal");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect((useConnectAttention.getState().byWorkspace[ws.id] ?? []).map((x) => x.connect.label)).toEqual(["Proposes 1 card"]);
+    act(() => openConnectRequest(ws.id, "plan"));
+    await pass(0);
+    expect(screen.getByRole("dialog", { name: "1 card proposed by Lead" })).toBeTruthy();
+    r.set({ proposals: [], nodes: [peer("a")] });
+    await pass(1500);
+    expect(within(screen.getByRole("dialog")).getByText(/Nothing was created/)).toBeTruthy();
+    expect(useConnectAttention.getState().byWorkspace[ws.id] ?? []).toEqual([]);
+    expect(r.tauri.callsOf("connect_cards_create")).toEqual([]);
+  });
+
   it("opens a report from the Inbox and stops counting it, and reads folders only with the canvas on screen", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });

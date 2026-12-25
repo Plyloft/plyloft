@@ -900,6 +900,34 @@ section.ux-connect-team {
 .ux-connect-team-facts {
   display: grid;
 }
+.ux-connect-proposal {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ux-connect-proposal > li {
+  display: grid;
+  gap: var(--space-sm);
+  padding-block: var(--space-md);
+  overflow-wrap: anywhere;
+}
+.ux-connect-proposal > li + li {
+  border-top: 1px solid var(--border);
+}
+.ux-connect-proposal small {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.ux-connect-proposal-head,
+.ux-connect-proposal-area {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+.ux-connect-proposal-area {
+  justify-content: flex-start;
+}
 .ux-connect-team-start {
   display: grid;
   gap: var(--space-sm);

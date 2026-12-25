@@ -150,7 +150,23 @@ export interface ConnectState {
   nodes: Peer[];
   edges: Edge[];
   items: Item[];
+  proposals?: Proposal[];
 }
+
+/** Cards an orchestrator proposes. Untrusted text, kept in memory only. */
+export interface Proposal {
+  id: string;
+  from: string;
+  at: number;
+  /** open: waits for the person. creating: Create was pressed. */
+  stage: "open" | "creating" | "decided";
+  /** Hidden characters were taken out of the text. */
+  cleaned: boolean;
+  cards: { id: string; title: string; text: string; area: string | null; created: boolean }[];
+}
+
+export type ProposedCard = { id: string; title: string; text: string; area: string | null };
+export type ProposalOutcome = { created: string[]; failed: { id: string; reason: string } | null };
 
 export type StateBeat = { op: "states"; states: Record<string, ChatState> };
 
@@ -165,7 +181,7 @@ export type ConnectAction =
   | { op: "standby"; id: string; enabled: boolean }
   | { op: "wake"; id: string; enabled: boolean }
   | { op: "orchestrate"; id: string; topic: string; links: { id: string; tasks: boolean }[] }
-  | { op: "stopOrchestrating"; id: string }
+  | { op: "stopOrchestrating" | "dismissProposal"; id: string }
   | { op: "restoreTeam" | "dismissTeam" }
   | { op: "enable"; enabled: boolean }
   | { op: "trial"; id: string; version: string }
@@ -198,6 +214,10 @@ export function connectControl(workspaceId: string, action: ConnectAction | Stat
 
 /** Folders read off the window's thread. Asked only while a team is shown. */
 export const connectTeamFacts = (workspaceId: string) => invoke<TeamFacts>("connect_team_facts", { workspaceId });
+
+/** The person's press. `repo`: the one whose issues the sheet said it creates. */
+export const connectCardsCreate = (workspaceId: string, proposal: string, cards: ProposedCard[], repo: string | null) =>
+  invoke<ProposalOutcome>("connect_cards_create", { workspaceId, proposal, cards, repo });
 
 export function linkPaused(state: ConnectState, edge: Edge) {
   return state.paused || edge.paused ||

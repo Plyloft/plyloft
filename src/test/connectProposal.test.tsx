@@ -1,0 +1,205 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ProposalSheet } from "../components/connect/Proposal";
+import { ConnectPanel } from "../components/connect/Panel";
+import type { ConnectState, Item, Proposal } from "../lib/connectIpc";
+import { waitingWords } from "../lib/needsYou";
+import { connectRows } from "../store/connectAttention";
+import { useAccount } from "../store/accountStore";
+import { useAreas } from "../store/areaStore";
+import { useKanban } from "../store/kanbanStore";
+import { useWorkspaces, type Workspace } from "../store/workspaceStore";
+import { act, renderUi, screen, waitFor, within } from "./render";
+
+let last = 0;
+beforeEach(() => { last++; }); // what a person typed is kept by proposal
+const proposal = (n: number, extra: Partial<Proposal> = {}): Proposal => ({
+  id: "p" + last, from: "a", at: 1000, stage: "open", cleaned: false,
+  cards: Array.from({ length: n }, (_, i) => ({ id: `c${i + 1}`, title: `Card ${i + 1}`, text: `Do ${i + 1}`, area: null, created: false })),
+  ...extra,
+});
+const workspace = (extra: Partial<Workspace> = {}) =>
+  useWorkspaces.setState({ activeId: "w", workspaces: [{ id: "w", name: "Shop", cwd: "/p", createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null, ...extra } as Workspace] });
+const sheet = (p: Proposal | undefined, create: unknown = { created: [], failed: null }, first = p!) => {
+  const props = { ws: "w", first, who: "Lead", act: vi.fn(async () => true), onClose: vi.fn() };
+  const r = renderUi(<ProposalSheet {...props} live={p} />, { fixtures: { connect_cards_create: create } });
+  r.tauri.allowUnhandled();
+  return { props, ...r, sent: () => r.tauri.callsOf("connect_cards_create").map((c) => c.args as { cards: { id: string; area: string }[] }), show: (live?: Proposal) => r.rerender(<ProposalSheet {...props} live={live} />) };
+};
+const card = (n: number) => within(screen.getAllByRole("listitem")[n - 1]);
+const create = () => screen.getByRole<HTMLButtonElement>("button", { name: /^(Create|Creating)/ });
+
+const start = { account: useAccount.getState(), areas: useAreas.getState(), kanban: useKanban.getState() };
+beforeEach(() => workspace());
+afterEach(() => {
+  useAccount.setState(start.account, true);
+  useAreas.setState(start.areas, true);
+  useKanban.setState(start.kanban, true);
+});
+
+describe("the sheet of proposed cards", () => {
+  it("creates on the press only, in the order and with the words the person left", async () => {
+    const { sent, user, props } = sheet(proposal(3), { created: ["c3", "c1"], failed: null });
+    expect(screen.getAllByRole<HTMLInputElement>("checkbox").every((c) => c.checked)).toBe(true);
+    expect(sent()).toEqual([]);
+    const title = card(1).getByRole("textbox", { name: "Title of card 1" });
+    await user.clear(title);
+    await user.type(title, "Mine");
+    await user.click(card(2).getByRole("checkbox"));
+    await user.click(card(3).getByRole("button", { name: "Move up card 3" }));
+    await user.click(card(2).getByRole("button", { name: "Move up card 2" }));
+    expect(create().textContent).toBe("Create 2 cards");
+    await user.click(create());
+    expect(sent()).toHaveLength(1);
+    expect(sent()[0]).toEqual({
+      workspaceId: "w", proposal: "p" + last, repo: null,
+      cards: [{ id: "c3", title: "Card 3", text: "Do 3", area: null }, { id: "c1", title: "Mine", text: "Do 1", area: null }],
+    });
+    await waitFor(() => expect(props.onClose).toHaveBeenCalled());
+  });
+
+  it("sends one press only while the first is under way, and says how far it is", async () => {
+    let done!: (v: unknown) => void;
+    const { sent, user, show } = sheet(proposal(3), () => new Promise((r) => { done = r; }));
+    await user.dblClick(create());
+    expect(sent()).toHaveLength(1);
+    const p = proposal(3, { stage: "creating" });
+    p.cards[0].created = true;
+    show(p);
+    expect(create().textContent).toBe("Creating 2 of 3…");
+    expect(create().disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toHaveProperty("disabled", true);
+    await act(async () => done({ created: ["c1", "c2", "c3"], failed: null }));
+  });
+
+  it("stays on a failure half way and then makes only the rest", async () => {
+    const { sent, user, props } = sheet(proposal(3), { created: ["c1"], failed: { id: "c2", reason: "The disk is full." } });
+    await user.click(create());
+    expect((await screen.findByRole("alert")).textContent).toBe("1 of 3 cards created. “Card 2” wasn’t: The disk is full.");
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(card(1).getByText("Created")).toBeTruthy();
+    expect(card(1).queryByRole("textbox")).toBeNull();
+    expect(create().textContent).toBe("Create the other 2 cards");
+    await user.click(create());
+    expect(sent()[1].cards.map((c) => c.id)).toEqual(["c2", "c3"]);
+  });
+
+  it("says why a press was refused", async () => {
+    const { user } = sheet(proposal(1), () => { throw "This proposal was already decided. Nothing was created."; });
+    await user.click(create());
+    expect((await screen.findByRole("alert")).textContent).toContain("already decided");
+  });
+
+  it("names the repository and the number of issues before the press", async () => {
+    useAccount.setState({ gates: { teamAllowed: true } as never });
+    workspace({ kanbanSyncMode: "githubIssues", githubOwnerRepo: "o/r" });
+    const { user, sent } = sheet(proposal(2), { created: ["c1"], failed: null });
+    expect(screen.getByText("Creates 2 issues in o/r")).toBeTruthy();
+    await user.click(card(2).getByRole("checkbox"));
+    expect(screen.getByText("Creates 1 issue in o/r")).toBeTruthy();
+    await user.click(create());
+    expect(sent()[0]).toMatchObject({ repo: "o/r" });
+  });
+
+  it("can't create on a board the plan keeps read-only", () => {
+    useAccount.setState({ gates: { teamAllowed: false } as never });
+    workspace({ kanbanSyncMode: "githubIssues", githubOwnerRepo: "o/r" });
+    sheet(proposal(2));
+    expect(screen.getByText(/This board is read-only/)).toBeTruthy();
+    expect(create().disabled).toBe(true);
+  });
+
+  it("finds the area by its name, and says when there is none like it", async () => {
+    const areas = [{ id: "site", name: "Site", branch: "main" }, { id: "app", name: "App", branch: "main" }];
+    useAreas.setState({ views: { w: { areas, held: null } as never } });
+    const p = proposal(2);
+    p.cards[0].area = "site";
+    p.cards[1].area = "docs";
+    const { user, sent } = sheet(p);
+    expect(card(1).getByRole<HTMLSelectElement>("combobox").value).toBe("site");
+    expect(card(2).getByRole<HTMLSelectElement>("combobox").value).toBe("");
+    expect(card(2).getByText("The chat wrote “docs”, which isn’t an area here.")).toBeTruthy();
+    await user.selectOptions(card(2).getByRole("combobox"), "app");
+    await user.click(create());
+    expect(sent()[0].cards.map((c) => c.area)).toEqual(["site", "app"]);
+  });
+
+  it("refuses an empty or long card before the press, and shows text as text", async () => {
+    const p = proposal(1, { cleaned: true });
+    p.cards[0].text = "<img src=x onerror=alert(1)> **bold**";
+    const { user } = sheet(p);
+    expect(card(1).getByRole<HTMLTextAreaElement>("textbox", { name: "Text of card 1" }).value).toBe(p.cards[0].text);
+    expect(document.querySelector("img[src='x']")).toBeNull();
+    expect(screen.getByText(/Hidden characters were removed/)).toBeTruthy();
+    const title = card(1).getByRole("textbox", { name: "Title of card 1" });
+    await user.clear(title);
+    expect(create().disabled).toBe(true);
+    expect(card(1).getByText("Give it a title.")).toBeTruthy();
+    await user.type(title, "T");
+    expect(create().disabled).toBe(false);
+    await user.click(card(1).getByRole("checkbox"));
+    expect(create().disabled).toBe(true);
+  });
+
+  it("says when the Board has a card with that title", () => {
+    useKanban.setState({ byWorkspace: { w: { cards: [{ id: "old", title: "card 1 ", archived: false }] } } as never });
+    sheet(proposal(2));
+    expect(card(1).getByText("The Board already has a card with this title.")).toBeTruthy();
+    expect(card(2).queryByText(/already has/)).toBeNull();
+  });
+
+  it("keeps the text when the proposal goes away, and creates nothing", async () => {
+    const p = proposal(2);
+    const { user, show, sent } = sheet(p);
+    await user.type(card(1).getByRole("textbox", { name: "Text of card 1" }), " and mine");
+    show(undefined);
+    expect(screen.getByText(/isn’t the orchestrator here any more/).textContent).toContain("Nothing was created");
+    expect(card(1).getByRole<HTMLTextAreaElement>("textbox", { name: "Text of card 1" }).value).toBe("Do 1 and mine");
+    expect(create().disabled).toBe(true);
+    expect(sent()).toEqual([]);
+  });
+
+  it("keeps what was typed when it is closed and opened again", async () => {
+    const p = proposal(2);
+    const { user, unmount } = sheet(p);
+    await user.click(card(2).getByRole("checkbox"));
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    unmount();
+    sheet(p);
+    expect(create().textContent).toBe("Create 1 card");
+  });
+
+  it("says what a restart does, and Dismiss creates nothing", async () => {
+    const { user, props, sent } = sheet(proposal(2));
+    expect(screen.getByText(/After Plyloft restarts the cards stay, but the orchestrator no longer follows them/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(props.act).toHaveBeenCalledWith({ op: "dismissProposal", id: "p" + last });
+    await waitFor(() => expect(props.onClose).toHaveBeenCalled());
+    expect(sent()).toEqual([]);
+  });
+});
+
+describe("where a proposal waits", () => {
+  const state: ConnectState = {
+    enabled: true, paused: false, version: 1, items: [], edges: [], proposals: [proposal(3, { id: "p" }), proposal(1, { id: "old", stage: "decided" })],
+    nodes: [{ id: "a", pty: "pty-a", provider: "Codex", account: null, cwd: "/p", ready: true, capable: true, paused: false, orchestrator: true }],
+  };
+  it("is on top of the team, and opens only on the press", async () => {
+    const onReview = vi.fn();
+    const { user } = renderUi(<ConnectPanel state={state} onReview={onReview} nodes={[{ id: "a", name: "Lead", provider: "Codex", account: "", status: "", detail: "", paused: false, ready: true }]}
+      selected={null} selectedEdge={null} draft={null} busy={false} act={vi.fn()} onSelect={vi.fn()} onEdge={vi.fn()} onDraft={vi.fn()} onFocus={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Team 1 proposal" }));
+    const waits = within(screen.getByRole("region", { name: "Waits for you" }));
+    expect(waits.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["LeadProposes 3 cardsReview"]);
+    expect(onReview).not.toHaveBeenCalled();
+    await user.click(waits.getByRole("button", { name: "Review: Lead" }));
+    expect(onReview).toHaveBeenCalledWith("p");
+  });
+  it("is in the Inbox once, with none of its text", () => {
+    const peers = new Map([["a", { tileId: "t-a", label: "Lead", provider: "Codex" }]]);
+    const rows = connectRows("w", [] as Item[], peers, 2000, new Set(), state.proposals);
+    expect(rows).toHaveLength(1);
+    expect(waitingWords(rows[0])).toMatchObject({ title: "Connect · Proposes 3 cards", detail: "Lead" });
+    expect(rows[0]).toMatchObject({ since: 1000, connect: { request: "p" }, target: { tileId: "t-a" } });
+    expect(JSON.stringify(rows)).not.toMatch(/Card 1|Do 1/);
+  });
+});
