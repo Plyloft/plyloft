@@ -1,7 +1,7 @@
 //! 1.184.2: Plyloft answers no screen of an AI. The prompts the backend types
 //! by itself — an intake's first message, Finish planning's, an agent's — go
 //! into the CLI's prompt box and nowhere else: the session's screen is drawn
-//! right before the text ([`takes_text`]) and again right before its Enter
+//! right before the text ([`TypedScreen::takes_text`]) and again right before its Enter
 //! ([`holds_text`]). A screen neither knows is not the box. The Builder's
 //! messages are the window's (`builder_box.rs`, `src/lib/promptBoxState.ts`),
 //! whose rules these are.
@@ -43,8 +43,14 @@ impl TypedScreen {
         self.grids.box_rows(&self.source, size, now_ms())
     }
 
+    /// The box waits with nothing typed in it.
     pub(crate) fn takes_text(&self, size: Option<(u16, u16)>) -> bool {
-        takes_text(&self.source.vendor, &self.rows(size), cfg!(windows))
+        self.box_text(size).is_some_and(|text| text.is_empty())
+    }
+
+    /// The text in the box, when it waits ([`box_text`]).
+    pub(crate) fn box_text(&self, size: Option<(u16, u16)>) -> Option<String> {
+        box_text(&self.source.vendor, &self.rows(size), cfg!(windows))
     }
 
     /// Whether the text's Enter may go: waits a little for the box to draw it.
@@ -121,8 +127,77 @@ fn claude_bottom(rows: &[String], footer_max: usize, windows: bool) -> Option<us
     if (footer.is_empty() && !windows) || footer.len() > footer_max {
         return None;
     }
-    let choice = footer.iter().any(|row| inner(row).starts_with(['❯', '›', '>']) || is_numbered(row));
+    let choice = footer.iter().any(|row| is_choice(row));
     (!choice && !asks(&joined(footer))).then_some(bottom)
+}
+
+fn is_choice(row: &str) -> bool {
+    inner(row).starts_with(['❯', '›', '>']) || is_numbered(row)
+}
+
+/// The rest of a box's first row, after its chevron.
+fn after_chevron(row: &str) -> Option<&str> {
+    inner(row).strip_prefix(['❯', '>']).filter(|rest| rest.is_empty() || rest.starts_with(' '))
+}
+
+/// Claude's own hint that its box is idle, on its mode line.
+fn has_idle_hint(row: &str) -> bool {
+    let row = row.to_lowercase();
+    row.contains("(shift+tab to cycle)") || row.contains("? for shortcuts")
+}
+
+/// The most rows of a status line of the person's own.
+const STATUS_MAX: usize = 12;
+
+/// Without the rows of the person's own status line (Claude's `statusLine`)
+/// that could be anything: a prompt sign, a number, a rule, or more rows than
+/// a footer has. Only where the box is drawn whole and Claude's idle hint is
+/// the last row, and nothing between them asks or shows a turn: a question
+/// takes the hint's place. `promptBoxState.ts::withoutStatusRows`, the same.
+fn without_status_rows(rows: &[String]) -> Vec<String> {
+    let whole = || rows.to_vec();
+    let Some(last) = rows.last().filter(|row| has_idle_hint(row)) else { return whole() };
+    let lowest = rows.len().saturating_sub(STATUS_MAX + 2).max(2);
+    let Some(bottom) = (lowest..rows.len() - 1)
+        .rev()
+        .find(|&at| is_bottom_rule(&rows[at]) && after_chevron(&rows[at - 1]).is_some() && is_top_rule(&rows[at - 2]))
+    else {
+        return whole();
+    };
+    let status = &rows[bottom + 1..rows.len() - 1];
+    let choices = status.iter().filter(|row| is_choice(row)).count();
+    let odd = choices > 0 || status.len() >= FOOTER_MAX || status.iter().any(|row| is_bottom_rule(row));
+    let question = status.iter().any(|row| row.trim_end().ends_with(['?', ':']));
+    let words = joined(&rows[bottom + 1..]);
+    if !odd || choices > 1 || question || asks(&words) || words.contains(['↑', '↓']) || footer_busy(&rows[bottom + 1..]) {
+        return whole();
+    }
+    rows[..=bottom].iter().chain([last]).cloned().collect()
+}
+
+/// A running turn's words in Claude's footer, whole words: a status line may
+/// name `feature/rescue`, `description-api` or a queue. Claude cuts its last
+/// part short with `…`: a cut part that could start those words counts as
+/// them, any other (`my-notes…`) doesn't
+/// (`tileScreen.ts::claudeFooterBusy`, the same).
+fn footer_busy(footer: &[String]) -> bool {
+    const RUNNING: [&str; 3] = ["esc to interrupt", "ctrl+b to run in background", "press up to edit queued messages"];
+    let words = joined(footer).to_lowercase();
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut = |row: &str| {
+        let row = row.trim().to_lowercase();
+        let last = row.rsplit(" · ").next().unwrap_or_default().trim();
+        last.strip_suffix('…').is_some_and(|stub| RUNNING.iter().any(|phrase| phrase.starts_with(stub.trim())))
+    };
+    words.split([' ', '(', ')', '·', ',']).any(|word| word == "esc")
+        || words.contains("ctrl+b to")
+        || words.contains("queued message")
+        || cut(&words)
+        || footer.iter().any(|row| is_mode_row(row) && cut(row))
+}
+
+fn is_mode_row(row: &str) -> bool {
+    row.trim_start().starts_with(['⏵', '⏸'])
 }
 
 /// Text that starts with `!` or `/`: more after it would run in the shell.
@@ -130,57 +205,80 @@ fn is_escaped(draft: &str) -> bool {
     draft.starts_with(['!', '/'])
 }
 
-fn claude_takes(rows: &[String], windows: bool) -> bool {
-    let Some(bottom) = claude_bottom(rows, FOOTER_MAX, windows) else { return false };
+/// A prompt box that waits: nothing asked, no turn running.
+struct Waiting {
+    /// The text in it: the person's, or Plyloft's own not sent yet. The CLI's
+    /// placeholder is none, its grey suggestion was never in the rows.
+    draft: String,
+    /// The CLI's idle footer is under it.
+    known: bool,
+}
+
+fn claude_waits(rows: &[String], windows: bool) -> Option<Waiting> {
+    let rows = &without_status_rows(rows);
+    let bottom = claude_bottom(rows, FOOTER_MAX, windows)?;
     // One row between its rules, the chevron's.
     if bottom < 2 || !is_top_rule(&rows[bottom - 2]) {
-        return false;
+        return None;
     }
-    let Some(draft) = inner(&rows[bottom - 1]).strip_prefix(['❯', '>']) else { return false };
-    if !(draft.is_empty() || draft.starts_with(' ')) {
-        return false;
-    }
-    let (draft, footer) = (draft.trim(), joined(&rows[bottom + 1..]).to_lowercase());
-    let running = ["esc", "ctrl+b", "queued", "es…"].iter().any(|word| footer.contains(word));
-    let known = claude_known(&footer);
-    let empty = draft.is_empty() || draft.starts_with("Try \"");
-    if running || is_escaped(draft) || !(known || empty) {
-        return false;
+    let draft = after_chevron(&rows[bottom - 1])?.trim();
+    let footer = &rows[bottom + 1..];
+    if footer_busy(footer) {
+        return None;
     }
     // Since the last finished turn: no spinner, no menu drawn over the box.
     let above = &rows[..bottom - 2];
     let from = above.iter().rposition(|row| row.contains("· done")).map_or(0, |at| at + 1);
     let since = &above[from..];
     if since.iter().any(|row| crate::chat_screen::is_working_line(row)) {
-        return false;
+        return None;
     }
     // A tool at work, the last thing above the box.
     let last = above.iter().rev().find(|row| !row.trim().is_empty());
     if last.is_some_and(|row| row.trim().strip_prefix('⎿').is_some_and(|rest| rest.trim().starts_with("Running"))) {
-        return false;
+        return None;
     }
     let menu = since.iter().rposition(|row| inner(row).starts_with('❯') && is_numbered(row));
-    menu.is_none_or(|at| since[at + 1..].iter().any(|row| row.trim_start().starts_with(['⏺', '●', '⎿'])))
+    if menu.is_some_and(|at| !since[at + 1..].iter().any(|row| row.trim_start().starts_with(['⏺', '●', '⎿']))) {
+        return None;
+    }
+    let draft = if draft.starts_with("Try \"") { "" } else { draft };
+    Some(Waiting { draft: draft.to_string(), known: claude_known(footer) })
 }
 
-fn claude_known(footer: &str) -> bool {
-    footer.contains("shift+tab to cycle") || footer.contains("? for shortcuts") || footer.starts_with(['⏵', '⏸'])
+fn claude_known(footer: &[String]) -> bool {
+    has_idle_hint(&joined(footer)) || footer.iter().any(|row| is_mode_row(row))
 }
 
 fn claude_holds(rows: &[String], windows: bool) -> bool {
+    let rows = &without_status_rows(rows);
     // A `/` draft lists some 30 rows of commands under the box.
     let Some(bottom) = claude_bottom(rows, usize::MAX, windows) else { return false };
     let under = &rows[bottom + 1..];
     let Some(top) = rows[..bottom].iter().rposition(|row| is_top_rule(row)) else {
         // A long message pushed the box's top off the screen: its own footer
         // says it is the box, and not a question half drawn under a rule.
-        return bottom > 0 && under.len() <= FOOTER_MAX && claude_known(&joined(under).to_lowercase());
+        return bottom > 0 && under.len() <= FOOTER_MAX && claude_known(under);
     };
     let Some(first) = rows.get(top + 1).filter(|_| top + 1 < bottom) else { return false };
     let Some(text) = inner(first).strip_prefix(['❯', '>']) else { return false };
     let command = text.trim_start().starts_with('/');
     let empty = text.trim().is_empty() && joined(&rows[top + 2..bottom]).is_empty();
     !empty && (command || under.len() <= FOOTER_MAX)
+}
+
+/// Codex moves these in and around its box while nothing happens.
+fn is_moving_glyph(c: char) -> bool {
+    matches!(c, '\u{2800}'..='\u{28FF}' | '·' | '.' | '•' | '*' | '+' | '˙')
+}
+
+/// Codex 0.179's Recap picker, drawn over a box that looks free: its key line
+/// (wrapped or not) right above the box. `attention.ts::codexMenuAboveComposer`.
+fn codex_menu_above(rows: &[String], at: usize) -> bool {
+    let above = rows[at.saturating_sub(6)..at].join("\n");
+    let Some(start) = above.rfind("↑↓") else { return false };
+    let line: String = above[start..].chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect();
+    line == "↑↓choose·enterselect·escdismiss·typetocontinue"
 }
 
 /// Codex's box: the last `›` row and what is under it.
@@ -192,31 +290,62 @@ fn codex_box(rows: &[String]) -> Option<(usize, Vec<&String>)> {
         .collect();
     let words = footer.iter().map(|row| row.trim()).collect::<Vec<_>>().join(" ");
     let own = footer.len() <= 8 && footer.iter().all(|row| row.starts_with(' ') && !is_numbered(row));
-    (own && !is_numbered(&rows[at]) && !asks(&words) && !words.to_lowercase().contains("esc to")).then_some((at, footer))
+    let asked = is_numbered(&rows[at]) || asks(&words) || words.to_lowercase().contains("esc to") || codex_menu_above(rows, at);
+    (own && !asked).then_some((at, footer))
 }
 
-fn codex_takes(rows: &[String]) -> bool {
-    let Some((at, footer)) = codex_box(rows) else { return false };
+/// Codex's own end of a turn, the last thing above its box.
+fn codex_turn_ended_above(rows: &[String], at: usize) -> bool {
+    let last = rows[..at].iter().rev().find(|row| row.chars().any(|c| !c.is_whitespace() && !is_moving_glyph(c)));
+    last.is_some_and(|row| row.trim_start_matches(['─', ' ']).starts_with("Worked for "))
+}
+
+fn codex_waits(rows: &[String]) -> Option<Waiting> {
+    let (at, footer) = codex_box(rows)?;
     let status = |row: &String| row.to_lowercase().contains("esc to interrupt") && !row.starts_with("  ");
     if rows[at.saturating_sub(12)..at].iter().any(status) {
-        return false;
+        return None;
+    }
+    // The splash before Codex's trust question draws the hints alone: they
+    // prove the box only under a turn that ended.
+    let hints = |row: &&String| row.contains("? for shortcuts");
+    if hints(footer.first()?) && !codex_turn_ended_above(rows, at) {
+        return None;
     }
     let draft = rows[at].trim_start_matches('›').trim();
-    let empty = draft == "Ask Codex to do anything"
-        || draft.chars().all(|c| c.is_whitespace() || matches!(c, '\u{2800}'..='\u{28FF}' | '·' | '.' | '•' | '*' | '+' | '˙'));
-    // The splash before Codex's trust question draws the hints alone.
-    let hints = |row: &&String| row.contains("? for shortcuts");
-    let (Some(first), Some(last)) = (footer.first(), footer.last()) else { return false };
-    !is_escaped(draft) && !hints(first) && (hints(last) || empty)
+    let empty = draft == "Ask Codex to do anything" || draft.chars().all(|c| c.is_whitespace() || is_moving_glyph(c));
+    Some(Waiting { draft: if empty { String::new() } else { draft.to_string() }, known: hints(footer.last()?) })
+}
+
+fn waits(vendor: &str, rows: &[String], windows: bool) -> Option<Waiting> {
+    match vendor {
+        "claude" => claude_waits(settled(rows), windows),
+        "codex" => codex_waits(settled(rows)),
+        _ => None,
+    }
 }
 
 /// The CLI waits at its prompt box and nothing is asked: text may be typed.
+/// The box may hold the person's own ([`box_text`]).
 pub(crate) fn takes_text(vendor: &str, rows: &[String], windows: bool) -> bool {
-    match vendor {
-        "claude" => claude_takes(settled(rows), windows),
-        "codex" => codex_takes(settled(rows)),
-        _ => false,
-    }
+    waits(vendor, rows, windows).is_some_and(|it| !is_escaped(&it.draft) && (it.known || it.draft.is_empty()))
+}
+
+/// The text in a box that waits, empty when it is; None when the screen isn't
+/// such a box.
+pub(crate) fn box_text(vendor: &str, rows: &[String], windows: bool) -> Option<String> {
+    waits(vendor, rows, windows).map(|it| it.draft)
+}
+
+/// Claude's box, chevron row under its top rule, is what the screen's bottom
+/// shows and nothing is asked. No word on a turn: a card's chat reads that
+/// from the transcript, and a spinner there may be left stale (`chat.rs`).
+pub(crate) fn claude_box_shown(rows: &[String], windows: bool) -> bool {
+    let rows = &without_status_rows(settled(rows));
+    claude_bottom(rows, FOOTER_MAX, windows).is_some_and(|bottom| {
+        let top = rows[..bottom].iter().rposition(|row| is_top_rule(row));
+        top.is_some_and(|top| top + 1 < bottom && after_chevron(&rows[top + 1]).is_some())
+    })
 }
 
 /// The box is still what the screen's bottom shows, with text in it (its
@@ -298,6 +427,7 @@ mod tests {
                 assert!(vendor == "codex" || crate::claude_session::asks_for_folder_trust(&text), "{}", screen["name"]);
             }
             for windows in [false, true] {
+                assert!(vendor != "claude" || !claude_box_shown(&rows, windows), "{}", screen["name"]);
                 assert!(!takes_text(vendor, &rows, windows), "{}", screen["name"]);
                 assert!(!holds_text(vendor, &rows, windows), "{}", screen["name"]);
             }
@@ -319,5 +449,23 @@ mod tests {
         // A tile that ConPTY shrank has no footer: only on Windows is it proof.
         assert!(takes_text("claude", &rows(&[rule, "❯", rule]), true));
         assert!(!takes_text("claude", &rows(&[rule, "❯", rule]), false));
+    }
+
+    /// The person's own status line, and screens that only look like the box
+    /// (`src/lib/promptBoxState.test.ts` reads the same file).
+    #[test]
+    fn a_status_line_changes_nothing_and_a_menu_beside_the_box_does() {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/test/fixtures/boxesInDoubt.json");
+        let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        let mut wrong = Vec::new();
+        for screen in json["screens"].as_array().unwrap() {
+            let rows: Vec<String> = serde_json::from_value(screen["rows"].clone()).unwrap();
+            for windows in [false, true] {
+                if takes_text(screen["vendor"].as_str().unwrap(), &rows, windows) != (screen["state"] == "free") {
+                    wrong.push(format!("{} windows={windows}", screen["name"]));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 }

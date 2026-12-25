@@ -232,7 +232,7 @@ describe("a member's tile name reaches the CLI", () => {
     const off = registerTileScreen("t1", () => tileScreen(rows));
     const result = await passNameToCli("pty-1", "New title", async () => { busy = true; rows = IDLE_ROW("/rename New title"); });
     off();
-    expect(result).not.toBe("deferred");
+    expect(result).toBe("unsent");
     expect(writes).toEqual(["/rename New title"]);
     expect(typed(view)).toEqual(["/rename New title", "\r"]);
     expect(view.tauri.callsOf("terminal_tile_name_passed")).toHaveLength(0);
@@ -241,7 +241,7 @@ describe("a member's tile name reaches the CLI", () => {
   // 1.184.2: Plyloft answers no screen of an AI.
   it("types nothing at a question, and no Enter at one that came after the command", async () => {
     act(() => useTiles.setState({ byWorkspace: { ws: { tiles: [tile()], expandedTileId: null, detailTileId: null } } }));
-    const view = renderUi(<div />, { fixtures: { pty_write: null } });
+    const view = renderUi(<div />, { fixtures: { pty_write: null, terminal_tile_name_passed: null } });
     const ask = questions.screens.filter((q) => q.vendor === "claude").map((q) => q.rows);
     let rows: string[] = [];
     const off = registerTileScreen("t1", () => tileScreen(rows));
@@ -252,6 +252,19 @@ describe("a member's tile name reaches the CLI", () => {
       await passNameToCli("pty-1", "New title", async () => { rows = question; });
     }
     expect(typed(view)).toEqual(ask.map(() => "/rename New title"));
+    // A slow computer draws it late, under it 24 rows of commands: its Enter
+    // still goes. Never drawn: unsent, and the name isn't forgotten.
+    rows = IDLE;
+    let looks = 0;
+    const late = await passNameToCli("pty-1", "New title", async () => {
+      looks += 1;
+      if (looks === 6) rows = [...IDLE_ROW("/rename New title").slice(0, 3), ...Array(24).fill("  /rename     Rename the conversation")];
+    });
+    expect(late).toBeUndefined();
+    expect(typed(view).slice(-2)).toEqual(["/rename New title", "\r"]);
+    rows = IDLE;
+    expect(await passNameToCli("pty-1", "New title", async () => {})).toBe("unsent");
+    expect(typed(view).pop()).toBe("/rename New title");
     off();
     expect(await passNameToCli("pty-1", "New title", async () => {})).toBe("deferred");
   });

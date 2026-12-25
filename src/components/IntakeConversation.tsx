@@ -11,6 +11,7 @@ import {
   onPtyExit,
   onIntakeSwept,
 } from "../ipc";
+import { TypedPromptNotice } from "./WaitingMessage";
 import { useColorScheme } from "../hooks/useColorScheme";
 import { useSettings } from "../store/settingsStore";
 import { followScreenReader, followTerminalReading, installTerminalHostKeys } from "./terminalReading";
@@ -336,6 +337,7 @@ export function IntakeConversation({
         data-ply-intake-pty-id={ptyId}
         data-ply-intake-mount-id={mountIdRef.current}
       />
+      {!exited && <TypedPromptNotice ptyId={ptyId} />}
       {exited && (
         <div className="intake-conversation-exit-banner">
           The planning conversation ended.

@@ -174,8 +174,37 @@ mod tests {
             let grids = ScreenGrids::default();
             let src = source(vendor, &capture);
             assert_eq!(grids.box_rows(&src, SIZE, 1)[1], chevron, "{vendor}");
-            capture.lock().extend_from_slice(&paint(&[RULE, &format!("{chevron} my own words"), RULE]));
-            assert_eq!(grids.box_rows(&src, SIZE, 2)[1], format!("{chevron} my own words"));
+            let mut now = 1;
+            let mut row = |text: &str| {
+                capture.lock().extend_from_slice(&paint(&[RULE, &format!("{chevron} {text}"), RULE]));
+                now += 1;
+                grids.box_rows(&src, SIZE, now)[1].clone()
+            };
+            // The cursor block over its first letter, inverted.
+            assert_eq!(row("\x1b[7mF\x1b[27m\x1b[2mind and fix a bug\x1b[22m"), chevron, "{vendor}");
+            assert_eq!(row("\x1b[7mF\x1b[27m\x1b[38;5;244mind and fix a bug\x1b[39m"), chevron, "{vendor}");
+            // One typed letter under the block, and words with it at their start.
+            assert_eq!(row("\x1b[7mF\x1b[27m"), format!("{chevron} F"));
+            assert_eq!(row("\x1b[7mm\x1b[27my own words"), format!("{chevron} my own words"));
+            assert_eq!(row("my own words"), format!("{chevron} my own words"));
+        }
+    }
+
+    /// The rows the window's tests judge (`src/test/neverAnswer.test.tsx`) are
+    /// the ones read here from the CLI's own bytes.
+    #[test]
+    fn the_windows_fixtures_are_what_is_drawn_here() {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/test/fixtures/drawnBoxes.json");
+        let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        for screen in json["screens"].as_array().unwrap() {
+            let capture = Arc::new(Mutex::new(screen["bytes"].as_str().unwrap().as_bytes().to_vec()));
+            let vendor = screen["vendor"].as_str().unwrap();
+            let mut rows = ScreenGrids::default().box_rows(&source(vendor, &capture), Some((14, 90)), 1);
+            while rows.last().is_some_and(String::is_empty) {
+                rows.pop();
+            }
+            assert_eq!(serde_json::json!(rows), screen["rows"], "{}", screen["name"]);
+            assert_eq!(serde_json::json!(crate::typed_box::takes_text(vendor, &rows, false)), screen["free"], "{}", screen["name"]);
         }
     }
 }

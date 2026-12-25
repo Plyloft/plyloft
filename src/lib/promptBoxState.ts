@@ -20,7 +20,7 @@ import {
   decisionMatcherFor,
   settledTail,
 } from "./attention.ts";
-import { boxProof, claudePickerOpen, claudeQuietBox, codexPickerOpen } from "./tileScreen.ts";
+import { boxProof, claudeFooterBusy, claudePickerOpen, claudeQuietBox, codexPickerOpen } from "./tileScreen.ts";
 
 export type PromptBoxState = "free" | "asking" | "unknown";
 
@@ -37,6 +37,38 @@ const CODEX_STATUS = /^\s*[^\s\w›]\s.*\besc to interrupt\b/i;
 const ESCAPED = /^[\s│|]*[>❯›]\s*[!/]/;
 /** Claude's placeholder in an empty box. */
 const CLAUDE_EMPTY = /^[\s│|]*[>❯]\s*(?:Try ".*)?[\s│|]*$/;
+
+const STATUS_MAX = 12;
+const CLAUDE_IDLE_HINT = /\(shift\+tab to cycle\)|\? for shortcuts/i;
+const RULE_ROW = /^\s*╰?[─━]{8,}╯?\s*$/;
+const TOP_RULE_ROW = /^\s*╭?[─━]{8,}(?:.*[─━])?╮?\s*$/;
+const CHOICE_ROW = /^[\s│|]*(?:[❯›>]|\d+\.\s)/;
+/** Without the rows of the person's own status line (Claude's `statusLine`)
+ *  that could be anything: a prompt sign, a number, a rule, or more rows than
+ *  a footer has. Only where the box is drawn whole and Claude's idle hint is
+ *  the last row, and nothing between them asks or shows a turn: a question
+ *  takes the hint's place. `typed_box.rs::without_status_rows`, the same. */
+function withoutStatusRows(rows: readonly string[]): readonly string[] {
+  const last = rows.length - 1;
+  if (last < 3 || !CLAUDE_IDLE_HINT.test(rows[last])) return rows;
+  for (let at = last - 1; at >= Math.max(2, last - 1 - STATUS_MAX); at--) {
+    if (!RULE_ROW.test(rows[at]) || !/^[\s│|]*[>❯](?:\s|$)/.test(rows[at - 1]) || !TOP_RULE_ROW.test(rows[at - 2])) continue;
+    const status = rows.slice(at + 1, last);
+    const words = rows.slice(at + 1).join(" ").replace(/\s+/g, " ");
+    const choices = status.filter((r) => CHOICE_ROW.test(r)).length;
+    const odd = choices > 0 || status.length >= 4 || status.some((r) => RULE_ROW.test(r));
+    const question = status.some((r) => /[?:]\s*$/.test(r));
+    if (!odd || choices > 1 || question || ASK_FOOTER.test(words) || /\benter to\b|[↑↓]/i.test(words) || claudeFooterBusy(rows.slice(at + 1))) return rows;
+    return [...rows.slice(0, at + 1), rows[last]];
+  }
+  return rows;
+}
+
+/** Codex's own end of a turn, the last thing above its box. */
+function codexTurnEndedAbove(rows: readonly string[], at: number): boolean {
+  const last = rows.slice(0, at).filter((r) => r.replace(CODEX_GLYPHS, "").trim() !== "").pop();
+  return last !== undefined && /^[\s─]*Worked for /.test(last);
+}
 
 /** The screen ends on a question's key hint, with no input box around it. */
 export function endsOnKeyHint(rows: readonly string[]): boolean {
@@ -58,7 +90,8 @@ function withoutGlyphs(rows: readonly string[]): string[] {
 
 export function promptBoxState(vendor: string, screen: readonly string[]): PromptBoxState {
   if (vendor !== "claude" && vendor !== "codex") return "unknown";
-  const rows = settledTail(vendor === "codex" ? withoutGlyphs(screen) : screen, screen.length);
+  const drawn = settledTail(vendor === "codex" ? withoutGlyphs(screen) : screen, screen.length);
+  const rows = vendor === "claude" ? withoutStatusRows(drawn) : drawn;
   if (rows.length === 0) return "unknown";
   const tail = settledTail(rows, 20).join("\n");
   if (asks(vendor, rows, tail)) return "asking";
@@ -75,10 +108,25 @@ export function promptBoxState(vendor: string, screen: readonly string[]): Promp
   while (!rows[at].startsWith("›")) at--;
   if (rows.slice(Math.max(0, at - 12), at).some((r) => CODEX_STATUS.test(r))) return "unknown";
   const footer = rows.slice(at + 1).filter((r) => r.replace(CODEX_GLYPHS, "").trim() !== "");
+  if (footer.length === 0 || ESCAPED.test(rows[at])) return "unknown";
   // The splash Codex draws right before its trust question has the hints
-  // alone, no model row over them.
-  if (footer.length === 0 || ESCAPED.test(rows[at]) || /\? for shortcuts/i.test(footer[0])) return "unknown";
+  // alone, no model row over them: they prove the box only under a turn that
+  // ended.
+  if (/\? for shortcuts/i.test(footer[0]) && !codexTurnEndedAbove(rows, at)) return "unknown";
   return /\? for shortcuts/i.test(footer[footer.length - 1]) || CODEX_EMPTY.test(rows[at]) ? "free" : "unknown";
+}
+
+/** Whether a free box (`promptBoxState`) has text in it. The backend's rows
+ *  hold no suggestion of the CLI's own (`ScreenGrids::box_rows`). */
+export function boxHoldsText(vendor: string, screen: readonly string[]): boolean {
+  const drawn = settledTail(vendor === "codex" ? withoutGlyphs(screen) : screen, screen.length);
+  const rows = vendor === "claude" ? withoutStatusRows(drawn) : drawn;
+  if (vendor === "claude") {
+    const box = claudeQuietBox(rows);
+    return box !== null && !CLAUDE_EMPTY.test(box.input);
+  }
+  const row = [...rows].reverse().find((r) => r.startsWith("›"));
+  return row !== undefined && !CODEX_EMPTY.test(row);
 }
 
 /** Codex on Windows takes the Enter apart from the paste: whether the screen,

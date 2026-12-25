@@ -17,11 +17,13 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 **What.**
 - **Questions stay yours.** Right before it types, Plyloft reads the session's screen again and writes only when it sees the empty prompt of Claude or Codex. A trust question, a permission, a plan, a sign-in, an update or a usage limit gets nothing. A screen Plyloft doesn't know gets nothing either.
-- **Nothing is lost.** The message waits, in order, and goes in once when the session is back at its prompt, also with the card closed. After two minutes the session says that a message is waiting.
-- **Everywhere Plyloft types.** The same holds for planning and Finish planning, an agent's first message, a renamed chat, and the separate Enter that Codex needs on Windows, in Compare too.
+- **Messages wait.** The message waits, in order, and goes in once when the session is back at its prompt, also with the card closed. The queue is in memory: closing the session or quitting Plyloft drops what is still waiting in it.
+- **A message that can't go in is shown.** After two minutes in front of a screen Plyloft doesn't know, the card shows the message's text and offers to copy it. Copying it takes it out of the queue, so it isn't sent twice. The same holds for the first message of a planning conversation or of a terminal agent.
+- **Finish planning.** It no longer sends text of yours that is in the message box: it says so and types nothing. If its own request stayed there unsent, pressing it again sends that one instead of adding a second.
+- **Everywhere Plyloft types.** The same holds for planning and Finish planning, an agent's first message, a renamed chat, the card's chat, and the separate Enter that Codex needs on Windows, in Compare too.
 - **Trust.** The card recognises Claude's new "Trust this repository?" question.
 
-**Known limits.** A message no longer goes in while Codex is working: it waits for the end of the turn. Finish planning waits up to 10 seconds for the conversation to be at its prompt, then says that nothing was typed. A question that appears after the text is in the box, before its Enter, leaves the text there unsent. With a status line of your own in Claude, messages go in only while its box is empty. What Claude or Codex draws in the instant between the last look and the keys can't be seen.
+**Known limits.** A message no longer goes in while Codex is working: it waits for the end of the turn. Finish planning waits up to 10 seconds for the conversation to be at its prompt, then says that nothing was typed. A question that appears after the text is in the box, before its Enter, leaves the text there unsent. A status line of your own in Claude is fine, but if it hides Claude's mode line or looks like a menu, messages wait. A message in the card's chat relies on Claude's box being drawn and on the questions Plyloft knows. What Claude or Codex draws in the instant between the last look and the keys can't be seen.
 
 **Verification.** Automated checks on recorded Mac and Windows screens and on the question that closed a session in a walkthrough on 2026-12-25. Still to be walked in the app.
 

@@ -3,7 +3,7 @@
 //     node --experimental-strip-types src/lib/promptBoxState.test.ts
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { mayEnterAfterPaste, promptBoxState } from "./promptBoxState.ts";
+import { boxHoldsText, mayEnterAfterPaste, promptBoxState } from "./promptBoxState.ts";
 import { boxFree } from "./writeAtFreeBox.ts";
 
 const root = new URL("../../", import.meta.url);
@@ -35,6 +35,13 @@ for (const q of questions) {
   assert.equal(mayEnterAfterPaste(q.rows, "Checks passed"), false, q.name);
 }
 
+// The person's own status line changes nothing; a menu beside the box does.
+const inDoubt: Array<Screen & { state: string }> = JSON.parse(readFileSync(new URL("src/test/fixtures/boxesInDoubt.json", root), "utf8")).screens;
+const wrong = inDoubt.filter((s) => (promptBoxState(s.vendor, s.rows) === "free") !== (s.state === "free")).map((s) => s.name);
+assert.deepEqual(wrong, []);
+assert.equal(boxHoldsText("codex", ["─ Worked for 3s • 11:22", "", "› my own words", "", "  ? for shortcuts"]), true);
+assert.equal(boxHoldsText("codex", ["─ Worked for 3s • 11:22", "", "› ·", "", "  ? for shortcuts"]), false);
+
 const RULE = "─".repeat(40);
 const claude = (input: string, footer: string, above: string[] = []) => promptBoxState("claude", [...above, RULE, input, RULE, footer]);
 // An answer that quotes a running turn's or a question's words holds nothing.
@@ -55,8 +62,12 @@ const trust = questions[1].rows;
 const seen = (rows: string[], lastOutputAt: number | null = 0) => ({ vendor: "claude", rows, lastOutputAt });
 assert.equal(boxFree(seen(free), null, 5_000), true);
 assert.equal(boxFree(seen(free), trust.join("\n"), 5_000), false);
+assert.equal(boxFree(seen(free), "garbled", 5_000), false);
+assert.equal(boxFree(seen(free), "\n\n", 5_000), true);
 assert.equal(boxFree(seen(trust), free.join("\n"), 5_000), false);
 assert.equal(boxFree(seen(["garbled"]), free.join("\n"), 5_000), true);
 assert.equal(boxFree(seen(["garbled"], 4_500), free.join("\n"), 5_000), false);
 assert.equal(boxFree(seen(["garbled"]), null, 5_000), false);
+assert.equal(boxHoldsText("claude", free), false);
+assert.equal(boxHoldsText("claude", [RULE, "❯ my own words", RULE, "  ⏵⏵ auto mode on"]), true);
 console.log("promptBoxState: ok");

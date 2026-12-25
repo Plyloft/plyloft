@@ -21,7 +21,13 @@ export function freeBoxes(stub: TauriStub): void {
     const rt = Object.values(useBuilder.getState().byCard).find((r) => r.ptyId === ptyId);
     return boxOf(rt?.vendor ?? "claude");
   });
-  stub.fixture("builder_box_write", ({ ptyId, data }: Record<string, unknown>) =>
-    invoke("pty_write", { id: ptyId, data }).then(() => true),
-  );
+  // As the backend: the screen is read once more, and one that isn't the
+  // screen judged gets nothing.
+  stub.fixture("builder_box_write", async ({ ptyId, rows, data }: Record<string, unknown>) => {
+    const now = await invoke<BuilderBoxRead | null>("builder_box_read", { ptyId });
+    if (!now || JSON.stringify(now.rows) !== JSON.stringify(rows)) return false;
+    await invoke("pty_write", { id: ptyId, data });
+    return true;
+  });
+  stub.fixture("typed_prompt_waiting", null);
 }

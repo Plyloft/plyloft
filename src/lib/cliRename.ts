@@ -13,6 +13,8 @@ import { tileScreenNow, type TileScreenNow } from "./tileScreen";
  * passed only once it was submitted (`passedName`).
  */
 export const SUBMIT_DELAY_MS = 400;
+/** 1.184.2: a loaded computer draws the command late: looked for this often. */
+const SUBMIT_LOOKS = 12;
 
 /** 1.184.2: the tile's screen now; null when it can't be read, or asks. */
 function screenAsksNothing(ptyId: string): TileScreenNow | null {
@@ -27,7 +29,7 @@ export async function passNameToCli(
   wait: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
   current: () => boolean = () => true,
   generation?: number,
-): Promise<"deferred" | void> {
+): Promise<"deferred" | "unsent" | void> {
   const clean = typableName(name);
   if (!clean) return;
   // Only into the CLI's own box: a menu or a question would take the keys.
@@ -38,15 +40,21 @@ export async function passNameToCli(
   try {
     await ptyWrite(ptyId, enc.encode(`/rename ${clean}`), true);
     typed = true;
-    await wait(SUBMIT_DELAY_MS);
-    // A question drawn since: the command stays in the box, unsent.
-    const after = screenAsksNothing(ptyId);
-    if (!current() || !after || !rowHoldsCommand(after.tail, "/rename")) return;
+    // Its Enter goes once the command is seen in the box, its suggestions
+    // under it. A question drawn since: it stays there, unsent, and the name
+    // is still to be passed.
+    for (let look = 1; ; look++) {
+      await wait(SUBMIT_DELAY_MS);
+      const after = screenAsksNothing(ptyId);
+      if (!current()) return "unsent";
+      if (after && rowHoldsCommand(after.blockTail, "/rename")) break;
+      if (look >= SUBMIT_LOOKS) return "unsent";
+    }
     await ptyWrite(ptyId, enc.encode("\r"), true);
     if (current()) await terminalTileNamePassed(ptyId, clean, generation);
   } catch (error) {
     // Only retry a refusal before any text was written. If a review
     // started during the delay, leave the draft alone and never replay Enter.
-    if (!typed && error === "connect-rename-deferred") return "deferred";
+    if (error === "connect-rename-deferred") return typed ? "unsent" : "deferred";
   }
 }

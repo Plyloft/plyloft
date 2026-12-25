@@ -120,7 +120,10 @@ impl ScreenGrids {
     /// judged at `now` (epoch ms). `size` is the PTY's (rows, cols), when it
     /// can say.
     pub(crate) fn frame(&self, source: &ScreenSource, size: Option<(u16, u16)>, now: i64) -> Frame {
-        let mut grids = self.0.lock();
+        Self::frame_in(&mut self.0.lock(), source, size, now)
+    }
+
+    fn frame_in(grids: &mut HashMap<String, Grid>, source: &ScreenSource, size: Option<(u16, u16)>, now: i64) -> Frame {
         let (rows, cols) = size.unwrap_or((DEFAULT_ROWS, DEFAULT_COLS));
         let grid = grids.entry(source.pty_id.clone()).or_insert_with(|| Grid {
             parser: vt100::Parser::new(rows.max(1), cols.max(1), 0),
@@ -159,9 +162,10 @@ impl ScreenGrids {
     /// 1.184.2 (`builder_box.rs`): every row of `source`'s screen now, the
     /// CLI's own suggestion (faint or grey) left out of its input row.
     pub(crate) fn box_rows(&self, source: &ScreenSource, size: Option<(u16, u16)>, now: i64) -> Vec<String> {
-        let mut rows = self.frame(source, size, now).rows;
+        // One lock: the words and their colours are of the same screen.
+        let mut grids = self.0.lock();
+        let mut rows = Self::frame_in(&mut grids, source, size, now).rows;
         let chevron = if source.vendor == "codex" { '›' } else { '❯' };
-        let grids = self.0.lock();
         let Some(grid) = grids.get(&source.pty_id) else { return rows };
         let screen = grid.parser.screen();
         for (index, row) in rows.iter_mut().enumerate() {

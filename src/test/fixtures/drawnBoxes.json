@@ -1,0 +1,102 @@
+{
+ "about": "A CLI's bytes, the rows the backend reads from them (src-tauri/src/builder_box.rs) and whether a message goes in there (src/test/neverAnswer.test.tsx).",
+ "screens": [
+  {
+   "name": "Claude's empty box",
+   "vendor": "claude",
+   "bytes": "\u001b[2J\u001b[H────────────────────────────────────────\r\n❯ \r\n────────────────────────────────────────\r\n  ⏵⏵ auto mode on (shift+tab to cycle)",
+   "rows": [
+    "────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ],
+   "free": true
+  },
+  {
+   "name": "Claude's grey suggestion under its cursor",
+   "vendor": "claude",
+   "bytes": "\u001b[2J\u001b[H────────────────────────────────────────\r\n❯ \u001b[7mF\u001b[27m\u001b[2mix the failing test\u001b[22m\r\n────────────────────────────────────────\r\n  feature/rescue",
+   "rows": [
+    "────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────",
+    "  feature/rescue"
+   ],
+   "free": true
+  },
+  {
+   "name": "Claude's box with a branch named rescue under it",
+   "vendor": "claude",
+   "bytes": "\u001b[2J\u001b[H────────────────────────────────────────\r\n❯ \r\n────────────────────────────────────────\r\n  app  feature/rescue\r\n  ⏵⏵ auto mode on (shift+tab to cycle)",
+   "rows": [
+    "────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────",
+    "  app  feature/rescue",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ],
+   "free": true
+  },
+  {
+   "name": "Claude at work",
+   "vendor": "claude",
+   "bytes": "\u001b[2J\u001b[H\u001b[33m✻ Envisioning… (3s)\u001b[39m\r\n\r\n────────────────────────────────────────\r\n❯ \r\n────────────────────────────────────────\r\n  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt",
+   "rows": [
+    "✻ Envisioning… (3s)",
+    "",
+    "────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────",
+    "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt"
+   ],
+   "free": false
+  },
+  {
+   "name": "Claude's trust question",
+   "vendor": "claude",
+   "bytes": "\u001b[2J\u001b[H────────────────────────────────────────\r\nTrust this repository?\r\n\r\n\u001b[34m❯ No, exit\u001b[39m\r\n  Yes, I trust this repository\r\n\r\nenter to confirm · esc to cancel",
+   "rows": [
+    "────────────────────────────────────────",
+    "Trust this repository?",
+    "",
+    "❯ No, exit",
+    "  Yes, I trust this repository",
+    "",
+    "enter to confirm · esc to cancel"
+   ],
+   "free": false
+  },
+  {
+   "name": "Codex's empty box",
+   "vendor": "codex",
+   "bytes": "\u001b[2J\u001b[H─ Worked for 3s • 11:22\r\n\r\n› \u001b[2mAsk Codex to do anything\u001b[22m\r\n\r\n  gpt-6 high · ~/app",
+   "rows": [
+    "─ Worked for 3s • 11:22",
+    "",
+    "›",
+    "",
+    "  gpt-6 high · ~/app"
+   ],
+   "free": true
+  },
+  {
+   "name": "Codex's Recap over its empty box",
+   "vendor": "codex",
+   "bytes": "\u001b[2J\u001b[H  Your 2026 Codex Recap\r\n\r\n\u001b[44m› Watch now\u001b[49m\r\n  Don’t ask again for 2026\r\n\r\n  \u001b[2m↑↓ choose · enter select · esc dismiss · type to continue\u001b[22m\r\n\r\n› \u001b[2mAsk Codex to do anything\u001b[22m\r\n\r\n  gpt-6 high · ~/app",
+   "rows": [
+    "  Your 2026 Codex Recap",
+    "",
+    "› Watch now",
+    "  Don’t ask again for 2026",
+    "",
+    "  ↑↓ choose · enter select · esc dismiss · type to continue",
+    "",
+    "›",
+    "",
+    "  gpt-6 high · ~/app"
+   ],
+   "free": false
+  }
+ ]
+}

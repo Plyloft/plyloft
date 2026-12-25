@@ -886,68 +886,10 @@ fn repl_prompt_payload(prompt: &str, guard: bool) -> Vec<u8> {
     payload
 }
 
-/// How often the prompt thread reads the screen while it waits.
-const REPL_PROMPT_POLL: Duration = Duration::from_millis(100);
-/// Once the REPL is drawn, a moment for it to take input.
-const REPL_PROMPT_SETTLE: Duration = Duration::from_millis(300);
-/// Between the typed prompt and its Enter: the same two-write submit as the
-/// intake priming (PATTERNS "Programmatic Claude TUI submission is two PTY
-/// writes"). For a slash command the menu has drawn by then, and the Enter
-/// runs the highlighted command, the one typed.
-const REPL_PROMPT_SUBMIT_DELAY: Duration = Duration::from_millis(400);
-/// Nothing is typed after this long without a ready REPL.
+/// Nothing is typed after this long without a ready REPL
+/// (`typed_prompt::type_when_free`: walk of 2026-10-15, a first prompt written
+/// right after the spawn echoed above the banner and never submitted).
 const REPL_PROMPT_GIVE_UP: Duration = Duration::from_secs(10 * 60);
-
-/// Walk of 2026-10-15: a REPL agent's first prompt was written right after
-/// the spawn, before Claude drew its REPL: the type-ahead echoed above the
-/// banner and its `\n` never submitted (a `/hello` template sat in the
-/// composer with the slash menu open). Now, as the intake priming does
-/// (`typed_box.rs`): wait for Claude's own prompt box — never the
-/// folder-trust question or a screen Plyloft doesn't know (1.184.2) — then
-/// type the prompt and, once the box shows it, an Enter of its own. Stops
-/// when the PTY is gone or after `give_up`. Returns whether the Enter was
-/// written.
-fn type_repl_prompt_when_ready(
-    pty_id: &str,
-    body: &[u8],
-    screen: &crate::typed_box::TypedScreen,
-    size: impl Fn() -> Option<(u16, u16)>,
-    mut write: impl FnMut(&[u8]) -> Result<(), String>,
-    alive: impl Fn() -> bool,
-    give_up: Duration,
-) -> bool {
-    let started = std::time::Instant::now();
-    let mut settled = false;
-    loop {
-        if !alive() {
-            return false;
-        }
-        let free = screen.takes_text(size());
-        if free && settled {
-            break;
-        }
-        settled = free;
-        if started.elapsed() >= give_up {
-            log::warn!("agents: {pty_id}: Claude never came to its prompt; its first prompt was not typed");
-            return false;
-        }
-        thread::sleep(if free { REPL_PROMPT_SETTLE } else { REPL_PROMPT_POLL });
-    }
-    if let Err(e) = write(body) {
-        log::warn!("agents: {pty_id}: first prompt write failed: {e}");
-        return false;
-    }
-    thread::sleep(REPL_PROMPT_SUBMIT_DELAY);
-    if !screen.takes_enter(size, alive) {
-        log::warn!("agents: {pty_id}: the first prompt isn't in Claude's box; its Enter was not typed");
-        return false;
-    }
-    if let Err(e) = write(b"\r") {
-        log::warn!("agents: {pty_id}: first prompt submit failed: {e}");
-        return false;
-    }
-    true
-}
 
 /// v1.21.0 (Phase 3): build the argv for a claude dispatch. Extracted from
 /// the inline body of `start_run` so the same logic is reachable for codex
@@ -2207,7 +2149,7 @@ impl AgentRegistry {
         let parse_and_log: Arc<dyn Fn(&[u8]) + Send + Sync> = Arc::new(parse_and_log);
         let parse_for_data = parse_and_log.clone();
         // A REPL run's first prompt is typed once Claude's REPL is ready
-        // (`type_repl_prompt_when_ready`), which reads the screen from here.
+        // (`typed_prompt::type_when_free`), which reads the screen from here.
         let types_repl_prompt = matches!(config.runtime_mode, RuntimeMode::Repl) && !prompt.is_empty();
         let repl_screen: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
         let repl_screen_for_data = repl_screen.clone();
@@ -2574,7 +2516,7 @@ impl AgentRegistry {
             let pty_for_prompt = pty_id.clone();
             thread::spawn(move || {
                 let screen = crate::typed_box::TypedScreen::new(&pty_for_prompt, "claude", repl_screen.clone());
-                type_repl_prompt_when_ready(
+                crate::typed_prompt::type_when_free(
                     &pty_for_prompt,
                     &body,
                     &screen,
@@ -2974,6 +2916,7 @@ fn read_swarm_artifact_fallback(run_dir: &Path, run_id: &str) -> Option<serde_js
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::typed_prompt::Typed;
     #[cfg(unix)]
     use std::time::Instant;
 
@@ -3007,7 +2950,7 @@ mod tests {
         let screen = crate::typed_box::TypedScreen::new("pty-t", "claude", capture.clone());
         let polls = std::cell::Cell::new(0u32);
         let writes = std::cell::RefCell::new(Vec::<Vec<u8>>::new());
-        let typed = type_repl_prompt_when_ready(
+        let typed = crate::typed_prompt::try_typing_once(
             "pty-t",
             b"/hello",
             &screen,
@@ -3027,7 +2970,7 @@ mod tests {
             || true,
             Duration::from_secs(30),
         );
-        assert!(typed);
+        assert_eq!(typed, Typed::Sent);
         assert!(polls.get() >= 4, "typed before the REPL was ready");
         assert_eq!(*writes.borrow(), vec![b"/hello".to_vec(), b"\r".to_vec()]);
     }
@@ -3043,7 +2986,7 @@ mod tests {
             let screen = crate::typed_box::TypedScreen::new("pty-t", "claude", capture.clone());
             writes.borrow_mut().clear();
             let gone = std::cell::Cell::new(!alive);
-            let typed = type_repl_prompt_when_ready(
+            let typed = crate::typed_prompt::try_typing_once(
                 "pty-t",
                 b"go",
                 &screen,
@@ -3059,11 +3002,14 @@ mod tests {
             (typed, writes.borrow().clone())
         };
         let trust = "\x1b[2J\x1b[H────────────\r\nDo you trust the files in this folder?\r\n❯ 1. Yes, I trust this folder\r\n  2. No, exit";
-        assert_eq!(run(trust, "", true), (false, vec![]));
-        assert_eq!(run("\x1b[2J\x1b[HA screen nobody knows\r\n> ", "", true), (false, vec![]));
-        assert_eq!(run(REPL_BOX, "", false), (false, vec![]));
+        assert_eq!(run(trust, "", true), (Typed::NoBox, vec![]));
+        assert_eq!(run("\x1b[2J\x1b[HA screen nobody knows\r\n> ", "", true), (Typed::NoBox, vec![]));
+        assert_eq!(run(REPL_BOX, "", false), (Typed::Over, vec![]));
+        // What the person is typing isn't sent with it.
+        let draft = REPL_BOX.replace("❯ ", "❯ one moment");
+        assert_eq!(run(&draft, "", true), (Typed::NoBox, vec![]));
         // A question that comes after the text gets no Enter.
-        assert_eq!(run(REPL_BOX, trust, true), (false, vec![b"go".to_vec()]));
+        assert_eq!(run(REPL_BOX, trust, true), (Typed::Unsent, vec![b"go".to_vec()]));
     }
 
     /// The same through a real PTY: a fake Claude that draws its idle footer

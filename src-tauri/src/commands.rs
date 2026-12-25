@@ -19363,7 +19363,7 @@ pub fn intake_start(
 #[tauri::command]
 pub async fn intake_conclude(app: tauri::AppHandle, card_id: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        intake::send_conclude_sentinel(&app, &app.state::<PtyRegistry>(), &app.state::<IntakeRegistry>(), &card_id)
+        intake::send_conclude_sentinel(&app.state::<PtyRegistry>(), &app.state::<IntakeRegistry>(), &card_id)
     })
     .await
     .map_err(|e| format!("finish planning: {e}"))?

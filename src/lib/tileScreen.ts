@@ -289,6 +289,23 @@ function claudeFooterRunning(footerText: string): boolean {
   const stub = last.slice(0, -1).trim().toLowerCase();
   return stub === "" || CLAUDE_RUNNING_PHRASES.some((p) => p.startsWith(stub));
 }
+/** 1.184.2, for a Builder's session: a running turn's words in Claude's footer
+ *  as whole words, or cut short (as above). The person's own status line is a
+ *  row of it, and may name `feature/rescue`, `description-api`, `my-notes…` or
+ *  a queue. `typed_box.rs::footer_busy`, the same. */
+export function claudeFooterBusy(footer: readonly string[]): boolean {
+  const text = footer.join(" ").replace(/\s+/g, " ").trim().toLowerCase();
+  const cut = (row: string) => {
+    const last = row.trim().toLowerCase().split(" · ").pop()!.trim();
+    return last.endsWith("…") && CLAUDE_RUNNING_PHRASES.some((p) => p.startsWith(last.slice(0, -1).trim()));
+  };
+  return (
+    /(?:^|[\s(),·])esc(?:$|[\s(),·])/.test(text) ||
+    /ctrl\+b to|queued message/.test(text) ||
+    cut(text) ||
+    footer.some((r) => /^\s*[⏵⏸]/.test(r) && cut(r))
+  );
+}
 /** Round 9: Claude's mode line, the first part of its footer at any width
  *  (`⏵⏵ auto mode on`, `⏸ manual mode on`, `⏵⏵ accept edits on`, `⏸ plan
  *  mode on`), whatever follows it (` · 1 shell · ↓ …`, its hint). */
@@ -523,15 +540,15 @@ export function claudeQuietBox(
   let top = bottom - 1;
   while (top >= 0 && !CLAUDE_TOP_RULE.test(rows[top])) top--;
   if (top < 0) return null;
-  const footer = rows.slice(bottom + 1).join(" ").replace(/\s+/g, " ").trim();
+  const under = rows.slice(bottom + 1);
+  const footer = under.join(" ").replace(/\s+/g, " ").trim();
   const lost = bottom === rows.length - 1;
   return {
     quiet:
       top + 2 === bottom &&
-      !claudeFooterRunning(footer) &&
-      !CLAUDE_FOOTER_ESC.test(footer) &&
+      !claudeFooterBusy(under) &&
       !claudeSpinnerAfterLastDone(rows, top),
-    known: lost ? proof.boxMode === true : CLAUDE_IDLE_FOOTER.test(footer) || CLAUDE_MODE_FOOTER.test(footer),
+    known: lost ? proof.boxMode === true : CLAUDE_IDLE_FOOTER.test(footer) || under.some((r) => CLAUDE_MODE_FOOTER.test(r.trim())),
     asks: proof.asks === true || claudeMenuAboveBox(rows, top),
     input: rows[top + 1],
     footer,

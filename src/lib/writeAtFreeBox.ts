@@ -3,6 +3,7 @@
 // right then, and the bytes are written only if it is the CLI's free prompt
 // box and is still the same screen at the write (`builder_box_write`).
 // Pure over its deps.
+import { settledTail, turnRunningMatcherFor } from "./attention.ts";
 import { promptBoxState } from "./promptBoxState.ts";
 import type { BuilderBoxRead } from "./builderBoxIpc.ts";
 
@@ -38,10 +39,18 @@ const SHOWN_SETTLED_MS = 1_000;
 export function boxFree(seen: BuilderBoxRead, shown: string | null, now: number): boolean {
   const own = promptBoxState(seen.vendor, seen.rows);
   if (own === "asking") return false;
-  const live = shown === null ? null : promptBoxState(seen.vendor, shown.split("\n"));
-  if (live === "asking") return false;
-  if (own === "free") return true;
+  const live = shown === null || shown.trim() === "" ? null : promptBoxState(seen.vendor, shown.split("\n"));
+  // The card's own terminal shows something else: that is no proof.
+  if (own === "free") return live === null || live === "free";
   return live === "free" && (seen.lastOutputAt === null || now - seen.lastOutputAt >= SHOWN_SETTLED_MS);
+}
+
+/** No free box, though nothing says why: no question, no turn running. */
+export function boxUnproven(seen: BuilderBoxRead, shown: string | null, now: number): boolean {
+  if (boxFree(seen, shown, now)) return false;
+  return [seen.rows, ...(shown ? [shown.split("\n")] : [])].every(
+    (rows) => promptBoxState(seen.vendor, rows) !== "asking" && !turnRunningMatcherFor(seen.vendor)(settledTail(rows, 20).join("\n")),
+  );
 }
 
 /** Write `data` once `ok` says the screen takes it. False: nothing written. */

@@ -1411,8 +1411,8 @@ text and then pressing Enter in Claude's interactive TUI. The CR can be
 absorbed as part of the programmatic input without submitting a user turn.
 The Intake priming and conclude paths therefore share one contract: write the
 body with no CR/LF terminator, wait the bounded render interval, then write one
-isolated `b"\r"`. A REPL agent's first prompt (`agents.rs::
-type_repl_prompt_when_ready`) follows it too, and like the priming types
+isolated `b"\r"`. A REPL agent's first prompt (`typed_prompt.rs::
+type_when_free`) follows it too, and like the priming types
 nothing until Claude's prompt box is on screen (next section): text written
 at spawn is a type-ahead that lands above the banner and is never submitted.
 
@@ -1443,13 +1443,25 @@ not the box, however long it has been still.
   nothing typed: the caller holds the message, it is never dropped. Never
   gate a write on `promptBoxIdle` alone: that flag is also true at a question
   (the card's "asks you" rests on it).
-- The backend's own prompts (intake, Finish planning, REPL agents):
-  `typed_box::TypedScreen`, `takes_text` before the text and `takes_enter`
-  before its Enter.
+- The backend's own prompts (intake, REPL agents): `typed_prompt.rs::
+  type_when_free`, over `typed_box::TypedScreen`: an empty box before the
+  text, the text in the box before its Enter. Finish planning reads the box's
+  text itself (`intake.rs::write_conclude_submission`): its own request left
+  there gets only the Enter, anybody else's text is refused.
+- The card's chat (`chat.rs`): `composer_idle` and `typed_box::
+  claude_box_shown`.
 - Tiles: Compare's `deliveryGate`, and `cliRename.ts` for `/rename`.
 
-New CLI screens go in `src/test/fixtures/agentQuestions.json`, which the tests
-of both sides read.
+A box not proven is not an answer to give up on in silence: the message stays
+and, after two minutes with nothing asked and no turn running, the card shows
+its text to copy (`WaitingMessage.tsx`). Copying takes it off the queue.
+
+The two judgements, `promptBoxState.ts` and `typed_box.rs`, are the same rules
+twice: change both. Their tests read the same screens in `src/test/fixtures/`:
+`agentQuestions.json` (questions), `boxesInDoubt.json` (free boxes that look
+otherwise, and the reverse) and `drawnBoxes.json` (a CLI's bytes, the rows
+read from them, the answer). New CLI screens go there. A status line is the
+person's own text: match Claude's words in it whole, never with `contains`.
 
 ### Plyloft's text into a live composer never starts with `!` or `/`
 

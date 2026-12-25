@@ -744,7 +744,8 @@ export function Terminal({
               // only the settled scan, including the empty composer guard.
               if (result === "deferred") {
                 if (!promptBoxTimer) schedulePromptBoxScan(2000);
-              } else {
+              } else if (result !== "unsent") {
+                // Unsent, the name waits for the box to be empty again.
                 useTiles.getState().takePendingCliRename(id);
               }
             });

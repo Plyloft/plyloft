@@ -10,6 +10,7 @@ import {
   verdictAckRetryIn,
   scheduleVerdictAck,
   verdictSentByHand,
+  verdictTakenByHand,
   type VerdictAckTimers,
   verdictNeedsAcknowledging,
   verdictNeedsSending,
@@ -783,6 +784,37 @@ for (const why of [OVERLAY_TOOK_PASTE, OVERLAY_ALREADY_OPEN, PASTE_STILL_UNSENT]
   await deliverVerdict("c-ask", owedNow(v), { ...deps, write }, "auto");
   assert.equal(v.state.writes.length, 1);
   assert.equal((v.state.record as VerdictDelivery | null)?.state, "sent");
+}
+
+// …and where the session is looked at first, nothing is recorded: the card
+// doesn't say "sending" at each try. A verdict replaced during the look stays.
+{
+  const v = world();
+  const seen: string[] = [];
+  const record = v.deps.record;
+  const deps = { ...v.deps, record: (d: VerdictDelivery) => (seen.push(d.state), record(d)) };
+  assert.equal(await deliverVerdict("c-look", owedNow(v), { ...deps, ready: async () => false }, "auto"), "busy");
+  assert.deepEqual([seen, v.state.writes], [[], []]);
+  const replaced = async () => {
+    v.state.card.builder!.undeliveredVerdict = { snapshotN: 7, at: 43 };
+    v.state.card.builder!.review = { ...v.state.card.builder!.review!, at: 43 };
+    return true;
+  };
+  assert.equal(await deliverVerdict("c-look", owedNow(v), { ...deps, ready: replaced }, "auto"), "not-owed");
+  assert.deepEqual([seen, v.state.writes], [[], []]);
+  assert.equal(await deliverVerdict("c-look", owedNow(v), { ...deps, ready: async () => true }, "auto"), "sent");
+  assert.equal(v.state.writes.length, 1);
+}
+
+// Copied by the person to send it themselves: recorded, never typed too.
+{
+  const v = world();
+  const owed = owedNow(v);
+  assert.equal(verdictTakenByHand("c-hand", "pty-1", "other words", v.deps), false);
+  assert.equal(verdictTakenByHand("c-hand", "pty-1", owed.message, v.deps), true);
+  assert.equal(v.deps.owed(), null);
+  assert.equal(verdictTakenByHand("c-hand", "pty-1", owed.message, v.deps), false);
+  assert.equal(v.state.writes.length, 0);
 }
 
 console.log("verdict delivery tests passed");

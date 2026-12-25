@@ -273,10 +273,8 @@ fn transcript_tail(buf: &parking_lot::Mutex<Vec<u8>>) -> Vec<u8> {
     bytes[bytes.len().saturating_sub(PRIMING_SCAN_BYTES)..].to_vec()
 }
 
-/// How often the priming thread reads the transcript while it waits.
+/// How often Finish planning reads the screen while it waits.
 const PRIMING_POLL_MS: u64 = 100;
-/// Once the REPL is drawn, a moment for it to take input.
-const PRIMING_SETTLE_MS: u64 = 300;
 /// The priming stops waiting after this long (the idle sweeper ends an
 /// intake left an hour anyway).
 const PRIMING_GIVE_UP_MS: u64 = 60 * 60 * 1000;
@@ -1725,75 +1723,85 @@ pub fn start_intake(
             !exited_for_priming.load(Ordering::Relaxed)
                 && intakes.pty_id_for(&card_id_for_priming).as_deref() == Some(pty_id_for_priming.as_str())
         };
-        // 1.184.2: only Claude's own prompt box takes it, read twice: a
-        // question may come in the moment the REPL takes to settle.
-        let mut settled = false;
-        loop {
-            if !alive() {
-                return;
-            }
-            let free = screen.takes_text(size());
-            if free && settled {
-                break;
-            }
-            settled = free;
-            if started.elapsed() >= Duration::from_millis(PRIMING_GIVE_UP_MS) {
-                log::warn!("intake: Claude never came to its prompt; not typing the first prompt");
-                return;
-            }
-            thread::sleep(Duration::from_millis(if free { PRIMING_SETTLE_MS } else { PRIMING_POLL_MS }));
-        }
-
+        // 1.184.2: only Claude's own empty prompt box takes it.
         // 4. Two-write submit.
-        let reg = match app_for_priming.try_state::<PtyRegistry>() {
-            Some(r) => r,
-            None => {
-                log::warn!("intake: PtyRegistry state unavailable for priming write");
-                return;
-            }
-        };
-        if let Err(e) = reg.write(&pty_id_for_priming, priming.as_bytes()) {
-            log::warn!("intake: priming body write failed for pty {pty_id_for_priming}: {e}");
-            return;
-        }
-        thread::sleep(Duration::from_millis(PRIMING_SUBMIT_DELAY_MS));
-        if !screen.takes_enter(size, alive) {
-            log::warn!("intake: the first prompt isn't in Claude's box; its Enter was not typed");
-            return;
-        }
-        if let Err(e) = reg.write(&pty_id_for_priming, b"\r") {
-            log::warn!("intake: priming submit write failed for pty {pty_id_for_priming}: {e}");
-        }
+        crate::typed_prompt::type_when_free(
+            &pty_id_for_priming,
+            priming.as_bytes(),
+            &screen,
+            size,
+            |data| match app_for_priming.try_state::<PtyRegistry>() {
+                Some(reg) => reg.write(&pty_id_for_priming, data),
+                None => Err("PtyRegistry unavailable".to_string()),
+            },
+            alive,
+            Duration::from_millis(PRIMING_GIVE_UP_MS),
+        );
     });
 
     Ok(pty_id)
 }
 
-/// Send the conclude sentinel to the PTY so the agent emits its proposal
-/// JSON. The PTY stays alive until `intake_apply` or `intake_cancel` runs.
+/// 1.184.2: Finish planning found the session asking something, or at work.
+/// `cardPage.ts::intakeConcludeError` reads these words.
+const CONCLUDE_NOT_AT_PROMPT: &str = "The conversation isn't at its empty prompt, so nothing was typed.";
+/// …or the person's own text in the box, which would have gone out with it.
+const CONCLUDE_DRAFT: &str = "There is other text in the conversation's message box, so nothing was typed.";
+/// …or its text went in and something came before its Enter.
+const CONCLUDE_UNSENT: &str = "The request is in the conversation's message box, not sent.";
+/// How long Finish planning waits for a turn to end.
+const CONCLUDE_WAIT: Duration = Duration::from_secs(10);
+/// How long it looks at a box with text in it: a frame half drawn passes.
+const CONCLUDE_DRAFT_WAIT: Duration = Duration::from_secs(1);
+
+/// Types the sentinel into the empty box `box_text` reads and, once the box
+/// holds it and nothing else, its Enter. A sentinel left there by an earlier
+/// press gets only its Enter: never a second copy. `settle` waits between the
+/// text and the Enter.
 fn write_conclude_submission(
-    body: &[u8],
+    box_text: impl Fn() -> Option<String>,
+    alive: impl Fn() -> bool,
+    (wait, draft_wait): (Duration, Duration),
     mut write: impl FnMut(&[u8]) -> Result<(), String>,
-    may_submit: impl FnOnce() -> bool,
+    settle: impl FnOnce(),
 ) -> Result<(), String> {
-    write(body).map_err(|e| format!("write conclude sentinel: {e}"))?;
-    if !may_submit() {
-        return Err(CONCLUDE_UNSENT.into());
+    let poll = || thread::sleep(Duration::from_millis(PRIMING_POLL_MS));
+    let own = |text: &str| text == CONCLUDE_SENTINEL;
+    let pressed = Instant::now();
+    let mut draft_since: Option<Instant> = None;
+    loop {
+        match box_text() {
+            Some(text) if text.is_empty() => {
+                write(CONCLUDE_SENTINEL.as_bytes()).map_err(|e| format!("write conclude sentinel: {e}"))?;
+                settle();
+                break;
+            }
+            Some(text) if own(&text) => break,
+            Some(_) if draft_since.get_or_insert_with(Instant::now).elapsed() >= draft_wait => {
+                return Err(CONCLUDE_DRAFT.into());
+            }
+            Some(_) => {}
+            None => draft_since = None,
+        }
+        if pressed.elapsed() >= wait || !alive() {
+            return Err(CONCLUDE_NOT_AT_PROMPT.into());
+        }
+        poll();
+    }
+    let typed = Instant::now();
+    while !box_text().is_some_and(|text| own(&text)) {
+        if typed.elapsed() >= wait || !alive() {
+            return Err(CONCLUDE_UNSENT.into());
+        }
+        poll();
     }
     write(b"\r").map_err(|e| format!("write conclude submit: {e}"))
 }
 
-/// 1.184.2: Finish planning found the session asking something, or at work.
-/// `cardPage.ts::intakeConcludeError` reads these words.
-const CONCLUDE_NOT_AT_PROMPT: &str = "The conversation isn't at its empty prompt, so nothing was typed.";
-/// …or its text went in and a question came before its Enter.
-const CONCLUDE_UNSENT: &str = "The request is in the conversation's message box, not sent.";
-/// How long Finish planning waits for a turn to end.
-const CONCLUDE_WAIT: Duration = Duration::from_secs(10);
-
-/// Blocks while it waits for the prompt: never on the main thread.
+/// Send the conclude sentinel to the PTY so the agent emits its proposal
+/// JSON. The PTY stays alive until `intake_apply` or `intake_cancel` runs.
+/// Blocks until its Enter is in, or can't be: never on the main thread.
 pub fn send_conclude_sentinel(
-    app: &AppHandle,
     pty_registry: &PtyRegistry,
     intake_registry: &IntakeRegistry,
     card_id: &str,
@@ -1803,52 +1811,24 @@ pub fn send_conclude_sentinel(
         .ok_or_else(|| format!("no active intake for card {card_id}"))?;
     let pty_id = session.pty_id.clone();
     let screen = crate::typed_box::TypedScreen::new(&pty_id, &session.vendor, session.transcript_buf.clone());
-    let pressed = Instant::now();
-    while !screen.takes_text(pty_registry.screen_size(&pty_id)) {
-        if pressed.elapsed() >= CONCLUDE_WAIT || session.exited.load(Ordering::Relaxed) {
-            return Err(CONCLUDE_NOT_AT_PROMPT.into());
-        }
-        thread::sleep(Duration::from_millis(PRIMING_POLL_MS));
-    }
-    if !submits_after_quiet(&session.vendor, cfg!(windows)) {
-        return write_conclude_submission(
-            CONCLUDE_SENTINEL.as_bytes(),
-            |data| pty_registry.write(&pty_id, data),
-            || {
-                thread::sleep(Duration::from_millis(PRIMING_SUBMIT_DELAY_MS));
-                screen.takes_enter(|| pty_registry.screen_size(&pty_id), || !session.exited.load(Ordering::Relaxed))
-            },
-        );
-    }
-    // OB-14 (Windows port, PORT_STATUS): Codex under ConPTY reads the
-    // sentinel as a paste burst and an Enter inside it as part of the paste.
-    // The Enter goes on its own once the session has been quiet — on a
-    // thread, so the IPC does not wait on the screen.
-    pty_registry
-        .write(&pty_id, CONCLUDE_SENTINEL.as_bytes())
-        .map_err(|e| format!("write conclude sentinel: {e}"))?;
-    let written_at = now_millis();
-    let activity = session.last_activity_at.clone();
-    let app = app.clone();
-    thread::spawn(move || {
-        loop {
-            thread::sleep(Duration::from_millis(SETTLE_POLL_MS));
-            let now = now_millis();
-            if settled_for_enter(now, written_at, activity.load(Ordering::Relaxed)) {
-                break;
+    write_conclude_submission(
+        || screen.box_text(pty_registry.screen_size(&pty_id)),
+        || !session.exited.load(Ordering::Relaxed),
+        (CONCLUDE_WAIT, CONCLUDE_DRAFT_WAIT),
+        |data| pty_registry.write(&pty_id, data),
+        || {
+            if !submits_after_quiet(&session.vendor, cfg!(windows)) {
+                return thread::sleep(Duration::from_millis(PRIMING_SUBMIT_DELAY_MS));
             }
-        }
-        if let Some(reg) = app.try_state::<PtyRegistry>() {
-            if !screen.takes_enter(|| reg.screen_size(&pty_id), || !session.exited.load(Ordering::Relaxed)) {
-                log::warn!("intake: {CONCLUDE_UNSENT}");
-                return;
+            // OB-14 (Windows port, PORT_STATUS): Codex under ConPTY reads the
+            // sentinel as a paste burst and an Enter inside it as part of the
+            // paste. The Enter goes on its own once the session is quiet.
+            let written_at = now_millis();
+            while !settled_for_enter(now_millis(), written_at, session.last_activity_at.load(Ordering::Relaxed)) {
+                thread::sleep(Duration::from_millis(SETTLE_POLL_MS));
             }
-            if let Err(e) = reg.write(&pty_id, b"\r") {
-                log::warn!("intake: conclude submit write failed for pty {pty_id}: {e}");
-            }
-        }
-    });
-    Ok(())
+        },
+    )
 }
 
 /// OB-14: the Enter is its own write after the session went quiet — only
@@ -2715,77 +2695,71 @@ mod tests {
         assert!(assembled.contains(CONCLUDE_SENTINEL));
     }
 
-    #[test]
-    fn conclude_submission_writes_body_then_isolated_enter() {
-        assert!(!CONCLUDE_SENTINEL.contains('\r'));
-        assert!(!CONCLUDE_SENTINEL.contains('\n'));
-
-        let mut writes = Vec::<Vec<u8>>::new();
-        let waited = std::cell::Cell::new(false);
-        write_conclude_submission(
-            CONCLUDE_SENTINEL.as_bytes(),
-            |bytes| {
-                writes.push(bytes.to_vec());
+    /// Runs Finish planning on a box that starts with `first`; `draws` says
+    /// what the box shows after each write (None: no box, a question).
+    fn conclude_on(first: Option<&str>, draws: impl Fn(&str) -> Option<String>) -> (Result<(), String>, Vec<String>) {
+        let shown = std::cell::RefCell::new(first.map(str::to_string));
+        let mut writes = Vec::new();
+        let short = Duration::from_millis(1);
+        let result = write_conclude_submission(
+            || shown.borrow().clone(),
+            || true,
+            (short, short),
+            |data| {
+                let data = String::from_utf8(data.to_vec()).unwrap();
+                *shown.borrow_mut() = draws(&data);
+                writes.push(data);
                 Ok(())
             },
-            || {
-                waited.set(true);
-                true
-            },
-        )
-        .expect("submission succeeds");
-
-        assert!(waited.get());
-        assert_eq!(
-            writes,
-            vec![CONCLUDE_SENTINEL.as_bytes().to_vec(), b"\r".to_vec()]
+            || {},
         );
+        (result, writes)
     }
 
     #[test]
-    fn conclude_submission_does_not_press_enter_after_body_failure() {
-        let calls = std::cell::Cell::new(0_u32);
-        let waited = std::cell::Cell::new(false);
-        let error = write_conclude_submission(
-            CONCLUDE_SENTINEL.as_bytes(),
-            |_| {
-                calls.set(calls.get() + 1);
-                Err("body unavailable".into())
-            },
-            || {
-                waited.set(true);
-                true
-            },
-        )
-        .expect_err("body failure must stop submission");
-
-        assert_eq!(calls.get(), 1);
-        assert!(!waited.get());
-        assert_eq!(
-            error,
-            "write conclude sentinel: body unavailable".to_string()
-        );
+    fn conclude_types_its_request_then_an_enter_of_its_own() {
+        assert!(!CONCLUDE_SENTINEL.contains(['\r', '\n']));
+        let (result, writes) = conclude_on(Some(""), |typed| Some(typed.to_string()));
+        assert_eq!(result, Ok(()));
+        assert_eq!(writes, [CONCLUDE_SENTINEL, "\r"]);
     }
 
     #[test]
-    fn conclude_submission_reports_isolated_enter_failure() {
-        let calls = std::cell::Cell::new(0_u32);
-        let error = write_conclude_submission(
-            CONCLUDE_SENTINEL.as_bytes(),
-            |_| {
-                calls.set(calls.get() + 1);
-                if calls.get() == 1 {
-                    Ok(())
-                } else {
-                    Err("submit unavailable".into())
-                }
-            },
-            || true,
-        )
-        .expect_err("submit failure must remain distinct");
+    fn conclude_never_types_its_request_twice_nor_sends_the_persons_text() {
+        // A question came between the text and its Enter…
+        let (result, writes) = conclude_on(Some(""), |_| None);
+        assert_eq!((result, writes), (Err(CONCLUDE_UNSENT.into()), vec![CONCLUDE_SENTINEL.to_string()]));
+        // …answered, the box still holds it: the next press sends only the Enter.
+        let (result, writes) = conclude_on(Some(CONCLUDE_SENTINEL), |_| Some(String::new()));
+        assert_eq!((result, writes), (Ok(()), vec!["\r".to_string()]));
+        // Their own words, alone or around it, are not Plyloft's to send.
+        for text in ["one more thing", &format!("wait {CONCLUDE_SENTINEL}")] {
+            assert_eq!(conclude_on(Some(text), |_| None), (Err(CONCLUDE_DRAFT.into()), vec![]));
+        }
+        let (result, writes) = conclude_on(Some(""), |typed| Some(format!("hm{typed}")));
+        assert_eq!((result, writes.len()), (Err(CONCLUDE_UNSENT.into()), 1));
+        assert_eq!(conclude_on(None, |_| None), (Err(CONCLUDE_NOT_AT_PROMPT.into()), vec![]));
+    }
 
-        assert_eq!(calls.get(), 2);
-        assert_eq!(error, "write conclude submit: submit unavailable".to_string());
+    #[test]
+    fn conclude_says_which_write_failed() {
+        for (fails_at, said, count) in [(1, "write conclude sentinel: gone", 1), (2, "write conclude submit: gone", 2)] {
+            let calls = std::cell::Cell::new(0);
+            let shown = std::cell::RefCell::new(String::new());
+            let short = Duration::from_millis(1);
+            let result = write_conclude_submission(
+                || Some(shown.borrow().clone()),
+                || true,
+                (short, short),
+                |data| {
+                    calls.set(calls.get() + 1);
+                    *shown.borrow_mut() = String::from_utf8(data.to_vec()).unwrap();
+                    if calls.get() == fails_at { Err("gone".into()) } else { Ok(()) }
+                },
+                || {},
+            );
+            assert_eq!((result, calls.get()), (Err(said.to_string()), count));
+        }
     }
 
     fn now_for_test() -> i64 {

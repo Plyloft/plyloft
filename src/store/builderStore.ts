@@ -40,9 +40,9 @@ import {
 } from "../lib/selfCheck";
 import { FINISH_LABEL, noNewSnapshotToast } from "../lib/cardLifecycle";
 import { codexComposerHoldsPaste, codexOverlayOpen, outputRestartsSilence } from "../lib/attention";
-import { builderBoxRead, builderBoxWrite } from "../lib/builderBoxIpc";
-import { mayEnterAfterPaste } from "../lib/promptBoxState";
-import { BOX_NOT_FREE_ERROR, isBoxNotFree, writeWhen, type FreeBoxDeps } from "../lib/writeAtFreeBox";
+import { builderBoxRead, builderBoxWrite, type BuilderBoxRead } from "../lib/builderBoxIpc";
+import { boxHoldsText, mayEnterAfterPaste } from "../lib/promptBoxState";
+import { BOX_NOT_FREE_ERROR, boxFree, boxUnproven, isBoxNotFree, writeWhen, type FreeBoxDeps } from "../lib/writeAtFreeBox";
 import {
   codexScreenHelp,
   isCodexOverlayError,
@@ -80,6 +80,7 @@ import {
   scheduleVerdictAck,
   acknowledgeVerdict,
   verdictSentByHand,
+  verdictTakenByHand,
   type VerdictAckTimers,
   type VerdictDelivery,
   type VerdictDeliveryDeps,
@@ -195,9 +196,9 @@ export interface BuilderRuntime {
    *  Plyloft's messages wait until it is sent or cleared. Not `promptBoxIdle`:
    *  the turn is over all the same, and Now still says so. */
   composerDraft?: boolean;
-  /** 1.184.2: a held message is overdue and the session's screen isn't one
-   *  Plyloft knows as its empty prompt: it still waits, and the terminal says
-   *  so. */
+  /** 1.184.2: a message is overdue and the session's screen, with no turn
+   *  running and nothing asked, isn't one Plyloft knows as its empty prompt: it
+   *  still waits, and the card shows it (`WaitingMessage`). */
   boxUnread?: boolean;
   /** 1.184.2: the screen just refused a message (`BOX_NOT_FREE_ERROR`); looked
    *  at again shortly. */
@@ -205,6 +206,9 @@ export interface BuilderRuntime {
   /** Messages held until the session is at its prompt. */
   pending: string[];
 }
+
+/** 1.184.2: a message waits on a screen Plyloft doesn't know. */
+export const BOX_UNREAD_NOTICE = "A Plyloft message is waiting: Plyloft can't see an empty prompt in this session.";
 
 /** 2026-10-15: what the Builder's terminal shows while a message of
  *  Plyloft's waits on the member's `!` or `/` draft; null otherwise. */
@@ -219,8 +223,8 @@ export function draftHoldNotice(
   if (rt?.composerDraft && !rt.questionInView && (rt.pending.length > 0 || alsoWaiting)) {
     return "A Plyloft message is waiting: send or clear what you typed in the Builder's prompt.";
   }
-  if (rt?.boxUnread && !rt.questionInView && rt.pending.length > 0) {
-    return "A Plyloft message is waiting: it goes in once the Builder is back at its empty prompt.";
+  if (rt?.boxUnread && !rt.questionInView && (rt.pending.length > 0 || alsoWaiting)) {
+    return BOX_UNREAD_NOTICE;
   }
   return null;
 }
@@ -551,10 +555,7 @@ function flushHeld(cardId: string, idle: boolean | null): void {
   if (flush) stopHeldValve(cardId);
   if (toFlush.length > 0) {
     void writePaste(rt.ptyId, toFlush.join("\n\n")).then(
-      () => {
-        markBoxUnread(cardId, false);
-        flushed?.();
-      },
+      () => flushed?.(),
       (e) => {
         // 1.184.2: the screen read at the write isn't the empty prompt:
         // nothing was typed, so they wait again, in front.
@@ -578,9 +579,12 @@ function holdAgain(cardId: string, ptyId: string, texts: string[], since?: numbe
     return cur ? { byCard: { ...s.byCard, [cardId]: { ...cur, pending: [...texts, ...cur.pending] } } } : s;
   });
   // Held since the first try, not since this one.
-  if (since !== undefined) heldSince.set(cardId, Math.min(since, heldSince.get(cardId) ?? since));
+  if (since !== undefined) {
+    heldSince.set(cardId, Math.min(since, heldSince.get(cardId) ?? since));
+    const unproven = unprovenSince.get(ptyId);
+    if (unproven) unprovenSince.set(ptyId, { ...unproven, first: Math.min(since, unproven.first) });
+  }
   startHeldValve(cardId);
-  if (since !== undefined && Date.now() - since >= HELD_VALVE_MS) markBoxUnread(cardId, true);
   return true;
 }
 
@@ -603,9 +607,67 @@ function startHeldValve(cardId: string): void {
     // again, and the write itself decides on the screen of that moment: a card
     // whose terminal isn't shown has no scan to say the prompt came back.
     const due = heldValveDue({ heldSince: since, lastOutputAt: rt.lastOutputAt, startedAt: rt.startedAt }, Date.now());
-    if (due || rt.promptBoxIdle === true || !isBuilderObserved(cardId)) flushHeld(cardId, null);
+    const look = () => freeBoxDeps(cardId, rt.ptyId).read().catch(() => null);
+    // Shown on the card, it stays there until a look finds the prompt back.
+    if (rt.boxUnread) {
+      void look().then(() => {
+        const now = useBuilder.getState().byCard[cardId];
+        if (now?.ptyId === rt.ptyId && !now.boxUnread && now.pending.length > 0) flushHeld(cardId, null);
+      });
+    } else if (due || rt.promptBoxIdle === true || !isBuilderObserved(cardId)) flushHeld(cardId, null);
+    // A screen that never stops redrawing is never due: only looked at.
+    else if (Date.now() - since >= HELD_VALVE_MS) void look();
   }, HELD_VALVE_TICK_MS);
   heldValveTimers.set(cardId, timer);
+}
+
+/** 1.184.2: since when each session's screen, read for a message that waits, has
+ *  been none Plyloft knows (`boxUnproven`). */
+const unprovenSince = new Map<string, { first: number; last: number }>();
+/** Looks further apart than this are of two messages. */
+const LOOKS_APART_MS = 60_000;
+
+/** What a look at the session's screen says of the message that waits there:
+ *  shown on the card once it waited `HELD_VALVE_MS` and the last looks, more
+ *  than one, found no empty prompt. */
+function noteLook(cardId: string, ptyId: string, seen: BuilderBoxRead | null): void {
+  if (useBuilder.getState().byCard[cardId]?.ptyId !== ptyId) return;
+  if (!seen || !boxUnproven(seen, shownScreenNow(cardId), Date.now())) {
+    unprovenSince.delete(ptyId);
+    markBoxUnread(cardId, false);
+    return;
+  }
+  const now = Date.now();
+  const was = unprovenSince.get(ptyId);
+  const first = was && now - was.last <= LOOKS_APART_MS ? was.first : now;
+  unprovenSince.set(ptyId, { first, last: now });
+  if (now > first && now - Math.min(first, heldSince.get(cardId) ?? first) >= HELD_VALVE_MS) markBoxUnread(cardId, true);
+}
+
+/** 1.184.2: the message that waits on a screen Plyloft doesn't know, as the
+ *  card shows it; null when none does. */
+export function waitingMessageOf(
+  rt: Pick<BuilderRuntime, "boxUnread" | "questionInView" | "pending" | "composerDraft" | "composerEscaped"> | undefined,
+  verdict: string | null = null,
+): string | null {
+  if (!rt?.boxUnread || rt.questionInView || rt.composerDraft || rt.composerEscaped) return null;
+  return rt.pending.length > 0 ? rt.pending.join("\n\n") : verdict;
+}
+
+/** 1.184.2: the person copied that message to send it themselves: Plyloft
+ *  won't type it. False: it is no longer waiting. */
+export function takeWaitingMessage(workspaceId: string, cardId: string, text: string): boolean {
+  const rt = useBuilder.getState().byCard[cardId];
+  if (!rt) return false;
+  if (rt.pending.length === 0) return verdictTakenByHand(cardId, rt.ptyId, text, verdictDeps(workspaceId, cardId));
+  if (rt.pending.join("\n\n") !== text) return false;
+  useBuilder.setState((s) => {
+    const cur = s.byCard[cardId];
+    return cur ? { byCard: { ...s.byCard, [cardId]: { ...cur, pending: [], boxUnread: false } } } : s;
+  });
+  stopHeldValve(cardId);
+  heldWaiters.take(cardId)();
+  return true;
 }
 
 function markBoxUnread(cardId: string, on: boolean): void {
@@ -787,7 +849,11 @@ function cardOfPty(ptyId: string): string | null {
  *  asks at that moment (`lib/writeAtFreeBox.ts`). */
 function freeBoxDeps(cardId: string, ptyId: string): FreeBoxDeps {
   return {
-    read: () => builderBoxRead(ptyId),
+    read: async () => {
+      const seen = await builderBoxRead(ptyId);
+      noteLook(cardId, ptyId, seen);
+      return seen;
+    },
     shown: () => shownScreenNow(cardId),
     held: () => {
       const rt = useBuilder.getState().byCard[cardId];
@@ -799,11 +865,29 @@ function freeBoxDeps(cardId: string, ptyId: string): FreeBoxDeps {
     write: async (rows, data) => {
       const written = await builderBoxWrite(ptyId, rows, data);
       // CL-7: a paste of Plyloft's is submitted with it — a new turn.
-      if (written) useBuilder.getState().noteSubmitted(cardId);
+      if (written) {
+        useBuilder.getState().noteSubmitted(cardId);
+        unprovenSince.delete(ptyId);
+        markBoxUnread(cardId, false);
+      }
       return written;
     },
     now: () => Date.now(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  };
+}
+
+/** A free box, and none of the person's text in it: keys typed since it last
+ *  read empty, which no scan read because the terminal closed right after. */
+function noDraft(cardId: string, ptyId: string): (seen: BuilderBoxRead, shown: string | null) => boolean {
+  return (seen, shown) => {
+    if (!boxFree(seen, shown, Date.now())) return false;
+    if (pasteChains.has(ptyId) || !typedSinceEmpty.has(ptyId) || !boxHoldsText(seen.vendor, seen.rows)) return true;
+    useBuilder.setState((s) => {
+      const cur = s.byCard[cardId];
+      return cur?.ptyId === ptyId ? { byCard: { ...s.byCard, [cardId]: { ...cur, composerDraft: true } } } : s;
+    });
+    return false;
   };
 }
 
@@ -858,7 +942,7 @@ export async function writePaste(ptyId: string, text: string): Promise<void> {
   if (!entry) throw new Error(BOX_NOT_FREE_ERROR);
   const deps = freeBoxDeps(entry[0], ptyId);
   const intoFreeBox = async (bytes: Uint8Array) => {
-    if (!(await afterEarlierWrites(ptyId, () => writeWhen(deps, bytes)))) {
+    if (!(await afterEarlierWrites(ptyId, () => writeWhen(deps, bytes, noDraft(entry[0], ptyId))))) {
       boxWasNotFree(entry[0]);
       throw new Error(BOX_NOT_FREE_ERROR);
     }
@@ -1466,14 +1550,14 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
     }
     // v1.154.1 (J5): a Fix paste or line comments are new work.
     get().noteSent(cardId);
-    const hold = () => {
+    const hold = (front = false) => {
       // As `Back to the Builder` holds its message: the flush of the held
       // messages settles this wait, and a session that ends first rejects it.
       const held = heldWaiters.wait(cardId);
       set((s) => {
         const cur = s.byCard[cardId];
         if (!cur) return s;
-        return { byCard: { ...s.byCard, [cardId]: { ...cur, pending: [...cur.pending, text] } } };
+        return { byCard: { ...s.byCard, [cardId]: { ...cur, pending: front ? [text, ...cur.pending] : [...cur.pending, text] } } };
       });
       if (!get().byCard[cardId]) heldWaiters.take(cardId)(new Error(SESSION_ENDED_ERROR));
       else startHeldValve(cardId);
@@ -1487,7 +1571,8 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
             if (!isBoxNotFree(e)) throw e;
             if (opts?.noHold) throw new Error(NOT_AT_PROMPT_ERROR);
             if (get().byCard[cardId]?.ptyId !== rt.ptyId) throw new Error(SESSION_ENDED_ERROR);
-            return hold();
+            // In front: what was held meanwhile came after it.
+            return hold(true);
           })
         : hold();
     if (!slot) return delivery;
@@ -2321,6 +2406,13 @@ function verdictDeps(workspaceId: string, cardId: string): VerdictDeliveryDeps {
       return { ptyId: rt.ptyId, idle: rt.promptBoxIdle === true && rt.boxRefused !== true && overlayOpenNow(cardId) !== true && !draftInTheWay(cardId, rt), draft: rt.composerDraft === true };
     },
     write: (ptyId, text) => writePaste(ptyId, text),
+    ready: async (ptyId) => {
+      const deps = freeBoxDeps(cardId, ptyId);
+      const seen = writeUnderWay(ptyId) ? null : await deps.read();
+      if (seen && !deps.held() && noDraft(cardId, ptyId)(seen, deps.shown())) return true;
+      boxWasNotFree(cardId);
+      return false;
+    },
     unsent: () =>
       useBuilder.setState((s) => {
         const verdictDelivery = { ...s.verdictDelivery };

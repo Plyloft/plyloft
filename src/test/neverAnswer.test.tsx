@@ -8,8 +8,21 @@ import { tauri } from "./tauri";
 import questions from "./fixtures/agentQuestions.json";
 import { promptBoxMatcherFor } from "../lib/attention";
 import { setPlatformForTests } from "../lib/platform";
-import { draftHoldNotice, useBuilder, writePaste } from "../store/builderStore";
+import {
+  draftHoldNotice,
+  forgetUnscannedKeys,
+  setBuilderObserved,
+  takeWaitingMessage,
+  useBuilder,
+  waitingMessageOf,
+  writeBuilderInput,
+  writePaste,
+} from "../store/builderStore";
 import { boxOf } from "./freeBox";
+import drawn from "./fixtures/drawnBoxes.json";
+import { act, renderUi, screen, waitFor } from "./render";
+import { TypedPromptNotice, WaitingMessage } from "../components/WaitingMessage";
+import { useToasts } from "../store/toastStore";
 
 const typed = () =>
   tauri()
@@ -115,8 +128,79 @@ describe("a message the screen didn't take", () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(draftHoldNotice(rt())).toBeNull();
     await vi.advanceTimersByTimeAsync(3 * 60_000);
-    expect(draftHoldNotice(rt())).toMatch(/goes in once the Builder is back at its empty prompt/);
+    expect(draftHoldNotice(rt())).toBe("A Plyloft message is waiting: Plyloft can't see an empty prompt in this session.");
+    // With its text, to send by hand: then Plyloft doesn't type it too.
+    expect(waitingMessageOf(rt())).toBe("hello");
+    expect(takeWaitingMessage("ws", "c1", "something else")).toBe(false);
+    expect(takeWaitingMessage("ws", "c1", "hello")).toBe(true);
+    expect(waitingMessageOf(rt())).toBeNull();
+    tauri().fixture("builder_box_read", boxOf("claude"));
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(typed()).toEqual([]);
+  });
+
+  it("isn't shown as stuck while a turn runs or a question is up, and the notice goes with the prompt back", async () => {
+    attach();
+    let rows = ["✻ Envisioning… (3m 2s · ↓ 4.4k tokens)", "", "─".repeat(40), "❯", "─".repeat(40), "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt"];
+    tauri().fixture("builder_box_read", () => boxOf("claude", rows));
+    useBuilder.getState().inject("c1", "hello");
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(waitingMessageOf(rt())).toBeNull();
+    rows = trust;
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(waitingMessageOf(rt())).toBeNull();
+    rows = ["A screen nobody knows"];
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(waitingMessageOf(rt())).toBe("hello");
+    rows = boxOf("claude").rows;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(typed()).toHaveLength(1);
+    expect(draftHoldNotice(rt())).toBeNull();
+  });
+
+  it("is seen on a screen that never stops redrawing, whose terminal is shown", async () => {
+    attach("codex");
+    setBuilderObserved("c1", true);
+    try {
+      tauri().fixture("builder_box_read", boxOf("codex", ["A screen nobody knows"]));
+      useBuilder.getState().markPromptBox("c1", false);
+      useBuilder.getState().inject("c1", "hello");
+      for (let i = 0; i < 160; i++) {
+        useBuilder.getState().markOutput("c1");
+        await vi.advanceTimersByTimeAsync(1_000);
+      }
+      expect(waitingMessageOf(rt())).toBe("hello");
+      expect(typed()).toEqual([]);
+    } finally {
+      setBuilderObserved("c1", false);
+    }
+  });
+
+  it("goes back in front of one that came while it was refused", async () => {
+    attach();
+    let release: (() => void) | undefined;
+    tauri().fixture("builder_box_read", () => new Promise((resolve) => (release = () => resolve(boxOf("claude", trust)))));
+    useBuilder.getState().markPromptBox("c1", true);
+    void useBuilder.getState().deliverWhenIdle("c1", "first");
+    await vi.advanceTimersByTimeAsync(10);
+    useBuilder.getState().inject("c1", "second");
+    release!();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(rt().pending).toEqual(["first", "second"]);
+  });
+
+  it("isn't sent with text typed just before the card closed", async () => {
+    attach();
+    const box = (text: string) => boxOf("claude", ["─".repeat(40), `❯ ${text}`.trimEnd(), "─".repeat(40), "  ⏵⏵ auto mode on"]);
+    tauri().fixture("builder_box_read", box("my own words"));
+    useBuilder.getState().markPromptBox("c1", true);
+    writeBuilderInput("pty1", "my own words");
+    // The terminal goes before a scan read them.
+    forgetUnscannedKeys("c1");
+    useBuilder.getState().inject("c1", "hello");
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(typed()).toEqual(["my own words"]);
+    expect(draftHoldNotice(rt())).toMatch(/send or clear what you typed/);
   });
 });
 
@@ -153,5 +237,60 @@ describe("a question that comes between the look and the write", () => {
     await refused;
     expect(writes).toBe(1);
     expect(typed().join("")).not.toContain("\r");
+  });
+});
+
+// The screens as the backend itself draws them from the CLI's bytes
+// (`builder_box.rs` checks the same file): the store's word on those rows.
+describe("the backend's screens", () => {
+  for (const s of drawn.screens) {
+    it(`${s.free ? "types on" : "holds on"} ${s.name}`, async () => {
+      useBuilder.getState().attach("c1", "ws", "pty1", s.vendor as "claude" | "codex");
+      tauri().fixture("builder_box_read", boxOf(s.vendor, s.rows));
+      useBuilder.getState().markPromptBox("c1", true);
+      useBuilder.getState().inject("c1", "[Plyloft] Checks passed.");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(typed()).toHaveLength(s.free ? 1 : 0);
+    });
+  }
+});
+
+describe("the message on the card", () => {
+  it("is shown with its text, and copying it takes it off the queue", async () => {
+    vi.useRealTimers();
+    const writeText = vi.fn(async () => {});
+    const take = vi.fn(() => true);
+    renderUi(<WaitingMessage text={"Checks failed:\n2 tests"} take={take} />);
+    expect(screen.getByRole("status").querySelector("pre")!.textContent).toBe("Checks failed:\n2 tests");
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    act(() => screen.getByRole("button", { name: "Copy the message" }).click());
+    await waitFor(() => expect(take).toHaveBeenCalledTimes(1));
+    expect(writeText).toHaveBeenCalledWith("Checks failed:\n2 tests");
+  });
+
+  it("stays in the queue when it couldn't be copied", async () => {
+    vi.useRealTimers();
+    const take = vi.fn(() => true);
+    renderUi(<WaitingMessage text="hello" take={take} />);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new Error("no")) }, configurable: true });
+    act(() => screen.getByRole("button", { name: "Copy the message" }).click());
+    await waitFor(() => expect(useToasts.getState().toasts.some((t) => t.title === "The message couldn't be copied")).toBe(true));
+    expect(take).not.toHaveBeenCalled();
+  });
+
+  it("shows a planning conversation's first message that found no prompt, and the one left unsent", async () => {
+    vi.useFakeTimers();
+    let waiting: unknown = { text: "Card title: x", typed: false };
+    tauri().fixture("typed_prompt_waiting", () => waiting);
+    renderUi(<TypedPromptNotice ptyId="pty9" />);
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(screen.getByRole("status").textContent).toContain("Card title: x");
+    waiting = { text: "Card title: x", typed: true };
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(screen.getByRole("status").textContent).toMatch(/not sent\. Press Enter there to send it\.$/);
+    expect(screen.queryByRole("button", { name: "Copy the message" })).toBeNull();
+    waiting = null;
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(screen.queryByRole("status")).toBeNull();
   });
 });

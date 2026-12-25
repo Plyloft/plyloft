@@ -979,6 +979,25 @@ assert.deepEqual(
   assert.match(e.todo ?? "", /^Finish planning again, or keep talking/);
   assert.doesNotMatch(JSON.stringify(e), /Conclude/);
 }
+// 1.184.2: what kept Finish planning from being sent, in `intake.rs`'s words.
+{
+  const said = (message: string) => {
+    const e = intakeConcludeError(`Finish planning failed: ${message}`, "codex");
+    return [e.happened, e.todo];
+  };
+  assert.deepEqual(said("The conversation isn't at its empty prompt, so nothing was typed."), [
+    "Plyloft didn't find Codex's empty prompt, so it typed nothing.",
+    "Finish planning again, or keep talking in the conversation.",
+  ]);
+  assert.deepEqual(said("There is other text in the conversation's message box, so nothing was typed."), [
+    "There is text in Codex's message box, so Plyloft typed nothing.",
+    "Send or clear that text, then press Finish planning again.",
+  ]);
+  assert.deepEqual(said("The request is in the conversation's message box, not sent."), [
+    "Plyloft's request for the plan is in Codex's message box, not sent.",
+    "Answer Codex if it is asking something, then press Finish planning again: Plyloft sends the request that is there, without typing it twice.",
+  ]);
+}
 
 
 // Skills hub H3a walk: a ship with no recorded version says Shipped, never "vunknown".

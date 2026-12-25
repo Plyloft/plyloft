@@ -121,6 +121,9 @@ export interface VerdictDeliveryDeps {
   session(): { ptyId: string; idle: boolean; draft?: boolean } | null;
   /** Write into the PTY now. */
   write(ptyId: string, text: string): Promise<void>;
+  /** 1.184.2: whether the session takes it, on its screen of this moment: asked
+   *  before anything is recorded, so the card doesn't say "sending" at each try. */
+  ready?(ptyId: string): Promise<boolean>;
   /** Record on the card that the Builder has this verdict. */
   acknowledge(snapshotN: number, at: number): Promise<void>;
   /** Keep this session's delivery. */
@@ -233,6 +236,12 @@ async function sendOnce(
     return "busy" as const;
   };
   if (!session.idle) return waits();
+  if (deps.ready) {
+    if (!(await deps.ready(session.ptyId))) return waits();
+    // The look took a moment: what is owed, and to which session, once more.
+    const still = deps.owed();
+    if (!still || still.at !== owed.at || !verdictNeedsSending(still) || deps.session()?.ptyId !== session.ptyId) return "not-owed";
+  }
   const base = { at: owed.at, ptyId: session.ptyId };
   // 1.171.0 C2 (K3): from the first byte the Builder is getting it; the card
   // says so (never "doesn't have it yet") until the write lands or fails.
@@ -383,6 +392,18 @@ export async function acknowledgeVerdict(
       deps,
     );
   });
+}
+
+/** 1.184.2: the person copied the verdict to send it themselves: recorded as
+ *  sent, so Plyloft doesn't type it too. False: it is on its way, or no longer
+ *  owed. */
+export function verdictTakenByHand(cardId: string, ptyId: string, text: string, deps: VerdictDeliveryDeps): boolean {
+  const owed = deps.owed();
+  if (sending.has(cardId) || !owed || owed.message !== text || !verdictNeedsSending(owed)) return false;
+  const base = { at: owed.at, ptyId };
+  deps.record({ ...base, state: "sent", acked: false, ackAttempts: 0 });
+  void withAckGuard(cardId, () => recordDelivered(base, owed.snapshotN, 0, deps));
+  return true;
 }
 
 /** One attempt to record a delivered verdict on the card. Call it under
