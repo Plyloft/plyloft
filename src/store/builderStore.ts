@@ -2439,7 +2439,7 @@ function verdictDeps(workspaceId: string, cardId: string): VerdictDeliveryDeps {
       if (!rt || !onCard || rt.ptyId !== onCard) return null;
       // 1.172.0 E2: Codex's transcript search open over the composer is
       // not a prompt to type into — the verdict waits until it is closed.
-      // Behind what waits already (`pending`), as every other sender.
+      // 1.184.2: after the messages that already wait, as every other sender.
       return { ptyId: rt.ptyId, idle: rt.promptBoxIdle === true && rt.pending.length === 0 && rt.boxRefused !== true && overlayOpenNow(cardId) !== true && !draftInTheWay(cardId, rt), draft: rt.composerDraft === true };
     },
     write: (ptyId, text) => writePaste(ptyId, text),

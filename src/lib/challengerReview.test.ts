@@ -939,7 +939,8 @@ assert.doesNotMatch(store, /detach:[\s\S]{0,600}?verdictAckTimers\.clear\(cardId
   const depsBody = deps.slice(0, deps.indexOf("\n}\n"));
   assert.ok(depsBody.includes("writePaste"), "the deps are what was sliced");
   for (const queue of ["heldWaiters", "pending"]) {
-    assert.doesNotMatch(depsBody, new RegExp(queue), `the verdict is not ${queue}-queued`);
+    // 1.184.2: it may ask whether others wait there, to go after them.
+    assert.doesNotMatch(depsBody, new RegExp(`${queue}(?!\\.length === 0)`), `the verdict is not ${queue}-queued`);
   }
 
   const panel = readFileSync(new URL("../components/CardDetailPanel.tsx", import.meta.url), "utf8");
