@@ -93,10 +93,13 @@ fn named_by_folder(path: &str) -> Option<String> {
 
 /// `/System/…/com.apple.WebKit.WebContent.xpc/Contents/MacOS/…`. By its place,
 /// not its name: only macOS puts anything under `/System`, and only the system
-/// starts what is in an `.xpc`.
+/// starts what is in an `.xpc`. Only the web view's own: macOS also starts
+/// services for a session's tools (a virtual machine, the Metal compiler).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn is_service(path: &str) -> bool {
-    path.starts_with("/System/") && path.contains(".xpc/Contents/MacOS/")
+    path.starts_with("/System/")
+        && path.contains(".xpc/Contents/MacOS/")
+        && ["/com.apple.WebKit.", "/com.apple.SafariPlatformSupport."].iter().any(|own| path.contains(own))
 }
 
 #[cfg(target_os = "macos")]
@@ -504,6 +507,11 @@ mod tests {
         let webkit = "Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.GPU.xpc/Contents/MacOS/com.apple.WebKit.GPU";
         assert!(is_service(&format!("/System/{webkit}")) && is_service(&format!("/System/Cryptexes/OS/System/{webkit}")));
         assert!(!is_service(&format!("/Users/someone/{webkit}")) && !is_service("/usr/bin/yes") && !is_service("com.apple.WebKit.GPU"));
+        assert!(is_service("/System/Library/PrivateFrameworks/SafariPlatformSupport.framework/Versions/A/XPCServices/com.apple.SafariPlatformSupport.Helper.xpc/Contents/MacOS/com.apple.SafariPlatformSupport.Helper"));
+        // Started for a session's tools, not for the window.
+        for other in ["Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine", "Metal.framework/Versions/A/XPCServices/MTLCompilerService"] {
+            assert!(!is_service(&format!("/System/Library/Frameworks/{other}.xpc/Contents/MacOS/x")), "{other}");
+        }
         assert_eq!(named_by_folder("/Users/someone/.local/share/claude/versions/2.1.358").as_deref(), Some("claude"));
     }
 
