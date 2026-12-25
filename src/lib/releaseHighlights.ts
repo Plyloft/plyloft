@@ -53,6 +53,28 @@ export const FIRST_HIGHLIGHTS = "1.167.0";
 /** Newest first. Every release from 1.167.0 on has one. */
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
   {
+    version: "1.185.0",
+    date: "2026-12-25",
+    title: "An orchestrator for your chats, and card checks that wait their turn",
+    points: [
+      {
+        text: "On Mac, choose one chat in Connect that gives tasks to the others and collects their reports. It never approves anything for you and gives no permissions.",
+      },
+      {
+        text: "After a restart on Mac, Connect can recreate the links between the chats you reopen, with one press.",
+      },
+      {
+        text: "Card checks wait their turn, one card at a time to start with. Card checks at once, in Settings, changes the number.",
+      },
+      {
+        text: "Plyloft types a message into a chat only at an empty prompt. If Claude or Codex is asking you something, the message waits. On Mac, closing a chat or quitting no longer sends a key press to the program running in it.",
+      },
+      {
+        text: "Many terminals open at once slow Plyloft down less.",
+      },
+    ],
+  },
+  {
     version: "1.184.0",
     date: "2026-12-24",
     title: "Keep track of your chats when you switch or reopen them",
