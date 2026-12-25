@@ -171,9 +171,11 @@ never cut). Hidden and direction-changing characters and blank glyphs are remove
 (one variation selector or joiner at a time stays, where an emoji or a Persian
 word needs it), more than two empty lines in a row become two, and Plyloft's
 own issue marks are made plain text. The sheet shows every text whole. A
-proposal lives in the room and in `connect-work.json`, and
-goes when its chat closes, stops being an orchestrator, or Connect is turned
-off. When it goes without a press in Connect (the chat ended, Continue on, no
+proposal lives in the room and in `connect-work.json`. One nobody decided on
+is still there after a restart, or when the chat's program ended by itself, and
+can be created without its chat (`Proposal.who`). It goes when the person
+closes its chat, when the chat stops being an orchestrator, or Connect is turned
+off. When it goes without a press in Connect (its terminal closed, Continue on, no
 longer verified) `Room.lost` keeps whose it was and how many cards weren't
 created, never their text, until the person dismisses it. Only the window's `connect_cards_create` makes cards: off the main
 thread, one press at a time, one card after the other through
@@ -213,7 +215,13 @@ At the next start they are a list (`Room.before`), never exchanges. Only
 `resumeTask` queues one again, under its own ID, with both conversations
 identified and the task route back. A file that is damaged or too large is set
 aside (`.unreadable-<ms>`), one from a newer version is left alone, and the
-projection says so (`trouble`). Consents, delegations, decisions and the
+projection says so (`trouble`). Nothing in it is older than 30 days: reading
+it, and a look every hour, write it again without what is. A copy made of a
+file that couldn't be read ends 30 days after it was made. `forgetWork` (also
+with Connect off) and removing the project take its texts out of the file and
+delete the copies that may hold them. `hushWork` keeps the line about them
+away. The window never waits for the disk: `Store` holds the lock it shares
+only in memory, and one thread writes. Consents, delegations, decisions and the
 permission to wake are not in it.
 
 **Listening and waking.** `connect/listening.rs` says until when each
@@ -223,12 +231,15 @@ derives the one line that Team, the Connect button and the Inbox share. After
 the end, the member's press types the chat's role message through
 `store/connectSend.ts`, with Compare's guards. `connect/waking.rs` holds the
 member's permission per orchestrator, in memory: a number of wakes and an end.
-While one is on, the window asks `connect_wake_next` every 5 seconds, proves
-the prompt empty (`promptFree`) and calls `connect_wake`, which gives no text.
+While one is on, the window asks `connect_wake_next` every 5 seconds for
+every chat something waits for, proves the first free prompt empty
+(`promptFree`) and calls `connect_wake`, which gives no text.
 The room checks route, state, conversation and budget again under its lock,
 then queues the constant sentence (`PtyRegistry::queue_wake`), so a Pause comes
-either before or after it. Claude's session file is read right before. A Codex
-chat with an Enter that no Connect call followed is refused.
+either before or after it. Claude's session file is read right before: one that
+can't be read refuses and changes nothing, another ID takes the chat out. A
+Codex chat with an Enter that no Connect call followed is refused, and one with
+an Enter that wasn't at a free prompt (a queued `/new`) until another one is.
 
 After workspace opt-in on macOS, the tile preflight probes the selected
 CLI with a bounded version check. Each proof belongs to one workspace,

@@ -2281,7 +2281,8 @@ follow the project you're in, not your first card's.
   listening** starts the waits again with nothing typed. **Start listening**
   types each chat’s own message again and sends it, for the whole team at
   once, only where the prompt is empty. A chat it leaves alone is named, with
-  the reason. **Not now** puts it away. Its own permission prompts
+  the reason. **Not now** puts it away. A Codex in **timed listening** keeps
+  the end of its own window: prepare it again in **Links**. Its own permission prompts
   still apply, and you answer them in its terminal.
   The orchestrator sees whether each linked chat is working, on your turn,
   asking you something or at its usage limit. It gets that one word, never
@@ -2315,12 +2316,18 @@ follow the project you're in, not your first card's.
   When a task waits for a chat that stopped, or a report waits for the
   orchestrator, Plyloft types one fixed sentence there and sends it. It does
   that only at an empty prompt, in the same conversation, and never while a
-  chat of the team asks you something. Each time uses your plan. It ends with
-  the last wake, the time, **Stop**, a pause, a chat at its usage limit, or
-  when Plyloft quits. Only you can allow it again.
+  chat of the team asks you something. A chat that isn’t free doesn’t hold up
+  the others, and **Team** says why it waits. After you press Enter in a Codex
+  that is working or asking, Plyloft can’t tell which conversation comes next:
+  it wakes that Codex again once you have sent it a message at its free prompt
+  and it has used Connect. Each time uses your plan. It ends with
+  the last wake, the time, **Stop**, **Pause all**, muting the orchestrator, a
+  chat at its usage limit, the last link to a chat that takes tasks, or when
+  Plyloft quits. Another chat you mute isn’t woken. Only you can allow it again.
 - **After a report.** Under a task reported completed in **Messages**, **Ask
   for a review** opens a review request already filled in. Check it and send
-  it yourself. **Run the checks** is there when the chat works in a card’s own
+  it yourself. The commit is filled in only when it holds all of the work;
+  otherwise it says so, and you ask the chat to commit first. **Run the checks** is there when the chat works in a card’s own
   copy. Plyloft runs checks only for a card, so otherwise ask the chat.
 - **Cards for the Board.** Ask the orchestrator to split work into cards. It
   proposes up to 10 at a time, and nothing is created yet: **Waits for you**
@@ -2367,8 +2374,13 @@ follow the project you're in, not your first card's.
   resume**, with the last thing the chat said. Nothing is sent again by
   itself. **Resume** needs both chats open and their link recreated. It gives
   the task to the same chat once more and says that it may have begun already.
-  Tasks are kept for 30 days. If their file can’t be read, Plyloft says so and
-  keeps it; your links aren’t affected. A paused
+  **The texts of tasks, reports and proposed cards stay on this computer for
+  up to 30 days**, in Plyloft’s app data, never in your project. **Forget
+  them**, above the terminals or where you turn Connect on, deletes them at
+  once, also with Connect off. So does removing the project from Plyloft.
+  **Not now** puts the line above the terminals away for good, until you use
+  Connect here again. If the file can’t be read, Plyloft says so and keeps a
+  copy for 30 days; your links aren’t affected. A paused
   link and one with GitHub prerequisites are named but not recreated: create
   them again yourself. What you take back stays taken back, also in the links
   still on offer. Closing or restarting a chat’s terminal while Plyloft is open
