@@ -35,7 +35,7 @@ pub const VERSION: u32 = 1;
 pub const WINDOW_DAYS: i64 = 28;
 pub const MAX_ROWS: usize = 500;
 pub const TITLE_MAX: usize = 60;
-const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+pub(crate) const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
