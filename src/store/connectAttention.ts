@@ -1,18 +1,75 @@
 import { create } from "zustand";
 import { exchangeWaits, summarizeWaits } from "../lib/connectActivity";
-import type { Item } from "../lib/connectIpc";
+import type { Item, LostProposal, Proposal } from "../lib/connectIpc";
+import { openProposals, proposes } from "../lib/connectTeam";
 import type { WaitingSession } from "../lib/needsYou";
+import { reported, reportedAt, unreadReports } from "./connectReports";
 
 export const CONNECT_DELAY = 10 * 60_000;
 type Row = WaitingSession & { connect: NonNullable<WaitingSession["connect"]> };
 type PeerLabel = { tileId: string; label: string; provider: string };
 
+const REPORTS: Partial<Record<Item["status"], string>> = {
+  completed: "Reported completed",
+  blocked: "Reported blocked",
+  declined: "Task declined",
+};
+
+const GONE = "A chat closed since";
+
 // One row per exchange, even when several reviewers owe an answer.
 // Keep message bodies, revisions, reviews and account details out of the store.
-export function connectRows(ws: string, items: Item[], peers: Map<string, PeerLabel>, now: number): Row[] {
+export function connectRows(ws: string, items: Item[], peers: Map<string, PeerLabel>, now: number,
+  seen: ReadonlySet<string> = new Set(), proposals: Proposal[] = [],
+  /** With the terminal each was in, when it is still there. */
+  lost: { proposal: LostProposal; chat: PeerLabel }[] = []): Row[] {
   const rows: Row[] = [];
+  for (const { proposal: p, chat } of lost) {
+    rows.push({
+      id: "connect:" + p.id,
+      workspaceId: ws,
+      agent: chat.provider === "Claude" ? "Claude" : "Codex",
+      where: chat.label,
+      since: p.at,
+      target: { kind: "tile", tileId: chat.tileId },
+      connect: { request: p.id, label: p.cards === 1 ? "1 proposed card is gone" : `${p.cards} proposed cards are gone`, deadline: Number.MAX_SAFE_INTEGER },
+    });
+  }
+  for (const p of openProposals({ proposals })) {
+    const chat = peers.get(p.from);
+    if (!chat) continue;
+    rows.push({
+      id: "connect:" + p.id,
+      workspaceId: ws,
+      agent: chat.provider === "Claude" ? "Claude" : "Codex",
+      where: chat.label,
+      since: p.at,
+      target: { kind: "tile", tileId: chat.tileId },
+      connect: { request: p.id, label: proposes(p), deadline: Number.MAX_SAFE_INTEGER },
+    });
+  }
+  const unread = new Set(unreadReports(items, [...peers.keys()].map((id) => ({ id })), seen).map((i) => i.id));
   for (const item of items) {
     const sender = peers.get(item.from);
+    if (reported(item)) {
+      // A report waits until the person opens it. It has no deadline, and
+      // either chat may be gone.
+      const worker = peers.get(item.to[0]);
+      const shown = worker ?? sender;
+      if (!shown || !unread.has(item.id)) continue;
+      rows.push({
+        id: "connect:" + item.id,
+        workspaceId: ws,
+        agent: shown.provider === "Claude" ? "Claude" : "Codex",
+        where: (worker?.label ?? GONE) + " → " + (sender?.label ?? GONE),
+        since: reportedAt(item),
+        target: { kind: "tile", tileId: shown.tileId },
+        connect: { request: item.id, label: REPORTS[item.status]!, deadline: Number.MAX_SAFE_INTEGER },
+      });
+      continue;
+    }
+    // The note that takes a report to the orchestrator is that same report.
+    if (item.report && unread.has(item.report.task)) continue;
     const deadline = item.deadline ?? item.created + 35 * 60_000;
     if (!sender || now < item.created || now >= deadline || item.to.some((p) => !peers.has(p))) continue;
     if (item.status !== "manual" && now - item.created < CONNECT_DELAY) continue;

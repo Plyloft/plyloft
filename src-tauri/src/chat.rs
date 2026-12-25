@@ -186,6 +186,8 @@ fn look_at_box(claude: &ClaudeProc) -> (bool, crate::pty_io::BoxLook) {
     })
 }
 
+/// It was read, and Claude's box hasn't shown it, nor is it known gone.
+const DRAFT_NOT_KNOWN: &str = "Plyloft can't tell yet whether what you typed is still in Claude's box. Try again in a few seconds.";
 /// The message would go out joined to it.
 const DRAFT_IN_TERMINAL: &str = "There is text of yours in Claude's box in the terminal, so nothing was sent. Send it or clear it there, then try again.";
 const NOT_AT_PROMPT: &str = "Claude isn't at its prompt right now (its screen shows something else); nothing was sent. Look at Claude's screen, or try again in a moment.";
@@ -1460,6 +1462,9 @@ impl ChatRegistry {
                 if !free {
                     return Err(NOT_AT_PROMPT.into());
                 }
+                if look.unproven {
+                    return Err(DRAFT_NOT_KNOWN.into());
+                }
                 if !look.known() || claude.sessions.busy(&claude.pty_id) {
                     return Err(crate::pty_io::PTY_BUSY.into());
                 }
@@ -1999,9 +2004,9 @@ impl ChatRegistry {
                 if improve_lane {
                     "Claude no longer has this session's earlier messages, so it starts a new session."
                 } else if left_behind {
-                    "Claude starts a new session, because the one before may not have taken the last message; Plyloft sends it the plan so far."
+                    "Claude starts a new session, because the one before may not have taken the last message; Plyloft sends it your request and where the plan stands."
                 } else if plan_lane {
-                    "Claude no longer has this session's earlier messages (its own record of them is gone), so it starts a new session; Plyloft sends it the plan so far."
+                    "Claude no longer has this session's earlier messages (its own record of them is gone), so it starts a new session; Plyloft sends it your request and where the plan stands."
                 } else {
                     "Claude no longer has this chat's earlier messages (its own record of them is gone), so it starts afresh; they are still shown here."
                 },

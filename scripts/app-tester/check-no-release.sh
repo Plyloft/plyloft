@@ -30,15 +30,7 @@ for f in src-tauri/tauri.conf.json src-tauri/tauri.release.conf.json src-tauri/t
   [ -f "$f" ] || continue
   if grep -n "scripts/rehearsal\|pretend-cli\|PLYLOFT_PRETEND" "$f" >/dev/null; then bad "$f mentions the rehearsal"; fi
 done
-# A Rust test may run it, from a `*_tests.rs` file named once, in a
-# `#[path]` right under `#[cfg(test)]` or `#[cfg(all(test, …))]`.
-while IFS= read -r f; do
-  m=$(basename "$f")
-  if [ "${m%_tests.rs}" != "$m" ] \
-    && [ "$(grep -rhF "\"$m\"" src-tauri/src --include='*.rs' | wc -l)" -eq 1 ] \
-    && grep -rhF -B1 "#[path = \"$m\"]" src-tauri/src --include='*.rs' | grep -qE '^#\[cfg\((all\()?test[,)]'; then continue; fi
-  bad "$f names the rehearsal's pretend CLI"
-done < <(git grep --untracked -lE "PLYLOFT_PRETEND|pretend-cli" -- src src-tauri || true)
+if git grep --untracked -q "PLYLOFT_PRETEND\|pretend-cli" -- src src-tauri; then bad "the app names the rehearsal's pretend CLI"; fi
 # Nor any file copied into the bundle, tracked or not.
 for d in src-tauri/resources src-tauri/binaries src-tauri/windows public; do
   [ -d "$d" ] || continue

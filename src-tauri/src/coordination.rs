@@ -283,6 +283,12 @@ impl CoordinationRegistry {
         self.inner.state.lock().clone()
     }
 
+    /// Reads the sessions without copying them. Nothing slow in `read`: a
+    /// session's start and end wait for it.
+    pub(crate) fn with_sessions<R>(&self, read: impl FnOnce(&[SessionRecord]) -> R) -> R {
+        read(&self.inner.state.lock().sessions)
+    }
+
     pub fn reserve(&self, intent: SpawnIntent) -> Result<SpawnReservation, String> {
         let session_id = self.begin(intent)?;
         Ok(SpawnReservation {

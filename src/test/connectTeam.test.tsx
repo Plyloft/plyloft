@@ -7,7 +7,9 @@ import { exchangeWaits, isOutstanding, nextStep, outstanding, summarizeWaits } f
 import type { ConnectAction, ConnectState, Edge, Item, Peer, StateBeat, TeamOffer } from "../lib/connectIpc";
 import { approvalLimits, chatState, orchestratorInstructions, taskInstructions } from "../lib/connectTeam";
 import { setPlatformForTests } from "../lib/platform";
-import { connectRows } from "../store/connectAttention";
+import { connectRows, useConnectAttention } from "../store/connectAttention";
+import { useConnectReports } from "../store/connectReports";
+import { openConnectRequest } from "../store/openWaitingSession";
 import { useConnectRestores } from "../store/connectRestore";
 import { resetCopiesListenerForTests } from "../store/copiesStore";
 import { useTiles } from "../store/tileStore";
@@ -51,24 +53,34 @@ const panel = (state: ConnectState, selected: string | null, extra = {}) => {
 afterEach(() => setPlatformForTests(null));
 
 describe("naming an orchestrator", () => {
-  it("ticks nothing, keeps existing links and confirms once", async () => {
-    const { p, user } = panel(room({ edges: [edge("d", "a", { topic: "Mine" })] }), "a");
+  it("has one tick per chat, keeps existing links and confirms once", async () => {
+    const { p, user } = panel(room({ edges: [edge("d", "a", { topic: "Mine" }), edge("a", "f")] }), "a");
     await user.click(screen.getByText("Make this the orchestrator"));
-    const chats = within(screen.getByRole("list", { name: "Chats to link" }));
-    const box = (name: string) => chats.getByRole<HTMLInputElement>("checkbox", { name });
-    expect(box("Tests").checked && box("Tests").disabled).toBe(true);
-    expect(box("Tests takes tasks").checked).toBe(false);
-    // On the control itself: WebKit passes over a name on a span in the label.
-    expect(box("Tests takes tasks").getAttribute("aria-label")).toBe("Tests takes tasks");
+    const chats = within(screen.getByRole("list", { name: "Chats that take tasks" }));
+    const box = (name: string) => chats.getByRole<HTMLInputElement>("checkbox", { name: new RegExp("^" + name) });
+    expect(chats.getAllByRole("checkbox")).toHaveLength(3);
+    // Linked already, and still not a chat that takes tasks.
+    expect(box("Tests").checked || box("Tests").disabled).toBe(false);
     expect(box("Docs").checked).toBe(false);
-    expect(chats.queryByRole("checkbox", { name: "Docs takes tasks" })).toBeNull();
-    await user.click(box("Tests takes tasks"));
+    await user.click(box("Tests"));
     await user.click(box("Docs"));
     await user.click(screen.getByRole("button", { name: "Make orchestrator and create 1 link" }));
     expect(p.act).toHaveBeenCalledTimes(1);
     expect(p.act).toHaveBeenCalledWith({
-      op: "orchestrate", id: "a", topic: "Team work", links: [{ id: "b", tasks: false }, { id: "d", tasks: true }],
+      op: "orchestrate", id: "a", topic: "Team work", links: [{ id: "b", tasks: true }, { id: "d", tasks: true }, { id: "f", tasks: false }],
     });
+  });
+
+  it("keeps the topic open while it is typed again", async () => {
+    const { user } = panel(room(), "a");
+    await user.click(screen.getByText("Make this the orchestrator"));
+    await user.click(screen.getByRole("checkbox", { name: /^Tests/ }));
+    await user.click(screen.getByText("Topic · Team work"));
+    const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Topic of the new links" });
+    await user.clear(field);
+    await user.type(field, "Ship");
+    expect(field.closest("details")!.open).toBe(true);
+    expect(field.value).toBe("Ship");
   });
 
   it("leaves out chats that can't join and refuses tasks on a one-way link", async () => {
@@ -78,7 +90,7 @@ describe("naming an orchestrator", () => {
     }), "a");
     await user.click(screen.getByText("Make this the orchestrator"));
     expect(screen.getByText("Not available now: Docs, Release.")).toBeTruthy();
-    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Tests takes tasks" }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: /^Tests/ }).disabled).toBe(true);
     expect(screen.getByRole("button", { name: "Make orchestrator" })).toBeTruthy();
   });
 
@@ -99,6 +111,8 @@ describe("naming an orchestrator", () => {
     expect(section.getByText(/Takes tasks: Tests\./)).toBeTruthy();
     expect(section.getByText("Not linked: Release.")).toBeTruthy();
     expect(section.getByRole("button", { name: "Copy orchestrator message" })).toBeTruthy();
+    // The one for every chat that takes tasks is here too, once.
+    expect(section.getAllByRole("button", { name: "Copy tasks message" })).toHaveLength(1);
     lead.unmount();
     panel(team(), "d");
     expect(screen.getByText("Takes tasks from Lead")).toBeTruthy();
@@ -113,14 +127,15 @@ describe("naming an orchestrator", () => {
       edges: [edge("a", "d", { tasksTo: "d" }), edge("d", "f", { tasksTo: "f" })] });
     panel(both, "d");
     expect(screen.getByText("Takes tasks from Lead")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Copy tasks message" })).toBeTruthy();
+    // Its own, and the one for the chats that take tasks from it.
+    expect(screen.getAllByRole("button", { name: "Copy tasks message" })).toHaveLength(2);
     expect(screen.getByRole("button", { name: "Copy orchestrator message" })).toBeTruthy();
   });
 
   it("says what unticking cancels and undoes the mark in two steps", async () => {
     const { p, user } = panel(team({ items: [task("accepted")] }), "a");
     await user.click(screen.getByRole("button", { name: "Choose chats…" }));
-    await user.click(screen.getByRole("checkbox", { name: "Tests takes tasks" }));
+    await user.click(screen.getByRole("checkbox", { name: /^Tests/ }));
     expect(screen.getByText("Saving cancels 1 open task for Tests.")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await user.click(screen.getByRole("button", { name: "Stop being the orchestrator…" }));
@@ -161,7 +176,7 @@ describe("naming an orchestrator", () => {
     }), "f");
     await user.click(screen.getByText("Make this another orchestrator"));
     expect(screen.queryByText(/no longer give tasks/)).toBeNull();
-    await user.click(screen.getByRole("checkbox", { name: "Lead takes tasks" }));
+    await user.click(screen.getByRole("checkbox", { name: /^Lead/ }));
     expect(screen.getByText("Lead will no longer give tasks to this chat. 1 open task is cancelled.")).toBeTruthy();
     expect(p.act).not.toHaveBeenCalled();
   });
@@ -169,7 +184,7 @@ describe("naming an orchestrator", () => {
   it("moves the focus into the step and back", async () => {
     const { user } = panel(team(), "a");
     await user.click(screen.getByRole("button", { name: "Choose chats…" }));
-    expect(screen.getByRole("list", { name: "Chats to link" }).contains(document.activeElement)).toBe(true);
+    expect(screen.getByRole("list", { name: "Chats that take tasks" }).contains(document.activeElement)).toBe(true);
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Choose chats…" }));
   });
@@ -347,18 +362,31 @@ describe("after a restart", () => {
     expect(screen.queryByText(/Claude chat/)).toBeNull();
   });
 
-  it("says that the role and tasks don't follow a Continue on", () => {
+  it("offers the role and the tasks of a Continue on as a press of their own", async () => {
     const tile = { id: "t", ptyId: "pty-a", status: "running" } as never;
-    useConnectRestores.setState({ byTile: { t: { workspaceId: "w", offerId: "o", account: null } } } as never);
+    const remember = () => useConnectRestores.setState({ byTile: { t: { workspaceId: "w", offerId: "o", account: null } } } as never);
     const link = { id: "l", counterpart: "d", outgoing: true, both: true, topic: "Team work" };
-    const show = (team: boolean) => renderUi(<ConnectRestore ws="w" tiles={[tile]} nodes={nodes} act={vi.fn()} busy={false}
-      state={room({ restores: [{ id: "o", source: "old", target: { id: "a" }, links: [link], team }] })} />);
-    const first = show(true);
-    expect(screen.getByText(/orchestrator role and who takes tasks don’t follow/)).toBeTruthy();
+    const send = vi.fn(async () => true);
+    const show = (offer: object, links = [link]) => {
+      remember();
+      return renderUi(<ConnectRestore ws="w" tiles={[tile]} nodes={nodes} act={send} busy={false}
+        state={room({ restores: [{ id: "o", source: "old", target: { id: "a" }, links, ...offer }] })} />);
+    };
+    const led = { orchestrator: true, role: "Lead dev" };
+    const first = show(led, [{ ...link, tasks: "counterpart" } as typeof link]);
+    expect(screen.getByText("Tests takes tasks from Lead")).toBeTruthy();
+    expect(screen.getByText(/Orchestrator\. Role: Lead dev\. .*Earlier tasks stay closed/)).toBeTruthy();
+    expect(send).not.toHaveBeenCalled();
+    await first.user.click(screen.getByRole("button", { name: "Restore links, role and tasks" }));
+    expect(send).toHaveBeenLastCalledWith({ op: "restoreLinks", id: "o", target: "a", team: true });
     first.unmount();
-    show(false);
-    expect(screen.getByText("Restore previous links?")).toBeTruthy();
-    expect(screen.queryByText(/don’t follow/)).toBeNull();
+    const second = show(led);
+    await second.user.click(screen.getByRole("button", { name: "Links only" }));
+    expect(send).toHaveBeenLastCalledWith({ op: "restoreLinks", id: "o", target: "a" });
+    second.unmount();
+    show({ orchestrator: false, role: null });
+    expect(screen.getByRole("button", { name: "Restore links" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /role and tasks/ })).toBeNull();
     useConnectRestores.setState({ byTile: {} });
   });
 });
@@ -431,5 +459,172 @@ describe("in Terminals", () => {
     const states = r.sent.find((a) => a.op === "states")!;
     expect(Object.keys(states).sort()).toEqual(["op", "states"]);
     expect(states).toEqual({ op: "states", states: { a: "unknown" } });
+  });
+
+  it("opens a report left by a team that has no orchestrator any more", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const tile = useTiles.getState().addClaudeTile(ws.id, ws.cwd, { label: "Tests", cliSessionId: "pty-d", account: "main" });
+    useTiles.getState().setPtyId(tile.id, "pty-d");
+    const report = (id: string, from: string, to: string) =>
+      task("completed", { id, from, to: [to], received: [to], progress: [{ stage: "completed", text: "All green " + id, at: 2, note: "n" }] });
+    const r = mount(room({ nodes: [peer("d")], edges: [], items: [report("r1", "a", "d"), report("r2", "a", "gone")] }));
+    r.tauri.allowUnhandled();
+    const button = () => screen.getByTitle("Coordinate terminal sessions in this workspace");
+    await r.user.click(button());
+    await pass(1500);
+    await r.user.click(screen.getByRole("button", { name: "Back to grid" }));
+    expect(button().textContent).toContain("1 report");
+    expect((useConnectAttention.getState().byWorkspace[ws.id] ?? []).map((x) => x.where)).toEqual(["Tests → A chat closed since"]);
+    await r.user.click(button());
+    await pass(0);
+    expect(screen.queryByRole("button", { name: /^Team/ })).toBeNull();
+    expect(screen.getByText("All green r1")).toBeTruthy();
+    expect(button().textContent).not.toContain("report");
+    expect(useConnectAttention.getState().byWorkspace[ws.id] ?? []).toEqual([]);
+    useConnectReports.setState({ seen: new Set() });
+  });
+
+  it("opens proposed cards only on a press, also from the Inbox, and keeps them on screen if the chat goes", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const tile = useTiles.getState().addClaudeTile(ws.id, ws.cwd, { label: "Lead", cliSessionId: "pty-a", account: "main" });
+    useTiles.getState().setPtyId(tile.id, "pty-a");
+    const proposals = [{ id: "plan", from: "a", at: 1, stage: "open" as const, cleaned: false,
+      cards: [{ id: "c1", title: "Fix the test", text: "How", area: null, created: false }] }];
+    const r = mount(room({ nodes: [peer("a", { orchestrator: true })], edges: [], proposals }));
+    r.tauri.allowUnhandled();
+    const button = () => screen.getByTitle("Coordinate terminal sessions in this workspace");
+    await r.user.click(button());
+    await pass(1500);
+    await r.user.click(screen.getByRole("button", { name: "Back to grid" }));
+    expect(button().textContent).toContain("1 proposal");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect((useConnectAttention.getState().byWorkspace[ws.id] ?? []).map((x) => x.connect.label)).toEqual(["Proposes 1 card"]);
+    act(() => openConnectRequest(ws.id, "plan"));
+    await pass(0);
+    expect(screen.getByRole("dialog", { name: "1 card proposed by Lead" })).toBeTruthy();
+    r.set({ proposals: [], nodes: [peer("a")] });
+    await pass(1500);
+    expect(within(screen.getByRole("dialog")).getByText(/Nothing was created/)).toBeTruthy();
+    expect(useConnectAttention.getState().byWorkspace[ws.id] ?? []).toEqual([]);
+    expect(r.tauri.callsOf("connect_cards_create")).toEqual([]);
+  });
+
+  it("keeps an open sheet, with what was typed, when the last chat closes", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const tile = useTiles.getState().addClaudeTile(ws.id, ws.cwd, { label: "Lead", cliSessionId: "pty-a", account: "main" });
+    useTiles.getState().setPtyId(tile.id, "pty-a");
+    const proposals = [{ id: "last", from: "a", at: 1, stage: "open" as const, cleaned: false,
+      cards: [{ id: "c1", title: "Fix the test", text: "How", area: null, created: false }] }];
+    const r = mount(room({ nodes: [peer("a", { orchestrator: true })], edges: [], proposals }));
+    r.tauri.allowUnhandled();
+    await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
+    await pass(1500);
+    await r.user.click(screen.getByRole("button", { name: "Back to grid" }));
+    act(() => openConnectRequest(ws.id, "last"));
+    await pass(0);
+    const text = () => within(screen.getByRole("dialog")).getByRole<HTMLTextAreaElement>("textbox", { name: "Text of card 1" });
+    await r.user.type(text(), " mine");
+    const field = text();
+    act(() => useTiles.setState((s) => ({ byWorkspace: { ...s.byWorkspace, [ws.id]: { ...s.byWorkspace[ws.id], tiles: [] } } })));
+    r.set({ proposals: [], nodes: [] });
+    await pass(1500);
+    expect(text()).toBe(field); // the same sheet, not another one
+    expect(text().value).toBe("How mine");
+    await r.user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("says when a proposal went away by itself, in the Inbox and in Connect, until it is dismissed", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const tile = useTiles.getState().addClaudeTile(ws.id, ws.cwd, { label: "Lead", cliSessionId: "pty-a", account: "main" });
+    useTiles.getState().setPtyId(tile.id, "pty-a");
+    const proposals = [{ id: "plan2", from: "a", at: 1, stage: "open" as const, cleaned: false,
+      cards: [{ id: "c1", title: "Fix the test", text: "How", area: null, created: false }] }];
+    const r = mount(room({ nodes: [peer("a", { orchestrator: true })], edges: [], proposals }));
+    r.tauri.allowUnhandled();
+    const rows = () => useConnectAttention.getState().byWorkspace[ws.id] ?? [];
+    await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
+    await pass(1500);
+    const lost = (extra = {}) => ({ id: "plan2", from: "a", name: null, provider: "Claude", at: 2, cards: 3, unverified: false, ...extra });
+    // Continue on: another chat in the same terminal.
+    act(() => useTiles.getState().setPtyId(tile.id, "pty-a2"));
+    r.set({ proposals: [], nodes: [peer("z", { pty: "pty-a2" })], lost: [lost()] });
+    await pass(1500);
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toMatchObject({ where: "Lead", target: { tileId: tile.id }, connect: { request: "plan2", label: "3 proposed cards are gone" } });
+    const note = () => screen.getByRole("status", { name: "A proposal is gone" });
+    expect(note().textContent).toContain("The chat “Lead” ended or was continued as a new one before you decided on 3 cards it proposed. They weren’t created. Ask the orchestrator for them again.");
+    await r.user.click(screen.getByRole("button", { name: "Back to grid" }));
+    act(() => openConnectRequest(ws.id, "plan2"));
+    await pass(0);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(note()).toBeTruthy();
+    r.set({ lost: [lost({ unverified: true, cards: 1, name: "Lead" })] });
+    await pass(1500);
+    expect(note().textContent).toContain("Plyloft couldn’t verify the chat “Lead” any more before you decided on 1 card it proposed. It wasn’t created. Ask the orchestrator for it again.");
+    await r.user.click(within(note()).getByRole("button", { name: "Dismiss" }));
+    expect(r.sent).toContainEqual({ op: "dismissProposal", id: "plan2" });
+    // A terminal the person closed leaves no row behind.
+    act(() => useTiles.setState((s) => ({ byWorkspace: { ...s.byWorkspace, [ws.id]: { ...s.byWorkspace[ws.id], tiles: [] } } })));
+    await pass(1500);
+    expect(rows()).toEqual([]);
+  });
+
+  it("counts a report once on the button, not again for the note that carries it", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    for (const [label, pty] of [["Lead", "pty-a"], ["Tests", "pty-d"]]) {
+      const tile = useTiles.getState().addClaudeTile(ws.id, ws.cwd, { label, cliSessionId: pty, account: "main" });
+      useTiles.getState().setPtyId(tile.id, pty);
+    }
+    const done = task("completed", { id: "r9", received: ["d"], progress: [{ stage: "completed", text: "All green", at: 2, note: "n9" }] });
+    const note = task("sent", { id: "n9", kind: "note", from: "d", to: ["a"], created: Date.now(), report: { task: "r9", state: "completed" } });
+    const other = task("sent", { id: "n8", kind: "note", from: "d", to: ["a"], created: Date.now() });
+    const r = mount(team({ nodes: [peer("a", { orchestrator: true }), peer("d")], edges: [edge("a", "d", { tasksTo: "d" })], items: [done, note] }));
+    r.tauri.allowUnhandled();
+    const button = () => screen.getByTitle("Coordinate terminal sessions in this workspace");
+    await r.user.click(button());
+    await pass(1500);
+    expect(button().textContent).toBe("Connect1 report");
+    r.set({ items: [done, note, other] });
+    await pass(1500);
+    expect(button().textContent).toBe("Connect (1)1 report");
+    useConnectReports.setState({ seen: new Set() });
+  });
+
+  it("opens a report from the Inbox and stops counting it, and reads folders only with the canvas on screen", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    for (const [label, pty] of [["Lead", "pty-a"], ["Tests", "pty-d"]]) {
+      const tile = useTiles.getState().addClaudeTile(ws.id, ws.cwd, { label, cliSessionId: pty, account: "main" });
+      useTiles.getState().setPtyId(tile.id, pty);
+    }
+    const rows = () => useConnectAttention.getState().byWorkspace[ws.id] ?? [];
+    const done = task("completed", { id: "r1", received: ["d"], progress: [{ stage: "completed", text: "All green", at: 2, note: "n" }] });
+    const r = mount(team({ nodes: [peer("a", { orchestrator: true }), peer("d")], edges: [edge("a", "d", { tasksTo: "d" })], items: [done] }));
+    r.tauri.allowUnhandled();
+    await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
+    await pass(1500);
+    await r.user.click(screen.getByRole("button", { name: "Back to grid" }));
+    expect(rows().map((x) => x.connect.label)).toEqual(["Reported completed"]);
+    const reads = () => r.tauri.callsOf("connect_team_facts").length;
+    act(() => openConnectRequest(ws.id, "r1"));
+    await pass(0);
+    expect(screen.getByText("All green")).toBeTruthy();
+    expect(rows()).toEqual([]);
+    expect(reads()).toBe(0);
+    await r.user.click(screen.getByRole("button", { name: /^Team/ }));
+    await pass(0);
+    expect(reads()).toBe(1);
+    // Back in the grid the panel stays mounted, and coming back reads again:
+    // while it was away nothing did.
+    await r.user.click(screen.getByRole("button", { name: "Back to grid" }));
+    await pass(1500);
+    expect(reads()).toBe(1);
+    useConnectReports.setState({ seen: new Set() });
   });
 });

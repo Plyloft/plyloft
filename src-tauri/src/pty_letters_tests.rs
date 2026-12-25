@@ -1,8 +1,9 @@
-//! The walk of 31e808b, end to end: a pretend Claude (`scripts/rehearsal`) in
-//! a real terminal, stopped while the person types, then reading again. A
-//! message for the Builder looks at the box as `builder_box_read` does, over
-//! and over, and is written as `builder_box_write` writes it: never joined to
-//! the letters, and in once, alone, when they are gone.
+//! The walk of 31e808b, end to end: a stand-in for Claude
+//! (`pty_letters_fake.cjs`) in a real terminal, stopped while the person types,
+//! then reading again. A message for the Builder looks at the box as
+//! `builder_box_read` does, over and over, and is written as
+//! `builder_box_write` writes it: never joined to the letters, and in once,
+//! alone, when they are gone.
 //!
 //! `PLY_LETTERS_ROUNDS=50` repeats it with other delays.
 
@@ -24,18 +25,11 @@ impl Pretend {
     /// it draws the screen as it was.
     fn start(draw_ms: u64) -> Self {
         let root = tempfile::tempdir().unwrap();
-        let control = root.path().join("control");
-        std::fs::create_dir_all(&control).unwrap();
-        std::fs::create_dir_all(root.path().join("claude")).unwrap();
-        std::fs::write(root.path().join("PRETEND-CLI-ROOT"), "").unwrap();
-        std::fs::write(control.join("draw-ms"), draw_ms.to_string()).unwrap();
         let pair = native_pty_system().openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 }).unwrap();
         let mut command = CommandBuilder::new("node");
-        command.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/rehearsal/pretend-cli.mjs"));
-        command.args(["claude", "--session-id", "s1"]);
-        command.env("PLYLOFT_PRETEND_CLI", "1");
-        command.env("PLYLOFT_PRETEND_ROOT", root.path());
-        command.env("CLAUDE_CONFIG_DIR", root.path().join("claude"));
+        command.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/src/pty_letters_fake.cjs"));
+        command.arg(root.path().join("sent"));
+        command.arg(draw_ms.to_string());
         command.cwd(root.path());
         let child = pair.slave.spawn_command(command).unwrap();
         drop(pair.slave);
@@ -79,12 +73,11 @@ impl Pretend {
     }
 
     fn log(&self) -> String {
-        std::fs::read_to_string(self.root.path().join("control/log.jsonl")).unwrap_or_default()
+        std::fs::read_to_string(self.root.path().join("sent")).unwrap_or_default()
     }
 
     fn submitted(&self) -> Vec<String> {
-        let events = self.log().lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()).collect::<Vec<_>>();
-        events.iter().filter(|e| e["event"] == "submitted").map(|e| e["text"].as_str().unwrap().to_string()).collect()
+        self.log().lines().map(|line| serde_json::from_str(line).unwrap()).collect()
     }
 
     fn signal(&self, signal: i32) {

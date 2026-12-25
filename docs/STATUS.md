@@ -86,6 +86,21 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - **This page.** The check after a release gives the line to write here, and the next preflight names a version that is out and still says it isn't.
 
 **Known limits.** The Mac app inside the automatic update carries no notarisation ticket of its own, because the update is packed before the ticket is attached: macOS asks Apple online. The installer carries it.
+## Unreleased — A team that starts in one place and shows its work
+
+**State.** In preparation, not released. Mac only, like the orchestrator.
+
+**What.**
+- **Start.** One tick for each chat that takes tasks. The orchestrator's details then hold both messages, the same tasks message for every chat, and say who is listening. Plyloft can open the chats that aren't listening yet side by side. You still send every message.
+- **Team.** A new view in Connect shows each chat's task, its state and since when, with what waits for you on top.
+- **Beside a report,** Plyloft says what it read by itself in the chat's folder: branch, commit, files changed since the chat got the task, and which other chats use the same folder. A chat that says it is done while no change was seen is easy to spot. The orchestrator can read the same facts.
+- **Inbox.** A task reported completed or blocked, or declined, waits there until you open it.
+- **Cards for the Board.** The orchestrator can propose up to 10 cards. You read them, change them, and only your press on Create makes them. Nothing starts. It can then read how those cards are going, and no others. On a GitHub board the sheet names the repository and who can read the issues, and creates nothing if the board changed since it opened. If the chat goes before you decide, the Inbox and Connect say so.
+- **Continue on.** One press brings back the links, the role and who takes tasks. Earlier tasks and delegations stay closed.
+
+**Known limits.** Plyloft reads only the folder the chat was opened in, without the files git ignores. It can't say who changed a file, and it doesn't see that you edited one yourself. Which reports you opened is forgotten when Plyloft quits, like the reports. A proposal of cards, and which cards came from it, are forgotten too: the cards stay.
+
+**Verification.** Automated checks only. Not walked yet.
 
 ## Unreleased — One stuck terminal no longer stops the others
 
@@ -99,11 +114,11 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - **Messages from Plyloft**, such as an answer passed on by Compare or a note to a Builder, aren't written into a terminal that still has something waiting. Nor after something you typed that its program hasn't read or shown yet, Up arrow and Tab included: a stopped Builder looked like an empty prompt, and the message went out joined to your letters. The card says that the message is waiting, and it goes once your text was shown and then sent or cleared, not as soon as the program draws something again. Text of yours in Claude's terminal also stops a message from a card's chat, which used to go out joined to it.
 - **Closing** a terminal, or quitting, drops what still waits for it: a program that takes its time to end receives nothing more, not even what the system already held for it on a Mac.
 - **Card chats.** If Claude stops reading before a whole message went in, Plyloft closes that session after 45 seconds, so the message can't arrive late, and asks you to send it again. A short message that Claude hasn't taken by then may still arrive: the chat says so under it.
-- **Plan with two AIs.** When Claude doesn't take a message in 45 seconds, Plyloft always closes that session. *Retry this turn* starts a new one and gives it the plan so far, so Claude never gets the message twice. The same holds when you quit before Claude, or Codex, took it. A Codex that starts a new conversation always gets the plan so far, and the plan says so.
+- **Plan with two AIs.** When Claude doesn't take a message in 45 seconds, Plyloft always closes that session. *Retry this turn* starts a new one and gives it your request, the latest plan and the latest critique, so Claude never gets the message twice. The same holds when you quit before Claude, or Codex, took it. A Codex that starts a new conversation always gets the same, and the plan says so.
 - **Text size.** Going back to a workspace, a terminal keeps its number of columns, so its program doesn't redraw twice, and letters no longer come back twice as wide for a moment.
 - **Working** in a tile's header no longer starts over when Compare is switched off just before you send to Codex.
 
-**Known limits.** Text can be 2 to 4% wider for up to a few tenths of a second when you come back to a workspace. After a refusal, a second Enter sends what was in the box before. A Codex chat whose program stays open but stops reading still waits until you close it. Codex can say *Working · 0s* for a moment when you empty its box or close its Recap. A terminal whose program reads whole lines can hold up what you type there for longer, never the other terminals. Zooming the window can still leave pieces of an earlier screen in Claude's scrollback. On Windows, a key that changes nothing on screen can keep a message waiting until the session shows something else. After a key that puts no text in the box, such as a Tab or the number that answers a question, a message can wait 10 seconds longer (30 on Windows). Not walked on Windows.
+**Known limits.** Text can be 2 to 4% wider for up to a few tenths of a second when you come back to a workspace. After a refusal, a second Enter sends what was in the box before. A Codex chat whose program stays open but stops reading still waits until you close it. Codex can say *Working · 0s* for a moment when you empty its box or close its Recap. A terminal whose program reads whole lines can hold up what you type there for longer, never the other terminals. Zooming the window can still leave pieces of an earlier screen in Claude's scrollback. On Windows, a key that changes nothing on screen can keep a message waiting until the session shows something else. After a key that puts no text in the box, such as a Tab or the number that answers a question, a message for a Builder can wait 10 seconds longer (30 on Windows); a card's chat, Compare and a tile's new name don't write in that time, and the chat asks you to try again. Not walked on Windows.
 
 **Verification.** Automated checks, and a walkthrough on a Mac on 2026-12-25 with a program that stops reading: the window kept answering and Cmd-Q took 0.2 seconds. A second one, with the orchestrator and the line for card checks joined in, passed 15 steps of 17; what it found about the words of a late message is fixed. A third walked closing with text still waiting and the new session of *Retry this turn*, and found the message joined to letters a stopped Builder hadn't shown. That fix is covered by automated checks only.
 

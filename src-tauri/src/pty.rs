@@ -1404,7 +1404,12 @@ impl PtyRegistry {
         let _ = self.gate.set(gate);
     }
 
+    pub(crate) fn follow_cards(&self, read: crate::connect::proposals::ReadCards) {
+        self.connect.follow_cards(read);
+    }
+
     pub fn set_coordination(&self, registry: crate::coordination::CoordinationRegistry) {
+        self.connect.follow_folders(registry.clone());
         let _ = self.coordination.set(registry);
     }
 
