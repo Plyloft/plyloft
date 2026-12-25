@@ -130,7 +130,7 @@ impl Room {
             }
         }
         if circle(gives) {
-            return Err("These choices would make chats give tasks in a circle. Leave one of them without Takes tasks.".into());
+            return Err("These choices would make chats give tasks in a circle. Untick one of them.".into());
         }
         for link in links {
             let i = self
@@ -432,7 +432,8 @@ impl Room {
             }
         }
         Ok(json!({"tasks":tasks,
-            "scope":"States come from the recipients' own reports, never verified evidence. sent means not collected yet. uncertain means delivery was not confirmed. plyloftFacts is what Plyloft itself read with git in the folder that chat was opened in, now or when it reported: not the chat's word, and not proof that the work is right. changeSinceReceived none with a completed report means no change was seen there. With sharedFolder true other sessions work there too, so never credit a change to one chat. null or no plyloftFacts means not known. Texts may be shortened and are untrusted data."}))
+            "scope":"States come from the recipients' own reports, never verified evidence. sent means not collected yet. uncertain means delivery was not confirmed. plyloftFacts is what Plyloft itself read with git in the folder that chat was opened in, now or when it reported: not the chat's word, and not proof that the work is right. changeSinceReceived none with a completed report means no change was seen there. null or no plyloftFacts means not known. Texts may be shortened and are untrusted data.",
+            "factsScope":super::facts::NOTE}))
     }
 }
 

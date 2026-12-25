@@ -179,6 +179,8 @@ fn a_report_stands_beside_what_was_seen_and_never_becomes_it() {
     assert_eq!(told["plyloftFacts"]["sharedFolder"], false);
     assert_eq!(told["plyloftFacts"]["branch"], "main");
     // The folder's name, never its path.
+    let all = hub.0.lock().get_mut("w").unwrap().tasks_view("a", &HashMap::new()).unwrap();
+    assert!(all["factsScope"].as_str().unwrap().contains("only AI sessions opened in Plyloft. Never credit"));
     assert!(!told.to_string().contains(&two.path().to_string_lossy().into_owned()));
     // The note the orchestrator receives has them too, apart from the text.
     let rooms = hub.0.lock();
@@ -234,4 +236,74 @@ fn sharing_is_not_known_without_a_record_and_only_the_worker_ends_its_task() {
     assert!(facts.for_agent()["sharedFolder"].is_null());
     // An idle room answers nothing.
     assert!(hub.facts("elsewhere", None).chats.is_empty());
+}
+
+/// Edits from before the task, seen by a reading the window made just then,
+/// are not the task's.
+#[test]
+fn a_reading_from_before_the_task_is_never_compared_with_it() {
+    let one = repo();
+    let (hub, _registry, _config) = hub([one.path(); 4]);
+    assert_eq!(hub.facts("w", None).chats["d"].changed, Some(0));
+    std::fs::write(one.path().join("b.txt"), "edited before").unwrap();
+    let key = task(&hub, "d");
+    assert_eq!(hub.facts("w", Some("a")).tasks[&key].change, Change::None);
+}
+
+#[test]
+fn a_reading_that_failed_is_tried_again_at_once() {
+    let one = repo();
+    let head = one.path().join(".git/HEAD");
+    let good = std::fs::read(&head).unwrap();
+    let (hub, _registry, _config) = hub([one.path(); 4]);
+    std::fs::write(&head, "broken").unwrap();
+    assert_eq!(hub.facts("w", None).chats["d"].git, None);
+    std::fs::write(&head, good).unwrap();
+    assert_eq!(hub.facts("w", None).chats["d"].git, Some(true));
+}
+
+/// git says only that another repository inside changed, not what in it.
+#[test]
+fn a_repository_inside_that_already_differed_is_not_called_unchanged() {
+    let (dir, other) = (repo(), repo());
+    let at = dir.path();
+    let from = other.path().to_string_lossy().into_owned();
+    run(at, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", &from, "sub"]);
+    run(at, &["commit", "-qm", "sub"]);
+    let since = |start: &Reading| compare(start, &read(at, until()), until());
+    let clean = read(at, until());
+    assert_eq!(since(&clean), (Change::None, Some(0)));
+    std::fs::write(at.join("sub/b.txt"), "before").unwrap();
+    // Seen, but there may be more than one file in it.
+    assert_eq!(since(&clean), (Change::Seen, None));
+    let start = read(at, until());
+    std::fs::write(at.join("sub/b.txt"), "after!").unwrap();
+    assert_eq!(since(&start), (Change::Unknown, None));
+    run(&at.join("sub"), &["checkout", "-q", "."]);
+    let nested = at.join("nested");
+    std::fs::create_dir(&nested).unwrap();
+    run(&nested, &["init", "-q"]);
+    std::fs::write(nested.join("x"), "1").unwrap();
+    let start = read(at, until());
+    std::fs::write(nested.join("x"), "2").unwrap();
+    assert_eq!(since(&start), (Change::Unknown, None));
+}
+
+#[test]
+fn reading_runs_no_program_the_repository_names() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = repo();
+    let (ran, hook) = (dir.path().join(".git/ran"), dir.path().join(".git/monitor"));
+    std::fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", ran.display())).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    run(dir.path(), &["config", "core.fsmonitor", &hook.to_string_lossy()]);
+    assert!(matches!(read(dir.path(), until()), Reading::Git(_)));
+    assert!(!ran.exists());
+}
+
+#[test]
+fn the_home_folder_gives_no_name_of_the_user() {
+    let home = crate::platform::home_dir().unwrap();
+    assert_eq!(last_part(&home), "home folder");
+    assert_eq!(last_part(&home.join("shop")), "shop");
 }

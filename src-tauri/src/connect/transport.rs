@@ -439,6 +439,7 @@ impl Binding {
                                 body["taskReport"] = json!(report);
                                 if let Some(facts) = &report.facts {
                                     body["plyloftFacts"] = facts.for_agent();
+                                    body["factsScope"] = json!(super::facts::NOTE);
                                 }
                             }
                             if item.kind == "task" {

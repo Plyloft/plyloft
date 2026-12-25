@@ -153,10 +153,15 @@ report `completed` or `blocked` it compares: no change, changed with a count,
 or not known. The result is frozen on the task (`Item.facts`) and on the note
 to the orchestrator. Git runs outside the room lock and off the main thread,
 only with commands that read (`GIT_OPTIONAL_LOCKS=0`), 3 seconds for one
-folder and 5 for a team, with an 8 second cache for the views. The window asks
+folder and 5 for a team, with an 8 second cache for the views (never a
+reading that began before the task's own first one, never one that failed).
+`core.fsmonitor` is off, so git runs no program the repository names to list
+changes; a configured `clean` filter (Git LFS) can still run, as with any
+`git status`. A repository inside the folder (a submodule or not) that
+differs hides what changes in it: then "no change" reads "not known". The window asks
 with `connect_team_facts`, only while the Team view is on screen. The folders
 other sessions use come from `CoordinationRegistry`, including those that
-ended while the task ran. `tasks` and the note carry them as `plyloftFacts`,
+ended while the task ran; other programs and the person aren't counted. `tasks` and the note carry them as `plyloftFacts`,
 apart from `untrustedReport`: the folder's name, never its path. They say what
 changed in a folder, never which chat changed it.
 A Continue on offer (`connect/restore.rs`) also remembers the mark, the role
