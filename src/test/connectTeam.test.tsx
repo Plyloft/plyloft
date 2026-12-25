@@ -195,6 +195,15 @@ describe("naming an orchestrator", () => {
     expect(title.getAttribute("aria-description")).toContain("Orchestrator · Claude · Main");
     expect(title.title).toContain("Claude · Main");
   });
+
+  it("stays short on the selected card while the canvas is zoomed out", async () => {
+    const { user } = renderUi(<ConnectGraph nodes={[node("a", "Lead", { orchestrator: true, sessionNumber: 1, account: "Main" }), node("d", "Tests")]} edges={[]}
+      selected="a" selectedEdge={null} onSelect={vi.fn()} onEdge={vi.fn()} onLink={vi.fn()} onFocus={vi.fn()} />);
+    const line = () => screen.getByRole("button", { name: "Select Lead" }).querySelector("small")!.textContent;
+    expect(line()).toBe("Orchestrator · Claude #1 · Main");
+    await user.dblClick(screen.getByRole("button", { name: "Zoom out" }));
+    expect(line()).toBe("Orchestrator #1");
+  });
 });
 
 describe("tasks", () => {

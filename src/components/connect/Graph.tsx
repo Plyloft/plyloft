@@ -1039,8 +1039,9 @@ export function ConnectGraph({
               selected === node.id ||
               chosenEdge?.from === node.id ||
               chosenEdge?.to === node.id;
-            // The mark leaves no room for the rest of the line on a small card.
-            const lead = node.orchestrator && !expanded;
+            // The mark leaves no room for the rest of the line on a small card,
+            // nor on the large one zoomed out, where the text grows instead.
+            const lead = node.orchestrator && (!expanded || overview);
             const summary = overview || lead ? [node.name, node.orchestrator && "Orchestrator", node.provider, node.account,
               node.status, node.activityHint, waitLabel || (node.detail !== node.status && node.detail)]
               .filter(Boolean).join(" · ") : undefined;
