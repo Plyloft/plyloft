@@ -171,7 +171,7 @@ never cut). Hidden and direction-changing characters and blank glyphs are remove
 (one variation selector or joiner at a time stays, where an emoji or a Persian
 word needs it), more than two empty lines in a row become two, and Plyloft's
 own issue marks are made plain text. The sheet shows every text whole. A
-proposal lives in the room, in memory, and
+proposal lives in the room and in `connect-work.json`, and
 goes when its chat closes, stops being an orchestrator, or Connect is turned
 off. When it goes without a press in Connect (the chat ended, Continue on, no
 longer verified) `Room.lost` keeps whose it was and how many cards weren't
@@ -207,6 +207,28 @@ first, so the chats it ends keep theirs. A resumed Claude's saved links follow
 it to its new ID. A muted chat comes back active. A failed write is retried apart with
 a growing wait, and once more at quit. A conversation open twice (one chat in the file, the linked tile's), a paused
 link and a link with GitHub conditions are never recreated by a guess.
+`connect/work.rs` keeps the tasks and proposals in `connect-work.json`,
+written by a thread of its own a moment after a change and once more at quit.
+At the next start they are a list (`Room.before`), never exchanges. Only
+`resumeTask` queues one again, under its own ID, with both conversations
+identified and the task route back. A file that is damaged or too large is set
+aside (`.unreadable-<ms>`), one from a newer version is left alone, and the
+projection says so (`trouble`). Consents, delegations, decisions and the
+permission to wake are not in it.
+
+**Listening and waking.** `connect/listening.rs` says until when each
+`receive` waits and when one was over (`waits`). `keepListening` ends a wait
+with a fixed answer that asks for the next call. `lib/connectListening.ts`
+derives the one line that Team, the Connect button and the Inbox share. After
+the end, the member's press types the chat's role message through
+`store/connectSend.ts`, with Compare's guards. `connect/waking.rs` holds the
+member's permission per orchestrator, in memory: a number of wakes and an end.
+While one is on, the window asks `connect_wake_next` every 5 seconds, proves
+the prompt empty (`promptFree`) and calls `connect_wake`, which gives no text.
+The room checks route, state, conversation and budget again under its lock,
+then queues the constant sentence (`PtyRegistry::queue_wake`), so a Pause comes
+either before or after it. Claude's session file is read right before. A Codex
+chat with an Enter that no Connect call followed is refused.
 
 After workspace opt-in on macOS, the tile preflight probes the selected
 CLI with a bounded version check. Each proof belongs to one workspace,
@@ -1152,6 +1174,8 @@ The navigation sidebar and mode-switched center are the current shell. `gridVisi
 │                                                            at the next change; one of a newer version is neither read
 │                                                            nor written. An entry goes with Turn off, Dismiss (what
 │                                                            wasn't recreated) and its workspace.
+├── connect-work.json                                Connect tasks and proposed cards (`connect/work.rs`): {version 1,
+│                                                    workspaces}; 1 MiB, 30 days
 ├── projects/<ws>/copies.json                        1.173.0 A2  {schemaVersion 1, copies[{ id copy-<short8>, name,
 │                                                            branch plyloft/copy-…, path, baseBranch, baseCommit,
 │                                                            baseSource?, baseNote?, createdAt, state active|trashed,

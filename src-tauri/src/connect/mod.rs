@@ -1,4 +1,6 @@
-//! Workspace-local coordination. No PTY writer, command runner or persisted transcript.
+//! Workspace-local coordination. No command runner. Messages are never saved;
+//! tasks and proposals are (`work`). The only words written to a terminal are
+//! the constants of `wake` and `waking`.
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};

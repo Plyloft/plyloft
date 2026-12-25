@@ -2276,8 +2276,12 @@ follow the project you're in, not your first card's.
   the bar above them. Then send **Copy orchestrator message** in the
   orchestrator. A chat that takes tasks waits for them
   in an open turn, which uses your plan. After 35 minutes with nothing new it
-  stops listening and says so. That is a normal end: send the same message
-  again to restart it, in the orchestrator too. Its own permission prompts
+  stops listening. That is a normal end. **Waits for you**, the **Connect**
+  button and the Inbox say it five minutes before and after. **Keep
+  listening** starts the waits again with nothing typed. **Start listening**
+  types each chat’s own message again and sends it, for the whole team at
+  once, only where the prompt is empty. A chat it leaves alone is named, with
+  the reason. **Not now** puts it away. Its own permission prompts
   still apply, and you answer them in its terminal.
   The orchestrator sees whether each linked chat is working, on your turn,
   asking you something or at its usage limit. It gets that one word, never
@@ -2306,6 +2310,18 @@ follow the project you're in, not your first card's.
   opened in Plyloft are counted as sharing a folder. **Not known** means
   that Plyloft couldn’t read it. The orchestrator can read the same facts,
   without the folder’s path. They don’t prove that the work is right.
+- **Wake stopped chats**, in **Team**, is off until you allow it. Choose how
+  many times (3, 6 or 12) and for how long (1, 4 or 8 hours), then **Allow**.
+  When a task waits for a chat that stopped, or a report waits for the
+  orchestrator, Plyloft types one fixed sentence there and sends it. It does
+  that only at an empty prompt, in the same conversation, and never while a
+  chat of the team asks you something. Each time uses your plan. It ends with
+  the last wake, the time, **Stop**, a pause, a chat at its usage limit, or
+  when Plyloft quits. Only you can allow it again.
+- **After a report.** Under a task reported completed in **Messages**, **Ask
+  for a review** opens a review request already filled in. Check it and send
+  it yourself. **Run the checks** is there when the chat works in a card’s own
+  copy. Plyloft runs checks only for a card, so otherwise ask the chat.
 - **Cards for the Board.** Ask the orchestrator to split work into cards. It
   proposes up to 10 at a time, and nothing is created yet: **Waits for you**
   and the Inbox say **Proposes 3 cards**. Choose **Review**, read each text,
@@ -2322,7 +2338,9 @@ follow the project you're in, not your first card's.
   more, the Inbox and Connect say that the cards weren’t created. Ask the
   orchestrator again. The orchestrator can then read how
   these cards are going, and no others on the Board. After Plyloft restarts
-  the cards stay, but the orchestrator no longer follows them.
+  a proposal you hadn’t decided on is still there to review, and the
+  orchestrator follows its cards again once the same conversation is open and
+  is the orchestrator.
 - **Messages** lists each task with its state: queued, received, working on
   it, reported completed or blocked, or declined. States and reports are the
   chat’s own word, so check the work that matters. **Cancel task** closes a
@@ -2344,7 +2362,13 @@ follow the project you're in, not your first card's.
   message** and send it in the chat. It counts once it has answered. A chat
   that isn’t open shows the name you gave it with the pencil, if it has one.
   Links to chats still missing stay on
-  offer. Earlier messages, tasks and delegations never come back. A paused
+  offer. Earlier messages and delegations never come back.
+  **From last time** lists the tasks: the ones that were open read **To
+  resume**, with the last thing the chat said. Nothing is sent again by
+  itself. **Resume** needs both chats open and their link recreated. It gives
+  the task to the same chat once more and says that it may have begun already.
+  Tasks are kept for 30 days. If their file can’t be read, Plyloft says so and
+  keeps it; your links aren’t affected. A paused
   link and one with GitHub prerequisites are named but not recreated: create
   them again yourself. What you take back stays taken back, also in the links
   still on offer. Closing or restarting a chat’s terminal while Plyloft is open
