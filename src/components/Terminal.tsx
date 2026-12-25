@@ -76,6 +76,8 @@ import { effectiveCenterMode, useUi } from "../store/uiStore";
 import { MAIN_ACCOUNT_ID } from "../lib/claudeAccountNames";
 import { usagePromptClear, weeklyUsageWatcher } from "../lib/claudeWeeklyUsage";
 import { useClaudeAccounts } from "../store/claudeAccountsStore";
+import { screenQuestion } from "../lib/questionText";
+import { registerQuestionReader } from "../store/questionReaders";
 import { codexResumePickerOpen, codexScreenFacts, liveScreenFacts, noteTileInput, registerTileScreen, registerTileSelection, screenShape } from "../lib/tileScreen";
 import { inputRowCells } from "../lib/inputRow";
 import { welcomeOnly } from "../lib/freshClaude";
@@ -653,6 +655,8 @@ export function Terminal({
     // here).
     const unregisterSelection =
       screenTileId && vendor ? registerTileSelection(screenTileId, () => (term.hasSelection() ? term.getSelection() : "")) : null;
+    const unregisterQuestion =
+      screenTileId && vendor ? registerQuestionReader(`tile:${screenTileId}`, () => screenQuestion(vendor, screenRows(term))) : null;
     const statusCheck = vendor === "codex" ? codexStatusCheck() : null;
     const PROMPT_BOX_SETTLE_MS = 700;
     const PROMPT_BOX_TAIL_ROWS = 20;
@@ -1197,6 +1201,7 @@ export function Terminal({
       dictation?.dispose();
       unregisterScreen?.();
       unregisterSelection?.();
+      unregisterQuestion?.();
       unsubCompare?.();
       term.textarea?.removeEventListener("blur", onDictationBlur);
       if (promptBoxTimer) clearTimeout(promptBoxTimer);

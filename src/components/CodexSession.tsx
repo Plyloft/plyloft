@@ -1,3 +1,4 @@
+import { registerQuestionReader } from "../store/questionReaders";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SESSION_WORDS } from "../lib/deliveryWords";
 import {
@@ -706,6 +707,16 @@ export function CodexSession({ sessionId, workspaceId, cwd }: Props) {
   const approvalCopy = useMemo(
     () => (activeApproval ? codexApprovalSummary(activeApproval) : null),
     [activeApproval],
+  );
+
+  // 1.186.0: the Inbox shows what waits for the OK, in Codex's own words.
+  useEffect(
+    () =>
+      registerQuestionReader(`tile:${sessionId}`, () =>
+        // A request that says nothing in words is its raw fields: not shown.
+        approvalCopy?.detail && !approvalCopy.detail.startsWith("{") ? approvalCopy.detail : null,
+      ),
+    [sessionId, approvalCopy],
   );
 
   const answerApproval = useCallback(

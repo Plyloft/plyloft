@@ -13,6 +13,11 @@ import { SEE_THE_REVIEW_LABEL } from "../lib/reviewSection";
 import { OPEN_SESSION, OPEN_THE_BUILDER, openWaitingSession } from "../store/openWaitingSession";
 import { usePageVisible } from "../hooks/usePageVisible";
 import { useNeedsYou, useNow } from "../hooks/useNeedsYou";
+import { SESSION_WORDS } from "../lib/deliveryWords";
+import { builderWaitingKey } from "../lib/builderWaiting";
+import { laneKey } from "../lib/buildBoth";
+import { askedInWords, askedOnCard } from "../lib/questionText";
+import { questionTextOf } from "../store/questionReaders";
 import { waitingWords, type WaitingSession } from "../lib/needsYou";
 import { onKanbanChanged, openWebLink, type InboxEvent, type KanbanCard, type PendingBranchCleanup } from "../ipc";
 import { useBranchCleanup } from "../store/branchCleanupStore";
@@ -166,6 +171,9 @@ function dotOf(ev: InboxEvent): InboxItem["dot"] {
 
 function waitingItem(s: WaitingSession, workspaceName: string, limitAccountName: string | null = null): InboxItem {
   const words = waitingWords(s, limitAccountName);
+  // 1.186.0: what a tile asks, read from its screen now (never kept).
+  const asks = s.target.kind === "tile" && !s.connect && s.question == null && s.episode == null;
+  const question = asks ? questionTextOf(s.id) : null;
   return {
     id: s.id,
     // P3 walk: a tile asking (trust, a limit, bypass) has the amber a card
@@ -173,7 +181,7 @@ function waitingItem(s: WaitingSession, workspaceName: string, limitAccountName:
     dot: s.target.kind === "tile" && s.question ? "aborted" : "empty",
     workspaceName,
     title: words.title,
-    detail: words.detail,
+    detail: question ? askedInWords(question, s.where) : words.detail,
     at: s.since,
     // 1.172.0 D2: a card's press has the card's names — Open the Builder
     // (or, while it plans, Open the conversation); a tile's is Open session.
@@ -192,6 +200,12 @@ function waitingItem(s: WaitingSession, workspaceName: string, limitAccountName:
     seen: s.muted != null,
     open: () => openWaitingSession(s),
   };
+}
+
+/** A card's row with the question its Builder asks, when it can be read. */
+function withCardQuestion(detail: string | null, sessionId: string): string | null {
+  const question = questionTextOf(sessionId);
+  return question ? askedOnCard(detail, SESSION_WORDS.asks, question) : detail;
 }
 
 /** N18: the card-branch cleanup's questions for one workspace — the archived
@@ -616,7 +630,11 @@ export function InboxPanel() {
           const press = boardNextPress(p);
           const asCard =
             s.question == null
-              ? { title: card.title, detail: p.headline, ...(press ? { action: press } : {}) }
+              ? {
+                  title: card.title,
+                  detail: s.session === "question" ? withCardQuestion(p.headline, s.id) : p.headline,
+                  ...(press ? { action: press } : {}),
+                }
               : {};
           return cardSessionWords(p, undefined)
             ? { ...item, ...asCard, workspaceName, rule: p.rule, dot: cardDot(p) }
@@ -681,7 +699,13 @@ export function InboxPanel() {
         continue;
       }
       const p = presentOf(card);
-      map[group].push({ ...item, ...paused, workspaceName: chipOf(item, ev.workspaceId, card), rule: p.rule, dot: cardDot(p) });
+      // A Builder that asks while its card's row says something else.
+      const asking = builderWaiting[builderWaitingKey(ev.workspaceId, card.id)];
+      const detail =
+        group === "needs_you" && asking?.state === "question" && asking.releaseAt == null
+          ? withCardQuestion(item.detail, `builder:${asking.lane ? laneKey(card.id, asking.lane) : card.id}`)
+          : item.detail;
+      map[group].push({ ...item, ...paused, detail, workspaceName: chipOf(item, ev.workspaceId, card), rule: p.rule, dot: cardDot(p) });
     }
     // F1 (BI-10): a failure comes first in Needs you (stable otherwise).
     // A5 (scene 1): then Merge, then Ship it — the order says where to start.
@@ -690,7 +714,7 @@ export function InboxPanel() {
     // workspace; it opens the Board, where each card has its Resume.
     map.on_hold = groupPaused(map.on_hold);
     return map;
-  }, [feed, open, waiting, workspaces, boards, licensed, fixSent, cleanupPending, cleanupBusy, presentOf, merging, runMerge, updating, runUpToDate, areaViews, accountRows]);
+  }, [feed, open, waiting, workspaces, boards, licensed, fixSent, cleanupPending, cleanupBusy, presentOf, builderWaiting, merging, runMerge, updating, runUpToDate, areaViews, accountRows]);
 
   // F1: Clear the news takes only the news rows; what needs you stays.
   const newsIds = newsRowIds(feed?.events ?? []);
