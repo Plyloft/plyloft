@@ -95,7 +95,7 @@ describe("⌘K finds sessions and other projects' cards", () => {
     expect(useWorkspaces.getState().activeId).toBe("a");
   });
 
-  it("a late card that leads the list leaves the row that was chosen chosen", async () => {
+  it.each([false, true])("a late card takes the choice from the way to search deeper only, and not once you moved (%s)", async (moved) => {
     let answer = () => {};
     tauri().fixture("kanban_load", (async ({ workspaceId }: { workspaceId: string }) => {
       await new Promise<void>((done) => (answer = done));
@@ -103,12 +103,13 @@ describe("⌘K finds sessions and other projects' cards", () => {
     }) as never);
     const r = await palette("#42");
     const chosen = () => screen.getAllByRole("option", { selected: true })[0].textContent;
+    expect(chosen()).toContain("in files");
+    if (moved) await r.user.keyboard("{ArrowDown}");
     const before = chosen();
     act(() => answer());
     await waitFor(() => expect(options()[0]).toContain("Project c · #42"));
-    expect(chosen()).toBe(before);
-    await r.user.keyboard("{ArrowUp}");
-    expect(chosen()).toContain("Project c · #42");
+    if (moved) expect(chosen()).toBe(before);
+    else await waitFor(() => expect(chosen()).toContain("Project c · #42"));
   });
 
   it("reads no board before something is typed", async () => {

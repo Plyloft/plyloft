@@ -174,7 +174,7 @@ export function CommandPalette({
   };
   const [query, setQuery] = useState("");
   /** The chosen row, by id: its place moves when rows are added above it. */
-  const [chosen, setChosen] = useState<{ id: string | null; index: number }>({ id: null, index: 0 });
+  const [chosen, setChosen] = useState<{ id: string | null; index: number; byHand?: boolean }>({ id: null, index: 0 });
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
@@ -859,9 +859,9 @@ export function CommandPalette({
   const listed = scope === "commands" || scope === "files";
   const at = chosen.id === null ? -1 : items.findIndex((x) => x.id === chosen.id);
   const active = at >= 0 ? at : Math.min(chosen.index, Math.max(0, items.length - 1));
-  const setActive = (index: number) => {
+  const setActive = (index: number, byHand = false) => {
     const id = items[index]?.id ?? null;
-    setChosen((c) => (c.id === id && c.index === index ? c : { id, index }));
+    setChosen((c) => (c.id === id && c.index === index && !!c.byHand === byHand ? c : { id, index, byHand }));
   };
 
   // Windows walk of block 6: a new query starts at its best match, wherever
@@ -873,8 +873,10 @@ export function CommandPalette({
 
   // 1.186.0: what is read late (other projects' cards, file names) adds rows,
   // and the chosen one stays chosen: Enter never runs a row that came under
-  // it. Gone from the list, the one in its place is.
+  // it. Gone from the list, the one in its place is. Only "Search … in files",
+  // there because nothing had matched yet, gives way to the first match.
   useEffect(() => {
+    if (!chosen.byHand && chosen.id?.startsWith("jump:") && !items[0]?.id.startsWith("jump:")) return setActive(0);
     if (chosen.id === null || !items.some((x) => x.id === chosen.id)) setActive(Math.min(chosen.index, Math.max(0, items.length - 1)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items]);
@@ -912,11 +914,11 @@ export function CommandPalette({
       if (e.key === "ArrowDown") {
         e.preventDefault();
         e.stopPropagation();
-        setActive(Math.min(items.length - 1, active + 1));
+        setActive(Math.min(items.length - 1, active + 1), true);
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
         e.stopPropagation();
-        setActive(Math.max(0, active - 1));
+        setActive(Math.max(0, active - 1), true);
       } else if (e.key === "Enter") {
         e.preventDefault();
         e.stopPropagation();
@@ -980,7 +982,7 @@ export function CommandPalette({
                 className={`palette-item${i === active ? " active" : ""}`}
                 // A list redrawn under a pointer that hasn't moved must not take
                 // the selection from the query's best match (Enter would run it).
-                onMouseMove={() => setActive(i)}
+                onMouseMove={() => setActive(i, true)}
                 onClick={() => runItem(item)}
               >
                 <span className="palette-item-main">
