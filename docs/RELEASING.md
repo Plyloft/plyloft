@@ -303,9 +303,16 @@ changelog that isn't published yet is a `⚠`, and so is a `docs/STATUS.md`
 that still calls the version unreleased: it prints the line to write there.
 The next preflight repeats that reminder.
 
-The app inside the update archive (`Plyloft.app.tar.gz`) carries no notarisation
-ticket of its own: Tauri packs it before `release.sh` attaches the ticket, so
-macOS asks Apple online. The DMG carries its ticket.
+From 1.187.0 the app inside the update archive (`Plyloft.app.tar.gz`) carries
+its notarisation ticket, as the DMG does, so a Mac that updates needn't ask
+Apple online. Tauri packs and signs the archive before Apple has seen the app:
+once the ticket is attached, `release.sh` packs it again and signs it again
+with the updater key (`scripts/lib/update-archive.sh`; the password typed at
+the start is enough). It checks the new signature against the app's public key.
+If the ticket, the packing or the signature fails, the release stops with
+"Nothing was published."; `--publish-only` then refuses the archive the build
+had left, because it has no ticket. `release-verify.sh` says `✗` for an update
+without a ticket, and `▸` for a version before 1.187.0.
 
 The detailed sections
 below are the reference for what these scripts do. The shared checks live in
@@ -382,7 +389,8 @@ It runs, in order: preflight → build and Developer-ID-sign the target-triple
 `createUpdaterArtifacts` true and sets the signing identity + entitlements) →
 verify the nested sidecar's executable bit, protocol marker, and exact signing
 identity in both `Plyloft.app` and the updater archive → `codesign --verify` →
-`notarytool submit --wait` → `stapler staple` → generate `latest.json` (Tauri v2
+`notarytool submit --wait` → `stapler staple` (DMG and app) → pack and sign the
+update archive again, now with the ticket → check it → generate `latest.json` (Tauri v2
 format, the `.sig` contents inlined as the `signature`) → `gh release create
 v<X.Y.Z>` on `MatteoB-adv/ply-releases` with the `.dmg` + `Plyloft.app.tar.gz` +
 `latest.json`, marked `--latest`. Re-running clobbers a tag's assets idempotently.
@@ -568,7 +576,8 @@ RELEASE_NOTES="Plyloft X.Y.Z — …" ./scripts/release.sh --publish-only
 notary profile, the keychain identity or the updater-key password. It checks
 that this version's DMG, `Plyloft.app.tar.gz` and `.sig` exist, the archive's
 version, the nested `ply-mcp` (protocol marker, signed by the configured
-identity), `stapler validate` and `spctl` on the DMG. Then it regenerates
+identity), the archive's updater signature and notarisation ticket, `stapler
+validate` and `spctl` on the DMG. Then it regenerates
 `latest.json` (keeping the tag's other platforms of the same version, as
 above) and publishes, taking the `--clobber` path if the tag already
 exists. If an artifact is missing or of another version, it stops, names the
