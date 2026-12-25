@@ -42,6 +42,7 @@ export type AwayKind =
   | "asked"
   | "limit"
   | "unsent"
+  | "unsentMaybe"
   | "checksFailed"
   | "reviewFailed"
   | "runFailed"
@@ -58,6 +59,7 @@ const WORDS: Record<AwayKind, string> = {
   asked: "Stopped on a question",
   limit: "Stopped at the usage limit",
   unsent: "A message wasn't sent",
+  unsentMaybe: "A message may not have arrived",
   checksFailed: "Checks failed",
   reviewFailed: "The review didn't finish",
   runFailed: "The run failed",
@@ -70,7 +72,7 @@ const WORDS: Record<AwayKind, string> = {
   runDone: "The run finished",
 };
 const ORDER = Object.keys(WORDS) as AwayKind[];
-const FIRST = new Set<AwayKind>(["asked", "limit", "unsent", "checksFailed", "reviewFailed", "runFailed", "changes", "reviewIncomplete"]);
+const FIRST = new Set<AwayKind>(["asked", "limit", "unsent", "unsentMaybe", "checksFailed", "reviewFailed", "runFailed", "changes", "reviewIncomplete"]);
 
 export type AwayTarget = { kind: "card"; cardId: string } | { kind: "tile"; tileId: string } | { kind: "run"; runId: string };
 export type AwayEvent = { workspaceId: string; target: AwayTarget; title: string; what: AwayKind; at: number };
