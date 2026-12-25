@@ -1241,6 +1241,13 @@ fn finalize_fail(
     job: &VerifyJob,
     reason: String,
 ) {
+    // 1.186.0: quitting kills the steps, and a step killed reads as failed.
+    // Nothing is known of the work: the card reads as not checked at the next
+    // launch (`settled_status`), as after a crash.
+    if STEP_GROUPS.is_shutting_down() {
+        log::info!("verify {}: stopped by the quit, no result saved", job.verify_run_id);
+        return;
+    }
     let steps = {
         let mut i = inner.lock();
         if let Some(active) = i.active_mut(&job.verify_run_id) {
@@ -2586,6 +2593,25 @@ mod tests {
         assert_eq!(source.matches("app.emit(\"verify://done\"").count(), 1);
         let body = source.split("fn emit_done(").nth(1).unwrap();
         assert!(body.find("emit_kanban_changed(").unwrap() < body.find("verify://done").unwrap());
+    }
+
+    /// 1.186.0: the quit kills the steps, and that isn't "The checks failed":
+    /// not on the card, not told to the Builder, not posted anywhere.
+    #[cfg(unix)]
+    #[test]
+    fn checks_the_quit_killed_save_no_result() {
+        let source = include_str!("verify.rs").split("mod tests").next().unwrap();
+        let body = source.split("fn finalize_fail(").nth(1).unwrap();
+        let guard = body.find("STEP_GROUPS.is_shutting_down()").unwrap();
+        assert!(guard < body.find("post_outcome_if_requested(").unwrap());
+        assert!(guard < body.find("persist_outcome(").unwrap());
+        // The flag is up before the step's end can be read.
+        let groups = crate::worktrees::FetchRegistry::refusing_with("quitting");
+        let mut cmd = std::process::Command::new("/bin/sleep");
+        std::os::unix::process::CommandExt::process_group(cmd.arg("30"), 0);
+        let (mut child, _group) = groups.spawn(&mut cmd).unwrap();
+        assert_eq!(groups.shutdown(), 1);
+        assert!(!child.wait().unwrap().success() && groups.is_shutting_down());
     }
 
     /// The first run's result, with the card's second in line (or just

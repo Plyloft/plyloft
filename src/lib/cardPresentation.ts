@@ -416,6 +416,8 @@ export type SessionFacts = {
 /** SL-6: the two builds' live sessions, for the Now sentence while both build. */
 export type BothLaneFacts = {
   live: { a: LiveSession | null; b: LiveSession | null };
+  /** Plyloft can't tell what that build's session is doing. */
+  notKnown?: { a: boolean; b: boolean };
   sentAt: { a: number | null; b: number | null };
   submittedAt: { a: number | null; b: number | null };
 };
@@ -767,6 +769,7 @@ export function presentCard(saved: KanbanCard, live: CardLive): CardPresentation
           helper: bothLanesActorWords({
             card,
             live: live.both?.live ?? { a: null, b: null },
+            notKnown: live.both?.notKnown,
             sentAt: live.both?.sentAt ?? { a: null, b: null },
             submittedAt: live.both?.submittedAt ?? { a: null, b: null },
             now: live.now,

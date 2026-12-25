@@ -2132,6 +2132,10 @@ pub fn workspace_delete(
     rounds.forget_workspace(&id);
     // Its Connect links kept for the next launch.
     ptys.connect.forget_workspace(&id);
+    // Plyloft's messages its cards' sessions never took.
+    if let Err(e) = crate::held_messages::forget_workspace(&store.config_dir, &id) {
+        log::warn!("held messages: cleanup for deleted workspace {id} failed: {e}");
+    }
     // Its card chats: sessions ended, records, attachments and chat folders
     // removed (on a thread of their own; nothing is stored for it again).
     let _ = chats.forget_workspace(&id);

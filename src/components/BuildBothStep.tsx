@@ -25,6 +25,7 @@ import {
 import { DiffFiles } from "./CardReviewPanel";
 import { shownLaneKey, useBuildBoth } from "../store/buildBothStore";
 import { useBuilder } from "../store/builderStore";
+import { seenBuilders, useHiddenBuilders } from "../store/sessionStates";
 import { actorStateWords, laneActor, type ActorWords } from "../lib/sessionActor";
 import { TRUST_LABEL, trustHelper } from "../lib/trustQuestion";
 import { sessionBlockHeadline, sessionBlockSentence } from "../lib/sessionBlock";
@@ -52,16 +53,19 @@ async function finishLane(workspaceId: string, cardId: string, lane: BuildLaneId
 }
 
 function useLaneActors(card: KanbanCard): Record<BuildLaneId, ActorWords> {
-  const liveA = useBuilder((s) => s.byCard[laneKey(card.id, "a")]) ?? null;
-  const liveB = useBuilder((s) => s.byCard[laneKey(card.id, "b")]) ?? null;
+  const byCard = useBuilder((s) => s.byCard);
+  // The build not shown here is read off its screen.
+  const seen = seenBuilders(byCard, useHiddenBuilders((s) => s.byKey));
+  const liveA = seen[laneKey(card.id, "a")] ?? null;
+  const liveB = seen[laneKey(card.id, "b")] ?? null;
   const sentA = useBuilder((s) => s.sentAt[laneKey(card.id, "a")] ?? null);
   const sentB = useBuilder((s) => s.sentAt[laneKey(card.id, "b")] ?? null);
   const submitA = useBuilder((s) => s.submittedAt[laneKey(card.id, "a")] ?? null);
   const submitB = useBuilder((s) => s.submittedAt[laneKey(card.id, "b")] ?? null);
   const now = Date.now();
   return {
-    a: laneActor({ card, lane: "a", live: liveA, sentAt: sentA, submittedAt: submitA, now }),
-    b: laneActor({ card, lane: "b", live: liveB, sentAt: sentB, submittedAt: submitB, now }),
+    a: laneActor({ card, lane: "a", live: liveA, notKnown: !liveA, sentAt: sentA, submittedAt: submitA, now }),
+    b: laneActor({ card, lane: "b", live: liveB, notKnown: !liveB, sentAt: sentB, submittedAt: submitB, now }),
   };
 }
 

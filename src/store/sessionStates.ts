@@ -15,14 +15,17 @@ import { liveBuilderSessionState } from "../lib/cardLifecycle";
 import { liveSessionPty, tileTurnEpisode, type WaitingTileInput } from "../lib/needsYou";
 import {
   hiddenBuilderState,
+  turnSeenOver,
   runtimeAs,
   shownBuilderState,
+  type ProvenTurn,
   type SessionFactsNow,
   type SessionState,
 } from "../lib/sessionState";
 import {
   builderScreenOf,
   builderScreens,
+  builderScreensReadAt,
   builderScreensReadFailing,
   isBuilderObserved,
   useBuilder,
@@ -34,7 +37,15 @@ import { sessionQuitState } from "./quitGuardStore";
 import { useTiles } from "./tileStore";
 import { useTileSeen } from "./tileSeenStore";
 
-type Hidden = { state: SessionState; runtime: BuilderRuntime | null };
+type Hidden = {
+  ptyId: string;
+  state: SessionState;
+  runtime: BuilderRuntime | null;
+  /** The last turn proven over, and the content it was read on: kept while
+   *  nothing can be read, so a session read again is not news. */
+  turn: ProvenTurn | null;
+  mark: number | null;
+};
 
 /** The Builders no terminal of this window shows, by session key. */
 export const useHiddenBuilders = create<{ byKey: Readonly<Record<string, Hidden>> }>(() => ({ byKey: {} }));
@@ -80,31 +91,36 @@ function runtimeOf(key: string, vendor: string): BuilderRuntime | null {
 
 const same = (a: SessionState, b: SessionState) => a.kind === b.kind && a.since === b.since && a.question === b.question;
 
-/** When the screens were last read, and how long that reading stands while
- *  the next ones fail. */
-let readAt = 0;
+/** How long a reading of the screens stands. Past it nothing is known of a
+ *  hidden session, whether the next reading failed, hangs or never left (the
+ *  computer slept): judged by whoever asks, without waiting for an answer. */
 export const STALE_MS = 10_000;
+const stale = (now: number) => now - builderScreensReadAt() >= STALE_MS;
 
 /** Judge the hidden Builders again, on the screens read last. */
 export function updateHiddenBuilders(now = Date.now()): void {
   const { byCard } = useBuilder.getState();
   const before = useHiddenBuilders.getState().byKey;
   const failing = builderScreensReadFailing();
+  const old = stale(now);
   // One read that fails says nothing new: nobody is told twice of a turn.
-  if (!failing) readAt = now;
-  else if (now - readAt < STALE_MS) return;
+  if (failing && !old) return;
   const next: Record<string, Hidden> = {};
   for (const key of new Set([...Object.keys(byCard), ...builderScreens().keys()])) {
     if (isBuilderObserved(key)) continue;
-    const screen = failing ? null : builderScreenOf(key);
+    const screen = old ? null : builderScreenOf(key);
     const rt = byCard[key] ?? runtimeOf(key, screen?.vendor ?? "");
     if (!rt) continue;
-    const state = hiddenBuilderState(screen, rt, factsOf(key, cardOfSession(key, rt.workspaceId)), now);
+    const was = before[key]?.ptyId === rt.ptyId ? before[key] : undefined;
+    const mark = screen ? (screen.contentChangedAfter ?? null) : (was?.mark ?? null);
+    const proven = was ? was.turn : turnSeenOver(rt);
+    const state = hiddenBuilderState(screen, rt, factsOf(key, cardOfSession(key, rt.workspaceId)), now, proven, was?.state.kind === "unknown" && was.mark === mark);
     if (!state) continue;
-    const was = before[key];
+    // Nothing read: the turn it last proved is still the last one.
+    const turn = !screen ? proven : state.kind === "yourTurn" || (state.kind === "idle" && proven && state.since === proven.since) ? { since: state.since ?? now, mark } : null;
     const runtime = runtimeAs(rt, state, now);
     // The same object while nothing changed: a list of sessions doesn't redraw.
-    next[key] = was && state.kind !== "working" && same(was.state, state) && was.runtime?.ptyId === runtime?.ptyId ? was : { state, runtime };
+    next[key] = was && state.kind !== "working" && was.mark === mark && same(was.state, state) ? was : { ptyId: rt.ptyId, state, runtime, turn, mark };
   }
   const keys = Object.keys(next);
   if (keys.length === Object.keys(before).length && keys.every((k) => before[k] === next[k])) return;
@@ -117,20 +133,43 @@ export function updateHiddenBuilders(now = Date.now()): void {
 export function seenBuilders(
   byCard: Record<string, BuilderRuntime>,
   hidden: Readonly<Record<string, Hidden>>,
+  now = Date.now(),
 ): Record<string, BuilderRuntime> {
   const keys = Object.keys(hidden);
   if (keys.length === 0) return byCard;
   const out = { ...byCard };
+  const old = stale(now);
   for (const key of keys) {
     const { runtime } = hidden[key];
-    if (runtime) out[key] = { ...runtime, pending: byCard[key]?.pending ?? runtime.pending };
+    if (runtime && !old) out[key] = { ...runtime, pending: byCard[key]?.pending ?? runtime.pending };
     else delete out[key];
   }
   return out;
 }
 
-export function seenBuildersNow(): Record<string, BuilderRuntime> {
-  return seenBuilders(useBuilder.getState().byCard, useHiddenBuilders.getState().byKey);
+export function seenBuildersNow(now = Date.now()): Record<string, BuilderRuntime> {
+  return seenBuilders(useBuilder.getState().byCard, useHiddenBuilders.getState().byKey, now);
+}
+
+/** For the notifications alone: `seenBuildersNow`, with a session nothing can
+ *  be read of still at the turn it last proved over. It stays the same news,
+ *  not a new one when the readings come back. */
+export function buildersForNews(now = Date.now()): Record<string, BuilderRuntime> {
+  const { byCard } = useBuilder.getState();
+  const out = { ...seenBuildersNow(now) };
+  for (const [key, { turn, ptyId }] of Object.entries(useHiddenBuilders.getState().byKey)) {
+    const rt = byCard[key] ?? runtimeOf(key, "");
+    if (out[key] || !turn || rt?.ptyId !== ptyId) continue;
+    const as = runtimeAs(rt, { kind: "yourTurn", since: turn.since }, now);
+    if (as) out[key] = as;
+  }
+  return out;
+}
+
+/** The hidden sessions that aren't at work, as one stable string: a card says
+ *  "working" of none of them. */
+export function hiddenNotWorkingKey(s: { byKey: Readonly<Record<string, Hidden>> }): string {
+  return Object.keys(s.byKey).filter((key) => s.byKey[key].state.kind !== "working").sort().join("\n");
 }
 
 /** A tile's state; null for a shell and for one that isn't running. */
@@ -153,7 +192,10 @@ export function tileState(t: WaitingTileInput & { sessionTurnStartedAt?: number 
  *  ids the Inbox uses. */
 export function sessionStatesNow(now = Date.now()): Record<string, SessionState> {
   const out: Record<string, SessionState> = {};
-  for (const [key, { state }] of Object.entries(useHiddenBuilders.getState().byKey)) out[`builder:${key}`] = state;
+  const old = stale(now);
+  for (const [key, { state }] of Object.entries(useHiddenBuilders.getState().byKey)) {
+    out[`builder:${key}`] = old && state.kind !== "unknown" ? { kind: "unknown", since: null } : state;
+  }
   for (const [key, rt] of Object.entries(useBuilder.getState().byCard)) {
     if (isBuilderObserved(key)) out[`builder:${key}`] = shownBuilderState(rt, factsOf(key, cardOfSession(key, rt.workspaceId)), now);
   }
@@ -173,4 +215,9 @@ export function startSessionStates(): void {
   if (started) return;
   started = true;
   useBuilderScreensRead.subscribe(() => updateHiddenBuilders());
+  // What was read last stops being true by itself.
+  setInterval(() => {
+    const now = Date.now();
+    if (stale(now) && Object.values(useHiddenBuilders.getState().byKey).some((h) => h.state.kind !== "unknown")) updateHiddenBuilders(now);
+  }, 2_000);
 }

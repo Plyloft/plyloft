@@ -7,13 +7,12 @@ import { boxOf, FREE_BOX } from "./freeBox";
 import { renderUi } from "./render";
 import { tauri } from "./tauri";
 import { UnsentChecks } from "../components/UnsentMessages";
-import { APP_STARTED_AT } from "../lib/appStartedAt";
 import { checksOwed, checksResultMessage } from "../lib/checksDelivery";
 import { verdictOwed } from "../lib/challengerReview";
 import { refreshBuilderScreens, setBuilderObserved, useBuilder } from "../store/builderStore";
 import { insteadOfChecksResult, resetChecksDeliveryForTests, stepChecksDelivery, useChecksDelivery } from "../store/checksDelivery";
 import { useKanban } from "../store/kanbanStore";
-import { useUnsent } from "../store/unsentStore";
+import { lookForLeftOverChecks, resetLeftOverForTests, useUnsent } from "../store/unsentStore";
 
 const RUNNING = ["✻ Working… (esc to interrupt)", ...FREE_BOX.claude.slice(1)];
 
@@ -46,6 +45,9 @@ async function given(c: KanbanCard, rows = FREE_BOX.claude) {
 
 beforeEach(() => {
   resetChecksDeliveryForTests();
+  // The board was read before the checks ended.
+  useKanban.setState({ byWorkspace: { ws: { cards: [], loaded: true } } } as never);
+  lookForLeftOverChecks();
   useBuilder.setState({ byCard: {}, verdictDelivery: {} });
   tauri().allowUnhandled();
   tauri().fixture("pty_write", null);
@@ -59,7 +61,7 @@ beforeEach(() => {
 
 describe("the checks' result", () => {
   it("goes in once with the card closed, never opened here", async () => {
-    await given(card(APP_STARTED_AT + 10));
+    await given(card(10));
     await Promise.all([stepChecksDelivery(now()), stepChecksDelivery(now())]);
     await stepChecksDelivery(now());
     expect(writes()).toHaveLength(1);
@@ -68,16 +70,16 @@ describe("the checks' result", () => {
   });
 
   it("waits for the turn to end", async () => {
-    await given(card(APP_STARTED_AT + 10), RUNNING);
+    await given(card(10), RUNNING);
     await stepChecksDelivery(now());
     expect(writes()).toEqual([]);
-    await given(card(APP_STARTED_AT + 10));
+    await given(card(10));
     await stepChecksDelivery(now());
     expect(writes()).toHaveLength(1);
   });
 
   it("is recorded again, not typed again, when the card couldn't be told", async () => {
-    await given(card(APP_STARTED_AT + 10));
+    await given(card(10));
     let refuse = true;
     tauri().fixture("builder_checks_delivered", () => {
       if (refuse) throw new Error("disk full");
@@ -92,7 +94,7 @@ describe("the checks' result", () => {
   });
 
   it("isn't sent when newer checks were asked for while Plyloft looked", async () => {
-    await given(card(APP_STARTED_AT + 10));
+    await given(card(10));
     tauri().fixture("builder_box_read", () => {
       useKanban.setState({ byWorkspace: { ws: { cards: [{ ...onDisk, builder: { ...onDisk.builder!, undeliveredChecks: null } }], loaded: true } } } as never);
       return boxOf("claude");
@@ -103,7 +105,7 @@ describe("the checks' result", () => {
   });
 
   it("gives way to the person's own Send of the failing checks", async () => {
-    await given(card(APP_STARTED_AT + 10));
+    await given(card(10));
     await insteadOfChecksResult(now(), async () => {
       await stepChecksDelivery(now());
       return "sent";
@@ -113,22 +115,47 @@ describe("the checks' result", () => {
   });
 
   it("after a restart is shown, and goes only on Send", async () => {
-    await given(card(APP_STARTED_AT - 10));
+    resetLeftOverForTests();
+    // Whatever the clocks say.
+    await given(card(Date.now() + 60_000));
     await stepChecksDelivery(now());
     expect(writes()).toEqual([]);
     useBuilder.getState().attach("c1", "ws", "pty1", "claude");
     setBuilderObserved("c1", true);
     useBuilder.getState().markPromptBox("c1", true, true, false, true);
     const { user } = renderUi(<UnsentChecks card={now()} />);
-    expect(screen.getByText("The checks failed, but Plyloft closed before the Builder heard it.")).toBeTruthy();
+    expect(screen.getByText("The checks failed, but the Builder hasn't heard it.")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Send" }));
     await vi.waitFor(() => expect(writes()).toHaveLength(1));
     setBuilderObserved("c1", false);
   });
 });
 
+it("a session that ended leaves the result on the card; the next one never gets it by itself", async () => {
+  const c = card(10);
+  await given({ ...c, builder: { ...c.builder!, ptyId: null } } as KanbanCard);
+  await stepChecksDelivery(now());
+  renderUi(<UnsentChecks card={now()} />);
+  expect(screen.getByText("The checks failed, but the Builder hasn't heard it.")).toBeTruthy();
+  await given(c);
+  await stepChecksDelivery(now());
+  expect(writes()).toEqual([]);
+});
+
+it("a run that ends while the person's own is on its way is still told", async () => {
+  await given(card(10));
+  await insteadOfChecksResult(now(), async () => {
+    const newer = card(20);
+    newer.verifyHistory![0].verifyRunId = "r2";
+    newer.builder!.undeliveredChecks = { verifyRunId: "r2", at: 20 };
+    await given(newer);
+    return "sent";
+  });
+  expect(now().builder?.undeliveredChecks?.verifyRunId).toBe("r2");
+});
+
 it("a run with no record of its own owes nothing", () => {
-  expect(checksOwed(card(5, { verifyHistory: [] }), 0)).toBeNull();
+  expect(checksOwed(card(5, { verifyHistory: [] }), () => false)).toBeNull();
   expect(checksResultMessage({ status: "passed", steps: [] })).toContain("No checks are set up");
 });
 
@@ -144,7 +171,7 @@ describe("the failing checks the person sent, left unsent by a session that ende
   const kept = (at: number) =>
     useUnsent.setState({ list: [{ id: "m", workspaceId: "ws", sessionKey: "c1", ptyId: "old", text: "[Plyloft] fix", origin: "checks-fix", at, why: "ended" }] });
   it("speak for that run: the result doesn't go in beside them", async () => {
-    const at = APP_STARTED_AT + 5;
+    const at = 5;
     await given(card(at));
     kept(at + 1);
     await stepChecksDelivery(now());
@@ -152,7 +179,7 @@ describe("the failing checks the person sent, left unsent by a session that ende
     useUnsent.setState({ list: [] });
   });
   it("not for a later run: its result goes in, and they go", async () => {
-    const at = APP_STARTED_AT + 5;
+    const at = 5;
     await given(card(at));
     kept(at - 1);
     await stepChecksDelivery(now());

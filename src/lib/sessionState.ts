@@ -13,7 +13,7 @@
  * Pure: no store and no clock of its own. The state carries no screen text.
  */
 import { deriveTileAttention } from "./attention.ts";
-import { offScreenState, type OffScreenSession } from "./builderScreenState.ts";
+import { offScreenState, readBuilderScreen, type OffScreenSession } from "./builderScreenState.ts";
 import { resumedWithoutTurn, typingAtPrompt, type LiveSession } from "./sessionActor.ts";
 
 export type SessionStateKind = "working" | "asks" | "yourTurn" | "idle" | "unknown";
@@ -63,12 +63,43 @@ export function shownBuilderState(live: LiveSession, facts: SessionFactsNow, now
   return { kind: "unknown", since: last };
 }
 
-/** A Builder no terminal shows, from the backend's reading of its screen. */
+/** The last thing a screen proved: the turn that ended `since`. It stands
+ *  while the screen is still at its prompt, its content wasn't seen to change
+ *  after and nothing was sent: a first reading, or one after the computer
+ *  slept, is no news. */
+export type ProvenTurn = {
+  since: number;
+  /** Judged off screen: `contentChangedAfter` then. Its own terminal's: absent. */
+  mark?: number | null;
+  /** Its own terminal's last look. */
+  seenAt?: number;
+};
+
+/** The turn its terminal saw end before it closed. */
+export function turnSeenOver(live: LiveSession | null): ProvenTurn | null {
+  if (!live || live.turnIdle !== true || live.turnIdleSettled !== true || live.questionInView === true) return null;
+  const since = live.turnIdleAt ?? live.lastOutputAt ?? live.startedAt;
+  return { since, seenAt: Math.max(since, live.lastSettledScanAt ?? 0) };
+}
+
+const atPrompt = (screen: OffScreenSession) => readBuilderScreen(screen.vendor ?? "", screen.rows ?? []) === "idle";
+
+function stillOver(turn: ProvenTurn | null, screen: OffScreenSession, facts: SessionFactsNow): turn is ProvenTurn {
+  if (!turn || (facts.submittedAt ?? 0) >= turn.since || !atPrompt(screen)) return false;
+  const changed = screen.contentChangedAfter ?? null;
+  return turn.mark !== undefined ? turn.mark === changed : changed === null || changed < (turn.seenAt ?? turn.since);
+}
+
+/** A Builder no terminal shows, from the backend's reading of its screen.
+ *  `turn`: the last one proven over; `notKnown`: the last reading of this same
+ *  content told nothing. */
 export function hiddenBuilderState(
   screen: OffScreenSession | null,
   live: LiveSession | null,
   facts: SessionFactsNow,
   now: number,
+  turn: ProvenTurn | null = turnSeenOver(live),
+  notKnown = false,
 ): SessionState | null {
   if (screen?.exited) return null;
   if (facts.block) return { kind: "asks", since: screen?.lastOutputAt ?? null, question: facts.block };
@@ -79,6 +110,7 @@ export function hiddenBuilderState(
   if (seen.state !== "asks" && live && resumedWithoutTurn(live, facts.sentAt, facts.submittedAt)) {
     return { kind: "idle", since: live.resumedAt ?? null };
   }
+  if (stillOver(turn, screen, facts)) return settled({ kind: "yourTurn", since: turn.since }, facts);
   switch (seen.state) {
     case "asks":
       return { kind: "asks", since: seen.since, question: "choice" };
@@ -87,6 +119,7 @@ export function hiddenBuilderState(
       if ((facts.submittedAt ?? 0) > (seen.since ?? 0)) return { kind: "working", since: facts.submittedAt ?? null };
       return settled({ kind: "yourTurn", since: seen.since }, facts);
     case "working":
+      if (notKnown && atPrompt(screen)) return { kind: "unknown", since: seen.since };
       return { kind: "working", since: Math.max(live?.startedAt ?? 0, facts.submittedAt ?? 0) || null };
     default:
       return { kind: "unknown", since: seen.since };
