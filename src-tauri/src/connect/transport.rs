@@ -126,7 +126,7 @@ impl Endpoint {
             });
     }
 }
-pub(super) fn peer_pid(stream: &UnixStream) -> Option<u32> {
+pub(crate) fn peer_pid(stream: &UnixStream) -> Option<u32> {
     let mut pid: libc::pid_t = 0;
     let mut len = std::mem::size_of_val(&pid) as libc::socklen_t;
     // SAFETY: getsockopt receives the exact writable pid size and a valid socket.

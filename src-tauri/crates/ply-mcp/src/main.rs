@@ -2,12 +2,15 @@ use ply_mcp::{parse_launch_args, serve, PROTOCOL_VERSION, SERVER_NAME, SERVER_VE
 use std::io::{self, BufReader};
 
 #[cfg(target_os = "macos")]
+mod ask;
+#[cfg(target_os = "macos")]
 mod connect;
 
 const USAGE: &str = "\
 Usage: ply-mcp --config-dir <absolute-path> \
 [--workspace-id <id>] [--project-cwd <absolute-path>]\n       \
-ply-mcp --connect <absolute-socket-path> (macOS)";
+ply-mcp --connect <absolute-socket-path> (macOS)\n       \
+ply-mcp --ask <absolute-socket-path> (macOS)";
 
 struct StderrLogger;
 
@@ -42,6 +45,15 @@ fn main() {
         if let Err(error) = result {
             eprintln!("ply-mcp: {error}");
             std::process::exit(2);
+        }
+        return;
+    }
+    // Claude's hook for a question answered in the Inbox: it never fails, so
+    // that the question is asked in the chat instead.
+    if arguments.first().map(String::as_str) == Some("--ask") {
+        #[cfg(target_os = "macos")]
+        if let [_, socket] = arguments.as_slice() {
+            ask::run(std::path::Path::new(socket));
         }
         return;
     }

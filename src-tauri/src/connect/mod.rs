@@ -24,6 +24,8 @@ mod tests;
 #[cfg(target_os = "macos")]
 mod transport;
 #[cfg(target_os = "macos")]
+pub(crate) use {compatibility::process_path, transport::peer_pid};
+#[cfg(target_os = "macos")]
 mod wake;
 
 pub(crate) use launch::Launch;
