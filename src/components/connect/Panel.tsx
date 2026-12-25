@@ -6,6 +6,7 @@ import { reported, unreadReports, useConnectReports } from "../../store/connectR
 import { listeningWords, type TeamListening } from "../../lib/connectListening";
 import type { NotStarted } from "./Listening";
 import type { WakeHeld } from "./Waking";
+import { NextStep, type ReviewStart } from "./NextStep";
 import { RuleEditor, WorkDetails, describeRule, validRules } from "./Prerequisites";
 import { Icon } from "../ux/Icon";
 import { linkPaused, type ConnectAction, type ConnectState } from "../../lib/connectIpc";
@@ -584,10 +585,12 @@ function Compose({
   selected,
   act,
   busy,
-}: Pick<Props, "state" | "nodes" | "selected" | "act" | "busy">) {
+  start,
+  onSent,
+}: Pick<Props, "state" | "nodes" | "selected" | "act" | "busy"> & { start?: ReviewStart; onSent?: () => void }) {
   const id = useId();
   const blank = () => ({ from: selected || "", to: [] as string[], ask: false, text: "", revision: "" });
-  const [form, setForm] = useState(blank);
+  const [form, setForm] = useState<ReturnType<typeof blank>>(() => start ?? blank());
   const { from, to, ask, text, revision } = form;
   function edit(change: Partial<typeof form>) {
     setForm((current) => ({ ...current, ...change }));
@@ -624,6 +627,7 @@ function Compose({
         if (await act({ op: "post", from, to, text: text.trim(), revision: ask ? revision.trim() : "", ask })) {
           // Only reset the submitted draft if it is still the one on screen.
           setForm((current) => current === form ? blank() : current);
+          onSent?.();
         }
       }}
     >
@@ -839,7 +843,8 @@ function ItemCard({
   act,
   onFocus,
   now = Date.now(),
-}: Pick<Props, "state" | "nodes" | "busy" | "act" | "onFocus" | "now" | "reveal"> & {
+  ws,
+}: Pick<Props, "ws" | "state" | "nodes" | "busy" | "act" | "onFocus" | "now" | "reveal"> & {
   item: Item;
   detail?: boolean;
   openDecision?: () => void;
@@ -967,6 +972,10 @@ function ItemCard({
       )}
       <WorkDetails item={item} />
       {item.facts && <TaskFactLines facts={item.facts} ended name={(id) => name(nodes, id)} />}
+      {task && item.status === "completed" && (
+        <NextStep ws={ws} state={state} item={item} review={(start, close) =>
+          <Compose state={state} nodes={nodes} selected={start.from} act={act} busy={busy} start={start} onSent={close} />} />
+      )}
       {pending && item.to.map((id) => !item.received.includes(id) && item.notices?.[id] &&
         !item.reviews.some((r) => r.by === id) && (
         <p key={id} className="ux-connect-panel-hint">
