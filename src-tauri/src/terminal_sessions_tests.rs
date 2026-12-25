@@ -280,6 +280,25 @@ fn codex_s_first_message_is_the_one_after_its_own_context_and_a_rename_wins() {
 const TASKS_MESSAGE: &str = "I allow this chat to take tasks from my orchestrator in Plyloft. Use ply_connect peers once. \
     If a call fails in any other way or is interrupted, or a task was withdrawn, stop and tell me.";
 
+/// Walk of 2026-12-25: Codex 0.180.0 names a conversation after its first
+/// message by itself, in the same file a `/rename` goes to.
+#[test]
+fn codexs_own_name_from_a_plyloft_message_is_no_rename() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = dir.path().join("rollout.jsonl");
+    write(&r, &[json!({"type": "session_meta", "payload": {"id": "c1", "cwd": "/p", "source": "cli"}})]);
+    let index = dir.path().join("session_index.jsonl");
+    let named = |name: &str| {
+        write(&index, &[json!({"id": "c1", "thread_name": name})]);
+        read_codex(&r, Some(&index), "c1").best()
+    };
+    assert_eq!(named("I allow this chat to take tasks from my orchestrator in Ply…"), None);
+    assert_eq!(named("You are the orchestrator of my chats in Plyloft. Only I g…"), None);
+    for own in ["I allow", "I allow this chat to take tasks from my team", "Use ply_connect…"] {
+        assert_eq!(named(own), Some((own.into(), TitleSource::User)));
+    }
+}
+
 #[test]
 fn a_message_plyloft_wrote_names_no_codex_chat() {
     let dir = tempfile::tempdir().unwrap();

@@ -303,13 +303,25 @@ pub fn read_codex(rollout: &Path, index: Option<&Path>, id: &str) -> Found {
             }
             let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
             if v.get("id").and_then(Value::as_str) == Some(id) {
-                if let Some(t) = v.get("thread_name").and_then(Value::as_str).and_then(typed) {
+                if let Some(t) = v.get("thread_name").and_then(Value::as_str).filter(|t| !cut_from_plyloft(t)).and_then(typed) {
                     found.renamed = Some(t);
                 }
             }
         }
     }
     found
+}
+
+/// Codex names a conversation by itself after its first message, cut short,
+/// where a `/rename` goes too: a name cut from Plyloft's own message is no
+/// rename. Too short to tell, it is the member's.
+fn cut_from_plyloft(name: &str) -> bool {
+    let name = name.trim().trim_end_matches(['…', '.']).trim_end();
+    name.chars().count() >= 24
+        && PLYLOFT_MESSAGES.iter().any(|(opens, _)| {
+            let opens = opens.trim_end_matches('.');
+            opens.starts_with(name) || name.starts_with(opens)
+        })
 }
 
 /// Openings that say nothing about the work: dropped from a first message's
