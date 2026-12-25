@@ -274,20 +274,30 @@ fn write_touched(
 
     // The card's record: questions raised, and which baselines are still owed
     // (a part whose write failed keeps its own; every other is in step or asks).
+    let whole = touched.unjudged;
+    // An edit made while this went is judged by what GitHub has now: this
+    // card's value of a part that is in step, else what it was judged by.
+    let in_step = |part: EditPart, touched: bool| (touched || whole) && !open(part) && !written.conflicts.contains(&part);
+    let (title_in_step, brief_in_step) = (in_step(EditPart::Title, touched.title.is_some()), in_step(EditPart::Brief, touched.brief.is_some()));
     let title_owed = write_title && !written.title;
     let brief_owed = (write_brief || write_knowledge) && !written.body;
     let updated_at = remote.updated_at.clone();
-    let touched = touched.clone();
+    let (touched, sent) = (touched.clone(), card.clone());
     let mine = crate::device_claim::this_id_for(repo);
     let recorded = store.with_card_unstamped(workspace_id, &card.id, |c| {
         for conflict in conflicts {
             c.edit_conflicts.retain(|x| x.part != conflict.part);
             c.edit_conflicts.push(conflict);
         }
+        let since = edited_since(&sent, c).unwrap_or_default();
+        let before = c.gh_last_read.take().unwrap_or_default();
+        let later = |since: Option<String>, before: Option<String>, in_step: bool| {
+            since.and_then(|sent| if in_step { Some(sent) } else { before })
+        };
         let last = GhLastRead {
-            title: touched.title.filter(|_| title_owed),
-            brief: touched.brief.filter(|_| brief_owed && write_brief),
-            knowledge: Some(String::new()).filter(|_| brief_owed && touched.knowledge),
+            title: if title_owed { touched.title } else { later(since.title, before.title, title_in_step) },
+            brief: if brief_owed && write_brief { touched.brief } else { later(since.brief, before.brief, brief_in_step) },
+            knowledge: Some(String::new()).filter(|_| (brief_owed && touched.knowledge) || since.knowledge.is_some()),
             updated_at: Some(updated_at).filter(|u| !u.is_empty()),
         };
         c.gh_last_read = Some(last).filter(|l| !l.is_empty());
@@ -414,6 +424,12 @@ fn baselines(card: &KanbanCard, touched: &Touched) -> Option<GhLastRead> {
         updated_at: card.gh_last_read.as_ref().and_then(|l| l.updated_at.clone()),
     };
     Some(last).filter(|l| !l.is_empty())
+}
+
+/// The baselines of what was edited after GitHub took `sent`'s text.
+pub(crate) fn edited_since(sent: &KanbanCard, now: &KanbanCard) -> Option<GhLastRead> {
+    let touched = touched_by(sent, &KanbanCard { gh_last_read: None, ..now.clone() });
+    baselines(now, &touched)
 }
 
 /// Keep the baselines of `touched` on the card until its write lands.
@@ -622,7 +638,7 @@ pub async fn card_edit_conflict_resolve(
         crate::commands::team_gate_github_card_write(&workspaces, &app.state::<crate::license::LicenseStore>(), &workspace_id, true)?;
         let repo = crate::commands::workspace_github_target(&workspaces, &workspace_id)
             .ok_or_else(|| "This project's cards aren't GitHub issues.".to_string())?;
-        crate::card_github_line::settle(&workspace_id, &card_id);
+        crate::card_github_line::settle(Some(&app), &workspace_id, &card_id);
         let _github = crate::github_account::enter_for_workspace(&workspaces, &workspace_id);
         let out = resolve(&app.state::<KanbanStore>(), &repo, &workspace_id, &card_id, part, keep, &shown);
         crate::kanban::emit_kanban_changed(&app, &workspace_id);

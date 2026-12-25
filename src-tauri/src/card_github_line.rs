@@ -8,7 +8,10 @@
 //!
 //! From the save until the issue has it, the card is `sync_pending` with the
 //! baselines of its edit (`issue_edit::owe`): a Sync meanwhile doesn't pull
-//! the older text over it, and after a quit the next Sync sends it.
+//! the older text over it, and after a quit the next Sync sends it. A Sync
+//! leaves a card in this line to it, and keeps a card it sends itself out of
+//! it meanwhile ([`hold`]). A quit waits a moment for what is on its way
+//! ([`finish_before_exit`]).
 
 use crate::commands::{gh_push_area_label_soon, gh_sync_card_create, workspace_github_target};
 use crate::issue_edit::gh_sync_card_edit;
@@ -18,7 +21,7 @@ use parking_lot::{Condvar, Mutex};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 const AT_ONCE: usize = 2;
 /// How long a new card's issue waits for a Sync of its board to finish
@@ -26,12 +29,21 @@ const AT_ONCE: usize = 2;
 const BOARD_PATIENCE: Duration = Duration::from_secs(30);
 /// The longest [`settle`] waits: a `gh` and its look-up are bounded.
 const SETTLE: Duration = Duration::from_secs(120);
+/// Past this, a press that waits says so.
+const QUIET: Duration = Duration::from_secs(2);
+pub const WAITING_EVENT: &str = "card-github://waiting";
+/// The longest a quit waits: a `gh` that answers takes 1 to 3 seconds, and
+/// what is cut is found again (`issue_attempt`).
+const EXIT_WAIT: Duration = Duration::from_secs(4);
 
 type Key = (String, String);
 
 /// What is owed to a card's issue.
 #[derive(Debug, Clone, Default)]
 struct Owed {
+    /// The repository the card's issues were in at the edit: it goes there
+    /// or nowhere.
+    repo: String,
     /// The issue itself: the card was just made.
     create: bool,
     /// The card before the first of these edits.
@@ -45,7 +57,11 @@ struct Owed {
 impl Owed {
     /// These and the ones that came after.
     fn and(self, later: Owed) -> Owed {
+        if self.repo != later.repo {
+            return later;
+        }
         Owed {
+            repo: self.repo,
             create: self.create || later.create,
             before: self.before.or(later.before),
             text: self.text || later.text,
@@ -75,6 +91,10 @@ struct State {
     waiting: VecDeque<Waiting>,
     /// The cards on their way.
     sending: Vec<Key>,
+    /// The cards a Sync sends.
+    held: Vec<Key>,
+    /// Plyloft quits: nothing more goes.
+    closed: bool,
     /// Only for a card with more waiting.
     sent: HashMap<Key, Sent>,
     workers: usize,
@@ -82,12 +102,19 @@ struct State {
 
 impl State {
     fn has(&self, key: &Key) -> bool {
-        self.sending.contains(key) || self.waiting.iter().any(|w| w.key == *key)
+        self.is_on_its_way(key) || self.waiting.iter().any(|w| w.key == *key)
+    }
+
+    fn is_on_its_way(&self, key: &Key) -> bool {
+        self.sending.contains(key) || self.held.contains(key)
     }
 
     /// The first card not on its way, with everything it owes.
     fn next(&mut self) -> Option<(Key, Owed, Option<Sent>, Send_)> {
-        let at = self.waiting.iter().position(|w| !self.sending.contains(&w.key))?;
+        if self.closed {
+            return None;
+        }
+        let at = self.waiting.iter().position(|w| !self.is_on_its_way(&w.key))?;
         let first = self.waiting.remove(at)?;
         let mut owed = first.owed;
         let mut rest = VecDeque::new();
@@ -115,9 +142,13 @@ static LINE: LazyLock<Arc<Line>> = LazyLock::new(Arc::default);
 
 impl Line {
     fn join(self: &Arc<Self>, key: Key, owed: Owed, send: Send_) {
+        self.state.lock().waiting.push_back(Waiting { key, owed, send });
+        self.start_worker();
+    }
+
+    fn start_worker(self: &Arc<Self>) {
         let mut state = self.state.lock();
-        state.waiting.push_back(Waiting { key, owed, send });
-        if state.workers >= AT_ONCE {
+        if state.workers >= AT_ONCE || state.waiting.is_empty() || state.closed {
             return;
         }
         state.workers += 1;
@@ -156,8 +187,34 @@ impl Line {
         }
     }
 
-    /// Wait until nothing of `key` is owed, ahead of the other cards.
-    fn settle(&self, key: &Key, longest: Duration) {
+    /// Keep `key` out of the line until this is dropped; `None` when it is
+    /// in it.
+    fn hold(self: &Arc<Self>, key: Key) -> Option<Held> {
+        let mut state = self.state.lock();
+        if state.has(&key) {
+            return None;
+        }
+        state.held.push(key.clone());
+        Some(Held { line: self.clone(), key })
+    }
+
+    /// Nothing more goes; wait for what is on its way. How many cards still
+    /// were when the wait ended.
+    fn finish(&self, longest: Duration) -> usize {
+        let until = Instant::now() + longest;
+        let mut state = self.state.lock();
+        state.closed = true;
+        while !state.sending.is_empty() {
+            if self.moved.wait_until(&mut state, until).timed_out() {
+                break;
+            }
+        }
+        state.sending.len()
+    }
+
+    /// Wait until nothing of `key` is owed, ahead of the other cards. False
+    /// when something still is after `longest`.
+    fn settle(&self, key: &Key, longest: Duration) -> bool {
         let until = Instant::now() + longest;
         let mut state = self.state.lock();
         if state.has(key) {
@@ -165,30 +222,62 @@ impl Line {
             state.waiting = first.into_iter().chain(rest).collect();
         }
         while state.has(key) {
-            if self.moved.wait_until(&mut state, until).timed_out() {
-                return;
+            if state.closed || self.moved.wait_until(&mut state, until).timed_out() {
+                return !state.has(key);
             }
         }
+        true
     }
+}
+
+/// See [`hold`].
+pub(crate) struct Held {
+    line: Arc<Line>,
+    key: Key,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.line.state.lock().held.retain(|key| *key != self.key);
+        self.line.moved.notify_all();
+        // What came meanwhile.
+        self.line.start_worker();
+    }
+}
+
+/// For a Sync about to send this card itself: `None` when the card is in the
+/// line, which sends it; else its edits wait in it until this is dropped.
+pub(crate) fn hold(workspace_id: &str, card_id: &str) -> Option<Held> {
+    LINE.hold((workspace_id.into(), card_id.into()))
+}
+
+/// Plyloft quits: see [`Line::finish`]. Before the `gh` children are killed.
+pub(crate) fn finish_before_exit() -> usize {
+    LINE.finish(EXIT_WAIT)
 }
 
 /// Wait until GitHub has what was edited on this card, or couldn't be given
 /// it: a card just made has its issue then. For a command on a worker that
 /// needs the issue; never on the main thread, nor under a lock GitHub's half
-/// takes.
-pub(crate) fn settle(workspace_id: &str, card_id: &str) {
-    LINE.settle(&(workspace_id.into(), card_id.into()), SETTLE);
+/// takes. `tell`: a person waits for it, and is told when it takes a while.
+pub(crate) fn settle<R: tauri::Runtime>(tell: Option<&tauri::AppHandle<R>>, workspace_id: &str, card_id: &str) {
+    let key = (workspace_id.into(), card_id.into());
+    if let Some(app) = tell {
+        if LINE.settle(&key, QUIET) {
+            return;
+        }
+        let _ = app.emit(WAITING_EVENT, workspace_id);
+    }
+    LINE.settle(&key, SETTLE);
 }
 
 /// A card just made, already saved: its issue on a GitHub Issues board, and
 /// its area's label. Nothing on any other.
 pub(crate) fn made<R: tauri::Runtime>(app: &tauri::AppHandle<R>, store: &KanbanStore, card: &KanbanCard) {
-    if !on_github(app, card) {
-        return;
-    }
+    let Some(repo) = on_github(app, card) else { return };
     // Pending until it has one: after a quit, a Sync makes it.
     let _ = store.set_github_sync(&card.workspace_id, &card.id, None, Some(true), None);
-    join(app, card, Owed { create: true, own_pending: true, ..Default::default() });
+    join(app, card, Owed { repo, create: true, own_pending: true, ..Default::default() });
 }
 
 /// The member's edit that turned `before` into `after`, already saved:
@@ -201,22 +290,21 @@ pub(crate) fn edited<R: tauri::Runtime>(
     text: bool,
     column: bool,
 ) {
-    if !(text || column) || !on_github(app, after) {
-        return;
-    }
+    let Some(repo) = on_github(app, after).filter(|_| text || column) else { return };
     let own_pending = !before.sync_pending || LINE.state.lock().has(&key_of(after));
     crate::issue_edit::owe(store, &before, after, text, column);
-    join(app, after, Owed { before: Some(Box::new(before)), text, column, own_pending, ..Default::default() });
+    join(app, after, Owed { repo, before: Some(Box::new(before)), text, column, own_pending, ..Default::default() });
 }
 
 fn key_of(card: &KanbanCard) -> Key {
     (card.workspace_id.clone(), card.id.clone())
 }
 
-/// A card that reviews a pull request never has an issue.
-fn on_github<R: tauri::Runtime>(app: &tauri::AppHandle<R>, card: &KanbanCard) -> bool {
-    card.pr_review.is_none()
-        && app.try_state::<WorkspaceStore>().is_some_and(|w| workspace_github_target(&w, &card.workspace_id).is_some())
+/// The repository of its issue. A card that reviews a pull request never has
+/// one.
+fn on_github<R: tauri::Runtime>(app: &tauri::AppHandle<R>, card: &KanbanCard) -> Option<String> {
+    let workspaces = app.try_state::<WorkspaceStore>().filter(|_| card.pr_review.is_none())?;
+    workspace_github_target(&workspaces, &card.workspace_id)
 }
 
 fn join<R: tauri::Runtime>(app: &tauri::AppHandle<R>, card: &KanbanCard, owed: Owed) {
@@ -245,6 +333,10 @@ fn send<R: tauri::Runtime>(app: &tauri::AppHandle<R>, key: &Key, owed: Owed, sen
     let (workspace_id, card_id) = (key.0.as_str(), key.1.as_str());
     let (workspaces, store) = (app.try_state::<WorkspaceStore>()?, app.try_state::<KanbanStore>()?);
     let repo = workspace_github_target(&workspaces, workspace_id)?;
+    if repo != owed.repo {
+        log::info!("cards: card '{card_id}' was edited for {}, its board is on {repo} now; left to a Sync", owed.repo);
+        return None;
+    }
     // OB-7b: the workspace's GitHub account for its issue calls.
     let _github = crate::github_account::enter_for_workspace(&workspaces, workspace_id);
     let own_pending = sent.as_ref().map_or(owed.own_pending, |sent| sent.own_pending);
@@ -255,7 +347,9 @@ fn send<R: tauri::Runtime>(app: &tauri::AppHandle<R>, key: &Key, owed: Owed, sen
             gh_push_area_label_soon(app, workspace_id, card_id);
         }
     }
-    if let (true, Ok(card)) = (owed.text || owed.column, store.get_card(workspace_id, card_id)) {
+    // Quitting: the card is pending, and a Sync sends the rest.
+    let go_on = (owed.text || owed.column) && !LINE.state.lock().closed;
+    if let (true, Ok(card)) = (go_on, store.get_card(workspace_id, card_id)) {
         let before = last.take().or(owed.before.map(|card| *card)).unwrap_or_else(|| card.clone());
         // The issue just made has these edits already.
         let text = owed.text && !(owed.create && same_text(&before, &card));

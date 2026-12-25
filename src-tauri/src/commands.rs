@@ -4526,7 +4526,7 @@ pub async fn kanban_card_delete(
     worktree: Option<WorktreeChoice>,
 ) -> Result<CardDeleteOutcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        crate::card_github_line::settle(&workspace_id, &card_id);
+        crate::card_github_line::settle(Some(&app), &workspace_id, &card_id);
         // Held across the snapshot and the row removal, not just the
         // cleanup: a Builder start or resume admitted in between would
         // spawn into the folder this is about to take away.
@@ -4619,7 +4619,7 @@ pub async fn kanban_card_delete_github(
     worktree: Option<WorktreeChoice>,
 ) -> Result<CardDeleteOutcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        crate::card_github_line::settle(&workspace_id, &card_id);
+        crate::card_github_line::settle(Some(&app), &workspace_id, &card_id);
         // v1.85.0: closing the backing issue is a GitHub write — gated. The
         // unlicensed escape is flip-to-local, then plain delete.
         team_gate(&app.state::<crate::license::LicenseStore>())?;
@@ -5240,7 +5240,7 @@ pub async fn kanban_card_claim(
     confirmed: Option<bool>,
 ) -> Result<ClaimOutcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        crate::card_github_line::settle(&workspace_id, &card_id);
+        crate::card_github_line::settle(Some(&app), &workspace_id, &card_id);
         let outcome = claim_card(
             &app.state::<KanbanStore>(),
             &app.state::<WorkspaceStore>(),
@@ -5269,7 +5269,7 @@ pub async fn kanban_card_claim_state(
     card_id: String,
 ) -> Result<ClaimOutcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        crate::card_github_line::settle(&workspace_id, &card_id);
+        crate::card_github_line::settle(Some(&app), &workspace_id, &card_id);
         let store = app.state::<KanbanStore>();
         let before = store.get_card(&workspace_id, &card_id)?;
         let outcome = claim_card(
@@ -5302,7 +5302,7 @@ pub async fn kanban_card_device_claim(
     take_over: Option<bool>,
 ) -> Result<KanbanCard, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        crate::card_github_line::settle(&workspace_id, &card_id);
+        crate::card_github_line::settle(Some(&app), &workspace_id, &card_id);
         let store = app.state::<KanbanStore>();
         let how = if take_over.unwrap_or(false) {
             crate::device_claim::ClaimHere::TakeOver
@@ -15944,7 +15944,7 @@ pub async fn kanban_card_archive(
     // and the worktree prune are one step, and a Ship holds this lock from its
     // checks to its tag, so an archive never trashes a worktree mid-merge.
     tauri::async_runtime::spawn_blocking(move || {
-        crate::card_github_line::settle(&workspace_id, &card_id);
+        crate::card_github_line::settle((auto != Some(true)).then_some(&app), &workspace_id, &card_id);
         let archived = {
             let _start = CARD_START_LOCK.lock().unwrap_or_else(|p| p.into_inner());
             kanban_card_archive_locked(

@@ -4,9 +4,19 @@ import { CardChecksLine } from "../components/CardChecksLine";
 import { CARD_CHECKS_HINT, cardChecksChoices, cardChecksLine, queuedWords } from "../lib/checkQueue";
 import { useSettings } from "../store/settingsStore";
 import { DEFAULT_SETTINGS } from "../lib/settingsShape";
-import { act, renderUi, screen, waitFor } from "./render";
+import { STILL_SENDING_TITLE, startCardGithubWaiting } from "../lib/cardGithubWaiting";
+import { useToasts } from "../store/toastStore";
+import { act, renderUi, screen, tauri, waitFor } from "./render";
 
 const names = (id: string) => ({ w1: "Atelier", w2: "Lyra" })[id];
+
+describe("a press that waits for a card's edits to reach GitHub", () => {
+  it("says so", async () => {
+    await startCardGithubWaiting();
+    act(() => tauri().emit("card-github://waiting", "w1"));
+    expect(useToasts.getState().toasts.map((t) => t.title)).toContain(STILL_SENDING_TITLE);
+  });
+});
 
 describe("card checks at once", () => {
   it("says what runs and how many wait, and nothing when idle", () => {
@@ -35,7 +45,8 @@ describe("card checks at once", () => {
   it("says when memory is what they wait for", () => {
     expect(queuedWords({ position: 1, memory: true }, names)).toBe(" · waiting for memory");
     const line = cardChecksLine({ running: ["w1"], waiting: 2, held: 1 }, names);
-    expect(line?.waiting).toBe("2 waiting for memory");
+    expect(line?.waiting).toBe("2 waiting, 1 for memory");
+    expect(cardChecksLine({ running: ["w1"], waiting: 2, held: 2 }, names)?.waiting).toBe("2 waiting for memory");
     expect(line?.title).toBe(
       "Running now: Atelier. This computer is short of memory, so new checks wait. Settings › Cards › AI and models sets how many run at once.",
     );
