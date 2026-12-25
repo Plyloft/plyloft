@@ -4,9 +4,12 @@
 //! the system already took for it: the message would go out joined to them.
 //! So the box is not known until something was drawn after they were typed.
 //!
-//! Only text counts: a letter, a paste, and the Enter that sends them. Focus
-//! and cursor reports, arrows and Esc put nothing in a box, and a line
-//! emptied again (backspaces, Ctrl-U, Ctrl-C) leaves nothing in it.
+//! What puts text in a box counts: a letter, a paste, the Enter that sends
+//! them, and the keys that bring text back or complete it (Up, Down, Tab,
+//! Ctrl-Y). Reports, Esc and moves put nothing in it, and a line emptied again
+//! (backspaces, Ctrl-U, Ctrl-C) leaves nothing, unless the cursor was moved
+//! first. On a Mac the system also says that a key wasn't read yet, whichever
+//! it is (`PtyInput::typed_unseen`).
 
 use std::time::{Duration, Instant};
 
@@ -26,6 +29,9 @@ pub(crate) struct Typed {
     chars: usize,
     /// More than one line of them: Ctrl-U empties only the last.
     lines: bool,
+    /// The cursor was moved since: what a backspace or Ctrl-U deletes isn't
+    /// known.
+    moved: bool,
     /// Sent with an Enter: nothing typed after it takes them back.
     entered: bool,
     /// The last of them is on its way to the program, or there.
@@ -41,8 +47,11 @@ pub(crate) struct Typed {
 #[derive(Debug, PartialEq, Eq)]
 enum Part {
     Text(usize),
-    /// Text with a line break in it, or a line break that sends nothing.
+    /// Text with a line break in it, a line break that sends nothing, or text
+    /// brought into the box by a key: Ctrl-U may leave some of it.
     Lines(usize),
+    /// The cursor, or something else that isn't text.
+    Moves,
     Enter,
     Backspace,
     Clear,
@@ -76,6 +85,19 @@ fn sequence(data: &[u8]) -> usize {
     }
 }
 
+/// What the key or report `data`, one whole sequence, does to a box.
+fn key(data: &[u8]) -> Option<Part> {
+    match data {
+        // The mouse, whose last byte may be any.
+        [27, b'[', b'M', ..] => None,
+        // Up and Down, with or without a modifier.
+        [27, b'[', .., b'A' | b'B'] | [27, b'O', b'A' | b'B'] => Some(Part::Lines(1)),
+        // Focus, cursor position, colours, the terminal's own name, the mouse.
+        [27, b'[', b'I' | b'O'] | [27, b'[', .., b'R' | b'c' | b'n' | b'M' | b'm'] | [27, b']' | b'P', ..] => None,
+        _ => Some(Part::Moves),
+    }
+}
+
 fn parts(mut data: &[u8]) -> Vec<Part> {
     const PASTE: &[u8] = b"\x1b[200~";
     const PASTED: &[u8] = b"\x1b[201~";
@@ -86,8 +108,8 @@ fn parts(mut data: &[u8]) -> Vec<Part> {
             let end = find(pasted, PASTED);
             let text = &pasted[..end.unwrap_or(pasted.len())];
             used = end.map_or(data.len(), |end| PASTE.len() + end + PASTED.len());
-            match characters(text) {
-                0 => {}
+            match characters(text).max(1) {
+                _ if text.is_empty() => {}
                 n if text.iter().any(|b| matches!(b, b'\r' | b'\n')) => parts.push(Part::Lines(n)),
                 n => parts.push(Part::Text(n)),
             }
@@ -97,13 +119,19 @@ fn parts(mut data: &[u8]) -> Vec<Part> {
             parts.push(Part::Lines(1));
         } else {
             match first {
-                27 => used = sequence(data).min(data.len()),
+                27 => {
+                    used = sequence(data).min(data.len());
+                    parts.extend(key(&data[..used]));
+                }
                 b'\r' => parts.push(Part::Enter),
                 b'\n' => parts.push(Part::Lines(1)),
                 0x7f | 0x08 => parts.push(Part::Backspace),
                 0x15 => parts.push(Part::Clear),
                 0x03 => parts.push(Part::Interrupt),
-                0..=0x1f => {}
+                // Tab; Ctrl-N and Ctrl-P, as Down and Up; Ctrl-R's search;
+                // Ctrl-V's picture; Ctrl-Y; undo.
+                0x09 | 0x0e | 0x10 | 0x12 | 0x16 | 0x19 | 0x1f => parts.push(Part::Lines(1)),
+                0..=0x1f => parts.push(Part::Moves),
                 _ => {
                     used = data.iter().position(|b| *b < 0x20 || *b == 0x7f).unwrap_or(data.len());
                     parts.push(Part::Text(characters(&data[..used])));
@@ -134,8 +162,12 @@ impl Typed {
                     self.chars += n;
                 }
                 Part::Enter if self.pending() => self.entered = true,
-                Part::Backspace if self.pending() && !self.entered => self.chars -= 1,
-                Part::Clear if self.pending() && !self.entered && !self.lines => self.chars = 0,
+                Part::Moves => {
+                    self.moved |= self.pending();
+                    continue;
+                }
+                Part::Backspace if self.pending() && !self.entered && !self.moved && !self.lines => self.chars -= 1,
+                Part::Clear if self.pending() && !self.entered && !self.moved && !self.lines => self.chars = 0,
                 Part::Interrupt if self.pending() && !self.entered => self.chars = 0,
                 _ => continue,
             }

@@ -30,6 +30,9 @@ pub struct BoxRead {
     /// The person typed text the screen doesn't show yet (`pty_typed.rs`):
     /// its box isn't known, however empty it looks.
     pub typed_unseen: bool,
+    /// Its program hasn't read something yet, a key or Plyloft's own words:
+    /// not known either. Never true on Windows, which can't say.
+    pub unread: bool,
 }
 
 /// Codex moves these around its composer while nothing happens (0.154's
@@ -94,7 +97,7 @@ fn live_source(app: &AppHandle, pty_id: &str) -> Option<ScreenSource> {
 pub async fn builder_box_read(app: AppHandle, pty_id: String) -> Result<Option<BoxRead>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let source = live_source(&app, &pty_id)?;
-        let typed_unseen = app.state::<PtyRegistry>().typed_unseen(&pty_id);
+        let (typed_unseen, unread) = app.state::<PtyRegistry>().box_unknown(&pty_id);
         let size = app.state::<PtyRegistry>().screen_size(&pty_id);
         let rows = app.state::<BuilderRegistry>().screens.box_rows(&source, size, now_ms());
         Some(BoxRead {
@@ -102,6 +105,7 @@ pub async fn builder_box_read(app: AppHandle, pty_id: String) -> Result<Option<B
             rows,
             last_output_at: (source.last_output_at > 0).then_some(source.last_output_at),
             typed_unseen,
+            unread,
         })
     })
     .await

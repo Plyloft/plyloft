@@ -162,6 +162,23 @@ describe("a message the screen didn't take", () => {
     expect(rt().pending).toEqual([]);
   });
 
+  it("waits while the session hasn't read a key, and says so once overdue", async () => {
+    attach();
+    let unread = true;
+    tauri().fixture("builder_box_read", () => ({ ...boxOf("claude"), unread }));
+    useBuilder.getState().markPromptBox("c1", true);
+    useBuilder.getState().inject("c1", "hello");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(draftHoldNotice(rt())).toBeNull();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(typed()).toEqual([]);
+    expect(waitingMessageOf(rt())).toBe("hello");
+    unread = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(typed()).toHaveLength(1);
+    expect(draftHoldNotice(rt())).toBeNull();
+  });
+
   it("copied by the person, it isn't sent for whoever waited on it", async () => {
     attach();
     tauri().fixture("builder_box_read", boxOf("claude", trust));

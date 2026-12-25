@@ -1716,11 +1716,17 @@ impl PtyRegistry {
         Ok(id)
     }
 
-    /// The person typed text into `id` that its program hasn't drawn yet
-    /// (`pty_typed.rs`): its screen doesn't say what its box holds. Asked
-    /// before the screen is read, never after.
+    /// [`PtySessions::typed_unseen`].
+    #[cfg(test)]
     pub(crate) fn typed_unseen(&self, id: &str) -> bool {
         self.sessions_handle().typed_unseen(id)
+    }
+
+    /// What isn't known of `id`'s box: (text typed there isn't drawn yet, its
+    /// program hasn't read something). Asked before the screen is read.
+    pub(crate) fn box_unknown(&self, id: &str) -> (bool, bool) {
+        let input = self.sessions.lock().get(id).map(|session| session.writer.input());
+        input.map_or((false, false), |input| (input.text_unseen(), input.has_unread()))
     }
 
     /// Plyloft's own bytes into `id`: refused ([`crate::pty_io::PTY_BUSY`],
@@ -3332,7 +3338,9 @@ impl PtySessions {
         self.0.lock().get(id).is_some_and(|session| session.writer.input().busy())
     }
 
-    /// [`PtyRegistry::typed_unseen`].
+    /// `id`'s screen doesn't say what its box holds
+    /// ([`crate::pty_io::PtyInput::typed_unseen`]). Asked before the screen is
+    /// read, never after.
     pub(crate) fn typed_unseen(&self, id: &str) -> bool {
         let input = self.0.lock().get(id).map(|session| session.writer.input());
         input.is_some_and(|input| input.typed_unseen())
