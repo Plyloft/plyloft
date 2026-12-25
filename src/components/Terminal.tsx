@@ -110,6 +110,7 @@ import {
 import { isWindows } from "../lib/platform";
 import { drawShown, holdHiddenDraws } from "../lib/hiddenDraw";
 import { tellInputFull } from "../lib/ptyInputFull";
+import { fitGrid, gridFor } from "../lib/gpuGrid";
 import { gridSender } from "../lib/builderResize";
 import { guardPty, isPtyClosing, type GuardedPty } from "../lib/ptyGone";
 import { handleAltArrowKey, handleTerminalClipboardKey, terminalKeyAction } from "../lib/terminalKeys";
@@ -216,6 +217,9 @@ function logDictationRefusal(message: string, rows: readonly string[]): void {
   logInfo(`${message}\n${body}`).catch(() => {});
 }
 
+/** Whether WebGL loaded the last time a tile asked: a new tile's grid. */
+let webglWorks = true;
+
 export function Terminal({
   cmd,
   args = [],
@@ -269,6 +273,8 @@ export function Terminal({
   // renderer's cells, stayed until a layout change: the 2026-10-20 Mac walk's
   // first shell tile got 120 columns where 125 fit, ~40 px short.
   const refitOnRendererChange = useRef<(() => void) | null>(null);
+  // Its grid is WebGL's also while the DOM renderer draws it (lib/gpuGrid).
+  const gpu = useRef(webglWorks);
   // QoL 1.168 (D3): Settings › Scrollback, on open tiles too — xterm takes
   // a new scrollback live (a smaller one drops the oldest lines).
   const scrollbackLines = useSettings((s) => s.settings.terminals.scrollbackLines);
@@ -355,7 +361,7 @@ export function Terminal({
     // reading panel beside the tiles). A tile only: it knows its workspace
     // and folder.
     const links = workspaceId && cwd ? installTerminalLinks(term, () => ({ workspaceId, cwd })) : null;
-    fit.fit();
+    fitGrid(term, fit, gpu.current);
     setTermInst(term);
 
     // v1.63.0: batch term.write behind rAF (+ hidden-window fallback) so
@@ -1116,7 +1122,7 @@ export function Terminal({
                 ? Date.now()
                 : 0;
             const before = [term.cols, term.rows];
-            fit.fit();
+            fitGrid(term, fit, gpu.current);
             if (term.cols !== before[0] || term.rows !== before[1]) sizeChangedAt = Date.now();
             pty?.resize(term.cols, term.rows);
           } catch {
@@ -1129,7 +1135,7 @@ export function Terminal({
           // actually changes; same columns, nothing is sent).
           refitOnRendererChange.current = () => {
             const before = [term.cols, term.rows];
-            const dims = fit.proposeDimensions();
+            const dims = gridFor(term, fit, gpu.current);
             if (!dims || (dims.cols === before[0] && dims.rows === before[1])) return;
             refit();
           };
@@ -1239,18 +1245,22 @@ export function Terminal({
             // ignore
           }
           addon = null;
-          // Back on the DOM renderer, whose cells can be wider.
+          // Back on the DOM renderer until WebGL loads again: its cells.
+          gpu.current = false;
           refitOnRendererChange.current?.();
         });
         term.loadAddon(candidate);
         addon = candidate;
+        gpu.current = webglWorks = true;
         // Not on the dispose below (a workspace switched away): the tile is
         // hidden then, and a PTY resize there would make every switch redraw
         // the shell or TUI twice. Coming back reloads WebGL, the same cells.
         refitOnRendererChange.current?.();
       } catch {
-        // WebGL unavailable — DOM renderer is always correct.
+        // WebGL unavailable — the DOM renderer, and its own cells.
         addon = null;
+        gpu.current = webglWorks = false;
+        refitOnRendererChange.current?.();
       }
     }, 60 + Math.random() * 240);
     return () => {

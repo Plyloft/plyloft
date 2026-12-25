@@ -32,10 +32,10 @@ vi.mock("@xterm/addon-fit", () => ({
       this.term = term;
     }
     proposeDimensions() {
+      grid.fits += 1;
       return { cols: grid.cols, rows: grid.rows };
     }
     fit() {
-      grid.fits += 1;
       if (this.term && (this.term.cols !== grid.cols || this.term.rows !== grid.rows)) this.term.resize(grid.cols, grid.rows);
     }
     dispose() {}

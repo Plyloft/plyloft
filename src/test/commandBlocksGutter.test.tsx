@@ -22,7 +22,6 @@ vi.mock("@xterm/xterm", () => {
     options: Record<string, unknown> = {};
     buffer = { active: { baseY: 0, length: 0, type: "normal", getLine: () => undefined } };
     constructor() {
-      fitState.term = this;
       return new Proxy(this, {
         get(target, prop, receiver) {
           if (prop in target) return Reflect.get(target, prop, receiver);
@@ -31,24 +30,23 @@ vi.mock("@xterm/xterm", () => {
         },
       });
     }
+    resize(cols: number, rows: number) {
+      Object.assign(this, { cols, rows });
+    }
     write(_data: string | Uint8Array, done?: () => void) {
       done?.();
     }
   }
   return { Terminal: FakeTerm };
 });
-// What the fit addon would propose now (null: nothing), and each fit().
-const fitState = vi.hoisted(() => ({ proposed: null as { cols: number; rows: number } | null, fits: 0, webgl: 0, term: null as { cols: number; rows: number } | null }));
+// What the fit addon would propose now (null: nothing).
+const fitState = vi.hoisted(() => ({ proposed: null as { cols: number; rows: number } | null, webgl: 0 }));
 vi.mock("@xterm/addon-fit", () => ({
   FitAddon: class {
-    fit() {
-      fitState.fits++;
-      // As the real one: the terminal takes the size (once it is shown).
-      if (fitState.webgl && fitState.term && fitState.proposed) Object.assign(fitState.term, fitState.proposed);
-    }
-    dispose() {}
+    fit() {}
+    // The DOM renderer's proposal is no size here; WebGL's is.
     proposeDimensions() {
-      return fitState.proposed ?? undefined;
+      return (fitState.webgl && fitState.proposed) || undefined;
     }
   },
 }));
@@ -178,11 +176,11 @@ describe("the shell tile's gutter", () => {
     const view = renderUi(<Terminal cmd="zsh" readiness="shell" />, { fixtures });
     view.tauri.allowUnhandled();
     await waitFor(() => expect(view.tauri.callsOf("pty_spawn")).toHaveLength(1));
-    const fitsBefore = fitState.fits;
     const resizesBefore = view.tauri.callsOf("pty_resize").length;
     await waitFor(() => expect(fitState.webgl).toBe(1), { timeout: 2000 });
-    await waitFor(() => expect(fitState.fits).toBeGreaterThan(fitsBefore));
-    expect(view.tauri.callsOf("pty_resize").slice(resizesBefore).map((c) => c.args)).toEqual([{ id: "pty-1", cols: 125, rows: 3 }]);
+    await waitFor(() =>
+      expect(view.tauri.callsOf("pty_resize").slice(resizesBefore).map((c) => c.args)).toEqual([{ id: "pty-1", cols: 125, rows: 3 }]),
+    );
     view.unmount();
     fitState.proposed = null;
   });
@@ -194,11 +192,9 @@ describe("the shell tile's gutter", () => {
     const same = renderUi(<Terminal cmd="zsh" readiness="shell" />, { fixtures });
     same.tauri.allowUnhandled();
     await waitFor(() => expect(same.tauri.callsOf("pty_spawn")).toHaveLength(1));
-    const fits = fitState.fits;
     const resizes = same.tauri.callsOf("pty_resize").length;
     await waitFor(() => expect(fitState.webgl).toBe(1), { timeout: 2000 });
     await new Promise((r) => setTimeout(r, 20));
-    expect(fitState.fits).toBe(fits);
     expect(same.tauri.callsOf("pty_resize")).toHaveLength(resizes);
     same.unmount();
     fitState.proposed = null;
