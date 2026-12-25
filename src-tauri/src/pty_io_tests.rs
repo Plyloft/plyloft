@@ -1,6 +1,6 @@
 use super::*;
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A terminal that takes a write only when told to, and shows what it took.
 struct Gated {
@@ -107,8 +107,8 @@ fn a_full_queue_refuses_a_write_whole_and_keeps_what_it_has() {
     let first = rig.taken(MAX_WAITING + 8);
     assert!(first.iter().all(|b| *b == b'a'));
     rig.until_told(1);
-    rig.push("third", b"cc", InputKind::Typed).unwrap();
-    assert_eq!(rig.taken(2), b"cc", "nothing of the refused write");
+    rig.push("third", b"\x03", InputKind::Typed).unwrap();
+    assert_eq!(rig.taken(1), b"\x03", "nothing of the refused write");
 }
 
 #[test]
@@ -118,20 +118,68 @@ fn the_enter_after_a_refused_paste_does_not_go() {
     let paste = b"\x1b[200~rm it\x1b[201~";
     assert_eq!(rig.push("paste", paste, InputKind::Typed), Err(PTY_INPUT_FULL.into()));
     let _ = rig.taken(MAX_WAITING - 64);
-    // Room again, with the queue still moving, and once it is empty.
+    // Still full; and with room again.
     assert_eq!(rig.push("enter", b"\r", InputKind::Typed), Err(PTY_INPUT_FULL.into()));
-    let _ = rig.taken(64);
-    rig.until_told(1);
-    rig.push("focus", b"\x1b[O", InputKind::Typed).unwrap();
-    assert_eq!(rig.taken(3), b"\x1b[O");
-    rig.until_told(2);
-    assert_eq!(rig.push("enter", b"\r", InputKind::Typed), Err(PTY_INPUT_FULL.into()));
-    // Typed again: as ever.
+    let rig = after_a_refusal();
+    assert_eq!(rig.push("enter", b"\r", InputKind::Typed), Err(PTY_INPUT_REST.into()));
+    // That Enter closed the refused line: typed again, as ever.
     rig.push("text", b"ls", InputKind::Typed).unwrap();
     assert_eq!(rig.taken(2), b"ls");
-    rig.until_told(3);
+    rig.until_told(2);
     rig.push("enter", b"\r", InputKind::Typed).unwrap();
     assert_eq!(rig.taken(1), b"\r");
+}
+
+/// A terminal with room again after it refused a paste.
+fn after_a_refusal() -> Rig {
+    let rig = rig();
+    rig.push("first", &vec![b'a'; MAX_WAITING], InputKind::Typed).unwrap();
+    assert_eq!(rig.push("paste", b"\x1b[200~rm it\x1b[201~", InputKind::Typed), Err(PTY_INPUT_FULL.into()));
+    let _ = rig.taken(MAX_WAITING);
+    rig.until_told(1);
+    rig
+}
+
+#[test]
+fn the_rest_of_a_refused_line_does_not_pass_as_a_line_of_its_own() {
+    let rest = || Err(PTY_INPUT_REST.to_string());
+    let rig = after_a_refusal();
+    for key in [&b"x"[..], b" ", b"\x7f", b"\x1b\r"] {
+        assert_eq!(rig.push("key", key, InputKind::Typed), rest(), "{key:?}");
+    }
+    // Not text: the terminal's own answers and the arrows go, and end nothing.
+    for key in [&b"\x1b[O"[..], b"\x1b[1;1R", b"\x1b[A"] {
+        rig.push("answer", key, InputKind::Typed).unwrap();
+        assert_eq!(rig.taken(key.len()), key);
+    }
+    assert_eq!(rig.push("tail", b"y\r", InputKind::Typed), rest());
+    rig.push("next", b"ls", InputKind::Typed).unwrap();
+
+    for start in [&b"\x03"[..], b"\x1b[200~whole\x1b[201~"] {
+        let rig = after_a_refusal();
+        assert_eq!(rig.push("key", b"x", InputKind::Typed), rest());
+        rig.push("start", start, InputKind::Typed).unwrap();
+        rig.push("enter", b"\r", InputKind::Typed).unwrap();
+        assert_eq!(rig.taken(start.len() + 1), [start, b"\r"].concat());
+    }
+}
+
+#[test]
+fn a_refusal_is_over_once_nothing_was_typed_or_waited_for_a_while() {
+    let rig = after_a_refusal();
+    let input = rig.writer.input();
+    let refused = input.0.queue.lock().refused.expect("a refusal");
+    assert_eq!(rig.push("key", b"x", InputKind::Typed), Err(PTY_INPUT_REST.into()));
+    assert!(input.0.queue.lock().refused.unwrap() >= refused, "each one starts the wait again");
+    input.0.queue.lock().refused = Instant::now().checked_sub(REST_OF_REFUSED);
+    rig.push("enter", b"\r", InputKind::Typed).unwrap();
+    assert_eq!(rig.taken(1), b"\r");
+
+    // An answer of the terminal's refused for want of room: no line is cut.
+    let rig = self::rig();
+    rig.push("first", &vec![b'a'; MAX_WAITING], InputKind::Typed).unwrap();
+    assert_eq!(rig.push("answer", b"\x1b[1;1R", InputKind::Typed), Err(PTY_INPUT_FULL.into()));
+    assert!(rig.writer.input().0.queue.lock().refused.is_none());
 }
 
 #[test]

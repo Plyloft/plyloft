@@ -830,7 +830,7 @@ done
         assert!(snapshot(&rig, "card-1").messages.last().unwrap().done);
         let dropped = send(&rig, "card-1", "DROP this", &[]).unwrap();
         wait_for("the echo timeout", || {
-            snapshot(&rig, "card-1").messages.iter().any(|m| m.role == "notice" && m.text.contains("didn't take"))
+            snapshot(&rig, "card-1").messages.iter().any(|m| m.role == "notice" && m.text.contains("hasn't taken"))
         });
         wait_ready(&rig, "card-1");
         assert!(snapshot(&rig, "card-1").messages.iter().any(|m| m.id == dropped.id && m.is_error));
@@ -864,7 +864,11 @@ done
     /// The card's chat with a message on its way into a Claude that doesn't
     /// read it: more than the system takes (some 1 KB on a Mac).
     fn stuck_chat() -> Rig {
-        let rig = deaf_rig(Duration::from_secs(60), ":");
+        stuck_chat_with(Duration::from_secs(60), 16_384)
+    }
+
+    fn stuck_chat_with(echo_timeout: Duration, length: usize) -> Rig {
+        let rig = deaf_rig(echo_timeout, ":");
         rig.registry.open("ws", "card-1", ChatVendor::Claude).unwrap();
         send(&rig, "card-1", "DEAF", &[]).unwrap();
         // Its first message has no transcript entry: taken as answered.
@@ -876,9 +880,64 @@ done
             slot.status = ChatStatus::Ready;
         }
         let (registry, pty, app, context) = (rig.registry.clone(), rig.pty.clone(), rig.app.handle().clone(), context(&rig));
-        std::thread::spawn(move || registry.send(&app, &pty, "ws", "card-1", context, &"x".repeat(16_384), &[]));
+        std::thread::spawn(move || registry.send(&app, &pty, "ws", "card-1", context, &"x".repeat(length), &[]));
         std::thread::sleep(Duration::from_millis(500));
         rig
+    }
+
+    /// Part of it still waits for that Claude: were it to read again, a
+    /// message sent once more would go twice.
+    #[test]
+    fn a_message_still_queued_at_its_deadline_goes_no_more() {
+        let rig = stuck_chat_with(Duration::from_secs(3), 16_384);
+        wait_status(&rig, "card-1", ChatStatus::Stopped);
+        assert!(gone(pids(&rig)[0]));
+        let messages = snapshot(&rig, "card-1").messages;
+        assert!(messages.iter().any(|m| m.role == "user" && m.is_error && m.text.contains("xxx")));
+        let notes: Vec<&str> = messages.iter().filter(|m| m.role == "notice").map(|m| m.text.as_str()).collect();
+        assert!(notes.last().unwrap().contains("closed its session"), "{notes:?}");
+        assert!(!notes.iter().any(|note| note.contains("may still arrive")), "{notes:?}");
+    }
+
+    /// The system has all of it: nobody can say whether Claude will read it.
+    #[test]
+    fn a_short_message_past_its_deadline_may_still_arrive() {
+        let rig = stuck_chat_with(Duration::from_secs(3), 200);
+        wait_for("the note", || snapshot(&rig, "card-1").messages.iter().any(|m| m.role == "notice" && m.text.contains("may still arrive")));
+        assert_ne!(rig.registry.status_of("ws", "card-1").0, ChatStatus::Stopped);
+        rig.registry.kill_all();
+    }
+
+    #[test]
+    fn a_deleted_card_ends_a_claude_that_stopped_reading() {
+        let rig = stuck_chat();
+        let registry = rig.registry.clone();
+        assert!(within(10, move || registry.forget_card("ws", "card-1")).is_some());
+        assert!(gone(pids(&rig)[0]));
+    }
+
+    /// A message with attachments is past what a pipe holds (some 64 KB).
+    #[test]
+    fn a_codex_that_stopped_reading_holds_up_nothing() {
+        for quit in [false, true] {
+            let rig = rig();
+            let codex = rig.root.path().join("fake-codex");
+            let body = std::fs::read_to_string(&codex).unwrap();
+            assert!(body.ends_with("  esac\ndone\n"));
+            write_script(&codex, &body.replace("  esac\ndone\n", "  esac\n  case \"$line\" in *DEAF*) exec /bin/sleep 40;; esac\ndone\n"));
+            rig.registry.open("ws", "card-1", ChatVendor::Codex).unwrap();
+            send(&rig, "card-1", "DEAF", &[]).unwrap();
+            wait_ready(&rig, "card-1");
+            let (registry, pty, app, context) = (rig.registry.clone(), rig.pty.clone(), rig.app.handle().clone(), context(&rig));
+            let long = "x".repeat(180_000);
+            assert!(within(3, move || registry.send(&app, &pty, "ws", "card-1", context, &long, &[])).is_some(), "send");
+            let registry = rig.registry.clone();
+            assert!(within(3, move || registry.interrupt("ws", "card-1")).is_some(), "Stop");
+            let registry = rig.registry.clone();
+            let ended = within(10, move || if quit { registry.kill_all() } else { registry.close("ws", "card-1").unwrap() });
+            assert!(ended.is_some(), "quit: {quit}");
+            assert!(gone(pids(&rig)[0]));
+        }
     }
 
     #[test]

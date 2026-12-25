@@ -2636,6 +2636,8 @@ impl PtyRegistry {
     ///   `on_exit` run with its code once the output has drained, before
     ///   `pty://exit`.
     ///
+    /// `named` hears the PTY id before anything can write to it.
+    ///
     /// Returns the PTY id and the child's pid (its process group on unix).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn spawn_chat<R: tauri::Runtime>(
@@ -2650,6 +2652,7 @@ impl PtyRegistry {
         reaped: Arc<std::sync::atomic::AtomicBool>,
         on_exit: Box<dyn FnOnce(Option<i32>) + Send>,
         on_resize: ResizeHook,
+        named: impl FnOnce(&str),
     ) -> Result<(String, Option<u32>), String> {
         intent.validate()?;
         if !cwd.is_dir() {
@@ -2726,6 +2729,7 @@ impl PtyRegistry {
             spawn_stream_threads(app.clone(), id.clone(), reader, Some(capture), None, self.gate.get().cloned());
         let session = PtySession { master: pair.master.into(), writer: writer.into(), killer, activity: None, process_id, reaped: Arc::clone(&reaped) };
         self.resize_hooks.lock().insert(id.clone(), on_resize);
+        named(&id);
         if let Err(error) = self.register(id.clone(), session) {
             self.resize_hooks.lock().remove(&id);
             Self::fail_coordination(&mut reservation, &error);

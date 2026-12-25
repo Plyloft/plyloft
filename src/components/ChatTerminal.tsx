@@ -146,7 +146,7 @@ export function ChatTerminal({
           dataDisposable = term.onData((data) => {
             ptyWrite(ptyId, enc.encode(data)).catch((e) => {
               // Otherwise the session ended meanwhile: its exit says so.
-              tellInputFull(ptyId, e);
+              tellInputFull(ptyId, e, data);
             });
           });
         }

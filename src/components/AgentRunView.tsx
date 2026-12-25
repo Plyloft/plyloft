@@ -189,7 +189,7 @@ export function AgentRunView({ run, workspaceCwd, compact, readOnly = false }: P
             const enc = new TextEncoder();
             const ptyId = run.ptyId;
             inputDisposable = term.onData((data) => {
-              ptyWrite(ptyId, enc.encode(data)).catch((e) => void tellInputFull(ptyId, e));
+              ptyWrite(ptyId, enc.encode(data)).catch((e) => void tellInputFull(ptyId, e, data));
             });
           }
         }

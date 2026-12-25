@@ -16,6 +16,7 @@ use portable_pty::{MasterPty, PtySize};
 use std::collections::VecDeque;
 use std::io::Write;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// A session no longer in the registry (`src/lib/ptyGone.ts` reads it).
 pub const PTY_GONE: &str = "pty not found";
@@ -24,6 +25,14 @@ pub const PTY_BUSY: &str = "The session hasn't read what was typed before this, 
 /// A typed write past [`MAX_WAITING`]: nothing of it was kept
 /// (`src/lib/ptyInputFull.ts` reads it).
 pub const PTY_INPUT_FULL: &str = "pty input full";
+/// What is typed right after such a refusal is the rest of what was refused:
+/// alone it would be half a line, and its Enter would submit whatever stood
+/// before. Refused too, until that line ends (its Enter, refused with it), a
+/// Ctrl-C or a new paste starts afresh, or [`REST_OF_REFUSED`] has passed.
+pub const PTY_INPUT_REST: &str = "pty input continues a refused one";
+/// With nothing waiting and nothing typed for this long, the person has seen
+/// what the terminal shows.
+const REST_OF_REFUSED: Duration = Duration::from_secs(5);
 
 /// How much may wait in one terminal's queue. A write alone in it may be any
 /// size: it is never cut.
@@ -38,6 +47,30 @@ pub type Written = Box<dyn FnOnce(&[u8]) + Send>;
 pub enum InputKind {
     Typed,
     Own,
+}
+
+/// What a typed write is to the line it goes into.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LinePart {
+    /// Not text: the terminal's own answers, the arrows.
+    None,
+    /// Ctrl-C, or a paste.
+    Start,
+    Text,
+    End,
+}
+
+impl LinePart {
+    fn of(data: &[u8]) -> Self {
+        match data {
+            [3] => Self::Start,
+            [27, b'\r' | b'\n'] => Self::Text,
+            [27, ..] if data.starts_with(b"\x1b[200~") => Self::Start,
+            [27, ..] => Self::None,
+            [.., b'\r' | b'\n'] => Self::End,
+            _ => Self::Text,
+        }
+    }
 }
 
 struct Job {
@@ -56,8 +89,9 @@ struct Queue {
     /// Whom to tell about it.
     under_way: Option<Done>,
     closed: bool,
-    /// A typed write was refused, and nothing was typed after it.
-    refused: bool,
+    /// A typed line lost its start ([`PTY_INPUT_REST`]): when it was last
+    /// typed on, or the queue emptied since.
+    refused: Option<Instant>,
     /// The PTY's writer until its thread starts, at the first write.
     writer: Option<Box<dyn Write + Send>>,
 }
@@ -133,19 +167,26 @@ impl PtyInput {
             return Err(PTY_BUSY.into());
         }
         if kind == InputKind::Typed {
-            // What follows a refused paste is refused with it while the
-            // queue moves on, and its Enter also after: it would submit
-            // whatever stood before.
-            let enter = matches!(data.as_slice(), b"\r" | b"\n" | b"\r\n");
-            if busy && (queue.refused || queue.bytes + data.len() > MAX_WAITING) {
-                queue.refused = true;
+            let line = LinePart::of(&data);
+            if busy && queue.bytes + data.len() > MAX_WAITING {
+                queue.refused = match line {
+                    LinePart::None => queue.refused,
+                    LinePart::End if queue.refused.is_some() => None,
+                    _ => Some(Instant::now()),
+                };
                 return Err(PTY_INPUT_FULL.into());
             }
-            if queue.refused {
-                // The terminal's own replies and the arrows aren't typing.
-                queue.refused = data.starts_with(b"\x1b") && !data.starts_with(b"\x1b[200~");
-                if enter {
-                    return Err(PTY_INPUT_FULL.into());
+            if queue.refused.is_some_and(|at| !busy && at.elapsed() >= REST_OF_REFUSED) {
+                queue.refused = None;
+            }
+            if queue.refused.is_some() {
+                match line {
+                    LinePart::None => {}
+                    LinePart::Start => queue.refused = None,
+                    LinePart::Text | LinePart::End => {
+                        queue.refused = (line == LinePart::Text).then(Instant::now);
+                        return Err(PTY_INPUT_REST.into());
+                    }
                 }
             }
         }
@@ -199,6 +240,9 @@ impl Input {
                 let mut queue = self.queue.lock();
                 queue.writing = false;
                 queue.bytes -= job.data.len();
+                if queue.refused.is_some() && queue.waiting.is_empty() {
+                    queue.refused = Some(Instant::now());
+                }
                 queue.under_way.take()
             };
             match (done, result) {

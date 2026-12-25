@@ -38,5 +38,17 @@ it("a full terminal is said once for a burst, and again later", async () => {
   pty.write(new Uint8Array([97]));
   await vi.advanceTimersByTimeAsync(0);
   expect(pushToast).toHaveBeenCalledTimes(2);
-  expect(tellInputFull("full", "pty not found")).toBe(false);
+  expect(tellInputFull("full", "pty not found", "a")).toBe(false);
+});
+
+it("the rest of a refused line has its own words, and a terminal's own answers have none", async () => {
+  vi.mocked(pushToast).mockClear();
+  const full = "pty input full";
+  for (const report of ["\x1b[I", "\x1b[12;40R", "\x1b[?1;2c"]) expect(tellInputFull("other", full, report)).toBe(true);
+  expect(pushToast).not.toHaveBeenCalled();
+  expect(tellInputFull("other", full, "a")).toBe(true);
+  expect(tellInputFull("other", "pty input continues a refused one", "\r")).toBe(true);
+  const said = vi.mocked(pushToast).mock.calls.map(([toast]) => toast.body);
+  expect(said).toHaveLength(2);
+  expect(said[1]).not.toContain("isn't reading");
 });

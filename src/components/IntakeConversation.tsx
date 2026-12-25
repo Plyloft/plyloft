@@ -200,7 +200,7 @@ export function IntakeConversation({
         const enc = new TextEncoder();
         dataDisposable = term.onData((data) => {
           ptyWrite(ptyId, enc.encode(data)).catch((e) => {
-            if (tellInputFull(ptyId, e)) return;
+            if (tellInputFull(ptyId, e, data)) return;
             // Most common cause: PTY already gone (post-conclude). Don't spam.
             console.warn("intake ptyWrite failed:", e);
           });

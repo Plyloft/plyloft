@@ -233,7 +233,7 @@ function SetupTerminalPane({
       if (data.includes("\r") && waitsForEnter(recent)) onEnterRef.current?.();
       ptyWrite(ptyId, enc.encode(data)).catch((error) => {
         // Otherwise the run has ended; its terminal stays for reading.
-        tellInputFull(ptyId, error);
+        tellInputFull(ptyId, error, data);
       });
     });
     const resize = () => {

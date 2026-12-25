@@ -11,8 +11,8 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{ChildStdin, Stdio};
-use std::sync::{Arc, OnceLock};
+use std::process::Stdio;
+use std::sync::{mpsc, Arc, OnceLock};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
 
@@ -59,7 +59,9 @@ pub(crate) type CodexAppSink = Arc<dyn Fn(&str, u32, CodexAppEvent) + Send + Syn
 
 struct LiveSession {
     pid: u32,
-    stdin: Arc<Mutex<ChildStdin>>,
+    /// Its writer's queue: a pipe holds some 64 KB, and a server that stopped
+    /// reading would hold up whoever writes to it.
+    input: mpsc::Sender<Vec<u8>>,
 }
 
 #[derive(Clone, Default)]
@@ -165,10 +167,10 @@ impl CodexAppRegistry {
             .map_err(|error| format!("spawn Codex App Server: {error}"))?;
         crate::platform::adopt(&child);
         let pid = child.id();
-        let stdin =
-            Arc::new(Mutex::new(child.stdin.take().ok_or_else(|| {
-                "Codex App Server did not expose stdin".to_string()
-            })?));
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "Codex App Server did not expose stdin".to_string())?;
         let stdout = child
             .stdout
             .take()
@@ -178,14 +180,12 @@ impl CodexAppRegistry {
             .take()
             .ok_or_else(|| "Codex App Server did not expose stderr".to_string())?;
 
-        sessions_guard.insert(
-            session_id.to_string(),
-            LiveSession {
-                pid,
-                stdin: stdin.clone(),
-            },
-        );
+        let (input, queued) = mpsc::channel();
+        sessions_guard.insert(session_id.to_string(), LiveSession { pid, input });
         drop(sessions_guard);
+        let writer_registry = self.clone();
+        let writer_session = session_id.to_string();
+        std::thread::spawn(move || writer_registry.write_queued(&writer_session, pid, stdin, queued));
         if let Some(gate) = self.gate.get() {
             gate.on_stream_start();
         }
@@ -243,25 +243,41 @@ impl CodexAppRegistry {
         Ok(pid)
     }
 
+    /// The session's writer thread: until the session is let go of, or its
+    /// process ends (a write under way then fails).
+    fn write_queued(&self, session_id: &str, pid: u32, mut stdin: impl Write, queued: mpsc::Receiver<Vec<u8>>) {
+        for bytes in queued {
+            let Err(error) = stdin.write_all(&bytes).and_then(|()| stdin.flush()) else { continue };
+            log::warn!("codex app-server [{session_id}]: write: {error}");
+            // It hears nothing any more: ended, so that whoever waits for an
+            // answer gets its exit instead.
+            let mut sessions = self.sessions.lock();
+            if sessions.get(session_id).is_some_and(|live| live.pid == pid) {
+                sessions.remove(session_id);
+                drop(sessions);
+                terminate_process_group(pid);
+            }
+            return;
+        }
+    }
+
+    /// Queues `message` behind the ones before it: `Ok` says its writer has
+    /// it, not that the server read it. Never waits. An answer that can't
+    /// come any more is told by the session's exit.
     pub fn write(&self, session_id: &str, message: &Value) -> Result<(), String> {
-        let stdin = self
-            .sessions
-            .lock()
-            .get(session_id)
-            .map(|session| session.stdin.clone())
-            .ok_or_else(|| format!("Codex App Server session '{session_id}' is not running"))?;
+        let gone = || format!("Codex App Server session '{session_id}' is not running");
         let mut bytes = serde_json::to_vec(message)
             .map_err(|error| format!("encode Codex App Server message: {error}"))?;
         bytes.push(b'\n');
-        let mut writer = stdin.lock();
-        writer
-            .write_all(&bytes)
-            .and_then(|_| writer.flush())
-            .map_err(|error| format!("write Codex App Server message: {error}"))
+        // Under the lock: two writers keep the order they came in.
+        let sessions = self.sessions.lock();
+        let session = sessions.get(session_id).ok_or_else(gone)?;
+        session.input.send(bytes).map_err(|_| gone())
     }
 
     pub fn stop(&self, session_id: &str) {
-        if let Some(session) = self.sessions.lock().remove(session_id) {
+        let session = self.sessions.lock().remove(session_id);
+        if let Some(session) = session {
             terminate_process_group(session.pid);
         }
     }
@@ -562,6 +578,39 @@ mod tests {
             .map(|e| e.path())
             .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(&prefix))
             .collect()
+    }
+
+    /// Through the pipe's 64 KB: queued at once, read in the order written;
+    /// a server that hears nothing more is ended, and its exit told.
+    #[cfg(unix)]
+    #[test]
+    fn writes_are_queued_in_order_and_a_broken_pipe_ends_the_session() {
+        crate::shell_env::init();
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("codex");
+        std::fs::write(&script, "#!/bin/sh\n/bin/sleep 1\nn=0; while [ $n -lt 40 ]; do IFS= read -r line; echo \"${line%%,*}}\"; n=$((n+1)); done\nexec 0<&-\nexec /bin/sleep 40\n").unwrap();
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let sink: CodexAppSink = Arc::new(move |_, _, event| drop(tx.lock().send(event)));
+        let registry = CodexAppRegistry::default();
+        registry.start_with("s", temp.path(), script.to_str().unwrap(), sink).unwrap();
+        let at = std::time::Instant::now();
+        for n in 0..40 {
+            // Keys are sorted: "a" first.
+            registry.write("s", &serde_json::json!({"a": n, "text": "x".repeat(10_000)})).unwrap();
+        }
+        assert!(at.elapsed() < Duration::from_millis(700), "{:?}", at.elapsed());
+        for n in 0..40 {
+            match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+                CodexAppEvent::Message(message) => assert_eq!(message["a"], n),
+                _ => panic!("not a message"),
+            }
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        let _ = registry.write("s", &serde_json::json!({"id": 1, "method": "turn/start"}));
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(10)), Ok(CodexAppEvent::Exit(_))));
+        assert!(registry.write("s", &Value::Null).is_err());
     }
 
     /// R4: an `approvals.json` that doesn't parse stopped the launch. It is

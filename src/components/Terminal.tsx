@@ -1327,7 +1327,7 @@ export function Terminal({
       const text = shellQuoteJoin(detail.paths) + " ";
       const enc = new TextEncoder();
       if (screenTileId) noteTileInput(screenTileId);
-      ptyWrite(id, enc.encode(text)).catch((e) => void tellInputFull(id, e));
+      ptyWrite(id, enc.encode(text)).catch((e) => void tellInputFull(id, e, text));
     }
     window.addEventListener("atelier:window-drop", onDrop);
     return () => window.removeEventListener("atelier:window-drop", onDrop);
@@ -1350,7 +1350,7 @@ export function Terminal({
     const enc = new TextEncoder();
     // Round 8 (review M2): a dropped path is the member's input.
     if (screenTileId) noteTileInput(screenTileId);
-    ptyWrite(id, enc.encode(text)).catch((e) => void tellInputFull(id, e));
+    ptyWrite(id, enc.encode(text)).catch((e) => void tellInputFull(id, e, text));
   }
 
   /** D4: the hint and the tile's drop border on (a label) or off (null). */

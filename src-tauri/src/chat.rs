@@ -2053,6 +2053,7 @@ impl ChatRegistry {
         let reaped = Arc::new(AtomicBool::new(false));
         let exited: Arc<Mutex<Option<Option<i32>>>> = Arc::new(Mutex::new(None));
         let exit_slot = exited.clone();
+        let mut view_only = None;
         let (pty_id, process_id) = pty.spawn_chat(
             app.clone(),
             &program,
@@ -2067,11 +2068,12 @@ impl ChatRegistry {
                 let grid = screen.clone();
                 Arc::new(move |rows, cols| grid.set_size(rows, cols))
             },
+            |pty_id| view_only = key.is_driven().then(|| ViewOnly::new(&self.inner.view_only, pty_id)),
         )?;
         slot.generation += 1;
         let stop = Arc::new(AtomicBool::new(false));
         slot.proc = Some(Proc::Claude(ClaudeProc {
-            _view_only: key.is_driven().then(|| ViewOnly::new(&self.inner.view_only, &pty_id)),
+            _view_only: view_only,
             pty_id,
             process_id,
             reaped,
@@ -2731,7 +2733,13 @@ impl Inner {
                 .filter(|p| p.pasted_at.is_some_and(|at| at.elapsed() >= echo_timeout))
                 .map(|p| p.id.clone())
                 .collect();
-            if !lost.is_empty() && !read.grew {
+            // Part of it still waits to be read, and would go in when Claude
+            // reads again, maybe after the person sent it once more: that
+            // session ends here, and what waits with it.
+            let unread = !lost.is_empty()
+                && !read.grew
+                && matches!(&slot.proc, Some(Proc::Claude(claude)) if claude.sessions.busy(&claude.pty_id));
+            if !lost.is_empty() && !read.grew && !unread {
                 slot.pending.retain(|p| !lost.contains(&p.id));
                 if let Some(conversation) = slot.conversation(&config, ChatVendor::Claude) {
                     for id in &lost {
@@ -2742,14 +2750,17 @@ impl Inner {
                     }
                 }
                 let note = notice(
-                    "Claude didn't take this message (it never reached its conversation). Send it again, or look at Claude's screen.",
+                    "Claude hasn't taken this message so far. It may still arrive: look at Claude's screen before you send it again.",
                     true,
                 );
                 self.push_note(&mut slot, ChatVendor::Claude, note, &mut changed);
             }
             let before = (slot.status, slot.attention.clone(), slot.reason.clone());
             let mut ended = None;
-            if let Some(reason) = read.stop.clone().or_else(|| {
+            let closed = unread.then(|| {
+                "Claude stopped reading, so Plyloft closed its session before all of this message went in. It won't arrive: send it again.".to_string()
+            });
+            if let Some(reason) = read.stop.clone().or(closed).or_else(|| {
                 read.exited.map(|code| {
                     let mut reason = match code {
                         Some(code) => format!("Claude stopped (exit code {code})."),
