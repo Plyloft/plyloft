@@ -3,8 +3,10 @@
 //! portable-pty's own unix writer types a newline and an end-of-file into the
 //! session when it is dropped (`UnixMasterWriter`'s `Drop`, 0.8.1). Closing a
 //! session, or quitting, then pressed Enter on whatever Claude or Codex was
-//! asking. Ours writes only what it is given: a session ends by the hangup of
-//! its closing terminal and by the signals of `pty::end_sessions`.
+//! asking. Ours writes only what it is given, and closing it ends nothing: the
+//! session's reader thread keeps the terminal open, so no hangup comes from
+//! there (measured on macOS). What ends a session on unix are the signals of
+//! `pty::end_sessions`; without them it would stay running.
 
 use portable_pty::MasterPty;
 use std::io::{self, Write};

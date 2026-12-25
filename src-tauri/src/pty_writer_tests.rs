@@ -149,19 +149,42 @@ mod unix {
         assert_eq!(std::fs::read(&got).unwrap(), b"");
     }
 
-    /// With the master and the writer closed, and nothing signalled, the
-    /// terminal hangs up: a copy left open anywhere would keep these running.
+    /// As in the app: a reader holds the terminal open, so it is the signals
+    /// that end them, no typed end-of-file needed.
     #[test]
-    fn a_shell_and_cat_end_when_their_terminal_closes() {
+    fn a_shell_and_cat_end_when_their_session_is_closed() {
         for (program, args) in [("/bin/cat", &[][..]), ("/bin/zsh", &["-f", "-i"][..]), ("/bin/bash", &["--norc", "-i"][..])] {
-            let (master, mut child) = spawn(program, args);
-            let made = writer(master.as_ref()).unwrap();
+            let registry = PtyRegistry::default();
+            let pid = register(&registry, "tile", spawn(program, args));
             std::thread::sleep(Duration::from_millis(300));
-            assert!(child.try_wait().unwrap().is_none(), "{program} runs");
-            drop(made);
-            drop(master);
-            until(program, || child.try_wait().unwrap().is_some());
+            assert!(!gone(pid), "{program} runs");
+            registry.kill("tile").unwrap();
+            until(program, || gone(pid));
         }
+    }
+
+    /// A session the registry refuses is ended whole too: one hangup would
+    /// leave a CLI that ignores it running, with nobody to stop it.
+    #[test]
+    fn a_session_refused_at_its_registration_is_ended_even_when_it_ignores_the_hangup() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = PtyRegistry::default();
+        let first = register(&registry, "tile", spawn("/bin/cat", &[]));
+        let ((master, mut child), got) = recorder(dir.path());
+        let session = PtySession {
+            writer: writer(master.as_ref()).unwrap(),
+            master,
+            killer: child.clone_killer(),
+            activity: None,
+            process_id: child.process_id(),
+            reaped: Default::default(),
+        };
+        assert!(registry.register("tile".into(), session).is_err());
+        until("the refused one is gone", || child.try_wait().unwrap().is_some());
+        assert_eq!(std::fs::read(&got).unwrap(), b"");
+        assert!(!gone(first), "the live one with that id stays");
+        registry.kill("tile").unwrap();
+        until("the live one is gone", || gone(first));
     }
 
     #[test]

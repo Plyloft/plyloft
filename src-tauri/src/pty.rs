@@ -1624,9 +1624,7 @@ impl PtyRegistry {
             Some(reservation) => match reservation.mark_spawned(id.clone(), process_id) {
                 Ok(tracking) => Some(tracking),
                 Err(error) => {
-                    if let Some(mut session) = self.sessions.lock().remove(&id) {
-                        let _ = session.killer.kill();
-                    }
+                    let _ = self.kill(&id);
                     return Err(format!("record spawned session: {error}"));
                 }
             },
@@ -1845,7 +1843,7 @@ impl PtyRegistry {
         self.shell_tile_cwds.lock().remove(id);
         crate::claude_theme::forget(id);
         let was_try = self.try_sessions.lock().remove(id).is_some();
-        let mut session = self
+        let session = self
             .sessions
             .lock()
             .remove(id)
@@ -1865,6 +1863,12 @@ impl PtyRegistry {
         }
         #[cfg(not(unix))]
         let _ = (was_try, wait_jobs);
+        self.end_whole(session);
+        Ok(())
+    }
+
+    /// Ends a session no longer (or never) in the registry, without waiting.
+    fn end_whole(&self, #[cfg_attr(unix, allow(unused_mut))] mut session: PtySession) {
         // Unix: the session is ended whole (`end_sessions`, with
         // `CLOSE_GRACE`) on a thread of its own — the close never waits for
         // it — and listed in `ending` meanwhile, so a quit then waits for it.
@@ -1881,9 +1885,9 @@ impl PtyRegistry {
         }
         #[cfg(not(unix))]
         let _ = session.killer.kill();
-        // Drop closes master fd; reader thread sees EOF and exits.
+        // Closing it ends nothing by itself: the reader thread's own copy keeps
+        // the terminal open until the process is gone.
         drop(session);
-        Ok(())
     }
 
     /// 1.180.0 (E5, plan F2): end session `id` and **wait** until its process
@@ -2236,13 +2240,15 @@ impl PtyRegistry {
     pub(crate) fn register(&self, id: String, mut session: PtySession) -> Result<(), String> {
         let mut guard = self.sessions.lock();
         if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
+            // Right now too: the app is quitting and may not wait for the rest.
             let _ = session.killer.kill();
+            self.end_whole(session);
             return Err(PTY_REGISTRY_CLOSED.into());
         }
         // 1.176.0 R7: a requested id two spawns raced for — never replace a
         // live session (its child would be left unkillable).
         if guard.contains_key(&id) {
-            let _ = session.killer.kill();
+            self.end_whole(session);
             return Err(crate::pty_tile_id::PTY_ID_IN_USE.into());
         }
         guard.insert(id, session);
@@ -2389,9 +2395,7 @@ impl PtyRegistry {
             Some(reservation) => match reservation.mark_spawned(id.clone(), process_id) {
                 Ok(tracking) => Some(tracking),
                 Err(error) => {
-                    if let Some(mut session) = self.sessions.lock().remove(&id) {
-                        let _ = session.killer.kill();
-                    }
+                    let _ = self.kill(&id);
                     return Err(format!("record spawned session: {error}"));
                 }
             },
@@ -2698,9 +2702,7 @@ impl PtyRegistry {
             Some(reservation) => match reservation.mark_spawned(id.clone(), process_id) {
                 Ok(tracking) => Some(tracking),
                 Err(error) => {
-                    if let Some(mut session) = self.sessions.lock().remove(&id) {
-                        let _ = session.killer.kill();
-                    }
+                    let _ = self.kill(&id);
                     return Err(format!("record spawned session: {error}"));
                 }
             },
@@ -2901,9 +2903,7 @@ impl PtyRegistry {
             Some(reservation) => match reservation.mark_spawned(id.clone(), process_id) {
                 Ok(tracking) => Some(tracking),
                 Err(error) => {
-                    if let Some(mut session) = self.sessions.lock().remove(&id) {
-                        let _ = session.killer.kill();
-                    }
+                    let _ = self.kill(&id);
                     return Err(format!("record spawned session: {error}"));
                 }
             },

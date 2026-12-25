@@ -2163,7 +2163,7 @@ async function finishDone(
       (reselected
         ? `[Plyloft] ${lead}Finish and check: the tree is back at snapshot ${snap.n} (${snap.sha.slice(0, 8)}), which is current again. `
         : `[Plyloft] ${lead}Finish and check: snapshot ${snap.n} committed (${snap.sha.slice(0, 8)}). `) +
-        (noChecks ? "No checks are set up for this project, so none run on that snapshot" : "Verification is running on that snapshot now") +
+        (noChecks ? "No checks are set up for this project, so none run on that snapshot" : "Verification of that snapshot is queued or running") +
         (skipReview
           ? ""
           : result.reviewWaitingOn != null
@@ -2439,7 +2439,8 @@ function verdictDeps(workspaceId: string, cardId: string): VerdictDeliveryDeps {
       if (!rt || !onCard || rt.ptyId !== onCard) return null;
       // 1.172.0 E2: Codex's transcript search open over the composer is
       // not a prompt to type into — the verdict waits until it is closed.
-      return { ptyId: rt.ptyId, idle: rt.promptBoxIdle === true && rt.boxRefused !== true && overlayOpenNow(cardId) !== true && !draftInTheWay(cardId, rt), draft: rt.composerDraft === true };
+      // Behind what waits already (`pending`), as every other sender.
+      return { ptyId: rt.ptyId, idle: rt.promptBoxIdle === true && rt.pending.length === 0 && rt.boxRefused !== true && overlayOpenNow(cardId) !== true && !draftInTheWay(cardId, rt), draft: rt.composerDraft === true };
     },
     write: (ptyId, text) => writePaste(ptyId, text),
     ready: async (ptyId) => {
