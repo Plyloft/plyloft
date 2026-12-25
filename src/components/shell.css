@@ -32,7 +32,10 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2xs);
-  margin-top: var(--space-sm);
+  /* 1.186.0: room inside the scroller for a row's focus ring, which it would
+     cut at the sides; the rows stay where they were. */
+  margin: var(--space-xs) calc(-1 * var(--space-xs)) 0;
+  padding: var(--space-xs) var(--space-xs) 0;
   overflow-y: auto;
   /* A scroll cue: a hairline shadow at an edge with more beyond it (the
      stack of other workspaces can run past a short window). The two
