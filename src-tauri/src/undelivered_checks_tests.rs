@@ -39,7 +39,7 @@ fn a_card_from_before_loads_and_owes_nothing() {
     c.builder.as_mut().unwrap().copied_verdict = Some(3);
     let back: KanbanCard = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
     let b = back.builder.unwrap();
-    assert_eq!(b.undelivered_checks, Some(UndeliveredChecks { verify_run_id: "r1".into(), at: 7 }));
+    assert_eq!(b.undelivered_checks, Some(UndeliveredChecks { verify_run_id: "r1".into(), at: 7, tried: false }));
     assert_eq!(b.copied_verdict, Some(3));
 }
 
@@ -73,6 +73,25 @@ fn only_the_same_run_clears_it_and_only_once() {
     record(&mut c, &entry("r3", VerifyStatus::Failed));
     forget(&mut c);
     assert_eq!(owed(&c), None);
+}
+
+#[test]
+fn a_result_being_typed_is_marked_until_it_is_told_or_refused() {
+    let mut c = card(Some("p"));
+    record(&mut c, &entry("r", VerifyStatus::Failed));
+    let before = serde_json::to_string(&c.builder).unwrap();
+    assert!(!before.contains("tried"), "{before}");
+    let b = c.builder.as_mut().unwrap();
+    assert!(!note_typing(b, "another", true));
+    assert!(note_typing(b, "r", true));
+    let mut back: BuilderState = serde_json::from_str(&serde_json::to_string(b).unwrap()).unwrap();
+    assert!(back.undelivered_checks.as_ref().unwrap().tried);
+    assert!(note_typing(&mut back, "r", false));
+    assert!(!back.undelivered_checks.unwrap().tried);
+    assert!(clear(b, "r"));
+    // A card saved before the mark.
+    let old: BuilderState = serde_json::from_str(&before).unwrap();
+    assert!(!old.undelivered_checks.unwrap().tried);
 }
 
 #[test]

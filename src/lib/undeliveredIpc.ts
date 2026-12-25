@@ -8,6 +8,11 @@ export function builderChecksDelivered(workspaceId: string, cardId: string, veri
   return invoke<void>("builder_checks_delivered", { workspaceId, cardId, verifyRunId });
 }
 
+/** That run's result starts to go in (`on`), or nothing of it was typed. */
+export function builderChecksTyping(workspaceId: string, cardId: string, verifyRunId: string, on: boolean) {
+  return invoke<void>("builder_checks_typing", { workspaceId, cardId, verifyRunId, on });
+}
+
 /** The person copied the review settled at `at` to send it themselves, or
  *  (`copied: false`) pressed Send after all. */
 export function builderVerdictCopied(workspaceId: string, cardId: string, at: number, copied: boolean) {

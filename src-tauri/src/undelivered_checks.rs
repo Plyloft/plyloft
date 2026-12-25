@@ -24,6 +24,11 @@ pub struct UndeliveredChecks {
     pub verify_run_id: String,
     /// When the run ended.
     pub at: i64,
+    /// Plyloft had started to type it: the Builder may have it. Written
+    /// before the first key, so a crash, or a delivery that couldn't be
+    /// recorded, never reads as "not heard".
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub tried: bool,
 }
 
 /// `entry` just ended as the card's last run. Owed only to a session that is
@@ -34,7 +39,7 @@ pub(crate) fn record(card: &mut KanbanCard, entry: &VerifyEntry) {
     let Some(b) = card.builder.as_mut() else { return };
     let said = matches!(entry.status, VerifyStatus::Passed | VerifyStatus::Failed);
     b.undelivered_checks = (said && !shipped && b.pty_id.is_some())
-        .then(|| UndeliveredChecks { verify_run_id: entry.verify_run_id.clone(), at: entry.ended_at });
+        .then(|| UndeliveredChecks { verify_run_id: entry.verify_run_id.clone(), at: entry.ended_at, tried: false });
 }
 
 /// Newer checks were asked for, or the work moved on: the old result is
@@ -52,6 +57,12 @@ fn clear(b: &mut BuilderState, verify_run_id: &str) -> bool {
     }
     b.undelivered_checks = None;
     true
+}
+
+/// Its first key is about to go in (`on`), or its screen refused it.
+fn note_typing(b: &mut BuilderState, verify_run_id: &str, on: bool) -> bool {
+    let Some(owed) = b.undelivered_checks.as_mut().filter(|u| u.verify_run_id == verify_run_id) else { return false };
+    std::mem::replace(&mut owed.tried, on) != on
 }
 
 /// Remember, or take back, that the person copied the review settled at `at`
@@ -98,6 +109,19 @@ pub fn builder_checks_delivered(
         crate::kanban::emit_kanban_changed(&app, &workspace_id);
     }
     Ok(())
+}
+
+/// That run's result starts to go in, or nothing of it was typed. The window
+/// knows already: the board isn't read again.
+#[tauri::command]
+pub fn builder_checks_typing(
+    kanban: State<'_, KanbanStore>,
+    workspace_id: String,
+    card_id: String,
+    verify_run_id: String,
+    on: bool,
+) -> Result<(), String> {
+    write(&kanban, &workspace_id, &card_id, |b| note_typing(b, &verify_run_id, on)).map(|_| ())
 }
 
 /// The person copied the Reviewer's findings to send them themselves, or

@@ -10,7 +10,7 @@ import { UnsentChecks } from "../components/UnsentMessages";
 import { checksOwed, checksResultMessage } from "../lib/checksDelivery";
 import { verdictOwed } from "../lib/challengerReview";
 import { refreshBuilderScreens, setBuilderObserved, useBuilder } from "../store/builderStore";
-import { insteadOfChecksResult, resetChecksDeliveryForTests, stepChecksDelivery, useChecksDelivery } from "../store/checksDelivery";
+import { insteadOfChecksResult, resetChecksDeliveryForTests, sendChecksResult, stepChecksDelivery, useChecksDelivery } from "../store/checksDelivery";
 import { useKanban } from "../store/kanbanStore";
 import { lookForLeftOverChecks, resetLeftOverForTests, useUnsent } from "../store/unsentStore";
 
@@ -185,5 +185,99 @@ describe("the failing checks the person sent, left unsent by a session that ende
     await stepChecksDelivery(now());
     expect(writes()).toHaveLength(1);
     expect(useUnsent.getState().list).toEqual([]);
+  });
+});
+
+describe("whether the Builder heard it", () => {
+  const MAYBE = "The checks failed. The Builder may have been told already: look at the session before you send it again.";
+  const typing = () => tauri().callsOf("builder_checks_typing").map((c) => c.args.on);
+  beforeEach(() => {
+    tauri().fixture("builder_checks_typing", ({ on }: Record<string, unknown>) => {
+      const b = onDisk.builder!;
+      onDisk = { ...onDisk, builder: { ...b, undeliveredChecks: { ...b.undeliveredChecks!, tried: on as boolean } } };
+      return null;
+    });
+  });
+  const relaunched = async () => {
+    resetChecksDeliveryForTests();
+    await given(onDisk);
+    lookForLeftOverChecks();
+    renderUi(<UnsentChecks card={now()} />);
+  };
+
+  it("is in doubt on disk before the first key, so after a delivery nobody recorded too", async () => {
+    let marked: unknown = null;
+    tauri().fixture("pty_write", () => {
+      marked = onDisk.builder!.undeliveredChecks!.tried;
+      return null;
+    });
+    await given(card(10));
+    tauri().fixture("builder_checks_delivered", () => {
+      throw new Error("disk full");
+    });
+    await stepChecksDelivery(now());
+    expect(writes()).toHaveLength(1);
+    expect(marked).toBe(true);
+    await relaunched();
+    expect(screen.getByText(MAYBE)).toBeTruthy();
+  });
+
+  it("stays in doubt when the write broke, here and after a restart", async () => {
+    await given(card(10));
+    tauri().fixture("pty_write", () => {
+      throw new Error("broken pipe");
+    });
+    await stepChecksDelivery(now());
+    const { unmount } = renderUi(<UnsentChecks card={now()} />);
+    expect(screen.getByText(MAYBE)).toBeTruthy();
+    unmount();
+    await relaunched();
+    expect(screen.getByText(MAYBE)).toBeTruthy();
+  });
+
+  const broken = async (c: KanbanCard) => {
+    await given(c);
+    tauri().fixture("pty_write", () => {
+      throw new Error("broken pipe");
+    });
+    await stepChecksDelivery(now());
+    tauri().fixture("pty_write", null);
+  };
+
+  it("a Send the prompt refused never lets it go in by itself later", async () => {
+    await broken(card(10));
+    const before = writes().length;
+    // Refused before the look at the screen, and by that look.
+    await given(onDisk, RUNNING);
+    await sendChecksResult(now());
+    await given(onDisk);
+    tauri().fixture("builder_box_read", boxOf("claude", RUNNING));
+    await sendChecksResult(now());
+    useBuilder.setState({ byCard: {} });
+    await given(onDisk);
+    await stepChecksDelivery(now());
+    expect(writes()).toHaveLength(before);
+    expect(useChecksDelivery.getState().byCard.c1?.state).toBe("failed");
+  });
+
+  it("an earlier run's broken write never hides the mark of a newer one", async () => {
+    await broken(card(10));
+    const newer = card(20);
+    newer.verifyHistory![0].verifyRunId = "r2";
+    newer.builder!.undeliveredChecks = { verifyRunId: "r2", at: 20 };
+    await given(newer);
+    let marked: unknown = null;
+    tauri().fixture("pty_write", () => {
+      marked = onDisk.builder!.undeliveredChecks!.tried;
+      return null;
+    });
+    await stepChecksDelivery(now());
+    expect(marked).toBe(true);
+  });
+
+  it("a session that never took it leaves no doubt", async () => {
+    await given(card(10), RUNNING);
+    await stepChecksDelivery(now());
+    expect(typing()).toEqual([]);
   });
 });

@@ -1154,6 +1154,27 @@ done
         assert!(!log(&rig).contains("two"));
     }
 
+    /// Drawn in Claude's box, the person's text holds the chat's message too:
+    /// it went out joined to it.
+    #[test]
+    fn a_message_for_a_live_claude_never_joins_the_persons_text_in_its_box() {
+        let rig = rig();
+        let claude = rig.root.path().join("fake-claude");
+        let raw = "/bin/stty raw -echo 2>/dev/null\n";
+        let body = std::fs::read_to_string(&claude).unwrap();
+        let shows = format!("{raw}while IFS= read -r -s -n1 -d '' c; do printf '%s' \"$c\"; done\n");
+        write_script(&claude, &body.replace(raw, &shows));
+        rig.registry.open("ws", "card-1", ChatVendor::Claude).unwrap();
+        send(&rig, "card-1", "one", &[]).unwrap();
+        wait_ready(&rig, "card-1");
+        let slot = rig.registry.slot("ws", "card-1").unwrap();
+        let pty_id = slot.lock().pty_id().unwrap();
+        types(&rig, &pty_id, b"abc".to_vec());
+        wait_for("the letters drawn", || matches!(&slot.lock().proc, Some(Proc::Claude(c)) if c.screen.rows().iter().any(|row| row.contains("abc"))));
+        wait_for("the answer that names them", || send(&rig, "card-1", "two", &[]).unwrap_err() == DRAFT_IN_TERMINAL);
+        assert!(!snapshot(&rig, "card-1").messages.iter().any(|m| m.text == "two"));
+    }
+
     /// Two cards' chats at once, on one Claude folder: each session runs in a
     /// folder of its own, which is where a move to another conversation is
     /// looked for, so neither can take the other's.

@@ -345,7 +345,7 @@ interface BuilderStore {
     onQueued?: () => void,
     key?: string,
     /** `follow`: what else is true once it is in, should the card send it later. */
-    opts?: { noHold?: boolean; follow?: MessageFollow },
+    opts?: { noHold?: boolean; follow?: MessageFollow; /** What it is about, when `key` doesn't say. */ origin?: string },
   ) => Promise<void> | null;
   /** SL-5: where each card's Send to Builder stands — sending (resuming,
    *  writing) or queued (held for the prompt). Absent = none under way.
@@ -822,7 +822,7 @@ export function writeBuilderInput(ptyId: string, data: string, onWritten?: () =>
     if (typedInto) {
       useBuilder.getState().noteSent(typedInto);
       typedSinceComposerSeen.add(typedInto);
-      typedSinceEmpty.add(ptyId);
+      typedSinceEmpty.set(ptyId, ++keysTyped);
       typedAtByCard.set(typedInto, Date.now());
       // CL-7: an Enter submits; the keys before it only type. Round 3: only
       // at the prompt with its turn over — an Enter answering a question
@@ -958,7 +958,7 @@ function cardOfPty(ptyId: string): string | null {
 function freeBoxDeps(cardId: string, ptyId: string): FreeBoxDeps {
   return {
     read: async () => {
-      const seen = await builderBoxRead(ptyId);
+      const seen = await readBox(ptyId);
       noteLook(cardId, ptyId, seen);
       return seen;
     },
@@ -990,7 +990,8 @@ function freeBoxDeps(cardId: string, ptyId: string): FreeBoxDeps {
 function noDraft(cardId: string, ptyId: string): (seen: BuilderBoxRead, shown: string | null) => boolean {
   return (seen, shown) => {
     if (!boxFree(seen, shown, Date.now())) return false;
-    if (pasteChains.has(ptyId) || !typedSinceEmpty.has(ptyId) || !boxHoldsText(seen.vendor, seen.rows)) return true;
+    const typed = seen.typed || typedSinceEmpty.has(ptyId);
+    if (pasteChains.has(ptyId) || !typed || !boxHoldsText(seen.vendor, seen.rows)) return true;
     useBuilder.setState((s) => {
       const cur = s.byCard[cardId];
       return cur?.ptyId === ptyId ? { byCard: { ...s.byCard, [cardId]: { ...cur, composerDraft: true } } } : s;
@@ -1285,7 +1286,19 @@ const typedSinceComposerSeen = new Set<string>();
  *  since it last read empty, by PTY so a remount keeps it. Without keys, text
  *  in that row isn't a draft, however it's drawn: a false reading would hold
  *  every message for good. */
-const typedSinceEmpty = new Set<string>();
+const typedSinceEmpty = new Map<string, number>();
+let keysTyped = 0;
+
+/** The session's screen now. An empty box ends `typedSinceEmpty` only here:
+ *  the backend knows whether what was typed was read and drawn. The card's
+ *  terminal doesn't: it shows an empty box to a program that is stopped. */
+async function readBox(ptyId: string): Promise<BuilderBoxRead | null> {
+  const keys = typedSinceEmpty.get(ptyId);
+  const seen = await builderBoxRead(ptyId);
+  if (!seen || seen.typedUnseen || seen.unread || typedSinceEmpty.get(ptyId) !== keys) return seen;
+  if (promptBoxState(seen.vendor, seen.rows) === "free" && !boxHoldsText(seen.vendor, seen.rows)) typedSinceEmpty.delete(ptyId);
+  return seen;
+}
 
 /** 1.174.5 (walk 2026-11-05): a paste now would go out joined to what the person
  *  typed: the last scan saw it, or keys went in that no scan has read yet. */
@@ -1584,12 +1597,13 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
     if (draft !== null) {
       const cur = get().byCard[cardId];
       if (cur) {
-        if (!draft) typedSinceEmpty.delete(cur.ptyId);
+        // What was typed and shows, or no longer does: the backend looks too.
+        if (typedSinceEmpty.has(cur.ptyId) && !(draft && cur.composerDraft)) void readBox(cur.ptyId).catch(() => {});
         const unsent = unsentPastes.get(cur.ptyId);
         const ownPaste =
           pasteChains.has(cur.ptyId) ||
           (unsent !== undefined && composerHoldsPasteNow(cardId, plainForKeys(unsent)) === true);
-        const typed = draft && typedSinceEmpty.has(cur.ptyId) && !ownPaste;
+        const typed = draft && (typedSinceEmpty.has(cur.ptyId) || cur.composerDraft === true) && !ownPaste;
         if ((cur.composerDraft ?? false) !== typed) {
           set((s) => {
             const c = s.byCard[cardId];
@@ -1681,6 +1695,7 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
   deliverWhenIdle: (cardId, text, onQueued, key, opts) => {
     const rt = get().byCard[cardId];
     if (!rt) return null;
+    const origin = opts?.origin ?? key ?? "notice";
     const slot = key ? `${cardId}\u0000${key}` : null;
     if (slot && exclusiveDeliveries.has(slot)) {
       return Promise.reject(new Error(ALREADY_DELIVERING_ERROR));
@@ -1693,7 +1708,7 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
     const hold = (front = false) => {
       // As `Back to the Builder` holds its message: the flush of the held
       // messages settles this wait, and a session that ends first rejects it.
-      noteOrigin(cardId, text, key ?? "notice", opts?.follow);
+      noteOrigin(cardId, text, origin, opts?.follow);
       const held = heldWaiters.wait(cardId, text);
       set((s) => {
         const cur = s.byCard[cardId];
@@ -1708,7 +1723,7 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
     const delivery: Promise<void> =
       // Behind what waits already: the messages go in in the order they were sent.
       rt.promptBoxIdle === true && rt.pending.length === 0 && !draftInTheWay(cardId, rt) && !writeUnderWay(rt.ptyId)
-        ? writePaste(rt.ptyId, text, (on) => heldMessages.typing(cardId, [text], on)).then(() => heldMessages.taken(cardId, [text], key ?? "notice")).catch((e) => {
+        ? writePaste(rt.ptyId, text, (on) => heldMessages.typing(cardId, [text], on)).then(() => heldMessages.taken(cardId, [text], origin)).catch((e) => {
             // 1.184.2: not at its prompt after all, nothing typed.
             if (!isBoxNotFree(e)) throw e;
             if (opts?.noHold) throw new Error(NOT_AT_PROMPT_ERROR);
@@ -2029,7 +2044,7 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
         reveal: () => openCardStep(workspaceId, cardId, "run"),
         waitForSession: () =>
           waitUntil(sessionOpen, FIX_SESSION_WAIT_MS, (ms) => new Promise((r) => setTimeout(r, ms))),
-        deliver: (text, onQueued) => get().deliverWhenIdle(cardId, text, onQueued, PR_FIX_KEY, { follow }),
+        deliver: (text, onQueued) => get().deliverWhenIdle(cardId, text, onQueued, PR_FIX_KEY, { follow, ...(brief ? { origin: "brief-fix" } : {}) }),
         queued: () => setBusy("queued"),
         notify: (kind, title, body, details) => pushToast({ kind, title, body, details }),
       });

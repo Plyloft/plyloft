@@ -7,6 +7,8 @@ const job = (state: VerifyJobStatus["state"]): VerifyJobStatus => ({ verifyRunId
 it("checks in line and checks running each count from their own start", () => {
   let since = checksSinceNext({}, [job({ kind: "queued", position: 1 })], 100);
   since = checksSinceNext(since, [job({ kind: "queued", position: 0 })], 200);
+  // Its turn came and it waits for memory: still the same wait.
+  since = checksSinceNext(since, [job({ kind: "queued", position: 0, memory: true })], 250);
   expect(since.r).toEqual({ phase: "queued", at: 100 });
   since = checksSinceNext(since, [job({ kind: "running", step: "lint", startedAt: 300 })], 310);
   // The next step has a start of its own; the run doesn't begin again.

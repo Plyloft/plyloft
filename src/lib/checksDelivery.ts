@@ -15,6 +15,8 @@ export type UndeliveredChecks = {
   verifyRunId: string;
   /** When that run ended. */
   at: number;
+  /** Plyloft had started to type it: the Builder may have it. */
+  tried?: boolean;
 };
 
 export type ChecksOwed = {
@@ -25,6 +27,8 @@ export type ChecksOwed = {
   /** Left over, from another run of Plyloft or a session that ended: shown,
    *  and sent only on a press. */
   ask: boolean;
+  /** It may have arrived. */
+  tried: boolean;
 };
 
 /** The words for the Builder about one run that ended. */
@@ -52,11 +56,15 @@ export function checksOwed(
     passed: entry.status === "passed",
     message: checksResultMessage(entry),
     ask: leftOver(owed.verifyRunId),
+    tried: owed.tried === true,
   };
 }
 
 /** The card's line for a result that waits for the person. */
-export function checksOwedLine(owed: Pick<ChecksOwed, "passed">): string {
+export function checksOwedLine(owed: Pick<ChecksOwed, "passed" | "tried">): string {
+  if (owed.tried) {
+    return `The checks ${owed.passed ? "passed" : "failed"}. The Builder may have been told already: look at the session before you send it again.`;
+  }
   return owed.passed
     ? "The checks passed, but the Builder hasn't heard it."
     : "The checks failed, but the Builder hasn't heard it.";

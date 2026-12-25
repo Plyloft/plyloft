@@ -4839,6 +4839,16 @@ h3.ux-card-field-label {
   align-items: center;
   gap: var(--space-md);
 }
+.ux-checks-memory {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+}
+.ux-checks-memory > p {
+  flex: 1 1 24ch;
+  margin: 0;
+}
 .ux-card-challenge-head > .ux-card-subheading {
   margin: 0;
 }

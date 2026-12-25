@@ -5,6 +5,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LibraryPullView } from "../ipc";
 
+// The setup file's stores reach this one too, with the real `../ipc`: read it
+// again here, so that it gets the one below.
+vi.hoisted(() => vi.resetModules());
+
 const bus = vi.hoisted(() => ({
   library: [] as (() => void)[],
   decision: [] as (() => void)[],

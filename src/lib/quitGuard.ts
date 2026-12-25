@@ -38,6 +38,8 @@ export interface QuitLoss {
    *  a reason to ask. */
   terminals?: number;
   messages?: number;
+  /** Those of them that can't be kept (too long, or too many). */
+  messagesLost?: number;
 }
 
 export function workingTotal(c: RunningCounts): number {
@@ -148,11 +150,17 @@ export const ONLY_TERMINALS_STOP = "No AI work or checks are running. Commands i
 
 /** 1.186.0: Plyloft's messages still waiting for a Builder's empty prompt.
  *  They stay on their cards, unsent (`heldMessages.ts`). */
-export function heldMessagesLine(n: number): string | null {
-  if (n <= 0) return null;
-  return n === 1
+export function heldMessagesLine(all: number, lost = 0): string | null {
+  const n = all - lost;
+  const gone =
+    lost === 1
+      ? "1 message from Plyloft can't be kept: it's lost once Plyloft closes."
+      : `${lost} messages from Plyloft can't be kept: they're lost once Plyloft closes.`;
+  if (n <= 0) return lost > 0 ? gone : null;
+  const kept = n === 1
     ? "1 message from Plyloft hasn't reached its Builder yet. It stays on its card, and you send it from there."
     : `${n} messages from Plyloft haven't reached their Builder yet. They stay on their cards, and you send them from there.`;
+  return lost > 0 ? `${kept} ${gone}` : kept;
 }
 
 export interface QuitSheetWords {

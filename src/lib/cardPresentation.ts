@@ -217,8 +217,7 @@ import { cardHasNoChecks } from "./checksWords.ts";
 import {
   CHECKS_UNFINISHED_LABEL,
   CHECKS_UNFINISHED_SENTENCE,
-  CHECKS_WAITING_LABEL,
-  CHECKS_WAITING_SENTENCE,
+  checksWaitingWords,
   RUN_CHECKS_LABEL,
   RUN_CHECKS_TITLE,
   withLiveChecks,
@@ -431,6 +430,8 @@ export type CardLive = {
   /** The card's checks as they are now (`useVerify`). Absent: not known, the
    *  card's saved word stands (tests). */
   checks?: LiveChecks;
+  /** They are in line, and it is memory they wait for. */
+  checksForMemory?: boolean;
   reviewTip: ReviewTipFacts | null;
   planner: "claude" | "codex";
   /** 1.171.0 C1: the AI Start build launches for this card (its effective
@@ -709,7 +710,7 @@ export function presentCard(saved: KanbanCard, live: CardLive): CardPresentation
   const planner = live.planner;
   const planned = withPlanner(
     state === "checking" && card.verifyStatus === "queued"
-      ? { ...cardStatePresentation(state), label: CHECKS_WAITING_LABEL, helper: CHECKS_WAITING_SENTENCE }
+      ? { ...cardStatePresentation(state), ...checksWaitingWords(live.checksForMemory) }
       : cardStatePresentation(state),
     planner,
   );

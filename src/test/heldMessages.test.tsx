@@ -8,13 +8,15 @@ import { renderUi } from "./render";
 import { tauri } from "./tauri";
 import { UnsentChecks, UnsentMessages } from "../components/UnsentMessages";
 import type { HeldMessage } from "../lib/heldMessagesIpc";
-import { unsentLine } from "../lib/heldOrigins";
-import { waitingWords } from "../lib/needsYou";
 import { setBuilderObserved, untakenMessages, useBuilder } from "../store/builderStore";
-import { readTheirBoards, reloadHeldMessagesForTests, startHeldMessages, syncHeldMessages, unsentRows, useUnsent } from "../store/heldMessages";
+import { closeSessionBody, readLostMessage, readTheirBoards, reloadHeldMessagesForTests, startHeldMessages, syncHeldMessages, unsentRows, useUnsent } from "../store/heldMessages";
 import { useKanban } from "../store/kanbanStore";
+import { quitLossNow } from "../store/quitGuardStore";
 import { useToasts } from "../store/toastStore";
 import { useWorkspaces } from "../store/workspaceStore";
+import { laneKey } from "../lib/buildBoth";
+import { unsentLine } from "../lib/heldOrigins";
+import { waitingWords } from "../lib/needsYou";
 
 const card = { id: "c1", workspaceId: "ws", title: "T", columnId: "in_progress", builder: { vendor: "claude", ptyId: "pty1", startedAt: 5, snapshots: [] } } as unknown as KanbanCard;
 let disk: HeldMessage[] = [];
@@ -300,11 +302,13 @@ it("a project taken out of Plyloft takes them with it", async () => {
   useWorkspaces.setState({ workspaces: before.workspaces, loaded: before.loaded });
 });
 
-it("one too long to keep is said once, and still waits", async () => {
+it("one that can't be kept is said once, still waits, and the sheets don't promise it stays", async () => {
   tauri().fixture("held_messages_save", ({ messages }: Record<string, unknown>) => (messages as HeldMessage[]).map((m) => m.id));
   busySession();
   useBuilder.getState().inject("c1", "[Plyloft] one");
-  await vi.waitFor(() => expect(useToasts.getState().toasts.filter((t) => t.title === "A message is too long to keep")).toHaveLength(1));
+  await vi.waitFor(() => expect(useToasts.getState().toasts.filter((t) => t.title === "A message can't be kept")).toHaveLength(1));
+  expect(closeSessionBody("c1", "X.")).toBe("X. 1 message from Plyloft can't be kept: it's lost once Plyloft closes.");
+  expect(quitLossNow()).toMatchObject({ messages: 1, messagesLost: 1 });
   expect(untakenMessages("c1")).toEqual(["[Plyloft] one"]);
 });
 
@@ -321,4 +325,67 @@ it("the Inbox names the cards of a project not opened yet", async () => {
   expect(unsentRows(useUnsent.getState().list, useKanban.getState().byWorkspace)).toHaveLength(1);
   expect(useKanban.getState().byWorkspace.quiet).toBeUndefined();
   useWorkspaces.setState({ workspaces: before.workspaces, loaded: before.loaded });
+});
+
+it("a board that couldn't be read, or came back empty, keeps its messages: the Inbox shows them", async () => {
+  const boards = [{ cards: [], loaded: true, loadFailed: true }, { cards: [], loaded: true }];
+  for (const b of boards) {
+    await relaunchedWith();
+    useKanban.setState({ byWorkspace: { ws: b } } as never);
+    syncHeldMessages();
+    await Promise.resolve();
+    expect(texts()).toEqual(["[Plyloft] one"]);
+    const rows = unsentRows(useUnsent.getState().list, useKanban.getState().byWorkspace);
+    expect(rows.map((r) => waitingWords(r))).toEqual([{ title: "A message to the Builder wasn't sent", detail: "Its card isn't on the board" }]);
+  }
+  const { user } = renderUi(<div />);
+  void readLostMessage("m1");
+  expect(await screen.findByText("[Plyloft] one")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Discard" }));
+  await vi.waitFor(() => expect(disk).toEqual([]));
+});
+
+it("a card deleted here takes its messages with it", async () => {
+  await relaunchedWith();
+  syncHeldMessages();
+  board([]);
+  syncHeldMessages();
+  await vi.waitFor(() => expect(disk).toEqual([]));
+});
+
+it("the brief sent as a fix is never replaced by the pull request's own", async () => {
+  await relaunchedWith({ origin: "brief-fix", text: "[Plyloft] the brief" });
+  busySession();
+  useBuilder.getState().markPromptBox("c1", true, true, false, true);
+  await useBuilder.getState().deliverWhenIdle("c1", "[Plyloft] fix the checks", undefined, "pr-fix");
+  expect(useUnsent.getState().list.map((m) => m.text)).toEqual(["[Plyloft] the brief"]);
+  // Held, it is kept as what it is, and the two sends still exclude each other.
+  useBuilder.getState().markPromptBox("c1", false);
+  void useBuilder.getState().deliverWhenIdle("c1", "[Plyloft] brief 2", undefined, "pr-fix", { origin: "brief-fix" })!.catch(() => {});
+  await expect(useBuilder.getState().deliverWhenIdle("c1", "x", undefined, "pr-fix")).rejects.toThrow();
+  await vi.waitFor(() => expect(disk.map((m) => m.origin)).toContain("brief-fix"));
+  expect(unsentLine({ origin: "brief-fix", why: "ended", tried: false } as never)).toBe("The session ended before the brief as it reads now reached the Builder.");
+});
+
+it("left on the build that wasn't chosen, it says so and can't be sent", async () => {
+  await relaunchedWith({ sessionKey: laneKey("c1", "b") });
+  const picked = { ...card, buildBoth: { lanes: [{ lane: "a", vendor: "claude" }, { lane: "b", vendor: "codex" }], outcome: { kind: "picked", lane: "a", at: 1 } } } as unknown as KanbanCard;
+  board([picked]);
+  const view = renderUi(<UnsentMessages card={picked} />);
+  expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(document.body.textContent + document.body.innerHTML).toContain("the build you didn't choose");
+  view.unmount();
+  // The chosen one's goes to the card's Builder.
+  await relaunchedWith({ sessionKey: laneKey("c1", "a") });
+  busySession();
+  useBuilder.getState().markPromptBox("c1", true, true, false, true);
+  const { user } = renderUi(<UnsentMessages card={picked} />);
+  let marked: unknown = null;
+  tauri().fixture("pty_write", () => {
+    marked = disk.find((m) => m.id === "m1")?.tried;
+    return null;
+  });
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  await vi.waitFor(() => expect(writes()).toHaveLength(1));
+  expect(marked).toBe(true);
 });

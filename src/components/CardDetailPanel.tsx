@@ -54,7 +54,7 @@ import { UnattendedAsksNote } from "./UnattendedAsksNote";
 import { useTeamAllowed } from "../store/accountStore";
 import { openPlanSettings } from "../store/planPrompts";
 import { useVerify } from "../store/verifyStore";
-import { CHECKS_WAITING_SENTENCE, withLiveChecks } from "../lib/liveChecks";
+import { checksWaitingWords, withLiveChecks } from "../lib/liveChecks";
 import {
   EMPTY_COORDINATION_STATUS,
   useCoordination,
@@ -1582,7 +1582,7 @@ function CardDetailEditor({
   // the findings (The result), never with a P1 open.
   const followUpHelper =
     presentationState === "changes-requested" ? shipWithFollowUpHelper(card.builder) : null;
-  const checksNow = (live.checks ?? card.verifyStatus) === "queued" ? CHECKS_WAITING_SENTENCE : checksRunningWords(checkSteps.length);
+  const checksNow = (live.checks ?? card.verifyStatus) === "queued" ? checksWaitingWords(live.checksForMemory).helper : checksRunningWords(checkSteps.length);
   const baseHelper = askingTrust || presentation.rule === "builder-waiting" || presentation.rule === "finishing"
     ? statePresentation.helper
     : bothNow
@@ -4147,7 +4147,7 @@ function CardDetailEditor({
             variants={areaPress ? undefined : nowVariants}
             planFirst={!areaPress && planFirstShown ? { items: planFirstItems, tour: "card-plan-two-ais" } : undefined}
             // 1.175.0 F8: the one note under Now's primary (`nowNote`, by rank).
-            note={<CardNowNote card={card} actionId={statePresentation.actionId} noPullRequestWords={outcomePresentation.noPullRequestWords}
+            note={<CardNowNote card={card} checking={presentationState === "checking" && presentation.rule === "base"} actionId={statePresentation.actionId} noPullRequestWords={outcomePresentation.noPullRequestWords}
               onlyHere={outcomePresentation.onlyHere} />}
             onAction={areaPress ? (e) => stopAreaPress(e) : pressPrimary}
           />}

@@ -19,6 +19,7 @@ import {
   writePaste,
 } from "../store/builderStore";
 import { boxOf } from "./freeBox";
+import type { BuilderBoxRead } from "../lib/builderBoxIpc";
 import drawn from "./fixtures/drawnBoxes.json";
 import { act, renderUi, screen, waitFor } from "./render";
 import { TypedPromptNotice, WaitingMessage } from "../components/WaitingMessage";
@@ -160,6 +161,49 @@ describe("a message the screen didn't take", () => {
     expect(typed()).toHaveLength(1);
     expect(draftHoldNotice(rt())).toBeNull();
     expect(rt().pending).toEqual([]);
+  });
+
+  const claudeBox = (text: string) => boxOf("claude", ["─".repeat(40), `❯ ${text}`.trimEnd(), "─".repeat(40), "  ⏵⏵ auto mode on (shift+tab to cycle)"]);
+  const scan = (draft: boolean) => useBuilder.getState().markPromptBox("c1", true, true, false, true, false, false, false, false, draft);
+
+  // The walk of 31e808b: the card's terminal read the still empty box and
+  // forgot the person had typed; drawn, their letters passed for nobody's.
+  for (const sent of ["while it is stopped", "once it reads again"]) {
+    it(`still waits once the letters are drawn, sent ${sent}`, async () => {
+      attach();
+      let seen: Partial<BuilderBoxRead> = { typedUnseen: true, unread: true };
+      let text = "";
+      tauri().fixture("builder_box_read", () => ({ ...claudeBox(text), ...seen }));
+      scan(false);
+      writeBuilderInput("pty1", "abc");
+      scan(false);
+      await vi.advanceTimersByTimeAsync(500);
+      if (sent === "while it is stopped") useBuilder.getState().inject("c1", "hello");
+      scan(false);
+      await vi.advanceTimersByTimeAsync(5_000);
+      [seen, text] = [{}, "abc"];
+      if (sent !== "while it is stopped") useBuilder.getState().inject("c1", "hello");
+      await vi.advanceTimersByTimeAsync(4_000);
+      scan(true);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(typed()).toEqual(["abc"]);
+      expect(draftHoldNotice(rt())).toMatch(/send or clear what you typed/);
+      text = "";
+      scan(false);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(typed()).toHaveLength(2);
+      expect(typed()[1]).toBe("\x1b[200~hello\x1b[201~\r");
+    });
+  }
+
+  it("takes the backend's word that the text there is the person's", async () => {
+    attach();
+    tauri().fixture("builder_box_read", { ...claudeBox("abc"), typed: true });
+    scan(false);
+    useBuilder.getState().inject("c1", "hello");
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(typed()).toEqual([]);
+    expect(draftHoldNotice(rt())).toMatch(/send or clear what you typed/);
   });
 
   it("waits while the session hasn't read a key, and says so once overdue", async () => {

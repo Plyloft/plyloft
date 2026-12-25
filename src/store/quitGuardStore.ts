@@ -12,7 +12,6 @@ import { quitAsks, type QuitLoss, type QuitReason } from "../lib/quitGuard";
 import { useTiles } from "./tileStore";
 import {
   builderResumedIdle,
-  heldMessageCount,
   builderScreenOf,
   builderScreens,
   freshBuilderScreens,
@@ -20,6 +19,7 @@ import {
   isBuilderObserved,
   useBuilder,
 } from "./builderStore";
+import { messagesNow } from "./unsentStore";
 import { useAgents } from "./agentStore";
 import { useKanban } from "./kanbanStore";
 import { useSwarms } from "./swarmStore";
@@ -299,7 +299,7 @@ export function quitLossNow(opts: { unsure?: boolean } = {}): QuitLoss {
       (n, w) => n + w.tiles.filter((t) => t.kind === "shell" && t.status === "running" && !t.pendingClose).length,
       0,
     ),
-    messages: heldMessageCount(),
+    ...messagesNow(),
   };
 }
 

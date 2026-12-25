@@ -22,6 +22,7 @@ const HOLDS_POLL: Duration = Duration::from_millis(100);
 pub(crate) struct TypedScreen {
     grids: ScreenGrids,
     source: ScreenSource,
+    sessions: Option<crate::pty::PtySessions>,
 }
 
 impl TypedScreen {
@@ -35,7 +36,15 @@ impl TypedScreen {
                 capture,
                 last_output_at: 0,
             },
+            sessions: None,
         }
+    }
+
+    /// With what the person typed there and the screen doesn't show yet: an
+    /// empty box isn't one until that is drawn ([`crate::pty_io::BoxLook`]).
+    pub(crate) fn of(mut self, sessions: Option<crate::pty::PtySessions>) -> Self {
+        self.sessions = sessions;
+        self
     }
 
     /// The screen now, at the PTY's (rows, cols).
@@ -50,7 +59,13 @@ impl TypedScreen {
 
     /// The text in the box, when it waits ([`box_text`]).
     pub(crate) fn box_text(&self, size: Option<(u16, u16)>) -> Option<String> {
-        box_text(&self.source.vendor, &self.rows(size), cfg!(windows))
+        let read = || box_text(&self.source.vendor, &self.rows(size), cfg!(windows));
+        let Some(sessions) = &self.sessions else { return read() };
+        let (text, look) = sessions.look(&self.source.pty_id, || {
+            let text = read();
+            (text.clone(), text)
+        });
+        text.filter(|_| look.known())
     }
 
     /// Whether the Enter of `text`, just typed, may go: waits a little for the
@@ -354,11 +369,17 @@ pub(crate) fn box_text(vendor: &str, rows: &[String], windows: bool) -> Option<S
 /// shows and nothing is asked. No word on a turn: a card's chat reads that
 /// from the transcript, and a spinner there may be left stale (`chat.rs`).
 pub(crate) fn claude_box_shown(rows: &[String], windows: bool) -> bool {
+    claude_box_text(rows, windows).is_some()
+}
+
+/// The text in that box, Claude's placeholder left out.
+pub(crate) fn claude_box_text(rows: &[String], windows: bool) -> Option<String> {
     let rows = &without_status_rows(settled(rows));
-    claude_bottom(rows, FOOTER_MAX, windows).is_some_and(|bottom| {
-        let top = rows[..bottom].iter().rposition(|row| is_top_rule(row));
-        top.is_some_and(|top| top + 1 < bottom && after_chevron(&rows[top + 1]).is_some())
-    })
+    let bottom = claude_bottom(rows, FOOTER_MAX, windows)?;
+    let top = rows[..bottom].iter().rposition(|row| is_top_rule(row)).filter(|top| top + 1 < bottom)?;
+    let first = after_chevron(&rows[top + 1])?.trim();
+    let first = if first.starts_with("Try \"") { "" } else { first };
+    Some(format!("{first} {}", joined(&rows[top + 2..bottom])).trim().to_string())
 }
 
 /// The box shows `text`: its first words, its end where the box scrolled, or

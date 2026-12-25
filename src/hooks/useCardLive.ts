@@ -81,6 +81,8 @@ export type CardLiveSources = {
   /** `ws::card` → its checks, in line or running (not every step's
    *  progress: a card re-renders when its checks start or end). */
   verifying: ReadonlyMap<string, LiveChecks | undefined>;
+  /** `ws::card` of the checks that wait for memory. Absent in tests' sources. */
+  checksForMemory?: ReadonlySet<string>;
   /** False until the checks' jobs were read once. Absent in tests' sources. */
   checksKnown?: boolean;
   /** The Builder facts that change rarely. A session's output and keys
@@ -204,7 +206,11 @@ export function builderSessionsMap(key: string): ReadonlyMap<string, BuilderSess
  *  changes only when one gets in line, starts or ends). */
 function verifyingKeys(s: ReturnType<typeof useVerify.getState>): string {
   return [...new Set([...Object.keys(s.byKey), ...Object.keys(s.unsure)])]
-    .map((key) => [key, liveChecksOf(s.byKey[key]) ?? (key in s.unsure ? "unsure" : null)])
+    .map((key) => {
+      const state = s.byKey[key]?.state;
+      const forMemory = state?.kind === "queued" && state.memory ? ["memory"] : [];
+      return [key, liveChecksOf(s.byKey[key]) ?? (key in s.unsure ? "unsure" : null), ...forMemory];
+    })
     .filter(([, checks]) => checks !== null)
     .map((entry) => entry.join("\t"))
     .sort()
@@ -218,6 +224,15 @@ function verifyingMap(key: string): ReadonlyMap<string, LiveChecks | undefined> 
       .filter(Boolean)
       .map((line) => line.split("\t"))
       .map(([card, checks]) => [card, checks === "unsure" ? undefined : (checks as LiveChecks)]),
+  );
+}
+
+function forMemorySet(key: string): ReadonlySet<string> {
+  return new Set(
+    key
+      .split("\n")
+      .filter((line) => line.endsWith("\tmemory"))
+      .map((line) => line.split("\t")[0]),
   );
 }
 
@@ -297,6 +312,7 @@ export function cardLiveFrom(
     linkedSwarmStatus: card.linkedSwarmId ? (src.swarmStatus.get(`${ws}::${card.linkedSwarmId}`) ?? null) : null,
     writerQueued: src.writerQueue[card.id] != null,
     checks: checksIn(src, `${ws}::${card.id}`),
+    checksForMemory: src.checksForMemory?.has(`${ws}::${card.id}`) ?? false,
     reviewTip,
     planner: intakeVendorFor(effectiveBuilderVendor(src.builder.vendorPref[card.id], card, src.builderDefault), src.readiness),
     // 1.171.0 C1 (Challenger 3): the AI Start build launches.
@@ -405,6 +421,7 @@ export function cardLiveSourcesNow(): CardLiveSources {
     writerQueue: kanban.writerQueueByCard,
     swarmStatus: swarmStatusMap(swarmStatusKey(useSwarms.getState().byWorkspace)),
     verifying: verifyingMap(verifyingKeys(useVerify.getState())),
+    checksForMemory: forMemorySet(verifyingKeys(useVerify.getState())),
     checksKnown: useVerify.getState().known,
     builder,
     intakeStops: useIntake.getState().stoppedByCard,
@@ -469,6 +486,7 @@ export function useCardLiveSources(): CardLiveSources {
       writerQueue,
       swarmStatus: swarmStatusMap(swarmKey),
       verifying: verifyingMap(verifyingKey),
+      checksForMemory: forMemorySet(verifyingKey),
       checksKnown,
       builder: {
         trustAsking,

@@ -152,6 +152,12 @@ pub fn read() -> Option<MemoryFacts> {
     os::read()
 }
 
+/// macOS's own word on memory pressure; `None` on Windows, which has none,
+/// and for a value macOS doesn't document.
+pub fn pressure() -> Option<crate::check_memory::Pressure> {
+    os::pressure()
+}
+
 #[cfg(target_os = "macos")]
 mod os {
     use super::{from_mac, MacVmCounts, MemoryFacts};
@@ -167,6 +173,16 @@ mod os {
             libc::sysctlbyname(name.as_ptr(), value.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0)
         };
         (rc == 0 && len == size_of::<T>()).then(|| unsafe { value.assume_init() })
+    }
+
+    pub fn pressure() -> Option<crate::check_memory::Pressure> {
+        use crate::check_memory::Pressure;
+        match sysctl::<i32>(c"kern.memorystatus_vm_pressure_level")? {
+            1 => Some(Pressure::Normal),
+            2 => Some(Pressure::Warning),
+            4 => Some(Pressure::Critical),
+            _ => None,
+        }
     }
 
     pub fn read() -> Option<MemoryFacts> {
@@ -225,6 +241,10 @@ mod os {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
+    pub fn pressure() -> Option<crate::check_memory::Pressure> {
+        None
+    }
+
     pub fn read() -> Option<MemoryFacts> {
         // SAFETY: plain-data structs, sized as the calls require.
         unsafe {
@@ -251,6 +271,10 @@ mod os {
 #[cfg(not(any(target_os = "macos", windows)))]
 mod os {
     pub fn read() -> Option<super::MemoryFacts> {
+        None
+    }
+
+    pub fn pressure() -> Option<crate::check_memory::Pressure> {
         None
     }
 }

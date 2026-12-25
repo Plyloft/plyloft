@@ -4,7 +4,8 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { error as logError, info as logInfo } from "@tauri-apps/plugin-log";
 import { useKanban } from "../store/kanbanStore";
 import { useTiles } from "../store/tileStore";
-import { builderScreensReadFailing, freshBuilderScreens, heldMessageCount, useBuilder } from "../store/builderStore";
+import { builderScreensReadFailing, freshBuilderScreens, useBuilder } from "../store/builderStore";
+import { heldLineNow } from "../store/unsentStore";
 import { useAgents } from "../store/agentStore";
 import { useSwarms } from "../store/swarmStore";
 import { useVerify } from "../store/verifyStore";
@@ -462,7 +463,7 @@ export function UpdatePromptView() {
     <UpdateDialog
       state={state}
       body={
-        state.kind === "confirming" ? updateConfirmBody(workingNow(), open, heldMessageCount()) : null
+        state.kind === "confirming" ? updateConfirmBody(workingNow(), open, heldLineNow()) : null
       }
       onConfirm={() =>
         // QoL 1.168 S1-2: the quit sheet first, when something would be lost

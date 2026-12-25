@@ -1058,14 +1058,10 @@ fn push_pending_card(
         // failed label push stays `gh_labels_pending`).
         None => {
             let body = crate::device_claim::card_issue_body(card, None);
-            let mut n = github::issue_create(repo, &card.id, &card.title, &body)?;
-            // R2: `issue_create` may answer with an issue it found for an
-            // earlier create of this card (one that timed out, or one whose
-            // stamp was in a save that was lost). One another card already
-            // holds isn't this card's: the look-up is spent, so this creates.
-            if store.load(workspace_id)?.iter().any(|c| c.id != card.id && c.gh_issue_number == Some(n)) {
-                n = github::issue_create(repo, &card.id, &card.title, &body)?;
-            }
+            // R2: it may answer with an issue it found for an earlier create
+            // of this card (one that timed out, one Plyloft ended in, or one
+            // whose stamp was in a save that was lost).
+            let n = crate::issue_attempt::create(store, repo, workspace_id, card, &body, github::LookFor::Now)?;
             push_status_labels(store, repo, workspace_id, &card.id, n);
             Ok(n)
         }
@@ -1680,6 +1676,9 @@ fn pull(store: &KanbanStore, workspace_id: &str, repo: &str, labels: &AreaLabels
     let mut local = store.load(workspace_id)?;
     let read = read_issues(repo, &local)?;
     let issues = &read.issues;
+    if crate::issue_attempt::relink(store, workspace_id, repo, issues, &local) {
+        local = store.load(workspace_id)?;
+    }
     if let Some((since_ms, false)) = store.restored_from_backup(workspace_id) {
         let relinked = relink_restored(store, workspace_id, repo, issues, &local, since_ms);
         if relinked {
@@ -1735,7 +1734,20 @@ pub fn reconcile(
     // ── push: retry every card with an unsynced local edit ──────────────
     let local = store.load(workspace_id)?;
     // A card reviewing a pull request stays local: never an issue.
-    for card in local.iter().filter(|c| c.sync_pending && c.pr_review.is_none()) {
+    for listed in local.iter().filter(|c| c.sync_pending && c.pr_review.is_none()) {
+        // 1.186.0: one whose edits are on their way in its own line
+        // (`card_github_line`) is left to it; no other goes there while this
+        // sends it. One that fails there stays pending for the next Sync.
+        let line = crate::card_github_line::hold(workspace_id, &listed.id);
+        if line.is_none() && listed.gh_issue_number.is_some() {
+            continue;
+        }
+        // As it is now: the cards before it took their time.
+        let Ok(card) = store.get_card(workspace_id, &listed.id) else { continue };
+        if !card.sync_pending {
+            continue;
+        }
+        let card = &card;
         match push_pending_card(store, repo, workspace_id, card) {
             Ok(number) => {
                 // Stamp the (possibly new) number; the pending flag clears
@@ -1775,6 +1787,7 @@ pub fn reconcile(
     // Re-read: the pushes above may have stamped numbers.
     let mut read = read_issues(repo, &store.load(workspace_id)?)?;
     let mut issues = std::mem::take(&mut read.issues);
+    crate::issue_attempt::relink(store, workspace_id, repo, &issues, &store.load(workspace_id)?);
 
     // ── push: area labels still due (C1) ───────────────────────────────
     // Only to issues GitHub still has (a missing one is reported, not
@@ -1906,6 +1919,11 @@ pub(crate) fn stamp_pushed(
             || card.notes != uploaded.notes
             || card.knowledge != uploaded.knowledge
             || card.gh_raw_remainder != uploaded.gh_raw_remainder;
+        card.gh_create_attempt = None;
+        if uploaded.gh_issue_number.is_none() && card.sync_pending {
+            // What came after is judged by what the issue was made with.
+            card.gh_last_read = crate::issue_edit::edited_since(uploaded, card);
+        }
         // A move while the issue was created may have come after its status
         // label went on (the move's own push saw no issue number): keep the
         // label push pending so Sync delivers the column instead of pulling
@@ -1964,6 +1982,7 @@ pub(crate) fn settle_pushed(
             let mut restored = uploaded.clone();
             restored.gh_issue_number = Some(number);
             restored.sync_pending = false;
+            restored.gh_create_attempt = None;
             store.create_card(workspace_id, restored).is_ok()
         }
     }
