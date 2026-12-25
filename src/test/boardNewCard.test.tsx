@@ -67,6 +67,45 @@ describe("a new card (QoL 1.168 block 5.4)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  // 1.187.0: the field was emptied once more a moment after it was drawn, so a
+  // title typed and sent in that moment made no card, without a word.
+  it("a title typed and sent as soon as the field is drawn makes its card", async () => {
+    act(() => seedBoard([boardCard("a", { title: "Existing" })]));
+    renderUi(<KanbanBoard workspaceId={BOARD_WS} />);
+    const added: string[] = [];
+    act(() =>
+      useKanban.setState({
+        addCard: (async (_ws: string, title: string) => {
+          added.push(title);
+          return boardCard("new", { title });
+        }) as never,
+      }),
+    );
+    // As in the app: outside `act`, React draws first and runs effects later.
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const was = env.IS_REACT_ACT_ENVIRONMENT;
+    env.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      await new Promise<void>((resolve) => {
+        const seen = new MutationObserver(() => {
+          const field = document.querySelector<HTMLInputElement>('[aria-label="New card title"]');
+          if (!field) return;
+          seen.disconnect();
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "At once");
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+          field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+          resolve();
+        });
+        seen.observe(document.body, { childList: true, subtree: true });
+        screen.getByRole("button", { name: "New card" }).click();
+      });
+      await new Promise((done) => setTimeout(done, 30));
+    } finally {
+      env.IS_REACT_ACT_ENVIRONMENT = was;
+    }
+    expect(added).toEqual(["At once"]);
+  });
+
   it("C9: a card made in the column is marked where it lands; ⌘↵ adds and opens it", async () => {
     act(() => seedBoard([boardCard("a", { title: "Existing" })]));
     const r = renderUi(<KanbanBoard workspaceId={BOARD_WS} />);

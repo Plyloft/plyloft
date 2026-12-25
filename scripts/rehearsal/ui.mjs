@@ -54,9 +54,21 @@ export class Ui {
     this.say(`The app says “${text}”.`);
   }
 
+  /** In a window under 1000 points the sidebar is out of sight until its
+   *  button is pressed, and goes again after a choice in it. */
+  async openSidebar() {
+    const toggle = (await this.tree("Toggle sidebar")).split("\n").find((l) => l.includes('button "Toggle sidebar') && l.includes("(collapsed)"));
+    if (!toggle) return;
+    await this.app.call("ui.click", { ref: /\[ref=(e\d+)\]/.exec(toggle)[1] });
+    await sleep(300);
+  }
+
   async page(name) {
     // An app just started shows no project for a moment, and none of its pages.
-    await until(`${name} in the sidebar`, 15, () => this.shows(`button "${name}`));
+    await until(`${name} in the sidebar`, 15, async () => {
+      await this.openSidebar();
+      return this.shows(`button "${name}`);
+    });
     await this.click(name, "button", 0);
     await sleep(300);
   }
@@ -86,6 +98,10 @@ export class Ui {
     await until("the Board", 10, async () => {
       if (await this.shows('button "New card"')) return true;
       const boards = (await this.tree('button "Board"')).split("\n").filter((l) => l.includes('button "Board"')).length;
+      if (boards === 0) {
+        await this.openSidebar();
+        return false;
+      }
       await this.click("Board", "button", boards - 1);
       await sleep(400);
       return this.shows('button "New card"');

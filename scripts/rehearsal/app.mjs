@@ -130,6 +130,7 @@ export class App {
     Object.assign(this, { app, paths, user, plan });
     this.bridge = new Bridge(paths);
     this.pid = null;
+    this.began = null; // When it was last started.
     this.asked = null; // When `open` was asked for an app not known by pid yet.
     this.stopping = false;
     this.foreign = null;
@@ -165,7 +166,7 @@ export class App {
     // of the terminal this runs in.
     const args = ["-n", this.app];
     for (const [name, value] of Object.entries(env)) args.push("--env", `${name}=${value}`);
-    this.asked = Date.now();
+    this.began = this.asked = Date.now();
     execFileSync("/usr/bin/open", args, { env: { PATH: "/usr/bin:/bin", HOME: homedir() } });
     const info = await until("Plyloft Test to start", 90, async () => {
       if (this.stopping) throw new Error("stopped");
@@ -197,13 +198,13 @@ export class App {
     return info;
   }
 
-  /** A GitHub board opens with the plan; the gh the app calls is ours, or the
-   *  pretend one's log says nothing and nothing is made. */
+  /** A GitHub board opens with the plan. Nothing goes on until the pretend gh
+   *  was called: the one the app uses is ours. The issues are read later, once
+   *  a scenario opens the Board. */
   async loadPlan() {
     try {
-      const asked = Date.now();
+      await until("Plyloft Test to use the pretend GitHub", 30, () => this.log().some((e) => e.event === "gh" && e.at >= this.began));
       await this.plan.load(this);
-      await until("Plyloft Test to ask the pretend GitHub", 30, () => this.log().some((e) => e.event === "gh" && e.at >= asked && e.args[1] === "list"));
     } catch (error) {
       await this.quit();
       throw error;

@@ -25,7 +25,7 @@ async function pressFirst(ui, start) {
   });
 }
 
-const boardTitles = async (app) => (await app.call("app.state", { kind: "board", workspace: WORKSPACE })).cards.filter((c) => !c.archived).map((c) => c.title);
+const boardTitles = async (app) => (await app.call("app.state", { kind: "board", workspace: WORKSPACE })).filter((c) => !c.archived).map((c) => c.title);
 
 export const TEAM_SCENARIOS = [
   {
@@ -94,7 +94,8 @@ export const TEAM_SCENARIOS = [
     about: "On a GitHub Issues board a new card is deleted before its issue has a number, and the number comes in the Undo time: the card stays deleted, after a Sync and a restart too, and its one issue is closed.",
     github: true,
     async run({ app, ui }) {
-      const TITLE = "Deleted at once";
+      // Not a word of the sheet's own buttons: "Delete" would find this card.
+      const TITLE = "Gone at once";
       const issues = () => readIssues(ui.paths.control);
       const mine = () => issues().filter((i) => i.title === TITLE);
       const listed = (since) => ui.log().some((e) => e.event === "gh" && e.at >= since && e.args[1] === "list");
@@ -103,7 +104,8 @@ export const TEAM_SCENARIOS = [
 
       ui.control("gh-hold", "");
       await ui.press("New card", "button", { index: 0 });
-      await until("the new card's title", 10, () => ui.type("New card title", TITLE, "textbox", { submit: true }).then(() => true, () => false));
+      await ui.waitText('textbox "New card title"');
+      await ui.type("New card title", TITLE, "textbox", { submit: true });
       await until("its issue to be asked for", 20, () => ui.log().some((e) => e.event === "ghHeld"));
       await ui.openCard(TITLE);
       await ui.press("More for this card", "button");
@@ -155,7 +157,7 @@ export const TEAM_SCENARIOS = [
     async run({ app, ui }) {
       await app.call("app.resize", SMALLEST);
       await until("the small window", 10, async () => {
-        const { viewport } = await ui.locate("Board", "button", 0);
+        const { viewport } = await ui.locate("Toggle sidebar", "button");
         return viewport.width === SMALLEST.width && viewport.height === SMALLEST.height;
       });
       const reach = async (where, controls) => {
@@ -163,7 +165,10 @@ export const TEAM_SCENARIOS = [
         ui.say(`${where}: ${controls.map(([name]) => `“${name}”`).join(", ")} can be pressed.`);
       };
       await ui.board();
-      await reach("The Board", [["New card", "button", 0], ["More for the Board"], ["Board", "button", 0], ["Terminals", "button", 0], ["Inbox", "button", 0]]);
+      await reach("The Board", [["New card", "button", 0], ["More for the Board"], ["Toggle sidebar"]]);
+      await ui.openSidebar();
+      await reach("The sidebar, over the page", [["Board", "button", 0], ["Terminals", "button", 0], ["Inbox", "button", 0]]);
+      await ui.click("Board", "button", 0);
       await ui.startBuild("Card A");
       await reach("A card with its Builder", [["Other ways: Finish and check"], ["More for this card"], ["Open the Builder", "button", 0]]);
       await ui.press("More for this card", "button");
