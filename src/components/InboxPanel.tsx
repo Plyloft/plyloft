@@ -68,6 +68,7 @@ import {
 import { ModeHeader } from "./ModeHeader";
 import { CBtn, Callout, Group, Icon, MoreMenu, Page, PChip, Row, Section } from "./ux";
 import { ReopenAllOffer } from "./ReopenAllOffer";
+import { WhileAway } from "./WhileAway";
 import { RecentMessagesSheet } from "./RecentMessagesSheet";
 import { linkDidNotOpen } from "../lib/linkToast";
 import { MERGE_STILL_RUNNING, pressOnce, prMergePressKey, sayStillRunning } from "../lib/pressOnce";
@@ -781,6 +782,7 @@ export function InboxPanel() {
             actions={<ReadAgainButton pressKey="inbox-read" label={READ_IT_AGAIN} run={readItAgain} busy={loading} />}
           />
         )}
+        <WhileAway now={now} visible={visible} />
         <ReopenAllOffer />
         {INBOX_GROUPS.map(({ key, label }) => (
           <InboxGroupSection

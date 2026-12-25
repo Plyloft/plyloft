@@ -147,6 +147,7 @@ import { startDoctorSubscriptions, useDoctor } from "./store/doctorStore";
 import { startCodexUpdateSubscription } from "./lib/codexUpdate";
 import { startCliSeenSubscription } from "./lib/cliSeen";
 import { attentionCounts } from "./lib/needsYou";
+import { startPresence } from "./store/presence";
 import { useWarmAsk } from "./store/reopenAll";
 import { needsYouNow } from "./store/needsYouNow";
 import { goToNextWaiting } from "./store/nextWaiting";
@@ -319,7 +320,8 @@ function App() {
 
   useEffect(() => {
     refreshEnv().catch((e) => setError(failure("Plyloft couldn't check which tools are installed.", e)));
-    refresh().catch((e) => setError(failure("Plyloft couldn't load your workspaces.", e)));
+    // 1.186.0: While you were away counts from the last use, this launch included.
+    refresh().then(startPresence, (e) => setError(failure("Plyloft couldn't load your workspaces.", e)));
     useSettings.getState().load().catch(() => {});
     startSettingsSubscription().catch(() => {});
     // v1.49.0 (Team Mode Phase 0): one-time identity fetch. Backend

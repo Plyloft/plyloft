@@ -1,6 +1,7 @@
 {
   "files": [
     "src/components/ReopenAllOffer.tsx",
+    "src/components/WhileAway.tsx",
     "src/components/MachineCpu.tsx",
     "src/components/CardChecksLine.tsx",
     "src/components/connect/Graph.tsx",

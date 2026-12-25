@@ -1,0 +1,111 @@
+// 1.186.0: "While you were away" in the Inbox, from what Plyloft records.
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { WhileAway } from "../components/WhileAway";
+import { SLEPT_MS } from "../lib/whileAway";
+import { LAST_USE_KEY, personHere, resetPresenceForTests, startPresence, useWhileAway } from "../store/presence";
+import { useKanban } from "../store/kanbanStore";
+import { useTiles } from "../store/tileStore";
+import { useUi } from "../store/uiStore";
+import { useWorkspaces } from "../store/workspaceStore";
+import { boardCard, boardWorkspace } from "./boardFixtures";
+import { act, renderUi, screen, waitFor } from "./render";
+
+const T0 = 1_800_000_000_000;
+const MIN = 60_000;
+const feed = (rows: object[]) => ({ generatedAt: 0, windowDays: 28, stats: { medianRunSecs: null }, truncated: false, tabTotals: { checks: rows.length }, rows });
+const check = (over: object) => ({
+  id: "v", kind: "verify", state: "failed", title: "Dark mode", detail: "", workspaceId: "b", workspaceName: "B", cardId: "c1", runId: null, at: T0 + 5 * MIN, count: 1, ...over,
+});
+
+function show(rows: object[], boards: Record<string, object[]> = {}) {
+  const r = renderUi(<WhileAway now={T0 + 60 * MIN} visible />, {
+    fixtures: { activity_feed: feed(rows), kanban_load: ((args: { workspaceId: string }) => boards[args.workspaceId] ?? []) as never },
+  });
+  r.tauri.allowUnhandled();
+  return r;
+}
+
+beforeEach(() => {
+  resetPresenceForTests();
+  localStorage.clear();
+  act(() => {
+    useKanban.setState({ byWorkspace: {} });
+    useTiles.setState({ byWorkspace: {} });
+    useWorkspaces.setState({ workspaces: ["a", "b"].map((id) => ({ ...boardWorkspace, id, name: `Project ${id}` })), activeId: "a" });
+  });
+});
+
+describe("While you were away", () => {
+  it("tells what happened since, a line a card, each opening its place, until dismissed", async () => {
+    const review = { ...boardCard("c1", { title: "Dark mode" }), workspaceId: "b", builder: { review: { status: "done", verdict: "approve", at: T0 + 4 * MIN, excerpt: "ANSWER TEXT" } } };
+    const r = show([check({}), check({ cardId: "c0", title: "Before", at: T0 - 1 })], { b: [review] });
+    act(() => personHere(T0));
+    expect(document.body.textContent).not.toContain("While you were away");
+    act(() => personHere(T0 + 30 * MIN));
+    await waitFor(() => expect(screen.getByText("While you were away")).toBeTruthy());
+    expect(document.body.textContent).toContain("Checks failed · The Reviewer approved");
+    expect(document.body.textContent).toContain("Project b");
+    expect(document.body.textContent).not.toContain("Before");
+    expect(document.body.textContent).not.toContain("ANSWER TEXT");
+    // Nothing is written but the time.
+    expect(r.tauri.calls.every((c) => ["activity_feed", "kanban_load"].includes(c.cmd))).toBe(true);
+    await r.user.click(screen.getByRole("button", { name: /Dark mode/ }));
+    expect(useUi.getState().selectedCardId.b).toBe("c1");
+    await r.user.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(document.body.textContent).not.toContain("While you were away");
+  });
+
+  it("shows nothing when nothing happened, nor after a short pause", async () => {
+    const r = show([]);
+    act(() => personHere(T0));
+    act(() => personHere(T0 + SLEPT_MS - 1));
+    expect(r.tauri.callsOf("activity_feed")).toHaveLength(0);
+    act(() => personHere(T0 + 60 * MIN));
+    await waitFor(() => expect(r.tauri.callsOf("kanban_load")).toHaveLength(2));
+    expect(useWhileAway.getState().away).toBeNull();
+    expect(document.body.textContent).not.toContain("While you were away");
+  });
+
+  it("a session is named by hand or by its AI, never by the first message", async () => {
+    act(() => {
+      const a = useTiles.getState().addClaudeTile("a", "/x")!;
+      useTiles.setState((s) => ({
+        byWorkspace: {
+          ...s.byWorkspace,
+          a: {
+            ...s.byWorkspace.a,
+            tiles: s.byWorkspace.a.tiles.map((t) =>
+              t.id === a.id ? { ...t, status: "running", label: "PROMPT WORDS", labelSource: "auto", question: "trust", sessionIdleSince: T0 + MIN, lastOutputAt: T0 + MIN } : t,
+            ),
+          },
+        },
+      }));
+    });
+    show([]);
+    act(() => personHere(T0));
+    act(() => personHere(T0 + 30 * MIN));
+    await waitFor(() => expect(document.body.textContent).toContain("Stopped on a question"));
+    expect(document.body.textContent).toContain("Claude session");
+    expect(document.body.textContent).not.toContain("PROMPT WORDS");
+  });
+
+  it("remembers the last use across a launch; an older version's nothing, or garbage, is no absence", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(T0 + 30 * MIN);
+    for (const old of [null, "what", String(T0 + 90 * MIN)]) {
+      resetPresenceForTests();
+      if (old == null) localStorage.removeItem(LAST_USE_KEY);
+      else localStorage.setItem(LAST_USE_KEY, old);
+      const r = show([check({})]);
+      act(() => startPresence());
+      expect(r.tauri.callsOf("activity_feed")).toHaveLength(0);
+      expect(localStorage.getItem(LAST_USE_KEY)).toBe(String(T0 + 30 * MIN));
+      r.unmount();
+    }
+    resetPresenceForTests();
+    localStorage.setItem(LAST_USE_KEY, String(T0));
+    show([check({})]);
+    act(() => startPresence());
+    await waitFor(() => expect(document.body.textContent).toContain("Checks failed"));
+    vi.restoreAllMocks();
+  });
+});
