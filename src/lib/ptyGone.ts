@@ -38,6 +38,8 @@ export function isPtyClosing(id: string): boolean {
 export interface PtyCalls {
   write: (id: string, data: Uint8Array) => Promise<unknown>;
   resize: (id: string, cols: number, rows: number) => Promise<unknown>;
+  /** A refused write the caller tells the person about: true when it did. */
+  refused?: (id: string, error: unknown) => boolean;
 }
 
 export interface GuardedPty {
@@ -59,6 +61,7 @@ export function guardPty(id: string, calls: PtyCalls): GuardedPty {
         closed = true;
         return;
       }
+      if (calls.refused?.(id, error)) return;
       throw error;
     });
   };

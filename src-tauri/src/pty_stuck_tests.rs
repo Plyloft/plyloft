@@ -119,3 +119,73 @@ fn the_quit_ends_every_program() {
     assert!(within(6, move || r.kill_all()).is_some(), "kill_all returned");
     assert!(within(3, move || (stuck.wait(), other.wait())).is_some(), "both programs ended");
 }
+
+/// Through the window's own calls, on this thread as on the app's main one:
+/// each returns at once, what is typed keeps its order, a message of
+/// Plyloft's is refused behind it, and the other terminal answers.
+#[test]
+fn the_window_s_calls_never_wait_and_keep_their_order() {
+    use serde_json::{json, Value};
+    use tauri::test::{mock_builder, mock_context, noop_assets, INVOKE_KEY};
+    let app = mock_builder()
+        .manage(PtyRegistry::default())
+        .invoke_handler(crate::pty_commands::in_order(|_| false))
+        .build(mock_context(noop_assets()))
+        .unwrap();
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+    let registry = tauri::Manager::state::<PtyRegistry>(&app);
+    let (mut stuck, _) = started(&registry, "stuck", NEVER_READS);
+    let (mut other, printed) = started(&registry, "other", ECHOES);
+    let (tx, answers) = std::sync::mpsc::channel::<(&'static str, Result<(), Value>)>();
+    let call = |name: &'static str, cmd: &str, args: Value| {
+        let tx = tx.clone();
+        let request = tauri::webview::InvokeRequest {
+            cmd: cmd.into(),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url: if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" }.parse().unwrap(),
+            body: tauri::ipc::InvokeBody::Json(args),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.to_string(),
+        };
+        AsRef::<tauri::Webview<_>>::as_ref(&webview).clone().on_message(
+            request,
+            Box::new(move |_, _, response, _, _| {
+                let _ = tx.send((name, match response {
+                    tauri::ipc::InvokeResponse::Ok(_) => Ok(()),
+                    tauri::ipc::InvokeResponse::Err(e) => Err(e.0),
+                }));
+            }),
+        );
+    };
+    let wait = |of: &str| loop {
+        let (name, answer) = answers.recv_timeout(Duration::from_secs(5)).unwrap_or_else(|_| panic!("no answer to {of}"));
+        if name == of {
+            return answer;
+        }
+        assert_ne!(name, "paste", "the paste is still being written");
+    };
+    let started_at = Instant::now();
+    call("paste", "pty_write", json!({ "id": "stuck", "data": vec![b'x'; 65536] }));
+    call("key", "pty_write", json!({ "id": "stuck", "data": b"y" }));
+    assert_eq!(wait("key"), Ok(()));
+    call("own", "pty_write", json!({ "id": "stuck", "data": b"message\r", "own": true }));
+    assert_eq!(wait("own"), Err(json!(crate::pty_io::PTY_BUSY)));
+    call("size", "pty_resize", json!({ "id": "stuck", "cols": 90, "rows": 20 }));
+    assert_eq!(wait("size"), Ok(()));
+    assert_eq!(registry.screen_size("stuck"), Some((20, 90)));
+    let words: Vec<String> = (0..300).map(|n| format!("{n:03} ")).collect();
+    for word in &words {
+        call("word", "pty_write", json!({ "id": "other", "data": word.as_bytes() }));
+    }
+    assert!(until_printed(&printed, "299").contains(words.concat().trim_end()), "out of order");
+    call("gone", "pty_write", json!({ "id": "nope", "data": b"x" }));
+    assert_eq!(wait("gone"), Err(json!("pty not found")));
+    assert!(started_at.elapsed() < Duration::from_secs(4), "{:?}", started_at.elapsed());
+    registry.kill("stuck").unwrap();
+    // Closed: the paste is heard as gone, not as written.
+    let paste = answers.iter().find(|(name, _)| *name == "paste").unwrap();
+    assert_eq!(paste.1, Err(json!("pty not found")));
+    registry.kill_all();
+    let _ = (stuck.wait(), other.wait());
+}

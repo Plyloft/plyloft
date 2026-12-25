@@ -109,6 +109,7 @@ import {
 } from "../lib/screenChange";
 import { isWindows } from "../lib/platform";
 import { drawShown, holdHiddenDraws } from "../lib/hiddenDraw";
+import { tellInputFull } from "../lib/ptyInputFull";
 import { gridSender } from "../lib/builderResize";
 import { guardPty, isPtyClosing, type GuardedPty } from "../lib/ptyGone";
 import { handleAltArrowKey, handleTerminalClipboardKey, terminalKeyAction } from "../lib/terminalKeys";
@@ -1043,7 +1044,7 @@ export function Terminal({
         // and the grid's reflow must not reach a gone session (lib/ptyGone).
         // A size the PTY has already isn't sent again (`lib/builderResize`).
         const sendGrid = gridSender((cols, rows) => ptyResize(ptyId ?? wantedId, cols, rows), spawned);
-        if (ptyId) pty = guardPty(ptyId, { write: ptyWrite, resize: (_id, cols, rows) => sendGrid(cols, rows) });
+        if (ptyId) pty = guardPty(ptyId, { write: ptyWrite, refused: tellInputFull, resize: (_id, cols, rows) => sendGrid(cols, rows) });
         if (onPtyId && ptyId) onPtyId(ptyId);
         // GH #70: a shell already idle at its prompt is judged by the
         // foreground probe, whatever it printed (now never lost: R7).
@@ -1307,7 +1308,7 @@ export function Terminal({
       const text = shellQuoteJoin(detail.paths) + " ";
       const enc = new TextEncoder();
       if (screenTileId) noteTileInput(screenTileId);
-      ptyWrite(id, enc.encode(text)).catch(() => {});
+      ptyWrite(id, enc.encode(text)).catch((e) => void tellInputFull(id, e));
     }
     window.addEventListener("atelier:window-drop", onDrop);
     return () => window.removeEventListener("atelier:window-drop", onDrop);
@@ -1330,7 +1331,7 @@ export function Terminal({
     const enc = new TextEncoder();
     // Round 8 (review M2): a dropped path is the member's input.
     if (screenTileId) noteTileInput(screenTileId);
-    ptyWrite(id, enc.encode(text)).catch(() => {});
+    ptyWrite(id, enc.encode(text)).catch((e) => void tellInputFull(id, e));
   }
 
   /** D4: the hint and the tile's drop border on (a label) or off (null). */

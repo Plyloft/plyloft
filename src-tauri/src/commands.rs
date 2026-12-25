@@ -1975,7 +1975,7 @@ pub async fn stop_card_try_sessions(
 /// view-only — the member's keys never reach it (they could run `!`
 /// commands or `/clear` under the driver). Refused here, in the IPC only:
 /// the driver's own pastes and Esc go through `PtySessions::write`.
-fn refuse_plan_pty(app: &tauri::AppHandle, id: &str) -> Result<(), String> {
+pub(crate) fn refuse_plan_pty<R: tauri::Runtime>(app: &tauri::AppHandle<R>, id: &str) -> Result<(), String> {
     match app.try_state::<crate::chat::ChatRegistry>() {
         Some(chats) if chats.is_plan_pty(id) => Err(PLAN_PTY_VIEW_ONLY.into()),
         _ => Ok(()),
@@ -1983,18 +1983,6 @@ fn refuse_plan_pty(app: &tauri::AppHandle, id: &str) -> Result<(), String> {
 }
 
 pub(crate) const PLAN_PTY_VIEW_ONLY: &str = "This terminal is view-only.";
-
-#[tauri::command]
-pub fn pty_write(
-    app: tauri::AppHandle,
-    registry: State<'_, PtyRegistry>,
-    id: String,
-    data: Vec<u8>,
-    automatic_rename: Option<bool>,
-) -> Result<(), String> {
-    refuse_plan_pty(&app, &id)?;
-    registry.write_input(&id, &data, automatic_rename.unwrap_or(false))
-}
 
 /// #47: a shell tile's prompt is idle — the shell itself holds the
 /// terminal's foreground and its line editor is editing the prompt (not a
@@ -2060,18 +2048,6 @@ pub fn pty_prompt_state(
     id: String,
 ) -> Result<Option<crate::pty::ShellPromptState>, String> {
     registry.shell_prompt_state(&id)
-}
-
-#[tauri::command]
-pub fn pty_resize(
-    app: tauri::AppHandle,
-    registry: State<'_, PtyRegistry>,
-    id: String,
-    cols: u16,
-    rows: u16,
-) -> Result<(), String> {
-    refuse_plan_pty(&app, &id)?;
-    registry.resize(&id, cols, rows)
 }
 
 /// 1.168.1 (#6, Windows): the light/dark a live Claude session Plyloft

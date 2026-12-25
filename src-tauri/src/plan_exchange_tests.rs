@@ -289,8 +289,8 @@ fn the_guards_and_the_cleanup_are_wired() {
     // refused): never a way round the build guard.
     assert!(body("commands.rs", "kanban_card_patch<").contains("build_refusal("));
     assert!(body("commands.rs", "intake_start(").contains("intake_refusal("));
-    for command in ["pty_write(", "pty_resize(", "pty_kill("] {
-        assert!(body("commands.rs", command).contains("refuse_plan_pty("), "{command}");
+    for (file, command) in [("pty_commands.rs", "pty_write<"), ("pty_commands.rs", "pty_resize<"), ("commands.rs", "pty_kill(")] {
+        assert!(body(file, command).contains("refuse_plan_pty("), "{command}");
     }
     let delete = body("commands.rs", "finish_card_delete(");
     let plans = delete.find("PlanExchanges>()").expect("plans forgotten on delete");

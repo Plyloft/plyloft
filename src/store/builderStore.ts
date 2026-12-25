@@ -91,6 +91,7 @@ import {
 import { useKanban } from "./kanbanStore";
 import { useVerify } from "./verifyStore";
 import { dismissToast, pushToast } from "./toastStore";
+import { ptyWriteOwn } from "../lib/ptyOwnWrite";
 import { openCardStep, setUpAction, useUi } from "./uiStore";
 import { BRIEF_FIX_WHAT, fixWithBuilder, prFixKey, type FixOutcome } from "../lib/prFix";
 import { askBuilderToResolve, UNDO_MERGE_LABEL, type ResolveOutcome } from "../lib/shipConflict";
@@ -743,7 +744,7 @@ export async function writePaste(ptyId: string, text: string): Promise<void> {
   // CL-7: a paste of Plyloft's is submitted with it — a new turn.
   if (entry) useBuilder.getState().noteSubmitted(entry[0]);
   if (!entry || !submitsSeparately(entry[1].vendor, isWindows())) {
-    await ptyWrite(ptyId, pasteBytes(text));
+    await ptyWriteOwn(ptyId, pasteBytes(text));
     // 1.172.0 B3 (self-check leftover): a paste the CLI draws nothing for
     // stamped the activity beacon all the same; the live terminal looks
     // at its screen again, so its last scan isn't older than that.
@@ -759,7 +760,7 @@ export async function writePaste(ptyId: string, text: string): Promise<void> {
     .catch(() => {})
     .then(() =>
       writePasteThenSubmit(text, {
-        write: (bytes) => ptyWrite(ptyId, bytes),
+        write: (bytes) => ptyWriteOwn(ptyId, bytes),
         lastOutputAt: () => builderLastOutputAt(cardId),
         // E2: the composer is compared with what was typed in — the text
         // as plain keys (`pasteBodyBytes`).

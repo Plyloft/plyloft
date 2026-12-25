@@ -169,6 +169,8 @@ mod pr_status;
 mod proposals;
 mod prompts;
 mod pty;
+mod pty_commands;
+mod pty_io;
 mod pty_tile_id;
 mod publish_filter;
 mod pinned_read;
@@ -2117,7 +2119,8 @@ pub fn run() {
             log::info!("startup: setup took {} ms", setup_started.elapsed().as_millis());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        // `pty_write` and `pty_resize` are taken by `in_order`.
+        .invoke_handler(pty_commands::in_order(tauri::generate_handler![
             app_quit,
             quit_listening,
             quit_not_listening,
@@ -2286,8 +2289,6 @@ pub fn run() {
             commands::coordination_status,
             commands::coordination_handoff_recent,
             commands::pty_spawn,
-            commands::pty_write,
-            commands::pty_resize,
             commands::pty_kill,
             commands::pty_session_lightness,
             commands::pty_console_host,
@@ -2782,7 +2783,7 @@ pub fn run() {
             commands::intake_ended_cards,
             commands::card_plan_challenge_set,
             commands::card_plan_challenge_clear,
-        ])
+        ]))
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } => match window.label() {
                 "main" => {

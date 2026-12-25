@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 // 1.176.0 R7: a run refused for a CLI that doesn't start shows its sentence, not the mark.
+import { tellInputFull } from "../lib/ptyInputFull";
 import { stripCliMarks } from "../lib/cliNotStarting";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -188,7 +189,7 @@ export function AgentRunView({ run, workspaceCwd, compact, readOnly = false }: P
             const enc = new TextEncoder();
             const ptyId = run.ptyId;
             inputDisposable = term.onData((data) => {
-              ptyWrite(ptyId, enc.encode(data)).catch(() => {});
+              ptyWrite(ptyId, enc.encode(data)).catch((e) => void tellInputFull(ptyId, e));
             });
           }
         }
