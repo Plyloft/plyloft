@@ -1089,7 +1089,8 @@ unknown session as at work while it printed in the last 2 minutes.
 **The words of a question** are not part of the state. The Inbox reads them
 from the terminal's own screen when it draws the row (`questionTextOf`,
 `store/questionReaders.ts`; the rules are in `lib/questionText.ts`): plain
-text, at most 200 characters, never kept, logged, sent or notified, and
+text, at most 200 characters, what looks like a secret in a command masked
+(`lib/maskSecrets.ts`), never the answers the person gave, never kept, logged, sent or notified, and
 nothing when they can't be read for certain. A question is never answered from there.
 
 **Next one waiting** (`store/nextWaiting.ts`) goes through what the Inbox
@@ -1098,7 +1099,10 @@ longest wait first, each once a round.
 
 **Reopening every project's sessions** (`store/reopenAll.ts`) starts on a
 press only, one session at a time: the next one waits until the one before is
-at its prompt, on a question or ended, or 20 seconds. A project not opened yet
+at its prompt, on a question or ended, or 20 seconds; with the window hidden
+the line waits. A quit carries what is still offered to the next launch
+(`terminal_sessions::carry_offered`: 7 days after the session ended, 30 a
+project). A project not opened yet
 gets its terminals through `useWarmAsk`, with the page on screen left as it is.
 
 **Away** (`lib/whileAway.ts`, `store/presence.ts`): no key, click, scroll,
@@ -1109,7 +1113,9 @@ thing saved is the time of the last use, in the window's own storage
 (`ply.lastUse`, at most every 15 s); a missing or odd value is no absence.
 The summary is read from History, the cards (`review.at`, `pr.mergedAt`), the
 messages not sent and `sessionStatesNow()`, only what carries a time inside
-the absence; it is read again 15 and 90 seconds after the return, stays in
+the absence; it is read off the main thread (boards not opened: `while_away.rs`), again 15
+and 90 seconds after the return, until when the start of the absence is kept;
+it stays in
 memory, and carries no text of a prompt, an answer or a question.
 
 ### Tile lifecycle (v0.5.0)

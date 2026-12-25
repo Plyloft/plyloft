@@ -1216,7 +1216,9 @@ is there too, first. A row stays until what it asks is done; looking at it
 doesn't take it away, except a session's finished turn, which leaves the
 list once you have looked at it. A session that only waits for its usage limit to reset stays in gray and
 isn't counted; a session nobody has typed into isn't listed. A session that
-asks shows its question on the row, to read; you answer it in the session.
+asks shows its question on the row, to read; you answer it in the session. In
+a command, what looks like a password or a key shows as "•••": the session's
+terminal shows the command whole, so read it there before you say yes.
 **Next one waiting for you** (**⌘⇧D**, **Ctrl+Shift+D** on Windows, from
 anywhere) opens what has waited longest, in whatever project it is; press it
 again for the next. Below come
@@ -1428,7 +1430,7 @@ still have them, with **Resume**. Nothing reopens on its own.
 The **Inbox** lists them for every project, under **Open when Plyloft quit**:
 **Reopen all 7**, for example, or one project's **Reopen them**. They open one at a
 time while you stay where you are; **Stop** lets the one that is starting
-finish and leaves the others there. When you have closed every session, the page says so and points to
+finish and leaves the others there, also after you quit, for a week. When you have closed every session, the page says so and points to
 Resume….
 
 **Work in a copy without a card.** To try something from a terminal
