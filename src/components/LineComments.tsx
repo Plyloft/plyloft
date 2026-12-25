@@ -133,8 +133,8 @@ export function LineCommentList({
       resume: () => useBuilder.getState().resume(workspaceId, card.id),
       waitForSession: () =>
         waitUntil(sessionOpen, SESSION_WAIT_MS, (ms) => new Promise((r) => setTimeout(r, ms))),
-      deliver: (text, onQueued) =>
-        useBuilder.getState().deliverWhenIdle(card.id, text, onQueued, LINE_COMMENTS_KEY),
+      deliver: (text, onQueued, comments) =>
+        useBuilder.getState().deliverWhenIdle(card.id, text, onQueued, LINE_COMMENTS_KEY, { follow: { comments } }),
       markSent: (ids) => useKanban.getState().markLineCommentsSent(workspaceId, card.id, ids),
       notify: (kind, title, body, details) => pushToast({ kind, title, body, details }),
     });

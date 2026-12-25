@@ -55,6 +55,8 @@ export type WaitingSession = {
   question?: "trust" | "intake-stopped" | "plan" | "bypass" | "usage-limit" | "unsent";
   /** 1.186.0: how many of Plyloft's messages weren't sent (`"unsent"`). */
   unsent?: number;
+  /** Plyloft had started to type one of them: it may be there. */
+  unsentMaybe?: boolean;
   /** UX P-F: a usage limit's reset time as Claude wrote it (`question:
    *  "usage-limit"`). */
   resetsAt?: string | null;
@@ -442,7 +444,7 @@ export function waitingWords(
   limitAccountName: string | null = null,
 ): { title: string; detail: string } {
   if (s.connect) return { title: "Connect · " + s.connect.label, detail: s.where };
-  if (s.question === "unsent") return unsentInboxWords(s.unsent ?? 1, s.where);
+  if (s.question === "unsent") return unsentInboxWords(s.unsent ?? 1, s.where, s.unsentMaybe);
   const tile = s.target.kind === "tile";
   if (s.question === "usage-limit" && s.agent === "Claude" && limitAccountName) {
     return { title: inboxLimitWords(limitAccountName, s.resetsAt), detail: `In “${s.where}”` };

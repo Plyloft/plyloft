@@ -23,6 +23,7 @@ import {
 } from "./builderStore";
 import { useKanban } from "./kanbanStore";
 import { pushToast } from "./toastStore";
+import { checksSpokenFor, dropUnsent, useUnsent } from "./unsentStore";
 
 type Sent = { runId: string; state: "sending" | "sent" | "failed"; tries: number; triedAt: number };
 
@@ -80,6 +81,7 @@ async function send(card: KanbanCard, owed: ChecksOwed): Promise<boolean> {
     }
     return false;
   }
+  dropUnsent((m) => m.sessionKey === card.id && m.origin === "checks-fix");
   await record(card, owed.runId, 0);
   return true;
 }
@@ -87,7 +89,8 @@ async function send(card: KanbanCard, owed: ChecksOwed): Promise<boolean> {
 /** One card: send what it owes, or record again what went in. */
 export async function stepChecksDelivery(card: KanbanCard, now = Date.now()): Promise<void> {
   const owed = checksOwed(card, APP_STARTED_AT);
-  if (!owed || replaced.has(card.id)) return;
+  // The person's own "send the failing checks" waits on the card for them.
+  if (!owed || replaced.has(card.id) || checksSpokenFor(useUnsent.getState().list, card)) return;
   const was = useChecksDelivery.getState().byCard[card.id];
   if (was?.runId === owed.runId) {
     if (was.state === "sent" && was.tries < RECORD_TRIES && now - was.triedAt >= TICK_MS) await record(card, owed.runId, was.tries);
