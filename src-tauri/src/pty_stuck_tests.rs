@@ -1,0 +1,121 @@
+//! One terminal never stops the others or the app: its program in raw mode
+//! never reads (a frozen TUI), and more is written to it than the system
+//! takes (some 1 KB on a Mac). The walk of 2026-12-25: 64 KB pasted there
+//! froze the whole app for 226 s.
+
+use super::*;
+
+type Child = Box<dyn portable_pty::Child + Send + Sync>;
+
+/// `script` under /bin/sh in a terminal of its own, registered as `id`, once
+/// it printed "ready". What it prints after that goes to the receiver.
+fn started(registry: &PtyRegistry, id: &str, script: &str) -> (Child, std::sync::mpsc::Receiver<Vec<u8>>) {
+    let pair = native_pty_system().openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 }).unwrap();
+    let mut command = CommandBuilder::new("/bin/sh");
+    command.args(["-c", script]);
+    let child = pair.slave.spawn_command(command).unwrap();
+    drop(pair.slave);
+    let mut reader = pair.master.try_clone_reader().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while let Ok(n @ 1..) = reader.read(&mut buf) {
+            let _ = tx.send(buf[..n].to_vec());
+        }
+    });
+    let session = PtySession {
+        killer: child.clone_killer(),
+        writer: pair.master.take_writer().unwrap().into(),
+        master: pair.master.into(),
+        activity: None,
+        process_id: child.process_id(),
+        reaped: Default::default(),
+    };
+    registry.register(id.into(), session).unwrap();
+    until_printed(&rx, "ready");
+    (child, rx)
+}
+
+fn until_printed(rx: &std::sync::mpsc::Receiver<Vec<u8>>, word: &str) -> String {
+    let (mut seen, until) = (String::new(), Instant::now() + Duration::from_secs(10));
+    while !seen.contains(word) {
+        let left = until.saturating_duration_since(Instant::now());
+        let bytes = rx.recv_timeout(left).unwrap_or_else(|_| panic!("never printed {word}: {} bytes", seen.len()));
+        seen.push_str(&String::from_utf8_lossy(&bytes));
+    }
+    seen
+}
+
+const NEVER_READS: &str = "stty raw -echo; echo ready; exec sleep 25";
+const ECHOES: &str = "stty raw -echo; echo ready; exec cat";
+
+/// Runs `act` and says whether it was done within `secs`.
+fn within<T: Send + 'static>(secs: u64, act: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    thread::spawn(move || tx.send(act()));
+    rx.recv_timeout(Duration::from_secs(secs)).ok()
+}
+
+/// A registry with "stuck", 64 KB on their way into it, and "other".
+fn with_a_stuck_one() -> (Arc<PtyRegistry>, Child, Child, std::sync::mpsc::Receiver<Vec<u8>>) {
+    let registry = Arc::new(PtyRegistry::default());
+    let (stuck, _) = started(&registry, "stuck", NEVER_READS);
+    let (other, printed) = started(&registry, "other", ECHOES);
+    let writes = Arc::clone(&registry);
+    thread::spawn(move || writes.write("stuck", &[b'x'; 65536]));
+    thread::sleep(Duration::from_millis(300));
+    (registry, stuck, other, printed)
+}
+
+#[test]
+fn the_other_terminals_write_resize_and_close() {
+    let (registry, mut stuck, mut other, printed) = with_a_stuck_one();
+    let r = Arc::clone(&registry);
+    assert_eq!(within(3, move || r.write("other", b"hello")), Some(Ok(())), "write");
+    until_printed(&printed, "hello");
+    let r = Arc::clone(&registry);
+    assert_eq!(within(3, move || r.resize("other", 100, 30)), Some(Ok(())), "resize");
+    assert_eq!(registry.screen_size("other"), Some((30, 100)));
+    let r = Arc::clone(&registry);
+    assert_eq!(within(3, move || r.kill("other")), Some(Ok(())), "close");
+    let _ = other.wait();
+    registry.kill_all();
+    let _ = stuck.wait();
+}
+
+#[test]
+fn a_new_terminal_opens_and_works() {
+    let (registry, mut stuck, mut other, _printed) = with_a_stuck_one();
+    let r = Arc::clone(&registry);
+    let new = within(5, move || {
+        let (child, printed) = started(&r, "new", ECHOES);
+        r.write("new", b"hello").unwrap();
+        until_printed(&printed, "hello");
+        child
+    });
+    assert!(new.is_some(), "a terminal opened while another is stuck");
+    registry.kill_all();
+    for child in [&mut stuck, &mut other, &mut new.unwrap()] {
+        let _ = child.wait();
+    }
+}
+
+#[test]
+fn the_stuck_one_itself_resizes_and_closes() {
+    let (registry, mut stuck, mut other, _printed) = with_a_stuck_one();
+    let r = Arc::clone(&registry);
+    assert_eq!(within(3, move || r.resize("stuck", 100, 30)), Some(Ok(())), "resize");
+    let r = Arc::clone(&registry);
+    assert_eq!(within(3, move || r.kill("stuck")), Some(Ok(())), "close");
+    assert!(within(8, move || stuck.wait()).is_some(), "its program ended");
+    registry.kill_all();
+    let _ = other.wait();
+}
+
+#[test]
+fn the_quit_ends_every_program() {
+    let (registry, mut stuck, mut other, _printed) = with_a_stuck_one();
+    let r = Arc::clone(&registry);
+    assert!(within(6, move || r.kill_all()).is_some(), "kill_all returned");
+    assert!(within(3, move || (stuck.wait(), other.wait())).is_some(), "both programs ended");
+}

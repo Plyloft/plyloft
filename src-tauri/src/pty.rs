@@ -1598,8 +1598,8 @@ impl PtyRegistry {
 
         let reaped = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let session = PtySession {
-            master: pair.master,
-            writer,
+            master: pair.master.into(),
+            writer: writer.into(),
             killer,
             activity: None,
             process_id,
@@ -2372,8 +2372,8 @@ impl PtyRegistry {
 
         let reaped = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let session = PtySession {
-            master: pair.master,
-            writer,
+            master: pair.master.into(),
+            writer: writer.into(),
             killer,
             activity,
             process_id,
@@ -2561,7 +2561,7 @@ impl PtyRegistry {
             None,
             self.gate.get().cloned(),
         );
-        let session = PtySession { master: pair.master, writer, killer, activity: None, process_id, reaped: Arc::clone(&reaped) };
+        let session = PtySession { master: pair.master.into(), writer: writer.into(), killer, activity: None, process_id, reaped: Arc::clone(&reaped) };
         self.register(id.clone(), session)?;
         drop(spawning);
         {
@@ -2685,7 +2685,7 @@ impl PtyRegistry {
         };
         let drained_rx =
             spawn_stream_threads(app.clone(), id.clone(), reader, Some(capture), None, self.gate.get().cloned());
-        let session = PtySession { master: pair.master, writer, killer, activity: None, process_id, reaped: Arc::clone(&reaped) };
+        let session = PtySession { master: pair.master.into(), writer: writer.into(), killer, activity: None, process_id, reaped: Arc::clone(&reaped) };
         self.resize_hooks.lock().insert(id.clone(), on_resize);
         if let Err(error) = self.register(id.clone(), session) {
             self.resize_hooks.lock().remove(&id);
@@ -2884,8 +2884,8 @@ impl PtyRegistry {
         };
         let reaped = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let session = PtySession {
-            master: pair.master,
-            writer,
+            master: pair.master.into(),
+            writer: writer.into(),
             killer,
             activity: None,
             process_id,
@@ -3352,6 +3352,10 @@ fn end_collected(
     }
 }
 
+#[cfg(all(test, unix))]
+#[path = "pty_stuck_tests.rs"]
+mod stuck_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3555,8 +3559,8 @@ mod tests {
             while matches!(reader.read(&mut buf), Ok(n) if n > 0) {}
         });
         let session = PtySession {
-            writer: pair.master.take_writer().unwrap(),
-            master: pair.master,
+            writer: pair.master.take_writer().unwrap().into(),
+            master: pair.master.into(),
             killer,
             activity: None,
             process_id: Some(pid),
@@ -3724,8 +3728,8 @@ mod tests {
             let child = pair.slave.spawn_command(command).unwrap();
             let session = PtySession {
                 killer: child.clone_killer(),
-                writer: pair.master.take_writer().unwrap(),
-                master: pair.master,
+                writer: pair.master.take_writer().unwrap().into(),
+                master: pair.master.into(),
                 activity: None,
                 process_id: child.process_id(),
                 reaped: Default::default(),
@@ -3760,8 +3764,8 @@ mod tests {
         let pid = child.process_id().unwrap() as i32;
         let session = PtySession {
             killer: child.clone_killer(),
-            writer: pair.master.take_writer().unwrap(),
-            master: pair.master,
+            writer: pair.master.take_writer().unwrap().into(),
+            master: pair.master.into(),
             activity: None,
             process_id: child.process_id(),
             reaped: Default::default(),
@@ -3884,8 +3888,8 @@ mod tests {
         let reaped: Arc<std::sync::atomic::AtomicBool> = Default::default();
         let session = PtySession {
             killer: child.clone_killer(),
-            writer: pair.master.take_writer().unwrap(),
-            master: pair.master,
+            writer: pair.master.take_writer().unwrap().into(),
+            master: pair.master.into(),
             activity: None,
             process_id: child.process_id(),
             reaped: Arc::clone(&reaped),
@@ -3973,8 +3977,8 @@ mod tests {
         let reaped: Arc<std::sync::atomic::AtomicBool> = Default::default();
         let session = PtySession {
             killer: session_killer(child.as_ref()),
-            writer: pair.master.take_writer().unwrap(),
-            master: pair.master,
+            writer: pair.master.take_writer().unwrap().into(),
+            master: pair.master.into(),
             activity: None,
             process_id: Some(pid),
             reaped: Arc::clone(&reaped),
@@ -4025,8 +4029,8 @@ mod tests {
         let _ = child.wait();
         let session = PtySession {
             killer: session_killer(child.as_ref()),
-            writer: pair.master.take_writer().unwrap(),
-            master: pair.master,
+            writer: pair.master.take_writer().unwrap().into(),
+            master: pair.master.into(),
             activity: None,
             process_id: Some(pid),
             reaped: Arc::new(std::sync::atomic::AtomicBool::new(true)),
@@ -4065,8 +4069,8 @@ mod tests {
         let child = pair.slave.spawn_command(command).unwrap();
         let session = PtySession {
             killer: session_killer(child.as_ref()),
-            writer: pair.master.take_writer().unwrap(),
-            master: pair.master,
+            writer: pair.master.take_writer().unwrap().into(),
+            master: pair.master.into(),
             activity: None,
             process_id: child.process_id(),
             reaped: Default::default(),
@@ -4100,8 +4104,8 @@ mod tests {
             let _ = gone.wait();
             PtySession {
                 killer: gone.clone_killer(),
-                writer: pair.master.take_writer().unwrap(),
-                master: pair.master,
+                writer: pair.master.take_writer().unwrap().into(),
+                master: pair.master.into(),
                 activity: None,
                 process_id: Some(other_sid as u32),
                 reaped: Arc::new(std::sync::atomic::AtomicBool::new(true)),
