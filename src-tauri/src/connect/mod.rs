@@ -256,6 +256,8 @@ pub(crate) enum Action {
     RestoreLinks {
         id: String,
         target: String,
+        #[serde(default)]
+        team: bool,
     },
     DismissRestore {
         id: String,
@@ -777,7 +779,7 @@ impl Room {
             Action::RestoreTeam => self.restore_team()?,
             Action::DismissTeam => self.dismiss_team(),
             Action::RememberLinks { pty, to } => return self.remember_links(&pty, to),
-            Action::RestoreLinks { id, target } => return self.restore_links(&id, &target),
+            Action::RestoreLinks { id, target, team } => return self.restore_links(&id, &target, team),
             Action::DismissRestore { id } => return self.dismiss_restore(&id),
             Action::Wake { id, enabled } => {
                 let edge = self
