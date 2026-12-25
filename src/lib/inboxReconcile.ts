@@ -14,7 +14,9 @@
  *   hidden and not counted;
  * - a card that needs the person and has no row gets one, with a stable id
  *   (`card:<rule>:<card>:<round>`) kept in the same seen file;
- * - a cold workspace keeps Rust's rows unchanged.
+ * - a cold workspace keeps Rust's rows unchanged, but for checks asked for
+ *   and without a result: only this window knows whether they wait, run or
+ *   died (`coldChecksRow`).
  *
  * Every count built from the feed reads the reconciled one (`useNeedsYou`):
  * the sidebar's Inbox row, the switcher, the dock, the Inbox page. Pure.
@@ -22,6 +24,13 @@
 import type { InboxEvent, InboxFeed, KanbanCard } from "../ipc.ts";
 import { OPEN_CARD_ACTION, SHIP_IT_ACTION, boardNextPress, type CardPresentation } from "./cardPresentation.ts";
 import { isFailureRow } from "./inboxView.ts";
+import {
+  CHECKS_ASKED_INBOX_DETAIL,
+  CHECKS_UNFINISHED_LABEL,
+  CHECKS_WAITING_LABEL,
+  RUN_CHECKS_LABEL,
+  type LiveChecks,
+} from "./liveChecks.ts";
 import type { WaitingSession } from "./needsYou.ts";
 
 /** The row's words when the card's rule says them (P-A). */
@@ -30,6 +39,8 @@ export type PresentedWords = {
   action: string | null;
   /** UX P-A Mac walk 2: the action ships the card ("Ship it"). */
   ship?: boolean;
+  /** The row's dot where no loaded card gives it. */
+  dot?: "aborted";
 };
 
 /** The card's own words for its row, when its rule says them. */
@@ -45,7 +56,7 @@ function wordsOf(inbox: { detail: string | null; action: string | null; ship?: b
  * words of its own (changes requested, a serious finding, a conflict).
  */
 function genericRowWords(ev: InboxEvent, presentation: CardPresentation): PresentedWords | undefined {
-  if (ev.kind !== "review_needed" || ev.detail != null) return undefined;
+  if (ev.kind !== "review_needed" || (ev.detail != null && ev.detail !== CHECKS_ASKED_INBOX_DETAIL)) return undefined;
   return { detail: presentation.headline, action: OPEN_CARD_ACTION };
 }
 
@@ -92,6 +103,18 @@ export function cardRowId(card: Pick<KanbanCard, "id" | "builder">, rule: string
   return `${CARD_ROW_PREFIX}${rule}:${card.id}:${round}`;
 }
 
+/** The row of a card this window has not presented, whose work was sent to
+ *  its checks: never "the work is done". `undefined`: the jobs aren't read
+ *  yet, the row stays with the saved word. */
+function coldChecksRow(ev: InboxEvent, checks: LiveChecks | undefined): ReconciledEvent | null {
+  if (ev.group !== "needs_you" || ev.detail !== CHECKS_ASKED_INBOX_DETAIL) return null;
+  if (checks === null) {
+    return { ...ev, presented: { detail: CHECKS_UNFINISHED_LABEL, action: RUN_CHECKS_LABEL, dot: "aborted" } };
+  }
+  const presented = { detail: checks === "running" ? "Running checks" : CHECKS_WAITING_LABEL, action: checks ? null : OPEN_CARD_ACTION };
+  return { ...ev, group: checks ? "running" : ev.group, presented };
+}
+
 export type ReconcileInput = {
   feed: InboxFeed | null;
   /** The loaded boards' cards, each with its presentation. A workspace not
@@ -99,6 +122,8 @@ export type ReconcileInput = {
   loaded: ReadonlyMap<string, ReadonlyArray<{ card: KanbanCard; presentation: CardPresentation }>>;
   /** Cards that already have a live session's row (`waitingSessions`). */
   waitingCards: ReadonlySet<string>;
+  /** A card's checks as they are now (`useCardLive.ts::checksIn`). */
+  checks?: (key: string) => LiveChecks | undefined;
 };
 
 function key(workspaceId: string, cardId: string): string {
@@ -131,6 +156,12 @@ export function reconcileFeed(input: ReconcileInput): InboxFeed | null {
       if (ev.cardId && ev.group !== "shipped") hasRow.add(key(ev.workspaceId, ev.cardId));
       if (entry && !once(key(ev.workspaceId, ev.cardId!), ev.group)) {
         changed = true;
+        continue;
+      }
+      const cold = entry || !ev.cardId ? null : coldChecksRow(ev, input.checks?.(key(ev.workspaceId, ev.cardId)));
+      if (cold) {
+        changed = true;
+        events.push(cold);
         continue;
       }
       const words = entry

@@ -217,7 +217,7 @@ function verifyingMap(key: string): ReadonlyMap<string, LiveChecks | undefined> 
 }
 
 /** One card's checks; `undefined`: not known yet (`verifyStore.ts`). */
-function checksIn(src: CardLiveSources, key: string): LiveChecks | undefined {
+export function checksIn(src: CardLiveSources, key: string): LiveChecks | undefined {
   if (src.verifying.has(key)) return src.verifying.get(key);
   return src.checksKnown === false ? undefined : null;
 }

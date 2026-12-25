@@ -261,6 +261,11 @@ fn sync_conflict_row(card: &KanbanCard) -> bool {
 /// H8 Mac walk: a skill card's row while its workspace is cold
 /// (`cardPresentation.ts::SKILL_CARD_READY_INBOX_DETAIL`).
 pub const SKILL_CARD_READY_DETAIL: &str = "skill card ready to ship";
+/// Checks were asked for and have no result saved. Whether they wait, run or
+/// died with Plyloft only the window knows: it says which
+/// (`inboxReconcile.ts::coldChecksRow`). The row, its id and its group stay,
+/// so the headless eligibility proof counts the same rows.
+pub const CHECKS_ASKED_DETAIL: &str = "checks asked for";
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -1176,6 +1181,9 @@ pub fn derive_card_events(
                             && card.verify_status == VerifyStatus::Passed
                         {
                             ev.detail = Some(SKILL_CARD_READY_DETAIL.to_string());
+                        }
+                        if matches!(card.verify_status, VerifyStatus::Queued | VerifyStatus::Running) {
+                            ev.detail = Some(CHECKS_ASKED_DETAIL.to_string());
                         }
                         events.push(ev);
                     }
@@ -3592,6 +3600,25 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].id, "review:skill:manual");
         assert_eq!(events[0].detail.as_deref(), Some(SKILL_CARD_READY_DETAIL));
+    }
+
+    /// A finished card whose checks have no result never reads "The work is
+    /// done": the same row says they were asked for, in the window's words.
+    #[test]
+    fn a_card_whose_checks_have_no_result_says_so() {
+        let mut card = mk_card("w", "ws1");
+        card.last_run_status = Some(LastRunStatus::Success);
+        card.verify_status = VerifyStatus::Passed;
+        let done = derive_card_events("WS", &[card.clone()], window_start());
+        for status in [VerifyStatus::Queued, VerifyStatus::Running] {
+            card.verify_status = status;
+            let asked = derive_card_events("WS", &[card.clone()], window_start());
+            assert_eq!(asked.len(), 1);
+            assert_eq!((&asked[0].id, asked[0].group), (&done[0].id, done[0].group));
+            assert_eq!(asked[0].detail.as_deref(), Some(CHECKS_ASKED_DETAIL));
+        }
+        let words = include_str!("../../src/lib/liveChecks.ts");
+        assert!(words.contains(&format!("CHECKS_ASKED_INBOX_DETAIL = \"{CHECKS_ASKED_DETAIL}\"")));
     }
 
     #[test]

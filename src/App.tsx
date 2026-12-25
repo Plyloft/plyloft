@@ -113,7 +113,7 @@ import { startPrAutoFix } from "./store/prAutoFixStore";
 import { startFixRound } from "./store/fixRoundStore";
 import { startPrDraftEarly } from "./store/prDraftEarlyStore";
 import { startSentToGitHub } from "./store/sentToGitHubStore";
-import { cardLiveSourcesNow, liveInboxCards } from "./hooks/useCardLive";
+import { cardLiveSourcesNow, checksIn, liveInboxCards } from "./hooks/useCardLive";
 import { waitingCardKeys } from "./hooks/useNeedsYou";
 import { startSetupFinishSubscription } from "./store/setupFinishStore";
 import { startFirstCardGuideSubscription } from "./store/firstCardGuideStore";
@@ -1045,11 +1045,13 @@ function App() {
       // out the pull requests waiting for review there, and here too.
       // P-A (UX P1 point 2): reconciled with what the loaded cards say, as
       // the sidebar's count is (`lib/inboxReconcile.ts`).
-      const loaded = liveInboxCards(cardLiveSourcesNow(), now);
+      const liveSources = cardLiveSourcesNow();
+      const loaded = liveInboxCards(liveSources, now);
       const feed = reconcileFeed({
         feed: feedForMode(useInbox.getState().feed, useWorkMode.getState().mode === "solo"),
         loaded,
         waitingCards: new Set(waitingCardKeys(waiting)),
+        checks: (key) => checksIn(liveSources, key),
       });
       // QoL 1.168 (F6, D7): what is on screen is seen — the open card's
       // rows, the turns of the tiles in front. Counted from the next tick.

@@ -26,6 +26,10 @@ export function withLiveChecks<T extends { verifyStatus?: KanbanCard["verifyStat
   return saved === "queued" || saved === "running" ? { ...card, verifyStatus: "none", checksUnfinished: true } : card;
 }
 
+/** Rust's Inbox row of a finished card whose checks were asked for and have
+ *  no result saved (`inbox.rs::CHECKS_ASKED_DETAIL`). */
+export const CHECKS_ASKED_INBOX_DETAIL = "checks asked for";
+
 export const CHECKS_UNFINISHED_LABEL = "The checks didn't finish";
 export const CHECKS_UNFINISHED_SENTENCE = "They stopped before a result, so this work isn't checked yet.";
 export const CHECKS_UNFINISHED_WORD = "Didn't finish";

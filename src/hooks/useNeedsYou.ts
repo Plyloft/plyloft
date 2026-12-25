@@ -14,7 +14,7 @@ import { usePlanExchange } from "../store/planExchangeStore";
 import { useTileSeen } from "../store/tileSeenStore";
 import type { InboxFeed } from "../ipc";
 import { foldWaitingIntoCardRows, reconcileFeed } from "../lib/inboxReconcile";
-import { liveInboxCards, sourcesWithLiveWaiting, useCardLiveSources, withLiveWaiting } from "./useCardLive";
+import { checksIn, liveInboxCards, sourcesWithLiveWaiting, useCardLiveSources, withLiveWaiting } from "./useCardLive";
 import type { BuilderWaitingByCard } from "../lib/builderWaiting";
 
 export type NeedsYou = {
@@ -76,8 +76,14 @@ export function useReconciledFeed(waiting: readonly WaitingSession[]): InboxFeed
   const loaded = useMemo(() => liveInboxCards(sourcesWithLiveWaiting(sources, builderWaiting)), [sources, builderWaiting]);
   const waitingKey = waitingCardKeys(waiting).join("\n");
   return useMemo(
-    () => reconcileFeed({ feed, loaded, waitingCards: new Set(waitingKey ? waitingKey.split("\n") : []) }),
-    [feed, loaded, waitingKey],
+    () =>
+      reconcileFeed({
+        feed,
+        loaded,
+        waitingCards: new Set(waitingKey ? waitingKey.split("\n") : []),
+        checks: (key) => checksIn(sources, key),
+      }),
+    [feed, loaded, waitingKey, sources],
   );
 }
 
@@ -146,13 +152,14 @@ export function useNeedsYou(now: number): NeedsYou {
       feed: shownFeed,
       loaded: liveCards,
       waitingCards: new Set(waitingCardKeys(live)),
+      checks: (key) => checksIn(sources, key),
     });
     // UX P-B Mac walk 1: one card, one row — a waiting Builder's row folds
     // into its card's row when the card speaks for itself.
     const waiting = [...foldWaitingIntoCardRows(live, feed, liveCards), ...currentConnectRows(connect, connectNow)];
     const { byWorkspace, total, needs } = attentionCounts(feed, waiting, branchCleanupCounts(cleanup));
     return { waiting, byWorkspace, total, needs, feed, builderWaiting };
-  }, [live, builderWaiting, liveCards, shownFeed, cleanup, connect, connectNow]);
+  }, [live, builderWaiting, liveCards, shownFeed, sources, cleanup, connect, connectNow]);
 }
 
 /** A clock for the attention counts: once a second while the window is on

@@ -8,7 +8,10 @@ import { VerifyPanel } from "../components/VerifyPanel";
 import { cardLiveFrom, cardLiveSourcesNow, liveInboxCards } from "../hooks/useCardLive";
 import type { KanbanCard, VerifyStateOut } from "../ipc";
 import { boardListRow } from "../lib/boardList";
-import { reconcileFeed } from "../lib/inboxReconcile";
+import { useNeedsYou } from "../hooks/useNeedsYou";
+import { useInbox } from "../store/inboxStore";
+import { renderHook } from "@testing-library/react";
+import { reconcileFeed, type ReconciledEvent } from "../lib/inboxReconcile";
 import { withLiveChecks } from "../lib/liveChecks";
 import { presentCard } from "../lib/cardPresentation";
 import { sessionRows } from "../lib/sessionRows";
@@ -355,6 +358,35 @@ describe("a card's checks, as they are now", () => {
       expect([JSON.stringify(extra), row !== undefined]).toEqual([JSON.stringify(extra), board.column === "needs-you"]);
       if (board.rule === "checks-unfinished") expect(row).toMatchObject({ presented: { detail: "The checks didn't finish" } });
     }
+  });
+
+  it("in a workspace whose board isn't loaded, the Inbox never says the work is done over checks without a result", async () => {
+    useKanban.setState({ byWorkspace: {} });
+    const row = {
+      id: "review:c1:v1", kind: "review_needed", group: "needs_you", workspaceId: BOARD_WS, workspaceName: "web", cardId: "c1",
+      runId: null, title: "Card W", detail: "checks asked for", url: null, at: 1, seenAt: null, seenEligible: true,
+    };
+    useInbox.setState({ feed: { events: [row], cardSeen: {} } as never });
+    const view = renderHook(() => useNeedsYou(Date.now()));
+    const now = () => {
+      const { feed, total } = view.result.current;
+      const e = feed!.events[0] as ReconciledEvent;
+      return { group: e.group, words: e.presented?.detail, dot: e.presented?.dot, total };
+    };
+    expect(now()).toEqual({ group: "needs_you", words: "Checks waiting", dot: undefined, total: 1 });
+    job(null);
+    await listen();
+    expect(now()).toEqual({ group: "needs_you", words: "The checks didn't finish", dot: "aborted", total: 1 });
+    job(RUNNING);
+    await emit("verify://progress");
+    await waitFor(() => expect(now()).toEqual({ group: "running", words: "Running checks", dot: undefined, total: 0 }));
+    // Its board, once loaded, says the same as the cold row did.
+    job(null);
+    tauri().fixture("kanban_load", () => [saved()]);
+    await emit("check-queue://changed");
+    act(() => seedBoard([saved()]));
+    await waitFor(() => expect(now()).toMatchObject({ group: "needs_you", words: "The checks didn't finish", total: 1 }));
+    expect(view.result.current.feed!.events).toHaveLength(1);
   });
 
   it("an older answer never takes the place of a newer one", async () => {
