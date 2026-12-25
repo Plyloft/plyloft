@@ -48,7 +48,7 @@ async function rehearse(scenario, { app, paths, folder, keep }) {
   const began = Date.now();
   let error = null;
   if (stopping) return new Promise(() => {}); // stopped() ends the run.
-  build(paths, { cards: ["Card A", "Card B"] });
+  build(paths, { cards: ["Card A", "Card B"], second: scenario.secondProject === true });
   const running = new App({ app, paths, user: userInfo().username });
   current = running;
   try {

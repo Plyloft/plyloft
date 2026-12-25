@@ -66,6 +66,7 @@ export function layout(support) {
     claudeConfig: join(base, "claude-config"),
     codexHome: join(base, "codex-home"),
     repo: join(base, "repo"),
+    secondRepo: join(base, "second-repo"),
     profile: join(home, "Library", "Application Support", "com.mbadv.ply.test"),
     appLogs: join(home, "Library", "Logs", "com.mbadv.ply.test"),
     socket: join(testRoot, "run", "bridge.sock"),

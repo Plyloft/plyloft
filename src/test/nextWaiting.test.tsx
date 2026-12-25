@@ -1,5 +1,5 @@
-// 1.186.0: "Next one waiting for you" goes to the longest wait, in any
-// project, and says when there is none.
+// 1.186.0: "Next one waiting for you" goes to the session that waits
+// now, then to the cards, in any project, and says when there is none.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { InboxEvent, InboxFeed } from "../ipc";
 import { goToNextWaiting, resetNextWaitingForTests } from "../store/nextWaiting";
@@ -51,20 +51,20 @@ beforeEach(() => {
 });
 
 describe("Next one waiting for you", () => {
-  it("goes to the longest wait in any project, then on, then round again", () => {
+  it("goes to the session that waits now, then the cards, oldest first, in any project, then round again", () => {
     act(() => useInbox.setState({ feed: feed([event("old", "b", NOW - 9 * 60_000), event("new", "a", NOW - 60_000)]) }));
     const tile = askingTile("c", NOW - 5 * 60_000);
     go();
-    expect(at()).toMatchObject({ ws: "b", mode: "board", card: "card-old" });
-    go(NOW + 1000);
     expect(at()).toMatchObject({ ws: "c", mode: "terminals", tile });
+    go(NOW + 1000);
+    expect(at()).toMatchObject({ ws: "b", mode: "board", card: "card-old" });
     go(NOW + 2000);
     expect(at()).toMatchObject({ ws: "a", card: "card-new" });
     go(NOW + 3000);
-    expect(at()).toMatchObject({ ws: "b", card: "card-old" });
+    expect(at()).toMatchObject({ ws: "c", mode: "terminals", tile });
   });
 
-  it("starts from the longest wait again after a pause", () => {
+  it("starts from the first again after a pause", () => {
     act(() => useInbox.setState({ feed: feed([event("old", "b", NOW - 9 * 60_000), event("new", "a", NOW - 60_000)]) }));
     go();
     act(() => void useWorkspaces.setState({ activeId: "c" }));

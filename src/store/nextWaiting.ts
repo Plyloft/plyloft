@@ -1,6 +1,6 @@
 /**
  * 1.186.0: "Next one waiting for you" (⌘⇧D, ⌘K, the Inbox): opens the
- * session or card that has waited longest, in whatever project it is. It
+ * session that has waited longest, then the cards, in whatever project. It
  * only goes there; what is asked is answered there, by the person. What
  * waits is what the Inbox counts (`needsYouNow`), the rule for the order is
  * `lib/nextWaiting.ts`.
@@ -33,8 +33,8 @@ function onScreen(p: WaitingPlace): boolean {
 }
 
 export function goToNextWaiting(now = Date.now()): void {
-  const { rows, feed } = needsYouNow(now);
-  const places = waitingPlaces(rows, feed?.events ?? []);
+  const { rows, feed, waiting } = needsYouNow(now);
+  const places = waitingPlaces(rows, feed?.events ?? [], waiting);
   if (!last || now - last.at > ROUND_MS) visited = new Set();
   const next = pickNext(places, visited, onScreen);
   if (!next) return sayNone(places.length > 0, attentionCounts(feed, rows, branchCleanupCounts(useBranchCleanup.getState().pending)).total);

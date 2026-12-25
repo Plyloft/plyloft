@@ -50,10 +50,13 @@ export function settings(paths) {
 }
 
 export const WORKSPACE = "00000000-0000-4000-8000-000000000001";
+/** A second project, for the scenarios that ask for one. */
+export const SECOND = { id: "00000000-0000-4000-8000-000000000002", name: "second project" };
 
-export function workspaces(paths, now) {
+export function workspaces(paths, now, { second = false } = {}) {
+  const one = (id, name, cwd) => ({ id, name, cwd, createdAt: now, lastOpenedAt: now, openFiles: [], activeFile: null, kanbanSyncMode: "local", branchBacklog: { answer: "nothing", at: now } });
   return {
-    workspaces: [{ id: WORKSPACE, name: "rehearsal", cwd: paths.repo, createdAt: now, lastOpenedAt: now, openFiles: [], activeFile: null, kanbanSyncMode: "local", branchBacklog: { answer: "nothing", at: now } }],
+    workspaces: [one(WORKSPACE, "rehearsal", paths.repo), ...(second ? [one(SECOND.id, SECOND.name, paths.secondRepo)] : [])],
     activeWorkspaceId: WORKSPACE,
   };
 }
@@ -120,7 +123,7 @@ export function git(cwd, args, paths) {
 }
 
 /** Everything a scenario starts from. */
-export function build(paths, { cards = [], screen = "prompt" } = {}) {
+export function build(paths, { cards = [], screen = "prompt", second = false } = {}) {
   wipe(paths);
   installPretendClis(paths);
   for (const dir of [paths.claudeConfig, paths.codexHome, paths.profile]) mkdirSync(dir, { recursive: true });
@@ -131,23 +134,27 @@ export function build(paths, { cards = [], screen = "prompt" } = {}) {
   const shell = `export PATH="${programFolders(paths.bin)}"\nPS1='rehearsal %% '\n`;
   for (const file of [".zprofile", ".zshrc", ".bash_profile"]) writeFileSync(join(paths.home, file), shell);
 
-  mkdirSync(join(paths.repo, "scripts"), { recursive: true });
-  writeFileSync(join(paths.repo, "README.md"), "A pretend project for the rehearsal.\n");
-  writeFileSync(join(paths.repo, "notes.txt"), "start\n");
-  writeFileSync(join(paths.repo, "scripts", "verify.sh"), verifyScript(paths.control));
-  git(paths.repo, ["init", "-q", "-b", "main"], paths);
-  git(paths.repo, ["add", "-A"], paths);
-  git(paths.repo, ["commit", "-q", "-m", "start"], paths);
+  const repos = second ? [paths.repo, paths.secondRepo] : [paths.repo];
+  for (const repo of repos) {
+    mkdirSync(join(repo, "scripts"), { recursive: true });
+    writeFileSync(join(repo, "README.md"), "A pretend project for the rehearsal.\n");
+    writeFileSync(join(repo, "notes.txt"), "start\n");
+    writeFileSync(join(repo, "scripts", "verify.sh"), verifyScript(paths.control));
+    git(repo, ["init", "-q", "-b", "main"], paths);
+    git(repo, ["add", "-A"], paths);
+    git(repo, ["commit", "-q", "-m", "start"], paths);
+  }
 
-  // The answers a person would have given these CLIs once: this folder is
+  // The answers a person would have given these CLIs once: these folders are
   // trusted, Codex is signed in. Only their presence is read.
-  writeJson(join(paths.claudeConfig, ".claude.json"), { projects: { [realpathSync(paths.repo)]: { hasTrustDialogAccepted: true } } });
+  writeJson(join(paths.claudeConfig, ".claude.json"), { projects: Object.fromEntries(repos.map((repo) => [realpathSync(repo), { hasTrustDialogAccepted: true }])) });
   writeJson(join(paths.codexHome, "auth.json"), { pretend: true });
 
   const now = Date.now();
   writeJson(join(paths.profile, "settings.json"), settings(paths));
-  writeJson(join(paths.profile, "workspaces.json"), workspaces(paths, now));
+  writeJson(join(paths.profile, "workspaces.json"), workspaces(paths, now, { second }));
   writeJson(join(paths.profile, "projects", WORKSPACE, "config.json"), projectConfig(now));
+  if (second) writeJson(join(paths.profile, "projects", SECOND.id, "config.json"), projectConfig(now));
   writeJson(join(paths.profile, "kanban", "workspaces", `${WORKSPACE}.json`), board(cards, now));
 }
 

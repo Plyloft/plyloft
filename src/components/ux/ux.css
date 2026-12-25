@@ -3598,6 +3598,9 @@
   line-height: var(--type-body-lh);
   color: var(--muted);
 }
+.ux-inbox-lede:not(:empty) + .ux-group {
+  margin-top: var(--page-space-sm);
+}
 /* A5 (A0 tidy tables): an Inbox row is a ux Row in its section's Group;
    its label holds the state dot, the workspace chip and the title. */
 .ux-inbox-label {
