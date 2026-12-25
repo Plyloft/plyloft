@@ -268,7 +268,11 @@ fn what_the_person_typed_and_nobody_has_drawn_holds_plyloft_s_words() {
     assert_eq!(registry.write("tile", b"\x1b"), Ok(()));
     unsafe { libc::kill(pid, libc::SIGCONT) };
     until_printed(&printed, "abc");
-    // Drawn: from here the screen says what is in the box.
+    // Something was drawn, and nobody says it was the letters: Compare and
+    // `/rename` write without a look at the box.
+    thread::sleep(Duration::from_millis(400));
+    assert_eq!(registry.write("tile", b"/rename x"), Err(crate::pty_io::PTY_BUSY.into()));
+    types(&registry, "tile", b"\x7f\x7f\x7f");
     let until = Instant::now() + Duration::from_secs(5);
     while registry.write("tile", b"later").is_err() {
         assert!(Instant::now() < until, "held for ever");

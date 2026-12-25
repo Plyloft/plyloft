@@ -129,12 +129,20 @@ fn an_empty_box_is_believed_once_the_letters_were_seen_in_it() {
 
 #[test]
 fn text_sent_or_deleted_or_never_shown_holds_nothing_for_ever() {
-    for data in [&b"abc\r"[..], b"abc\x15", b"abc\x7f\x7f\x7f", b"\x1b[I"] {
+    for data in [&b"abc\x15"[..], b"abc\x7f\x7f\x7f", b"\x1b[I"] {
         let (mut it, now) = typed(data);
         it.drawn(now, Some(0));
         let times = it.times();
         assert!(it.looked(Some(""), times, now + SOON, Some(0)), "{data:?}");
     }
+    // Sent with an Enter read apart from the text.
+    let (mut it, now) = typed(b"abc");
+    it.drawn(now, Some(0));
+    it.typed(b"\r", now, Some(0));
+    it.writing();
+    it.drawn(now, Some(0));
+    let times = it.times();
+    assert!(it.looked(Some(""), times, now + SOON, Some(0)));
     // Key by key too, each drawn: deleted, there is nothing to see.
     let (mut it, mut now) = typed(b"a");
     it.drawn(now, Some(0));
@@ -163,4 +171,45 @@ fn text_in_the_box_is_the_persons_only_after_keys() {
     it.own();
     let times = it.times();
     assert!(it.looked(Some("[Plyloft] Review"), times, now + SOON, Some(0)) && !it.shown());
+}
+
+/// An Enter read in one piece with the text may be a line break in the box.
+#[test]
+fn an_enter_read_with_its_text_is_not_yet_a_message_sent() {
+    let one_by_one = |unread| {
+        let (mut it, now) = typed(b"abc");
+        it.typed(b"\r", now, unread);
+        it.writing();
+        (it, now)
+    };
+    for (mut it, now) in [typed(b"abc\r"), one_by_one(Some(3)), one_by_one(None)] {
+        it.drawn(now, Some(0));
+        let times = it.times();
+        assert!(!it.looked(Some(""), times, now + SOON, Some(0)));
+        assert!(it.unproven(now + SOON, Some(0)));
+        assert!(it.looked(Some("abc"), times, now + SOON, Some(0)) && it.shown());
+        assert!(it.looked(Some(""), times, now + SOON, Some(0)) && !it.shown());
+    }
+}
+
+/// `claude-send-esc-scrolled-2-text-back.txt`: an Esc brings the message just
+/// sent back into Claude's box.
+#[test]
+fn text_that_comes_up_after_a_key_is_the_persons() {
+    let (mut it, now) = typed(b"");
+    let look = |it: &mut Typed, text: &str, at: Instant| {
+        let times = it.times();
+        assert!(it.looked(Some(text), times, at, Some(0)), "never held for");
+        it.shown()
+    };
+    assert!(!look(&mut it, "a suggestion", now), "no key");
+    it.typed(b"\x1b", now, Some(0));
+    assert!(!look(&mut it, "", now + SOON), "not back yet");
+    assert!(look(&mut it, "hello", now + SOON * 2));
+    assert!(!look(&mut it, "", now + TEXT_BACK), "cleared");
+    assert!(!look(&mut it, "a suggestion", now + TEXT_BACK), "no key since");
+    // Plyloft's own words after it are not theirs.
+    it.typed(b"\x1b", now, Some(0));
+    it.own();
+    assert!(!look(&mut it, "[Plyloft] Review", now + SOON));
 }

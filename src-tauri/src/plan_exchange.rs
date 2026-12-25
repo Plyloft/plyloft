@@ -1770,7 +1770,7 @@ impl Driver {
             });
             inner.chats.plan_notice(
                 &key,
-                &format!("{} started a new session, so Plyloft sent it the plan so far.", view.vendor.label()),
+                &format!("{} started a new session, so Plyloft sent it your request and where the plan stands.", view.vendor.label()),
             );
             return Step::Again;
         }

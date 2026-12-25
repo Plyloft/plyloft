@@ -1175,6 +1175,23 @@ done
         assert!(!snapshot(&rig, "card-1").messages.iter().any(|m| m.text == "two"));
     }
 
+    /// Read, and something else drawn since: the box still looks empty.
+    #[test]
+    fn a_message_for_a_live_claude_waits_to_know_its_box() {
+        let rig = rig();
+        let claude = rig.root.path().join("fake-claude");
+        let raw = "/bin/stty raw -echo 2>/dev/null\n";
+        let body = std::fs::read_to_string(&claude).unwrap();
+        write_script(&claude, &body.replace(raw, &format!("{raw}while IFS= read -r -s -n1 -d '' c; do idle; done\n")));
+        rig.registry.open("ws", "card-1", ChatVendor::Claude).unwrap();
+        send(&rig, "card-1", "one", &[]).unwrap();
+        wait_ready(&rig, "card-1");
+        let pty_id = rig.registry.slot("ws", "card-1").unwrap().lock().pty_id().unwrap();
+        types(&rig, &pty_id, b"abc".to_vec());
+        std::thread::sleep(Duration::from_millis(800));
+        assert_eq!(send(&rig, "card-1", "two", &[]).unwrap_err(), DRAFT_NOT_KNOWN);
+    }
+
     /// Two cards' chats at once, on one Claude folder: each session runs in a
     /// folder of its own, which is where a move to another conversation is
     /// looked for, so neither can take the other's.

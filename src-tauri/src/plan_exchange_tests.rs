@@ -1061,7 +1061,7 @@ mod live {
 
     /// Claude stops reading before the revision's message, short enough for
     /// the system to have all of it: its session ends at the deadline, and
-    /// Retry goes into a new one with the plan so far, though the old
+    /// Retry goes into a new one with where the plan stands, though the old
     /// session's transcript is still there to resume.
     #[cfg(unix)]
     #[test]
@@ -1159,7 +1159,7 @@ mod live {
     /// new one, was taken for the one before, and got the last message alone.
     #[cfg(unix)]
     #[test]
-    fn a_new_codex_thread_gets_the_whole_story_whatever_its_id() {
+    fn a_new_codex_thread_gets_the_plan_and_its_last_critique_whatever_its_id() {
         let mut rig = rig((true, true));
         card(&rig, "c1");
         std::fs::write(rig.root.path().join("codex-one-id"), "").unwrap();

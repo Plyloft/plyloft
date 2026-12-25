@@ -124,6 +124,9 @@ pub struct BoxLook {
     pub unseen: bool,
     /// The program hasn't read something yet.
     pub unread: bool,
+    /// Why it is `unseen`: read and something drawn, but not seen in the box
+    /// ([`Typed::unproven`]).
+    pub unproven: bool,
     /// The text in the box is the person's.
     pub typed: bool,
 }
@@ -192,9 +195,14 @@ impl PtyInput {
     }
 
     /// The box isn't known, whatever the screen shows: the program has yet to
-    /// read something, a key that may change it, or to draw what was typed.
+    /// read something, a key that may change it, or to draw what was typed, or
+    /// drew something and nobody has seen that text in the box.
     pub fn typed_unseen(&self) -> bool {
-        self.text_unseen() || self.has_unread()
+        self.text_unseen() || self.has_unread() || self.unproven()
+    }
+
+    fn unproven(&self) -> bool {
+        self.0.typed.lock().unproven(Instant::now(), self.0.unread())
     }
 
     /// The system still holds something the program hasn't read. Never on
@@ -218,8 +226,9 @@ impl PtyInput {
         let mut typed = self.0.typed.lock();
         let known = !unseen && !unread && typed.looked(text.as_deref(), times, Instant::now(), self.0.unread());
         // `unread` alone is said as such: it may be Plyloft's own words.
+        let unproven = !known && !unread && !unseen && typed.unproven(Instant::now(), self.0.unread());
         let unseen = !known && (!unread || typed.pending());
-        (screen, BoxLook { unseen, unread, typed: typed.shown() })
+        (screen, BoxLook { unseen, unread, unproven, typed: typed.shown() })
     }
 
     /// The program printed something, already in the session's capture.
@@ -289,8 +298,9 @@ impl PtyInput {
                 return Err(format!("write: {e}"));
             }
         }
-        if kind == InputKind::Own && data != [27] {
-            self.0.typed.lock().own();
+        if kind == InputKind::Own {
+            let mut typed = self.0.typed.lock();
+            if data == [27] { typed.touched(Instant::now()) } else { typed.own() }
         }
         let unseen = kind == InputKind::Typed && self.0.typed.lock().typed(&data, Instant::now(), self.0.unread());
         queue.bytes += data.len();
