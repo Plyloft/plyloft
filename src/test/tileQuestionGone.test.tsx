@@ -46,7 +46,8 @@ async function codexTile() {
     }
   };
   const question = () => useTiles.getState().getTileByPtyId(id)?.question ?? null;
-  return { print, keepPrinting, question };
+  const menu = () => useTiles.getState().getTileByPtyId(id)?.menuInView ?? false;
+  return { print, keepPrinting, question, menu };
 }
 const draw = (rows: string[]) => "\x1b[2J\x1b[H" + rows.join("\r\n");
 const dot = (n: number) => `\x1b[20;${(n % 40) + 1}H${n % 2 ? "·" : " "}`;
@@ -67,3 +68,19 @@ it("keeps the question while it is on a screen that moves", async () => {
   await t.keepPrinting(2000, dot);
   expect(t.question()).toBe("trust");
 }, 15_000);
+
+// Neither Codex's start screen nor a running turn: those let go of a menu by rules of their own.
+const BOX = ["• Done.", "", "› Ask Codex to do anything", "", "  GPT-6.3 Astra low · ~/code/app"];
+it("stops saying there is a menu with the question, unless one is still drawn", async () => {
+  const t = await codexTile();
+  t.print(draw(TRUST));
+  await waitFor(() => expect([t.question(), t.menu()]).toEqual(["trust", true]), { timeout: 3000 });
+  t.print(draw(RECAP));
+  await t.keepPrinting(2000, dot);
+  expect([t.question(), t.menu()]).toEqual([null, true]);
+  t.print(draw(TRUST));
+  await waitFor(() => expect(t.question()).toBe("trust"), { timeout: 3000 });
+  t.print(draw(BOX));
+  await t.keepPrinting(2000, dot);
+  expect([t.question(), t.menu()]).toEqual([null, false]);
+}, 20_000);
