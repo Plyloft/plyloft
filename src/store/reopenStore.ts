@@ -19,9 +19,44 @@ interface ReopenState {
   /** When this launch began offering: a tile started at or after it is you
    *  working. Null until `startReopenOffers` (tests set it). */
   since: number | null;
+  /** 1.186.0: a project whose offer stands after the Inbox reopened part of
+   *  it: only a session opened after that puts the rest away. */
+  sinceIn?: Record<string, number>;
+  /** 1.186.0: where the reopened ones were, for the ones still to come:
+   *  every row offered at first, and the tiles of those that are back. */
+  layoutIn?: Record<string, { rows: TerminalSession[]; tileIds: [string, string][] }>;
 }
 
 export const useReopen = create<ReopenState>(() => ({ byWorkspace: {}, since: null }));
+
+/** 1.186.0: projects whose sessions the Inbox is reopening: its own tiles
+ *  don't put the rest away. */
+const reopening = new Set<string>();
+export function holdReopen(workspaceId: string): void {
+  reopening.add(workspaceId);
+}
+
+/** 1.186.0: the Inbox is done with this project: `settled` are the sessions
+ *  it tried, with their tile, or null for one that couldn't be opened. What
+ *  is left stays offered; with nothing left the offer is put away. */
+export function settleReopen(workspaceId: string, settled: ReadonlyMap<string, string | null>, now = Date.now()): void {
+  reopening.delete(workspaceId);
+  const s = useReopen.getState();
+  const rows = s.byWorkspace[workspaceId] ?? [];
+  const left = rows.filter((r) => !settled.has(r.id));
+  if (left.length === 0) return dismissReopen(workspaceId);
+  if (settled.size === 0) return;
+  // One that can't come back isn't offered after the next quit either.
+  const gone = [...settled].filter(([, tile]) => tile === null).map(([id]) => id);
+  if (gone.length > 0) void terminalReopenDismiss(workspaceId, gone).catch(() => {});
+  const before = s.layoutIn?.[workspaceId];
+  const back = [...settled].filter((x): x is [string, string] => x[1] != null);
+  useReopen.setState({
+    byWorkspace: { ...s.byWorkspace, [workspaceId]: left },
+    sinceIn: { ...s.sinceIn, [workspaceId]: now + 1 },
+    layoutIn: { ...s.layoutIn, [workspaceId]: { rows: before?.rows ?? rows, tileIds: [...(before?.tileIds ?? []), ...back] } },
+  });
+}
 
 let started = false;
 
@@ -83,11 +118,13 @@ type TilesState = ReturnType<typeof useTiles.getState>;
 /** F3: a workspace with an offer where a session was opened or started since
  *  the offer began puts it away — that workspace's only. */
 export function putAwayOnceWorking(tiles: Pick<TilesState, "byWorkspace"> = useTiles.getState()): void {
-  const { byWorkspace, since } = useReopen.getState();
+  const { byWorkspace, since, sinceIn } = useReopen.getState();
   // The hot path: every tile change lands here, and usually nothing is offered.
   if (since == null || Object.keys(byWorkspace).length === 0) return;
   for (const workspaceId of Object.keys(byWorkspace)) {
-    if (tiles.byWorkspace[workspaceId]?.tiles.some((t) => t.startedAt >= since)) dismissReopen(workspaceId);
+    if (reopening.has(workspaceId)) continue;
+    const from = sinceIn?.[workspaceId] ?? since;
+    if (tiles.byWorkspace[workspaceId]?.tiles.some((t) => t.startedAt >= from)) dismissReopen(workspaceId);
   }
 }
 
@@ -98,5 +135,6 @@ useTiles.subscribe((s, prev) => {
 /** Tests: start again. */
 export function resetReopenForTests(): void {
   started = false;
-  useReopen.setState({ byWorkspace: {}, since: null });
+  reopening.clear();
+  useReopen.setState({ byWorkspace: {}, since: null, sinceIn: undefined, layoutIn: undefined });
 }

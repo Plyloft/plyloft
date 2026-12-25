@@ -227,6 +227,9 @@ assert.equal(matchShortcut(press("w"), { inTerminal: true }), "closeTab");
   assert.equal(matchShortcut(press("W", { shiftKey: true })), "closeTile");
   assert.equal(matchShortcut(press("w")), "closeTab");
   assert.equal(matchShortcut(press("R", { shiftKey: true })), "resume");
+  // 1.186.0: the next one waiting; ⌘D is not Plyloft's.
+  assert.equal(matchShortcut(press("D", { shiftKey: true })), "nextWaiting");
+  assert.equal(matchShortcut(press("d")), null);
   // Walk (Italian keyboard): Page Down / Page Up, on any layout.
   assert.equal(matchShortcut(press("PageDown", { shiftKey: true })), "nextTilePage");
   assert.equal(matchShortcut(press("PageUp", { shiftKey: true })), "previousTilePage");
@@ -244,6 +247,9 @@ assert.equal(matchShortcut(press("w"), { inTerminal: true }), "closeTab");
     assert.equal(matchShortcut(ctrl("M", { shiftKey: true }), term), "expandTile");
     assert.equal(matchShortcut(ctrl("W", { shiftKey: true }), term), "closeTile");
     assert.equal(matchShortcut(ctrl("R", { shiftKey: true }), term), "resume");
+    // 1.186.0: from a terminal too; Ctrl+D stays the program's (end of input).
+    assert.equal(matchShortcut(ctrl("D", { shiftKey: true }), term), "nextWaiting");
+    assert.equal(matchShortcut(ctrl("d"), term), null);
     assert.equal(matchShortcut(ctrl("PageDown", { shiftKey: true }), term), "nextTilePage");
     assert.equal(matchShortcut(ctrl("PageUp", { shiftKey: true }), term), "previousTilePage");
     // xterm's own scrolling (Shift+Page, no Ctrl) is never Plyloft's.

@@ -1088,6 +1088,38 @@ hidden session read otherwise or not known. The
 quit guard judges the same readings with `offScreenJudgement`, which counts an
 unknown session as at work while it printed in the last 2 minutes.
 
+**The words of a question** are not part of the state. The Inbox reads them
+from the terminal's own screen when it draws the row (`questionTextOf`,
+`store/questionReaders.ts`; the rules are in `lib/questionText.ts`): plain
+text, at most 200 characters, what looks like a secret in a command masked
+(`lib/maskSecrets.ts`), never the answers the person gave, never kept, logged, sent or notified, and
+nothing when they can't be read for certain. A question is never answered from there.
+
+**Next one waiting** (`store/nextWaiting.ts`) goes through what the Inbox
+counts (`store/needsYouNow.ts`, which the app's own tick reads too), the
+longest wait first, each once a round.
+
+**Reopening every project's sessions** (`store/reopenAll.ts`) starts on a
+press only, one session at a time: the next one waits until the one before is
+at its prompt, on a question or ended, or 20 seconds; with the window hidden
+the line waits. A quit carries what is still offered to the next launch
+(`terminal_sessions::carry_offered`: 7 days after the session ended, 30 a
+project). A project not opened yet
+gets its terminals through `useWarmAsk`, with the page on screen left as it is.
+
+**Away** (`lib/whileAway.ts`, `store/presence.ts`): no key, click, scroll,
+pointer movement or focus in Plyloft's window for 10 minutes, which a hidden
+window and a closed Plyloft are too; or the computer slept in between (the
+30 s clock jumped by 2 minutes or more). The return is the next use. The one
+thing saved is the time of the last use, in the window's own storage
+(`ply.lastUse`, at most every 15 s); a missing or odd value is no absence.
+The summary is read from History, the cards (`review.at`, `pr.mergedAt`), the
+messages not sent and `sessionStatesNow()`, only what carries a time inside
+the absence; it is read off the main thread (boards not opened: `while_away.rs`), 5 seconds after a launch, again 15
+and 90 seconds after the return, until when the start of the absence is kept;
+it stays in
+memory, and carries no text of a prompt, an answer or a question.
+
 ### Tile lifecycle (v0.5.0)
 Three paths add a tile to `tileStore`:
 1. **User spawns shell or claude** — `AppToolbar`'s `+ shell` / `+ claude` button (or `Cmd-T` / `Cmd-Shift-T` / Cmd-K palette) → `tileStore.addShellTile(wsId, cwd)` / `addClaudeTile(wsId, cwd)` creates a `Tile` with `ptyId: null`, status `running`. `TileGrid` mounts a `Tile` for it; `Tile`'s body mounts a `Terminal`, which spawns its PTY and reports the id back via `onPtyId` → `tileStore.setPtyId`.

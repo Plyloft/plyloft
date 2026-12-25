@@ -1,3 +1,7 @@
+import { goToNextWaiting, NEXT_WAITING } from "../store/nextWaiting";
+import { findCards, findSessions, LEADS_BY, type FoundCard } from "../lib/paletteFinds";
+import { openWaitingSession } from "../store/openWaitingSession";
+import { usePaletteFinds } from "./usePaletteFinds";
 import { useCompare } from "../store/compareStore";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { checkForUpdates } from "./tutorial/HelpMenu";
@@ -66,6 +70,7 @@ const FILES_IN_COMMANDS = 5;
 /** QoL 1.168 (block 10, C6): how many of the workspace's cards the Commands
  *  scope shows under a query, by title or #issue. */
 const CARDS_IN_COMMANDS = 5;
+const SESSIONS_IN_COMMANDS = 5;
 const NO_CARDS: KanbanCard[] = [];
 
 type Command = {
@@ -168,7 +173,8 @@ export function CommandPalette({
     requestAnimationFrame(() => inputRef.current?.focus());
   };
   const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
+  /** The chosen row, by id: its place moves when rows are added above it. */
+  const [chosen, setChosen] = useState<{ id: string | null; index: number; byHand?: boolean }>({ id: null, index: 0 });
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
@@ -240,6 +246,15 @@ export function CommandPalette({
         });
       }
     }
+
+    cmds.push({
+      id: "next-waiting",
+      label: NEXT_WAITING,
+      hint: shortcutKeys("nextWaiting"),
+      group: "View",
+      icon: "inbox",
+      run: () => goToNextWaiting(),
+    });
 
     // Workflow
     if (activeWorkspaceId) {
@@ -628,6 +643,15 @@ export function CommandPalette({
     wantFiles,
   );
 
+  const activeCards = useMemo<FoundCard[]>(
+    () =>
+      boardCards
+        .filter((c) => !c.archived)
+        .map((c) => ({ workspaceId: c.workspaceId, id: c.id, title: c.title, issue: c.ghIssueNumber ?? null })),
+    [boardCards],
+  );
+  const finds = usePaletteFinds(open && scope === "commands" && query.trim() !== "", activeWorkspaceId);
+
   const commandMatches = useMemo(() => {
     if (!open) return [];
     if (
@@ -748,24 +772,16 @@ export function CommandPalette({
     });
     const q = query.trim();
     if (q && !hiddenSelfCheckCommandVisible(query)) {
+      let bestHere = -Infinity;
+      const bestCommand = commandMatches.find((m) => (m.cmd as Command).group !== "Settings")?.score;
       // QoL 1.168 (block 10, C6): cards by title, or by "#42".
       if (wsId) {
-        const issue = /^#?(\d+)$/.exec(q)?.[1];
-        const found: { card: KanbanCard; score: number }[] = [];
-        for (const card of boardCards) {
-          if (card.archived) continue;
-          if (issue && String(card.ghIssueNumber ?? "") === issue) {
-            found.push({ card, score: Number.MAX_SAFE_INTEGER });
-            continue;
-          }
-          const score = fuzzyScore(q, card.title);
-          if (score != null) found.push({ card, score });
-        }
-        found.sort((a, b) => b.score - a.score);
-        const cardItems = found.slice(0, CARDS_IN_COMMANDS).map(({ card }) => ({
+        const found = findCards(q, activeCards, CARDS_IN_COMMANDS);
+        bestHere = found[0]?.score ?? bestHere;
+        const cardItems = found.map(({ item: card }) => ({
             id: `card:${card.id}`,
             label: card.title,
-            hint: card.ghIssueNumber != null ? `#${card.ghIssueNumber}` : undefined,
+            hint: card.issue != null ? `#${card.issue}` : undefined,
             icon: "board" as IconName,
             section: "Cards",
             run: () => useUi.getState().selectCard(wsId, card.id),
@@ -773,13 +789,47 @@ export function CommandPalette({
         // Block 10 Mac walk: a card whose title matches better than every
         // command heads the list, so Enter opens it (the settings and the
         // file search come after commands anyway).
-        const bestCommand = commandMatches.find((m) => (m.cmd as Command).group !== "Settings")?.score;
         if (found.length > 0 && (bestCommand === undefined || found[0].score >= bestCommand)) {
           out.unshift(...cardItems);
         } else {
           out.push(...cardItems);
         }
       }
+      // 1.186.0: open sessions by name, and the other projects' cards. Before
+      // the commands and this project's cards only when they match clearly
+      // better than both: two cards "#42" are a tie, and this one leads.
+      const nameOf = (id: string) => workspaces.find((w) => w.id === id)?.name ?? "";
+      const sessions = findSessions(q, finds.sessions, SESSIONS_IN_COMMANDS);
+      const elsewhere = findCards(q, finds.otherCards, CARDS_IN_COMMANDS);
+      const place = (score: number | undefined, items: Command[]) => {
+        if (score !== undefined && (bestCommand === undefined || score >= bestCommand + LEADS_BY) && score >= bestHere + LEADS_BY) out.unshift(...items);
+        else out.push(...items);
+      };
+      place(
+        elsewhere[0]?.score,
+        elsewhere.map(({ item: card }) => ({
+          id: `card:${card.workspaceId}:${card.id}`,
+          label: card.title,
+          hint: card.issue != null ? `${nameOf(card.workspaceId)} · #${card.issue}` : nameOf(card.workspaceId),
+          icon: "board",
+          section: "Cards in other projects",
+          run: () => {
+            void setActiveWorkspace(card.workspaceId);
+            useUi.getState().selectCard(card.workspaceId, card.id);
+          },
+        })),
+      );
+      place(
+        sessions[0]?.score,
+        sessions.map(({ item: s }) => ({
+          id: `session:${s.id}`,
+          label: s.name,
+          hint: `${s.target.kind === "card" ? `${s.agent}, on its card` : s.agent} · ${nameOf(s.workspaceId)}`,
+          icon: s.target.kind === "card" ? "builder" : "terminals",
+          section: "Open sessions",
+          run: () => openWaitingSession({ workspaceId: s.workspaceId, target: s.target }),
+        })),
+      );
       out.push(...files.matches.slice(0, FILES_IN_COMMANDS).map(fileItem));
       if (wsId) {
         out.push({
@@ -804,19 +854,31 @@ export function CommandPalette({
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, scope, commandMatches, files.matches, query, activeWorkspaceId, activeWs, boardCards]);
+  }, [open, scope, commandMatches, files.matches, query, activeWorkspaceId, activeWs, activeCards, finds, workspaces]);
 
   const listed = scope === "commands" || scope === "files";
+  const at = chosen.id === null ? -1 : items.findIndex((x) => x.id === chosen.id);
+  const active = at >= 0 ? at : Math.min(chosen.index, Math.max(0, items.length - 1));
+  const setActive = (index: number, byHand = false) => {
+    const id = items[index]?.id ?? null;
+    setChosen((c) => (c.id === id && c.index === index && !!c.byHand === byHand ? c : { id, index, byHand }));
+  };
 
   // Windows walk of block 6: a new query starts at its best match, wherever
   // the pointer or the arrows had left the selection for the last one.
   useEffect(() => {
     setActive(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the list as this query first drew it
   }, [query, scope]);
 
-  // Keep `active` in range when the list changes.
+  // 1.186.0: what is read late (other projects' cards, file names) adds rows,
+  // and the chosen one stays chosen: Enter never runs a row that came under
+  // it. Gone from the list, the one in its place is. Only "Search … in files",
+  // there because nothing had matched yet, gives way to the first match.
   useEffect(() => {
-    setActive((a) => Math.min(Math.max(0, a), Math.max(0, items.length - 1)));
+    if (!chosen.byHand && chosen.id?.startsWith("jump:") && !items[0]?.id.startsWith("jump:")) return setActive(0);
+    if (chosen.id === null || !items.some((x) => x.id === chosen.id)) setActive(Math.min(chosen.index, Math.max(0, items.length - 1)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items]);
 
   // Scroll the active row into view.
@@ -852,11 +914,11 @@ export function CommandPalette({
       if (e.key === "ArrowDown") {
         e.preventDefault();
         e.stopPropagation();
-        setActive((a) => Math.min(items.length - 1, a + 1));
+        setActive(Math.min(items.length - 1, active + 1), true);
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
         e.stopPropagation();
-        setActive((a) => Math.max(0, a - 1));
+        setActive(Math.max(0, active - 1), true);
       } else if (e.key === "Enter") {
         e.preventDefault();
         e.stopPropagation();
@@ -920,7 +982,7 @@ export function CommandPalette({
                 className={`palette-item${i === active ? " active" : ""}`}
                 // A list redrawn under a pointer that hasn't moved must not take
                 // the selection from the query's best match (Enter would run it).
-                onMouseMove={() => setActive(i)}
+                onMouseMove={() => setActive(i, true)}
                 onClick={() => runItem(item)}
               >
                 <span className="palette-item-main">

@@ -273,6 +273,7 @@ mod team_free_tests;
 mod test_env;
 mod verify;
 mod verify_logs;
+mod while_away;
 mod watcher;
 mod watchdog;
 #[cfg(windows)]
@@ -2540,6 +2541,7 @@ pub fn run() {
             commands::inbox_mark_seen,
             commands::inbox_mark_all_seen,
             commands::activity_feed,
+            while_away::while_away_cards,
             commands::workspace_set_kanban_sync_mode,
             commands::kanban_github_push_local,
             commands::kanban_get_card,

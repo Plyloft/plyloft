@@ -1651,8 +1651,8 @@ export function terminalReopenOffers() {
 }
 
 /** QoL 1.168 (D11): the offer was taken or put away. */
-export function terminalReopenDismiss(workspaceId: string) {
-  return invoke<void>("terminal_reopen_dismiss", { workspaceId });
+export function terminalReopenDismiss(workspaceId: string, rows?: string[]) {
+  return invoke<void>("terminal_reopen_dismiss", { workspaceId, rows });
 }
 
 /** QoL 1.168 (block 4, D6): a path printed in a tile, as Code opens it — a

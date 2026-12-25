@@ -1,3 +1,5 @@
+import { screenQuestion } from "../lib/questionText";
+import { registerQuestionReader } from "../store/questionReaders";
 import { terminalFailureLines } from "../lib/plainError";
 import { Icon } from "./ux";
 import { useEffect, useRef, useState } from "react";
@@ -205,6 +207,10 @@ export function BuilderSession({ workspaceId, cardId, ptyId, vendor }: Props) {
       () => {
         if (!cancelled) schedulePromptBoxScan();
       },
+    );
+
+    const unregisterQuestion = registerQuestionReader(`builder:${cardId}`, () =>
+      screenQuestion(vendor, scanTail(term.buffer.active, term.rows, term.rows).split("\n")),
     );
 
     let unlistenData: UnlistenFn | null = null;
@@ -460,6 +466,7 @@ export function BuilderSession({ workspaceId, cardId, ptyId, vendor }: Props) {
       cancelled = true;
       setBuilderObserved(cardId, false);
       unregisterScreen();
+      unregisterQuestion();
       if (promptBoxTimer) {
         clearTimeout(promptBoxTimer);
         // 1.174.5: no scan will read those keys; the last one read stands.
