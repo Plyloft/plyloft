@@ -191,3 +191,53 @@ fn the_window_s_calls_never_wait_and_keep_their_order() {
     registry.kill_all();
     let _ = (stuck.wait(), other.wait());
 }
+
+/// Key to echo in one terminal while 20 others print 60 times a second:
+/// written straight into the terminal, as before, and through the queue.
+#[test]
+#[ignore = "a measure: run it alone, with nothing compiling"]
+fn measure_key_to_echo_among_busy_terminals() {
+    let registry = PtyRegistry::default();
+    let mut children: Vec<Child> = (0..20)
+        .map(|n| started(&registry, &format!("busy{n}"), "echo ready; while :; do printf '%080d\\r\\n' 1; sleep 0.016; done").0)
+        .collect();
+    let pair = native_pty_system().openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 }).unwrap();
+    let mut command = CommandBuilder::new("/bin/sh");
+    command.args(["-c", ECHOES]);
+    children.push(pair.slave.spawn_command(command).unwrap());
+    let mut reader = pair.master.try_clone_reader().unwrap();
+    let mut straight = pair.master.take_writer().unwrap();
+    let (mut child, printed) = started(&registry, "queued", ECHOES);
+    let (tx, direct_echo) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let mut buf = [0u8; 64];
+        while let Ok(n @ 1..) = reader.read(&mut buf) {
+            let _ = tx.send(buf[..n].to_vec());
+        }
+    });
+    until_printed(&direct_echo, "ready");
+    let _ = (direct_echo.recv_timeout(Duration::from_millis(200)), printed.recv_timeout(Duration::from_millis(200)));
+    let (mut before, mut now, mut call) = (vec![], vec![], vec![]);
+    for _ in 0..400 {
+        let at = Instant::now();
+        straight.write_all(b"k").and_then(|()| straight.flush()).unwrap();
+        direct_echo.recv_timeout(Duration::from_secs(5)).unwrap();
+        before.push(at.elapsed());
+        let at = Instant::now();
+        registry.queue_input("queued", b"k".to_vec(), InputKind::Typed, false, Box::new(|_| {})).unwrap();
+        call.push(at.elapsed());
+        printed.recv_timeout(Duration::from_secs(5)).unwrap();
+        now.push(at.elapsed());
+        thread::sleep(Duration::from_millis(10));
+    }
+    for (name, mut all) in [("straight", before), ("queued", now), ("queued: the call alone", call)] {
+        all.sort();
+        println!("MEASURE {name}: median {:?}, 95% {:?}, worst {:?}", all[200], all[380], all[399]);
+    }
+    registry.kill_all();
+    let _ = child.wait();
+    let _ = children.last_mut().unwrap().kill();
+    for child in &mut children {
+        let _ = child.wait();
+    }
+}
