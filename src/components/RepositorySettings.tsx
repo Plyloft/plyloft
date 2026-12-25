@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { openDialog } from "../lib/nativeDialog";
+import { useFollowedText } from "../hooks/useFollowedText";
 import {
   projectConfigDelete,
   projectConfigDetect,
@@ -738,20 +739,6 @@ export function ListRow({
       <RowValue>{valueText(field, value)}</RowValue>
     </Row>
   );
-}
-
-/** A text row's words: they follow the page's value unless the person has typed
- *  something else, so a read landing doesn't take the field from them. */
-function useFollowedText(committed: string) {
-  const [text, setText] = useState(committed);
-  const followed = useRef(committed);
-  const typed = useRef(text);
-  typed.current = text;
-  useEffect(() => {
-    if (typed.current === followed.current) setText(committed);
-    followed.current = committed;
-  }, [committed]);
-  return [text, setText] as const;
 }
 
 /** SL-4: the command every new card worktree runs before its Builder. Free

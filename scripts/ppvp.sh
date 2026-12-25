@@ -133,7 +133,7 @@ step_verbose "ux-check (UX language)" bash -c "node scripts/ux-check.test.mjs &&
 step_verbose "product-name-check (Ply -> Plyloft prose)" bash -c "node scripts/product-name-check.test.mjs && node scripts/product-name-check.mjs"
 # SL-0 app tester: the same build proves the dev-only test bridge stays out of
 # release paths and out of the bundle (docs/app-tester/DESIGN.md).
-step "npm run build (+ no test bridge)" bash -c "npm run build && ./scripts/app-tester/check-no-release.sh --dist dist && ./scripts/app-tester/check-no-release.test.sh && ./scripts/app-tester/profile-scripts.test.sh && { [ \"\$(uname)\" != Darwin ] || node --test scripts/app-tester/team-walk/lib.test.mjs scripts/app-tester/team-walk/cleanup.test.mjs scripts/app-tester/team-walk/membership.test.mjs scripts/rehearsal/lib.test.mjs; }"
+step "npm run build (+ no test bridge)" bash -c "npm run build && ./scripts/app-tester/check-no-release.sh --dist dist && ./scripts/app-tester/check-no-release.test.sh && ./scripts/app-tester/profile-scripts.test.sh && { [ \"\$(uname)\" != Darwin ] || node --test scripts/app-tester/team-walk/lib.test.mjs scripts/app-tester/team-walk/cleanup.test.mjs scripts/app-tester/team-walk/membership.test.mjs scripts/rehearsal/lib.test.mjs scripts/rehearsal/team.test.mjs; }"
 
 # ── Vite chunk-split sanity ────────────────────────────
 # Markdown lazy-load broke once and caused a white screen; assert the chunk

@@ -1,6 +1,7 @@
 //! The tools the app-tester agent sees, and how each one uses the bridge
 //! (Plyloft Test) and the helper (trusted input, screenshots, native AX).
 
+use crate::identity::WalkIdentity;
 use crate::readers;
 use crate::sock::LineClient;
 use crate::vm::{VmChannel, VmConfig};
@@ -75,11 +76,12 @@ impl Instance {
         }
     }
 
-    /// The GitHub identity this instance's dev Team plan names.
-    fn identity(self) -> (&'static str, &'static str) {
+    /// The GitHub identity (login, account number) this instance's dev Team
+    /// plan names, and its `gh` must answer as.
+    fn identity(self, who: &WalkIdentity) -> (&str, &str) {
         match self {
-            Instance::Owner => ("test-owner", "1000001"),
-            Instance::Member => (readers::MEMBER_LOGIN, "1000002"),
+            Instance::Owner => who.owner(),
+            Instance::Member => who.member(),
         }
     }
 }
@@ -210,6 +212,8 @@ pub fn instance_identity_matches(instance: Instance, info: &Value) -> Result<(),
 }
 
 pub struct Config {
+    /// Whose the walk is and the two repositories it may touch.
+    pub who: WalkIdentity,
     /// `$PLY_TEST_ROOT`: `run/` holds the sockets, tokens and `stop`.
     pub root: PathBuf,
     /// The member's own runtime root: only its bridge socket and sandboxes.
@@ -241,6 +245,7 @@ impl Config {
         let home = std::env::var_os("HOME").map(PathBuf::from).ok_or("HOME is not set")?;
         let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
         Ok(Self {
+            who: WalkIdentity::from_env()?,
             // In the test profile, on the internal disk: Plyloft Test and the
             // helper never wait on a macOS prompt for an external volume.
             root: var("PLY_TEST_ROOT").unwrap_or_else(|| {
@@ -394,22 +399,22 @@ type Outcome = Result<Value, String>;
 /// own person. The VM has one test profile, which plays either, so a Windows
 /// plan says which: `role` always; `login` defaults to that role's test account,
 /// and a login that isn't one of the two needs its `sub`.
-pub fn plan_identity(target: Target, instance: Instance, args: &Value) -> Result<(&'static str, String, String), String> {
+pub fn plan_identity(who: &WalkIdentity, target: Target, instance: Instance, args: &Value) -> Result<(&'static str, String, String), String> {
     let (role, login, sub) = (str_arg(args, "role"), str_arg(args, "login"), str_arg(args, "sub"));
     if target == Target::Mac {
         if role.or(login).or(sub).is_some() {
             return Err("role, login and sub are for target windows: on the Mac the instance says who it is".into());
         }
-        let (login, sub) = instance.identity();
+        let (login, sub) = instance.identity(who);
         return Ok((instance.name(), login.to_string(), sub.to_string()));
     }
     let role = role.ok_or("target windows needs role (owner or member): the VM's one test profile plays either")?;
     let role = Instance::parse(role).map_err(|_| format!("role must be owner or member, not {role:?}"))?;
-    let login = login.unwrap_or(role.identity().0);
+    let login = login.unwrap_or(role.identity(who).0);
     if login.is_empty() || !login.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err(format!("{login:?} is not a GitHub login"));
     }
-    let known = [Instance::Owner, Instance::Member].map(Instance::identity).into_iter().find(|(l, _)| l.eq_ignore_ascii_case(login)).map(|(_, s)| s);
+    let known = [Instance::Owner, Instance::Member].map(|i| i.identity(who)).into_iter().find(|(l, _)| l.eq_ignore_ascii_case(login)).map(|(_, s)| s);
     let sub = match (sub, known) {
         (Some(sub), _) if !sub.is_empty() && sub.chars().all(|c| c.is_ascii_digit()) => sub,
         (Some(sub), _) => return Err(format!("sub must be a GitHub account's number, not {sub:?}")),
@@ -862,14 +867,14 @@ impl Server {
             }
             "gh_read" => {
                 let owner = self.config.owner_gh();
-                readers::gh_read(&self.config.gh, owner.as_deref(), args).map(text)
+                readers::gh_read(&self.config.who, &self.config.gh, owner.as_deref(), args).map(text)
             }
             "gh_accept_invitation" => {
                 if self.walk.is_none() {
                     return Err("gh_accept_invitation is only for walks: walk_start first".into());
                 }
-                let repo = readers::invited_repo(args)?;
-                readers::accept_invitation(&self.config.gh, &self.config.member_env.join("gh"), repo).map(text)
+                let repo = readers::invited_repo(&self.config.who, args)?;
+                readers::accept_invitation(&self.config.who, &self.config.gh, &self.config.member_env.join("gh"), repo).map(text)
             }
             "repo_read" => readers::repo_read(
                 &[self.config.sandboxes(), self.config.walks.clone(), self.config.member_sandboxes()],
@@ -969,7 +974,7 @@ impl Server {
     /// a profile that names no other login. Checked before the app is reused
     /// or started; the keychain itself stays shared (known limit, DESIGN.md).
     fn check_team_identity(&self) -> Result<(), String> {
-        let (login, _) = self.instance.identity();
+        let (login, _) = self.instance.identity(&self.config.who);
         let config = match self.instance {
             Instance::Owner => self.config.owner_gh(),
             Instance::Member => {
@@ -1112,7 +1117,7 @@ impl Server {
         if self.walk.is_none() {
             return Err("app_dev_team_plan is only for walks: walk_start first".into());
         }
-        let (role, login, sub) = plan_identity(self.target, self.instance, args)?;
+        let (role, login, sub) = plan_identity(&self.config.who, self.target, self.instance, args)?;
         let info = self.bridge_call("app.info", json!({}))?;
         // Only a test profile takes a dev plan, whatever answers on the bridge.
         if info["identifier"].as_str() != Some(self.instance.identifier()) {
@@ -1129,7 +1134,7 @@ impl Server {
         }
         let account = self.bridge_call("app.state", json!({"kind": "account"}))?;
         let device = account["deviceId"].as_str().ok_or("the app did not report its device id")?;
-        let token = crate::dev_plan::mint_team(device, &login, &sub, role, self.config.dev_key.as_deref())?;
+        let token = crate::dev_plan::mint_team(self.config.who.team_repo(), device, &login, &sub, role, self.config.dev_key.as_deref())?;
         let loaded = self.bridge_call("account.devLoadEntitlement", json!({"token": token})).map_err(|e| {
             format!("{e} (the app trusts the dev key only when started with PLYLOFT_ENTITLEMENT_PUBKEY: use the installed wrapper, then app_quit and app_launch)")
         })?;

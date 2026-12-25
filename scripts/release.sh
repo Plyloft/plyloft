@@ -52,6 +52,8 @@ ROOT="$(pwd)"
 # Checks the preflight (scripts/release-preflight.sh) shares with this file.
 # shellcheck source=scripts/lib/release-checks.sh
 source "$ROOT/scripts/lib/release-checks.sh"
+# shellcheck source=scripts/lib/update-archive.sh
+source "$ROOT/scripts/lib/update-archive.sh"
 
 NOTARY_PROFILE="ply-notary"
 UPDATER_KEY="$HOME/.tauri/ply.key"
@@ -374,6 +376,9 @@ if [[ "$PUBLISH_ONLY" == 0 ]]; then
   if [[ "$GUIDED" == 1 ]]; then build_start="$(node -p 'Date.now()')"; fi
   npm run tauri build -- --target "$TARGET" --config "$RELEASE_CONFIG"
 
+  # Kept for the update, signed once more below, but out of what runs meanwhile.
+  update_key="$TAURI_SIGNING_PRIVATE_KEY"
+  update_key_password="$TAURI_SIGNING_PRIVATE_KEY_PASSWORD"
   unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
   if [[ "$GUIDED" == 1 ]]; then
     node -e '
@@ -423,10 +428,21 @@ if [[ "$PUBLISH_ONLY" == 0 ]]; then
 
   # --- Staple the ticket so it validates offline -----------------------------
   echo "── Stapling notarization ticket"
-  xcrun stapler staple "$DMG"
-  # Staple the .app here too. Tauri packed the updater .tar.gz before this, so the
-  # app inside it carries no ticket: macOS asks Apple online for that one.
-  xcrun stapler staple "$APP" || echo "  (note: .app staple skipped — dmg staple is the one that matters for install)"
+  staple_ticket "the installer" "$DMG" || exit 1
+  # The app too: Apple's answer for the .dmg covers the app in it, the same one.
+  staple_ticket "the app" "$APP" || exit 1
+  codesign --verify --deep --strict "$APP"
+
+  # --- Pack the update again, with the ticket in it ---------------------------
+  echo "── Packing and signing the update again, with the ticket"
+  repacked=0
+  repack_update "$update_key" "$update_key_password" || repacked=$?
+  unset update_key update_key_password
+  if (( repacked )); then
+    echo "  Nothing was published."
+    exit 1
+  fi
+  echo "  ✓ $TARBALL"
 
   # --- Final Gatekeeper assessment -------------------------------------------
   echo "── Gatekeeper assessment"
@@ -464,7 +480,7 @@ fi
 [[ -f "$TARBALL" ]] || need_full_run "Updater archive missing (was createUpdaterArtifacts:true applied via $RELEASE_CONFIG?):" "$TARBALL"
 [[ -f "$SIG" ]] || need_full_run "Updater signature missing (was createUpdaterArtifacts:true applied via $RELEASE_CONFIG?):" "$SIG"
 
-echo "── Verifying updater archive: this version, carrying signed ply-mcp"
+echo "── Verifying updater archive: this version, signed, notarized, carrying signed ply-mcp"
 SIDECAR_CHECK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ply-sidecar-check.XXXXXX")"
 trap 'rm -rf -- "$SIDECAR_CHECK_DIR"' EXIT
 tar -xzf "$TARBALL" -C "$SIDECAR_CHECK_DIR" ||
@@ -475,6 +491,19 @@ if [[ "$archive_version" != "$VERSION" ]]; then
   need_full_run "Updater archive is version '${archive_version:-unknown}', not $VERSION:" "$TARBALL"
 fi
 echo "  ✓ Updater archive is version $VERSION"
+if ! signature_check="$(update_signature_matches "$TARBALL" "$SIG" 2>&1)"; then
+  need_full_run "The updater signature doesn't match the archive (${signature_check:-not checked}):" "$SIG"
+fi
+echo "  ✓ The updater signature matches the app's public key"
+if ! archive_check="$(codesign --verify --deep --strict "$SIDECAR_CHECK_DIR/Plyloft.app" 2>&1)"; then
+  sed 's/^/    /' <<<"$archive_check"
+  need_full_run "The app in the updater archive has a broken signature:" "$TARBALL"
+fi
+if ! archive_check="$(xcrun stapler validate "$SIDECAR_CHECK_DIR/Plyloft.app" 2>&1)"; then
+  sed 's/^/    /' <<<"$archive_check"
+  need_full_run "The app in the updater archive carries no valid notarization ticket:" "$TARBALL"
+fi
+echo "  ✓ The app in it carries its notarization ticket"
 ARCHIVE_SIDECAR="$SIDECAR_CHECK_DIR/Plyloft.app/Contents/MacOS/ply-mcp"
 if [[ ! -x "$ARCHIVE_SIDECAR" ]]; then
   echo "✗ Updater archive sidecar missing or not executable"

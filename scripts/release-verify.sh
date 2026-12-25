@@ -236,14 +236,16 @@ check_mac_app() {
     no "macOS doesn't accept it as notarised:"
     indent <<<"$out"
   fi
-  # release.sh attaches Apple's ticket to the installer. The update is packed
-  # before that, so its app has none and a Mac asks Apple online instead.
+  # From 1.187.0 release.sh packs the update again with Apple's ticket in it.
+  # Before, only the installer had one and a Mac asked Apple online instead.
   if ! xcrun --find stapler >/dev/null 2>&1; then
     note "Notarisation ticket: not checked, this Mac has no stapler (xcode-select --install)"
   elif out="$(bounded 90 xcrun stapler validate "$app" 2>&1)"; then
     yes "It carries its notarisation ticket"
+  elif grep -Fq "does not have a ticket stapled" <<<"$out" && newer 1.187.0 "$VERSION"; then
+    note "It carries no notarisation ticket of its own: macOS asks Apple online (expected before 1.187.0, only the installer carries it)"
   elif grep -Fq "does not have a ticket stapled" <<<"$out"; then
-    note "It carries no notarisation ticket of its own: macOS asks Apple online (expected, only the installer carries it)"
+    no "It carries no notarisation ticket of its own: a Mac that updates has to ask Apple online"
   else
     no "Its notarisation ticket isn't valid:"
     indent <<<"$out"

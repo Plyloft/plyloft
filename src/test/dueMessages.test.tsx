@@ -11,6 +11,7 @@ import { insteadOfChecksResult, resetChecksDeliveryForTests, stepCard } from "..
 import { dueMessagesOf, heldLineNow, messagesNow, takeDueMessage, useDueCount } from "../store/dueMessages";
 import { closeSessionBody } from "../store/heldMessages";
 import { useKanban } from "../store/kanbanStore";
+import { lookForLeftOverVerdicts } from "../store/leftOverVerdicts";
 import { lookForLeftOverChecks, useUnsent } from "../store/unsentStore";
 
 const RULE = "─".repeat(40);
@@ -67,6 +68,7 @@ beforeEach(() => {
   resetChecksDeliveryForTests();
   useKanban.setState({ byWorkspace: { ws: { cards: [], loaded: true } } } as never);
   lookForLeftOverChecks();
+  lookForLeftOverVerdicts();
   useBuilder.setState({ byCard: {}, verdictDelivery: {} });
   useUnsent.setState({ list: [], cantKeep: new Set() });
 });

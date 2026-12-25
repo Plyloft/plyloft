@@ -32,8 +32,13 @@ export interface VerdictDelivery {
    *  paste into a slow PTY (Windows' ConPTY) takes a moment, and the card
    *  must not say the Builder hasn't got what its terminal already shows.
    *  1.184.2: `copied` — the person took it to send themselves: Plyloft never
-   *  types it on its own, and doesn't say the Builder has it either. */
-  state: "sending" | "sent" | "copied" | "failed";
+   *  types it on its own, and doesn't say the Builder has it either.
+   *  1.187.0: `left` — it was still to send when Plyloft closed: the person
+   *  sends it, copies it or discards it. */
+  state: "sending" | "sent" | "copied" | "left" | "failed";
+  /** 1.187.0: it was `left`, whatever a press did since, until one arrived:
+   *  another session never gets it by itself either. */
+  leftOver?: boolean;
   /** When it was copied. */
   copiedAt?: number;
   /** Why the write failed. */
@@ -65,14 +70,17 @@ export const VERDICT_ACK_ATTEMPTS = 5;
 export const VERDICT_ACK_RETRY_MS = 2000;
 
 /** The delivery that counts for this verdict in this session, or null. One the
- *  person copied counts in the next session too. */
+ *  person copied, or left over from before a restart, counts in the next
+ *  session too. */
 export function verdictDeliveryFor(
   delivery: VerdictDelivery | null | undefined,
   at: number,
   ptyId: string | null | undefined,
 ): VerdictDelivery | null {
-  if (!delivery || (!ptyId && delivery.state !== "copied")) return null;
-  return delivery.at === at && (delivery.ptyId === ptyId || delivery.state === "copied") ? delivery : null;
+  if (!delivery || delivery.at !== at) return null;
+  if (delivery.state === "copied" || delivery.state === "left") return delivery;
+  if (ptyId && delivery.ptyId === ptyId) return delivery;
+  return delivery.leftOver ? { at, ptyId: "", state: "left", leftOver: true } : null;
 }
 
 /** Whether a press to send the verdict is offered: the Builder has not had
@@ -80,7 +88,13 @@ export function verdictDeliveryFor(
  *  failed and can be tried again. A write that landed is
  *  never offered again — not even when Ply could not record it. */
 export function verdictNeedsSending(owed: VerdictOwed | null | undefined): boolean {
-  return owed != null && (owed.delivery === "unsent" || owed.delivery === "copied" || owed.delivery === "failed");
+  return owed != null && (owed.delivery === "unsent" || verdictIsThePersons(owed) || owed.delivery === "failed");
+}
+
+/** 1.187.0: only a press sends it: copied, discarded, or left over from
+ *  before a restart. */
+export function verdictIsThePersons(owed: Pick<VerdictOwed, "delivery"> | null | undefined): boolean {
+  return owed?.delivery === "copied" || owed?.delivery === "left" || owed?.delivery === "discarded";
 }
 
 /** Whether Ply sends it unasked, once the card is open with a live session
@@ -125,8 +139,12 @@ export interface VerdictDeliveryDeps {
   /** The card's live session and whether it is at its prompt, or null. */
   /** `draft`: 1.174.5: what the person typed is what it waits on. */
   session(): { ptyId: string; idle: boolean; draft?: boolean } | null;
-  /** Write into the PTY now. */
-  write(ptyId: string, text: string): Promise<void>;
+  /** Write into the PTY now. `typing` is told before the first key, and again
+   *  when the screen refused it and nothing was typed. */
+  write(ptyId: string, text: string, typing: (on: boolean) => Promise<void>): Promise<void>;
+  /** 1.187.0: keep on the card that this verdict starts to go in, or that
+   *  nothing of it was typed: a quit meanwhile doesn't read as "not sent". */
+  typing?(at: number, on: boolean): Promise<void>;
   /** 1.184.2: whether the session takes it, on its screen of this moment: asked
    *  before anything is recorded, so the card doesn't say "sending" at each try. */
   ready?(ptyId: string): Promise<boolean>;
@@ -163,6 +181,18 @@ const sending = new Map<string, Promise<unknown>>();
  *  renders, which come in bursts, and without this a single hiccup would
  *  spend every attempt in the same millisecond. */
 const acking = new Set<string>();
+
+/** 1.187.0: cards whose verdict the person is copying or discarding, and which
+ *  one. Their press wins over a Send that still looks at the session, though
+ *  the clipboard and the card take a moment. */
+const withdrawn = new Map<string, number>();
+/** Call it at the press; the answer ends it. */
+export function withdrawVerdict(cardId: string, at: number): () => void {
+  withdrawn.set(cardId, at);
+  return () => {
+    if (withdrawn.get(cardId) === at) withdrawn.delete(cardId);
+  };
+}
 
 const NO_SESSION_TITLE = "The Builder session is not open";
 
@@ -208,20 +238,28 @@ async function sendOnce(
   // and one this session already delivered must not be written twice.
   const owed = deps.owed();
   if (!owed || owed.at !== asked.at || !verdictNeedsSending(owed)) return "not-owed";
-  if (reason === "auto" && owed.delivery === "copied") return "not-owed";
+  if (reason === "auto" && verdictIsThePersons(owed)) return "not-owed";
+  if (withdrawn.get(cardId) === owed.at) return "not-owed";
+  // 1.187.0: left over from before a restart, or discarded: sent at the press or
+  // not at all. A press on any other waits for the prompt (`waits`).
+  const onlyNow = owed.leftOver || owed.delivery === "discarded";
   const session = deps.session();
   if (!session) {
     if (reason === "press") {
       deps.notify(
         "warn",
         NO_SESSION_TITLE,
-        "Resume its session on the card; Plyloft sends the verdict as soon as the session is back.",
+        verdictIsThePersons(owed)
+          ? "Resume its session on the card, then send it."
+          : "Resume its session on the card; Plyloft sends the verdict as soon as the session is back.",
       );
     }
     return "no-session";
   }
   const waits = () => {
-    if (reason === "press") {
+    if (reason === "press" && onlyNow) {
+      deps.notify("warn", "The review wasn't sent", "The Builder isn't at an empty prompt. The review is still on the card: send it once the Builder is.");
+    } else if (reason === "press") {
       // A failed write is not retried on its own, so the press has to be
       // kept: without this the promise below is one Ply does not keep.
       // It lives on the delivery, so it goes with the verdict and the
@@ -248,19 +286,30 @@ async function sendOnce(
   };
   if (!session.idle) return waits();
   if (deps.ready) {
-    if (!(await deps.ready(session.ptyId))) return waits();
+    const takes = await deps.ready(session.ptyId);
     // The look took a moment: what is owed, and to which session, once more.
     const still = deps.owed();
+    // Copied or discarded meanwhile: the person's last word.
+    if (withdrawn.get(cardId) === owed.at || (still?.at === owed.at && still.delivery !== owed.delivery)) return "not-owed";
+    if (!takes) return waits();
     if (!still || still.at !== owed.at || !verdictNeedsSending(still) || deps.session()?.ptyId !== session.ptyId) return "not-owed";
   }
-  const base = { at: owed.at, ptyId: session.ptyId };
+  const landed = { at: owed.at, ptyId: session.ptyId };
+  // Left over until it arrived: then it is a delivery like any other, and a
+  // session started afresh hears of the review as ever.
+  const base = { ...landed, ...(owed.leftOver ? { leftOver: true } : {}) };
+  // In doubt from an earlier try: stays so, whatever this one does.
+  const doubt = owed.tried || owed.delivery === "failed";
+  let marking: Promise<void> = Promise.resolve();
+  const typing = (on: boolean) =>
+    doubt || !deps.typing ? Promise.resolve() : (marking = marking.catch(() => {}).then(() => deps.typing!(owed.at, on)));
   // 1.171.0 C2 (K3): from the first byte the Builder is getting it; the card
   // says so (never "doesn't have it yet") until the write lands or fails.
   deps.record({ ...base, state: "sending" });
   // (Challenger 6) A write that never settles must not leave `sending` for
   // good: after `VERDICT_WRITE_TIMEOUT_MS` it counts as failed. If it lands
   // after all, it is recorded then — never written a second time.
-  const writing = deps.write(session.ptyId, owed.message);
+  const writing = deps.write(session.ptyId, owed.message, typing);
   let timedOut = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
@@ -272,8 +321,9 @@ async function sendOnce(
   try {
     await Promise.race([writing, timeout]);
   } catch (error) {
-    if (isBoxNotFree(error) && deps.unsent) {
-      deps.unsent();
+    if (isBoxNotFree(error) && (deps.unsent || owed.leftOver)) {
+      if (owed.leftOver) deps.record({ ...base, ptyId: "", state: "left" });
+      else deps.unsent?.();
       return waits();
     }
     const text = error instanceof Error ? error.message : String(error ?? "");
@@ -287,8 +337,8 @@ async function sendOnce(
         () => {
           const now = deps.owed();
           if (now && now.at === owed.at && now.delivery === "failed" && now.deliveredPtyId === base.ptyId) {
-            deps.record({ ...base, state: "sent", acked: false, ackAttempts: 0 });
-            void withAckGuard(cardId, () => recordDelivered(base, owed.snapshotN, 0, deps));
+            deps.record({ ...landed, state: "sent", acked: false, ackAttempts: 0 });
+            void withAckGuard(cardId, () => recordDelivered(landed, owed.snapshotN, 0, deps));
           }
         },
         () => undefined,
@@ -312,8 +362,8 @@ async function sendOnce(
   // counts as having had it, then tell the card — through the same guard
   // the retry uses, because recording it re-renders the card and its
   // effect would otherwise start a second attempt on top of this one.
-  deps.record({ ...base, state: "sent", acked: false, ackAttempts: 0 });
-  await withAckGuard(cardId, () => recordDelivered(base, owed.snapshotN, 0, deps));
+  deps.record({ ...landed, state: "sent", acked: false, ackAttempts: 0 });
+  await withAckGuard(cardId, () => recordDelivered(landed, owed.snapshotN, 0, deps));
   return "sent";
 }
 
@@ -462,7 +512,7 @@ async function recordDelivered(
       deps.notify(
         "warn",
         "The Builder has the verdict, but Plyloft could not record it",
-        "It is not sent again now; after a restart the card may send it once more.",
+        "It is not sent again now; after a restart the card may ask you to send it again.",
       );
     }
     return false;

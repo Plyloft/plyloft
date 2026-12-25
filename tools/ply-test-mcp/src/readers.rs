@@ -3,15 +3,13 @@
 //! walks' throwaway repos (fixed `git` reads, paths confined under the walks
 //! directory). No free-form arguments reach either command. The one write:
 //! the member accepting its pending invitation to exactly those two repos.
+//! Which two, and who the member is: [`crate::identity`].
 
+use crate::identity::WalkIdentity;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const SANDBOX_REPO: &str = "test-owner/plyloft-ci-sandbox";
-pub const TEAM_REPO: &str = "test-owner/plyloft-test-team";
-/// The second person of a team walk, and the only account that may accept.
-pub const MEMBER_LOGIN: &str = "test-user";
 /// A well-formed login GitHub answered 404 for on 2026-11-03: what a team walk
 /// types to see a login nobody has. `GHOST_LOGIN` in team-walk/lib.mjs.
 pub const NO_SUCH_LOGIN: &str = "plyloft-walk-no-such-login-7f3k";
@@ -27,9 +25,10 @@ fn number(params: &Value) -> Result<String, String> {
 }
 
 /// The fixed argv for a GitHub query.
-pub fn gh_argv(params: &Value) -> Result<Vec<String>, String> {
+pub fn gh_argv(who: &WalkIdentity, params: &Value) -> Result<Vec<String>, String> {
     let query = params.get("query").and_then(Value::as_str).unwrap_or("");
-    let repo = SANDBOX_REPO.to_string();
+    let (sandbox, team) = (who.sandbox_repo(), who.team_repo());
+    let repo = sandbox.to_string();
     let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
     let argv = match query {
         "pr_list" => {
@@ -123,35 +122,35 @@ pub fn gh_argv(params: &Value) -> Result<Vec<String>, String> {
             "api".into(),
             "-H".into(),
             "Accept: application/vnd.github.raw+json".into(),
-            format!("repos/{SANDBOX_REPO}/contents/.atelier/workspace.json"),
+            format!("repos/{sandbox}/contents/.atelier/workspace.json"),
         ],
         "team_manifest" => vec![
             "api".into(),
             "-H".into(),
             "Accept: application/vnd.github.raw+json".into(),
-            format!("repos/{TEAM_REPO}/contents/team.json"),
+            format!("repos/{team}/contents/team.json"),
         ],
         "team_collaborators" => vec![
             "api".into(),
-            format!("repos/{TEAM_REPO}/collaborators"),
+            format!("repos/{team}/collaborators"),
             "--jq".into(),
             "[.[] | {login, role_name}]".into(),
         ],
         "team_invitations" => vec![
             "api".into(),
-            format!("repos/{TEAM_REPO}/invitations"),
+            format!("repos/{team}/invitations"),
             "--jq".into(),
             "[.[] | {id, invitee: .invitee.login, inviter: .inviter.login, permissions, created_at, expired}]".into(),
         ],
         "sandbox_collaborators" => vec![
             "api".into(),
-            format!("repos/{SANDBOX_REPO}/collaborators"),
+            format!("repos/{sandbox}/collaborators"),
             "--jq".into(),
             "[.[] | {login, role_name}]".into(),
         ],
         "sandbox_invitations" => vec![
             "api".into(),
-            format!("repos/{SANDBOX_REPO}/invitations"),
+            format!("repos/{sandbox}/invitations"),
             "--jq".into(),
             "[.[] | {id, invitee: .invitee.login, inviter: .inviter.login, permissions, created_at, expired}]".into(),
         ],
@@ -211,8 +210,8 @@ pub fn is_team_query(query: &str) -> bool {
     query.starts_with("issue_") || query.starts_with("team_") || query.starts_with("sandbox_")
 }
 
-pub fn gh_read(program: &str, owner_config: Option<&Path>, params: &Value) -> Result<Value, String> {
-    let argv = gh_argv(params)?;
+pub fn gh_read(who: &WalkIdentity, program: &str, owner_config: Option<&Path>, params: &Value) -> Result<Value, String> {
+    let argv = gh_argv(who, params)?;
     if !is_team_query(params.get("query").and_then(Value::as_str).unwrap_or("")) {
         return run(program, &argv, None);
     }
@@ -223,10 +222,10 @@ pub fn gh_read(program: &str, owner_config: Option<&Path>, params: &Value) -> Re
 }
 
 /// The repository `gh_accept_invitation` names: one of two words, never a name.
-pub fn invited_repo(params: &Value) -> Result<&'static str, String> {
+pub fn invited_repo<'a>(who: &'a WalkIdentity, params: &Value) -> Result<&'a str, String> {
     match params.get("repo").and_then(Value::as_str) {
-        Some("sandbox") => Ok(SANDBOX_REPO),
-        Some("team") => Ok(TEAM_REPO),
+        Some("sandbox") => Ok(who.sandbox_repo()),
+        Some("team") => Ok(who.team_repo()),
         other => Err(format!("repo must be sandbox or team, not {other:?}")),
     }
 }
@@ -277,21 +276,22 @@ pub fn gh_login(program: &str, config_dir: Option<&Path>) -> Result<String, Stri
 /// Accepts the member's pending invitation to one of the two fixed
 /// repositories, after checking who `gh` answers as. Nothing else is written;
 /// no invitation pending is an answer, not an error (a walk may repeat).
-pub fn accept_invitation(program: &str, config_dir: &Path, repo: &str) -> Result<Value, String> {
-    if repo != SANDBOX_REPO && repo != TEAM_REPO {
+pub fn accept_invitation(who: &WalkIdentity, program: &str, config_dir: &Path, repo: &str) -> Result<Value, String> {
+    let (member, _) = who.member();
+    if repo != who.sandbox_repo() && repo != who.team_repo() {
         return Err(format!("{repo} is not one of the two walk repositories"));
     }
     let login = member_gh(program, config_dir, &["api", "user", "--jq", ".login"])?;
-    if login.trim() != MEMBER_LOGIN {
-        return Err(format!("refused: {} answers as {:?}, not {MEMBER_LOGIN}", config_dir.display(), login.trim()));
+    if login.trim() != member {
+        return Err(format!("refused: {} answers as {:?}, not {member}", config_dir.display(), login.trim()));
     }
     let list = member_gh(program, config_dir, &["api", "user/repository_invitations?per_page=100"])?;
     let list: Value = serde_json::from_str(&list).map_err(|e| format!("the invitation list: {e}"))?;
     let Some(id) = pending_invitation(&list, repo) else {
-        return Ok(json!({"repo": repo, "as": MEMBER_LOGIN, "accepted": false, "why": "no pending invitation to this repository"}));
+        return Ok(json!({"repo": repo, "as": member, "accepted": false, "why": "no pending invitation to this repository"}));
     };
     member_gh(program, config_dir, &["api", "--method", "PATCH", &format!("user/repository_invitations/{id}")])?;
-    Ok(json!({"repo": repo, "as": MEMBER_LOGIN, "accepted": true, "invitation": id}))
+    Ok(json!({"repo": repo, "as": member, "accepted": true, "invitation": id}))
 }
 
 /// A path the agent may read: an existing path under one of `roots` once
@@ -355,43 +355,44 @@ pub fn repo_read(roots: &[PathBuf], params: &Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::identity::sample::{identity as who, MEMBER_LOGIN, OWNER_LOGIN, SANDBOX_REPO, TEAM_REPO};
 
     #[test]
     fn gh_queries_are_fixed_and_bound_to_the_sandbox_repo() {
         for query in ["pr_list", "runs", "branches"] {
-            let argv = gh_argv(&json!({"query": query})).unwrap();
+            let argv = gh_argv(&who(), &json!({"query": query})).unwrap();
             assert!(argv.iter().any(|a| a.contains(SANDBOX_REPO)), "{query}: {argv:?}");
         }
-        let view = gh_argv(&json!({"query": "pr_view", "number": 7})).unwrap();
+        let view = gh_argv(&who(), &json!({"query": "pr_view", "number": 7})).unwrap();
         assert_eq!(&view[..5], &["pr", "view", "7", "-R", SANDBOX_REPO]);
-        let comments = gh_argv(&json!({"query": "pr_comments", "number": 3})).unwrap();
+        let comments = gh_argv(&who(), &json!({"query": "pr_comments", "number": 3})).unwrap();
         assert_eq!(comments[1], format!("repos/{SANDBOX_REPO}/pulls/3/comments"));
     }
 
     #[test]
     fn gh_refuses_what_is_not_a_fixed_query() {
-        assert!(gh_argv(&json!({"query": "pr_merge", "number": 1})).is_err());
-        assert!(gh_argv(&json!({"query": "pr_view"})).is_err(), "number required");
-        assert!(gh_argv(&json!({"query": "pr_view", "number": "1; rm -rf ~"})).is_err());
-        assert!(gh_argv(&json!({"query": "pr_view", "number": 0})).is_err());
+        assert!(gh_argv(&who(), &json!({"query": "pr_merge", "number": 1})).is_err());
+        assert!(gh_argv(&who(), &json!({"query": "pr_view"})).is_err(), "number required");
+        assert!(gh_argv(&who(), &json!({"query": "pr_view", "number": "1; rm -rf ~"})).is_err());
+        assert!(gh_argv(&who(), &json!({"query": "pr_view", "number": 0})).is_err());
     }
 
     #[test]
     fn issue_and_team_queries_are_fixed_and_bound_to_their_repos() {
-        let list = gh_argv(&json!({"query": "issue_list"})).unwrap();
+        let list = gh_argv(&who(), &json!({"query": "issue_list"})).unwrap();
         assert_eq!(&list[..4], &["issue", "list", "-R", SANDBOX_REPO]);
-        let view = gh_argv(&json!({"query": "issue_view", "number": 7})).unwrap();
+        let view = gh_argv(&who(), &json!({"query": "issue_view", "number": 7})).unwrap();
         assert_eq!(&view[..5], &["issue", "view", "7", "-R", SANDBOX_REPO]);
         let fields = view.last().unwrap();
         for field in ["assignees", "labels", "comments", "body"] {
             assert!(fields.contains(field), "{field}");
         }
-        assert!(gh_argv(&json!({"query": "issue_view"})).is_err(), "number required");
-        let open = gh_argv(&json!({"query": "issue_list_open"})).unwrap();
+        assert!(gh_argv(&who(), &json!({"query": "issue_view"})).is_err(), "number required");
+        let open = gh_argv(&who(), &json!({"query": "issue_list_open"})).unwrap();
         assert_eq!(&open[..4], &["issue", "list", "-R", SANDBOX_REPO]);
         assert!(open.join(" ").contains("--state open --limit 200") && open.last().unwrap().contains("author"));
         for query in ["team_manifest", "team_collaborators", "team_invitations"] {
-            let argv = gh_argv(&json!({"query": query})).unwrap();
+            let argv = gh_argv(&who(), &json!({"query": query})).unwrap();
             assert_eq!(argv[0], "api");
             assert!(argv.iter().any(|a| a.starts_with(&format!("repos/{TEAM_REPO}/"))), "{argv:?}");
             assert!(!argv.iter().any(|a| a.contains("PATCH") || a.contains("--method") || a.contains("POST")), "{argv:?}");
@@ -405,7 +406,7 @@ mod tests {
             ("sandbox_invitations", format!("repos/{SANDBOX_REPO}/invitations")),
             ("team_no_such_user", format!("users/{NO_SUCH_LOGIN}")),
         ] {
-            let argv = gh_argv(&json!({"query": query, "login": "someone-else", "number": 3})).unwrap();
+            let argv = gh_argv(&who(), &json!({"query": query, "login": "someone-else", "number": 3})).unwrap();
             assert_eq!(argv[..2], ["api".to_string(), path], "{query}");
             assert!(!argv.iter().any(|a| a.contains("--method") || a.contains("-X") || a.contains("someone-else")), "{argv:?}");
             assert!(is_team_query(query), "{query} answers as the owner");
@@ -414,10 +415,10 @@ mod tests {
 
     #[test]
     fn only_two_words_name_an_invited_repo() {
-        assert_eq!(invited_repo(&json!({"repo": "sandbox"})).unwrap(), SANDBOX_REPO);
-        assert_eq!(invited_repo(&json!({"repo": "team"})).unwrap(), TEAM_REPO);
-        assert!(invited_repo(&json!({"repo": SANDBOX_REPO})).is_err());
-        assert!(invited_repo(&json!({})).is_err());
+        assert_eq!(invited_repo(&who(), &json!({"repo": "sandbox"})).unwrap(), SANDBOX_REPO);
+        assert_eq!(invited_repo(&who(), &json!({"repo": "team"})).unwrap(), TEAM_REPO);
+        assert!(invited_repo(&who(), &json!({"repo": SANDBOX_REPO})).is_err());
+        assert!(invited_repo(&who(), &json!({})).is_err());
     }
 
     #[test]
@@ -450,7 +451,7 @@ mod tests {
         let list = format!(r#"[{{"id":1,"repository":{{"full_name":"a/b"}}}},{{"id":42,"repository":{{"full_name":"{TEAM_REPO}"}}}}]"#);
         let gh = fake_gh(dir.path(), MEMBER_LOGIN, &list);
         let config = dir.path().join("member-gh");
-        let done = accept_invitation(gh.to_str().unwrap(), &config, TEAM_REPO).unwrap();
+        let done = accept_invitation(&who(), gh.to_str().unwrap(), &config, TEAM_REPO).unwrap();
         assert_eq!(done["accepted"], true);
         assert_eq!(done["invitation"], 42);
         let calls = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
@@ -466,13 +467,13 @@ mod tests {
     fn another_account_or_repository_writes_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let list = format!(r#"[{{"id":42,"repository":{{"full_name":"{TEAM_REPO}"}}}}]"#);
-        let owner = fake_gh(dir.path(), "test-owner", &list);
+        let owner = fake_gh(dir.path(), OWNER_LOGIN, &list);
         let config = dir.path().join("gh-config");
-        let refused = accept_invitation(owner.to_str().unwrap(), &config, TEAM_REPO).unwrap_err();
+        let refused = accept_invitation(&who(), owner.to_str().unwrap(), &config, TEAM_REPO).unwrap_err();
         assert!(refused.contains("answers as"), "{refused}");
-        assert!(accept_invitation(owner.to_str().unwrap(), &config, "someone/else").is_err());
+        assert!(accept_invitation(&who(), owner.to_str().unwrap(), &config, "someone/else").is_err());
         let member = fake_gh(dir.path(), MEMBER_LOGIN, "[]");
-        let none = accept_invitation(member.to_str().unwrap(), &config, SANDBOX_REPO).unwrap();
+        let none = accept_invitation(&who(), member.to_str().unwrap(), &config, SANDBOX_REPO).unwrap();
         assert_eq!(none["accepted"], false);
         let calls = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
         assert!(!calls.contains("PATCH"), "{calls}");
@@ -485,9 +486,9 @@ mod tests {
         let config = dir.path().join("owner-gh");
         std::env::set_var("GH_TOKEN", "leak");
         for query in ["team_collaborators", "issue_list"] {
-            gh_read(gh.to_str().unwrap(), Some(&config), &json!({"query": query})).unwrap();
+            gh_read(&who(), gh.to_str().unwrap(), Some(&config), &json!({"query": query})).unwrap();
         }
-        gh_read(gh.to_str().unwrap(), None, &json!({"query": "team_manifest"})).unwrap();
+        gh_read(&who(), gh.to_str().unwrap(), None, &json!({"query": "team_manifest"})).unwrap();
         let calls = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
         std::env::remove_var("GH_TOKEN");
         let lines: Vec<&str> = calls.lines().collect();
@@ -496,7 +497,7 @@ mod tests {
         assert!(lines[2].contains("|none|"), "{}", lines[2]);
         assert!(!is_team_query("pr_list") && !is_team_query("runs"));
         assert!(is_team_query("sandbox_definition"));
-        let def = gh_argv(&json!({"query": "sandbox_definition"})).unwrap();
+        let def = gh_argv(&who(), &json!({"query": "sandbox_definition"})).unwrap();
         assert_eq!(def.last().unwrap(), &format!("repos/{SANDBOX_REPO}/contents/.atelier/workspace.json"));
     }
 

@@ -3552,6 +3552,7 @@ export interface BuilderState {
   undeliveredVerdict?: UndeliveredVerdict | null;
   undeliveredChecks?: import("./lib/checksDelivery").UndeliveredChecks | null;
   copiedVerdict?: number | null;
+  discardedVerdict?: number | null;
   /** CL-5: every review round the ledger folded for this card, oldest
    *  first. Absent on cards before it (Activity then shows the latest
    *  review alone). Failed, interrupted and skipped reviews are not rounds. */
@@ -3562,7 +3563,7 @@ export interface BuilderState {
 export interface UndeliveredVerdict {
   snapshotN: number;
   /** `BuilderReview.at` of that review — which verdict this is. */
-  at: number;
+  at: number; tried?: boolean;
 }
 
 /** GH #129: the request for changes a hand-over left unsent. */

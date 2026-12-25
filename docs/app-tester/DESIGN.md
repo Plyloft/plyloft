@@ -32,7 +32,7 @@ Parallels Windows VM — see "Windows" below.)
 | Safety | Global emergency hotkey + target check (the point must be on a Plyloft Test window). |
 | Screenshots | Whole window, native dialogs included, captured by the helper. |
 | Real agent tiles | Only with the owner's ok for that walk; otherwise the step is *non verificabile*. |
-| GitHub | A `gh_read` tool: fixed read-only queries, limited to the sandbox repository and (team walks) the test team's repository (`PLY_WALK_SANDBOX_REPO`, `PLY_WALK_TEAM_REPO`: "Walk configuration"; the MCP's `readers.rs` pins the same two). One fixed write, for team walks only: `gh_accept_invitation`. The agent has no Bash. See "Team walks". |
+| GitHub | A `gh_read` tool: fixed read-only queries, limited to the sandbox repository and (team walks) the test team's repository (`PLY_WALK_SANDBOX_REPO`, `PLY_WALK_TEAM_REPO`: "Walk configuration"; the MCP reads the same two from there and refuses any other). One fixed write, for team walks only: `gh_accept_invitation`. The agent has no Bash. See "Team walks". |
 | Skill | `app-walk`, in this repo's `.claude/skills/`; not a `ply:` skill, never bundled. |
 | Verdicts | `passato` / `fallito` / `passato (solo visivo)` / `non verificabile`. |
 | Tier 4 value | A run with no failed step counts as the Tier 4 walk; the owner reviews only the *solo visivo* and *non verificabile* steps. |
@@ -134,10 +134,13 @@ wins over the file, an unknown key is refused, and a missing value stops the
 script with one line naming the variable and the example file. Variables:
 `PLY_WALK_OWNER_LOGIN`, `PLY_WALK_OWNER_ID`, `PLY_WALK_MEMBER_LOGIN`,
 `PLY_WALK_MEMBER_ID`, `PLY_WALK_SANDBOX_REPO`, `PLY_WALK_TEAM_REPO`,
-`PLY_WALK_DEV_GITHUB_CLIENT_ID`, and the optional `PLY_TEST_VM`. Known limit:
-the MCP itself (`tools/ply-test-mcp`, `readers.rs` and `server.rs`) still
-pins the two repositories and the two accounts as constants; keep `walk.env`
-equal to them. The tests use their own sample values
+`PLY_WALK_DEV_GITHUB_CLIENT_ID`, and the optional `PLY_TEST_VM`. The MCP itself
+(`tools/ply-test-mcp`, `identity.rs`) names no account either since 1.187.0:
+the wrapper hands it the same variables, and it refuses to start when one is
+missing or malformed, when owner and member are the same account, or when a
+repository isn't the owner's `plyloft-ci-sandbox` or `plyloft-test-team`. The
+two repository names stay fixed in the code, so the configuration can't point
+a read, or the one write, at another repository. The tests use their own sample values
 (`team-walk/test-walk-env.mjs`, `profile-scripts.test.sh`), never this
 computer's file.
 
@@ -247,6 +250,7 @@ macOS: the socket lives in a 0700 directory. Windows: see "Windows".
 | `app.state` | Rust | read-only: `workspaces`, `board` (cards of one workspace, from the persisted store), `ptys` (live sessions: id, command kind, workspace, running), `log` (tail of the app log), `profile` (paths) |
 | `app.quit` | Rust | `app.exit(0)`: the normal `ExitRequested` path, children killed (hard rule 4) |
 | `app.skillsHubInterval` | Rust | Skills hub H2 walks: the team library's background pull every `secs` seconds (5–3600; 0 = the real 10 minutes) until the app quits. MCP tool `app_skills_hub_interval` |
+| `app.resize` | Rust | The rehearsal's small window (1.187.0): `{width, height}` in points, the main window's inner size. No MCP tool |
 | `app.freeze` | Rust | H1 watchdog walks (1.173.0): `{what: window \| main, secs}` (1–150) starts a freeze and returns at once — `window` runs a busy loop in the page (the heartbeat stops, as with a stuck WebKit content process), `main` sleeps the app's main thread (the watchdog's posted no-op waits too). The walk then reads the watchdog's lines with `app.state` `log`. MCP tool `app_freeze` |
 | `app.perf` | Rust + JS | Load walks: `{action: start \| stop \| lines \| load, expected?}`. `stop` answers the delays since `start` in ms (p50, p95, max) of the app's main thread (`main`) and the page's timers (`js`), and the time between frames; `lines` checks that every numbered line `scripts/perf/lines.mjs` printed reached its terminal in order: `ok` needs exactly `expected` runs, each whole from line 1; `load` answers what each session makes the computer do and what reading it costs (`scripts/perf/load.mjs` has the pretend loads and the walk). MCP tool `app_perf` |
 | `builder.injectBlock` | Rust | UX P-F walks: `{card, lane?, kind: usageLimit \| bypass \| trust \| none, resetsAt?}` makes `builder_session_blocks` report that block for the card's live Builder session (or build `a`/`b`), so the card, Board and Inbox words are read without a real usage limit; `none` clears it. It sets the detector's result, not the PTY's bytes (the detector is held by `builder.rs` fixtures); the walk says the limit was simulated. MCP tool `builder_inject_block` |
@@ -837,9 +841,10 @@ can't answer is an error, never "not running".
 
 ## The rehearsal
 
-`scripts/rehearsal/run.mjs` walks the sessions' riskiest moments by itself, in
-under 10 minutes, with a pretend Claude and Codex: no AI, no GitHub, no plan
-used. It drives *Plyloft Test* through the bridge and exits non-zero when a
+`scripts/rehearsal/run.mjs` walks the sessions' riskiest moments by itself
+(the ten about sessions in under 10 minutes; the team, the GitHub board and the
+small window come on top), with a pretend Claude, Codex and GitHub: no AI, no
+account, no plan used. It drives *Plyloft Test* through the bridge and exits non-zero when a
 scenario fails.
 
 ```bash
@@ -862,6 +867,22 @@ walks' reports, or to `--report <folder>`.
   keeps the test app off an external one.
 - **Two projects.** A scenario with `secondProject` starts with a second one,
   "second project", beside "rehearsal" (`reopen-all`).
+- **A GitHub board.** A scenario with `github` (`github-delete-at-once`) gets a
+  pretend `gh` (`pretend-gh.mjs`): one repository of issues in a file of the
+  run, only the calls a GitHub Issues board makes, each logged; any other call
+  fails. A new issue can be held for as long as the scenario needs. The board
+  needs the Team plan, so the run signs a pretend one with a key it makes and
+  tells its app alone to trust (`plan.mjs`). git's addresses on GitHub lead to
+  a folder that isn't there.
+- **A team.** A scenario with `connect` (`connect-team`) runs the pretend CLI
+  as a program of its own, built with Apple's `cc` from `pretend-tile.c`:
+  Connect gives its tools only to a tile whose process is the file it measured,
+  and a script that runs Node isn't. The chats speak to Plyloft's real Connect
+  server and play the two parts by rote (`pretend-connect.mjs`), from the
+  person's own messages. Without Apple's Command Line Tools it is BROKEN.
+- **The smallest window.** `narrow-window` sizes the window to the app's own
+  minimum (`app.resize`, dev-only) and asks of each control that it is whole,
+  inside the window and not covered (`ui.locate`).
 - **What isn't its own.** `open --env` adds to the environment macOS gives any
   app, it doesn't clear it: a variable set with `launchctl setenv` gets in,
   unless it is one of the run's own. The page's storage (`localStorage`, in
@@ -878,7 +899,8 @@ walks' reports, or to `--report <folder>`.
   refused.
 - **No real CLI.** The program folders hold the pretend ones and the system's
   only, and the app is asked which `claude` and `codex` it found before
-  anything is pressed: another answer stops the run. The pretend CLI
+  anything is pressed: another answer stops the run. A real `gh` in them stops
+  it too, and a GitHub board's scenario starts once the pretend one was asked. The pretend CLI
   (`pretend-cli.mjs`) refuses to run without its marker variable and folder.
 - **One at a time.** It takes the walks' lock (`PLY_WALK_LOCK`, else
   `~/ply-build/locks/walk`) and stops with a message when another walk holds it
@@ -889,13 +911,15 @@ walks' reports, or to `--report <folder>`.
   defect it names, and the report asks to take the mark off once it passes.
 - **Not covered.** Whether the real CLIs still draw the screens the pretend one
   draws; real mouse and keys; the sheet before quitting (the bridge quits
-  without it); the Reviewer, GitHub and sign-in.
+  without it); the Reviewer, pull requests, the real GitHub and sign-in; whether
+  a real AI follows Connect's messages.
 - **Windows.** The scenarios and the pretend CLI are plain Node, but the runner
   stops there with a message. Missing: `.cmd` wrappers for the two CLIs, a way
   to stop a process as `SIGSTOP` does, the bridge's TCP port, and starting,
   listing and ending the app without `open`, `ps` and signals.
 
-Its own logic is tested in the gate (`lib.test.mjs`); the rehearsal isn't, as it
+Its own logic is tested in the gate (`lib.test.mjs`, `team.test.mjs`); the
+rehearsal isn't, as it
 needs a screen. `check-no-release.sh` keeps it out of releases.
 
 ## Safety summary

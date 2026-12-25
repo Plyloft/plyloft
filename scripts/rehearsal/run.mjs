@@ -9,6 +9,7 @@ import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { App, appProblem, defaultLock, runningTests, sleep, takeLock } from "./app.mjs";
 import { bytesAtQuestions, exitCode, layout, line, outcome, parseArgs, parseLog, renderReport, select, USAGE, verdict } from "./lib.mjs";
+import { pretendPlan } from "./plan.mjs";
 import { QUESTIONS } from "./pretend-cli.mjs";
 import { build, keepEvidence, wipe } from "./sandbox.mjs";
 import { SCENARIOS } from "./scenarios.mjs";
@@ -48,8 +49,16 @@ async function rehearse(scenario, { app, paths, folder, keep }) {
   const began = Date.now();
   let error = null;
   if (stopping) return new Promise(() => {}); // stopped() ends the run.
-  build(paths, { cards: ["Card A", "Card B"], second: scenario.secondProject === true });
-  const running = new App({ app, paths, user: userInfo().username });
+  const github = scenario.github === true;
+  // A GitHub board's cards are its issues: none kept here only.
+  const cards = github ? [] : ["Card A", "Card B"];
+  let running;
+  try {
+    build(paths, { cards, second: scenario.secondProject === true, github, connect: scenario.connect === true });
+    running = new App({ app, paths, user: userInfo().username, plan: github ? pretendPlan(paths) : null });
+  } catch (caught) {
+    return { ...scenario, outcome: outcome(scenario, caught), error: caught.message, evidence, seconds: (Date.now() - began) / 1000, files: null };
+  }
   current = running;
   try {
     await running.start();

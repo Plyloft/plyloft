@@ -819,6 +819,8 @@ fn signal_session(sid: i32, members: &HashMap<i32, Vec<i32>>, signal: libc::c_in
 /// the session itself (`setsid`: tmux, screen, a CLI's own daemon).
 #[cfg(unix)]
 fn end_sessions(units: &[EndingSession], grace: Duration) {
+    #[cfg(test)]
+    tests::GRACES.lock().extend(units.iter().map(|u| (u.sid, grace)));
     let mut sids: Vec<i32> = units.iter().map(|u| u.sid).collect();
     sids.sort_unstable();
     sids.dedup();
@@ -1975,7 +1977,20 @@ impl PtyRegistry {
     }
 
     /// Ends a session no longer (or never) in the registry, without waiting.
-    fn end_whole(&self, #[cfg_attr(unix, allow(unused_mut))] mut session: PtySession) {
+    fn end_whole(&self, session: PtySession) {
+        #[cfg(unix)]
+        self.end_whole_within(session, CLOSE_GRACE);
+        #[cfg(not(unix))]
+        self.end_whole_within(session, Duration::ZERO);
+    }
+
+    /// [`Self::end_whole`] with its grace given (Unix; a Windows Job Object
+    /// ends at once).
+    fn end_whole_within(
+        &self,
+        #[cfg_attr(unix, allow(unused_mut))] mut session: PtySession,
+        #[cfg_attr(not(unix), allow(unused_variables))] grace: Duration,
+    ) {
         session.drop_input();
         // Unix: the session is ended whole (`end_sessions`, with
         // `CLOSE_GRACE`) on a thread of its own — the close never waits for
@@ -1987,7 +2002,7 @@ impl PtyRegistry {
             self.ending.lock().push(unit.clone());
             let ending = Arc::clone(&self.ending);
             thread::spawn(move || {
-                end_sessions(&[unit], CLOSE_GRACE);
+                end_sessions(&[unit], grace);
                 ending.lock().retain(|s| s.sid != sid);
             });
         }
@@ -3996,9 +4011,25 @@ mod tests {
         }
     }
 
-    /// Generous: the full gate runs many tests at once.
+    /// The quit gives up sooner than a tile's close.
     #[cfg(unix)]
-    const SLACK: Duration = Duration::from_millis(2500);
+    const _: () = assert!(QUIT_GRACE.as_millis() < CLOSE_GRACE.as_millis());
+
+    /// What these sessions would last if the quit didn't end them: the tests
+    /// below say that the quit did, never how fast this Mac was. A bound of
+    /// `QUIT_GRACE` plus some slack measured the machine: the wait is made of
+    /// short sleeps, and a Mac short of memory stops a process for seconds.
+    #[cfg(unix)]
+    const LEFT_ALONE: Duration = Duration::from_secs(60);
+
+    /// The grace each session was ended with. A clock can't tell the quit's
+    /// from a close's on a Mac that stops for seconds; this can.
+    #[cfg(unix)]
+    pub(super) static GRACES: Mutex<Vec<(i32, Duration)>> = Mutex::new(Vec::new());
+    #[cfg(unix)]
+    fn graces_of(sid: i32) -> Vec<Duration> {
+        GRACES.lock().iter().filter(|(s, _)| *s == sid).map(|(_, g)| *g).collect()
+    }
 
     /// The B walk's ⌘Q: a child that ignores SIGHUP and SIGTERM (as a CLI
     /// still saving its session behaves, for a while) is gone when the quit's
@@ -4011,7 +4042,8 @@ mod tests {
         thread::sleep(Duration::from_millis(300));
         let started = Instant::now();
         registry.kill_all();
-        assert!(started.elapsed() <= QUIT_GRACE + SLACK, "the quit waited {:?}", started.elapsed());
+        assert!(started.elapsed() < LEFT_ALONE / 2, "the quit waited {:?}", started.elapsed());
+        assert_eq!(graces_of(sid), [QUIT_GRACE], "the quit's own grace, not a close's");
         assert!(!left_of(sid, &mut child), "the session outlived the quit");
     }
 
@@ -4038,12 +4070,17 @@ mod tests {
     #[test]
     fn a_session_closed_just_before_the_quit_is_ended_by_it() {
         let registry = PtyRegistry::default();
-        let (mut child, sid) = stubborn(&registry, "closing", "trap '' HUP TERM; /bin/sleep 60");
+        let (mut child, sid) = stubborn(&registry, "closing", "trap '' HUP TERM; /bin/sleep 600");
         thread::sleep(Duration::from_millis(300));
-        registry.kill("closing").unwrap();
+        // A close with all the time in the world: if the session is gone, it
+        // was the quit.
+        let session = registry.sessions.lock().remove("closing").unwrap();
+        registry.end_whole_within(session, LEFT_ALONE * 4);
+        assert!(registry.ending.lock().iter().any(|s| s.sid == sid), "a close under way is listed");
         let started = Instant::now();
         registry.kill_all();
-        assert!(started.elapsed() <= QUIT_GRACE + SLACK);
+        assert!(started.elapsed() < LEFT_ALONE, "the quit waited {:?}", started.elapsed());
+        assert!(graces_of(sid).contains(&QUIT_GRACE), "the quit's own grace: {:?}", graces_of(sid));
         assert!(!left_of(sid, &mut child), "the closing session outlived the quit");
     }
 

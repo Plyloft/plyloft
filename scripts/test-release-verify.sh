@@ -16,7 +16,7 @@ export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export GIT_AUTHOR_NAME="Verify Test" GIT_AUTHOR_EMAIL="verify@example.invalid"
 export GIT_COMMITTER_NAME="Verify Test" GIT_COMMITTER_EMAIL="verify@example.invalid"
 
-VERSION="9.8.7"
+VERSION="${PLY_VERIFY_TEST_VERSION:-9.8.7}"
 shapes=0
 export IDENTITY="Developer ID Application: Test Owner (TEAMID1234)"
 MAC=Plyloft.app.tar.gz
@@ -75,37 +75,14 @@ case "$3" in
   *.dmg) [[ "${APPLE:-}" != nodmgticket ]] || { echo "$3 does not have a ticket stapled to it."; exit 65; } ;;
   *) case "${APPLE:-}" in
        badticket) echo "The ticket is not valid."; exit 65 ;;
-       stapled) ;;
-       *) echo "Plyloft.app does not have a ticket stapled to it."; exit 65 ;;
+       noappticket) echo "Plyloft.app does not have a ticket stapled to it."; exit 65 ;;
      esac ;;
 esac
 STUB
 chmod +x "$FAKE_BIN"/*
 
 # --- A throwaway key, and what it signs, in the updater's own form -------------------
-cat >"$TEST_ROOT/sign.mjs" <<'JS'
-import { createHash, generateKeyPairSync, createPrivateKey, sign, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-const [mode, keyFile, file, name, version] = process.argv.slice(2);
-const wrap = (lines) => Buffer.from(lines.join("\n") + "\n").toString("base64");
-if (!existsSync(keyFile)) {
-  const k = generateKeyPairSync("ed25519");
-  writeFileSync(keyFile, JSON.stringify({ id: randomBytes(8).toString("hex"),
-    pub: k.publicKey.export({ format: "der", type: "spki" }).subarray(12).toString("hex"),
-    priv: k.privateKey.export({ format: "der", type: "pkcs8" }).toString("hex") }));
-}
-const k = JSON.parse(readFileSync(keyFile, "utf8"));
-const id = Buffer.from(k.id, "hex");
-if (mode === "pub") {
-  process.stdout.write(wrap(["untrusted comment: key", Buffer.concat([Buffer.from("Ed"), id, Buffer.from(k.pub, "hex")]).toString("base64")]));
-} else {
-  const priv = createPrivateKey({ key: Buffer.from(k.priv, "hex"), format: "der", type: "pkcs8" });
-  const s = sign(null, createHash("blake2b512").update(readFileSync(file)).digest(), priv);
-  const comment = `timestamp:1\tfile:${name}` + (version ? `\tversion:${version}` : "");
-  process.stdout.write(wrap(["untrusted comment: sig", Buffer.concat([Buffer.from("ED"), id, s]).toString("base64"),
-    "trusted comment: " + comment, sign(null, Buffer.concat([s, Buffer.from(comment)]), priv).toString("base64")]));
-}
-JS
+cp "$SCRIPT_DIR/lib/pretend-updater-sign.mjs" "$TEST_ROOT/sign.mjs"
 sign() { node "$TEST_ROOT/sign.mjs" sig "$@"; } # key, file, name, version (optional)
 make_dmg() { # file, version
   { echo "Identifier=Plyloft_$2_aarch64"; head -c 5100000 /dev/urandom; } >"$1"
@@ -178,13 +155,20 @@ expect_no() { # text… → exit 1, a ✗ line with each text
   local t; for t in "$@"; do grep -F "✗" <<<"$OUT" | grep -Fq -- "$t" || fail "no ✗ line with \"$t\" in: $OUT"; done
 }
 
+# Called again below for a release from before 1.187.0: no ticket is expected there.
+if [[ -n "${PLY_VERIFY_TEST_VERSION:-}" ]]; then
+  make_web older; APPLE=noappticket verify
+  [[ "$RC" == 0 ]] || fail "exit $RC: $OUT"
+  has "(expected before 1.187.0"; exit 0
+fi
+
 # 1. Everything out.
 make_web good; verify
 [[ "$RC" == 0 ]] || fail "a good release failed: $OUT"
 hasnt "✗"; hasnt "⚠"
 for t in "Tag v$VERSION is on GitHub" "The release is public" "latest.json says $VERSION" "The installed apps are offered $VERSION" \
   "$DMG downloads" "$MAC downloads" "$EXE downloads" "Mac: the signature matches" "Windows: the signature matches" \
-  "The app is $VERSION" "Signed with the Developer ID" "accepts it as notarised" "carries no notarisation ticket of its own" \
+  "The app is $VERSION" "Signed with the Developer ID" "accepts it as notarised" "✓ It carries its notarisation ticket" \
   "The installer is $VERSION, signed with the Developer ID" "The installer carries its notarisation ticket" "made for Apple Silicon" "changelog shows $VERSION" "✓ $VERSION is out for Mac and Windows."; do has "$t"; done
 [[ ! -e "$TEST_ROOT/opened" ]] || fail "the app was run"
 grep '^curl' "$CALLS" | grep -v -- '--max-time' && fail "a download without a time limit"
@@ -257,8 +241,10 @@ for c in "foreigndmg|The installer isn't signed with the Developer ID" "intel-at
   make_web "apple-${c%%|*}"; APPLE="${c%%|*}" verify; expect_no "${c#*|}"
 done
 make_web nostapler; APPLE=nostapler verify; [[ "$RC" == 0 ]] || fail "no stapler was an error: $OUT"; has "ticket: not checked"
-make_web stapled; APPLE=stapled verify; [[ "$RC" == 0 ]] || fail "$OUT"; has "It carries its notarisation ticket"
-pass "a broken, foreign or refused signature: no; without stapler it says not checked"
+make_web stapled; verify; [[ "$RC" == 0 ]] || fail "$OUT"; has "✓ It carries its notarisation ticket"
+make_web noappticket; APPLE=noappticket verify; expect_no "It carries no notarisation ticket of its own"
+PLY_VERIFY_TEST_VERSION=1.186.0 bash "$SCRIPT_DIR/test-release-verify.sh" >"$TEST_ROOT/older" 2>&1 || fail "a release before 1.187.0 without the ticket was an error: $(<"$TEST_ROOT/older")"
+pass "a broken, foreign or refused signature, or an update without its ticket: no; without stapler it says not checked"
 
 # 8. The changelog and STATUS.md: warnings only.
 make_web words; echo "<h2>1$VERSION</h2> ${VERSION}1" >"$WEB/changelog.html"

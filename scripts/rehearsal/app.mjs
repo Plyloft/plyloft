@@ -126,8 +126,8 @@ export function appProblem(app) {
 }
 
 export class App {
-  constructor({ app, paths, user }) {
-    Object.assign(this, { app, paths, user });
+  constructor({ app, paths, user, plan = null }) {
+    Object.assign(this, { app, paths, user, plan });
     this.bridge = new Bridge(paths);
     this.pid = null;
     this.asked = null; // When `open` was asked for an app not known by pid yet.
@@ -152,8 +152,8 @@ export class App {
 
   async start() {
     if (this.stopping) throw new Error("stopped");
-    const env = launchEnv(this.paths, { user: this.user });
-    const problems = realCliProblems(env.PATH, this.paths.bin);
+    const env = { ...launchEnv(this.paths, { user: this.user }), ...this.plan?.env };
+    const problems = realCliProblems(env.PATH, this.paths.bin, { github: this.plan !== null });
     if (problems.length) throw new Error(`refused to start: ${problems.join("; ")}`);
     if (runningTests().length) throw new Error("another Plyloft Test is running: quit it first");
     rmSync(this.paths.socket, { force: true });
@@ -192,8 +192,22 @@ export class App {
       throw new Error("this Plyloft Test doesn't trace what it writes into terminals: build it again from this source");
     }
     await this.checkClis();
+    if (this.plan) await this.loadPlan();
     this.watch();
     return info;
+  }
+
+  /** A GitHub board opens with the plan; the gh the app calls is ours, or the
+   *  pretend one's log says nothing and nothing is made. */
+  async loadPlan() {
+    try {
+      const asked = Date.now();
+      await this.plan.load(this);
+      await until("Plyloft Test to ask the pretend GitHub", 30, () => this.log().some((e) => e.event === "gh" && e.at >= asked && e.args[1] === "list"));
+    } catch (error) {
+      await this.quit();
+      throw error;
+    }
   }
 
   /** Looks at what runs under the app all along: a session of a few seconds is

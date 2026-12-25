@@ -25,7 +25,7 @@ if [ -f "$WALK_ENV" ]; then
   install -m 0600 "$WALK_ENV" "$TOOLS/walk.env.tmp"
   mv "$TOOLS/walk.env.tmp" "$TOOLS/walk.env"
 else
-  echo "build-mcp: no $WALK_ENV: copy scripts/app-tester/walk.env.example to it and fill it in, then run this again (the wrapper refuses to start without PLY_WALK_DEV_GITHUB_CLIENT_ID)" >&2
+  echo "build-mcp: no $WALK_ENV: copy scripts/app-tester/walk.env.example to it and fill it in, then run this again (the wrapper refuses to start without its values)" >&2
 fi
 install -m 0755 "$ROOT/scripts/app-tester/ply-test-mcp-wrapper.sh" "$TOOLS/ply-test-mcp.tmp"
 mv "$TOOLS/ply-test-mcp.tmp" "$TOOLS/ply-test-mcp"

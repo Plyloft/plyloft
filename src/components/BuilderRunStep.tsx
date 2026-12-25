@@ -57,6 +57,7 @@ import {
 } from "../lib/challengerReview";
 import {
   verdictNeedsAcknowledging,
+  verdictIsThePersons,
   verdictNeedsSending,
   verdictSendsItself,
 } from "../lib/verdictDelivery";
@@ -230,7 +231,8 @@ export function BuilderRunStep({
   // card closed was never sent. The card records the settled verdict as
   // unsent instead (`BuilderState.undeliveredVerdict`); it goes in as soon
   // as a session is live — this open, the next one, or by the press below
-  // — and the backend clears the record, so it is never sent twice.
+  // — and the backend clears the record, so it is never sent twice. One
+  // that was waiting when Plyloft closed goes on a press only (1.187.0).
   const review = builder?.review ?? null;
   const sendVerdict = useBuilder((s) => s.sendVerdict);
   const ackVerdict = useBuilder((s) => s.ackVerdict);
@@ -361,7 +363,7 @@ export function BuilderRunStep({
   // Mac walk 4: no Build done while the session asks a question — the
   // folder-trust question, or one in view — there is nothing to save yet.
   const asking = Boolean(cardWords?.asks) || liveState?.id === "question";
-  const waitingMessage = live ? waitingMessageOf(rt, due.length > 0 ? due[0].text : owedVerdict && verdictNeedsSending(owedVerdict) && owedVerdict.delivery !== "copied" ? owedVerdict.message : null) : null;
+  const waitingMessage = live ? waitingMessageOf(rt, due.length > 0 ? due[0].text : owedVerdict && verdictNeedsSending(owedVerdict) && !verdictIsThePersons(owedVerdict) ? owedVerdict.message : null) : null;
   const messagesWaiting = (rt?.pending.length ?? 0) + (live ? due.length : 0);
   const who = builder.vendor === "claude" ? "Claude" : "Codex";
   // Walk 2026-10-23: "builds on gpt-6-astra with high effort".
