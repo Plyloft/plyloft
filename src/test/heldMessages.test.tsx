@@ -307,7 +307,7 @@ it("one that can't be kept is said once, still waits, and the sheets don't promi
   busySession();
   useBuilder.getState().inject("c1", "[Plyloft] one");
   await vi.waitFor(() => expect(useToasts.getState().toasts.filter((t) => t.title === "A message can't be kept")).toHaveLength(1));
-  expect(closeSessionBody("c1", "X.")).toBe("X. 1 message from Plyloft can't be kept: it's lost once Plyloft closes. Copy it from its card first.");
+  expect(closeSessionBody("c1", "X.")).toBe("X. 1 message from Plyloft can't be kept: it's lost once Plyloft closes.");
   expect(quitLossNow()).toMatchObject({ messages: 1, messagesLost: 1 });
   expect(untakenMessages("c1")).toEqual(["[Plyloft] one"]);
 });
@@ -380,6 +380,12 @@ it("left on the build that wasn't chosen, it says so and can't be sent", async (
   busySession();
   useBuilder.getState().markPromptBox("c1", true, true, false, true);
   const { user } = renderUi(<UnsentMessages card={picked} />);
+  let marked: unknown = null;
+  tauri().fixture("pty_write", () => {
+    marked = disk.find((m) => m.id === "m1")?.tried;
+    return null;
+  });
   await user.click(screen.getByRole("button", { name: "Send" }));
   await vi.waitFor(() => expect(writes()).toHaveLength(1));
+  expect(marked).toBe(true);
 });

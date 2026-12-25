@@ -53,7 +53,7 @@ function tellTooLong(ids: readonly string[]): void {
   pushToast({
     kind: "warn",
     title: one ? "A message can't be kept" : `${news.length} messages can't be kept`,
-    body: `${one ? "It's" : "They're"} still here${names ? `, on ${names}` : ""}, but lost once Plyloft closes. You can copy ${one ? "it" : "them"} first.`,
+    body: `${one ? "It's" : "They're"} still here${names ? `, on ${names}` : ""}, but lost once Plyloft closes.`,
   });
 }
 
@@ -220,10 +220,13 @@ export async function readLostMessage(id: string): Promise<void> {
 }
 
 /** The card's Send: only into an empty prompt, and only once. */
-export async function sendUnsent(m: HeldMessage): Promise<void> {
-  const card = cardOf(m);
-  const key = card ? keyToSend(m, card) : m.sessionKey;
+export async function sendUnsent(unsent: HeldMessage): Promise<void> {
+  const card = cardOf(unsent);
+  const key = card ? keyToSend(unsent, card) : unsent.sessionKey;
   if (!key) return;
+  // The chosen build's is the card's from here on, its mark included.
+  const m = { ...unsent, sessionKey: key };
+  if (key !== unsent.sessionKey) useUnsent.setState((s) => ({ list: s.list.map((u) => (u.id === m.id ? m : u)) }));
   if (card && key === card.id) ensureBuilderRuntime(card);
   try {
     const sent = useBuilder.getState().deliverWhenIdle(key, m.text, undefined, `unsent:${m.id}`, { noHold: true });

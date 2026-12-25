@@ -154,8 +154,8 @@ export function heldMessagesLine(all: number, lost = 0): string | null {
   const n = all - lost;
   const gone =
     lost === 1
-      ? "1 message from Plyloft can't be kept: it's lost once Plyloft closes. Copy it from its card first."
-      : `${lost} messages from Plyloft can't be kept: they're lost once Plyloft closes. Copy them from their cards first.`;
+      ? "1 message from Plyloft can't be kept: it's lost once Plyloft closes."
+      : `${lost} messages from Plyloft can't be kept: they're lost once Plyloft closes.`;
   if (n <= 0) return lost > 0 ? gone : null;
   const kept = n === 1
     ? "1 message from Plyloft hasn't reached its Builder yet. It stays on its card, and you send it from there."

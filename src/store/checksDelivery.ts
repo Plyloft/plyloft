@@ -63,7 +63,9 @@ async function send(card: KanbanCard, owed: ChecksOwed): Promise<boolean> {
   const session = sessionForMessage(card.workspaceId, card.id);
   if (!session?.idle) return false;
   // In doubt from an earlier try: stays so, whatever this one does.
-  const doubt = owed.tried || useChecksDelivery.getState().byCard[card.id]?.state === "failed";
+  const was = useChecksDelivery.getState().byCard[card.id];
+  const failed = was?.runId === owed.runId && was.state === "failed" ? was : undefined;
+  const doubt = owed.tried || failed !== undefined;
   let marking: Promise<void> = Promise.resolve();
   // On the card before the first key, as every other message.
   const typing = (on: boolean) =>
@@ -74,12 +76,12 @@ async function send(card: KanbanCard, owed: ChecksOwed): Promise<boolean> {
     const takes = await sessionTakesMessage(card.id, session.ptyId);
     // The look took a moment: newer checks, newer work or a ship drop it.
     if (!takes || owedNow(card)?.runId !== owed.runId || sessionForMessage(card.workspaceId, card.id)?.ptyId !== session.ptyId) {
-      note(card.id, undefined);
+      note(card.id, failed);
       return false;
     }
     await writePaste(session.ptyId, owed.message, typing);
   } catch (e) {
-    if (isBoxNotFree(e)) note(card.id, undefined);
+    if (isBoxNotFree(e)) note(card.id, failed);
     else {
       // It may be there in part: never typed again by itself.
       console.warn("builder: the checks result didn't go in", e);

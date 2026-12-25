@@ -10,7 +10,7 @@ import { UnsentChecks } from "../components/UnsentMessages";
 import { checksOwed, checksResultMessage } from "../lib/checksDelivery";
 import { verdictOwed } from "../lib/challengerReview";
 import { refreshBuilderScreens, setBuilderObserved, useBuilder } from "../store/builderStore";
-import { insteadOfChecksResult, resetChecksDeliveryForTests, stepChecksDelivery, useChecksDelivery } from "../store/checksDelivery";
+import { insteadOfChecksResult, resetChecksDeliveryForTests, sendChecksResult, stepChecksDelivery, useChecksDelivery } from "../store/checksDelivery";
 import { useKanban } from "../store/kanbanStore";
 import { lookForLeftOverChecks, resetLeftOverForTests, useUnsent } from "../store/unsentStore";
 
@@ -233,6 +233,46 @@ describe("whether the Builder heard it", () => {
     unmount();
     await relaunched();
     expect(screen.getByText(MAYBE)).toBeTruthy();
+  });
+
+  const broken = async (c: KanbanCard) => {
+    await given(c);
+    tauri().fixture("pty_write", () => {
+      throw new Error("broken pipe");
+    });
+    await stepChecksDelivery(now());
+    tauri().fixture("pty_write", null);
+  };
+
+  it("a Send the prompt refused never lets it go in by itself later", async () => {
+    await broken(card(10));
+    const before = writes().length;
+    // Refused before the look at the screen, and by that look.
+    await given(onDisk, RUNNING);
+    await sendChecksResult(now());
+    await given(onDisk);
+    tauri().fixture("builder_box_read", boxOf("claude", RUNNING));
+    await sendChecksResult(now());
+    useBuilder.setState({ byCard: {} });
+    await given(onDisk);
+    await stepChecksDelivery(now());
+    expect(writes()).toHaveLength(before);
+    expect(useChecksDelivery.getState().byCard.c1?.state).toBe("failed");
+  });
+
+  it("an earlier run's broken write never hides the mark of a newer one", async () => {
+    await broken(card(10));
+    const newer = card(20);
+    newer.verifyHistory![0].verifyRunId = "r2";
+    newer.builder!.undeliveredChecks = { verifyRunId: "r2", at: 20 };
+    await given(newer);
+    let marked: unknown = null;
+    tauri().fixture("pty_write", () => {
+      marked = onDisk.builder!.undeliveredChecks!.tried;
+      return null;
+    });
+    await stepChecksDelivery(now());
+    expect(marked).toBe(true);
   });
 
   it("a session that never took it leaves no doubt", async () => {
