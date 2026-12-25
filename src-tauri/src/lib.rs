@@ -71,6 +71,7 @@ mod installed_self_check;
 mod intake;
 mod builder;
 mod builder_box;
+mod typed_command;
 mod typed_box;
 mod typed_prompt;
 mod builder_screens;

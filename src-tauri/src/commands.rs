@@ -412,6 +412,7 @@ fn dependency_doctor_blocking(
     facts.latest = latest.join().unwrap_or_default();
     report.railway = railway.join().unwrap_or_default();
     crate::doctor::apply_latest(&mut report, &env, &facts);
+    crate::typed_command::apply(&mut report, env.claude_path.as_deref(), env.codex_path.as_deref(), cfg!(windows));
     // Microphone: a status read only — it never opens the device or prompts.
     report.microphone = crate::microphone::status().map(crate::doctor::microphone_status);
     // #47: whisper.cpp and the selected dictation model. File checks only;

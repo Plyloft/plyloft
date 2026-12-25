@@ -428,8 +428,9 @@ pub fn preflight(real_home: &Path, marketplace: &CodexMarketplace) -> Result<(),
 
 fn missing_home(real_home: &Path) -> String {
     format!(
-        "Codex home is missing: {}. Sign in with `codex login` first.",
-        real_home.display()
+        "Codex home is missing: {}. Sign in with `{}` first.",
+        real_home.display(),
+        crate::typed_command::codex_login()
     )
 }
 
