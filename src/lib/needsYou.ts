@@ -105,6 +105,8 @@ export type WaitingTileInput = AttentionTile & {
   readiness?: Readiness;
   /** When the member last submitted a line (`tileStore.markSubmitted`). */
   submittedAt?: number;
+  /** 1.187.0: its question waits in the Inbox since then. */
+  askedInInboxAt?: number;
 };
 
 /**
@@ -171,6 +173,8 @@ export type WaitingBuilderInput = {
   /** The PTY this runtime was attached to — checked against the card's
    *  live session (`liveSessionPty`). */
   ptyId?: string;
+  /** 1.187.0: its question waits in the Inbox since then. */
+  askedInInboxAt?: number;
 };
 
 /**
@@ -387,7 +391,7 @@ export function waitingSessions(input: {
       workspaceId: b.workspaceId,
       agent: b.vendor === "codex" ? "Codex" : "Claude",
       where: input.cardTitle(b.workspaceId, card) ?? "a card's session",
-      since: b.lastOutputAt ?? b.startedAt,
+      since: b.askedInInboxAt ?? b.lastOutputAt ?? b.startedAt,
       target: lane ? { kind: "card", cardId: card, lane } : { kind: "card", cardId: card },
       session: state,
       vendor: b.vendor,
@@ -412,7 +416,7 @@ export function waitingSessions(input: {
         workspaceId,
         agent: t.kind === "claude" ? "Claude" : "Codex",
         where: t.label,
-        since: t.sessionIdleSince ?? t.lastOutputAt ?? t.startedAt,
+        since: t.askedInInboxAt ?? t.sessionIdleSince ?? t.lastOutputAt ?? t.startedAt,
         target: { kind: "tile", tileId: t.id },
         // P3: the trust question and the usage limit in their own words.
         ...(t.question === "trust"

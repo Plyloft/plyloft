@@ -69,6 +69,7 @@ import { ModeHeader } from "./ModeHeader";
 import { CBtn, Callout, Group, Icon, MoreMenu, Page, PChip, Row, Section } from "./ux";
 import { ReopenAllOffer } from "./ReopenAllOffer";
 import { WhileAway } from "./WhileAway";
+import { ANSWER_IN_THE_CHAT, InboxQuestion, JustAnsweredRows, useAsked } from "./InboxQuestion";
 import { RecentMessagesSheet } from "./RecentMessagesSheet";
 import { linkDidNotOpen } from "../lib/linkToast";
 import { MERGE_STILL_RUNNING, pressOnce, prMergePressKey, sayStillRunning } from "../lib/pressOnce";
@@ -145,6 +146,9 @@ export type InboxItem = {
   cards?: number;
   seen: boolean;
   open: () => void;
+  /** 1.187.0: the session the row is about, for its question to answer
+   *  here, and the way to its chat. */
+  session?: { id: string; open: () => void };
 };
 
 const DOT_CLASS: Record<InboxItem["dot"], string> = {
@@ -200,6 +204,7 @@ function waitingItem(s: WaitingSession, workspaceName: string, limitAccountName:
     // (`attentionCounts`).
     seen: s.muted != null,
     open: () => openWaitingSession(s),
+    ...(!s.connect && !s.lost && s.question == null ? { session: { id: s.id, open: () => openWaitingSession(s) } } : {}),
   };
 }
 
@@ -706,7 +711,19 @@ export function InboxPanel() {
         group === "needs_you" && asking?.state === "question" && asking.releaseAt == null
           ? withCardQuestion(item.detail, `builder:${asking.lane ? laneKey(card.id, asking.lane) : card.id}`)
           : item.detail;
-      map[group].push({ ...item, ...paused, detail, workspaceName: chipOf(item, ev.workspaceId, card), rule: p.rule, dot: cardDot(p) });
+      const session = asking
+        ? {
+            session: {
+              id: `builder:${asking.lane ? laneKey(card.id, asking.lane) : card.id}`,
+              open: () =>
+                openWaitingSession({
+                  workspaceId: ev.workspaceId,
+                  target: { kind: "card", cardId: card.id, ...(asking.lane ? { lane: asking.lane } : {}) },
+                }),
+            },
+          }
+        : {};
+      map[group].push({ ...item, ...paused, ...session, detail, workspaceName: chipOf(item, ev.workspaceId, card), rule: p.rule, dot: cardDot(p) });
     }
     // F1 (BI-10): a failure comes first in Needs you (stable otherwise).
     // A5 (scene 1): then Merge, then Ship it — the order says where to start.
@@ -784,6 +801,7 @@ export function InboxPanel() {
         )}
         <WhileAway now={now} visible={visible} />
         <ReopenAllOffer />
+        <JustAnsweredRows />
         {INBOX_GROUPS.map(({ key, label }) => (
           <InboxGroupSection
             key={key}
@@ -866,6 +884,9 @@ function InboxRow({ item, now }: { item: InboxItem; now: number }) {
   // N19: the detail shows up to two lines; its full text is its tooltip and
   // describes the row's buttons, so a clamped sentence is never lost.
   const detailId = useId();
+  // 1.187.0: Claude's own question, to answer here; the row's one press then
+  // gives it back to the chat.
+  const asked = useAsked(item.session?.id);
   const describedBy = item.detail ? detailId : undefined;
   const moreItems = [
     ...(item.more ?? []).map((m) => ({ label: m.label, onSelect: m.act })),
@@ -878,7 +899,7 @@ function InboxRow({ item, now }: { item: InboxItem; now: number }) {
       <span className="ux-inbox-title">{item.title}</span>
     </span>
   );
-  return (
+  const row = (
     <Row
       kind="item"
       muted={item.seen}
@@ -895,9 +916,13 @@ function InboxRow({ item, now }: { item: InboxItem; now: number }) {
         ) : undefined
       }
       onOpen={item.action ? undefined : item.open}
-      onPress={item.action ? item.open : undefined}
+      onPress={item.action && !asked ? item.open : undefined}
       action={
-        item.action ? (
+        asked ? (
+          <CBtn size="sm" aria-describedby={describedBy} data-ply-rule={item.rule} onClick={item.session?.open}>
+            {ANSWER_IN_THE_CHAT}
+          </CBtn>
+        ) : item.action ? (
           <CBtn
             size="sm"
             disabled={item.busy}
@@ -917,5 +942,12 @@ function InboxRow({ item, now }: { item: InboxItem; now: number }) {
     >
       <span className="ux-inbox-when">{item.opened ? prOpenedWords(item.at, now) : inboxWhen(item.at, now)}</span>
     </Row>
+  );
+  if (!asked) return row;
+  return (
+    <>
+      {row}
+      <InboxQuestion key={asked.id} asked={asked} title={item.title} />
+    </>
   );
 }

@@ -3650,6 +3650,69 @@
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+/* 1.187.0: Claude's own question under its row, with its options. Plain
+   rows under hairlines, as every list to pick from. */
+.ux-inbox-question {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  padding: 0 0 var(--space-md);
+}
+.ux-inbox-question-part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.ux-inbox-question-part > legend {
+  padding: 0 0 var(--space-xs);
+  font-size: var(--type-ui);
+  line-height: var(--type-ui-lh);
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ux-choice-press {
+  width: 100%;
+  border-width: 0 0 1px;
+  background: none;
+  font-family: inherit;
+  text-align: left;
+}
+.ux-choice-press:focus-visible {
+  outline: var(--focus-w) solid var(--claude-accent);
+  outline-offset: var(--focus-offset);
+}
+.ux-inbox-question-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-sm);
+}
+.ux-inbox-question-foot > .ux-inbox-when {
+  flex: 1 1 auto;
+}
+.ux-inbox-answers {
+  margin: 0;
+  font-size: var(--type-ui);
+  line-height: var(--type-ui-lh);
+}
+.ux-inbox-answers dt {
+  color: var(--muted);
+}
+.ux-inbox-answers dd {
+  margin: 0 0 var(--space-sm);
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.ux-inbox-answered {
+  display: block;
+  overflow-wrap: anywhere;
+}
 .ux-inbox-more {
   margin-top: var(--space-xs);
 }

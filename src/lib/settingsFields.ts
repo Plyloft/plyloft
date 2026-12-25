@@ -512,6 +512,15 @@ export const MAC_FIELDS: MacField[] = [
     words: (v) => String(cardChecksAtOnce(v)),
   },
   {
+    id: "behavior.answerQuestionsInInbox",
+    page: "claude-codex",
+    label: "Answer Claude's questions in the Inbox",
+    kind: "toggle",
+    read: (s) => s.behavior.answerQuestionsInInbox,
+    write: (s, v) => behavior(s, { answerQuestionsInInbox: v === true }),
+    words: onOff,
+  },
+  {
     id: "behavior.injectGlobalMemories",
     page: "claude-codex",
     label: "Give card work the notes kept on this Mac",

@@ -453,6 +453,16 @@ const ROW_ENTRIES: RowEntry[] = [
     synonyms: ["memories", "notes", "library"],
     fields: ["behavior.injectGlobalMemories"],
   },
+  {
+    // 1.187.0: on a Mac only for now, as what it turns on.
+    page: "claude-codex",
+    label: "Answer Claude's questions in the Inbox",
+    hint: "Off, Claude asks in the chat. On, its questions with choices wait in the Inbox for about 10 minutes, then go back to the chat. Only your own answer is sent. Permissions, plans and sign-ins stay in the chat. For Claude chats opened from now on.",
+    synonyms: ["inbox", "question", "choice", "options", "answer", "ask", "reply"],
+    fields: ["behavior.answerQuestionsInInbox"],
+    when: ["!isWindows"],
+    absentNote: "answering in the Inbox is on Mac only for now.",
+  },
 
   // ── Notifications ────────────────────────────────────────────────────
   {

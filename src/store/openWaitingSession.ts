@@ -7,6 +7,8 @@ import { useWorkspaces } from "./workspaceStore";
 import { openCenterMode, useUi } from "./uiStore";
 import { showTile } from "./tileActions";
 import { useBuildBoth } from "./buildBothStore";
+import { releaseToChat } from "./inboxQuestions";
+import { laneKey } from "../lib/buildBoth";
 
 /** The Inbox's press on a card's waiting Builder, and the update's line. */
 export const OPEN_THE_BUILDER = "Open the Builder";
@@ -38,6 +40,9 @@ export function openConnectRequest(ws: string, request: string): void {
 export function openWaitingSession(s: WaitingSessionPlace): void {
   if (s.connect) return openConnectRequest(s.workspaceId, s.connect.request);
   if (s.lost) return void readLostMessage(s.lost);
+  // 1.187.0: whoever goes to the chat answers there: its question goes back.
+  if (s.target.kind === "tile") releaseToChat(`tile:${s.target.tileId}`);
+  else if (!s.intake) releaseToChat(`builder:${s.target.lane ? laneKey(s.target.cardId, s.target.lane) : s.target.cardId}`);
   const workspaces = useWorkspaces.getState();
   if (workspaces.activeId !== s.workspaceId) void workspaces.setActive(s.workspaceId);
   if (s.target.kind === "card") {

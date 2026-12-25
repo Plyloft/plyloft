@@ -582,6 +582,8 @@ const GUARDED_ROWS: Record<string, { file: string; guards: readonly string[]; pa
     guards: ["{isOwner && (", "{ignoredCount > 0 && ("],
   },
   "Team skills": { file: "DiagnosticsPage.tsx", guards: ["{report.teamSkills && ("] },
+  // 1.187.0: on a Mac only for now.
+  "Answer Claude's questions in the Inbox": { file: "BuildsRunsPage.tsx", guards: ["{isMac() && ("] },
   "When I close the window": { file: "ThisMacPages.tsx", guards: ["{isWindows() && ("] },
 };
 for (const [label, { file, guards, page }] of Object.entries(GUARDED_ROWS)) {

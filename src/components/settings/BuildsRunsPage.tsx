@@ -19,7 +19,7 @@ import { effortOptions, modelSuggestions, unsupportedEffortLine, type ModelCatal
 import { useModelCatalog } from "../../store/modelCatalogStore";
 import { useEffect, useState } from "react";
 import { entryById, type Scope } from "../../lib/settingsNav";
-import { machineWords } from "../../lib/platform";
+import { isMac, machineWords } from "../../lib/platform";
 import {
   BUILDER_PERMISSIONS,
   builderPermissionsLabel,
@@ -308,6 +308,14 @@ export function BuildsRunsPage({
             label="Give card work the notes kept on this Mac"
             hint="Card work always gets the workspace's own notes. On, it also gets the ones that live only here."
           />
+          {isMac() && (
+            <ToggleRow
+              mac={mac}
+              field={field("behavior.answerQuestionsInInbox")}
+              label="Answer Claude's questions in the Inbox"
+              hint="Off, Claude asks in the chat. On, its questions with choices wait in the Inbox for about 10 minutes, then go back to the chat. Only your own answer is sent. Permissions, plans and sign-ins stay in the chat. For Claude chats opened from now on."
+            />
+          )}
         </Group>
       </Section>
 

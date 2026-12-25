@@ -167,6 +167,10 @@ export interface BuilderRuntime {
   /** CL-11: the last scan found the CLI asking for a decision (an approval):
    *  asking you at once (`deriveTileAttention`). */
   questionInView?: boolean;
+  /** 1.187.0: its Claude's own question waits in the Inbox since then
+   *  (`store/inboxQuestions.ts`): it asks, whatever its screen draws. In
+   *  memory. */
+  askedInInboxAt?: number;
   /** U25: the question on screen when Ship stopped waiting for the draft, for
    *  as long as it stays there and no fix is sent. In memory. */
   draftQuestion?: boolean;
@@ -327,6 +331,8 @@ interface BuilderStore {
     /** 1.174.5: the input row holds text; null when the screen can't say. */
     draft?: boolean | null,
   ) => void;
+  /** The PTYs whose question waits in the Inbox, and since when. */
+  markAskedInInbox: (at: ReadonlyMap<string, number>) => void;
   /** Deliver now if the session is at its prompt, else hold it. */
   inject: (cardId: string, text: string) => void;
   /** SL-5: write `text` into the card's session now if it is at its
@@ -1541,12 +1547,31 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
       return { byCard: { ...s.byCard, [cardId]: next } };
     }),
 
+  markAskedInInbox: (at) =>
+    set((s) => {
+      const byCard = { ...s.byCard };
+      let changed = false;
+      for (const [key, rt] of Object.entries(s.byCard)) {
+        const asked = at.get(rt.ptyId);
+        if (rt.askedInInboxAt === asked) continue;
+        changed = true;
+        // Given back or answered: the next scan says what is on screen.
+        byCard[key] = { ...rt, askedInInboxAt: asked, ...(asked != null ? { questionInView: true, turnIdle: false, promptBoxIdle: false } : {}) };
+      }
+      return changed ? { byCard } : s;
+    }),
+
   noteResize: (cardId) => {
     resizedAtByCard.set(cardId, Date.now());
   },
 
   markPromptBox: (cardId, idle, turnIdle = false, questionInView = false, settled = false, escaped = false, overlayOpen = false, turnRunning = false, interrupted = false, draft = false) => {
     promptScanAt.set(cardId, Date.now());
+    if (get().byCard[cardId]?.askedInInboxAt != null) {
+      idle = false;
+      turnIdle = false;
+      questionInView = true;
+    }
     if (turnRunning) {
       // Whatever a Resume may say ends here, on a remount too.
       resumedByCard.delete(cardId);

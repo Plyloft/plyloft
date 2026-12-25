@@ -36,6 +36,7 @@ import { useKanban } from "./kanbanStore";
 import { sessionQuitState } from "./quitGuardStore";
 import { useTiles } from "./tileStore";
 import { useTileSeen } from "./tileSeenStore";
+import { askedInInboxAt } from "./askedInInbox";
 
 type Hidden = {
   ptyId: string;
@@ -60,13 +61,14 @@ function cardOfSession(key: string, workspaceId?: string): KanbanCard | null {
   return null;
 }
 
-function factsOf(key: string, card: KanbanCard | null): SessionFactsNow {
+function factsOf(key: string, card: KanbanCard | null, ptyId: string): SessionFactsNow {
   const s = useBuilder.getState();
   const trust = s.trustAsking[key];
   const sentAt = s.sentAt[key] ?? null;
   return {
     sentAt,
     submittedAt: s.submittedAt[key] ?? null,
+    asked: askedInInboxAt(ptyId),
     block: trust && !trust.intake ? "trust" : (s.sessionBlocks[key]?.kind ?? null),
     saved:
       card?.builder != null &&
@@ -114,7 +116,7 @@ export function updateHiddenBuilders(now = Date.now()): void {
     const was = before[key]?.ptyId === rt.ptyId ? before[key] : undefined;
     const mark = screen ? (screen.contentChangedAfter ?? null) : (was?.mark ?? null);
     const proven = was ? was.turn : turnSeenOver(rt);
-    const state = hiddenBuilderState(screen, rt, factsOf(key, cardOfSession(key, rt.workspaceId)), now, proven, was?.state.kind === "unknown" && was.mark === mark);
+    const state = hiddenBuilderState(screen, rt, factsOf(key, cardOfSession(key, rt.workspaceId), rt.ptyId), now, proven, was?.state.kind === "unknown" && was.mark === mark);
     if (!state) continue;
     // Nothing read: the turn it last proved is still the last one.
     const turn = !screen ? proven : state.kind === "yourTurn" || (state.kind === "idle" && proven && state.since === proven.since) ? { since: state.since ?? now, mark } : null;
@@ -140,8 +142,9 @@ export function seenBuilders(
   const out = { ...byCard };
   const old = stale(now);
   for (const key of keys) {
-    const { runtime } = hidden[key];
-    if (runtime && !old) out[key] = { ...runtime, pending: byCard[key]?.pending ?? runtime.pending };
+    const { runtime, ptyId } = hidden[key];
+    // 1.187.0: a question that waits in the Inbox is known without a screen.
+    if (runtime && (!old || askedInInboxAt(ptyId) != null)) out[key] = { ...runtime, pending: byCard[key]?.pending ?? runtime.pending };
     else delete out[key];
   }
   return out;
@@ -179,7 +182,7 @@ export function tileState(t: WaitingTileInput & { sessionTurnStartedAt?: number 
   const busy = sessionQuitState(t, now);
   if (busy === "waiting") {
     const q = t.question;
-    return { kind: "asks", since: last, question: q === "trust" || q === "bypass" || q === "usageLimit" ? q : "choice" };
+    return { kind: "asks", since: t.askedInInboxAt ?? last, question: q === "trust" || q === "bypass" || q === "usageLimit" ? q : "choice" };
   }
   if (busy === "working") return { kind: "working", since: t.sessionTurnStartedAt ?? t.submittedAt ?? t.startedAt };
   const turn = tileTurnEpisode(t, now);
@@ -193,11 +196,11 @@ export function tileState(t: WaitingTileInput & { sessionTurnStartedAt?: number 
 export function sessionStatesNow(now = Date.now()): Record<string, SessionState> {
   const out: Record<string, SessionState> = {};
   const old = stale(now);
-  for (const [key, { state }] of Object.entries(useHiddenBuilders.getState().byKey)) {
-    out[`builder:${key}`] = old && state.kind !== "unknown" ? { kind: "unknown", since: null } : state;
+  for (const [key, { state, ptyId }] of Object.entries(useHiddenBuilders.getState().byKey)) {
+    out[`builder:${key}`] = old && state.kind !== "unknown" && askedInInboxAt(ptyId) == null ? { kind: "unknown", since: null } : state;
   }
   for (const [key, rt] of Object.entries(useBuilder.getState().byCard)) {
-    if (isBuilderObserved(key)) out[`builder:${key}`] = shownBuilderState(rt, factsOf(key, cardOfSession(key, rt.workspaceId)), now);
+    if (isBuilderObserved(key)) out[`builder:${key}`] = shownBuilderState(rt, factsOf(key, cardOfSession(key, rt.workspaceId), rt.ptyId), now);
   }
   const seen = useTileSeen.getState().seen;
   for (const board of Object.values(useTiles.getState().byWorkspace)) {

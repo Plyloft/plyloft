@@ -127,6 +127,10 @@ export interface Tile {
    *  from its drawn screen at each settled scan; null when nothing. */
   question?: TileQuestion | null;
   questionResetsAt?: string | null;
+  /** 1.187.0: its Claude's own question waits in the Inbox since then
+   *  (`store/inboxQuestions.ts`): it asks, whatever its screen draws. In
+   *  memory. */
+  askedInInboxAt?: number;
   /** 1.174.0 E2 (Challenger 1): the session ended while it asked to trust
    *  the folder (answered No) — set by `markExited`, gone with a restart.
    *  Runtime only, never persisted. */
@@ -373,6 +377,8 @@ interface TileStore {
    *  `start` it is the start screen (`lib/tileScreen`). */
   markCodexScreen: (ptyId: string, turn: boolean, start: boolean) => void;
   markQuestion: (ptyId: string, question: TileQuestion | null, resetsAt?: string | null) => void;
+  /** The PTYs whose question waits in the Inbox, and since when. */
+  markAskedInInbox: (at: ReadonlyMap<string, number>) => void;
   /** Challenger round 1: "Use the automatic name" — the member's name goes;
    *  the conversation's title comes back at the next look. */
   dropUserLabel: (tileId: string) => void;
@@ -1130,6 +1136,7 @@ export const useTiles = create<TileStore>((set, get) => ({
         // 1.174.0 E2 (Challenger 1): an ended session asks nothing any more;
         // a scan that settles after the exit changes nothing.
         if (isEnded(tile.status)) return s;
+        if (question === null && tile.askedInInboxAt != null) question = "decision";
         const at = question === "usageLimit" ? (resetsAt ?? null) : null;
         if ((tile.question ?? null) === question && (tile.questionResetsAt ?? null) === at) return s;
         const updated = [...ws.tiles];
@@ -1137,6 +1144,23 @@ export const useTiles = create<TileStore>((set, get) => ({
         return { byWorkspace: { ...s.byWorkspace, [wsId]: { ...ws, tiles: updated } } };
       }
       return s;
+    }),
+
+  markAskedInInbox: (at) =>
+    set((s) => {
+      let changed = false;
+      const byWorkspace = { ...s.byWorkspace };
+      for (const [wsId, ws] of Object.entries(s.byWorkspace)) {
+        const tiles = ws.tiles.map((t) => {
+          const asked = t.ptyId && !isEnded(t.status) ? at.get(t.ptyId) : undefined;
+          if (t.askedInInboxAt === asked) return t;
+          changed = true;
+          // Given back or answered: the next scan says what is on screen.
+          return { ...t, askedInInboxAt: asked, ...(asked != null ? { question: t.question ?? ("decision" as const) } : {}) };
+        });
+        if (tiles.some((t, i) => t !== ws.tiles[i])) byWorkspace[wsId] = { ...ws, tiles };
+      }
+      return changed ? { byWorkspace } : s;
     }),
 
   takePendingCliRename: (ptyId) => {
