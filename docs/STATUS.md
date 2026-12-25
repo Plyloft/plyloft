@@ -25,7 +25,38 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 **Known limits.** Mac only: on Windows Connect stays on copy and paste. A chat that waits for tasks stops listening after 35 minutes with nothing new, and you send its message again. Waiting uses your plan. Turn Connect on before you reopen the chats. A muted chat comes back active. Paused links and links with GitHub prerequisites are listed but have to be drawn again. Continue on doesn't carry the role or who takes tasks, and says so only after the switch. After a restart a reopened chat may first have to answer the setup message before its links can be recreated.
 
-**Verification.** Automated checks, and a walkthrough with real Claude chats on 2026-12-25 (17 steps passed, 2 failed and since corrected in the code, 2 not checkable). The corrections and a Codex chat still have to be walked.
+**Verification.** Automated checks, and two walkthroughs on 2026-12-25 with real Claude chats and a real Codex chat: a task given, received and reported, a task cancelled, roles, the offer after a restart, and quitting with no process left. Not walked: a chat stopped on a permission prompt while it holds a task, and the 35 minutes with nothing new.
+
+## Unreleased — Many terminals at once cost less
+
+**State.** In preparation, not released.
+
+**Why.** With many terminals open, every piece of output went through every tile, and tiles nobody was looking at were still drawn.
+
+**What.**
+- **Output** goes only to the tile it belongs to. With 15 tiles, handing over one packet went from 6.4 to 0.8 µs on an M4; reading the packet itself (31 µs) is unchanged.
+- **Hidden workspaces** draw nothing while hidden, and what was printed is there when you come back.
+- **Resizing** sends a terminal each size once.
+- **Large deletions** in a project folder keep Plyloft less busy: removing 20,000 files went from about 2.5–3 s to about 0.5 s of processor time.
+- **Working** in a tile's header no longer starts over when Compare is switched on or off during a turn.
+
+**Known limits.** Coming back to a workspace can still leave pieces of an earlier screen in Claude's scrollback, as before. Overall processor use with a full Mac was not compared. Not walked on Windows.
+
+**Verification.** Automated checks, and walkthroughs on a Mac on 2026-12-25 with 15 terminals of 19,000 lines each and with real Claude and Codex chats.
+
+## Unreleased — Card checks wait their turn
+
+**State.** In preparation, not released.
+
+**Why.** Several cards could run their checks at the same moment and slow the whole computer down.
+
+**What.**
+- **Card checks at once**, a new setting for this computer: 1 at first, up to 8. The others wait in line, and the card, the Board and Home say which are waiting and which are running.
+- **After quitting**, a card whose checks were waiting or running says that they didn't finish, and *Run the checks* works again.
+- **A result belongs to its own run.** When newer work waits for its checks, an earlier Passed doesn't stand for it, and Ship refuses until the checks are over.
+- **No double run.** A card whose checks wait or run can't start them a second time.
+
+**Known limits.** Only the checks Plyloft runs for cards stand in line. Tests and builds an AI starts by itself in a terminal don't.
 
 ## v1.184.1 — Connect and Compare follow Codex 0.180.0
 
