@@ -17,15 +17,15 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 **What.**
 - **Sidebar, Inbox and notifications** say what a Builder is doing with its card closed, or never opened: a question at once, your turn only when its turn is proven over. When Plyloft can't tell, it says "session open", never "working".
-- **The checks' result** goes to the Builder once, whichever page is open. A result left over from before a restart is shown on the card with **Send**, **Copy** and **Discard**.
-- **Messages that wait** for a Builder's prompt show beside its session in the sidebar, survive a quit or a crash, and are then on the card and in the Inbox. Plyloft never sends them by itself after a restart. The sheet before quitting says how many there are.
+- **The checks' result** goes to the Builder once, whichever page is open. A result left over from before a restart, or from a session that ended, is shown on the card with **Send**, **Copy** and **Discard**.
+- **Messages that wait** for a Builder's prompt show beside its session in the sidebar, survive a quit, a crash and the end of their session, and are then on the card and in the Inbox, also for projects not opened yet. Only a press sends them. When Plyloft had started to type one, it says that it may have arrived. The sheets before quitting and before closing a session say how many there are.
 - **Copied findings** of the Reviewer aren't sent as well after a restart.
 - **Settings.** A value Plyloft can't read goes back to its default alone; the others stay, the file is kept, and Plyloft says which it was.
 - **True words.** Finish and check no longer says "still working" of a session whose turn is over. The quit sheet no longer says that nothing stops with a terminal open. Checks that wait and checks that run each count their own time.
 - **Codex on Windows.** **Sign in** in Diagnostics runs `codex.cmd login` when Codex was installed with npm: PowerShell refused `codex login`. The same for Claude, and for updates through npm.
 - **A Claude chat just opened** no longer says Working while its welcome screen moves.
 
-**Known limits.** With a card closed, a turn that ends without Claude's or Codex's own closing line reads "session open". A message sent in the instant before a crash can be shown as not sent. Sending *Request changes* after a restart doesn't add it to what the Reviewer checks. A message whose session ends while Plyloft stays open is dropped, as before. The welcome screen was tested on an imitation, not on a recording of Claude 2.1.358.
+**Known limits.** With a card closed, a turn that ends without Claude's or Codex's own closing line reads "session open". A message over 256 KB isn't kept across a quit: Plyloft says so while it waits. Checks stopped by a quit count as not run. The welcome screen was tested on an imitation, not on a recording of Claude 2.1.358.
 
 **Verification.** Automated checks. The walkthrough in the app and on Windows is still to do.
 
