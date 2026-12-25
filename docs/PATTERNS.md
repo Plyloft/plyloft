@@ -1411,16 +1411,15 @@ text and then pressing Enter in Claude's interactive TUI. The CR can be
 absorbed as part of the programmatic input without submitting a user turn.
 The Intake priming and conclude paths therefore share one contract: write the
 body with no CR/LF terminator, wait the bounded render interval, then write one
-isolated `b"\r"`. A REPL agent's first prompt (`agents.rs::
-type_repl_prompt_when_ready`) follows it too, and like the priming types
-nothing until Claude's REPL is ready (`intake::priming_may_write`): text
-written at spawn is a type-ahead that lands above the banner and is never
-submitted.
+isolated `b"\r"`. A REPL agent's first prompt (`typed_prompt.rs::
+type_when_free`) follows it too, and like the priming types
+nothing until Claude's prompt box is on screen (next section): text written
+at spawn is a type-ahead that lands above the banner and is never submitted.
 
 ```rust
 pty.write(id, body.as_bytes())?;
 thread::sleep(Duration::from_millis(PRIMING_SUBMIT_DELAY_MS));
-pty.write(id, b"\r")?;
+if screen.takes_enter(size, alive) { pty.write(id, b"\r")?; }
 ```
 
 Do not move the second write to a detached task: cancellation between the two
@@ -1429,6 +1428,51 @@ must assert the byte sequence and that a failed body write never sends Enter.
 
 User-facing timeout copy is derived from the same duration constant that owns
 the polling bound. Never hand-write a second stale duration in the error.
+
+### Plyloft types only into a CLI's free prompt box
+
+Plyloft answers no screen of an AI (1.184.2). Its messages go in with an
+Enter, and on a screen that asks (folder trust, a permission, a plan) that
+Enter is an answer. So every write Plyloft makes by itself reads the screen
+right then and needs positive proof of the box; a screen it doesn't know is
+not the box, however long it has been still.
+
+- A Builder's session: `builderStore.writePaste` only (`promptBoxState.ts`
+  judges what `builder_box_read` drew; `builder_box_write` writes only while
+  the screen is still that one). It rejects with `BOX_NOT_FREE_ERROR` and
+  nothing typed: the caller holds the message, it is never dropped. Never
+  gate a write on `promptBoxIdle` alone: that flag is also true at a question
+  (the card's "asks you" rests on it).
+- The backend's own prompts (intake, REPL agents): `typed_prompt.rs::
+  type_when_free`, over `typed_box::TypedScreen`: an empty box before the
+  text, the text in the box before its Enter. Finish planning reads the box's
+  text itself (`intake.rs::write_conclude_submission`): its own request left
+  there gets only the Enter, anybody else's text is refused.
+- The card's chat (`chat.rs`): `composer_idle` and `typed_box::
+  claude_box_shown`.
+- Tiles: Compare's `deliveryGate`, and `cliRename.ts` for `/rename`.
+- Closing a session types nothing: its writer comes from `pty_writer::writer`,
+  never from portable-pty's `take_writer`, whose unix writer sends a newline
+  and an end-of-file when dropped (a test scans the sources for it). What ends
+  the session are the signals of `end_sessions`: the reader holds the terminal
+  open, so closing ours hangs nothing up.
+- What waits keeps its order: a new message is written at once only when
+  nothing is in `pending` (the review's verdict too, which keeps its own
+  place); one its own write refused goes back in front.
+
+A box not proven is not an answer to give up on in silence: the message stays
+and, after two minutes with nothing asked and no turn running, the card shows
+its text to copy (`WaitingMessage.tsx`). Copying takes it off the queue
+(`takeWaitingMessage`, after any attempt under way ends) and rejects whoever
+waits on it with `CopiedByHand`: neither sent nor failed, so a sender returns
+`"copied"`, marks nothing as sent and says nothing.
+
+The two judgements, `promptBoxState.ts` and `typed_box.rs`, are the same rules
+twice: change both. Their tests read the same screens in `src/test/fixtures/`:
+`agentQuestions.json` (questions), `boxesInDoubt.json` (free boxes that look
+otherwise, and the reverse) and `drawnBoxes.json` (a CLI's bytes, the rows
+read from them, the answer). New CLI screens go there. A status line is the
+person's own text: match Claude's words in it whole, never with `contains`.
 
 ### Plyloft's text into a live composer never starts with `!` or `/`
 
@@ -1460,7 +1504,8 @@ The space cannot help when the member's own draft already starts with `!`
 matchers (`matchesClaudePromptIdle`, `matchesCodexPromptBox`) treat such a
 draft as not idle (`claudeComposerEscaped`, `codexComposerEscaped`, and the
 Codex turn-idle gate `matchesCodexTurnIdle`), and Plyloft's message is held
-until the draft is cleared or sent. The held-message valve skips while
+until the draft is cleared or sent. The held-message valve (which only looks
+again: it never types into a screen it can't read) skips while
 `BuilderRuntime.composerEscaped` is set and the terminal shows
 `draftHoldNotice` instead (under the terminal and in the card's Now
 callout). Read only from the input box's first row: the transcript above

@@ -411,18 +411,30 @@ const CODEX_CHOICE_LINE = /^[\s│|]*›\s+\d+\.\s/;
 const CODEX_NOT_AT_COMPOSER =
   /esc to interrupt|press enter to (confirm|continue)|esc to cancel|would you like to/i;
 
+/** What Codex moves in and around its box while nothing happens (0.154,
+ *  0.180), its separators' dot among them. */
+const CODEX_MOVING = /[\u2800-\u28ff·.•*+˙]/g;
+
 // Codex 0.179 draws its optional Recap picker *above* a normal-looking
 // composer. Its controls can wrap. Match only a footer immediately above
 // the last composer, never a choice or a title from the transcript alone.
-function codexMenuAboveComposer(rows: readonly string[], chevron: number): boolean {
+// `started`: the line's start is enough, whatever follows (`promptBoxState.ts`,
+// which types only on proof).
+export function codexMenuAboveComposer(rows: readonly string[], chevron: number, started = false): boolean {
   if (chevron <= 0) return false;
   // xterm reflow can split even "dismiss" into "dism" and "iss".
   // Require the complete control line immediately before the composer.
-  const above = rows.slice(Math.max(0, chevron - 6), chevron).join("\n");
+  // 1.184.2: Codex's moving dots can sit in or under it, and a narrow row can
+  // be cut with "…"; `typed_box.rs::codex_menu_above`, the same.
+  const above = rows.slice(Math.max(0, chevron - 6), chevron).join("\n").replace(CODEX_MOVING, "");
   const start = above.lastIndexOf("↑↓");
   if (start < 0 || (start > 0 && !/\s/.test(above[start - 1]))) return false;
-  return above.slice(start).replace(/\s+/g, "").toLowerCase() ===
-    "↑↓choose·enterselect·escdismiss·typetocontinue";
+  const line = above.slice(start).replace(/\s+/g, "").toLowerCase();
+  const cut = line.indexOf("…");
+  const whole = "↑↓chooseenterselectescdismisstypetocontinue";
+  if (cut >= 0 && whole.startsWith(line.slice(0, cut))) return true;
+  // The whole line with other words after it is one left in the transcript.
+  return line === whole || (started && line.startsWith("↑↓chooseenterselect") && !line.startsWith(whole));
 }
 
 /** The settled rows `matchesCodexComposerIdle` judges — what a refusal logs,

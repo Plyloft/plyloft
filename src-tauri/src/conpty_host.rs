@@ -588,7 +588,7 @@ mod tests {
         drop(pair.slave);
         assert!(hosts_running() >= 1, "the session runs on {}", host.display());
         let mut reader = pair.master.try_clone_reader().unwrap();
-        let mut writer = pair.master.take_writer().unwrap();
+        let mut writer = crate::pty_writer::writer(pair.master.as_ref()).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut all = Vec::new();

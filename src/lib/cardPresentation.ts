@@ -1031,10 +1031,13 @@ export function presentCard(saved: KanbanCard, live: CardLive): CardPresentation
   // Now's press is Finish and check again — the session's own press — and
   // the card asks for the person (Needs you, rule 9's stopped). A question
   // or its silence is rule 9's, below; a closed session keeps the words.
+  // 1.184.2: or the person copied them, and a message went in since.
+  const copiedAt = live.delivery.verdict?.state === "copied" ? (live.delivery.verdict.copiedAt ?? null) : null;
+  const toldByHand = owedVerdict?.delivery === "copied" && copiedAt != null && (live.session?.since ?? 0) > copiedAt;
   const fixRound: number | "changes" | null =
     !card.builder || card.archived || card.prReview || isUndecided(card)
       ? null
-      : state === "changes-requested" && !verdictNeedsSending(owedVerdict)
+      : state === "changes-requested" && (toldByHand || !verdictNeedsSending(owedVerdict))
         ? findingsToFixCount(lastReview)
         : rule === "changes-sent" && !conflictMergeStarted(card)
           ? "changes"
@@ -1358,10 +1361,25 @@ export function presentCard(saved: KanbanCard, live: CardLive): CardPresentation
   // Permissions warning or its usage limit. Plyloft never answers any of
   // them, and never types "continue" by itself.
   const block = live.session?.block ?? null;
-  const sessionBlocked = block != null && STATE_ATTENTION_COLUMN[boardState] === "working";
+  // 1.184.2: a question still open when the checks end comes before "Ready to
+  // ship" and the review's words, as rule 9's does; a usage limit holds only a
+  // card at work.
+  const asksOverShip =
+    block != null &&
+    block.kind !== "usageLimit" &&
+    STATE_ATTENTION_COLUMN[boardState] !== "working" &&
+    !card.archived &&
+    !isUndecided(card) &&
+    state !== "shipped" &&
+    card.pr?.state !== "merged";
+  const sessionBlocked = block != null && (STATE_ATTENTION_COLUMN[boardState] === "working" || asksOverShip);
   if (sessionBlocked && live.session && block.kind === "trust") {
     rule = "session-block";
     p = { ...p, label: TRUST_HEADLINE, helper: trustHelper(live.session.vendor), tone: "accent" };
+    if (p.actionId !== "inspect-run") {
+      readyToShip = false;
+      p = { ...p, actionId: "inspect-run", actionLabel: "Open the Builder", actionTitle: "Show the session, where it asks.", shipMode: undefined };
+    }
   } else if (sessionBlocked && live.session && block.kind !== "trust") {
     rule = "session-block";
     readyToShip = false;

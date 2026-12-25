@@ -19,13 +19,35 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - **Typing** in a terminal whose program isn't reading waits for that program alone. The other terminals, the window and quitting go on.
 - **Too much waiting.** Once 1 MB waits for one terminal, Plyloft says that it didn't keep what you typed next, instead of keeping half of it. What you type after that on the same line isn't kept either, up to Enter.
 - **Messages from Plyloft**, such as an answer passed on by Compare or a note to a Builder, aren't written into a terminal that still has something waiting.
-- **Card chats and Plan with two AIs.** If Claude stops reading before a whole message went in, Plyloft closes that session after 45 seconds, so the message can't arrive late, and asks you to send it again.
+- **Closing** a terminal, or quitting, drops what still waits for it: a program that takes its time to end receives nothing more.
+- **Card chats.** If Claude stops reading before a whole message went in, Plyloft closes that session after 45 seconds, so the message can't arrive late, and asks you to send it again. A short message that Claude hasn't taken by then may still arrive: the chat says so under it.
+- **Plan with two AIs.** When Claude doesn't take a message in 45 seconds, Plyloft always closes that session. *Retry this turn* starts a new one and gives it the plan so far, so Claude never gets the message twice.
 - **Text size.** Going back to a workspace, a terminal keeps its number of columns, so its program doesn't redraw twice, and letters no longer come back twice as wide for a moment.
 - **Working** in a tile's header no longer starts over when Compare is switched off just before you send to Codex.
 
 **Known limits.** Text can be 2 to 4% wider for up to a few tenths of a second when you come back to a workspace. After a refusal, a second Enter sends what was in the box before. A Codex chat whose program stays open but stops reading still waits until you close it. Codex can say *Working · 0s* for a moment when you empty its box or close its Recap. Zooming the window can still leave pieces of an earlier screen in Claude's scrollback. Not walked on Windows.
 
-**Verification.** Automated checks, and a walkthrough on a Mac on 2026-12-25 with a program that stops reading: the window kept answering and Cmd-Q took 0.2 seconds. That walkthrough came before the last fixes to the letters' width and the notice, and before this work was joined with the orchestrator and the line for card checks.
+**Verification.** Automated checks, and a walkthrough on a Mac on 2026-12-25 with a program that stops reading: the window kept answering and Cmd-Q took 0.2 seconds. A second one, with the orchestrator and the line for card checks joined in, passed 15 steps of 17; what it found about the words of a late message is fixed. What changed after it, closing with text still waiting and the new session of *Retry this turn*, is covered by automated checks only.
+
+## Unreleased — Plyloft never answers a question of Claude or Codex
+
+**State.** In preparation, not released.
+
+**Why.** Plyloft sends messages into a card's session by itself, such as the result of the checks or the Reviewer's requests, and each one ends with Enter. If Claude or Codex was asking something at that moment, Plyloft could take the question for an empty prompt, and that Enter chose the highlighted answer. On Claude's "Trust this repository?" with "No, exit" highlighted, the session closed. With a "Yes" highlighted, as in most permission requests, plan approvals and Codex's own trust question, it could have been accepted for you. Up to 1.184.1, on Mac and Windows.
+
+**What.**
+- **Questions stay yours.** Right before it types, Plyloft reads the session's screen again and writes only when it sees the empty prompt of Claude or Codex. A trust question, a permission, a plan, a sign-in, an update or a usage limit gets nothing. A screen Plyloft doesn't know gets nothing either.
+- **Messages wait.** The message waits, in order, and goes in once when the session is back at its prompt, also with the card closed. The queue is in memory: closing the session or quitting Plyloft drops what is still waiting in it.
+- **A message that can't go in is shown.** After two minutes in front of a screen Plyloft doesn't know, the card shows the message's text and offers to copy it. Copying it takes it out of the queue, so it isn't sent twice; Plyloft then doesn't say it was sent, and marks nothing as sent. The same holds for the first message of a planning conversation or of a terminal agent.
+- **Finish planning.** It no longer sends text of yours that is in the message box: it says so and types nothing. If its own request stayed there unsent, pressing it again sends that one instead of adding a second.
+- **Everywhere Plyloft types.** The same holds for planning and Finish planning, an agent's first message, a renamed chat, the card's chat, and the separate Enter that Codex needs on Windows, in Compare too.
+- **Closing types nothing.** Closing a session, or quitting Plyloft, sent a newline and an end-of-file into it on a Mac, also in front of a question. Now it sends nothing: Plyloft ends the session with the stop signals it already sent.
+- **Trust.** The card recognises Claude's new "Trust this repository?" question. Its words name the answer by how it starts ("Yes, I trust…"), since Claude says "folder" or "repository" by version.
+- **A question comes before Ready to ship.** If the session still asks to trust the folder when the checks end, the card says so instead of "Ready to ship".
+
+**Known limits.** A message no longer goes in while Codex is working: it waits for the end of the turn. Finish planning waits up to 10 seconds for the conversation to be at its prompt, then says that nothing was typed. A question that appears after the text is in the box, before its Enter, leaves the text there unsent. A status line of your own in Claude is fine, but if it hides Claude's mode line or looks like a menu, messages wait: a prompt sign in it is taken for a status line only when that is its one row. After you copy the Reviewer's findings, Plyloft remembers it until you quit; after a restart the card may send them itself; and as soon as the session works again the card says the findings are being fixed, even if what you wrote there was something else. With Codex on Windows, what you type while a message goes in is held until the message is on screen, up to 10 seconds longer than before: if a question Plyloft doesn't recognise comes up right then, your answer reaches it late. (These last two are read from the code, not seen.) A message in the card's chat relies on Claude's box being drawn and on the questions Plyloft knows. If a card is closed when its checks end, the Builder may not get the result: the card shows it. What Claude or Codex draws in the instant between the last look and the keys can't be seen.
+
+**Verification.** Automated checks on recorded Mac and Windows screens and on the question that closed a session in a walkthrough on 2026-12-25. A walkthrough on a Mac the same day, with a stand-in for Claude and Codex, typed nothing into any question while the session was open. What it found (closing a session, the order of two waiting messages, the card's words) is fixed and still to be walked again. Real sessions at a question and Windows are still to be walked.
 
 ## Unreleased — An orchestrator for your linked chats
 

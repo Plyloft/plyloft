@@ -86,7 +86,7 @@ export function ChatPanel({
   builder?: {
     vendor: ChatVendor;
     reach: ChatBuilderReach;
-    tell?: (text: string) => Promise<"sent" | "failed">;
+    tell?: (text: string) => Promise<"sent" | "copied" | "failed">;
   };
   /** A pull request's card: the scope line says whose it is (walk of #386). */
   pullRequest?: { pushable: boolean; fixNote?: string | null } | null;

@@ -1,4 +1,5 @@
 import { codexScreenHelp, isCodexOverlayError, PASTE_STILL_UNSENT } from "./builderInject.ts";
+import { isBoxNotFree } from "./writeAtFreeBox.ts";
 import type { VerdictOwed } from "./challengerReview.ts";
 
 /**
@@ -29,8 +30,12 @@ export interface VerdictDelivery {
   ptyId: string;
   /** The PTY write. 1.171.0 C2 (K3): `sending` while it is under way — a
    *  paste into a slow PTY (Windows' ConPTY) takes a moment, and the card
-   *  must not say the Builder hasn't got what its terminal already shows. */
-  state: "sending" | "sent" | "failed";
+   *  must not say the Builder hasn't got what its terminal already shows.
+   *  1.184.2: `copied` — the person took it to send themselves: Plyloft never
+   *  types it on its own, and doesn't say the Builder has it either. */
+  state: "sending" | "sent" | "copied" | "failed";
+  /** When it was copied. */
+  copiedAt?: number;
   /** Why the write failed. */
   error?: string;
   /** The card was told the Builder has it. */
@@ -59,21 +64,23 @@ export const VERDICT_ACK_ATTEMPTS = 5;
  *  and renders arrive far faster than that. */
 export const VERDICT_ACK_RETRY_MS = 2000;
 
-/** The delivery that counts for this verdict in this session, or null. */
+/** The delivery that counts for this verdict in this session, or null. One the
+ *  person copied counts in the next session too. */
 export function verdictDeliveryFor(
   delivery: VerdictDelivery | null | undefined,
   at: number,
   ptyId: string | null | undefined,
 ): VerdictDelivery | null {
-  if (!delivery || !ptyId) return null;
-  return delivery.at === at && delivery.ptyId === ptyId ? delivery : null;
+  if (!delivery || (!ptyId && delivery.state !== "copied")) return null;
+  return delivery.at === at && (delivery.ptyId === ptyId || delivery.state === "copied") ? delivery : null;
 }
 
 /** Whether a press to send the verdict is offered: the Builder has not had
- *  it, or the write failed and can be tried again. A write that landed is
+ *  it (the person may have copied it to send it themselves), or the write
+ *  failed and can be tried again. A write that landed is
  *  never offered again — not even when Ply could not record it. */
 export function verdictNeedsSending(owed: VerdictOwed | null | undefined): boolean {
-  return owed != null && (owed.delivery === "unsent" || owed.delivery === "failed");
+  return owed != null && (owed.delivery === "unsent" || owed.delivery === "copied" || owed.delivery === "failed");
 }
 
 /** Whether Ply sends it unasked, once the card is open with a live session
@@ -120,10 +127,16 @@ export interface VerdictDeliveryDeps {
   session(): { ptyId: string; idle: boolean; draft?: boolean } | null;
   /** Write into the PTY now. */
   write(ptyId: string, text: string): Promise<void>;
+  /** 1.184.2: whether the session takes it, on its screen of this moment: asked
+   *  before anything is recorded, so the card doesn't say "sending" at each try. */
+  ready?(ptyId: string): Promise<boolean>;
   /** Record on the card that the Builder has this verdict. */
   acknowledge(snapshotN: number, at: number): Promise<void>;
   /** Keep this session's delivery. */
   record(delivery: VerdictDelivery): void;
+  /** 1.184.2: nothing was typed (the session wasn't at its prompt after all):
+   *  the verdict is unsent again and goes at the next prompt. */
+  unsent?(): void;
   now(): number;
   notify(kind: "info" | "warn" | "error", title: string, body: string): void;
   /** Tests: the write's bound (`VERDICT_WRITE_TIMEOUT_MS`). */
@@ -145,7 +158,7 @@ export type VerdictSendOutcome =
 /** Cards whose verdict is being written. Held across the write only —
  *  never across a wait for the Builder's prompt, which could be minutes
  *  and would keep a newer verdict from going. */
-const sending = new Set<string>();
+const sending = new Map<string, Promise<unknown>>();
 /** Cards whose delivery is being recorded. The retry runs on the card's
  *  renders, which come in bursts, and without this a single hiccup would
  *  spend every attempt in the same millisecond. */
@@ -173,11 +186,14 @@ export async function deliverVerdict(
     }
     return "in-flight";
   }
-  sending.add(cardId);
+  // The guard first: `sendOnce` runs to its first wait at once.
+  let done = () => {};
+  sending.set(cardId, new Promise<void>((resolve) => (done = resolve)));
   try {
     return await sendOnce(cardId, asked, deps, reason);
   } finally {
     sending.delete(cardId);
+    done();
   }
 }
 
@@ -192,6 +208,7 @@ async function sendOnce(
   // and one this session already delivered must not be written twice.
   const owed = deps.owed();
   if (!owed || owed.at !== asked.at || !verdictNeedsSending(owed)) return "not-owed";
+  if (reason === "auto" && owed.delivery === "copied") return "not-owed";
   const session = deps.session();
   if (!session) {
     if (reason === "press") {
@@ -203,12 +220,13 @@ async function sendOnce(
     }
     return "no-session";
   }
-  if (!session.idle) {
+  const waits = () => {
     if (reason === "press") {
       // A failed write is not retried on its own, so the press has to be
       // kept: without this the promise below is one Ply does not keep.
       // It lives on the delivery, so it goes with the verdict and the
       // session it belongs to — a superseded verdict takes it with it.
+      if (owed.delivery === "copied") deps.unsent?.();
       if (owed.delivery === "failed") {
         deps.record({
           at: owed.at,
@@ -226,7 +244,14 @@ async function sendOnce(
           : "The verdict goes in by itself as soon as the Builder is back at its prompt.",
       );
     }
-    return "busy";
+    return "busy" as const;
+  };
+  if (!session.idle) return waits();
+  if (deps.ready) {
+    if (!(await deps.ready(session.ptyId))) return waits();
+    // The look took a moment: what is owed, and to which session, once more.
+    const still = deps.owed();
+    if (!still || still.at !== owed.at || !verdictNeedsSending(still) || deps.session()?.ptyId !== session.ptyId) return "not-owed";
   }
   const base = { at: owed.at, ptyId: session.ptyId };
   // 1.171.0 C2 (K3): from the first byte the Builder is getting it; the card
@@ -247,6 +272,10 @@ async function sendOnce(
   try {
     await Promise.race([writing, timeout]);
   } catch (error) {
+    if (isBoxNotFree(error) && deps.unsent) {
+      deps.unsent();
+      return waits();
+    }
     const text = error instanceof Error ? error.message : String(error ?? "");
     const why = text.trim() || "The review could not be written into the Builder session.";
     // 1.172.0 E2: Codex's transcript search took it — it goes in again by
@@ -374,6 +403,18 @@ export async function acknowledgeVerdict(
       deps,
     );
   });
+}
+
+/** 1.184.2: the person copied the verdict to send it themselves: Plyloft doesn't
+ *  type it on its own any more, and nothing says the Builder has it. An
+ *  attempt under way ends first: the one that lands is Plyloft's. False: it
+ *  has gone, or is no longer owed. */
+export async function verdictTakenByHand(cardId: string, ptyId: string, text: string, deps: VerdictDeliveryDeps): Promise<boolean> {
+  while (sending.has(cardId)) await sending.get(cardId);
+  const owed = deps.owed();
+  if (!owed || owed.message !== text || owed.delivery === "copied" || !verdictNeedsSending(owed)) return false;
+  deps.record({ at: owed.at, ptyId, state: "copied", copiedAt: deps.now() });
+  return true;
 }
 
 /** One attempt to record a delivered verdict on the card. Call it under

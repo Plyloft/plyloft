@@ -25,7 +25,7 @@ fn started(registry: &PtyRegistry, id: &str, script: &str) -> (Child, std::sync:
     });
     let session = PtySession {
         killer: child.clone_killer(),
-        writer: pair.master.take_writer().unwrap().into(),
+        writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap().into(),
         master: pair.master.into(),
         activity: None,
         process_id: child.process_id(),
@@ -206,7 +206,7 @@ fn measure_key_to_echo_among_busy_terminals() {
     command.args(["-c", ECHOES]);
     children.push(pair.slave.spawn_command(command).unwrap());
     let mut reader = pair.master.try_clone_reader().unwrap();
-    let mut straight = pair.master.take_writer().unwrap();
+    let mut straight = crate::pty_writer::writer(pair.master.as_ref()).unwrap();
     let (mut child, printed) = started(&registry, "queued", ECHOES);
     let (tx, direct_echo) = std::sync::mpsc::channel();
     thread::spawn(move || {

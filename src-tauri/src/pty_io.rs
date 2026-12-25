@@ -134,9 +134,8 @@ impl Drop for PtyWriter {
         queue.closed = true;
         let mut told: Vec<Done> = queue.under_way.take().into_iter().collect();
         told.extend(queue.waiting.drain(..).filter_map(|job| job.done));
-        // Never written to: no thread has it. (portable-pty's writer sends an
-        // end-of-file as it is dropped; otherwise its thread does that, which
-        // can wait as any write.)
+        // Never written to: no thread has it. Dropping it sends nothing
+        // (`pty_writer::writer`), here or on its thread.
         let writer = queue.writer.take();
         drop(queue);
         self.0.changed.notify_all();
@@ -229,10 +228,22 @@ impl Input {
                     self.changed.wait(&mut queue);
                 }
             };
-            let result = writer
-                .write_all(&job.data)
-                .map_err(|e| format!("write: {e}"))
-                .and_then(|()| writer.flush().map_err(|e| format!("flush: {e}")));
+            let mut rest = &job.data[..];
+            let result = loop {
+                if rest.is_empty() {
+                    break writer.flush().map_err(|e| format!("flush: {e}"));
+                }
+                if self.queue.lock().closed {
+                    return;
+                }
+                match writer.write(rest) {
+                    Ok(0) => break Err("write: the terminal takes nothing".into()),
+                    Ok(n) => rest = &rest[n..],
+                    // No room there yet (`pty_writer`).
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(e) => break Err(format!("write: {e}")),
+                }
+            };
             if result.is_ok() {
                 (job.written)(&job.data);
             }

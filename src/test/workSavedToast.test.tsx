@@ -47,13 +47,13 @@ describe("Work saved says what runs (1.168.1 B3)", () => {
     expect(body).not.toMatch(/checks are running/);
     // The Builder is told the same (Challenger, lane B).
     expect(told).toMatch(/No checks are set up for this project, so none run on that snapshot/);
-    expect(told).not.toMatch(/Verification is running/);
+    expect(told).not.toMatch(/Verification of that snapshot/);
   });
 
   it("checks set up: says they are running", async () => {
     const body = await finishAndCheck([{ name: "test", command: "npm test" }]);
     expect(body).toBe("Your checks run now, or when it's their turn. The result goes back to the Builder.");
-    expect(told).toMatch(/Verification is running on that snapshot now/);
+    expect(told).toMatch(/Verification of that snapshot is queued or running/);
   });
 });
 

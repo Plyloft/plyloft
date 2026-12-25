@@ -101,7 +101,7 @@ type TrustAi = "claude" | "codex";
  *  the copy's folder (the same read as the header's amber words). */
 export function copyTrustTileLine(kind: TrustAi): string {
   return kind === "claude"
-    ? "Claude asks this for every new copy: the folder is the copy Plyloft just made of your project. Choose “Yes, I trust this folder” in the terminal."
+    ? "Claude asks this for every new copy: the folder is the copy Plyloft just made of your project. Choose “Yes, I trust…” in the terminal."
     : "Codex asks this for every new copy: the folder is the copy Plyloft just made of your project. Choose to trust it in the terminal.";
 }
 
@@ -154,7 +154,7 @@ export function isCardFolder(
  *  not to trust the project folder yet. */
 export function copyTrustSheetHint(open: string, claudeTrusted?: boolean | null): string | null {
   if (open === "claude") {
-    return claudeTrusted === false ? "Claude will ask once to trust the copy's folder: choose “Yes, I trust this folder”." : null;
+    return claudeTrusted === false ? "Claude will ask once to trust the copy's folder: choose “Yes, I trust…”." : null;
   }
   if (open === "codex") return "Codex will ask once to trust the copy's folder: choose to trust it.";
   return null;

@@ -4,7 +4,7 @@ import { isChecksHold } from "../lib/checksConsent";
 import { reviewerWords } from "../lib/words";
 import type { BuildLaneId, KanbanCard, WorktreeSetupRecord } from "../ipc";
 import { shipTargetOf } from "../lib/deliveryStage";
-import { builderResumedIdle, useBuilder } from "../store/builderStore";
+import { builderResumedIdle, takeWaitingMessage, useBuilder, waitingMessageOf } from "../store/builderStore";
 import { useWorkspaces } from "../store/workspaceStore";
 import { CARD_TRUST_TILE_LINE, isCardFolder } from "../lib/copyWords";
 import { useVerify } from "../store/verifyStore";
@@ -101,6 +101,7 @@ import {
 } from "../lib/claudeAccountNames";
 import { limitIsOwn } from "../lib/builderContinueOn";
 import { ContinueOnCardButtons, ContinueOnCardLine } from "./BuilderContinueOn";
+import { WaitingMessage } from "./WaitingMessage";
 
 /**
  * v1.106.0 (Builder/Challenger): the Run step when a card is built by a
@@ -278,7 +279,8 @@ export function BuilderRunStep({
   // prompt here rather than in the pending queue, so a review superseded
   // (or a pushback accepted) while it waited cannot still reach the
   // Builder — by then the card owes nothing and this does nothing.
-  const promptIdle = rt?.promptBoxIdle === true;
+  // 1.184.2: and behind the messages that wait there already.
+  const promptIdle = rt?.promptBoxIdle === true && rt.boxRefused !== true && rt.pending.length === 0;
   useEffect(() => {
     if (!liveSession || !owedVerdict) return;
     if (promptIdle && verdictSendsItself(owedVerdict)) {
@@ -395,6 +397,7 @@ export function BuilderRunStep({
   // Mac walk 4: no Build done while the session asks a question — the
   // folder-trust question, or one in view — there is nothing to save yet.
   const asking = Boolean(cardWords?.asks) || liveState?.id === "question";
+  const waitingMessage = live ? waitingMessageOf(rt, owedVerdict && verdictNeedsSending(owedVerdict) && owedVerdict.delivery !== "copied" ? owedVerdict.message : null) : null;
   const who = builder.vendor === "claude" ? "Claude" : "Codex";
   // Walk 2026-10-23: "builds on gpt-6-astra with high effort".
   const sessionModel = modelSentenceWords(builder.model);
@@ -489,6 +492,7 @@ export function BuilderRunStep({
           {review && <ReviewAgainButton card={card} review={review} />}
         </p>
       )}
+      {waitingMessage && <WaitingMessage text={waitingMessage} take={() => takeWaitingMessage(ws, card.id, waitingMessage)} />}
       <OverlapWarnings workspaceId={ws} cardId={card.id} />
       {/* GH #135: a settled verdict the Builder has not received. It goes
           in by itself while a session is live; the press is the way back
@@ -521,7 +525,7 @@ export function BuilderRunStep({
         <div className="ux-card-session-note" role="status" data-ply-handed-over={owed.snapshotN}>
           <StateWord state="aborted">{owed.line}</StateWord>
           <span className="ux-card-muted-inline" data-ply-handed-over-delivery={owed.delivery}>{owed.status}</span>
-          {(owed.delivery === "unsent" || owed.delivery === "failed") && (
+          {(owed.delivery === "unsent" || owed.delivery === "copied" || owed.delivery === "failed") && (
             <CBtn
               tone="quiet"
               disabled={!live}

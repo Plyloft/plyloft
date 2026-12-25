@@ -162,7 +162,7 @@ assert.equal(stopLabel("install.gh"), "Stop");
 // Claude opened on the review folder: the member answers, Plyloft closes it.
 assert.equal(
   setupLine("trust.claude", "running", null),
-  "Choose “Yes, I trust this folder” below. Plyloft notices and closes Claude.",
+  "Choose “Yes, I trust…” below. Plyloft notices and closes Claude.",
 );
 assert.equal(setupLine("trust.claude", "checking", null), "Checking whether Claude trusts the folder…");
 assert.equal(setupLine("trust.claude", "done", "succeeded"), "Claude trusts Plyloft's review folder.");

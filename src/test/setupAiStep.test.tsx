@@ -1024,7 +1024,7 @@ describe("Claude's review folder in the AI step", () => {
       await waitFor(() => expect(tauri().callsOf("setup_run")).toHaveLength(1));
       // Only the id crosses; Rust picks the folder.
       expect(tauri().callsOf("setup_run")[0].args).toEqual({ actionId: "trust.claude", args: null, cols: null, rows: null });
-      expect(await screen.findByText("Choose “Yes, I trust this folder” below. Plyloft notices and closes Claude.")).toBeTruthy();
+      expect(await screen.findByText("Choose “Yes, I trust…” below. Plyloft notices and closes Claude.")).toBeTruthy();
       expect(screen.queryByText(TRUST_TITLE)).toBeNull();
       // The Claude row is untouched by the run.
       expect(rowOf("Claude Code").textContent).toContain("Ready. Signed in with Claude Max.");

@@ -124,7 +124,7 @@ export const SETUP_TRUST = {
   title: "Claude needs to trust Plyloft's review folder.",
   text:
     "Claude asks once whether to trust the folder Plyloft runs its reviews in, and Plyloft never answers that for you. " +
-    "Open Claude there and choose “Yes, I trust this folder”: Plyloft notices and closes Claude. " +
+    "Open Claude there and choose “Yes, I trust…”: Plyloft notices and closes Claude. " +
     // 1.171.0 D2 (FR-14): what putting it off costs, said before the press.
     "Until you do, Claude can't review your cards. You can also do it later in Settings › Setup and account › Diagnostics.",
   open: "Open Claude there",

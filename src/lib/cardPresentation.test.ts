@@ -297,6 +297,20 @@ for (const state of CARD_STATES) assert.ok(reached.has(state), `a fixture in sta
   );
   assert.equal(bypass.column, "needs-you");
   assert.equal(bypass.action.label, "Open the Builder");
+  // 1.184.2 (walk): the checks ended while it still asks — the question, not
+  // "Ready to ship". A usage limit stops nothing of a card that is ready.
+  const readyFixture = PRESENTATION_FIXTURES.find((x) => x.name === "ready to ship (result read)")!;
+  const ready = (block: { kind: "trust" } | { kind: "bypass" } | { kind: "usageLimit"; resetsAt: null }) =>
+    presentCard(readyFixture.card, cardLive({ ...readyFixture.live, session: { vendor: "claude", state: null, block } }));
+  for (const [kind, headline] of [["trust", TRUST_HEADLINE], ["bypass", "Asks to work without asking"]] as const) {
+    const asks = ready({ kind });
+    assert.equal(asks.headline, headline);
+    assert.equal(asks.column, "needs-you");
+    assert.equal(asks.action.id, "inspect-run");
+    assert.equal(asks.action.label, "Open the Builder");
+    assert.equal(asks.readyToShip, false);
+  }
+  assert.equal(ready({ kind: "usageLimit", resetsAt: null }).readyToShip, true);
   // Not running (the Challenger reviews, the checks run): rule 9 waits.
   const reviewing = PRESENTATION_FIXTURES.find((x) => x.name === "Reviewing")!;
   const r = presentCard(reviewing.card, cardLive({ now: NOW, session: { vendor: "claude", state: "stopped", block: null } }));
@@ -349,6 +363,19 @@ for (const state of CARD_STATES) assert.ok(reached.has(state), `a fixture in sta
   assert.equal(fxWorking.inbox.group, "running");
   assert.equal(fxWorking.inbox.detail, "Claude is fixing the findings");
   assert.deepEqual(fxWorking.dot, { state: "running", live: true });
+  // 1.184.2: findings the person copied: theirs to send until a message goes in.
+  const review = requested.card.builder!.review!;
+  const owing = { ...requested.card, builder: { ...requested.card.builder!, undeliveredVerdict: { snapshotN: review.snapshotN, at: review.at } } };
+  const copied = (since: number) =>
+    presentCard(owing, {
+      ...requested.live,
+      now: NOW,
+      delivery: { ...requested.live.delivery, verdict: { at: review.at, ptyId: owing.builder.ptyId ?? "p", state: "copied", copiedAt: NOW - 1000 } },
+      session: { vendor: "claude", state: "working", block: null, since },
+    });
+  assert.equal(copied(NOW - 2000).headline, "You copied the findings");
+  assert.equal(copied(NOW - 2000).action.id, "send-handed-over");
+  assert.equal(copied(NOW - 500).rule, "builder-fixing");
   // Finish and check pressed: 1.171.0 C2 (CF3) — the wait's word, Working,
   // its press busy.
   const fxFinishing = presentCard(requested.card, {
@@ -426,7 +453,7 @@ for (const state of CARD_STATES) assert.ok(reached.has(state), `a fixture in sta
   assert.equal(p.headline, TRUST_HEADLINE);
   assert.equal(p.presentation.label, TRUST_HEADLINE);
   // 1.171.0 D2: once per project (measured on Claude), the answer named.
-  assert.match(p.sentence, /^Claude asks this once for this project: .*Choose “Yes, I trust this folder” in the session\.$/);
+  assert.match(p.sentence, /^Claude asks this once for this project: .*Choose “Yes, I trust…” in the session\.$/);
   assert.equal(p.column, "needs-you");
   // Codex wasn't measured: no "once", no button name.
   const codex = presented.get("its Codex Builder asks to trust the folder")!;

@@ -1562,15 +1562,28 @@ export function intakeConcludeError(
   planner: "claude" | "codex" = "claude",
 ): UxError {
   const who = vendorName(planner);
+  // 1.184.2: what is in the conversation's message box (`intake.rs`).
+  const unsent = /message box, not sent/i.test(message);
+  const draft = /other text in the conversation/i.test(message);
   return {
     title: "Finishing the planning didn't go through.",
     happened: /timed out/i.test(message)
       ? `${who} didn't write the plan in time.`
       : /parse/i.test(message)
         ? `${who}'s plan couldn't be read.`
-        : `Plyloft couldn't ask ${who} for the plan.`,
+        : unsent
+          ? `Plyloft's request for the plan is in ${who}'s message box, not sent.`
+          : draft
+            ? `There is text in ${who}'s message box, so Plyloft typed nothing.`
+            : /at its empty prompt/i.test(message)
+              ? `Plyloft didn't find ${who}'s empty prompt, so it typed nothing.`
+              : `Plyloft couldn't ask ${who} for the plan.`,
     untouched: "The conversation is still open, and the card's brief is as it was.",
-    todo: `${FINISH_PLANNING_AGAIN_LABEL}, or keep talking in the conversation.`,
+    todo: unsent
+      ? `Answer ${who} if it is asking something, then press ${FINISH_PLANNING_AGAIN_LABEL}: Plyloft sends the request that is there, without typing it twice.`
+      : draft
+        ? `Send or clear that text, then press ${FINISH_PLANNING_AGAIN_LABEL}.`
+        : `${FINISH_PLANNING_AGAIN_LABEL}, or keep talking in the conversation.`,
     actions: [
       { id: "conclude", label: FINISH_PLANNING_AGAIN_LABEL, primary: true },
       { id: "dismiss", label: "Dismiss" },

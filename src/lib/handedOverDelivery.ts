@@ -6,7 +6,9 @@
  * no Tauri import — so it is unit-tested under node.
  */
 
-export type HandedOverDeliveryState = "queued" | "sent" | "failed";
+import { isBoxNotFree } from "./writeAtFreeBox.ts";
+
+export type HandedOverDeliveryState = "queued" | "sent" | "copied" | "failed";
 
 /** One delivery of one hand-over (`HandedOverRequest.at`) into one Builder
  *  session (`ptyId`). In memory: a new session has not received it. */
@@ -28,6 +30,18 @@ export interface DeliverDeps {
   report(delivery: HandedOverDelivery): void;
 }
 
+/** 1.184.2: the person copied the held message to send it themselves. Neither
+ *  sent nor failed: whoever waits on it marks nothing and says nothing (the
+ *  copy said it). */
+export class CopiedByHand extends Error {
+  constructor() {
+    super("The message was copied to be sent by hand.");
+  }
+}
+export function isCopiedByHand(error: unknown): boolean {
+  return error instanceof CopiedByHand;
+}
+
 export const SESSION_ENDED_ERROR = "The Builder session ended before the findings reached it.";
 
 function reason(error: unknown): string {
@@ -45,16 +59,21 @@ export async function deliverHandedOver(
   const session = deps.session();
   if (!session) return null;
   const base = { handedOverAt, ptyId: session.ptyId };
-  let pending: Promise<void>;
-  if (session.idle) {
-    pending = deps.write(session.ptyId, text);
-  } else {
+  const hold = () => {
     deps.report({ ...base, state: "queued" });
-    pending = deps.queue(text);
-  }
+    return deps.queue(text);
+  };
+  // 1.184.2: the screen read at the write may still say no: it waits too.
+  const pending = session.idle
+    ? deps.write(session.ptyId, text).catch((e) => (isBoxNotFree(e) ? hold() : Promise.reject(e)))
+    : hold();
   try {
     await pending;
   } catch (error) {
+    if (isCopiedByHand(error)) {
+      deps.report({ ...base, state: "copied" });
+      return "copied";
+    }
     deps.report({ ...base, state: "failed", error: reason(error) });
     return "failed";
   }
@@ -76,25 +95,42 @@ export function deliveryFor(
  *  as a batch when the held messages are flushed (or discarded), so a
  *  message queued after a flush began is not settled by it. */
 export class HeldMessageWaiters {
-  private byCard = new Map<string, Array<{ resolve: () => void; reject: (e: unknown) => void }>>();
+  private byCard = new Map<string, Array<{ text?: string; resolve: () => void; reject: (e: unknown) => void }>>();
 
-  wait(cardId: string): Promise<void> {
+  wait(cardId: string, text?: string): Promise<void> {
     return new Promise((resolve, reject) => {
       const list = this.byCard.get(cardId) ?? [];
-      list.push({ resolve, reject });
+      list.push({ text, resolve, reject });
       this.byCard.set(cardId, list);
     });
   }
 
-  /** Take the card's current waiters; settle them with the result. */
-  take(cardId: string): (error?: unknown) => void {
-    const list = this.byCard.get(cardId) ?? [];
-    this.byCard.delete(cardId);
-    return (error?: unknown) => {
+  /** Take the card's current waiters; settle them with the result, or (1.184.2)
+   *  put them back in front of any that came since: nothing was written.
+   *  `only`: just the waiters of these messages. */
+  take(cardId: string, only?: readonly string[]): ((error?: unknown) => void) & { putBack: () => void } {
+    const all = this.byCard.get(cardId) ?? [];
+    // One waiter for each message: two may have the same words.
+    const texts = [...(only ?? [])];
+    const list = only
+      ? all.filter((w) => {
+          const i = texts.findIndex((text) => text === w.text);
+          return i >= 0 && texts.splice(i, 1).length > 0;
+        })
+      : all;
+    const rest = all.filter((w) => !list.includes(w));
+    if (rest.length > 0) this.byCard.set(cardId, rest);
+    else this.byCard.delete(cardId);
+    const settle = (error?: unknown) => {
       for (const waiter of list) {
         if (error === undefined) waiter.resolve();
         else waiter.reject(error);
       }
     };
+    return Object.assign(settle, {
+      putBack: () => {
+        if (list.length > 0) this.byCard.set(cardId, [...list, ...(this.byCard.get(cardId) ?? [])]);
+      },
+    });
   }
 }
