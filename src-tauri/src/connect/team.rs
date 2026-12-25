@@ -194,6 +194,7 @@ impl Room {
         } else {
             HashMap::new()
         };
+        self.limit_waking();
     }
 
     /// The person marked `from`, linked it both ways and let `to` take tasks.

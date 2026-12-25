@@ -609,6 +609,13 @@ impl Binding {
                 return Err(e);
             }
         };
+        // The call itself names the conversation: whatever was typed before it
+        // led here. Not again later in a long wait.
+        if peer.provider == "Codex" {
+            if let Some(room) = self.hub.0.lock().get_mut(&self.ws) {
+                room.typed.remove(me);
+            }
+        }
         if peer.pending_resume {
             let mut rooms = self.hub.0.lock();
             let room = rooms.get_mut(&self.ws).ok_or("Workspace closed.")?;

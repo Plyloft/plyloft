@@ -5,6 +5,7 @@ import { CLOSED_CHAT, openProposals, teamShown } from "../../lib/connectTeam";
 import { reported, unreadReports, useConnectReports } from "../../store/connectReports";
 import { listeningWords, type TeamListening } from "../../lib/connectListening";
 import type { NotStarted } from "./Listening";
+import type { WakeHeld } from "./Waking";
 import { RuleEditor, WorkDetails, describeRule, validRules } from "./Prerequisites";
 import { Icon } from "../ux/Icon";
 import { linkPaused, type ConnectAction, type ConnectState } from "../../lib/connectIpc";
@@ -42,6 +43,7 @@ type Props = {
   onReview?: (proposal: string) => void;
   listening?: TeamListening;
   onListen?: () => Promise<NotStarted>;
+  wakeHeld?: WakeHeld | null;
 };
 
 function name(nodes: GraphNode[], id: string) {
@@ -1324,7 +1326,8 @@ export function ConnectPanel(props: Props) {
           )}
           {view === "team" ? (
             <TeamView ws={props.ws} shown={props.shown} state={state} nodes={nodes} now={props.now ?? Date.now()}
-              onFocus={props.onFocus} onOpen={openExchange} onReview={props.onReview} listening={props.listening} onListen={props.onListen} />
+              onFocus={props.onFocus} onOpen={openExchange} onReview={props.onReview} listening={props.listening} onListen={props.onListen}
+              act={props.act} busy={props.busy} wakeHeld={props.wakeHeld} />
           ) : view === "links" ? (
             <>
               {nodes.length < 2 && (

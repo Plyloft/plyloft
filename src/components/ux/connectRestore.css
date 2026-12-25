@@ -46,3 +46,8 @@
 .ux-connect-earlier .ux-connect-team-task {
   -webkit-line-clamp: 4;
 }
+.ux-connect-waking {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}

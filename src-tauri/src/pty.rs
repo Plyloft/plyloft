@@ -1779,6 +1779,19 @@ impl PtyRegistry {
         Ok(())
     }
 
+    /// Connect's own sentence to a chat of a team. Called under Connect's
+    /// lock, so it only queues, and Connect notes the Enter itself. Refused
+    /// like [`Self::write`] while anything typed there isn't drawn yet.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn queue_wake(&self, id: &str, data: Vec<u8>) -> Result<(), String> {
+        let (input, activity) = {
+            let guard = self.sessions.lock();
+            let session = guard.get(id).ok_or(PTY_GONE)?;
+            (session.writer.input(), session.activity.clone())
+        };
+        input.push(data, InputKind::Own, written_hook(id, activity), Box::new(|_| {}))
+    }
+
     /// Terminals block P2: the PTY child's process id (a Claude tile's Claude,
     /// for its `/clear` follow-up).
     pub fn process_id(&self, id: &str) -> Option<u32> {

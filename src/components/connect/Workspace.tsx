@@ -18,6 +18,7 @@ import { CLOSED_CHAT, chatState, openProposals, proposer, teamShown } from "../.
 import { listeningOf, listeningWords, renewable, roleMessage } from "../../lib/connectListening";
 import { sendRoleMessage } from "../../store/connectSend";
 import type { NotStarted } from "./Listening";
+import { useWaking } from "./Waking";
 import { reported, unreadReports, useConnectReports } from "../../store/connectReports";
 import { FocusMessages } from "./StartTeam";
 import { ProposalSheet } from "./Proposal";
@@ -448,6 +449,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
   };
   const room = useRef(state);
   room.current = state;
+  const wakeHeld = useWaking(ws, state, () => room.current);
   // One press for the whole team. A chat still waiting begins its wait again
   // with nothing typed. Another gets the message the person sent it before,
   // and only at an empty prompt. One that isn't free is left alone and named.
@@ -787,6 +789,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
                 onReview={onReview}
                 listening={listening}
                 onListen={listenAgain}
+                wakeHeld={wakeHeld}
               />
             </div>
           </div>

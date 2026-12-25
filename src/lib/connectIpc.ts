@@ -139,6 +139,8 @@ export interface ConnectState {
   listening?: string[];
   /** By chat: until when it waits, or when its last wait was over. */
   waits?: Record<string, { until: number | null; ended: number | null; /** Nothing came in 35 minutes. */ ranOut: boolean }>;
+  /** By orchestrator: the person let Plyloft start its team's chats again. */
+  waking?: Record<string, { left: number; of: number; until: number; stopped: "used" | "time" | "paused" | "usageLimit" | "person" | null }>;
   standby?: Record<string, {
     until: number;
     remaining: number;
@@ -226,6 +228,8 @@ export type ConnectAction =
   | { op: "restoreTeam" | "dismissTeam" | "dismissTrouble" }
   | { op: "resumeTask" | "dropTask"; id: string }
   | { op: "keepListening"; ids: string[] }
+  | { op: "allowWaking"; id: string; wakes: number; hours: number }
+  | { op: "stopWaking"; id: string }
   | { op: "enable"; enabled: boolean }
   | { op: "trial"; id: string; version: string }
   | { op: "link"; repeat?: boolean; requirements?: Requirement[]; from: string; to: string; both: boolean; topic: string; delegate: string | null }

@@ -2309,6 +2309,8 @@ pub fn run() {
             compare::compare_tile_answer,
             connect::connect_control,
             connect::facts::connect_team_facts,
+            connect::waking::connect_wake_next,
+            connect::waking::connect_wake,
             connect::proposals::connect_cards_create,
             compare::compare_prepare_paste,
             plan_exchange::plan_exchange_start,

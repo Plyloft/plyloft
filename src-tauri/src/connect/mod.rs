@@ -17,6 +17,7 @@ mod restore;
 mod standby;
 mod team;
 mod topology;
+pub(crate) mod waking;
 mod work;
 use evidence::{Evidence, Requirement};
 use restore::RestoreOffer;
@@ -74,6 +75,14 @@ pub(crate) struct Room {
     waits: HashMap<String, listening::Wait>,
     #[serde(skip)]
     renew: HashSet<String>,
+    // By orchestrator. In memory only: a restart gives none back.
+    waking: HashMap<String, waking::Waking>,
+    // When each chat was last woken.
+    #[serde(skip)]
+    woke: HashMap<String, i64>,
+    // Codex chats with an Enter that no Connect call has followed yet.
+    #[serde(skip)]
+    typed: HashSet<String>,
     standby: HashMap<String, standby::Standby>,
     // The saved team still to be decided on, as the window may show it.
     team: Option<topology::Offer>,
@@ -220,6 +229,9 @@ struct Item {
     by_person: bool,
     // The person queued it again after a restart: the chat may have begun.
     resumed: bool,
+    // It started its chat again once, and never does twice.
+    #[serde(skip)]
+    woken: bool,
 }
 impl Item {
     fn task(id: String, from: String, to: String, text: String) -> Self {
@@ -253,6 +265,7 @@ impl Item {
             deadline: created + TTL,
             by_person: false,
             resumed: false,
+            woken: false,
         }
     }
     fn open(&self) -> bool {
@@ -327,6 +340,15 @@ pub(crate) enum Action {
     Wake {
         id: String,
         enabled: bool,
+    },
+    /// Start a stopped chat of this orchestrator's team again.
+    AllowWaking {
+        id: String,
+        wakes: u8,
+        hours: u8,
+    },
+    StopWaking {
+        id: String,
     },
     Orchestrate {
         id: String,
@@ -418,6 +440,7 @@ impl Room {
             }
         }
         self.prune_proposals();
+        self.prune_waking();
         self.version += 1;
         if let Some(bell) = &self.bell {
             bell.ring();
@@ -433,6 +456,7 @@ impl Room {
     }
     fn expire(&mut self, t: i64) {
         let mut changed = self.prune_restores(t);
+        changed |= self.expire_waking(t);
         let before = self.standby.len();
         self.standby
             .retain(|_, s| t >= s.until - TTL && t < s.until);
@@ -486,6 +510,7 @@ impl Room {
         for key in self.waits.keys().filter(|k| id == "*" || *k == id).cloned().collect::<Vec<_>>() {
             self.forget_wait(&key);
         }
+        self.stop_waking(id, "paused");
         for item in &mut self.items {
             if id == "*" || item.involves(id) {
                 item.withdraw("cancelled");
@@ -545,6 +570,8 @@ impl Room {
     fn remove(&mut self, id: &str) {
         self.finish_restore_source(id);
         self.note_gone(id);
+        self.typed.remove(id);
+        self.woke.remove(id);
         self.lose_proposal(id, false);
         self.invalidate(id);
         self.nodes.retain(|p| p.id != id);
@@ -732,6 +759,7 @@ impl Room {
                 deadline,
                 by_person: false,
                 resumed: false,
+                woken: false,
                 delegated: grant.is_some(),
                 held,
                 relayable: false,
@@ -857,6 +885,8 @@ impl Room {
                 self.forget_chat(&pty);
                 return Ok(());
             }
+            Action::AllowWaking { id, wakes, hours } => self.allow_waking(&id, wakes, hours)?,
+            Action::StopWaking { id } => self.stop_waking(&id, "person"),
             Action::Orchestrate { id, topic, links } => self.orchestrate(&id, &topic, links)?,
             Action::StopOrchestrating { id } => self.stop_orchestrating(&id)?,
             Action::States { states } => {
@@ -927,6 +957,7 @@ impl Room {
                     self.saved = None;
                     self.ended.clear();
                     self.states.clear();
+                    self.waking.clear();
                     self.edges.clear();
                     self.items.clear();
                     self.proposals.clear();
@@ -1246,6 +1277,9 @@ impl Hub {
             let Some(peer) = room.nodes.iter().find(|p| p.pty == pty) else {
                 continue;
             };
+            if peer.provider == "Codex" {
+                room.typed.insert(peer.id.clone());
+            }
             let mut changed = false;
             if room.standby.get(&peer.id).is_some_and(|s| s.started) {
                 room.standby.remove(&peer.id);

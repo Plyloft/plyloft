@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ConnectState, Item, TeamFacts } from "../../lib/connectIpc";
+import type { ConnectAction, ConnectState, Item, TeamFacts } from "../../lib/connectIpc";
 import { chatFactWords, sharedWords, taskFactWords, taskPlaceWords, useTeamFacts } from "../../lib/connectFacts";
 import { requestAge } from "../../lib/connectActivity";
 import { CLOSED_CHAT, isListening, openProposals, openTasksOf, orchestrators, proposer, proposes, takersOf, taskOpen, tasksFrom, teamOf } from "../../lib/connectTeam";
@@ -9,6 +9,7 @@ import { clock, NOT_LISTENING, type TeamListening } from "../../lib/connectListe
 import type { GraphNode } from "./Graph";
 import { ListeningRow, type NotStarted } from "./Listening";
 import { readiness, StartTeam } from "./StartTeam";
+import { WakingRow, type WakeHeld } from "./Waking";
 
 type Props = {
   ws?: string;
@@ -25,6 +26,10 @@ type Props = {
   listening?: TeamListening;
   /** Every chat of the team listens again, or why one doesn't. */
   onListen?: () => Promise<NotStarted>;
+  act?: (action: ConnectAction) => Promise<boolean>;
+  busy?: boolean;
+  /** Why a chat something waits for isn't woken now. */
+  wakeHeld?: WakeHeld | null;
 };
 
 const STAGE: Partial<Record<Item["status"], string>> = {
@@ -65,7 +70,7 @@ export function TaskFactLines({ facts, ended, name }: {
   );
 }
 
-function Member({ peer, state, nodes, facts, now, onFocus }: Omit<Props, "ws" | "shown" | "onOpen" | "onReview" | "listening" | "onListen"> & {
+function Member({ peer, state, nodes, facts, now, onFocus }: Omit<Props, "ws" | "shown" | "onOpen" | "onReview" | "listening" | "onListen" | "act" | "busy" | "wakeHeld"> & {
   peer: ConnectState["nodes"][number]; facts: TeamFacts;
 }) {
   const node = nodes.find((n) => n.id === peer.id);
@@ -132,7 +137,7 @@ function StartPart({ lead, several, state, nodes, onFocus }: Pick<Props, "state"
 
 type Waiting = { key: string; who: string; what: string; button: string; open: () => void };
 
-export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen, onReview, listening = NOT_LISTENING, onListen }: Props) {
+export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen, onReview, listening = NOT_LISTENING, onListen, act, busy, wakeHeld }: Props) {
   const facts = useTeamFacts(ws, shown);
   const { seen, see } = useConnectReports();
   const name = (id: string) => nodeName(nodes, id);
@@ -207,6 +212,19 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
           States and reports are the chat’s own word. Plyloft reads the folder each chat was opened in, without the files git ignores. Neither says that the work is right.
         </p>
       </section>
+      {act && leads.some((lead) => takersOf(state, lead.id).length > 0) && (
+        <section className="ux-connect-panel-list" aria-label="Wake stopped chats">
+          <h3>Wake stopped chats</h3>
+          <ul className="ux-connect-team-rows">
+            {leads.map((lead) => takersOf(state, lead.id).length > 0 && (
+              <WakingRow key={lead.id} lead={lead.id} who={name(lead.id)} waking={state.waking?.[lead.id]} held={wakeHeld} name={name} act={act} busy={busy} />
+            ))}
+          </ul>
+          <p className="ux-connect-panel-hint">
+            When a task or a report waits for a chat that stopped, Plyloft types one fixed sentence there and sends it, only at an empty prompt. Each time uses your plan. Ends when Plyloft quits.
+          </p>
+        </section>
+      )}
       {leads.map((lead) => takersOf(state, lead.id).length > 0 && (
         <StartPart key={lead.id} lead={lead} several={leads.length > 1} state={state} nodes={nodes} onFocus={onFocus} />
       ))}
