@@ -17,7 +17,7 @@ const shown = new Map<string, string[]>();
 
 // A terminal that closes: nothing is left to do about its notices.
 onPtyClosing((ptyId) => {
-  shown.get(ptyId)?.forEach(dismissToast);
+  shown.get(ptyId)?.forEach((toast) => dismissToast(toast));
   shown.delete(ptyId);
 });
 
