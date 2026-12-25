@@ -159,6 +159,9 @@ mod log_retention;
 mod mcp_launch;
 mod memory;
 mod machine_cpu;
+mod machine_load;
+mod process_load;
+mod process_table;
 mod memory_facts;
 mod migrate;
 mod my_library;
@@ -350,6 +353,7 @@ fn run_exit_cleanup(app_handle: &tauri::AppHandle, why: &str) {
     // page; that is no freeze, so the watchdog stops probing first.
     // `watchdog::stop()` still ends its thread last.
     watchdog::quitting();
+    machine_load::stop();
     log::info!("exit: {why}; stopping every child process");
     // Before any step below ends a chat: closing one drops its saved links,
     // quitting must not.
@@ -2154,6 +2158,7 @@ pub fn run() {
             // H1 (1.173.0): the window's heartbeat and the main thread are
             // watched; the previous run's marker is read off this thread.
             watchdog::start(app.handle());
+            machine_load::start(app.handle());
 
             log::info!("startup: setup took {} ms", setup_started.elapsed().as_millis());
             Ok(())
@@ -2418,6 +2423,7 @@ pub fn run() {
             watchdog::watchdog_beat,
             watchdog::watchdog_status,
             watchdog::machine_cpu_percent,
+            machine_load::machine_load,
             check_queue::check_queue_status,
             check_queue::check_start_anyway,
             program_folders::program_folders_check,

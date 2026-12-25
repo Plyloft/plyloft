@@ -389,6 +389,14 @@ pub fn group_pids(pgid: Pgid) -> Option<Vec<u32>> {
     jobs::pids(pgid as u32)
 }
 
+/// Every process in `pgid`'s job, GUI apps included, and the processor time
+/// (ns) of all the job ever held, the ended ones included. `None` without a
+/// job: its tree is then found by parent (`process_load`).
+#[cfg(windows)]
+pub fn group_load(pgid: Pgid) -> Option<(Vec<u32>, u64)> {
+    jobs::load(pgid as u32)
+}
+
 /// App exit: terminate every group still registered — a backstop behind
 /// each registry's own exit cleanup. Returns how many still had a process.
 #[cfg(windows)]
@@ -806,6 +814,16 @@ mod jobs {
         Some(pids)
     }
 
+    pub(super) fn load(pid: u32) -> Option<(Vec<u32>, u64)> {
+        let groups = groups();
+        let Some(Entry::Live(Group { job: Some(job), .. })) = groups.get(&pid) else {
+            return None;
+        };
+        let info = accounting(job.0)?;
+        let ticks = info.TotalUserTime.saturating_add(info.TotalKernelTime).max(0) as u64;
+        Some((job_pids(job.0)?, ticks.saturating_mul(100)))
+    }
+
     /// Every pid in the group's job, spared GUI apps included.
     #[cfg(test)]
     pub(super) fn listed(pid: u32) -> Option<Vec<u32>> {
@@ -816,6 +834,10 @@ mod jobs {
     }
 
     fn active_processes(job: HANDLE) -> Option<u32> {
+        accounting(job).map(|info| info.ActiveProcesses)
+    }
+
+    fn accounting(job: HANDLE) -> Option<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION> {
         let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
         // SAFETY: the struct and its size match the information class.
         let ok = unsafe {
@@ -827,7 +849,7 @@ mod jobs {
                 std::ptr::null_mut(),
             )
         } != 0;
-        ok.then_some(info.ActiveProcesses)
+        ok.then_some(info)
     }
 
     fn job_pids(job: HANDLE) -> Option<Vec<u32>> {
@@ -1264,6 +1286,22 @@ pub(crate) mod process_tests {
         watched.assert_all_exit(Duration::from_secs(10), "kill_group");
         let _ = child.wait();
         assert_eq!(group_pids(pgid), None, "a killed group is unregistered");
+    }
+
+    /// 1.187.0: what a session's short-lived processes used stays counted
+    /// once they ended.
+    #[test]
+    fn a_jobs_time_keeps_the_processes_that_ended() {
+        let mut child = spawn_group("(for /L %i in (1,1,12) do @cmd /c exit) & ping -n 30 127.0.0.1 >nul");
+        let pgid = child.id() as Pgid;
+        tree_of(pgid);
+        let (pids, ns) = group_load(pgid).expect("a job");
+        let system = crate::process_table::System::new();
+        let running: u64 = pids.iter().filter_map(|p| crate::process_table::Processes::usage(&system, *p)).map(|u| u.own).sum();
+        assert!(ns > running, "the job's {ns} ns hold more than the {running} of those that run: {pids:?}");
+        kill_group(pgid);
+        let _ = child.wait();
+        assert_eq!(group_load(pgid), None, "gone with its session");
     }
 
     #[test]

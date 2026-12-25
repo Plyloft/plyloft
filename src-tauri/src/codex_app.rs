@@ -88,6 +88,11 @@ impl CodexAppRegistry {
             .collect()
     }
 
+    /// 1.187.0: each session's id and its App Server's pid (`machine_load`).
+    pub(crate) fn running_roots(&self) -> Vec<(String, u32)> {
+        self.sessions.lock().iter().map(|(id, live)| (id.clone(), live.pid)).collect()
+    }
+
     pub fn start(&self, app: AppHandle, session_id: &str, cwd: &str) -> Result<u32, String> {
         if session_id.trim().is_empty() {
             return Err("Codex App Server session id cannot be empty".into());

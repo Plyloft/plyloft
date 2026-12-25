@@ -1785,6 +1785,13 @@ impl PtyRegistry {
         self.sessions.lock().get(id).and_then(|s| s.process_id)
     }
 
+    /// 1.187.0: each running session's id and its child's pid (`machine_load`).
+    pub(crate) fn running_roots(&self) -> Vec<(String, u32)> {
+        let guard = self.sessions.lock();
+        let runs = guard.iter().filter(|(_, s)| !s.reaped.load(Ordering::SeqCst));
+        runs.filter_map(|(id, s)| Some((id.clone(), s.process_id?))).collect()
+    }
+
     /// 1.181.0 (Windows walk): every process of session `id` ([`tile_pids_of`]);
     /// empty once its child was reaped (its pid may be another's) or when it
     /// can't be read.

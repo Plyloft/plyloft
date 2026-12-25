@@ -1,5 +1,6 @@
 //! One computer-wide sample for the sidebar and verified Connect peers.
-//! Only the watchdog reads native counters. No process enumeration or history.
+//! Only the watchdog and `machine_load.rs` read native counters. No process
+//! enumeration or history here.
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Reading {
@@ -14,9 +15,9 @@ impl Reading {
 }
 
 // User, system, idle, nice. Each tick belongs to exactly one category.
-type Ticks = [u64; 4];
+pub(crate) type Ticks = [u64; 4];
 
-fn percent(before: Ticks, after: Ticks) -> Option<u8> {
+pub(crate) fn percent(before: Ticks, after: Ticks) -> Option<u8> {
     let mut total = 0u64;
     for (old, new) in before.into_iter().zip(after) {
         total = total.checked_add(new.checked_sub(old)?)?;
@@ -54,7 +55,7 @@ impl Sampler {
 }
 
 #[cfg(target_os = "macos")]
-fn counters() -> Option<Ticks> {
+pub(crate) fn counters() -> Option<Ticks> {
     extern "C" {
         fn mach_port_deallocate(
             task: libc::mach_port_t,
@@ -86,7 +87,7 @@ fn windows_ticks(idle: u64, kernel: u64, user: u64) -> Option<Ticks> {
 }
 
 #[cfg(windows)]
-fn counters() -> Option<Ticks> {
+pub(crate) fn counters() -> Option<Ticks> {
     use windows_sys::Win32::Foundation::FILETIME;
     #[link(name = "kernel32")]
     extern "system" {
@@ -108,7 +109,7 @@ fn counters() -> Option<Ticks> {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn counters() -> Option<Ticks> {
+pub(crate) fn counters() -> Option<Ticks> {
     None
 }
 

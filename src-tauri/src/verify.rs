@@ -647,6 +647,7 @@ fn run_pipeline(
     completion: &mut ActiveVerifyGuard,
 ) {
     use tauri::Manager;
+    let _whose = crate::machine_load::checks_of(&job.workspace_id, &job.card_id);
     job.start_tree = crate::worktrees::content_tree_sha(&job.repo_root).ok();
     // The shared Cargo target, only once this card's own packages are
     // cleaned out of it (see `build_cache`). Anything short of that runs
@@ -2182,6 +2183,7 @@ fn run_with_limits_in(
     let mut command =
         build_verify_command(repo_root, &bash_cmd, path, extra_env).map_err(StepError::Unavailable)?;
     let (mut child, _group) = groups.spawn(&mut command).map_err(StepError::Spawn)?;
+    let _load = crate::machine_load::step_started(child.id());
     let pgid = child.id() as crate::platform::Pgid;
     // The process group created at spawn, whose id is the child's pid. While
     // any member lives the id can't be reused (the same pattern as

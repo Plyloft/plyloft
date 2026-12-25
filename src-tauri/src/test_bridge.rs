@@ -401,7 +401,9 @@ fn app_perf(app: &AppHandle, params: &Value) -> Result<Value, String> {
             let expected = params.get("expected").cloned().unwrap_or(Value::Null);
             ui_call(app, "ui.perf", json!({ "action": "lines", "expected": expected }))
         }
-        _ => Err("action must be start, stop or lines".into()),
+        // 1.187.0: what each session makes the computer do, and what looking costs.
+        Some("load") => Ok(crate::machine_load::for_the_test_bridge(app)),
+        _ => Err("action must be start, stop, lines or load".into()),
     }
 }
 
