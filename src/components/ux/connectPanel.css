@@ -922,9 +922,6 @@ section.ux-connect-team {
   box-sizing: border-box;
   resize: none;
 }
-.ux-connect-proposal-text[aria-invalid="true"] {
-  border-color: var(--signal-aborted-border);
-}
 .ux-connect-proposal-head,
 .ux-connect-proposal-area {
   display: flex;
