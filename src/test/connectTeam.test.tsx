@@ -458,6 +458,8 @@ describe("in Terminals", () => {
       await r.user.click(within(line).getByRole("button", { name: "Forget them" }));
       expect(r.sent).toEqual([]);
       const sheet = await screen.findByRole("dialog");
+      expect(sheet.textContent).toMatch(/copy of a damaged file/);
+      expect(sheet.textContent).toMatch(/other projects’ texts/);
       await r.user.click(within(sheet).getByRole("button", { name: "Forget them" }));
       await waitFor(() => expect(r.sent).toEqual([{ op: "forgetWork" }]));
     });

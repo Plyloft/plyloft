@@ -501,6 +501,35 @@ fn what_gets_too_old_while_plyloft_runs_goes_as_well() {
     assert!(!saved(&dir).to_string().contains("Fix it"));
 }
 
+/// No room holds it: only the store can let go of it.
+#[test]
+fn a_project_nobody_opened_loses_what_is_too_old_as_well() {
+    let dir = TempDir::new().unwrap();
+    before_quit(&dir);
+    let hub = Hub::default();
+    hub.open_teams(dir.path());
+    hub.4.sweep(&hub.0, now());
+    assert!(saved(&dir).to_string().contains("Task "));
+    hub.4.sweep(&hub.0, now() + MAX_AGE + 1000);
+    assert_eq!(saved(&dir)["workspaces"], json!({}));
+}
+
+#[test]
+fn a_notice_goes_everywhere_with_the_copy_it_names() {
+    let dir = TempDir::new().unwrap();
+    std::fs::write(path(&dir), "{ cut off").unwrap();
+    let hub = hub(&dir, None);
+    let other = || hub.apply("proj-2", Action::View, None).unwrap();
+    let seen = other();
+    assert!(seen.trouble.is_some_and(|t| t.names_a_file()) && view(&hub).trouble.is_some());
+    hub.4.sweep(&hub.0, now());
+    assert!(other().trouble.is_some(), "the copy is still there");
+    hub.forget_workspace(WS);
+    wait("the copy is still there", || aside(&dir).is_empty());
+    wait("another project still names it", || other().trouble.is_none());
+    assert!(other().version > seen.version, "the window hears of it");
+}
+
 #[test]
 fn a_partly_damaged_file_is_copied_and_said_once() {
     let dir = TempDir::new().unwrap();

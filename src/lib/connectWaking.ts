@@ -22,7 +22,7 @@ export const HELD: Record<NonNullable<WakeNext["held"]>, string> = {
   unverified: "Plyloft hasn’t checked its conversation.",
   question: "A chat of the team asks you something first.",
   review: "It has a review open.",
-  changed: "Something was sent there since it last used Connect, so Plyloft can’t tell which conversation it is in.",
+  changed: "Plyloft can’t tell which conversation it is in. At its free prompt, ask it once to use Connect. After that it can be woken again.",
   busy: "It isn’t at a free prompt.",
 };
 export const STOPPED = {

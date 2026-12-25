@@ -515,6 +515,13 @@ impl Store {
         if saved.trouble.as_ref().is_some_and(|t| t.file.as_ref().is_some_and(|f| gone.contains(f))) {
             saved.trouble = None;
         }
+        // Projects already open say it too.
+        for room in rooms.lock().values_mut() {
+            if room.trouble.as_ref().is_some_and(|t| t.file.as_ref().is_some_and(|f| gone.contains(f))) {
+                room.trouble = None;
+                room.changed();
+            }
+        }
         written.is_err() || stuck
     }
     pub(super) fn close(&self, rooms: &Rooms) {
