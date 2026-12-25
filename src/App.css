@@ -1769,9 +1769,14 @@ button {
   min-height: 0;
 }
 
+/* Aside, too: xterm stops drawing a terminal only when it is out of the
+ * window (its IntersectionObserver doesn't look at visibility), and hidden
+ * terminals drew every frame. Same size, still laid out, nothing unmounted;
+ * to the left, where no ancestor can scroll to it. */
 .tile-grid-host.hidden {
   visibility: hidden;
   pointer-events: none;
+  transform: translateX(-200vw);
 }
 
 /* v1.43.0 (Sidebar identity): identity chip — monogram / emoji / image.

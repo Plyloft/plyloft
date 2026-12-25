@@ -1920,11 +1920,18 @@ mod tests {
             ordinary_terminal.contains("pty?.resize(term.cols, term.rows)"),
             "v1.96.4 deliberately leaves ordinary tile resize behavior unchanged"
         );
-        // …and the guard is wired to the real resize, so a no-op guard fails.
-        assert!(
-            ordinary_terminal.contains("guardPty(ptyId, { write: ptyWrite, resize: ptyResize })"),
-            "the ordinary tile's guarded resize must still call ptyResize"
-        );
+        // …and the guard is wired to the real resize, so a no-op guard fails:
+        // through the sender that skips a size the PTY already has
+        // (lib/builderResize; what reaches the PTY: tileResize.test.tsx).
+        for wired in [
+            "gridSender((cols, rows) => ptyResize(ptyId ?? wantedId, cols, rows), spawned)",
+            "guardPty(ptyId, { write: ptyWrite, resize: (_id, cols, rows) => sendGrid(cols, rows) })",
+        ] {
+            assert!(
+                ordinary_terminal.contains(wired),
+                "the ordinary tile's guarded resize must still call ptyResize: {wired}"
+            );
+        }
         for forbidden in [
             "data-ply-intake-buffer-kind=",
             "data-ply-intake-cols=",

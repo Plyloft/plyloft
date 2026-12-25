@@ -906,7 +906,7 @@ Events: `plan://state` (the current exchange without its messages, the lanes' st
 
 - `chat://state` — `{workspaceId, cardId, vendor, status idle|starting|working|ready|stopped, reason?, attention?, usage, ptyId?}` — a card chat's state (part 1).
 - `chat://messages` — `{workspaceId, cardId, vendor, messages}` — added or changed chat messages, by `id` (streamed Codex text at most every 150 ms).
-- `pty://data` — `{id, data}` — every chunk read from a PTY's stdout.
+- `pty://data` — `{id, data, offset}` — every chunk read from a PTY's stdout. The window has one listener for it (`src/lib/ptyDataHub.ts`, behind `ipc.ts::onPtyData`): a packet is turned into bytes once and handed, synchronously and in order, only to the readers whose `wants` takes its id. `pty://exit` keeps one listener per reader (rare, nothing to convert).
 - `pty://exit` — `{id, code}`.
 - `fs://changed` — `{workspaceId, path, kind}` — file watcher.
 - `search://result` / `search://done` — streaming search.
@@ -1550,7 +1550,7 @@ All writes are atomic (tempfile + rename within the same parent dir). Schema add
 
 - **Resizable panel layout**, not draggable rearranging. `react-resizable-panels` uses shell-visibility-scoped `autoSaveId` values for size persistence.
 - **Workspaces "warm" lazily.** First activation stages its `NewWorkspaceShell` hosts; subsequent visits are instant. Quit kills all warmed PTYs.
-- **Terminal tiles don't unmount on mode/workspace switch.** Warmed tile-grid hosts stay mounted and use `visibility: hidden`; PTYs keep running in the background.
+- **Terminal tiles don't unmount on mode/workspace switch.** Warmed tile-grid hosts stay mounted and use `visibility: hidden`; PTYs keep running in the background. A hidden workspace's host is also moved out of the window at its own size (`.tile-grid-host.hidden`, App.css), so xterm stops drawing it; `src/lib/hiddenDraw.ts` holds the selection repaints xterm makes even then and draws the last output as the workspace is shown again, before the frame (images and command-block marks follow a frame later; measured by `scripts/perf/hidden-draw`).
 - **Agent runs survive workspace switches** the same way — the agent store updates per-workspace slices independently of which slice is currently rendered.
 - **Cmd-W never hides the window.** It's swallowed at the React layer when no editor tab is open, so power users can't accidentally lose their session.
 - **Editor is single-document at a time.** One CodeMirror EditorView per Code host lifetime; switching tabs swaps the document via Compartment reconfiguration. Its ref-owned container stays rendered so the EditorView never loses its DOM host.

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
@@ -68,6 +68,7 @@ import {
   codexStatusPanel,
   choiceMenuInView,
 } from "../lib/attention";
+import { compareClock } from "../lib/compareClock";
 import { useCompare } from "../store/compareStore";
 import { tileSwitching } from "../store/continueOnActions";
 import { comparePassNow } from "../store/compareActions";
@@ -75,7 +76,7 @@ import { effectiveCenterMode, useUi } from "../store/uiStore";
 import { MAIN_ACCOUNT_ID } from "../lib/claudeAccountNames";
 import { usagePromptClear, weeklyUsageWatcher } from "../lib/claudeWeeklyUsage";
 import { useClaudeAccounts } from "../store/claudeAccountsStore";
-import { codexResumePickerOpen, codexScreenFacts, liveScreenFacts, noteTileInput, registerTileScreen, registerTileSelection, screenShape, workStamp } from "../lib/tileScreen";
+import { codexResumePickerOpen, codexScreenFacts, liveScreenFacts, noteTileInput, registerTileScreen, registerTileSelection, screenShape } from "../lib/tileScreen";
 import { inputRowCells } from "../lib/inputRow";
 import { renameMayType } from "../lib/renameGate";
 import { DictationController } from "../lib/dictationController";
@@ -107,6 +108,8 @@ import {
   watchContentScroll,
 } from "../lib/screenChange";
 import { isWindows } from "../lib/platform";
+import { drawShown, holdHiddenDraws } from "../lib/hiddenDraw";
+import { gridSender } from "../lib/builderResize";
 import { guardPty, isPtyClosing, type GuardedPty } from "../lib/ptyGone";
 import { handleAltArrowKey, handleTerminalClipboardKey, terminalKeyAction } from "../lib/terminalKeys";
 import { terminalFormShortcut } from "../lib/shortcuts";
@@ -313,7 +316,7 @@ export function Terminal({
     // same rebaseline (Challenger, C1).
     themeReportsRef.current = trackThemeReports(term, isDarkTerminalTheme(theme), {
       onReport: () => {
-        rebaselineUntil = Date.now() + RESIZE_REBASELINE_MS;
+        openRebaseline();
         if (ptyId) useTiles.getState().noteResize(ptyId);
       },
     });
@@ -332,6 +335,7 @@ export function Terminal({
     });
     term.loadAddon(image);
     term.open(containerRef.current);
+    holdHiddenDraws(term);
     // SL-0 app tester: test-bridge builds read terminals from the buffer
     // (WebGL leaves no text in the DOM). Dropped from every other build.
     if (__PLY_TEST_BRIDGE__) testTerminals()?.add(term);
@@ -369,8 +373,14 @@ export function Terminal({
     // 1.177.0 Compare (walk round 4): the quiet clock Compare reads counts
     // only output that changed what the tile shows and was not its own
     // resize redraw — a focus change's re-sent modes, a repaint of the same
-    // screen, never restart it. Claude and Codex tiles only.
-    const compareWatch = screenTileId && cliVendorOf(vendorCmd) ? screenChangeTracker() : null;
+    // screen, never restart it. Claude and Codex tiles only, and only while
+    // Compare is on in the workspace: it reads the screen at every drawn
+    // batch. On Windows the tile's own stamp reads it anyway.
+    const compareClocks = screenTileId && cliVendorOf(vendorCmd) ? compareClock(() => screenRows(term).join("\n")) : null;
+    const keepCompareClocks = () => {
+      const on = byScreen || !workspaceId || useCompare.getState().byWorkspace[workspaceId]?.on === true;
+      compareClocks?.keep(on, lastDataStamp);
+    };
     // Scrolled while a batch was parsed: real output even when the screen it
     // leaves reads as before (the same line printed again and again).
     // Reset as each batch is handed to xterm, so a wheel scroll between
@@ -383,14 +393,10 @@ export function Terminal({
       term.write(data, () => {
         const scrolled = scrolledInBatch;
         scrolledInBatch = false;
-        if (compareWatch && ptyId) {
-          const drawnAt = Date.now();
-          const changed = compareWatch.changed(screenRows(term).join("\n"), scrolled);
-          lastWorkStamp = workStamp(lastWorkStamp, drawnAt, changed, rebaselineUntil, sizeChangedAt);
-          // Round 8: drawn and changed, redraws included (Compare's echo check).
-          if (changed) lastDrawnStamp = drawnAt;
-        }
-        if (byScreen && ptyId && screenWatch.changed(screenRows(term).join("\n"), scrolled)) {
+        // One read of the screen for both.
+        const screen = ptyId && (byScreen || compareClocks?.keeping()) ? screenRows(term).join("\n") : null;
+        if (screen !== null) compareClocks?.drew({ at: Date.now(), screen, scrolled, rebaselineUntil, sizeChangedAt });
+        if (byScreen && ptyId && screen !== null && screenWatch.changed(screen, scrolled)) {
           useTiles.getState().markOutput(ptyId);
           // A shell's readiness counts the same output: PowerShell under
           // ConPTY has no PTY probe and no command blocks, so output quiet
@@ -607,10 +613,8 @@ export function Terminal({
     };
     // 1.177.0 Compare: the screen now, read on demand (never stored).
     let lastDataStamp = 0;
-    // Review H1: the last output that was not this tile's own resize redraw.
-    let lastWorkStamp = 0;
-    // Round 8 (review M1): the last batch xterm drew that changed the screen.
-    let lastDrawnStamp = 0;
+    keepCompareClocks();
+    const unsubCompare = compareClocks ? useCompare.subscribe(keepCompareClocks) : null;
     const unregisterScreen =
       screenTileId && vendor
         ? registerTileScreen(screenTileId, () => {
@@ -622,8 +626,8 @@ export function Terminal({
                 !usageBlocked(readinessProbe(vendor, rows)),
               overlay: vendor === "codex" && codexOverlayOpen(settledTail(rows, 20).join("\n")),
               lastOutputAt: lastDataStamp > 0 ? lastDataStamp : null,
-              lastWorkOutputAt: lastWorkStamp > 0 ? lastWorkStamp : null,
-              lastDrawnAt: lastDrawnStamp > 0 ? lastDrawnStamp : null,
+              lastWorkOutputAt: compareClocks?.workAt(lastDataStamp) ?? null,
+              lastDrawnAt: compareClocks?.drawnAt() ?? null,
               lastInputAt,
               holds: (text) => (vendor === "codex" ? codexComposerHoldsPaste(settledTail(rows, 20).join("\n"), text) : null),
               shape: screenShape(rows),
@@ -801,6 +805,14 @@ export function Terminal({
     /** When this tile last refitted while its header read Ready: its late
      *  repaint settles (B3 walk). 0: never, or it was working. */
     let refitAt = 0;
+    /** The header didn't read Ready when the last redraw window opened. */
+    let workingAtRedraw = false;
+    const openRebaseline = () => {
+      const now = Date.now();
+      // The rule of tileHeaderStatus.
+      workingAtRedraw = scanMemory.lastVerdict === false || now - scanMemory.activityAt < READY_QUIET_MS;
+      rebaselineUntil = now + RESIZE_REBASELINE_MS;
+    };
     const scanReadiness = async () => {
       const id = ptyId;
       if (!id || !readinessKind) return;
@@ -851,6 +863,7 @@ export function Terminal({
           windowMs: RESIZE_REBASELINE_MS,
         }),
         settling: refitAt > 0 && scannedAt < refitAt + RESIZE_SETTLE_MS,
+        working: workingAtRedraw,
         now: scannedAt,
         // B3: a Claude or Codex screen's verdict, not output quiet — but a
         // turn it shows running still counts its output.
@@ -1002,9 +1015,7 @@ export function Terminal({
         // CLI's last words and its exit all reach this tile. Under the id
         // asked for until the spawn returns, then the one it returned (the
         // same, from this backend).
-        unlistenData = await onPtyData((eventId, data) => {
-          if (eventId === (ptyId ?? wantedId)) gate.push({ kind: "data", data });
-        });
+        unlistenData = await onPtyData((_id, data) => gate.push({ kind: "data", data }), (id) => id === (ptyId ?? wantedId));
         unlistenExit = await onPtyExit((eventId, code) => {
           if (eventId === (ptyId ?? wantedId)) gate.push({ kind: "exit", code });
         });
@@ -1019,13 +1030,13 @@ export function Terminal({
           return;
         }
         spawnAt = Date.now();
+        const spawned = { cols: term.cols, rows: term.rows };
         ptyId = await ptySpawn({
           cmd,
           args,
           cwd: cwd ?? null,
           workspaceId: workspaceId ?? null,
-          cols: term.cols,
-          rows: term.rows,
+          ...spawned,
           tryTarget: tryTarget ?? null,
           cli: cli ?? null,
           id: wantedId,
@@ -1039,7 +1050,9 @@ export function Terminal({
         ptyIdRef.current = ptyId;
         // Closing the tile kills the PTY before the xterm unmounts: its blur
         // and the grid's reflow must not reach a gone session (lib/ptyGone).
-        if (ptyId) pty = guardPty(ptyId, { write: ptyWrite, resize: ptyResize });
+        // A size the PTY has already isn't sent again (`lib/builderResize`).
+        const sendGrid = gridSender((cols, rows) => ptyResize(ptyId ?? wantedId, cols, rows), spawned);
+        if (ptyId) pty = guardPty(ptyId, { write: ptyWrite, resize: (_id, cols, rows) => sendGrid(cols, rows) });
         if (onPtyId && ptyId) onPtyId(ptyId);
         // GH #70: a shell already idle at its prompt is judged by the
         // foreground probe, whatever it printed (now never lost: R7).
@@ -1097,19 +1110,16 @@ export function Terminal({
 
         const refit = () => {
           try {
-            rebaselineUntil = Date.now() + RESIZE_REBASELINE_MS;
+            openRebaseline();
             // …and for the silence clock: a waiting session stays waiting
             // through the TUI's redraw (lib/attention outputRestartsSilence).
             if (ptyId) useTiles.getState().noteResize(ptyId);
             // B3 walk: every other tile resized in the same layout change
             // keeps rebaselining through this refit's window.
             noteLayoutRefit();
-            // Armed only on a tile whose header reads Ready now (the rule of
-            // tileHeaderStatus): a starting or working tile keeps counting.
-            refitAt =
-              scanMemory.lastVerdict !== false && Date.now() - scanMemory.activityAt >= READY_QUIET_MS
-                ? Date.now()
-                : 0;
+            // Armed only on a tile whose header reads Ready now: a starting
+            // or working tile keeps counting.
+            refitAt = workingAtRedraw ? 0 : Date.now();
             const before = [term.cols, term.rows];
             fit.fit();
             if (term.cols !== before[0] || term.rows !== before[1]) sizeChangedAt = Date.now();
@@ -1168,6 +1178,7 @@ export function Terminal({
       dictation?.dispose();
       unregisterScreen?.();
       unregisterSelection?.();
+      unsubCompare?.();
       term.textarea?.removeEventListener("blur", onDictationBlur);
       if (promptBoxTimer) clearTimeout(promptBoxTimer);
       unsubPendingRename();
@@ -1197,6 +1208,14 @@ export function Terminal({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cmd, JSON.stringify(args), cwd]);
+
+  // The workspace is back in view: what was printed while it was hidden is
+  // drawn before the frame, by the DOM renderer a hidden terminal has (images
+  // and command-block marks follow a frame later). Not for Terminals shown
+  // after another mode: there WebGL stays loaded, and draws a frame late.
+  useLayoutEffect(() => {
+    if (termInst && wsActive) drawShown(termInst);
+  }, [termInst, wsActive]);
 
   // v1.63.0: GPU renderer, active workspace only. Loading the WebGL addon on
   // every warmed-hidden terminal would blow past the browser's ~16 WebGL

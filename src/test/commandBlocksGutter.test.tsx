@@ -22,6 +22,7 @@ vi.mock("@xterm/xterm", () => {
     options: Record<string, unknown> = {};
     buffer = { active: { baseY: 0, length: 0, type: "normal", getLine: () => undefined } };
     constructor() {
+      fitState.term = this;
       return new Proxy(this, {
         get(target, prop, receiver) {
           if (prop in target) return Reflect.get(target, prop, receiver);
@@ -37,11 +38,13 @@ vi.mock("@xterm/xterm", () => {
   return { Terminal: FakeTerm };
 });
 // What the fit addon would propose now (null: nothing), and each fit().
-const fitState = vi.hoisted(() => ({ proposed: null as { cols: number; rows: number } | null, fits: 0, webgl: 0 }));
+const fitState = vi.hoisted(() => ({ proposed: null as { cols: number; rows: number } | null, fits: 0, webgl: 0, term: null as { cols: number; rows: number } | null }));
 vi.mock("@xterm/addon-fit", () => ({
   FitAddon: class {
     fit() {
       fitState.fits++;
+      // As the real one: the terminal takes the size (once it is shown).
+      if (fitState.webgl && fitState.term && fitState.proposed) Object.assign(fitState.term, fitState.proposed);
     }
     dispose() {}
     proposeDimensions() {
@@ -179,7 +182,7 @@ describe("the shell tile's gutter", () => {
     const resizesBefore = view.tauri.callsOf("pty_resize").length;
     await waitFor(() => expect(fitState.webgl).toBe(1), { timeout: 2000 });
     await waitFor(() => expect(fitState.fits).toBeGreaterThan(fitsBefore));
-    expect(view.tauri.callsOf("pty_resize").length).toBeGreaterThan(resizesBefore);
+    expect(view.tauri.callsOf("pty_resize").slice(resizesBefore).map((c) => c.args)).toEqual([{ id: "pty-1", cols: 125, rows: 3 }]);
     view.unmount();
     fitState.proposed = null;
   });

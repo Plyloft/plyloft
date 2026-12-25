@@ -112,10 +112,10 @@ export function ChatTerminal({
 
     (async () => {
       try {
-        const offData = await onPtyData((id, data, offset) => {
-          if (cancelled || id !== ptyId) return;
-          join.live({ data, offset });
-        });
+        const offData = await onPtyData(
+          (_id, data, offset) => join.live({ data, offset }),
+          (id) => !cancelled && id === ptyId,
+        );
         if (cancelled) return offData();
         unlistenData = offData;
         const offExit = await onPtyExit((id) => {
