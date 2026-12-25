@@ -674,6 +674,14 @@ export function Terminal({
       // The start screen has no menu over it: `/new`'s own picker is gone.
       if (f.start && tile?.menuInView) useTiles.getState().markMenu(id, false);
     };
+    /** A question or a numbered menu on these rows (Codex's /status panel, a
+     *  menu too, is told apart by the settled scan). */
+    const menuDrawn = (visibleRows: string[]): boolean => {
+      if (!vendor) return false;
+      const tail = settledTail(visibleRows, PROMPT_BOX_TAIL_ROWS).join("\n");
+      return decisionMatcherFor(vendor)(tail) || choiceMenuInView(vendor, tail)
+        || (vendor === "codex" && codexResumePickerOpen(visibleRows));
+    };
     const schedulePromptBoxScan = (delay = PROMPT_BOX_SETTLE_MS) => {
       if (promptBoxTimer) clearTimeout(promptBoxTimer);
       promptBoxTimer = setTimeout(() => {
@@ -698,9 +706,7 @@ export function Terminal({
         // may read "Your turn"), kept on the tile for the relay bar's line.
         if (vendor) {
           const localStatus = vendor === "codex" && codexStatusPanel(visibleRows.join("\n"));
-          const menu = localStatus || decisionMatcherFor(vendor)(tail) || choiceMenuInView(vendor, tail)
-            || (vendor === "codex" && codexResumePickerOpen(visibleRows));
-          useTiles.getState().markMenu(ptyId, menu, localStatus);
+          useTiles.getState().markMenu(ptyId, localStatus || menuDrawn(visibleRows), localStatus);
         }
         // 1.177.0 Compare: a Codex tile whose buffer is back at its start
         // screen after a turn was on it started a new conversation (`/new`).
@@ -832,13 +838,22 @@ export function Terminal({
       workingAtRedraw = scanMemory.lastVerdict === false || now - scanMemory.activityAt < READY_QUIET_MS;
       rebaselineUntil = now + RESIZE_REBASELINE_MS;
     };
+    /** On the rows of the last re-read, a menu of any kind. */
+    let menuOnRows = true;
     const recheckQuestion = questionRecheck<TileQuestion>({
       shown: () => (ptyId ? useTiles.getState().getTileByPtyId(ptyId)?.question ?? null : null),
       read: async (screen) => {
+        const visibleRows = screenRows(term);
+        menuOnRows = menuDrawn(visibleRows) || (vendor === "codex" && codexStatusPanel(visibleRows.join("\n")));
         const decision = vendor != null && decisionMatcherFor(vendor)(screen.split("\n").slice(-PROMPT_BOX_TAIL_ROWS).join("\n"));
         return (await tileScreenBlock(screen)) ?? (decision ? { kind: "decision" } : null);
       },
-      set: (now) => { if (ptyId && !cancelled) useTiles.getState().markQuestion(ptyId, now?.kind ?? null, now?.resetsAt ?? null); },
+      set: (now) => {
+        if (!ptyId || cancelled) return;
+        useTiles.getState().markQuestion(ptyId, now?.kind ?? null, now?.resetsAt ?? null);
+        // Its menu went with it, unless another is drawn.
+        if (!now && !menuOnRows) useTiles.getState().markMenu(ptyId, false);
+      },
     });
     const scanReadiness = async () => {
       const id = ptyId;
