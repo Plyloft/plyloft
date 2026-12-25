@@ -1,4 +1,7 @@
 import { goToNextWaiting, NEXT_WAITING } from "../store/nextWaiting";
+import { findCards, findSessions, LEADS_BY, type FoundCard } from "../lib/paletteFinds";
+import { openWaitingSession } from "../store/openWaitingSession";
+import { usePaletteFinds } from "./usePaletteFinds";
 import { useCompare } from "../store/compareStore";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { checkForUpdates } from "./tutorial/HelpMenu";
@@ -67,6 +70,7 @@ const FILES_IN_COMMANDS = 5;
 /** QoL 1.168 (block 10, C6): how many of the workspace's cards the Commands
  *  scope shows under a query, by title or #issue. */
 const CARDS_IN_COMMANDS = 5;
+const SESSIONS_IN_COMMANDS = 5;
 const NO_CARDS: KanbanCard[] = [];
 
 type Command = {
@@ -638,6 +642,15 @@ export function CommandPalette({
     wantFiles,
   );
 
+  const activeCards = useMemo<FoundCard[]>(
+    () =>
+      boardCards
+        .filter((c) => !c.archived)
+        .map((c) => ({ workspaceId: c.workspaceId, id: c.id, title: c.title, issue: c.ghIssueNumber ?? null })),
+    [boardCards],
+  );
+  const finds = usePaletteFinds(open && scope === "commands" && query.trim() !== "", activeWorkspaceId);
+
   const commandMatches = useMemo(() => {
     if (!open) return [];
     if (
@@ -758,24 +771,14 @@ export function CommandPalette({
     });
     const q = query.trim();
     if (q && !hiddenSelfCheckCommandVisible(query)) {
+      const bestCommand = commandMatches.find((m) => (m.cmd as Command).group !== "Settings")?.score;
       // QoL 1.168 (block 10, C6): cards by title, or by "#42".
       if (wsId) {
-        const issue = /^#?(\d+)$/.exec(q)?.[1];
-        const found: { card: KanbanCard; score: number }[] = [];
-        for (const card of boardCards) {
-          if (card.archived) continue;
-          if (issue && String(card.ghIssueNumber ?? "") === issue) {
-            found.push({ card, score: Number.MAX_SAFE_INTEGER });
-            continue;
-          }
-          const score = fuzzyScore(q, card.title);
-          if (score != null) found.push({ card, score });
-        }
-        found.sort((a, b) => b.score - a.score);
-        const cardItems = found.slice(0, CARDS_IN_COMMANDS).map(({ card }) => ({
+        const found = findCards(q, activeCards, CARDS_IN_COMMANDS);
+        const cardItems = found.map(({ item: card }) => ({
             id: `card:${card.id}`,
             label: card.title,
-            hint: card.ghIssueNumber != null ? `#${card.ghIssueNumber}` : undefined,
+            hint: card.issue != null ? `#${card.issue}` : undefined,
             icon: "board" as IconName,
             section: "Cards",
             run: () => useUi.getState().selectCard(wsId, card.id),
@@ -783,13 +786,46 @@ export function CommandPalette({
         // Block 10 Mac walk: a card whose title matches better than every
         // command heads the list, so Enter opens it (the settings and the
         // file search come after commands anyway).
-        const bestCommand = commandMatches.find((m) => (m.cmd as Command).group !== "Settings")?.score;
         if (found.length > 0 && (bestCommand === undefined || found[0].score >= bestCommand)) {
           out.unshift(...cardItems);
         } else {
           out.push(...cardItems);
         }
       }
+      // 1.186.0: open sessions by name, and the other projects' cards. Before
+      // the commands only when they match clearly better.
+      const nameOf = (id: string) => workspaces.find((w) => w.id === id)?.name ?? "";
+      const sessions = findSessions(q, finds.sessions, SESSIONS_IN_COMMANDS);
+      const elsewhere = findCards(q, finds.otherCards, CARDS_IN_COMMANDS);
+      const place = (score: number | undefined, items: Command[]) => {
+        if (score !== undefined && (bestCommand === undefined || score >= bestCommand + LEADS_BY)) out.unshift(...items);
+        else out.push(...items);
+      };
+      place(
+        elsewhere[0]?.score,
+        elsewhere.map(({ item: card }) => ({
+          id: `card:${card.workspaceId}:${card.id}`,
+          label: card.title,
+          hint: card.issue != null ? `${nameOf(card.workspaceId)} · #${card.issue}` : nameOf(card.workspaceId),
+          icon: "board",
+          section: "Cards in other projects",
+          run: () => {
+            void setActiveWorkspace(card.workspaceId);
+            useUi.getState().selectCard(card.workspaceId, card.id);
+          },
+        })),
+      );
+      place(
+        sessions[0]?.score,
+        sessions.map(({ item: s }) => ({
+          id: `session:${s.id}`,
+          label: s.name,
+          hint: `${s.target.kind === "card" ? `${s.agent}, on its card` : s.agent} · ${nameOf(s.workspaceId)}`,
+          icon: s.target.kind === "card" ? "builder" : "terminals",
+          section: "Open sessions",
+          run: () => openWaitingSession({ workspaceId: s.workspaceId, target: s.target }),
+        })),
+      );
       out.push(...files.matches.slice(0, FILES_IN_COMMANDS).map(fileItem));
       if (wsId) {
         out.push({
@@ -814,7 +850,7 @@ export function CommandPalette({
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, scope, commandMatches, files.matches, query, activeWorkspaceId, activeWs, boardCards]);
+  }, [open, scope, commandMatches, files.matches, query, activeWorkspaceId, activeWs, activeCards, finds, workspaces]);
 
   const listed = scope === "commands" || scope === "files";
 
