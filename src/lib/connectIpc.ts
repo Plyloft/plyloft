@@ -45,7 +45,43 @@ export interface Edge {
   tasksTo?: string | null;
 }
 
+/** Who else worked in a folder. `sameAs` are chats of this room. */
+export interface SharedFolder {
+  sharingKnown: boolean;
+  sameAs: string[];
+  others: number;
+}
+
+/** What Plyloft read with git in the folder a chat was opened in, now. */
+export interface ChatFacts extends SharedFolder {
+  folder: string;
+  /** Null: not known. */
+  git: boolean | null;
+  branch: string | null;
+  commit: string | null;
+  /** Files not committed yet. */
+  changed: number | null;
+}
+
+/** The same folder, compared with what it was when the chat got the task. */
+export interface TaskFacts extends SharedFolder {
+  folder: string;
+  branch: string | null;
+  commit: string | null;
+  change: "none" | "seen" | "unknown";
+  files: number | null;
+}
+
+export interface TeamFacts {
+  chats: Record<string, ChatFacts>;
+  tasks: Record<string, TaskFacts>;
+}
+
 export interface Item {
+  /** Read by Plyloft when the chat reported the end of a task. */
+  facts?: TaskFacts | null;
+  /** When the chat took the task. */
+  receivedAt?: number | null;
   topic?: string | null;
   reason?: string | null;
   evidence?: { rule: Requirement; state: "pending" | "verified" | "failed" | "different" | "unknown"; checked: number }[];
@@ -76,9 +112,13 @@ export interface RestoreOffer {
   target?: { id: string } | null;
   id: string;
   source: string;
-  /** The source was an orchestrator or a link carried tasks. Not restored. */
-  team?: boolean;
-  links: { requirements?: Requirement[]; id: string; counterpart: string; outgoing: boolean; both: boolean; topic: string }[];
+  /** The source was the orchestrator, and the role typed for it. Restored
+   *  only with the press that says so. */
+  orchestrator?: boolean;
+  role?: string | null;
+  links: { requirements?: Requirement[]; id: string; counterpart: string; outgoing: boolean; both: boolean; topic: string;
+    /** Who took tasks: the other chat, or the one that moved. */
+    tasks?: "counterpart" | "chat" | null }[];
 }
 
 /** The links saved before the last quit, while the person decides. */
@@ -120,7 +160,7 @@ export type ConnectAction =
   | { op: "role"; id: string; role: string | null }
   | { op: "retireCodex"; id: string; pty: string }
   | { op: "rememberLinks"; pty: string; to: string | null }
-  | { op: "restoreLinks"; id: string; target: string }
+  | { op: "restoreLinks"; id: string; target: string; team?: boolean }
   | { op: "dismissRestore"; id: string }
   | { op: "standby"; id: string; enabled: boolean }
   | { op: "wake"; id: string; enabled: boolean }
@@ -156,6 +196,8 @@ export function connectControl(workspaceId: string, action: ConnectAction | Stat
   return invoke<ConnectState | null>("connect_control", { workspaceId, action, version });
 }
 
+/** Folders read off the window's thread. Asked only while a team is shown. */
+export const connectTeamFacts = (workspaceId: string) => invoke<TeamFacts>("connect_team_facts", { workspaceId });
 
 export function linkPaused(state: ConnectState, edge: Edge) {
   return state.paused || edge.paused ||

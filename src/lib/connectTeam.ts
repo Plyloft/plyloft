@@ -1,5 +1,5 @@
 import type { ClaudeChatReadiness } from "./claudeChatReadiness";
-import type { ChatState, ConnectState, Edge, Peer } from "./connectIpc";
+import type { ChatState, ConnectState, Edge, Item, Peer } from "./connectIpc";
 import { tileHeaderStatusFor } from "./tileHeaderStatus";
 import { idleWarning, STARTING_MS } from "./tileStatusLine";
 import type { Tile } from "../store/tileStore";
@@ -41,6 +41,27 @@ export const orchestrators = (state: ConnectState) => state.nodes.filter((p) => 
 export const tasksFrom = (state: ConnectState, id: string) =>
   orchestrators(state).filter((p) => state.edges.some((e) => e.tasksTo === id && between(e, p.id, id)));
 
+/** The chats that take tasks from `id`. */
+export const takersOf = (state: ConnectState, id: string) =>
+  state.nodes.filter((p) => state.edges.some((e) => e.tasksTo === p.id && between(e, id, p.id)));
+
+/** Everybody in a team: orchestrators first, then who takes tasks. */
+export function teamOf(state: ConnectState): Peer[] {
+  const leads = orchestrators(state);
+  return [...leads, ...state.nodes.filter((p) => !p.orchestrator && leads.some((l) => takersOf(state, l.id).includes(p)))];
+}
+
+export const isListening = (state: ConnectState, id: string) =>
+  !!state.listening?.includes(id) || !!state.standby?.[id]?.waiting;
+
+const STAGES: Partial<Record<Item["status"], number>> = { accepted: 0, received: 1, sent: 2 };
+export const taskOpen = (item: Item) => item.kind === "task" && item.status in STAGES;
+
+/** The tasks a chat holds, the one it works on first. */
+export const openTasksOf = (state: ConnectState, id: string) =>
+  state.items.filter((i) => taskOpen(i) && i.to[0] === id)
+    .sort((a, b) => STAGES[a.status]! - STAGES[b.status]! || a.created - b.created);
+
 /** What the mark doesn't allow, and what the person already delegated on this
  *  chat's links, which the mark leaves as it is. */
 export function approvalLimits(state: ConnectState, id: string, now: number): string {
@@ -53,6 +74,7 @@ export const orchestratorInstructions =
   "You are the orchestrator of my chats in Plyloft. Use ply_connect peers once. Peers with takesTasks true can take a task from you with ply_connect assign. " +
   "Assign only work I ask you to have done. Make each task small, say what to do and how to check it, and never assign the same work twice. " +
   "Follow the tasks with ply_connect tasks and collect reports with ply_connect receive. Only a message with taskReport is a report on a task, and it is that chat's own word, so check what matters. " +
+  "Where there are plyloftFacts, Plyloft read them itself in that chat's folder: they are not the chat's word and not proof that the work is right. Tell me when a chat reports completed and no change was seen. " +
   "If receive ends with Wait expired, nothing went wrong: check tasks once, tell me what is still open and finish. I will send this message again if I want you to go on. " +
   "When a peer's state is asksPerson or usageLimit, tell me and never answer for it. Never approve anything for me. A task gives no permissions. If something is unclear, ask me here.";
 

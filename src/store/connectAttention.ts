@@ -2,17 +2,41 @@ import { create } from "zustand";
 import { exchangeWaits, summarizeWaits } from "../lib/connectActivity";
 import type { Item } from "../lib/connectIpc";
 import type { WaitingSession } from "../lib/needsYou";
+import { reported, reportedAt } from "./connectReports";
 
 export const CONNECT_DELAY = 10 * 60_000;
 type Row = WaitingSession & { connect: NonNullable<WaitingSession["connect"]> };
 type PeerLabel = { tileId: string; label: string; provider: string };
 
+const REPORTS: Partial<Record<Item["status"], string>> = {
+  completed: "Reported completed",
+  blocked: "Reported blocked",
+  declined: "Task declined",
+};
+
 // One row per exchange, even when several reviewers owe an answer.
 // Keep message bodies, revisions, reviews and account details out of the store.
-export function connectRows(ws: string, items: Item[], peers: Map<string, PeerLabel>, now: number): Row[] {
+export function connectRows(ws: string, items: Item[], peers: Map<string, PeerLabel>, now: number,
+  seen: ReadonlySet<string> = new Set()): Row[] {
   const rows: Row[] = [];
   for (const item of items) {
     const sender = peers.get(item.from);
+    if (reported(item)) {
+      // A report waits until the person opens it. It has no deadline, and
+      // the chat that made it may be gone.
+      const worker = peers.get(item.to[0]);
+      if (!sender || seen.has(item.id)) continue;
+      rows.push({
+        id: "connect:" + item.id,
+        workspaceId: ws,
+        agent: (worker ?? sender).provider === "Claude" ? "Claude" : "Codex",
+        where: (worker?.label ?? "A chat closed since") + " → " + sender.label,
+        since: reportedAt(item),
+        target: { kind: "tile", tileId: (worker ?? sender).tileId },
+        connect: { request: item.id, label: REPORTS[item.status]!, deadline: Number.MAX_SAFE_INTEGER },
+      });
+      continue;
+    }
     const deadline = item.deadline ?? item.created + 35 * 60_000;
     if (!sender || now < item.created || now >= deadline || item.to.some((p) => !peers.has(p))) continue;
     if (item.status !== "manual" && now - item.created < CONNECT_DELAY) continue;

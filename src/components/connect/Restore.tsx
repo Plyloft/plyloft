@@ -121,15 +121,19 @@ export function ConnectRestore({ ws, state, tiles, nodes, act, busy }: Props) {
     // disappearing before the next room refresh hides this offer meanwhile.
     const preview = offer.links.map((link) => ({ link, counterpart: nodes.find((n) => n.id === link.counterpart) }));
     if (preview.some(({ counterpart }) => !counterpart || counterpart.paused)) return null;
+    const team = offer.orchestrator || offer.role || offer.links.some((l) => l.tasks);
     const waiting = peer.pending_resume === true || !!target.attention || !!target.opening;
     return (
       <section key={offer.id} className="ux-connect-restore" aria-label="Previous links">
         <div className="ux-connect-restore-head">
           <strong>Restore previous links?</strong>
           <div className="ux-connect-restore-actions">
+            {team && <CBtn tone="strong" disabled={busy || waiting} onClick={async () => {
+              if (await act({ op: "restoreLinks", id: offer.id, target: peer.id, team: true })) forget(tile.id);
+            }}>Restore links, role and tasks</CBtn>}
             <CBtn disabled={busy || waiting} onClick={async () => {
               if (await act({ op: "restoreLinks", id: offer.id, target: peer.id })) forget(tile.id);
-            }}>Restore links</CBtn>
+            }}>{team ? "Links only" : "Restore links"}</CBtn>
             <CBtn tone="quiet" disabled={busy} onClick={async () => {
               if (await act({ op: "dismissRestore", id: offer.id })) forget(tile.id);
             }}>Dismiss</CBtn>
@@ -142,12 +146,18 @@ export function ConnectRestore({ ws, state, tiles, nodes, act, busy }: Props) {
             return <li key={link.id}>
               <span>{first} {link.both ? "↔" : "→"} {second}</span>
               <span className="ux-connect-restore-topic">{link.topic}</span>
+              {link.tasks && <span className="ux-connect-restore-topic">{link.tasks === "chat"
+                ? `${sessionName(target)} takes tasks from ${sessionName(counterpart!)}`
+                : `${sessionName(counterpart!)} takes tasks from ${sessionName(target)}`}</span>}
               {link.requirements?.map((rule,i) => <span className="ux-connect-restore-topic" key={i}>GitHub · {describeRule(rule)}</span>)}
             </li>;
           })}
         </ul>
         <span className="ux-connect-restore-note">The links start with manual decisions and no wake permission. Earlier requests and decisions remain closed.</span>
-        {offer.team && <span className="ux-connect-restore-note">The orchestrator role and who takes tasks don’t follow. Choose them again in the chat’s details.</span>}
+        {team && <span className="ux-connect-restore-note">
+          {[offer.orchestrator && "Orchestrator", offer.role && `Role: ${offer.role}`].filter(Boolean).map((w) => `${w}. `)}
+          Who takes tasks and the role come back only with that press. Earlier tasks stay closed. Send the chat its message again to go on.
+        </span>}
         {waiting && <span className="ux-connect-restore-note">Wait for Claude to finish opening the conversation, or ask it to list its Connect peers.</span>}
       </section>
     );

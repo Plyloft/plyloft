@@ -857,6 +857,54 @@ section.ux-connect-team {
 .ux-connect-team-chats > li > * + * {
   margin-inline-start: var(--space-lg);
 }
+.ux-connect-team-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ux-connect-team-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6.5rem;
+  align-items: start;
+  gap: var(--space-sm);
+  padding-block: var(--space-sm);
+  overflow-wrap: anywhere;
+}
+.ux-connect-team-row + .ux-connect-team-row {
+  border-top: 1px solid var(--border);
+}
+.ux-connect-team-row > :first-child {
+  display: grid;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+.ux-connect-team-row p,
+.ux-connect-team-start p {
+  margin: 0;
+}
+.ux-connect-team-row small,
+.ux-connect-team-facts {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.ux-connect-team-row > button {
+  width: 100%;
+  justify-content: center;
+}
+.ux-connect-team-task {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.ux-connect-team-facts {
+  display: grid;
+}
+.ux-connect-team-start {
+  display: grid;
+  gap: var(--space-sm);
+  margin-top: var(--space-sm);
+}
 .ux-connect-team-offer {
   display: flex;
   flex-wrap: wrap;

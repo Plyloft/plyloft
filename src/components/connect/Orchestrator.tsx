@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ConnectAction, ConnectState } from "../../lib/connectIpc";
-import { approvalLimits, between, canJoinTeam, orchestratorInstructions, orchestrators, taskInstructions, tasksFrom } from "../../lib/connectTeam";
+import { approvalLimits, between, canJoinTeam, orchestrators, taskInstructions, tasksFrom } from "../../lib/connectTeam";
 import { isWindows } from "../../lib/platform";
 import { CopyButton } from "../CopyButton";
 import { CBtn, CheckLine, TextField } from "../ux";
 import type { GraphNode } from "./Graph";
+import { StartTeam, WAIT } from "./StartTeam";
 
 type Peer = ConnectState["nodes"][number];
 type Props = {
@@ -16,10 +17,10 @@ type Props = {
   onSelect: (id: string) => void;
   onFocus: (ids: string[]) => void;
 };
-type Choice = { link: boolean; tasks: boolean };
+/** Ticked: linked, and takes tasks. */
+type Choice = boolean;
 
 const LIMIT = 16;
-const WAIT = "After 35 minutes with nothing new a chat stops listening. Send its message again to restart it.";
 const chatName = (nodes: GraphNode[], id: string) => {
   const node = nodes.find((n) => n.id === id);
   if (!node) return "Former session";
@@ -35,14 +36,14 @@ function TeamStep({ peer, state, nodes, busy, act, done }: Omit<Props, "onSelect
   const [choices, setChoices] = useState<Record<string, Choice>>({});
   const rows = state.nodes.filter((p) => p.id !== peer.id && canJoinTeam(p)).map((p) => {
     const edge = state.edges.find((e) => between(e, peer.id, p.id));
-    const before = { link: !!edge, tasks: edge?.tasksTo === p.id };
-    const now = choices[p.id] ?? before;
-    return { p, edge, before, link: !!edge || now.link, tasks: now.tasks && (!edge || edge.both) };
+    const before = edge?.tasksTo === p.id;
+    const tasks = (choices[p.id] ?? before) && (!edge || edge.both);
+    return { p, edge, before, tasks, link: !!edge || tasks };
   });
   const left = state.nodes.filter((p) => p.id !== peer.id && !canJoinTeam(p));
   const chosen = rows.filter((r) => r.link);
   const added = chosen.filter((r) => !r.edge).length;
-  const stopped = rows.filter((r) => r.before.tasks && !r.tasks).map((r) => r.p.id);
+  const stopped = rows.filter((r) => r.before && !r.tasks).map((r) => r.p.id);
   const cancelled = state.items.filter((i) => i.kind === "task" && i.from === peer.id && stopped.includes(i.to[0]) &&
     ["sent", "received", "accepted"].includes(i.status)).length;
   // A task route runs one way. Taking tasks from here ends the other one.
@@ -66,40 +67,31 @@ function TeamStep({ peer, state, nodes, busy, act, done }: Omit<Props, "onSelect
       })) done();
     }}>
       <p className="ux-connect-panel-hint">
-        Choose the chats to link. New links are two-way and you still decide after reviews.
-        A chat takes tasks only if you tick it here and send it the setup message.
+        Tick the chats that take tasks. Each gets a two-way link if it has none, and you still decide after reviews.
+        A chat starts taking tasks only when you send it the message shown next.
       </p>
-      <ul className="ux-connect-team-chats" aria-label="Chats to link">
-        {rows.map(({ p, edge, link, tasks }) => {
-          const name = chatName(nodes, p.id);
-          return (
-            <li key={p.id}>
-              <CheckLine checked={link} disabled={!!edge || (!link && chosen.length >= LIMIT)}
-                hint={edge ? "Already linked" : p.provider}
-                onChange={(on) => change(p.id, { link: on, tasks: on && tasks })}>
-                {name}
-              </CheckLine>
-              {link && (
-                <CheckLine checked={tasks} disabled={edge && !edge.both} label={`${name} takes tasks`}
-                  hint={edge && !edge.both ? "One-way link. Make it two-way with Edit rules first." : undefined}
-                  onChange={(on) => change(p.id, { link: true, tasks: on })}>
-                  Takes tasks
-                </CheckLine>
-              )}
-            </li>
-          );
-        })}
+      <ul className="ux-connect-team-chats" aria-label="Chats that take tasks">
+        {rows.map(({ p, edge, link, tasks }) => (
+          <li key={p.id}>
+            <CheckLine checked={tasks} disabled={edge ? !edge.both : !link && chosen.length >= LIMIT}
+              hint={!edge ? p.provider : edge.both ? `${p.provider} · Already linked` : "One-way link. Make it two-way with Edit rules first."}
+              onChange={(on) => change(p.id, on)}>
+              {chatName(nodes, p.id)}
+            </CheckLine>
+          </li>
+        ))}
       </ul>
       {!rows.length && <p className="ux-connect-panel-hint">No other chat has Connect tools yet. You can link chats later.</p>}
       {left.length > 0 && (
         <p className="ux-connect-panel-hint">Not available now: {list(left.map((p) => chatName(nodes, p.id)))}.</p>
       )}
       {added > 0 && (
-        <>
+        <details className="ux-connect-panel-help" open={tooLong || !topic.trim() || undefined}>
+          <summary>Topic · {topic.trim() || "none yet"}</summary>
           <label htmlFor={field}>Topic of the new links</label>
           <TextField id={field} wide value={topic} maxLength={180} onChange={setTopic} />
           {tooLong && <p role="alert">Shorten the topic to 180 bytes.</p>}
-        </>
+        </details>
       )}
       {chosen.length > LIMIT && <p className="ux-connect-panel-hint">One orchestrator can have up to {LIMIT} chats here. Disconnect one first.</p>}
       {cancelled > 0 && (
@@ -146,7 +138,7 @@ export function OrchestratorSection({ peer, state, nodes, busy, act, onSelect, o
     <section className="ux-connect-team" aria-label="Tasks for this chat">
       <strong>Takes tasks from {list(givers.map((p) => chatName(nodes, p.id)))}</strong>
       <p className="ux-connect-panel-hint">
-        Send this message once in the chat to allow it. The chat waits for tasks in an open turn, which uses your plan. {WAIT} Its own permission prompts still apply.
+        Send this message once in the chat to allow it. It is the same for every chat that takes tasks. The chat waits for tasks in an open turn, which uses your plan. {WAIT} Its own permission prompts still apply.
       </p>
       <div className="ux-connect-actions">
         <CopyButton size="sm" label="Copy tasks message" announce="Tasks message copied" text={taskInstructions} />
@@ -176,11 +168,9 @@ export function OrchestratorSection({ peer, state, nodes, busy, act, onSelect, o
               <p className="ux-connect-panel-hint">Not linked: {list(others.map((p) => chatName(nodes, p.id)))}.</p>
             )}
             <div className="ux-connect-actions" ref={opener}>
-              <CopyButton size="sm" label="Copy orchestrator message" announce="Orchestrator message copied" text={orchestratorInstructions} />
-              <CBtn size="sm" onClick={() => onFocus([peer.id])}>Open chat</CBtn>
               <CBtn size="sm" onClick={() => { setStopping(false); setEditing(true); }}>Choose chats…</CBtn>
             </div>
-            <p className="ux-connect-panel-hint">Send the message once in this chat. Each chat that takes tasks has its own message in its details. {WAIT}</p>
+            <StartTeam peer={peer} state={state} nodes={nodes} onFocus={onFocus} />
             {stopping ? (
               <div className="ux-connect-actions" role="group" aria-label="Stop orchestrating">
                 <span className="ux-connect-panel-hint">

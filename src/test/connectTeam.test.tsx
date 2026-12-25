@@ -51,23 +51,21 @@ const panel = (state: ConnectState, selected: string | null, extra = {}) => {
 afterEach(() => setPlatformForTests(null));
 
 describe("naming an orchestrator", () => {
-  it("ticks nothing, keeps existing links and confirms once", async () => {
-    const { p, user } = panel(room({ edges: [edge("d", "a", { topic: "Mine" })] }), "a");
+  it("has one tick per chat, keeps existing links and confirms once", async () => {
+    const { p, user } = panel(room({ edges: [edge("d", "a", { topic: "Mine" }), edge("a", "f")] }), "a");
     await user.click(screen.getByText("Make this the orchestrator"));
-    const chats = within(screen.getByRole("list", { name: "Chats to link" }));
-    const box = (name: string) => chats.getByRole<HTMLInputElement>("checkbox", { name });
-    expect(box("Tests").checked && box("Tests").disabled).toBe(true);
-    expect(box("Tests takes tasks").checked).toBe(false);
-    // On the control itself: WebKit passes over a name on a span in the label.
-    expect(box("Tests takes tasks").getAttribute("aria-label")).toBe("Tests takes tasks");
+    const chats = within(screen.getByRole("list", { name: "Chats that take tasks" }));
+    const box = (name: string) => chats.getByRole<HTMLInputElement>("checkbox", { name: new RegExp("^" + name) });
+    expect(chats.getAllByRole("checkbox")).toHaveLength(3);
+    // Linked already, and still not a chat that takes tasks.
+    expect(box("Tests").checked || box("Tests").disabled).toBe(false);
     expect(box("Docs").checked).toBe(false);
-    expect(chats.queryByRole("checkbox", { name: "Docs takes tasks" })).toBeNull();
-    await user.click(box("Tests takes tasks"));
+    await user.click(box("Tests"));
     await user.click(box("Docs"));
     await user.click(screen.getByRole("button", { name: "Make orchestrator and create 1 link" }));
     expect(p.act).toHaveBeenCalledTimes(1);
     expect(p.act).toHaveBeenCalledWith({
-      op: "orchestrate", id: "a", topic: "Team work", links: [{ id: "b", tasks: false }, { id: "d", tasks: true }],
+      op: "orchestrate", id: "a", topic: "Team work", links: [{ id: "b", tasks: true }, { id: "d", tasks: true }, { id: "f", tasks: false }],
     });
   });
 
@@ -78,7 +76,7 @@ describe("naming an orchestrator", () => {
     }), "a");
     await user.click(screen.getByText("Make this the orchestrator"));
     expect(screen.getByText("Not available now: Docs, Release.")).toBeTruthy();
-    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Tests takes tasks" }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: /^Tests/ }).disabled).toBe(true);
     expect(screen.getByRole("button", { name: "Make orchestrator" })).toBeTruthy();
   });
 
@@ -99,6 +97,8 @@ describe("naming an orchestrator", () => {
     expect(section.getByText(/Takes tasks: Tests\./)).toBeTruthy();
     expect(section.getByText("Not linked: Release.")).toBeTruthy();
     expect(section.getByRole("button", { name: "Copy orchestrator message" })).toBeTruthy();
+    // The one for every chat that takes tasks is here too, once.
+    expect(section.getAllByRole("button", { name: "Copy tasks message" })).toHaveLength(1);
     lead.unmount();
     panel(team(), "d");
     expect(screen.getByText("Takes tasks from Lead")).toBeTruthy();
@@ -113,14 +113,15 @@ describe("naming an orchestrator", () => {
       edges: [edge("a", "d", { tasksTo: "d" }), edge("d", "f", { tasksTo: "f" })] });
     panel(both, "d");
     expect(screen.getByText("Takes tasks from Lead")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Copy tasks message" })).toBeTruthy();
+    // Its own, and the one for the chats that take tasks from it.
+    expect(screen.getAllByRole("button", { name: "Copy tasks message" })).toHaveLength(2);
     expect(screen.getByRole("button", { name: "Copy orchestrator message" })).toBeTruthy();
   });
 
   it("says what unticking cancels and undoes the mark in two steps", async () => {
     const { p, user } = panel(team({ items: [task("accepted")] }), "a");
     await user.click(screen.getByRole("button", { name: "Choose chats…" }));
-    await user.click(screen.getByRole("checkbox", { name: "Tests takes tasks" }));
+    await user.click(screen.getByRole("checkbox", { name: /^Tests/ }));
     expect(screen.getByText("Saving cancels 1 open task for Tests.")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await user.click(screen.getByRole("button", { name: "Stop being the orchestrator…" }));
@@ -161,7 +162,7 @@ describe("naming an orchestrator", () => {
     }), "f");
     await user.click(screen.getByText("Make this another orchestrator"));
     expect(screen.queryByText(/no longer give tasks/)).toBeNull();
-    await user.click(screen.getByRole("checkbox", { name: "Lead takes tasks" }));
+    await user.click(screen.getByRole("checkbox", { name: /^Lead/ }));
     expect(screen.getByText("Lead will no longer give tasks to this chat. 1 open task is cancelled.")).toBeTruthy();
     expect(p.act).not.toHaveBeenCalled();
   });
@@ -169,7 +170,7 @@ describe("naming an orchestrator", () => {
   it("moves the focus into the step and back", async () => {
     const { user } = panel(team(), "a");
     await user.click(screen.getByRole("button", { name: "Choose chats…" }));
-    expect(screen.getByRole("list", { name: "Chats to link" }).contains(document.activeElement)).toBe(true);
+    expect(screen.getByRole("list", { name: "Chats that take tasks" }).contains(document.activeElement)).toBe(true);
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Choose chats…" }));
   });
@@ -347,18 +348,31 @@ describe("after a restart", () => {
     expect(screen.queryByText(/Claude chat/)).toBeNull();
   });
 
-  it("says that the role and tasks don't follow a Continue on", () => {
+  it("offers the role and the tasks of a Continue on as a press of their own", async () => {
     const tile = { id: "t", ptyId: "pty-a", status: "running" } as never;
-    useConnectRestores.setState({ byTile: { t: { workspaceId: "w", offerId: "o", account: null } } } as never);
+    const remember = () => useConnectRestores.setState({ byTile: { t: { workspaceId: "w", offerId: "o", account: null } } } as never);
     const link = { id: "l", counterpart: "d", outgoing: true, both: true, topic: "Team work" };
-    const show = (team: boolean) => renderUi(<ConnectRestore ws="w" tiles={[tile]} nodes={nodes} act={vi.fn()} busy={false}
-      state={room({ restores: [{ id: "o", source: "old", target: { id: "a" }, links: [link], team }] })} />);
-    const first = show(true);
-    expect(screen.getByText(/orchestrator role and who takes tasks don’t follow/)).toBeTruthy();
+    const send = vi.fn(async () => true);
+    const show = (offer: object, links = [link]) => {
+      remember();
+      return renderUi(<ConnectRestore ws="w" tiles={[tile]} nodes={nodes} act={send} busy={false}
+        state={room({ restores: [{ id: "o", source: "old", target: { id: "a" }, links, ...offer }] })} />);
+    };
+    const led = { orchestrator: true, role: "Lead dev" };
+    const first = show(led, [{ ...link, tasks: "counterpart" } as typeof link]);
+    expect(screen.getByText("Tests takes tasks from Lead")).toBeTruthy();
+    expect(screen.getByText(/Orchestrator\. Role: Lead dev\. .*Earlier tasks stay closed/)).toBeTruthy();
+    expect(send).not.toHaveBeenCalled();
+    await first.user.click(screen.getByRole("button", { name: "Restore links, role and tasks" }));
+    expect(send).toHaveBeenLastCalledWith({ op: "restoreLinks", id: "o", target: "a", team: true });
     first.unmount();
-    show(false);
-    expect(screen.getByText("Restore previous links?")).toBeTruthy();
-    expect(screen.queryByText(/don’t follow/)).toBeNull();
+    const second = show(led);
+    await second.user.click(screen.getByRole("button", { name: "Links only" }));
+    expect(send).toHaveBeenLastCalledWith({ op: "restoreLinks", id: "o", target: "a" });
+    second.unmount();
+    show({ orchestrator: false, role: null });
+    expect(screen.getByRole("button", { name: "Restore links" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /role and tasks/ })).toBeNull();
     useConnectRestores.setState({ byTile: {} });
   });
 });

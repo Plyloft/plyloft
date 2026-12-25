@@ -14,6 +14,8 @@ import { useConnectRestores } from "../../store/connectRestore";
 import { useContinueOn } from "../../store/continueOnActions";
 import { ConnectRestore, TeamRestore } from "./Restore";
 import { chatState } from "../../lib/connectTeam";
+import { reported, useConnectReports } from "../../store/connectReports";
+import { FocusMessages } from "./StartTeam";
 import { ConnectPanel } from "./Panel";
 import { CBtn } from "../ux";
 import { Icon } from "../ux/Icon";
@@ -207,6 +209,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
   const peerName = (id: string) => live.get(peers.find((p) => p.id === id)?.pty ?? "")?.label ?? "Former session";
   const now = useConnectClock(enabled && (liveEdges.some((e) => e.delegate) || Object.keys(state.standby ?? {}).length > 0 ||
     items.some(isOutstanding)));
+  const seen = useConnectReports((s) => s.seen);
   useEffect(() => () => useConnectAttention.getState().publish(ws, []), [ws]);
   useEffect(() => {
     const store = useConnectAttention.getState();
@@ -217,8 +220,8 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     const labels = new Map(peers.map((p) => [p.id, {
       tileId: live.get(p.pty)!.id, label: peerName(p.id), provider: p.provider,
     }]));
-    store.publish(ws, connectRows(ws, items, labels, now));
-  }, [ws, state, tiles, switches, now]);
+    store.publish(ws, connectRows(ws, items, labels, now, seen));
+  }, [ws, state, tiles, switches, now, seen]);
   const waitingIds = peers
     .filter((p) => state.standby?.[p.id]?.waiting || pendingItems.some((x) => x.from === p.id))
     .map((p) => live.get(p.pty)!.id)
@@ -344,6 +347,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
       activityHint,
       detail,
       orchestrator: p.orchestrator === true,
+      chat: chatState(tile, stage, Date.now()),
     };
   });
   const edges: GraphEdge[] = liveEdges.map((e) => {
@@ -408,7 +412,9 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
   useEffect(() => {
     if (!target || useConnectAttention.getState().target !== target) return;
     useConnectAttention.setState({ target: null });
-    if (!enabled || !items.some((item) => item.id === target.request && (pending(item) || item.status === "sent"))) return;
+    const item = enabled && items.find((item) => item.id === target.request);
+    if (!item || !(pending(item) || item.status === "sent" || reported(item))) return;
+    if (reported(item)) useConnectReports.getState().see([item.id]);
     showGrid();
     setPanel(true);
     setReveal(target);
@@ -432,6 +438,10 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     }
     open();
   };
+  const unread = items.filter((item) => reported(item) && !seen.has(item.id)).length;
+  const [teamSelection, showTeam] = useState(0);
+  // The ages in the team view, which has nothing else that ticks.
+  const slow = useConnectClock(enabled && visible && panel && peers.some((p) => p.orchestrator), 10_000);
   const overdue = items.filter((item) => (pending(item) || item.status === "sent") && now - item.created >= 600_000).length;
   const associations = useConnectRestores((s) => s.byTile);
   const hasOffer = state.restores?.some((offer) => {
@@ -450,6 +460,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     attention ? `${attention} for you` : "",
     enabled && terminals.size ? `${terminals.size} in terminal` : "",
     overdue ? `${overdue} over 10m` : "",
+    enabled && unread ? `${unread} ${unread === 1 ? "report" : "reports"}` : "",
     excluded ? `${excluded} outside Connect` : "",
     hasOffer ? "Restore links" : "",
     enabled && !state.paused && state.team?.links.some((l) => l.state === "ready") ? "Recreate links" : "",
@@ -464,6 +475,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
           ? grid
           : () => {
               if (attention || overdue) showFirst();
+              else if (unread) { setPanel(true); showTeam((n) => n + 1); }
               open();
             }
       }
@@ -657,9 +669,12 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
             </div>
             <div className="ux-connect-inspector" hidden={!panel}>
               <ConnectPanel
+                ws={ws}
+                shown={visible && panel}
+                teamSelection={teamSelection}
                 messageSelection={messageSelection}
                 reveal={reveal}
-                now={now}
+                now={Math.max(now, slow)}
                 state={{ ...state, nodes: peers, items, edges: liveEdges }}
                 nodes={nodes}
                 selected={selectedNode}
@@ -706,6 +721,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
         <span className="ux-connect-caption">
           {focus.map((id) => nodes.find((n) => n.id === id)?.name).join("  /  ")}
         </span>
+        <FocusMessages state={{ ...state, nodes: peers, edges: liveEdges }} nodes={nodes} ids={focus} />
         <CBtn onClick={open}>Back to canvas</CBtn>
         <CBtn onClick={grid}>Show all terminals</CBtn>
       </div>
