@@ -2079,8 +2079,9 @@ follow the project you're in, not your first card's.
   a while away the page starts with what happened meanwhile. **News** sits below and **Clear the
   news** clears it on its own. On a Mac, **Settings › Cards › AI and models ›
   Answer Claude's questions in the Inbox** (off at first) puts Claude's
-  questions with choices on their row, to answer there; **Answer in the chat**
-  gives one back to the chat. Permissions, plans and sign-ins stay in the chat.
+  questions with choices on their row: choose, then **Send to Claude**. **Answer
+  in the chat**, or going to that chat, gives one back to it. Permissions, plans
+  and sign-ins stay in the chat.
 <!-- tour:inbox.every-project -->
 - **One Inbox for every project**: each row names its project, and the number
   beside **Inbox** counts what needs you, the same number as **Needs you**

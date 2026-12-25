@@ -1093,7 +1093,9 @@ from the terminal's own screen when it draws the row (`questionTextOf`,
 `store/questionReaders.ts`; the rules are in `lib/questionText.ts`): plain
 text, at most 200 characters, what looks like a secret in a command masked
 (`lib/maskSecrets.ts`), never the answers the person gave, never kept, logged, sent or notified, and
-nothing when they can't be read for certain. A question is never answered from there.
+nothing when they can't be read for certain. These words
+are never answered from there; the one question that can be answered in the
+Inbox comes another way, below.
 
 **Claude's own question, answered in the Inbox** (1.187.0,
 `inbox_questions/`, `behavior.answerQuestionsInInbox`, off by default, Mac
@@ -1118,10 +1120,26 @@ their "ask" or "deny" wins over the answer.
   "didn't answer") and answers once. "Sent" is said only after the helper
   confirmed that it wrote the answer to Claude.
 - It goes back to the chat, where Claude asks as usual, on *Answer in the
-  chat*, on opening the session from the Inbox, after 9 minutes 30 (Claude stops the
-  hook at 10), when the setting goes off, when the window doesn't say within
-  5 seconds that it shows it, when no row can show it, when the Inbox
-  couldn't show it whole (a preview, an unknown field), and on any failure.
+  chat*; as soon as the person looks at that chat, however they got there, or
+  at once when they are in it already (`store/lookedAt.ts`, the one reading:
+  Plyloft in front, nothing over it, and the keyboard in the tile, the tile
+  over the whole grid, or the card's page with that session shown); after
+  9 minutes 30 by the wall's clock, a sleep included (Claude stops the hook at
+  10); when the setting goes off; when the window doesn't say within
+  5 seconds that it shows it; when no row the Inbox really draws can show it
+  (`needsYouNow`, read again each second); when the Inbox couldn't show it
+  whole (a preview, an unknown field) or two choices read the same once
+  secrets are masked; and on any failure.
+- A question that waits is newer than a usage limit or a trust question still
+  on that session's screen: those marks go, and don't come back while it waits.
+- Questions to answer come first in *Needs you* and are always drawn. A choice
+  only selects; *Send to Claude* sends. A press within half a second of the
+  rows moving, by whatever cause, does nothing (`lib/inboxAnswer.ts`).
+- What the person picked or wrote is kept by the question's id while it waits
+  and shown again if it left without going through, in memory only.
+- `inbox_questions_without_effect` says beside the setting why Claude still
+  asks in the chat: an older or unknown Claude, a chat started with its own
+  `--settings`, or a launcher between Plyloft and Claude.
 - The change event carries nothing; the texts come with
   `inbox_questions_list` and stay in memory, never logged or saved by Plyloft.
 
