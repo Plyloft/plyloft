@@ -127,6 +127,8 @@ pub struct Around<'a, S: Processes> {
     pub own_pid: u32,
     /// Nanoseconds since the last look; 0 when not known.
     pub since: u64,
+    /// What the whole computer can do in that time.
+    pub most: u64,
 }
 
 impl<S: Processes> Around<'_, S> {
@@ -201,7 +203,14 @@ impl Tree {
                 None if around.is_new(pid) => (seen.usage.own, seen.usage.reaped),
                 None => (0, 0),
             };
-            let work = own + reaped.saturating_sub(owed.remove(&pid).unwrap_or(0));
+            let (counted, long) = owed.remove(&pid).unwrap_or_default();
+            let mut back = reaped.saturating_sub(counted);
+            // More than can be of now came back with one that had run for
+            // long unread: it is of then, and how much isn't is not known.
+            if long && back > around.most {
+                back = 0;
+            }
+            let work = own + back;
             look.work += work;
             look.memory += seen.usage.memory;
             if let Some(name) = around.system.name(pid) {
@@ -314,8 +323,9 @@ impl Tree {
 
     /// Ended since the last look: what each used up to then was counted, and
     /// comes back in the time of the nearest one above it that still runs.
-    /// Of an unread one what may be old is taken off ([`Unread::ran`]).
-    fn already_counted(&self, now: &HashMap<u32, Seen>, unread: &HashMap<u32, Unread>) -> HashMap<u32, u64> {
+    /// Of an unread one what may be old is taken off ([`Unread::ran`]), and
+    /// true says that one had run for more than a look.
+    fn already_counted(&self, now: &HashMap<u32, Seen>, unread: &HashMap<u32, Unread>) -> HashMap<u32, (u64, bool)> {
         let runs = |pid: u32| match (now.get(&pid), self.seen.get(&pid)) {
             (Some(now), Some(last)) => now.usage.born == last.usage.born,
             _ => false,
@@ -329,11 +339,11 @@ impl Tree {
             }
             None
         };
-        let mut owed: HashMap<u32, u64> = HashMap::new();
+        let mut owed: HashMap<u32, (u64, bool)> = HashMap::new();
         for (&pid, last) in &self.seen {
             if !runs(pid) {
                 if let Some(heir) = above(last.ppid) {
-                    let sum = owed.entry(heir).or_default();
+                    let (sum, _) = owed.entry(heir).or_default();
                     *sum = sum.saturating_add(last.usage.own).saturating_add(last.usage.reaped);
                 }
             }
@@ -341,8 +351,9 @@ impl Tree {
         for (pid, last) in &self.unread {
             if !unread.contains_key(pid) {
                 if let Some(heir) = above(last.ppid) {
-                    let sum = owed.entry(heir).or_default();
+                    let (sum, long) = owed.entry(heir).or_default();
                     *sum = sum.saturating_add(last.ran);
+                    *long |= last.ran > 0;
                 }
             }
         }
@@ -364,26 +375,40 @@ enum Stray {
 /// session that can be named.
 #[derive(Default)]
 pub struct Strays {
-    /// Asked once for each process: it never changes.
-    known: HashMap<u32, Stray>,
+    /// By pid, with when it started: asked once for each process.
+    known: HashMap<u32, (u64, Stray)>,
     unplaced: Tree,
     plyloft: Tree,
 }
 
 impl Strays {
+    /// Of those running now and not in `before`, called `name`: the time used
+    /// by the ones not known whose, and by Plyloft's own.
+    #[cfg(all(test, target_os = "macos"))]
+    pub fn used_by_new<S: Processes>(&self, system: &S, before: &HashSet<u32>, name: &str) -> (u64, u64) {
+        let of = |tree: &Tree| {
+            let new = tree.seen.iter().filter(|(pid, _)| !before.contains(pid) && system.name(**pid).as_deref() == Some(name));
+            new.map(|(_, seen)| seen.usage.own).sum()
+        };
+        (of(&self.unplaced), of(&self.plyloft))
+    }
+
     /// After every session's look: (Plyloft's own, not known whose).
     pub fn look<S: Processes>(&mut self, around: &Around<S>, claimed: &HashSet<u32>) -> (Look, Look) {
         self.known.retain(|pid, _| around.table.get(*pid).is_some_and(|p| p.ppid == 1));
         let mut unplaced = Vec::new();
         let mut plyloft = vec![(around.own_pid, Joins::Plyloft)];
         for p in around.table.all.iter().filter(|p| p.ppid == 1 && p.mine && p.pid != around.own_pid) {
-            let stray = *self.known.entry(p.pid).or_insert_with(|| {
-                match (around.system.ours(p.pid), around.system.origin(p.pid)) {
-                    (Some(true), Some(origin)) if origin.parent == THE_SYSTEM => Stray::Helper,
-                    (Some(true), Some(_)) => Stray::Unplaced,
+            let born = around.system.usage(p.pid).map_or(0, |usage| usage.born);
+            let stray = match self.known.get(&p.pid) {
+                Some(&(then, stray)) if then == born => stray,
+                _ => match around.system.ours(p.pid) {
+                    Some(true) if around.system.service(p.pid) => Stray::Helper,
+                    Some(true) => Stray::Unplaced,
                     _ => Stray::Stranger,
-                }
-            });
+                },
+            };
+            self.known.insert(p.pid, (born, stray));
             match stray {
                 _ if claimed.contains(&p.pid) => {}
                 Stray::Unplaced => unplaced.push((p.pid, Joins::Under)),

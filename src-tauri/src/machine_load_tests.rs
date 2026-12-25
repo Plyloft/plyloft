@@ -195,6 +195,64 @@ fn a_light_session_that_ends_takes_no_line_away() {
 }
 
 #[test]
+fn a_small_one_that_ends_takes_no_true_line_away() {
+    let mut s = Scene::new(&[("a", 100), ("b", 200)]);
+    let load = s.pass_for(65, 100, &[(100, 8.0), (200, 1.5)]);
+    let now = still_running(load, &HashSet::from(["a".to_string()]));
+    assert_eq!((now.says, now.heaviest.as_deref()), (Some(Says::Session), Some("a")), "before the next look too");
+    s.roots.remove(1);
+    for i in 0..13 {
+        let load = s.pass(5, 100, &[(100, 9.0)]);
+        assert_eq!((load.says, load.heaviest.as_deref()), (Some(Says::Session), Some("a")), "{i}");
+    }
+}
+
+/// A check that ends every 45 seconds, beside the session that weighs.
+#[test]
+fn checks_that_come_and_go_do_not_keep_it_silent() {
+    let mut s = Scene::new(&[("a", 100)]);
+    let mut told = 0;
+    for n in 0..12u32 {
+        let (pid, id) = (300 + n, format!("checks {n}"));
+        s.watch.system.0.insert(pid, (7, 0));
+        s.roots.push(Root { id, pid, ..Root::default() });
+        for _ in 0..8 {
+            told += u32::from(s.pass(5, 100, &[(100, 8.0), (pid, 1.5)]).heaviest.as_deref() == Some("a"));
+        }
+        s.roots.pop();
+        told += u32::from(s.pass(5, 100, &[(100, 9.0)]).heaviest.as_deref() == Some("a"));
+    }
+    println!("named in {told} of 108 looks");
+    assert!(told >= 96, "all but the first minute: {told} of 108 looks");
+}
+
+/// Its share is still in the last minute: nobody else is blamed for it.
+#[test]
+fn while_the_ended_one_weighed_most_nothing_is_said() {
+    let mut s = Scene::new(&[("a", 100), ("b", 200)]);
+    s.pass_for(40, 100, &[(100, 8.0), (200, 1.2)]);
+    s.roots.remove(0);
+    let load = s.pass_for(25, 100, &[(200, 1.2)]);
+    assert_eq!((load.says, load.heaviest), (None, None));
+    assert_eq!(s.pass_for(60, 100, &[(200, 0.2)]).says, Some(Says::Others));
+}
+
+#[test]
+fn an_episode_that_goes_on_after_the_named_one_ends_is_told_again() {
+    let mut s = Scene::new(&[("a", 100), ("b", 200)]);
+    assert!(s.pass_for(65, 95, &[(100, 6.0), (200, 3.0)]).busy);
+    s.roots.remove(0);
+    assert_eq!(s.pass_for(50, 80, &[(200, 5.0)]).says, None);
+    let load = s.pass_for(20, 80, &[(200, 5.0)]);
+    assert_eq!((load.says, load.heaviest.as_deref()), (Some(Says::Session), Some("b")), "it never went under 75");
+    // One that did end needs a new one.
+    s.roots.clear();
+    s.pass_for(65, 60, &[]);
+    s.roots.push(Root { id: "b".into(), pid: 200, ..Root::default() });
+    assert!(!s.pass_for(65, 80, &[(200, 5.0)]).busy);
+}
+
+#[test]
 fn a_session_that_hardly_weighs_is_not_named() {
     let ids = ["a", "b", "c", "d", "e"];
     let all: Vec<(&str, u32)> = ids.iter().enumerate().map(|(i, id)| (*id, 100 + i as u32)).collect();
@@ -390,15 +448,18 @@ fn the_hard_loads_are_told() {
         crate::platform::own_group(cmd.arg(&script).args([kind, "--seconds", "50"]));
         cmd.spawn().expect("node (its path can be in NODE)")
     };
-    for kind in ["server", "servers", "beside-ps"] {
+    for kind in ["server", "servers", "left", "nohup", "beside-ps"] {
         let system = process_table::System::of_the_app_that_runs_this();
         let mut watch = Watch::new(system, process_table::cores(), process_table::own_groups());
         let idle = start("memory");
         let mut roots = vec![Root { id: "idle".into(), pid: idle.id(), ..Root::default() }];
+        let before = Table::of(process_table::System::new().list()).pids();
         let mut look = |roots: &[Root]| {
             let load = watch.look(os_clock::awake_ms(), os_clock::total_ms(), crate::machine_cpu::counters(), roots.to_vec());
             let session = watch.sessions.get("it").map_or(0, |s| s.uses.total) as f64 / 1e9;
-            (load, session, watch.parts.as_ref().map_or(0, |p| p.1.total) as f64 / 1e9)
+            // Without what else goes on in the app that runs this.
+            let (unplaced, plyloft) = watch.strays.used_by_new(&watch.system, &before, "node");
+            (load, session, plyloft as f64 / 1e9, unplaced as f64 / 1e9)
         };
         look(&roots);
         let it = start(kind);
@@ -413,11 +474,12 @@ fn the_hard_loads_are_told() {
             crate::platform::kill_group(child.id() as crate::platform::Pgid);
             let _ = child.wait();
         }
-        let (load, session, unplaced) = told;
-        println!("{kind}: in 45 s the session {session:.1} CPU-s (the system says {waited:.1} of what it waited for), not known whose {unplaced:.1}; {:?}", load.unplaced);
+        let (load, session, plyloft, unplaced): (MachineLoad, f64, f64, f64) = told;
+        println!("{kind}: in 45 s the session {session:.1} CPU-s (the system says {waited:.1} of what it waited for), Plyloft itself {plyloft:.1}, not known whose {unplaced:.1}; {:?}", load.unplaced);
         match kind {
-            "server" => assert!(unplaced > 15.0, "one busy server for 45 s"),
-            "servers" => assert!(unplaced > 5.0, "each lives less than a look"),
+            "server" | "left" | "nohup" => assert!(unplaced > 15.0, "one busy server for 45 s"),
+            // Each lives less than a look: only the one there now.
+            "servers" => assert!(unplaced > 0.0),
             _ => assert!(session > waited * 0.8, "{session} of {waited}"),
         }
     }

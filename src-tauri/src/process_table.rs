@@ -1,7 +1,8 @@
 //! What the system says of the processes that run now, for `process_load.rs`:
 //! parents, processor time, memory and short names. No child process, no
 //! arguments, no environment. A path is read only where a program's file name
-//! is its version, and only the program's folder name is kept.
+//! is its version, and only the program's folder name is kept, and to know a
+//! helper macOS runs for Plyloft's window.
 
 /// One line of the list of every process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,10 +35,12 @@ pub struct Usage {
 pub struct Origin {
     pub id: u64,
     /// The one that started it, also when that one ended and `ppid` says 1.
+    /// But [`THE_SYSTEM`] once it starts another program after that.
     pub parent: u64,
 }
 
-/// `Origin::parent` of what the system itself started.
+/// `Origin::parent` of what the system started, and of `(command &)`: it
+/// proves nothing.
 pub const THE_SYSTEM: u64 = 1;
 
 pub trait Processes {
@@ -58,6 +61,11 @@ pub trait Processes {
     /// it started, started it. `None` when the system doesn't say.
     fn ours(&self, _pid: u32) -> Option<bool> {
         None
+    }
+    /// One of the system's own services, which no command starts. With
+    /// `ours`, it works for Plyloft's window.
+    fn service(&self, _pid: u32) -> bool {
+        false
     }
 }
 
@@ -83,9 +91,17 @@ fn named_by_folder(path: &str) -> Option<String> {
     tidy(folder)
 }
 
+/// `/System/…/com.apple.WebKit.WebContent.xpc/Contents/MacOS/…`. By its place,
+/// not its name: only macOS puts anything under `/System`, and only the system
+/// starts what is in an `.xpc`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn is_service(path: &str) -> bool {
+    path.starts_with("/System/") && path.contains(".xpc/Contents/MacOS/")
+}
+
 #[cfg(target_os = "macos")]
 mod os {
-    use super::{is_version, named_by_folder, tidy, Listed, Origin, Processes, Usage};
+    use super::{is_service, is_version, named_by_folder, tidy, Listed, Origin, Processes, Usage};
     use std::mem::{size_of, MaybeUninit};
 
     /// The two reads Apple doesn't document, kept together. Each can go with
@@ -185,6 +201,17 @@ mod os {
         }
     }
 
+    fn text(read: impl Fn(*mut libc::c_void, u32) -> i32, room: usize) -> Option<String> {
+        let mut buf = vec![0u8; room];
+        let got = read(buf.as_mut_ptr().cast(), room as u32);
+        (got > 0).then(|| String::from_utf8_lossy(&buf[..(got as usize).min(room)]).into_owned())
+    }
+
+    fn path_of(pid: u32) -> Option<String> {
+        // SAFETY: writes at most `size` bytes into the buffer.
+        text(|buf, size| unsafe { libc::proc_pidpath(pid as i32, buf, size) }, 4096)
+    }
+
     impl Processes for System {
         fn list(&mut self) -> Vec<Listed> {
             // SAFETY: a null buffer asks for the count only.
@@ -234,18 +261,12 @@ mod os {
         }
 
         fn name(&self, pid: u32) -> Option<String> {
-            let text = |read: &dyn Fn(*mut libc::c_void, u32) -> i32, room: usize| {
-                let mut buf = vec![0u8; room];
-                let got = read(buf.as_mut_ptr().cast(), room as u32);
-                (got > 0).then(|| String::from_utf8_lossy(&buf[..(got as usize).min(room)]).into_owned())
-            };
-            // SAFETY: both write at most `size` bytes into the buffer.
-            let name = text(&|buf, size| unsafe { libc::proc_name(pid as i32, buf, size) }, 64)?;
+            // SAFETY: writes at most `size` bytes into the buffer.
+            let name = text(|buf, size| unsafe { libc::proc_name(pid as i32, buf, size) }, 64)?;
             if !is_version(&name) {
                 return tidy(&name);
             }
-            let path = text(&|buf, size| unsafe { libc::proc_pidpath(pid as i32, buf, size) }, 4096);
-            path.and_then(|path| named_by_folder(&path)).or_else(|| tidy(&name))
+            path_of(pid).and_then(|path| named_by_folder(&path)).or_else(|| tidy(&name))
         }
 
         fn job(&self, _root: u32) -> Option<(Vec<u32>, u64)> {
@@ -258,6 +279,10 @@ mod os {
 
         fn ours(&self, pid: u32) -> Option<bool> {
             Some(undocumented::responsible(pid)? == self.app?)
+        }
+
+        fn service(&self, pid: u32) -> bool {
+            path_of(pid).is_some_and(|path| is_service(&path))
         }
     }
 
@@ -476,6 +501,9 @@ mod tests {
         assert_eq!(tidy(".exe"), None);
         assert_eq!(tidy("naïve€").as_deref(), Some("naïve€"));
         assert!(is_version("2.1.358") && !is_version("7zip") && !is_version("."));
+        let webkit = "Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.GPU.xpc/Contents/MacOS/com.apple.WebKit.GPU";
+        assert!(is_service(&format!("/System/{webkit}")) && is_service(&format!("/System/Cryptexes/OS/System/{webkit}")));
+        assert!(!is_service(&format!("/Users/someone/{webkit}")) && !is_service("/usr/bin/yes") && !is_service("com.apple.WebKit.GPU"));
         assert_eq!(named_by_folder("/Users/someone/.local/share/claude/versions/2.1.358").as_deref(), Some("claude"));
     }
 
