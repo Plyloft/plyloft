@@ -401,7 +401,7 @@ pub const GH_API_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3
 /// its bound may have been made anyway, so it gets twice the room before Ply
 /// gives up on it ([`issue_create`] then looks for the issue before creating
 /// another). No `CARD_START_LOCK` is held across it. It runs on a Sync worker,
-/// and (review 2) on the main thread for a card just created on the board —
+/// and (review 2) in front of a card just created on the board (since 1.186.0 its line, `card_github_line`) —
 /// there it is the only wait: the lookup is left to Sync. `gh label create
 /// --force` is idempotent and stays at [`GH_API_TIMEOUT`].
 pub const GH_CREATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
@@ -1905,7 +1905,7 @@ pub fn issue_create(repo: &str, card_id: &str, title: &str, body: &str) -> Resul
     issue_create_with(repo, card_id, title, body, LookFor::Now)
 }
 
-/// [`issue_create`] for the main thread (GH #204 review 2: a card just
+/// [`issue_create`] without the look-up after a timeout (GH #204 review 2: a card just
 /// created on the board): the create is the only wait. A timeout is
 /// remembered and left to Sync, which looks for the issue before retrying.
 pub fn issue_create_without_waiting(
