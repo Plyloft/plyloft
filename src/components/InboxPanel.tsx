@@ -823,6 +823,7 @@ export function InboxPanel() {
         {INBOX_GROUPS.map(({ key, label }) => (
           <InboxGroupSection
             key={key}
+            questions={key === "needs_you"}
             label={label}
             items={groups[key]}
             count={inboxSectionCount(key, key === "on_hold" ? onHoldCards : groups[key].length, needs)}
@@ -862,12 +863,15 @@ export function InboxPanel() {
 }
 
 function InboxGroupSection({
+  questions,
   label,
   items,
   count,
   now,
   action,
 }: {
+  /** Claude's questions come and go here, and the rows move with them. */
+  questions: boolean;
   label: string;
   items: readonly InboxItem[];
   count: string | null;
@@ -877,7 +881,7 @@ function InboxGroupSection({
   const [all, setAll] = useState(false);
   if (items.length === 0) return null;
   const shown = shownOfGroup(items, all);
-  return (
+  const section = (
     <Section title={label} count={count} countInline action={action}>
       <Group label={label}>
         {shown.map((item) => (
@@ -890,6 +894,22 @@ function InboxGroupSection({
         </CBtn>
       )}
     </Section>
+  );
+  if (!questions) return section;
+  return (
+    <div
+      className="ux-row-cell"
+      // The second half of a double click, on rows that moved since the
+      // first, was meant for what is no longer there. One click, or a key,
+      // always passes.
+      onClickCapture={(e) => {
+        if (e.detail <= 1 || !pressTooSoon(useInboxQuestions.getState().movedAt, Date.now())) return;
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+    >
+      {section}
+    </div>
   );
 }
 
