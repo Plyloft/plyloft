@@ -2246,8 +2246,8 @@ follow the project you're in, not your first card's.
 - **Messages** lists each task with its state: queued, received, working on
   it, reported completed or blocked, or declined. States and reports are the
   chat’s own word, so check the work that matters. **Cancel task** closes a
-  task. If the chat already received it, it is told to stop at its next
-  report, so stop it in its terminal if it is working now. A task waits up
+  task. If the chat already received it, it is told at its next report that
+  you cancelled it and to stop, so stop it in its terminal if it is working now. A task waits up
   to 35 minutes to be received, then the chat has up to four hours to report.
   Pausing, muting, disconnecting, replacing the link or starting a new
   conversation also cancels its tasks. A chat can hold up to 5 open tasks
@@ -2259,13 +2259,17 @@ follow the project you're in, not your first card's.
   its topic and who takes tasks from whom. One press on **Recreate** is your
   consent to those links. It makes them fresh between the same conversations
   that are open again, with the orchestrator, roles and who takes tasks. Plyloft matches the
-  conversation itself, never a title or the time. A Codex chat counts once
-  it has answered the setup message. Links to chats still missing stay on
+  conversation itself, never a title or the time. A reopened chat can read
+  **Open, not checked yet**: select it on the canvas, choose **Copy setup
+  message** and send it in the chat. It counts once it has answered. A chat
+  that isn’t open shows the name you gave it with the pencil, if it has one.
+  Links to chats still missing stay on
   offer. Earlier messages, tasks and delegations never come back. A paused
   link and one with GitHub prerequisites are named but not recreated: create
   them again yourself. What you take back stays taken back, also in the links
-  still on offer. Closing a chat’s terminal while Plyloft is open forgets the
-  links it was using. Quitting keeps them, also for a chat that had ended by
+  still on offer. Closing or restarting a chat’s terminal while Plyloft is open
+  forgets the links it was using. The offer comes back only after Plyloft
+  itself restarts, not after a chat does. Quitting keeps them, also for a chat that had ended by
   itself in a terminal you left open. Links still on offer stay until you
   recreate them or choose **Dismiss**, which forgets them. Muting isn’t kept:
   a chat you had muted comes back active. Plyloft keeps them on this Mac
@@ -2286,8 +2290,8 @@ follow the project you're in, not your first card's.
   setup in Claude. On the canvas, review the sessions, directions and
   topics and any GitHub prerequisites under **Restore previous links?**. Choose **Restore links** or
   **Dismiss**. Restored links have manual decisions and wake notices off.
-  The orchestrator role and who takes tasks don’t follow: choose them again
-  in the chat’s details.
+  The orchestrator role and who takes tasks don’t follow. Connect says so
+  after the switch, not before it: choose them again in the chat’s details.
   If verification is pending, ask the resumed Claude to list its Connect
   peers. Expired and unavailable links need to be created again.
   If a switch fails, return to the grid and check which account is active.

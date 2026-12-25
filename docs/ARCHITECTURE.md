@@ -140,24 +140,29 @@ accepted or declined, then completed or blocked. Peer text stays untrusted
 data, and the consent to take tasks is in the message the member pastes.
 A task has 4,000 bytes, 35 minutes to be received and four hours to be
 reported. A chat holds at most 5 open tasks and an orchestrator 20.
+A task the member closed says so (`Item.by_person`: the refusal of the next
+`report`, `cancelledBy` in `tasks`); one whose chat ended or whose time ran
+out doesn't name anybody.
 Task routes can't form a circle. The note made from a report carries
 `report` (`taskReport` for the agent), which only the backend sets. A reply is
 at most 48 KB, so the 64 KB socket holds it whole; longer opinions are cut.
 `connect/topology.rs` keeps the topology alone in `connect-teams.json`: the
-conversation IDs, mark, roles and links with direction, topic, who takes
+conversation IDs, the name the member typed for a chat (never an automatic
+title), mark, roles and links with direction, topic, who takes
 tasks and whether they had GitHub conditions or were paused. It is read once at startup and
 written after a change of topology, outside the room lock, never while
 quitting. Reading it opens nothing. The room offers it, matching only
-conversations identified again (Claude's session file, Codex's verified
-call), lists every link whole, and one press makes fresh ones. What the
+conversations identified again (Claude's session file, read at its first Connect call or when it
+moves to a new ID; Codex's verified call), lists every link whole, and one press makes fresh ones. What the
 member withdraws (mark, role, tick, link) also leaves the links still on
-offer. Closing a tile (`end`, from `pty_kill`, which a terminal also sends when
+offer. Closing or restarting a tile (`end`, from `pty_kill`, which a terminal also sends when
 it unmounts after its CLI ended) forgets the links that chat was using, never
-the ones still on offer. A CLI that ends by itself (`ended`) only sets them
+the ones still on offer. Links in use reach the offer only when Plyloft
+itself restarts, not when a chat does. A CLI that ends by itself (`ended`) only sets them
 aside: written, not offered until the next start. A quit calls `quitting`
 first, so the chats it ends keep theirs. A resumed Claude's saved links follow
 it to its new ID. A muted chat comes back active. A failed write is retried apart with
-a growing wait, and once more at quit. A conversation open twice, a paused
+a growing wait, and once more at quit. A conversation open twice (one chat in the file, the linked tile's), a paused
 link and a link with GitHub conditions are never recreated by a guess.
 
 After workspace opt-in on macOS, the tile preflight probes the selected
@@ -1016,9 +1021,9 @@ The navigation sidebar and mode-switched center are the current shell. `gridVisi
 │                                                            v0.5.0: + accentColor: Option<String>
 ├── connect-teams.json                               Connect orchestrator (`connect/topology.rs`): {version 1,
 │                                                            workspaces: {<ws>: {savedAt, chats[{conversation, provider,
-│                                                            orchestrator?, role?}], links[{from, to, both?, topic,
+│                                                            orchestrator?, role?, name?}], links[{from, to, both?, topic,
 │                                                            tasksTo?, checks?, paused?}]}}}. from/to/tasksTo are conversation
-│                                                            IDs. Topology only: no name, message, task, delegation,
+│                                                            IDs. Topology only: no automatic title, message, task, delegation,
 │                                                            account or folder. At most 256 KB, 50 workspaces (oldest
 │                                                            dropped), 32 chats and 64 links each. An invalid link is
 │                                                            dropped, a damaged or oversized file ignored and replaced

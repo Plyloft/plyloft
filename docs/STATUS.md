@@ -21,11 +21,11 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - **After a restart.** Connect lists the links of last time with their direction, topic and who takes tasks. One press recreates them between the same conversations once they are open again. Earlier messages, tasks and delegations never come back.
 - **Connect.** Very long opinions from many reviewers are shortened to fit one reply, instead of ending the connection.
 
-**Persisted file.** `connect-teams.json`, in Plyloft's app data on this Mac, keeps conversation IDs, roles and links, never a message or a task. The migration test `older_and_newer_files_migrate_safely` reads the smallest file and one with later fields, and leaves a file from a newer version untouched.
+**Persisted file.** `connect-teams.json`, in Plyloft's app data on this Mac, keeps conversation IDs, roles, links and the names you gave the chats, never an automatic title, a message or a task. The migration test `older_and_newer_files_migrate_safely` reads the smallest file and one with later fields, and leaves a file from a newer version untouched.
 
-**Known limits.** Mac only: on Windows Connect stays on copy and paste. A chat that waits for tasks stops listening after 35 minutes with nothing new, and you send its message again. Waiting uses your plan. Turn Connect on before you reopen the chats. A muted chat comes back active. Paused links and links with GitHub prerequisites are listed but have to be drawn again. Continue on doesn't carry the role or who takes tasks.
+**Known limits.** Mac only: on Windows Connect stays on copy and paste. A chat that waits for tasks stops listening after 35 minutes with nothing new, and you send its message again. Waiting uses your plan. Turn Connect on before you reopen the chats. A muted chat comes back active. Paused links and links with GitHub prerequisites are listed but have to be drawn again. Continue on doesn't carry the role or who takes tasks, and says so only after the switch. After a restart a reopened chat may first have to answer the setup message before its links can be recreated.
 
-**Verification.** Automated checks only so far. The walkthrough with real Claude and Codex chats is pending.
+**Verification.** Automated checks, and a walkthrough with real Claude chats on 2026-12-25 (17 steps passed, 2 failed and since corrected in the code, 2 not checkable). The corrections and a Codex chat still have to be walked.
 
 ## v1.184.1 — Connect and Compare follow Codex 0.180.0
 
