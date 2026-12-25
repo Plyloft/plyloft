@@ -1039,7 +1039,9 @@ export function ConnectGraph({
               selected === node.id ||
               chosenEdge?.from === node.id ||
               chosenEdge?.to === node.id;
-            const summary = overview ? [node.name, node.orchestrator && "Orchestrator", node.provider, node.account,
+            // The mark leaves no room for the rest of the line on a small card.
+            const lead = node.orchestrator && !expanded;
+            const summary = overview || lead ? [node.name, node.orchestrator && "Orchestrator", node.provider, node.account,
               node.status, node.activityHint, waitLabel || (node.detail !== node.status && node.detail)]
               .filter(Boolean).join(" · ") : undefined;
             const classes = [
@@ -1085,9 +1087,9 @@ export function ConnectGraph({
                         <span className="ux-connect-graph-interrupt" aria-hidden="true">! </span>
                       )}{node.name}</strong>
                       <small>
-                        {node.orchestrator && <span className="ux-connect-graph-lead">Orchestrator · </span>}
-                        {node.provider}{node.sessionNumber != null && ` #${node.sessionNumber}`}
-                        {node.account ? ` · ${node.account}` : ""}
+                        {node.orchestrator && <span className="ux-connect-graph-lead">Orchestrator{!lead && " · "}</span>}
+                        {!lead && node.provider}{node.sessionNumber != null && ` #${node.sessionNumber}`}
+                        {!lead && node.account ? ` · ${node.account}` : ""}
                       </small>
                     </span>
                   </CBtn>

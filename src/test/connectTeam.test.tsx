@@ -58,6 +58,8 @@ describe("naming an orchestrator", () => {
     const box = (name: string) => chats.getByRole<HTMLInputElement>("checkbox", { name });
     expect(box("Tests").checked && box("Tests").disabled).toBe(true);
     expect(box("Tests takes tasks").checked).toBe(false);
+    // On the control itself: WebKit passes over a name on a span in the label.
+    expect(box("Tests takes tasks").getAttribute("aria-label")).toBe("Tests takes tasks");
     expect(box("Docs").checked).toBe(false);
     expect(chats.queryByRole("checkbox", { name: "Docs takes tasks" })).toBeNull();
     await user.click(box("Tests takes tasks"));
@@ -104,6 +106,15 @@ describe("naming an orchestrator", () => {
     expect(taskInstructions).toMatch(/^I allow this chat to take tasks/);
     expect(taskInstructions).toContain("permission prompts still apply");
     expect(orchestratorInstructions).toContain("Never approve anything for me");
+  });
+
+  it("gives an orchestrator that also takes tasks both messages", () => {
+    const both = team({ nodes: [peer("a", { orchestrator: true }), peer("b"), peer("d", { orchestrator: true }), peer("f")],
+      edges: [edge("a", "d", { tasksTo: "d" }), edge("d", "f", { tasksTo: "f" })] });
+    panel(both, "d");
+    expect(screen.getByText("Takes tasks from Lead")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy tasks message" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy orchestrator message" })).toBeTruthy();
   });
 
   it("says what unticking cancels and undoes the mark in two steps", async () => {
@@ -174,11 +185,15 @@ describe("naming an orchestrator", () => {
     expect(screen.queryByText(/orchestrator/i)).toBeNull();
   });
 
-  it("marks the card in words", () => {
-    renderUi(<ConnectGraph nodes={[node("a", "Lead", { orchestrator: true }), node("d", "Tests")]} edges={[]}
+  it("marks the card in words, short enough for a small card", () => {
+    renderUi(<ConnectGraph nodes={[node("a", "Lead", { orchestrator: true, sessionNumber: 1, account: "Main" }), node("d", "Tests")]} edges={[]}
       selected={null} selectedEdge={null} onSelect={vi.fn()} onEdge={vi.fn()} onLink={vi.fn()} onFocus={vi.fn()} />);
     expect(screen.getAllByText(/Orchestrator/)).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Select Lead" }).getAttribute("aria-description")).toContain("Orchestrator");
+    const title = screen.getByRole("button", { name: "Select Lead" });
+    expect(title.querySelector("small")!.textContent).toBe("Orchestrator #1");
+    // What the short line leaves out is still in the description and tooltip.
+    expect(title.getAttribute("aria-description")).toContain("Orchestrator · Claude · Main");
+    expect(title.title).toContain("Claude · Main");
   });
 });
 
@@ -291,12 +306,36 @@ describe("after a restart", () => {
       { from: 1, to: 2, both: true, topic: "On hold", tasksTo: null, state: "paused" }] } })} nodes={nodes} act={vi.fn()} busy={false} />);
     const links = within(screen.getByRole("list", { name: "Links" })).getAllByRole("listitem").map((li) => li.textContent);
     expect(links).toEqual([
-      "Lead ↔ TestsTeam workTests takes tasks from Lead",
-      "Claude chat → LeadDocs reviewWaits for a chat above",
-      "Tests ↔ Claude chatOn holdNot recreated: paused",
+      "Lead ↔ TestsTeam work · Tests takes tasks from Lead",
+      "Claude chat → LeadDocs review · Waits for a chat above",
+      "Tests ↔ Claude chatOn hold · Not recreated: paused",
     ]);
     expect(screen.getByText("1 link was paused. Create it again yourself.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Recreate 1 of 2 links" })).toBeTruthy();
+  });
+
+  it("says what to do first, above the lists, for Claude too", () => {
+    const show = (chats: TeamOffer["chats"]) => renderUi(<TeamRestore nodes={nodes} act={vi.fn()} busy={false}
+      state={room({ team: { chats, links: [offer.links[1]] } })} />);
+    for (const provider of ["Claude", "Codex"]) {
+      const r = show(offer.chats.map((c) => ({ ...c, provider, state: "unverified" as const })));
+      const hint = screen.getByText(/For each chat not checked yet: select it on the canvas/);
+      const list = screen.getByRole("list", { name: "Chats" });
+      expect(hint.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(screen.queryByText(/Reopen a missing conversation/)).toBeNull();
+      r.unmount();
+    }
+    show(offer.chats);
+    expect(screen.queryByText(/not checked yet:/)).toBeNull();
+    const hint = screen.getByText(/Reopen a missing conversation/);
+    expect(hint.compareDocumentPosition(screen.getByRole("list", { name: "Chats" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("names a chat that isn't open as the person named it", () => {
+    renderUi(<TeamRestore nodes={nodes} act={vi.fn()} busy={false} state={room({ team: { ...offer,
+      chats: [...offer.chats.slice(0, 2), { ...offer.chats[2], name: "Handbook" }] } })} />);
+    expect(screen.getByText("Handbook → Lead")).toBeTruthy();
+    expect(screen.queryByText(/Claude chat/)).toBeNull();
   });
 
   it("says that the role and tasks don't follow a Continue on", () => {

@@ -80,10 +80,10 @@ function TeamStep({ peer, state, nodes, busy, act, done }: Omit<Props, "onSelect
                 {name}
               </CheckLine>
               {link && (
-                <CheckLine checked={tasks} disabled={edge && !edge.both}
+                <CheckLine checked={tasks} disabled={edge && !edge.both} label={`${name} takes tasks`}
                   hint={edge && !edge.both ? "One-way link. Make it two-way with Edit rules first." : undefined}
                   onChange={(on) => change(p.id, { link: true, tasks: on })}>
-                  <span aria-label={`${name} takes tasks`}>Takes tasks</span>
+                  Takes tasks
                 </CheckLine>
               )}
             </li>
@@ -140,6 +140,20 @@ export function OrchestratorSection({ peer, state, nodes, busy, act, onSelect, o
   const limits = approvalLimits(state, peer.id, Date.now());
   const done = () => { giveBack.current = true; setEditing(false); };
   const step = <TeamStep peer={peer} state={state} nodes={nodes} busy={busy} act={act} done={done} />;
+  const givers = tasksFrom(state, peer.id);
+  // An orchestrator can take tasks from another one. Each part has its message.
+  const taking = givers.length > 0 && (
+    <section className="ux-connect-team" aria-label="Tasks for this chat">
+      <strong>Takes tasks from {list(givers.map((p) => chatName(nodes, p.id)))}</strong>
+      <p className="ux-connect-panel-hint">
+        Send this message once in the chat to allow it. The chat waits for tasks in an open turn, which uses your plan. {WAIT} Its own permission prompts still apply.
+      </p>
+      <div className="ux-connect-actions">
+        <CopyButton size="sm" label="Copy tasks message" announce="Tasks message copied" text={taskInstructions} />
+        <CBtn size="sm" onClick={() => onFocus([peer.id])}>Open chat</CBtn>
+      </div>
+    </section>
+  );
   if (peer.orchestrator) {
     const linked = state.edges.filter((e) => e.from === peer.id || e.to === peer.id)
       .map((e) => ({ edge: e, id: e.from === peer.id ? e.to : e.from }));
@@ -147,7 +161,7 @@ export function OrchestratorSection({ peer, state, nodes, busy, act, onSelect, o
     const others = state.nodes.filter((p) => p.id !== peer.id && canJoinTeam(p) && !linked.some((l) => l.id === p.id));
     const open = state.items.filter((i) => i.kind === "task" && i.from === peer.id &&
       ["sent", "received", "accepted"].includes(i.status)).length;
-    return (
+    return (<>
       <section className="ux-connect-team" aria-label="Orchestrator">
         <strong>Orchestrator</strong>
         <p className="ux-connect-panel-hint">
@@ -177,29 +191,22 @@ export function OrchestratorSection({ peer, state, nodes, busy, act, onSelect, o
                   if (await act({ op: "stopOrchestrating", id: peer.id })) setStopping(false);
                 }}>Stop orchestrating</CBtn>
               </div>
-            ) : <CBtn size="sm" tone="quiet" onClick={() => setStopping(true)}>Stop being the orchestrator…</CBtn>}
+            ) : (
+              <div className="ux-connect-actions">
+                <CBtn size="sm" onClick={() => setStopping(true)}>Stop being the orchestrator…</CBtn>
+              </div>
+            )}
           </>
         )}
       </section>
-    );
+      {taking}
+    </>);
   }
   const leads = orchestrators(state);
-  const givers = tasksFrom(state, peer.id);
   const unlinked = leads.filter((p) => canJoinTeam(p) && !state.edges.some((e) => between(e, p.id, peer.id)));
   return (
     <>
-      {givers.length > 0 && (
-        <section className="ux-connect-team" aria-label="Tasks for this chat">
-          <strong>Takes tasks from {list(givers.map((p) => chatName(nodes, p.id)))}</strong>
-          <p className="ux-connect-panel-hint">
-            Send this message once in the chat to allow it. The chat waits for tasks in an open turn, which uses your plan. {WAIT} Its own permission prompts still apply.
-          </p>
-          <div className="ux-connect-actions">
-            <CopyButton size="sm" label="Copy tasks message" announce="Tasks message copied" text={taskInstructions} />
-            <CBtn size="sm" onClick={() => onFocus([peer.id])}>Open chat</CBtn>
-          </div>
-        </section>
-      )}
+      {taking}
       {unlinked.map((p) => (
         <p key={p.id} className="ux-connect-panel-hint ux-connect-team-offer">
           <span>Not linked to the orchestrator, {chatName(nodes, p.id)}.</span>

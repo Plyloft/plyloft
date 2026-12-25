@@ -36,11 +36,11 @@ export function TeamRestore({ state, nodes, act, busy }: Omit<Props, "ws" | "til
   const team = state.team;
   if (!team || state.paused) return null;
   const has = (word: keyof typeof CHAT_STATE) => team.chats.some((c) => c.state === word);
-  const codex = team.chats.some((c) => c.state === "unverified" && c.provider === "Codex");
   const names = team.chats.map((chat, i) => {
     const node = nodes.find((n) => n.id === chat.id);
     if (node) return `${node.sessionNumber == null ? "" : `#${node.sessionNumber} `}${sessionName(node)}`;
-    const alike = team.chats.filter((c) => !nodes.some((n) => n.id === c.id) && c.provider === chat.provider);
+    if (chat.name) return chat.name;
+    const alike = team.chats.filter((c) => !c.name && !nodes.some((n) => n.id === c.id) && c.provider === chat.provider);
     return alike.length > 1 ? `${chat.provider} chat ${team.chats.slice(0, i + 1).filter((c) => alike.includes(c)).length}` : `${chat.provider} chat`;
   });
   const count = (word: string) => team.links.filter((l) => l.state === word).length;
@@ -64,11 +64,23 @@ export function TeamRestore({ state, nodes, act, busy }: Omit<Props, "ws" | "til
           <CBtn tone="quiet" disabled={busy} onClick={() => void act({ op: "dismissTeam" })}>Dismiss</CBtn>
         </div>
       </div>
+      {/* What to do comes before the lists, so a long one never hides it. */}
+      <span className="ux-connect-restore-note">Until you recreate them, these chats don’t talk. Earlier messages, tasks and delegations stay closed.</span>
+      {!state.enabled && <span className="ux-connect-restore-note">Enable Connect first, then reopen the chats with New → Resume….</span>}
+      {state.enabled && has("missing") && (
+        <span className="ux-connect-restore-note">Reopen a missing conversation with New → Resume… while Connect is on. A chat opened before that has to be closed and resumed.</span>
+      )}
+      {state.enabled && has("unverified") && (
+        <span className="ux-connect-restore-note">For each chat not checked yet: select it on the canvas, choose Copy setup message and send it in the chat. Connect can then check its conversation.</span>
+      )}
+      {has("twice") && <span className="ux-connect-restore-note">Close one of the chats that show the same conversation.</span>}
+      {kept(count("checks"), "1 link had GitHub prerequisites.", "links had GitHub prerequisites.")}
+      {kept(count("paused"), "1 link was paused.", "links were paused.")}
       <ul className="ux-connect-restore-links" aria-label="Chats">
         {team.chats.map((chat, i) => (
           <li key={i}>
             <span>{[names[i], chat.orchestrator && "Orchestrator", chat.role].filter(Boolean).join(" · ")}</span>
-            <span className="ux-connect-restore-topic">{CHAT_STATE[chat.state]}</span>
+            <span className="ux-connect-restore-state">{CHAT_STATE[chat.state]}</span>
           </li>
         ))}
       </ul>
@@ -76,25 +88,14 @@ export function TeamRestore({ state, nodes, act, busy }: Omit<Props, "ws" | "til
         {team.links.map((link, i) => (
           <li key={i}>
             <span>{names[link.from]} {link.both ? "↔" : "→"} {names[link.to]}</span>
-            <span className="ux-connect-restore-topic">{link.topic}</span>
-            {link.tasksTo != null && (
-              <span className="ux-connect-restore-topic">
-                {names[link.tasksTo]} takes tasks from {names[link.tasksTo === link.from ? link.to : link.from]}
-              </span>
-            )}
-            {link.state !== "ready" && <span className="ux-connect-restore-topic">{LINK_STATE[link.state]}</span>}
+            <span className="ux-connect-restore-topic">{[
+              link.topic,
+              link.tasksTo != null && `${names[link.tasksTo]} takes tasks from ${names[link.tasksTo === link.from ? link.to : link.from]}`,
+              link.state !== "ready" && LINK_STATE[link.state],
+            ].filter(Boolean).join(" · ")}</span>
           </li>
         ))}
       </ul>
-      <span className="ux-connect-restore-note">Until you recreate them, these chats don’t talk. Earlier messages, tasks and delegations stay closed.</span>
-      {!state.enabled && <span className="ux-connect-restore-note">Enable Connect first, then reopen the chats with New → Resume….</span>}
-      {state.enabled && has("missing") && (
-        <span className="ux-connect-restore-note">Reopen a missing conversation with New → Resume… while Connect is on. A chat opened before that has to be closed and resumed.</span>
-      )}
-      {state.enabled && codex && <span className="ux-connect-restore-note">Select the Codex chat on the canvas and send it the setup message, so Connect can check its conversation.</span>}
-      {has("twice") && <span className="ux-connect-restore-note">Close one of the chats that show the same conversation.</span>}
-      {kept(count("checks"), "1 link had GitHub prerequisites.", "links had GitHub prerequisites.")}
-      {kept(count("paused"), "1 link was paused.", "links were paused.")}
     </section>
   );
 }

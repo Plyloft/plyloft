@@ -83,7 +83,7 @@ export interface RestoreOffer {
 
 /** The links saved before the last quit, while the person decides. */
 export interface TeamOffer {
-  chats: { id: string | null; provider: string; role: string | null; orchestrator: boolean;
+  chats: { id: string | null; provider: string; name?: string | null; role: string | null; orchestrator: boolean;
     state: "open" | "unverified" | "missing" | "twice" | "paused" }[];
   /** Every link the press would make, and those it wouldn't. `from`, `to` and
    *  `tasksTo` are places in `chats`. */
