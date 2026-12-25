@@ -123,3 +123,48 @@ check_site_guide() {
     echo "  ⚠ The site's $SITE_BRANCH has $ahead commit(s) not on origin/$SITE_BRANCH: publish the site, or the online guide is older than this release."
   fi
 }
+
+# The changelog draft release.sh left uncommitted in the site's releases.ts.
+# Puts it aside only when the file is, byte for byte, what the released version's
+# own script wrote: that tag's site-changelog.mjs, run again on that tag's
+# STATUS.md, on the site's committed file, for the day of the tag. Anything else
+# (an edited word, a staged change, no such tag) is a person's and stays as it is.
+# Sets DRAFT_VERSION and DRAFT_COPY. Returns 0: put aside; 1: left alone.
+# Arguments: the site repository, the file in it, a version to leave alone (optional).
+put_aside_site_draft() {
+  local site="$1" rel="$2" except="${3:-}" file tmp day base done=1
+  file="$site/$rel"
+  DRAFT_VERSION=""
+  DRAFT_COPY=""
+  [[ -f "$file" && ! -L "$file" ]] || return 1
+  [[ "$(git -C "$site" status --porcelain -- "$rel")" == " M "* ]] || return 1
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/ply-site-draft.XXXXXX")" || return 1
+  if cp "$file" "$tmp/found.ts" &&
+    DRAFT_VERSION="$(sed -nE "s/^[[:space:]]*v: '([0-9]+\.[0-9]+\.[0-9]+)',.*/\1/p" "$tmp/found.ts" | sed -n 1p)" &&
+    [[ -n "$DRAFT_VERSION" && "$DRAFT_VERSION" != "$except" ]] &&
+    day="$(git for-each-ref --format='%(taggerdate:short)' "refs/tags/v$DRAFT_VERSION")" && [[ -n "$day" ]] &&
+    git show "v$DRAFT_VERSION:scripts/site-changelog.mjs" >"$tmp/site-changelog.mjs" 2>/dev/null &&
+    git show "v$DRAFT_VERSION:docs/STATUS.md" >"$tmp/STATUS.md" 2>/dev/null &&
+    git -C "$site" show "HEAD:$rel" >"$tmp/draft.ts" 2>/dev/null &&
+    node "$tmp/site-changelog.mjs" --status "$tmp/STATUS.md" --releases "$tmp/draft.ts" \
+      --version "$DRAFT_VERSION" --date "$day" >/dev/null 2>&1 &&
+    cmp -s "$tmp/draft.ts" "$tmp/found.ts"; then
+    # A new name each time, and the copy compared with what was judged before
+    # the file goes back to the committed one.
+    base="$HOME/.plyloft-changelog-draft-$DRAFT_VERSION-$(date +%Y%m%d-%H%M%S)"
+    if DRAFT_COPY="$(mktemp "$base.XXXXXX")" && cp "$file" "$DRAFT_COPY" &&
+      cmp -s "$tmp/found.ts" "$DRAFT_COPY" && git -C "$site" checkout -q -- "$rel"; then
+      done=0
+    fi
+  fi
+  rm -rf -- "${tmp:?}"
+  return "$done"
+}
+
+# STATUS.md (on stdin) → "line version" for each version entry whose State
+# still says it is not released.
+status_not_released() {
+  awk '/^## / { version = "" }
+    /^## v[0-9]+\.[0-9]+\.[0-9]+/ { version = substr($2, 2) }
+    version != "" && /^\*\*State\.\*\*.*[Nn]ot released/ { print NR, version; version = "" }'
+}

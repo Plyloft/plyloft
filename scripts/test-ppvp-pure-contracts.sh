@@ -18,6 +18,7 @@ STUBS=(
   test-prepare-p3-1-a test-prepare-p3-2-b test-prepare-p3-3-c
   test-ui test-ppvp-pure-contracts test-team-init test-install-local test-release
   test-check-account-config test-release-site-step test-release-preflight
+  test-release-verify
 )
 
 # A repository root holding the real runner, one passing TS test and a

@@ -145,6 +145,44 @@ expect_fail "stale draft" "src/data/releases.ts has uncommitted changes" "cp \"$
 grep -q draft "$SITE/src/data/releases.ts" || fail "the preflight discarded the draft itself"
 pass "a stale releases.ts draft: ✗ naming the file and the two commands, left in place, no release line"
 
+# 3b. The draft exactly as release.sh wrote it: put aside with its copy, whatever
+#     the draft script says today. Any touch by a person keeps it, and stops.
+draft_env() { # name → a released 9.8.6, tagged, whose draft is in the site
+  make_env "$1"
+  cp "$SCRIPT_DIR/site-changelog.mjs" "$APP/scripts/"
+  printf '# Status\n\n## v9.8.6 — it'"'"'s a release: more\n\n**State.** In preparation, not released.\n\n**What.**\n- **A thing.** It works.\n' >"$APP/docs/STATUS.md"
+  git -C "$APP" add -A; git -C "$APP" commit -q -m "9.8.6"; git -C "$APP" tag -a v9.8.6 -m "Plyloft 9.8.6"
+  cp "$APP/docs/STATUS.md" "$TEST_ROOT/$1/status.md"
+  # The app moves on: a later script and a later STATUS.
+  printf '\nconsole.log("a later version");\n' >>"$APP/scripts/site-changelog.mjs"
+  printf '# Status\n\n## v%s — next\n\n**State.** In preparation, not released.\n\n' "$VERSION" | cat - <(sed 1,2d "$TEST_ROOT/$1/status.md") >"$APP/docs/STATUS.md"
+  git -C "$APP" commit -q -am "$VERSION"; git -C "$APP" push -q origin main v9.8.6
+  printf "export const RELEASES: Release[] = [\n];\n\nexport const SINCE = { count: 7, from: 'x' };\n" >"$SITE/src/data/releases.ts"
+  git -C "$SITE" commit -q -am releases; git -C "$SITE" push -q origin main
+  node "$SCRIPT_DIR/site-changelog.mjs" --status "$TEST_ROOT/$1/status.md" --releases "$SITE/src/data/releases.ts" \
+    --version 9.8.6 --date "$TODAY" >/dev/null
+  grep -Fq "v: '9.8.6'" "$SITE/src/data/releases.ts" || fail "the fixture has no draft"
+}
+kept_draft() { # what
+  expect_fail "$1" "somebody may have edited it" "checkout -- src/data/releases.ts"
+  [[ "$(cat "$SITE/src/data/releases.ts")" == "$before" ]] || fail "$1: the file was touched"
+  ls "$HOME_DIR"/.plyloft-changelog-draft-* >/dev/null 2>&1 && fail "$1: a copy was made" || true
+}
+draft_env autodraft; before="$(cat "$SITE/src/data/releases.ts")"; run_pre
+[[ "$RC" == 0 ]] || fail "the untouched draft stopped the preflight: $OUT"
+has "Put aside the automatic changelog draft of 9.8.6"
+copy="$(sed -n 's/^ *▸ Its copy: //p' <<<"$OUT")"
+[[ "$copy" == "$HOME_DIR/.plyloft-changelog-draft-9.8.6-$(date +%Y)"* && "$(cat "$copy")" == "$before" ]] || fail "no good copy at '$copy'"
+[[ -z "$(git -C "$SITE" status --porcelain)" && "$(git -C "$SITE" rev-list --count HEAD)" == 2 ]] || fail "the site is not back as committed"
+has "still says that 9.8.6 is not released, and its tag is out"
+hasnt "$VERSION is not released"
+run_pre; [[ "$RC" == 0 ]] || fail "$OUT"; has "No stale changelog draft"
+draft_env worddraft; sed -i '' 's/A thing/My thing/' "$SITE/src/data/releases.ts"; grep -Fq "My thing" "$SITE/src/data/releases.ts" || fail "the fixture was not edited"; before="$(cat "$SITE/src/data/releases.ts")"; run_pre; kept_draft "an edited word"
+draft_env datedraft; sed -i '' "s/$TODAY/2020-01-02/" "$SITE/src/data/releases.ts"; before="$(cat "$SITE/src/data/releases.ts")"; run_pre; kept_draft "an edited date"
+draft_env stageddraft; git -C "$SITE" add -A; before="$(cat "$SITE/src/data/releases.ts")"; run_pre; kept_draft "a staged draft"
+draft_env untagged; git -C "$APP" tag -d v9.8.6 >/dev/null; before="$(cat "$SITE/src/data/releases.ts")"; run_pre; kept_draft "a draft of an unknown version"
+pass "the untouched draft is put aside with its copy; an edited, staged or unknown one stays and stops; STATUS.md's stale state is a reminder"
+
 # 4. The site behind or ahead of origin/main.
 make_env sitebehind; git clone -q "$SITE.git" "$TEST_ROOT/o1"; git -C "$TEST_ROOT/o1" commit -q --allow-empty -m n; git -C "$TEST_ROOT/o1" push -q origin main
 run_pre; expect_fail "site behind" "1 commit(s) behind origin/main" "pull --ff-only"
