@@ -176,6 +176,12 @@ fn takes_paste(screen: &crate::chat_screen::ChatScreen) -> bool {
     crate::chat_screen::composer_idle(&rows) && crate::typed_box::claude_box_shown(&rows, cfg!(windows))
 }
 
+/// In place of a plan's session id once Plyloft closed that session on a
+/// message it never took: the next one starts a new conversation. Claude may
+/// have read the message just before its end, and resumed it would have it
+/// twice. No transcript has this id, so an older Plyloft starts anew too.
+const GIVEN_UP: &str = "00000000-0000-0000-0000-000000000000";
+
 const NOT_AT_PROMPT: &str = "Claude isn't at its prompt right now (its screen shows something else); nothing was sent. Look at Claude's screen, or try again in a moment.";
 
 /// The bytes that put `message` into a ready Claude composer and submit it:
@@ -1979,6 +1985,8 @@ impl ChatRegistry {
             let note = notice(
                 if improve_lane {
                     "Claude no longer has this session's earlier messages, so it starts a new session."
+                } else if plan_lane && previous.as_deref() == Some(GIVEN_UP) {
+                    "Claude starts a new session, because the one before didn't take the message; Plyloft sends it the plan so far."
                 } else if plan_lane {
                     "Claude no longer has this session's earlier messages (its own record of them is gone), so it starts a new session; Plyloft sends it the plan so far."
                 } else {
@@ -2767,13 +2775,15 @@ impl Inner {
                 .filter(|p| p.never_typed || p.pasted_at.is_some_and(|at| at.elapsed() >= echo_timeout))
                 .map(|p| (p.id.clone(), p.never_typed))
                 .collect();
+            // A plan's Retry sends it again: that session always ends here.
+            let given_up = key.is_plan() && !lost.is_empty() && !read.grew;
             // Part of it still waits to be read, and would go in when Claude
             // reads again, maybe after the person sent it once more: that
             // session ends here, and what waits with it.
             let unread = lost.iter().any(|(_, never_typed)| !never_typed)
                 && !read.grew
                 && matches!(&slot.proc, Some(Proc::Claude(claude)) if claude.sessions.busy(&claude.pty_id));
-            if !lost.is_empty() && !read.grew && !unread {
+            if !lost.is_empty() && !read.grew && !unread && !given_up {
                 slot.pending.retain(|p| !lost.iter().any(|(id, _)| *id == p.id));
                 if lost.iter().any(|(_, never_typed)| *never_typed) {
                     let note = notice(
@@ -2796,12 +2806,11 @@ impl Inner {
             }
             let before = (slot.status, slot.attention.clone(), slot.reason.clone());
             let mut ended = None;
-            let closed = unread.then(|| {
-                let next = match key.lane {
-                    Lane::Chat => ": send it again.",
-                    Lane::Plan { .. } => ": press Retry this turn.",
-                    Lane::Improve { .. } => ".",
-                };
+            let closed = (unread || given_up).then(|| {
+                if given_up {
+                    return "Claude didn't take the message in 45 seconds, so Plyloft closed its session. Press Retry this turn to send it again.".to_string();
+                }
+                let next = if key.lane == Lane::Chat { ": send it again." } else { "." };
                 format!("Claude stopped reading, so Plyloft closed its session before all of this message went in. It won't arrive{next}")
             });
             if let Some(reason) = read.stop.clone().or(closed).or_else(|| {
@@ -2820,6 +2829,11 @@ impl Inner {
                 // Ended outside the lock — after its own exit too: what it
                 // started may still hold its group.
                 ended = self.take_proc(&mut slot, ChatStatus::Stopped, Some(reason.clone()));
+                if given_up {
+                    if let Some(conversation) = slot.conversation(&config, ChatVendor::Claude) {
+                        conversation.session_id = Some(GIVEN_UP.into());
+                    }
+                }
                 self.push_note(&mut slot, ChatVendor::Claude, notice(&reason, true), &mut changed);
             } else {
                 slot.attention = read.attention;
@@ -3302,9 +3316,7 @@ impl Inner {
 }
 
 /// The message given up waiting for ([`ChatMessage::late`]) that `words` is:
-/// by its own words, unless the oldest still waiting has the same. In a plan,
-/// whose prompts differ from what is stored, the oldest late one when none
-/// waits (nobody types in its terminal).
+/// by its own words, unless the oldest still waiting has the same.
 fn late_arrival<'a>(
     conversation: &'a mut chat_store::Conversation,
     words: &str,
@@ -3321,7 +3333,7 @@ fn late_arrival<'a>(
     conversation
         .messages
         .iter_mut()
-        .find(|m| m.late && (says(m) || (next.is_none() && m.turn.is_some())))
+        .find(|m| m.late && says(m))
 }
 
 /// Merges what a Claude transcript poll added or changed into Plyloft's copy;

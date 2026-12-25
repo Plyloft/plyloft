@@ -312,13 +312,6 @@ fn a_late_message_that_arrives_is_a_message_like_any_other() {
     read(&mut conversation, &[" typed"], &mut VecDeque::new());
     assert!(conversation.messages[0].late);
 
-    // A plan stores other words than it sends.
-    let mut conversation = chat_store::Conversation::new(ChatVendor::Claude, 0);
-    conversation.push(ChatMessage { turn: Some(1), ..late("the critique") });
-    read(&mut conversation, &[" Codex's critique: the critique"], &mut VecDeque::new());
-    assert_eq!(conversation.messages.len(), 1);
-    assert!(settled(&conversation.messages[0], "u0"));
-
     // After a restart its session is gone: not sent, never "may still arrive".
     let saved = serde_json::to_string(&late("due")).unwrap();
     assert!(saved.contains("\"late\":true"), "the window is told");
@@ -975,19 +968,23 @@ done
         assert!(!messages.iter().any(|m| m.late), "it can't arrive any more");
     }
 
-    /// A plan has no Send: its words name its own button. A Next improvement
-    /// round has neither.
+    /// A plan has no Send: its words name its own button, and its session
+    /// ends also when the system already has all of the message, so Retry
+    /// can't deliver it twice. A Next improvement round has no button.
     #[test]
     fn a_plan_whose_claude_stopped_reading_says_what_to_press() {
         let rig = deaf_rig(Duration::from_secs(3), ":");
-        for (key, ending) in [
-            (ChatKey::plan("ws", "card-1", "ex-1", PlanRole::Proposer), "It won't arrive: press Retry this turn."),
+        const PLAN: &str = "Claude didn't take the message in 45 seconds, so Plyloft closed its session. Press Retry this turn to send it again.";
+        for (key, length, ending) in [
+            (ChatKey::plan("ws", "card-1", "ex-1", PlanRole::Proposer), 16_384, PLAN),
+            (ChatKey::plan("ws", "card-1", "ex-2", PlanRole::Proposer), 200, PLAN),
             (
                 ChatKey {
                     workspace_id: "ws".into(),
                     card_id: String::new(),
                     lane: Lane::Improve { area: "a".into(), round: "r-1".into(), role: PlanRole::Proposer },
                 },
+                16_384,
                 "It won't arrive.",
             ),
         ] {
@@ -1005,10 +1002,12 @@ done
                 slot.pending.clear();
                 slot.status = ChatStatus::Ready;
             }
-            rig.registry.plan_send(rig.app.handle(), &rig.pty, &key, say(&"x".repeat(16_384))).unwrap();
+            rig.registry.plan_send(rig.app.handle(), &rig.pty, &key, say(&"x".repeat(length))).unwrap();
             wait_for("its end", || rig.registry.lane_view(&key).unwrap().status == ChatStatus::Stopped);
             let reason = rig.registry.lane_view(&key).unwrap().reason.unwrap();
             assert!(reason.ends_with(ending), "{reason}");
+            wait_for("the process gone", || gone(*pids(&rig).last().unwrap()));
+            assert!(!rig.registry.lane_view(&key).unwrap().conversation.messages.iter().any(|m| m.late));
             rig.registry.plan_end(&key);
         }
     }

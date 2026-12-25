@@ -1029,6 +1029,49 @@ mod live {
         assert!(done.proposer_conversation.unwrap().messages.iter().any(|m| m.role == "notice" && m.text.contains("Claude started a new session")));
     }
 
+    /// Claude stops reading before the revision's message, short enough for
+    /// the system to have all of it: its session ends at the deadline, and
+    /// Retry goes into a new one with the plan so far, though the old
+    /// session's transcript is still there to resume.
+    #[cfg(unix)]
+    #[test]
+    fn a_message_claude_never_took_goes_again_in_a_new_session() {
+        let rig = rig_with(chat::ChatLimits { echo_timeout: Duration::from_secs(3), ..limits() }, (true, true));
+        card(&rig, "c1");
+        std::fs::write(rig.root.path().join("codex-delay"), "").unwrap();
+        rig.plans.start("ws", "c1", ChatVendor::Claude, "Mind the CSV.", &[]).unwrap();
+        wait_for("the critique under way", || rig.plans.latest("ws", "c1").is_some_and(|e| e.turns.len() == 2 && e.turns[1].sent_message_id.is_some()));
+        let deaf = pids(&rig, "claude")[0];
+        // SAFETY: the fake this test started.
+        unsafe { libc::kill(deaf, libc::SIGSTOP) };
+        let paused = wait_status(&rig, "c1", ExchangeStatus::Paused);
+        let pause = paused.pause.as_ref().unwrap();
+        assert_eq!(pause.kind, PauseKind::Failed);
+        assert!(pause.reason.contains("Plyloft closed its session. Press Retry this turn"), "{}", pause.reason);
+        assert_eq!(paused.turns[2].role, TurnRole::Revise);
+        wait_for("its end", || !alive(deaf));
+        let old = log(&rig).lines().find_map(|l| l.split_once("sid=").map(|(_, rest)| rest.split(' ').next().unwrap().to_string())).unwrap();
+        assert!(crate::claude_session::find_transcript(&rig.claude_config, &old).is_some(), "it could be resumed");
+
+        rig.plans.retry("ws", "c1").unwrap();
+        let done = wait_status(&rig, "c1", ExchangeStatus::AwaitingMember);
+        assert_eq!(done.turns[2].sent, SentKind::Reseed);
+        let conversation = done.proposer_conversation.as_ref().unwrap();
+        assert_ne!(conversation.session_id.as_deref(), Some(old.as_str()));
+        assert!(!log(&rig).contains("resume=1"), "never the old conversation");
+        let fresh = pids(&rig, "claude")[1];
+        let took = |pid: i32| -> Vec<String> { log(&rig).lines().filter(|l| l.starts_with(&format!("claude {pid} msg["))).map(String::from).collect() };
+        assert_eq!(took(deaf).len(), 1, "only the first turn");
+        let taken = took(fresh);
+        assert_eq!(taken.iter().filter(|m| m.contains("Plyloft restarted")).count(), 1, "{taken:?}");
+        for part in ["Mind the CSV", "----- plan -----", "----- critique -----"] {
+            assert!(taken[0].contains(part), "{part}: {}", taken[0]);
+        }
+        let notices: Vec<&str> = conversation.messages.iter().filter(|m| m.role == "notice").map(|m| m.text.as_str()).collect();
+        assert!(!notices.iter().any(|n| n.contains("its own record of them is gone")), "{notices:?}");
+        assert!(notices.iter().any(|n| n.contains("Claude started a new session")), "{notices:?}");
+    }
+
     /// The same for Codex: `thread/resume` fails into `thread/start`, and
     /// the re-seed goes in place of the retry.
     #[test]
