@@ -52,25 +52,25 @@ describe("A key pressed in the moment after the page draws", () => {
   }
 
   it("is kept when the page has just opened", async () => {
-    await drawThenType("lyra", "");
+    await drawThenType("garden", "");
     expect(field().value).toBe("");
   });
 
   it("is kept when a read has just brought another value", async () => {
-    root.render(<Field value="lyra" />);
+    root.render(<Field value="garden" />);
     await new Promise((resolve) => setTimeout(resolve, 20));
-    await drawThenType("Lyra", "Lyra web");
-    expect(field().value).toBe("Lyra web");
+    await drawThenType("Garden", "Garden web");
+    expect(field().value).toBe("Garden web");
   });
 });
 
 describe("A text row follows the page's value", () => {
   it("until something else is typed", () => {
-    const { rerender } = renderUi(<Field value="lyra" />);
-    rerender(<Field value="Lyra" />);
-    expect(field().value).toBe("Lyra");
-    act(() => void fireEvent.change(field(), { target: { value: "Lyra web" } }));
-    rerender(<Field value="LYRA" />);
-    expect(field().value).toBe("Lyra web");
+    const { rerender } = renderUi(<Field value="garden" />);
+    rerender(<Field value="Garden" />);
+    expect(field().value).toBe("Garden");
+    act(() => void fireEvent.change(field(), { target: { value: "Garden web" } }));
+    rerender(<Field value="GARDEN" />);
+    expect(field().value).toBe("Garden web");
   });
 });
