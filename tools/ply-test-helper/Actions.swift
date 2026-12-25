@@ -246,6 +246,8 @@ enum Actions {
         let step: Int32 = lines > 0 ? -1 : 1
         for _ in 0..<abs(lines) {
             let e = CGEvent(scrollWheelEvent2Source: src, units: .line, wheelCount: 1, wheel1: step, wheel2: 0, wheel3: 0)
+            // Not the modifiers of the last chord sent (a Shift made it a sideways wheel).
+            e?.flags = []
             e?.location = at
             post(e)
             Thread.sleep(forTimeInterval: 0.02)

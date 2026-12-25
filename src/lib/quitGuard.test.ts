@@ -36,8 +36,10 @@ assert.equal(workingLine(NOTHING_RUNNING), null);
 assert.equal(workingLine({ ...NOTHING_RUNNING, sessions: 1 }), "1 session is working");
 assert.equal(
   workingLine({ ...NOTHING_RUNNING, sessions: 2, builds: 1 }),
-  "2 sessions and 1 build are working",
+  "2 sessions and 1 card check are working",
 );
+assert.equal(workingLine({ ...NOTHING_RUNNING, builds: 2, checksWaiting: 1 }), "1 card check is working, and 1 card check is waiting");
+assert.equal(workingLine({ ...NOTHING_RUNNING, builds: 1, checksWaiting: 1 }), "1 card check is waiting");
 assert.equal(workingLine({ ...NOTHING_RUNNING, shipping: true }), "a card is shipping");
 assert.equal(
   workingLine({ ...NOTHING_RUNNING, sessions: 1, shipping: true }),

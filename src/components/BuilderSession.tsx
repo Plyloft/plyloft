@@ -368,13 +368,12 @@ export function BuilderSession({ workspaceId, cardId, ptyId, vendor }: Props) {
         // Both at once: an exit that lands while one of them is still being
         // registered is not missed, and the card still says the session ended.
         const [offData, offExit] = await Promise.all([
-          onPtyData((eventId, data, offset) => {
-            if (cancelled || eventId !== ptyId) return;
+          onPtyData((_id, data, offset) => {
             join.live({ data, offset });
             lastRawOutputAt = Date.now();
             if (!byScreen) useBuilder.getState().markOutput(cardId);
             schedulePromptBoxScan();
-          }),
+          }, (id) => !cancelled && id === ptyId),
           onPtyExit((eventId, code) => {
             if (cancelled || eventId !== ptyId) return;
             // Its last bytes are shown first: an exit before the replay waits.

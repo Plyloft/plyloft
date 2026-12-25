@@ -123,3 +123,16 @@ describe("a Claude tile's output stamp", () => {
     expect(stamp()).toBe(clock);
   });
 });
+
+// Connect keeps the links of a chat whose CLI ended by itself until its tile
+// is closed. The backend hears of that close only from here.
+describe("a tile whose program ended by itself", () => {
+  it("names its PTY to the backend when it is closed, not when it ends", async () => {
+    const view = await mounted();
+    await waitFor(() => expect(view.tauri.callsOf("pty_spawn")).toHaveLength(1));
+    await act(async () => { await view.tauri.emit("pty://exit", { id: "pty-1", code: 0 }); });
+    expect(view.tauri.callsOf("pty_kill")).toHaveLength(0);
+    view.unmount();
+    expect(view.tauri.callsOf("pty_kill").map((c) => c.args)).toEqual([{ id: "pty-1" }]);
+  });
+});

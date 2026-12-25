@@ -59,6 +59,7 @@ const F9_WORDS = "1.175.0 F9 (UX-8, words.html §1): the self-check's word says 
 const LEAVE = "1.171.0 C2 (CF16): every wait after Finish and check says the person can leave";
 const NO_ROUNDS = " — 1.171.0 C2 (CF10, CF11): no round numbers in headlines; what the Builder has, by the AI's name";
 const STOPPED = "1.171.0 C2: Plyloft quit during Finish and check's self-check — the card says what happened and offers Finish and check again, never an endless wait";
+const CHECKS_UNFINISHED = "no live job behind a card saved as queued: Plyloft quit during its checks, so they neither wait nor run";
 const CHECKS_OK = "1.175.0 B2 (SEC-4): Finish and check saved the work and the repository's checks wait for this computer's OK (the card's checksHold) — the card says so and offers Allow and run, in Needs you, amber; before, the same card with no session read as a closed session";
 const EDIT_ASKS = "D3: the card asks which version of the part to keep — Needs you until answered";
 const SENT = "1.174.0 A2 (P7): sent is not landed — ready to merge says what Merge does and that the card can still change; closed says nothing reached main";
@@ -235,6 +236,14 @@ const CHANGES: ReadonlyArray<[string, Surface, string, unknown, unknown, string]
   ["Plyloft quit during the self-check", "board", "dot", "empty", "aborted", STOPPED + " (something stopped part-way: amber)"],
   ["Plyloft quit during the self-check", "list", "status", "Session ended", "Finish and check stopped", STOPPED],
   ["Plyloft quit during the self-check", "list", "dot", "empty", "aborted", STOPPED + " (something stopped part-way: amber)"],
+  ["Plyloft quit during the checks", "page", "headline", "Running checks", "The checks didn't finish", CHECKS_UNFINISHED],
+  ["Plyloft quit during the checks", "page", "sentence", "Plyloft is running the checks.", "They stopped before a result, so this work isn't checked yet.", CHECKS_UNFINISHED],
+  ["Plyloft quit during the checks", "page", "action", "inspect-checks", "run-checks", CHECKS_UNFINISHED],
+  ["Plyloft quit during the checks", "board", "headline", "Running checks", "The checks didn't finish", CHECKS_UNFINISHED],
+  ["Plyloft quit during the checks", "board", "column", "working", "needs-you", CHECKS_UNFINISHED],
+  ["Plyloft quit during the checks", "board", "dot", "running", "aborted", CHECKS_UNFINISHED],
+  ["Plyloft quit during the checks", "list", "status", "Running checks", "The checks didn't finish", CHECKS_UNFINISHED],
+  ["Plyloft quit during the checks", "list", "dot", "running", "aborted", CHECKS_UNFINISHED],
   ["the checks wait for this Mac's OK", "page", "headline", "Session closed", "The checks need your OK", CHECKS_OK],
   ["the checks wait for this Mac's OK", "page", "sentence", "Nothing is running this build, and its copy is safe.", "The Builder's work is saved, and nothing has run.", CHECKS_OK],
   ["the checks wait for this Mac's OK", "page", "action", "resume-session", "allow-checks", CHECKS_OK],

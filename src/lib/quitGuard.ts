@@ -106,21 +106,23 @@ export function unsavedLine(n: number): string | null {
   return n === 1 ? "1 file has unsaved changes" : `${n} files have unsaved changes`;
 }
 
-/** `1 session is working`, `2 sessions and 1 build are working`,
- *  `a card is shipping`. */
+/** `1 session is working`, `2 sessions and 1 card check are working`,
+ *  `1 card check is waiting`, `a card is shipping`. */
 export function workingLine(c: RunningCounts): string | null {
+  const waitingChecks = Math.min(c.checksWaiting ?? 0, c.builds);
   const parts = [
     counted(c.sessions, "session", "sessions"),
     counted(c.runs, "agent run", "agent runs"),
     counted(c.reviews, "review", "reviews"),
     counted(c.swarms, "multi-AI run", "multi-AI runs"),
-    counted(c.builds, "build", "builds"),
+    counted(c.builds - waitingChecks, "card check", "card checks"),
   ].filter((p): p is string => p !== null);
-  const one = workingTotal(c) - (c.shipping ? 1 : 0) === 1;
+  const one = workingTotal(c) - waitingChecks - (c.shipping ? 1 : 0) === 1;
   const working = parts.length > 0 ? `${listed(parts)} ${one ? "is" : "are"} working` : null;
+  const checks = counted(waitingChecks, "card check is waiting", "card checks are waiting");
   const shipping = c.shipping ? "a card is shipping" : null;
-  if (working && shipping) return `${working}, and ${shipping}`;
-  return working ?? shipping;
+  const said = [working, checks, shipping].filter((s): s is string => s !== null);
+  return said.length > 1 ? `${said.slice(0, -1).join(", ")}, and ${said[said.length - 1]}` : (said[0] ?? null);
 }
 
 /** The file names the sheet lists, at most `max`, then "and N more". */

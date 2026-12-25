@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { CardChecksLine } from "./CardChecksLine";
 import { MachineCpu } from "./MachineCpu";
 import { headerTurnsReadyAt } from "../lib/tileHeaderStatus";
 import { useShipReadyTotal } from "../store/shipReadyHooks";
@@ -453,6 +454,7 @@ function SidebarFoot({
   return (
     <div className="shell-foot">
       <MachineCpu />
+      <CardChecksLine />
       {/* UX-3.8: what floated over the window as banners is a quiet row
           here — an update, a missing tool, a drain. */}
       <UpdateStatusRow />

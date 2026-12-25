@@ -1,0 +1,45 @@
+/** The line card checks wait in (`check_queue.rs`), as the window is told it. */
+export interface CheckQueueStatus {
+  /** The workspace of each running one. */
+  running: string[];
+  waiting: number;
+}
+
+/** The settings row's sentence, and what a search shows. */
+export const CARD_CHECKS_HINT =
+  "How many cards run their checks together, in all your workspaces. The others wait their turn. Cards of the same workspace always go one at a time. Only the checks Plyloft runs on a card are counted.";
+
+/** Why a card's checks haven't started, after "Queued": what they wait for
+ *  when it isn't their turn, or their number in line. */
+export function queuedWords(
+  state: { position: number; workspace?: string },
+  nameOf: (id: string) => string | undefined,
+): string {
+  const name = state.workspace ? nameOf(state.workspace) : undefined;
+  if (name) return ` · waiting for the checks in ${name}`;
+  return state.position > 0 ? ` (number ${state.position} in line)` : "";
+}
+
+/** 1 to 4, and a higher number somebody wrote by hand. */
+export function cardChecksChoices(current: number): { value: string; label: string }[] {
+  const numbers = [1, 2, 3, 4];
+  if (current > 4) numbers.push(current);
+  return numbers.map((n) => ({ value: String(n), label: String(n) }));
+}
+
+/** The sidebar's line, or null with nothing running and nobody waiting. */
+export function cardChecksLine(
+  status: CheckQueueStatus | null,
+  nameOf: (id: string) => string | undefined,
+): { running: string; waiting: string | null; title: string } | null {
+  if (!status || (status.running.length === 0 && status.waiting === 0)) return null;
+  const names = status.running.map(nameOf).filter((name) => name !== undefined);
+  const count = status.running.length;
+  return {
+    running: count > 1 ? `Card checks in ${count} workspaces` : names.length ? `Card checks in ${names[0]}` : "Card checks",
+    waiting: status.waiting > 0 ? `${status.waiting} waiting` : null,
+    title:
+      (names.length > 0 ? `Running now: ${names.join(", ")}. ` : "") +
+      "Settings › Cards › AI and models sets how many run at once.",
+  };
+}

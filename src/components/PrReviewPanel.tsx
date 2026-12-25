@@ -14,6 +14,8 @@ import { ChallengerFindings } from "./ChallengerFindings";
 import { ClaudeReviewTrustStep } from "./ClaudeReviewTrust";
 import { CardReviewPanel } from "./CardReviewPanel";
 import { useBuilder } from "../store/builderStore";
+import { useLiveChecks } from "../store/verifyStore";
+import { withLiveChecks, type ShownChecks } from "../lib/liveChecks";
 import { useKanban } from "../store/kanbanStore";
 import { useUi } from "../store/uiStore";
 import { pushToast } from "../store/toastStore";
@@ -45,7 +47,8 @@ import { PUSH_STILL_RUNNING, pressOnce, prPushPressKey, sayStillRunning } from "
 import { pushErrorToast } from "../lib/errorToast";
 
 /** The fix's checks, in words, before Push the fixes. */
-function checksWords(card: KanbanCard): string | null {
+function checksWords(card: ShownChecks<KanbanCard>): string | null {
+  if (card.checksUnfinished) return "The fix's checks didn't finish.";
   switch (card.verifyStatus) {
     case "passed":
       // Walk 2 of #386: a pass with no steps ran nothing (GH #333).
@@ -55,6 +58,7 @@ function checksWords(card: KanbanCard): string | null {
     case "failed":
       return "The fix's checks failed — the Builder fixes them, then Finish and check again.";
     case "queued":
+      return "The fix's checks are waiting for their turn.";
     case "running":
       return "The fix's checks are running.";
     default:
@@ -106,6 +110,7 @@ function PrReviewPanelOf({
 }) {
   const pr = card.prReview;
   const ws = card.workspaceId;
+  const liveChecks = useLiveChecks(card);
   const [busy, setBusy] = useState<string | null>(null);
   // What the last press couldn't do, in the backend's own plain words.
   // QoL 1.168 block 8 (A5): the error shape — plain words, the raw text
@@ -437,7 +442,7 @@ function PrReviewPanelOf({
     </>
   );
 
-  const checks = pr.pushable && unpushedFix(card) ? checksWords(card) : null;
+  const checks = pr.pushable && unpushedFix(card) ? checksWords(withLiveChecks(card, liveChecks)) : null;
 
   return (
     <section className="ux-card-section ux-card-pr-review" aria-label="Pull request review" data-ply-pr-review={offer ?? ""}>

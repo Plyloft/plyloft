@@ -201,8 +201,15 @@ impl CardExecutionGate {
         }
         let deferred =
             self.authorize_verify(kanban, agents, swarms, &workspace_id, &card_id, || {
-                verify.enqueue_deferred(kanban, workspaces, request)
+                match verify.admit(&request)? {
+                    Some(run) => Ok(Err(run)),
+                    None => verify.enqueue_deferred(kanban, workspaces, request).map(Ok),
+                }
             })?;
+        let deferred = match deferred {
+            Ok(deferred) => deferred,
+            Err(already_in_line) => return Ok(already_in_line),
+        };
         let verify_run_id = deferred.run_id().to_string();
         verify.start_deferred(app, kanban, deferred)?;
         Ok(verify_run_id)
@@ -896,6 +903,10 @@ mod tests {
             .split_once("pub fn verify_status(")
             .expect("verify_status delimiter must remain discoverable");
         assert!(command_body.contains("card_execution.enqueue_verify("));
+        let entrance = include_str!("card_execution.rs").split("pub fn enqueue_verify(").nth(1).unwrap();
+        let entrance = entrance.split("#[cfg(test)]").next().unwrap();
+        assert!(entrance.find("authorize_verify(").unwrap() < entrance.find("verify.admit(").unwrap());
+        assert!(entrance.find("verify.admit(").unwrap() < entrance.find("verify.enqueue_deferred(").unwrap());
         assert!(!command_body.contains("registry.enqueue("));
 
         let swarms = include_str!("swarms.rs");

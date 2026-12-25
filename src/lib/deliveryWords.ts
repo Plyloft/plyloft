@@ -11,6 +11,7 @@
 // runs `deliveryWords.test.ts`.
 
 import { targetName } from "./worktreeBase.ts";
+import { checksBesideReview, type LiveChecks } from "./liveChecks.ts";
 
 // ── Where the change is ─────────────────────────────────────────────────
 
@@ -270,10 +271,10 @@ export function checksRunningWithoutReviewSentence(running: string): string {
   return `${running} ${NO_REVIEW_THIS_TIME} ${LEAVE_LINE}`;
 }
 
-/** Now's sentence during the review, by the AIs' names; `checksToo` while
- *  the checks run beside it. */
-export function reviewWaitSentence(reviewer: string, builder: string, checksToo: boolean): string {
-  return `${reviewer} is reviewing ${builder}'s work without changing it${checksToo ? ", and your checks are running" : ""}. ${LEAVE_LINE}`;
+/** Now's sentence during the review, by the AIs' names; `checks` when
+ *  they wait or run beside it. */
+export function reviewWaitSentence(reviewer: string, builder: string, checks: LiveChecks): string {
+  return `${reviewer} is reviewing ${builder}'s work without changing it${checksBesideReview(checks)}. ${LEAVE_LINE}`;
 }
 
 /** 1.171.0 C2 ("Errori a metà flusso"): Finish and check's self-check

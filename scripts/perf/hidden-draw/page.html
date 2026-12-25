@@ -1,0 +1,21 @@
+<!doctype html>
+<!-- Does xterm draw a terminal whose workspace is hidden? The same nesting as
+     the app's (stack › host › terminal), the app's own App.css rules for
+     `.tile-grid-stack` and `.tile-grid-host` pasted in by run.sh, the same
+     xterm. host.swift opens it in the Mac's own WebKit. -->
+<meta charset="utf-8" />
+<link rel="stylesheet" href="xterm.css" />
+<link rel="stylesheet" href="hosts.css" />
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  .stage { position: relative; width: 100vw; height: 100vh; display: flex; overflow: hidden; }
+  .pane { flex: 1; min-height: 0; }
+</style>
+<div class="stage"><div class="tile-grid-stack">
+  <div class="tile-grid-host" id="a"><div class="pane"></div></div>
+  <div class="tile-grid-host" id="b"><div class="pane"></div></div>
+</div></div>
+<script src="xterm.js"></script>
+<script src="addon-fit.js"></script>
+<script src="hiddenDraw.js"></script>
+<script src="page.js"></script>

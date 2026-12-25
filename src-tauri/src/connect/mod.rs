@@ -12,8 +12,11 @@ use progress::Progress;
 mod evidence;
 mod restore;
 mod standby;
+mod team;
+mod topology;
 use evidence::{Evidence, Requirement};
 use restore::RestoreOffer;
+use team::{ChatState, Member, TaskReport};
 #[cfg(test)]
 mod tests;
 #[cfg(target_os = "macos")]
@@ -45,7 +48,7 @@ fn clean(s: &str, limit: usize) -> Result<String> {
     Ok(s.to_owned())
 }
 #[derive(Clone, Default)]
-pub(crate) struct Hub(Arc<Mutex<HashMap<String, Room>>>);
+pub(crate) struct Hub(Arc<Mutex<HashMap<String, Room>>>, Arc<topology::Store>);
 #[derive(Default, Serialize, Clone)]
 pub(crate) struct Room {
     enabled: bool,
@@ -59,6 +62,17 @@ pub(crate) struct Room {
     // IDs only. A verified receive is waiting, not a delivery receipt.
     listening: HashSet<String>,
     standby: HashMap<String, standby::Standby>,
+    // The saved team still to be decided on, as the window may show it.
+    team: Option<topology::Offer>,
+    #[serde(skip)]
+    saved: Option<topology::Team>,
+    #[serde(skip)]
+    loaded: bool,
+    // Conversations of the tiles whose CLI ended by itself, by PTY.
+    #[serde(skip)]
+    ended: HashMap<String, Vec<String>>,
+    #[serde(skip)]
+    states: HashMap<String, (ChatState, i64)>,
 }
 #[derive(Serialize, Clone)]
 struct Peer {
@@ -77,6 +91,8 @@ struct Peer {
     capable: bool,
     ready: bool,
     paused: bool,
+    // The person's mark on this launch. It opens no route by itself.
+    orchestrator: bool,
     #[serde(skip)]
     thread: Option<String>,
     #[serde(skip)]
@@ -106,6 +122,9 @@ struct Edge {
     wake: u8,
     #[serde(skip)]
     wake_until: i64,
+    // The end that takes tasks from the other, chosen by the person.
+    #[serde(rename = "tasksTo")]
+    tasks_to: Option<String>,
 }
 impl Edge {
     fn revoke(&mut self) {
@@ -133,6 +152,7 @@ struct Item {
     reason: Option<String>,
     evidence: Vec<Evidence>,
     progress: Vec<Progress>,
+    report: Option<TaskReport>,
     #[serde(skip)]
     reportable: bool,
     id: String,
@@ -156,11 +176,17 @@ struct Item {
     // Preserve the historical verdict when withdrawing a manual relay.
     relayable: bool,
     deadline: i64,
+    // A task closed by the person's own choice in the window. False when a
+    // chat ended or time ran out: Plyloft can't say who or what did that.
+    #[serde(skip)]
+    #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+    by_person: bool,
 }
 impl Item {
     fn open(&self) -> bool {
         matches!(self.status, "waiting" | "manual" | "sent")
             || (self.held && self.status == "approved")
+            || matches!(self.status, "received" | "accepted")
     }
     fn protected_review(&self, peer: &str) -> bool {
         self.kind == "ask"
@@ -225,6 +251,19 @@ pub(crate) enum Action {
         id: String,
         enabled: bool,
     },
+    Orchestrate {
+        id: String,
+        topic: String,
+        links: Vec<Member>,
+    },
+    StopOrchestrating {
+        id: String,
+    },
+    States {
+        states: HashMap<String, ChatState>,
+    },
+    RestoreTeam,
+    DismissTeam,
     CheckRelay {
         id: String,
     },
@@ -379,7 +418,9 @@ impl Room {
             return false;
         }
         if node.thread.as_deref() == Some(session) {
-            self.nodes[i].pending_resume = false;
+            if std::mem::take(&mut self.nodes[i].pending_resume) {
+                self.changed(); // now it can be offered for a link or a saved team
+            }
             return true;
         }
         if !node.pending_resume
@@ -394,8 +435,11 @@ impl Room {
         // A link drawn during startup must not authorize the copy.
         self.invalidate(key);
         self.edges.retain(|e| e.from != key && e.to != key);
-        self.nodes[i].thread = Some(session.to_owned());
+        let old = self.nodes[i].thread.replace(session.to_owned());
         self.nodes[i].pending_resume = false;
+        if let Some(old) = old {
+            self.follow_copy(&old, session);
+        }
         self.changed();
         true
     }
@@ -535,6 +579,7 @@ impl Room {
             // Recipients are distinct and bounded above. Their display order
             // must not change the identity of an open exchange.
             x.open()
+                && x.kind != "task"
                 && x.from == from
                 && x.text == text
                 && x.revision == revision
@@ -543,14 +588,7 @@ impl Room {
         }) {
             return Err("This request is already open.".into());
         }
-        if self.items.len() >= MAX_ITEMS {
-            let i = self
-                .items
-                .iter()
-                .rposition(|x| !x.open() && !x.held && !x.reportable)
-                .ok_or("Resolve an open request first.")?;
-            self.items.remove(i);
-        }
+        self.reserve(1)?;
         let created = now();
         let key = id();
         let deadline = grant.map(|i| self.edges[i].until).unwrap_or(created + TTL);
@@ -573,6 +611,7 @@ impl Room {
                 reason: None,
                 evidence,
                 progress: vec![],
+                report: None,
                 reportable: false,
                 id: key.clone(),
                 from,
@@ -588,6 +627,7 @@ impl Room {
                 created,
                 origin: if agent { "agent" } else { "member" },
                 deadline,
+                by_person: false,
                 delegated: grant.is_some(),
                 held,
                 relayable: false,
@@ -638,7 +678,19 @@ impl Room {
         Ok(())
     }
     fn control(&mut self, action: Action) -> Result<()> {
-        if !self.enabled && !matches!(action, Action::Enable { .. } | Action::View) {
+        let open: Vec<String> = if action.ends_tasks() {
+            self.items.iter().filter(|x| x.kind == "task" && x.open()).map(|x| x.id.clone()).collect()
+        } else {
+            vec![]
+        };
+        let done = self.perform(action);
+        for item in self.items.iter_mut().filter(|x| x.status == "cancelled") {
+            item.by_person |= open.contains(&item.id);
+        }
+        done
+    }
+    fn perform(&mut self, action: Action) -> Result<()> {
+        if !self.enabled && !matches!(action, Action::Enable { .. } | Action::View | Action::DismissTeam) {
             return Err("Enable Connect first.".into());
         }
         match action {
@@ -671,6 +723,7 @@ impl Room {
                     return Ok(());
                 }
                 for (id, name) in updates {
+                    self.settle_name(&id, &name);
                     if let Some(peer) = self.nodes.iter_mut().find(|p| p.id == id) {
                         peer.name = name;
                     }
@@ -685,6 +738,7 @@ impl Room {
                 {
                     return Err("Choose a single-line role.".into());
                 }
+                self.settle_role(&id, &role);
                 if let Some(peer) = self.nodes.iter_mut().find(|p| p.id == id) {
                     peer.role = role;
                 }
@@ -695,9 +749,17 @@ impl Room {
                 if peer.provider != "Codex" || peer.pty != pty {
                     return Err("The Codex session has changed.".into());
                 }
-                self.remove(&id);
+                self.forget_chat(&pty);
                 return Ok(());
             }
+            Action::Orchestrate { id, topic, links } => self.orchestrate(&id, &topic, links)?,
+            Action::StopOrchestrating { id } => self.stop_orchestrating(&id)?,
+            Action::States { states } => {
+                self.set_states(states);
+                return Ok(());
+            }
+            Action::RestoreTeam => self.restore_team()?,
+            Action::DismissTeam => self.dismiss_team(),
             Action::RememberLinks { pty, to } => return self.remember_links(&pty, to),
             Action::RestoreLinks { id, target } => return self.restore_links(&id, &target),
             Action::DismissRestore { id } => return self.dismiss_restore(&id),
@@ -753,6 +815,9 @@ impl Room {
                     self.invalidate("*");
                     self.trials.clear();
                     self.restores.clear();
+                    self.saved = None;
+                    self.ended.clear();
+                    self.states.clear();
                     self.edges.clear();
                     self.items.clear();
                     self.paused = false;
@@ -760,6 +825,7 @@ impl Room {
                         p.paused = false;
                         p.name = None;
                         p.role = None;
+                        p.orchestrator = false;
                         if p.trial {
                             p.ready = false;
                             p.capable = false;
@@ -806,6 +872,9 @@ impl Room {
                     }
                 }
                 let topic = clean(&topic, 180)?;
+                if topic.chars().any(char::is_control) {
+                    return Err("Choose a single-line topic.".into());
+                }
                 let delegate = delegate.map(|v| clean(&v, 128)).transpose()?;
                 if delegate.as_ref().is_some_and(|sha| !full_commit(sha)) {
                     return Err(
@@ -843,6 +912,7 @@ impl Room {
                     until: now() + TTL,
                     wake: 0,
                     wake_until: 0,
+                    tasks_to: None,
                 });
             }
             Action::Revoke { id } => {
@@ -960,15 +1030,52 @@ impl Hub {
             && r.trials.get(provider).is_some_and(|v| v == version))
     }
     fn apply(&self, ws: &str, action: Action, version: Option<u64>) -> Result<Room> {
+        let ws = &clean(ws, 256)?;
+        let remember = action.shapes_team();
+        // Only the first time, so nothing later waits for a write. Read before
+        // the room lock: `remember` takes the two in this order.
+        let first = !self.0.lock().get(ws).is_some_and(|r| r.loaded);
+        let saved = if first { self.1.team(ws) } else { None };
         let mut rooms = self.0.lock();
-        let room = rooms.entry(clean(ws, 256)?).or_default();
+        let room = rooms.entry(ws.clone()).or_default();
+        if !room.loaded {
+            room.loaded = true;
+            room.saved = saved;
+        }
         room.expire(now());
-        if !matches!(action, Action::View) && Some(room.version) != version {
+        if !matches!(action, Action::View | Action::States { .. }) && Some(room.version) != version {
             return Err("Connect changed. Check the latest state before trying again.".into());
         }
         room.control(action)?;
         room.expire(now());
-        Ok(room.clone())
+        room.settle_team();
+        let view = room.clone();
+        drop(rooms);
+        if remember {
+            self.remember(ws);
+        }
+        Ok(view)
+    }
+    /// What the window's call gets back. Runs on the main thread.
+    fn command(&self, ws: &str, action: Action, version: Option<u64>) -> Result<Option<Room>> {
+        if matches!(action, Action::View) && version.is_some() {
+            let mut rooms = self.0.lock();
+            if let Some(room) = rooms.get_mut(ws) {
+                room.expire(now());
+                if Some(room.version) == version {
+                    return Ok(None);
+                }
+            }
+        }
+        // A beat every five seconds. The room can be hundreds of kilobytes,
+        // and the file of saved links has nothing to do with it.
+        if let Action::States { states } = action {
+            if let Some(room) = self.0.lock().get_mut(ws).filter(|r| r.enabled) {
+                room.set_states(states);
+            }
+            return Ok(None);
+        }
+        self.apply(ws, action, version).map(Some)
     }
     // A submit or interrupt during an outstanding ask may replace the task
     // even if the CLI keeps the same conversation ID. Never parse or retain
@@ -1032,46 +1139,62 @@ impl Hub {
     }
 
     pub(crate) fn followed(&self, pty: &str, account: Option<&str>, session: Option<&str>) {
-        for room in self.0.lock().values_mut() {
-            if let Some(key) = room
-                .nodes
-                .iter()
-                .find(|p| p.pty == pty)
-                .map(|p| p.id.clone())
-            {
-                if !session.is_some_and(|id| room.observe_claude(&key, account, id)) {
-                    room.remove(&key);
+        self.each_room(|room| {
+            let before = room.version;
+            let key = room.nodes.iter().find(|p| p.pty == pty).map(|p| p.id.clone());
+            match (key, session) {
+                (Some(key), Some(id)) => {
+                    if !room.observe_claude(&key, account, id) {
+                        room.forget_chat(pty);
+                    }
                 }
+                // No conversation to name: the CLI may only be ending.
+                (Some(key), None) => room.set_aside(&key),
+                (None, Some(id)) if room.ended_elsewhere(pty, id) => return room.forget_chat(pty),
+                (None, _) => {}
             }
-        }
+            room.version != before
+        });
     }
 
     // A generation change revokes the old route even when the session
     // file cannot be updated. A stale event must never retire Claude.
     pub(crate) fn retire_codex(&self, pty: &str) {
-        for room in self.0.lock().values_mut() {
-            if let Some(id) = room.nodes.iter()
-                .find(|p| p.pty == pty && p.provider == "Codex")
-                .map(|p| p.id.clone())
-            {
-                room.remove(&id)
-            }
-        }
+        self.each_room(|room| {
+            room.nodes.iter().any(|p| p.pty == pty && p.provider == "Codex") && room.forget_chat(pty)
+        });
     }
 
+    /// The person closed the chat while Plyloft stays open. Also called when
+    /// the tile of a CLI that already ended goes (its terminal unmounts).
+    /// A quit calls `quitting` before it ends any chat.
     pub(crate) fn end(&self, pty: &str) {
-        for room in self.0.lock().values_mut() {
-            if let Some(id) = room
-                .nodes
-                .iter()
-                .find(|p| p.pty == pty)
-                .map(|p| p.id.clone())
-            {
-                room.remove(&id)
-            }
+        self.each_room(|room| room.forget_chat(pty));
+    }
+    /// The CLI's process is gone. The person closed nothing.
+    fn ended(&self, ws: &str, key: &str) {
+        if let Some(room) = self.0.lock().get_mut(ws) {
+            room.set_aside(key);
         }
     }
+    /// Saves what changed after the room lock is released.
+    fn each_room(&self, mut change: impl FnMut(&mut Room) -> bool) {
+        let mut moved = vec![];
+        for (ws, room) in self.0.lock().iter_mut() {
+            if change(room) {
+                moved.push(ws.clone());
+            }
+        }
+        for ws in moved {
+            self.remember(&ws);
+        }
+    }
+    /// Chats end with Plyloft from here on. The saved teams stay as they are.
+    pub(crate) fn quitting(&self) {
+        self.1.close();
+    }
     pub(crate) fn shutdown(&self) {
+        self.quitting();
         self.0.lock().clear()
     }
 }
@@ -1086,17 +1209,5 @@ pub(crate) fn connect_control(
     if matches!(&action, Action::Link { requirements, .. } if !requirements.is_empty()) {
         evidence::APP.get_or_init(|| app);
     }
-    if matches!(action, Action::View) && version.is_some() {
-        let mut rooms = registry.connect.0.lock();
-        if let Some(room) = rooms.get_mut(&workspace_id) {
-            room.expire(now());
-            if Some(room.version) == version {
-                return Ok(None);
-            }
-        }
-    }
-    registry
-        .connect
-        .apply(&workspace_id, action, version)
-        .map(Some)
+    registry.connect.command(&workspace_id, action, version)
 }

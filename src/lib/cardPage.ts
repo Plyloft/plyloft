@@ -11,6 +11,7 @@ import { approvedWord, interruptedTurnHelper, overriddenByWho, overriddenWord, s
 import type { UxError } from "./uxError.ts";
 import { SET_UP_LABEL, needsSetUp, needsSetUpByWriter } from "./projectSetup.ts";
 import { NO_CHECKS_SENTENCE, NO_CHECKS_WORD, cardHasNoChecks, entryHasNoChecks } from "./checksWords.ts";
+import { CHECKS_UNFINISHED_WORD, type ShownChecks } from "./liveChecks.ts";
 import { prNowFact } from "./prStatus.ts";
 import { machineWords, type Platform } from "./platform.ts";
 import { issueAuthorWords } from "./cardClaim.ts";
@@ -82,9 +83,10 @@ const NOT_RECORDED: Fact = { word: "Not recorded", state: "empty" };
 /** The Checks property: what the last verification said. GH #333: a pass
  *  with no checks set up is "None set up", never "Passed". */
 export function checksFact(
-  card: Pick<KanbanCard, "verifyStatus" | "verifyHistory">,
+  card: ShownChecks<Pick<KanbanCard, "verifyStatus" | "verifyHistory">>,
   state?: CardPresentationState,
 ): Fact {
+  if (card.checksUnfinished) return { word: CHECKS_UNFINISHED_WORD, state: "aborted" };
   switch (card.verifyStatus) {
     case "passed":
       // Skills hub H3a (§4.2): a skill card's commit changed only skill files.
@@ -94,6 +96,7 @@ export function checksFact(
     case "failed":
       return { word: "Failed", state: "aborted" };
     case "queued":
+      return { word: "Queued", state: "running" };
     case "running":
       return { word: "Running", state: "running" };
     case "skipped":

@@ -149,10 +149,7 @@ export function IntakeConversation({
         // A5F-12: the cleanup may have run while an await was pending; what
         // arrived after it is let go here, and nothing more is attached.
         if (cancelled) return;
-        unlistenData = await onPtyData((eventId, data) => {
-          if (cancelled) return;
-          if (eventId === ptyId) batcher.push(data);
-        });
+        unlistenData = await onPtyData((_id, data) => batcher.push(data), (id) => !cancelled && id === ptyId);
         if (cancelled) {
           unlistenData();
           unlistenData = null;

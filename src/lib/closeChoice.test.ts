@@ -15,12 +15,12 @@ import {
 assert.equal(stopSentence(NOTHING_RUNNING), "If you quit, anything Plyloft is still running stops.");
 assert.equal(
   stopSentence({ ...NOTHING_RUNNING, sessions: 2, builds: 1 }),
-  "If you quit, 2 sessions and 1 build will stop.",
+  "If you quit, 2 sessions and 1 card check will stop.",
 );
 assert.equal(stopSentence({ ...NOTHING_RUNNING, sessions: 1 }), "If you quit, 1 session will stop.");
 assert.equal(
   stopSentence({ sessions: 1, terminals: 3, runs: 1, reviews: 1, swarms: 2, builds: 2, shipping: true }),
-  "If you quit, 1 session, 3 terminals, 1 agent run, 1 review, 2 multi-AI runs, 2 builds and the ship in progress will stop.",
+  "If you quit, 1 session, 3 terminals, 1 agent run, 1 review, 2 multi-AI runs, 2 card checks and the ship in progress will stop.",
 );
 assert.equal(
   stopSentence({ ...NOTHING_RUNNING, terminals: 1, runs: 2 }),

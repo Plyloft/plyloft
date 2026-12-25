@@ -214,6 +214,16 @@ import { planCardWords } from "./planExchangeView.ts";
 import { CLAIMED_BY_YOU } from "./cardClaim.ts";
 import { EDIT_CHOOSE_ACTION, editInboxDetail, hasEditConflict } from "./editConflict.ts";
 import { cardHasNoChecks } from "./checksWords.ts";
+import {
+  CHECKS_UNFINISHED_LABEL,
+  CHECKS_UNFINISHED_SENTENCE,
+  CHECKS_WAITING_LABEL,
+  CHECKS_WAITING_SENTENCE,
+  RUN_CHECKS_LABEL,
+  RUN_CHECKS_TITLE,
+  withLiveChecks,
+  type LiveChecks,
+} from "./liveChecks.ts";
 import type { SetupHold } from "./worktreeSetup.ts";
 import { boardListRow, boardStageFor, type BoardListRow, type BoardStage } from "./boardList.ts";
 
@@ -416,7 +426,9 @@ export type BothLaneFacts = {
 export type CardLive = {
   linkedSwarmStatus: SwarmStatus | null;
   writerQueued: boolean;
-  verificationActive: boolean;
+  /** The card's checks as they are now (`useVerify`). Absent: not known, the
+   *  card's saved word stands (tests). */
+  checks?: LiveChecks;
   reviewTip: ReviewTipFacts | null;
   planner: "claude" | "codex";
   /** 1.171.0 C1: the AI Start build launches for this card (its effective
@@ -490,7 +502,6 @@ export type CardLive = {
 export const EMPTY_CARD_LIVE: CardLive = {
   linkedSwarmStatus: null,
   writerQueued: false,
-  verificationActive: false,
   reviewTip: null,
   planner: "claude",
   workspaceCards: [],
@@ -536,6 +547,7 @@ export type PresentationRule =
   | "finishing"
   | "check-stopped"
   | "checks-ok"
+  | "checks-unfinished"
   | "both"
   | "changes-sent"
   | "handed-over"
@@ -569,6 +581,7 @@ export const PRESENTATION_RULES: readonly PresentationRule[] = [
   "finishing",
   "check-stopped",
   "checks-ok",
+  "checks-unfinished",
   "both",
   "changes-sent",
   "handed-over",
@@ -641,6 +654,8 @@ export type CardPresentation = {
   /** The ship rule decided "Ready to ship" (the List's stage reads it). */
   readyToShip: boolean;
   setup: SetupHold | null;
+  /** Its checks as they are now; absent when the live facts don't say. */
+  checks?: LiveChecks;
   /** The page's primary, presentation as `CardStateHeader` takes it. */
   presentation: CardStatePresentation;
   /** The state's own presentation before any rule (the page keeps facts
@@ -658,7 +673,7 @@ export function cardStateOf(card: KanbanCard, live: CardLive): CardPresentationS
     ...EMPTY_CARD_STATE_CONTEXT,
     linkedSwarmStatus: live.linkedSwarmStatus,
     writerQueued: live.writerQueued,
-    verificationActive: live.verificationActive,
+    verificationActive: live.checks != null,
     outcomeLoading: outcome?.loading ?? false,
     outcomeFilesChanged: outcome && !outcome.loading ? outcome.filesChanged : null,
     shipBusy: outcome?.shipBusy ?? false,
@@ -685,11 +700,17 @@ function swarmReady(card: KanbanCard): boolean {
  * point 2, "The order"); a question the person must answer now comes
  * before any word about reviews or shipping.
  */
-export function presentCard(card: KanbanCard, live: CardLive): CardPresentation {
+export function presentCard(saved: KanbanCard, live: CardLive): CardPresentation {
+  const card = withLiveChecks(saved, live.checks);
   const state = cardStateOf(card, live);
   const boardState = BOARD_CARD_STATE_COLLAPSE[state];
   const planner = live.planner;
-  const planned = withPlanner(cardStatePresentation(state), planner);
+  const planned = withPlanner(
+    state === "checking" && card.verifyStatus === "queued"
+      ? { ...cardStatePresentation(state), label: CHECKS_WAITING_LABEL, helper: CHECKS_WAITING_SENTENCE }
+      : cardStatePresentation(state),
+    planner,
+  );
   // 1.171.0 C1 (CF5, Challenger 3): a title-only card names the AI Start
   // build launches, and the one Plan it… first would talk to.
   const base =
@@ -1153,8 +1174,8 @@ export function presentCard(card: KanbanCard, live: CardLive): CardPresentation 
     p = {
       ...p,
       helper: live.prDraftWriting
-        ? reviewWithDraftSentence(name(lastReview.provider), name(card.builder.vendor), live.verificationActive)
-        : reviewWaitSentence(name(lastReview.provider), name(card.builder.vendor), live.verificationActive),
+        ? reviewWithDraftSentence(name(lastReview.provider), name(card.builder.vendor), live.checks ?? null)
+        : reviewWaitSentence(name(lastReview.provider), name(card.builder.vendor), live.checks ?? null),
     };
   } else if (rule === "base" && state === "checking" && reviewSkippedThisRound(card)) {
     p = { ...p, helper: checksRunningWithoutReviewSentence(p.helper) };
@@ -1193,6 +1214,27 @@ export function presentCard(card: KanbanCard, live: CardLive): CardPresentation 
       tone: "accent",
       shipMode: undefined,
     };
+  }
+
+  // Plyloft quit while they waited or ran: said wherever the card would say
+  // that they do, never "Ready to ship" over work nobody checked.
+  if (card.checksUnfinished && !checksHeld) {
+    const before = presentCard(saved, { ...live, checks: undefined });
+    if (before.rule === "base" && before.state === "checking") {
+      rule = "checks-unfinished";
+      readyToShip = false;
+      fixesDone = false;
+      p = {
+        ...base,
+        label: CHECKS_UNFINISHED_LABEL,
+        helper: CHECKS_UNFINISHED_SENTENCE,
+        actionId: "run-checks",
+        actionLabel: RUN_CHECKS_LABEL,
+        actionTitle: RUN_CHECKS_TITLE,
+        tone: "accent",
+        shipMode: undefined,
+      };
+    }
   }
 
   // Rule 19: beside a ship press that didn't go through, whatever offered
@@ -1334,7 +1376,7 @@ export function presentCard(card: KanbanCard, live: CardLive): CardPresentation 
   if (sessionBlocked && live.session && block.kind === "trust") {
     rule = "session-block";
     p = { ...p, label: TRUST_HEADLINE, helper: trustHelper(live.session.vendor), tone: "accent" };
-    if (asksOverShip) {
+    if (p.actionId !== "inspect-run") {
       readyToShip = false;
       p = { ...p, actionId: "inspect-run", actionLabel: "Open the Builder", actionTitle: "Show the session, where it asks.", shipMode: undefined };
     }
@@ -1574,6 +1616,7 @@ export function presentCard(card: KanbanCard, live: CardLive): CardPresentation 
           : rule === "ship-failed" ||
             rule === "check-stopped" ||
             rule === "checks-ok" ||
+            rule === "checks-unfinished" ||
             rule === "intake-stopped" ||
             rule === "ship-conflict" ||
             // UX P-A Mac walk 5: a question nothing moves past is the
@@ -1626,6 +1669,7 @@ export function presentCard(card: KanbanCard, live: CardLive): CardPresentation 
     held,
     readyToShip: readyToShip && rule !== "ship-conflict" && rule !== "changes-sent",
     setup: setupNow?.hold ?? null,
+    ...(live.checks === undefined ? {} : { checks: live.checks }),
     presentation: p,
     base: state === "result-ready" ? resultBase : base,
   };
@@ -1657,6 +1701,7 @@ function columnFor(
     case "ship-failed":
     case "check-stopped":
     case "checks-ok":
+    case "checks-unfinished":
       return "needs-you";
     case "changes-sent":
     case "releasing":
@@ -1873,6 +1918,8 @@ function inboxFor(
       // 1.171.0 C2: the card's own row, in its words (Rust's "session
       // ended" row for the card folds into it).
       return { group: "needs_you", detail: CHECK_STOPPED_LABEL, action: OPEN_CARD_ACTION, live: true };
+    case "checks-unfinished":
+      return { group: "needs_you", detail: CHECKS_UNFINISHED_LABEL, action: OPEN_CARD_ACTION, live: true };
     case "checks-ok":
       // 1.175.0 B2: the OK is given on the card, where the two versions are.
       return {

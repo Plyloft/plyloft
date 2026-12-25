@@ -348,6 +348,10 @@ fn handle_line(line: &str, token: &str, app: &AppHandle) -> (Value, bool, bool) 
         // page's script busy for `secs` (`what: "window"`), or the app's main
         // thread asleep (`what: "main"`). Returns at once. Dev builds only.
         "app.freeze" => app_freeze(app, &request.params),
+        // The load probe: how late the main thread and the page answer while
+        // terminals print, and whether `scripts/perf/lines.mjs`'s numbered
+        // lines all arrived. Dev builds only.
+        "app.perf" => app_perf(app, &request.params),
         // 1.176.0 R5: one automatic Codex update attempt now, whatever the
         // day's spacing (the idle, channel and lock rules still apply), on
         // its own thread. Returns at once; its end is the
@@ -373,6 +377,31 @@ fn handle_line(line: &str, token: &str, app: &AppHandle) -> (Value, bool, bool) 
         Err(error) => failure(request.id, error),
     };
     (reply, true, false)
+}
+
+/// `{action: "start" | "stop" | "lines", expected?}`: `stop` answers the delays since
+/// `start` (`main`: the app's main thread; `js` and `frames`: the page);
+/// `lines` checks the numbered lines in every terminal, of `expected` runs.
+fn app_perf(app: &AppHandle, params: &Value) -> Result<Value, String> {
+    let page = |action: &str| ui_call(app, "ui.perf", json!({ "action": action }));
+    match params.get("action").and_then(Value::as_str) {
+        Some("start") => {
+            let started = page("start")?;
+            crate::test_bridge_perf::start(app);
+            Ok(started)
+        }
+        Some("stop") => {
+            let main = crate::test_bridge_perf::stop();
+            let mut result = page("stop")?;
+            result["main"] = main.unwrap_or(Value::Null);
+            Ok(result)
+        }
+        Some("lines") => {
+            let expected = params.get("expected").cloned().unwrap_or(Value::Null);
+            ui_call(app, "ui.perf", json!({ "action": "lines", "expected": expected }))
+        }
+        _ => Err("action must be start, stop or lines".into()),
+    }
 }
 
 fn account_dev_load(app: &AppHandle, params: &Value) -> Result<Value, String> {

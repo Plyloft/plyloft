@@ -80,9 +80,9 @@ console.log("finishAndCheck: ok");
   const none = workSavedToastWords(false, true);
   assert.equal(none.title, "Work saved");
   assert.equal(none.body, NO_CHECKS_TO_RUN);
-  assert.doesNotMatch(none.body, /checks are running/);
-  assert.doesNotMatch(workSavedToastWords(true, true).body, /checks are running/);
+  assert.doesNotMatch(none.body, /checks run now/);
+  assert.doesNotMatch(workSavedToastWords(true, true).body, /checks run now/);
   assert.match(workSavedToastWords(true, true).body, /The Reviewer reviews this round/);
-  assert.equal(workSavedToastWords(false, false).body, "Your checks are running. The result goes back to the Builder.");
-  assert.match(workSavedToastWords(true, false).body, /^Your checks are running\. The Reviewer reviews/);
+  assert.equal(workSavedToastWords(false, false).body, "Your checks run now, or when it's their turn. The result goes back to the Builder.");
+  assert.match(workSavedToastWords(true, false).body, /^Your checks run now, or when it's their turn\. The Reviewer reviews/);
 }

@@ -8,6 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { resetRefs } from "./tree";
 import { dispatch, snapshot } from "./index";
 import { parseChord } from "./input";
+import { allArrived, delayStats, numberedLines } from "./perf";
 import { registry, type RegisteredTerm } from "./terminals";
 
 let host: HTMLDivElement;
@@ -231,5 +232,39 @@ describe("DOM input", () => {
     expect(parseChord("meta+k", false)).toMatchObject({ meta: true, ctrl: false });
     expect(parseChord("esc")).toMatchObject({ key: "Escape" });
     expect(() => parseChord("hyper+k")).toThrow(/unknown modifier/);
+  });
+});
+
+describe("the load probe", () => {
+  it("tells delays as percentiles", () => {
+    expect(delayStats(Array.from({ length: 100 }, (_, i) => 100 - i))).toEqual({ samples: 100, p50: 50, p95: 95, max: 100 });
+    expect(delayStats([])).toEqual({ samples: 0, p50: null, p95: null, max: null });
+  });
+
+  it("finds a lost line, one out of order and an unfinished run", () => {
+    expect(numberedLines(["$ node lines.mjs --id A", "PLYPERF A 3", "PLYPERF A 4", "PLYPERF A 5", "PLYPERF A end 5", "$"])).toEqual([
+      { run: "A", first: 3, last: 5, count: 3, missing: 0, outOfOrder: 0, ended: 5 },
+    ]);
+    expect(numberedLines(["PLYPERF A 1", "PLYPERF A 4", "PLYPERF A 2", "PLYPERF B 1"])).toEqual([
+      { run: "A", first: 1, last: 4, count: 3, missing: 2, outOfOrder: 1, ended: null },
+      { run: "B", first: 1, last: 1, count: 1, missing: 0, outOfOrder: 0, ended: null },
+    ]);
+  });
+
+  it("passes only with every generator there, each from its first line", () => {
+    const run = (id: string, from: number) => numberedLines([`PLYPERF ${id} ${from}`, `PLYPERF ${id} ${from + 1}`, `PLYPERF ${id} end ${from + 1}`])[0];
+    expect(allArrived([run("A", 1), run("B", 1)], 2)).toBe(true);
+    expect(allArrived([run("A", 1)], 2)).toBe(false); // B never printed
+    expect(allArrived([run("A", 1), run("B", 3)], 2)).toBe(false); // B's start is lost
+  });
+
+  it("answers start, stop and lines through the bridge", async () => {
+    await expect(dispatch("ui.perf", { action: "stop" })).rejects.toThrow("not running");
+    await dispatch("ui.perf", { action: "start" });
+    await new Promise((r) => setTimeout(r, 80));
+    const stopped = (await dispatch("ui.perf", { action: "stop" })) as { js: { samples: number } };
+    expect(stopped.js.samples).toBeGreaterThan(0);
+    expect(await dispatch("ui.perf", { action: "lines", expected: 1 })).toMatchObject({ terminals: 0, ok: false });
+    await expect(dispatch("ui.perf", { action: "lines" })).rejects.toThrow("expected");
   });
 });

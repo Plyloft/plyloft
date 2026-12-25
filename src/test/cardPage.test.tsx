@@ -22,7 +22,7 @@ import { useKanban } from "../store/kanbanStore";
 import { useWorkspaces } from "../store/workspaceStore";
 import { resetToastsForTests, useToasts } from "../store/toastStore";
 import { useTiles } from "../store/tileStore";
-import { BOARD_WS, boardCard, seedBoard } from "./boardFixtures";
+import { BOARD_WS, boardCard, seedBoard, seedRunningChecks } from "./boardFixtures";
 import { prFixKey } from "../lib/prFix";
 import { act, renderUi, screen, waitFor, within } from "./render";
 import { FREE_GATES, setPlanGates } from "./planGates";
@@ -4916,6 +4916,7 @@ describe("Ship it puts the card on GitHub (G1)", () => {
   // 1.171.0 re-walk (step 3): while the checks run after that press, Now
   // says the Challenger doesn't review it this time.
   it("a skipped review: the checks' wait says the Reviewer doesn't review it (re-walk)", async () => {
+    seedRunningChecks("c1");
     open(
       boardCard("c1", {
         notes: "x",
