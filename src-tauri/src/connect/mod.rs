@@ -11,6 +11,7 @@ mod progress;
 use progress::Progress;
 mod evidence;
 pub(crate) mod facts;
+pub(crate) mod proposals;
 mod restore;
 mod standby;
 mod team;
@@ -53,6 +54,7 @@ pub(crate) struct Hub(
     Arc<Mutex<HashMap<String, Room>>>,
     Arc<topology::Store>,
     Arc<std::sync::OnceLock<crate::coordination::CoordinationRegistry>>,
+    Arc<std::sync::OnceLock<proposals::ReadCards>>,
 );
 #[derive(Default, Serialize, Clone)]
 pub(crate) struct Room {
@@ -78,6 +80,10 @@ pub(crate) struct Room {
     ended: HashMap<String, Vec<String>>,
     #[serde(skip)]
     states: HashMap<String, (ChatState, i64)>,
+    proposals: Vec<proposals::Proposal>,
+    // When each chat proposed, for the hourly limit.
+    #[serde(skip)]
+    proposed: Vec<(String, i64)>,
 }
 #[derive(Serialize, Clone)]
 struct Peer {
@@ -237,6 +243,9 @@ pub(crate) enum Action {
     Names {
         names: HashMap<String, Option<String>>,
     },
+    DismissProposal {
+        id: String,
+    },
     Role {
         id: String,
         role: Option<String>,
@@ -342,6 +351,7 @@ impl Room {
                 }
             }
         }
+        self.prune_proposals();
         self.version += 1;
     }
     #[cfg(any(test, target_os = "macos"))]
@@ -747,6 +757,7 @@ impl Room {
                     }
                 }
             }
+            Action::DismissProposal { id } => self.dismiss_proposal(&id)?,
             Action::Role { id, role } => {
                 self.active(&id)?;
                 let role = role.map(|s| clean(&s, 180)).transpose()?;
@@ -838,6 +849,7 @@ impl Room {
                     self.states.clear();
                     self.edges.clear();
                     self.items.clear();
+                    self.proposals.clear();
                     self.paused = false;
                     for p in &mut self.nodes {
                         p.paused = false;

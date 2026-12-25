@@ -214,6 +214,8 @@ impl Room {
 /// Longer text is shortened: a reply cut half way would end Connect for the chat.
 const SOCKET: usize = 64 * 1024;
 const MAX_REPLY: usize = 48 * 1024;
+/// The largest call is a proposal of cards, escaped.
+const MAX_CALL: u64 = 128 * 1024;
 fn reply_len(text: &str) -> usize {
     json!({"ok":true,"text":text}).to_string().len()
 }
@@ -329,7 +331,7 @@ impl Binding {
         let mut reader = BufReader::new(stream.try_clone()?);
         loop {
             let mut data = Vec::new();
-            reader.by_ref().take(16384).read_until(b'\n', &mut data)?;
+            reader.by_ref().take(MAX_CALL).read_until(b'\n', &mut data)?;
             if data.last() != Some(&b'\n') || !self.exists() {
                 return Ok(());
             }
@@ -616,8 +618,10 @@ impl Binding {
         // Folders are read before the room lock, never under it.
         let mut live = HashMap::new();
         let mut ended = None;
+        let mut live_cards = HashMap::new();
         match call.tool.as_str() {
             "tasks" => live = self.hub.facts(&self.ws, Some(me)).tasks,
+            "cards" => live_cards = self.hub.read_cards(&self.ws, me),
             "report" => ended = self.hub.task_end(&self.ws, me, &field("request")?, &field("stage")?),
             _ => {}
         }
@@ -785,6 +789,8 @@ impl Binding {
                             .collect::<Vec<_>>();
                         return Ok(json!({"tasks":tasks,"scope":"Queued, not collected yet. Follow them with tasks, or use receive for their reports."}).to_string());
                     }
+                    "propose_cards" => return Ok(room.propose_cards(me, &call.args["cards"])?.to_string()),
+                    "cards" => return Ok(room.cards_view(me, &live_cards)?.to_string()),
                     "tasks" => return Ok(room.tasks_view(me, &live)?.to_string()),
                     "report" => {
                         let key = field("request")?;

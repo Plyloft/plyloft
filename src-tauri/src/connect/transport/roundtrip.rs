@@ -1151,6 +1151,17 @@ fn real_sidecars_assign_report_and_follow_a_task() {
         assert_eq!(d.call("assign", json!({"to":"f","text":format!("{n}{big}")}))["isError"], false);
     }
     assert_eq!(data(d.call("tasks", json!({})))["tasks"].as_array().unwrap().len(), 6);
+    // So does the largest proposal, escaped twice on its way here.
+    assert_eq!(f.call("propose_cards", json!({"cards":[{"title":"T","text":"x"}]}))["isError"], true);
+    assert_eq!(f.call("cards", json!({}))["isError"], true);
+    let largest: Value = (0..8).map(|n| json!({"title": format!("{n}"), "text": "\"\n".repeat(1900) + "."})).collect();
+    let told = data(d.call("propose_cards", json!({"cards": largest})));
+    assert_eq!((&told["cards"], &told["state"]), (&json!(8), &json!("waitingForUser")));
+    assert_eq!(hub.0.lock()["test"].proposals[0].cards[7].text.len(), 3801);
+    let again = d.call("propose_cards", json!({"cards":[{"title":"T","text":"x"}]}));
+    assert!(again.to_string().contains("hasn't decided"));
+    let seen = data(d.call("cards", json!({})));
+    assert_eq!((seen["cards"].as_array().unwrap().len(), &seen["cards"][7]["state"]), (8, &json!("waitingForUser")));
 }
 
 #[test]
