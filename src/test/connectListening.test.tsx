@@ -75,6 +75,33 @@ describe("when a team stops listening", () => {
     expect(roleMessage(state, "d")).toBe(taskInstructions);
   });
 
+  it("doesn't offer to go on with a wait whose window has an end of its own, and says why", async () => {
+    const at = NOW + 2 * MIN;
+    const standby = (id: string) => ({ [id]: { until: at, remaining: 3, started: true, waiting: true, sources: ["a"] } });
+    const state = team({ listening: ["d", "f"], waits: { d: wait({ until: at }), f: wait({ until: at }) }, standby: standby("d") });
+    expect(renewable(state, NOW)).toEqual(["f"]);
+    const both = listeningOf(state, atPrompt, NOW);
+    expect(both.soon).toEqual([{ id: "d", at, timed: true }, { id: "f", at }]);
+    const row = (listening: typeof both) => <ul><ListeningRow listening={listening} name={(id) => "Chat " + id} onListen={async () => []} /></ul>;
+    const r = renderUi(row(both));
+    expect(screen.getByText(/Chat d is in Timed listening/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Keep listening" })).toBeTruthy();
+    r.rerender(row({ ...both, soon: both.soon.slice(0, 1) }));
+    expect(screen.queryByRole("button", { name: "Keep listening" })).toBeNull();
+  });
+
+  it("stops saying Not started of a chat that isn't in the list any more", async () => {
+    const row = (ids: string[]) => <ul><ListeningRow listening={{ soon: [], stopped: ids.map((id) => ({ id, at: 5 })) }} name={(id) => "Chat " + id}
+      onListen={async () => [{ id: "f", words: "Codex is working." }]} /></ul>;
+    const r = renderUi(row(["d", "f"]));
+    await r.user.click(screen.getByRole("button", { name: "Start listening" }));
+    expect(await screen.findByText(/Not started: Chat f/)).toBeTruthy();
+    r.rerender(row(["d"]));
+    expect(screen.queryByText(/Not started/)).toBeNull();
+    r.rerender(row([]));
+    expect(screen.queryByRole("listitem")).toBeNull();
+  });
+
   it("is one row of the Inbox for the whole team, without a word of theirs", () => {
     const listening = { stopped: [{ id: "d", at: 5 }], soon: [{ id: "f", at: 90 }] };
     const peers = new Map(["d", "f"].map((id) => [id, { tileId: "t-" + id, label: "Chat " + id, provider: "Codex" }]));

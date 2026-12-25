@@ -10,7 +10,8 @@ const BETWEEN = 30_000;
 const WORTH = 30 * 60_000;
 
 export interface TeamListening {
-  soon: { id: string; at: number }[];
+  /** `timed`: its Timed listening window ends, and a new wait can't outlast it. */
+  soon: { id: string; at: number; timed?: true }[];
   stopped: { id: string; at: number }[];
 }
 export const NOT_LISTENING: TeamListening = { soon: [], stopped: [] };
@@ -31,7 +32,7 @@ export function listeningOf(state: ConnectState, chat: (id: string) => string | 
     if (p.orchestrator && !openTasksOf(state, p.id).length &&
       !state.items.some((i) => (i.from === p.id && taskOpen(i)) || (i.report && i.status === "sent" && i.to[0] === p.id))) continue;
     if (isListening(state, p.id)) {
-      if (wait.until != null && wait.until > now && wait.until - now <= SOON) all.soon.push({ id: p.id, at: wait.until });
+      if (wait.until != null && wait.until > now && wait.until - now <= SOON) all.soon.push({ id: p.id, at: wait.until, ...(state.standby?.[p.id] && { timed: true as const }) });
       continue;
     }
     if (wait.ended == null || openTasksOf(state, p.id).some((t) => t.status !== "sent")) continue;
@@ -44,7 +45,7 @@ export function listeningOf(state: ConnectState, chat: (id: string) => string | 
 
 /** Those of the team a press can keep listening without typing anything. */
 export const renewable = (state: ConnectState, now: number) => teamOf(state)
-  .filter((p) => state.listening?.includes(p.id) && (state.waits?.[p.id]?.until ?? Infinity) - now < WORTH).map((p) => p.id);
+  .filter((p) => state.listening?.includes(p.id) && !state.standby?.[p.id] && (state.waits?.[p.id]?.until ?? Infinity) - now < WORTH).map((p) => p.id);
 
 /** The message that chat got the first time. */
 export const roleMessage = (state: ConnectState, id: string) =>

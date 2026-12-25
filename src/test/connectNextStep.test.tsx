@@ -15,7 +15,7 @@ const edge = (from: string, to: string, extra: Partial<Edge> = {}): Edge =>
   ({ id: from + to, from, to, both: true, topic: "Team work", paused: false, delegate: null, tasksTo: null, ...extra });
 const task = (extra: Partial<Item> = {}): Item => ({
   id: "t", from: "a", to: ["d"], text: "Fix the totals", revision: "", kind: "task", status: "completed", reviews: [], received: ["d"], created: 1, delegated: false,
-  facts: { folder: "p", branch: "main", commit: "abc1234", change: "seen", files: 2, sameAs: [], others: 0 } as unknown as Item["facts"], ...extra,
+  facts: { folder: "p", branch: "main", commit: "abc1234", change: "seen", files: 2, uncommitted: 0, sameAs: [], others: 0 } as unknown as Item["facts"], ...extra,
 });
 const room = (extra: Partial<ConnectState> = {}): ConnectState => ({
   enabled: true, paused: false, version: 1, items: [task()],
@@ -55,6 +55,28 @@ describe("after a task reported completed", () => {
     expect(reviewOf(room({ edges: [edge("a", "d", { paused: true })] }), task())).toBeNull();
     expect(reviewOf(room({ edges: [edge("a", "d", { both: false })] }), task())).toBeNull();
     expect(reviewOf(room({ nodes: [peer("a")] }), task())).toBeNull();
+  });
+
+  it.each([[2, "2 files aren’t committed"], [null, "can’t tell whether everything is committed"]])("leaves the commit empty when it doesn't hold all of the work (%s)", async (uncommitted, words) => {
+    const item = task({ facts: { ...task().facts!, uncommitted } });
+    expect(reviewOf(room(), item)?.revision).toBe("");
+    const r = show(room({ items: [item] }));
+    const next = within(await screen.findByRole("group", { name: "Next step" }));
+    await r.user.click(next.getByRole("button", { name: "Ask for a review" }));
+    expect((next.getByLabelText("Exact revision") as HTMLInputElement).value).toBe("");
+    expect(next.getByText(new RegExp(words))).toBeTruthy();
+    expect((next.getByRole("button", { name: "Request reviews" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("doesn't open a request that a link with GitHub checks would refuse", async () => {
+    const rule = { repo: "o/r", check: "ci" } as never;
+    const only = room({ edges: [edge("a", "d", { tasksTo: "d", requirements: [rule] })] });
+    expect(reviewOf(only, task())).toBeNull();
+    expect(reviewOf(room({ edges: [edge("a", "d", { requirements: [rule] }), edge("d", "r")] }), task())?.to).toEqual(["r"]);
+    show(only);
+    const next = within(await screen.findByRole("group", { name: "Next step" }));
+    expect((next.getByRole("button", { name: "Ask for a review" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(next.getByText(/needs GitHub checks/)).toBeTruthy();
   });
 
   it("runs the checks of the card whose copy the chat works in", async () => {

@@ -14,28 +14,34 @@ export function ListeningRow({ listening, name, onListen, busy }: {
   const [running, setRunning] = useState(false);
   const [left, setLeft] = useState<NotStarted>([]);
   const { soon, stopped } = listening;
-  if (!soon.length && !stopped.length && !left.length) return null;
-  const words = listeningWords(listening);
-  const label = stopped.length || !soon.length ? "Start listening" : "Keep listening";
+  // Only while it is still so: a chat that listens or works again did start.
+  const still = left.filter((l) => stopped.some((s) => s.id === l.id));
+  if (still.length !== left.length && !running) setLeft(still);
+  if (!soon.length && !stopped.length) return null;
+  const again = soon.filter((s) => !s.timed);
+  const label = stopped.length ? "Start listening" : "Keep listening";
   return (
     <li className="ux-connect-team-row">
       <span>
-        <b>{words || "Not every chat started"}</b>
+        <b>{listeningWords(listening)}</b>
         {stopped.length > 0 && <small>{stopped.map((s) => name(s.id)).join(", ")}</small>}
-        {soon.length > 0 && <small>{soon.map((s) => `${name(s.id)} until ${clock(s.at)}`).join(", ")}</small>}
+        {again.length > 0 && <small>{again.map((s) => `${name(s.id)} until ${clock(s.at)}`).join(", ")}</small>}
         {stopped.length > 0 && <small>Types each chat’s own message again and sends it, only where the prompt is empty. It uses your plan.</small>}
-        {left.map((l) => <small key={l.id}>Not started: {name(l.id)}. {l.words}</small>)}
+        {soon.filter((s) => s.timed).map((s) => (
+          <small key={s.id}>{name(s.id)} is in Timed listening until {clock(s.at)}. To go on, prepare it again in Links.</small>
+        ))}
+        {still.map((l) => <small key={l.id}>Not started: {name(l.id)}. {l.words}</small>)}
       </span>
       <span className="ux-connect-earlier-actions">
-        <CBtn size="sm" disabled={busy || running} onClick={async () => {
+        {(stopped.length > 0 || again.length > 0) && <CBtn size="sm" disabled={busy || running} onClick={async () => {
           setRunning(true);
           try {
             setLeft(await onListen());
           } finally {
             setRunning(false);
           }
-        }}>{label}</CBtn>
-        {(stopped.length > 0 || (!soon.length && left.length > 0)) && (
+        }}>{label}</CBtn>}
+        {stopped.length > 0 && (
           <CBtn size="sm" tone="quiet" disabled={running} onClick={() => { setLeft([]); see(stopped.map(stoppedKey)); }}>Not now</CBtn>
         )}
       </span>
