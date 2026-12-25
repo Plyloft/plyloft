@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { exchangeWaits, summarizeWaits } from "../lib/connectActivity";
 import type { Item } from "../lib/connectIpc";
 import type { WaitingSession } from "../lib/needsYou";
-import { reported, reportedAt } from "./connectReports";
+import { reported, reportedAt, unreadReports } from "./connectReports";
 
 export const CONNECT_DELAY = 10 * 60_000;
 type Row = WaitingSession & { connect: NonNullable<WaitingSession["connect"]> };
@@ -14,29 +14,35 @@ const REPORTS: Partial<Record<Item["status"], string>> = {
   declined: "Task declined",
 };
 
+const GONE = "A chat closed since";
+
 // One row per exchange, even when several reviewers owe an answer.
 // Keep message bodies, revisions, reviews and account details out of the store.
 export function connectRows(ws: string, items: Item[], peers: Map<string, PeerLabel>, now: number,
   seen: ReadonlySet<string> = new Set()): Row[] {
   const rows: Row[] = [];
+  const unread = new Set(unreadReports(items, [...peers.keys()].map((id) => ({ id })), seen).map((i) => i.id));
   for (const item of items) {
     const sender = peers.get(item.from);
     if (reported(item)) {
       // A report waits until the person opens it. It has no deadline, and
-      // the chat that made it may be gone.
+      // either chat may be gone.
       const worker = peers.get(item.to[0]);
-      if (!sender || seen.has(item.id)) continue;
+      const shown = worker ?? sender;
+      if (!shown || !unread.has(item.id)) continue;
       rows.push({
         id: "connect:" + item.id,
         workspaceId: ws,
-        agent: (worker ?? sender).provider === "Claude" ? "Claude" : "Codex",
-        where: (worker?.label ?? "A chat closed since") + " → " + sender.label,
+        agent: shown.provider === "Claude" ? "Claude" : "Codex",
+        where: (worker?.label ?? GONE) + " → " + (sender?.label ?? GONE),
         since: reportedAt(item),
-        target: { kind: "tile", tileId: (worker ?? sender).tileId },
+        target: { kind: "tile", tileId: shown.tileId },
         connect: { request: item.id, label: REPORTS[item.status]!, deadline: Number.MAX_SAFE_INTEGER },
       });
       continue;
     }
+    // The note that takes a report to the orchestrator is that same report.
+    if (item.report && unread.has(item.report.task)) continue;
     const deadline = item.deadline ?? item.created + 35 * 60_000;
     if (!sender || now < item.created || now >= deadline || item.to.some((p) => !peers.has(p))) continue;
     if (item.status !== "manual" && now - item.created < CONNECT_DELAY) continue;

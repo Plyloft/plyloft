@@ -1,11 +1,12 @@
+import { useState } from "react";
 import type { ConnectState, Item, TeamFacts } from "../../lib/connectIpc";
 import { chatFactWords, sharedWords, taskFactWords, taskPlaceWords, useTeamFacts } from "../../lib/connectFacts";
 import { requestAge } from "../../lib/connectActivity";
 import { isListening, openTasksOf, orchestrators, takersOf, taskOpen, tasksFrom, teamOf } from "../../lib/connectTeam";
-import { reported, reportedAt, useConnectReports } from "../../store/connectReports";
+import { reported, reportedAt, unreadReports, useConnectReports } from "../../store/connectReports";
 import { CBtn } from "../ux";
 import type { GraphNode } from "./Graph";
-import { StartTeam } from "./StartTeam";
+import { readiness, StartTeam } from "./StartTeam";
 
 type Props = {
   ws?: string;
@@ -89,7 +90,7 @@ function Member({ peer, state, nodes, facts, now, onFocus }: Omit<Props, "ws" | 
           </div>
         )}
       </div>
-      <CBtn size="sm" aria-label={`Open ${name(peer.id)}`} onClick={() => onFocus([peer.id])}>Open chat</CBtn>
+      <CBtn size="sm" aria-label={`Open chat: ${name(peer.id)}`} onClick={() => onFocus([peer.id])}>Open chat</CBtn>
     </li>
   );
 }
@@ -100,6 +101,23 @@ const nodeName = (nodes: GraphNode[], id: string) => {
   return node.sessionNumber == null ? node.name : `#${node.sessionNumber} ${node.name}`;
 };
 
+/** Open while a chat still needs its message. Then it is the person's: it
+ *  never closes just as the next message is to be copied. */
+function StartPart({ lead, several, state, nodes, onFocus }: Pick<Props, "state" | "nodes" | "onFocus"> & {
+  lead: ConnectState["nodes"][number]; several: boolean;
+}) {
+  const [open, setOpen] = useState(() => [lead, ...takersOf(state, lead.id)].some((p) => {
+    const node = nodes.find((n) => n.id === p.id);
+    return node?.chat !== "working" && readiness(state, node, p.id) === "Not listening";
+  }));
+  return (
+    <details className="ux-connect-panel-help" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>{several ? `Start or restart the chats of ${nodeName(nodes, lead.id)}` : "Start or restart the chats"}</summary>
+      <StartTeam peer={lead} state={state} nodes={nodes} onFocus={onFocus} />
+    </details>
+  );
+}
+
 type Waiting = { key: string; who: string; what: string; button: string; open: () => void };
 
 export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen }: Props) {
@@ -108,13 +126,14 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
   const name = (id: string) => nodeName(nodes, id);
   const team = teamOf(state);
   const leads = orchestrators(state);
-  const reports = state.items.filter((i) => reported(i) && !seen.has(i.id));
+  const reports = unreadReports(state.items, state.nodes, seen);
+  const member = (id: string) => team.some((p) => p.id === id);
   const waiting: Waiting[] = [
     ...team.flatMap((p) => {
       const words = nodes.find((n) => n.id === p.id)?.attention;
       return words ? [{ key: "ask-" + p.id, who: name(p.id), what: words, button: "Open chat", open: () => onFocus([p.id]) }] : [];
     }),
-    ...state.items.filter((i) => i.status === "manual").map((i) => ({
+    ...state.items.filter((i) => i.status === "manual" && [i.from, ...i.to].some(member)).map((i) => ({
       key: i.id, who: name(i.from), what: "Needs your decision", button: "Decide", open: () => onOpen(i.id),
     })),
     ...[...reports].sort((a, b) => Number(b.status !== "completed") - Number(a.status !== "completed") || reportedAt(a) - reportedAt(b))
@@ -122,6 +141,15 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
         key: i.id, who: name(i.to[0]), what: `${STAGE[i.status]} · ${age(reportedAt(i), now)} ago`,
         button: "Read", open: () => onOpen(i.id),
       })),
+    ...leads.flatMap((p) => {
+      const node = nodes.find((n) => n.id === p.id);
+      const queued = state.items.some((i) => i.report && i.status === "sent" && i.to[0] === p.id && !i.received.includes(p.id));
+      if (!queued || node?.attention || node?.chat === "working" || isListening(state, p.id)) return [];
+      return [{
+        key: "report-" + p.id, who: name(p.id), button: "Open chat", open: () => onFocus([p.id]),
+        what: "Has a report to pick up and isn’t listening. Send it the orchestrator message",
+      }];
+    }),
     ...team.flatMap((p) => {
       const node = nodes.find((n) => n.id === p.id);
       const open = openTasksOf(state, p.id);
@@ -134,7 +162,6 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
       }];
     }),
   ];
-  const quiet = leads.some((l) => takersOf(state, l.id).some((w) => !isListening(state, w.id) && !openTasksOf(state, w.id).length));
   return (
     <>
       <section className="ux-connect-panel-list" aria-label="Waits for you">
@@ -163,10 +190,7 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
         </p>
       </section>
       {leads.map((lead) => takersOf(state, lead.id).length > 0 && (
-        <details key={lead.id} className="ux-connect-panel-help" open={quiet || undefined}>
-          <summary>{leads.length > 1 ? `Start or restart the chats of ${name(lead.id)}` : "Start or restart the chats"}</summary>
-          <StartTeam peer={lead} state={state} nodes={nodes} onFocus={onFocus} />
-        </details>
+        <StartPart key={lead.id} lead={lead} several={leads.length > 1} state={state} nodes={nodes} onFocus={onFocus} />
       ))}
     </>
   );

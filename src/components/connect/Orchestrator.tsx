@@ -33,6 +33,7 @@ const list = (names: string[]) => names.join(", ");
 function TeamStep({ peer, state, nodes, busy, act, done }: Omit<Props, "onSelect" | "onFocus"> & { done: () => void }) {
   const field = useId();
   const [topic, setTopic] = useState("Team work");
+  const [topicOpen, setTopicOpen] = useState(false);
   const [choices, setChoices] = useState<Record<string, Choice>>({});
   const rows = state.nodes.filter((p) => p.id !== peer.id && canJoinTeam(p)).map((p) => {
     const edge = state.edges.find((e) => between(e, peer.id, p.id));
@@ -86,10 +87,11 @@ function TeamStep({ peer, state, nodes, busy, act, done }: Omit<Props, "onSelect
         <p className="ux-connect-panel-hint">Not available now: {list(left.map((p) => chatName(nodes, p.id)))}.</p>
       )}
       {added > 0 && (
-        <details className="ux-connect-panel-help" open={tooLong || !topic.trim() || undefined}>
+        <details className="ux-connect-panel-help" open={topicOpen || tooLong || !topic.trim()}
+          onToggle={(e) => setTopicOpen(e.currentTarget.open)}>
           <summary>Topic · {topic.trim() || "none yet"}</summary>
           <label htmlFor={field}>Topic of the new links</label>
-          <TextField id={field} wide value={topic} maxLength={180} onChange={setTopic} />
+          <TextField id={field} wide value={topic} maxLength={180} onChange={(next) => { setTopic(next); setTopicOpen(true); }} />
           {tooLong && <p role="alert">Shorten the topic to 180 bytes.</p>}
         </details>
       )}

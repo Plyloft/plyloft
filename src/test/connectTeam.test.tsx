@@ -71,6 +71,18 @@ describe("naming an orchestrator", () => {
     });
   });
 
+  it("keeps the topic open while it is typed again", async () => {
+    const { user } = panel(room(), "a");
+    await user.click(screen.getByText("Make this the orchestrator"));
+    await user.click(screen.getByRole("checkbox", { name: /^Tests/ }));
+    await user.click(screen.getByText("Topic · Team work"));
+    const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Topic of the new links" });
+    await user.clear(field);
+    await user.type(field, "Ship");
+    expect(field.closest("details")!.open).toBe(true);
+    expect(field.value).toBe("Ship");
+  });
+
   it("leaves out chats that can't join and refuses tasks on a one-way link", async () => {
     const { user } = panel(room({
       nodes: [peer("a"), peer("b", { capable: false }), peer("d"), peer("f", { pending_resume: true })],
@@ -447,6 +459,30 @@ describe("in Terminals", () => {
     const states = r.sent.find((a) => a.op === "states")!;
     expect(Object.keys(states).sort()).toEqual(["op", "states"]);
     expect(states).toEqual({ op: "states", states: { a: "unknown" } });
+  });
+
+  it("opens a report left by a team that has no orchestrator any more", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const tile = useTiles.getState().addClaudeTile(ws.id, ws.cwd, { label: "Tests", cliSessionId: "pty-d", account: "main" });
+    useTiles.getState().setPtyId(tile.id, "pty-d");
+    const report = (id: string, from: string, to: string) =>
+      task("completed", { id, from, to: [to], received: [to], progress: [{ stage: "completed", text: "All green " + id, at: 2, note: "n" }] });
+    const r = mount(room({ nodes: [peer("d")], edges: [], items: [report("r1", "a", "d"), report("r2", "a", "gone")] }));
+    r.tauri.allowUnhandled();
+    const button = () => screen.getByTitle("Coordinate terminal sessions in this workspace");
+    await r.user.click(button());
+    await pass(1500);
+    await r.user.click(screen.getByRole("button", { name: "Back to grid" }));
+    expect(button().textContent).toContain("1 report");
+    expect((useConnectAttention.getState().byWorkspace[ws.id] ?? []).map((x) => x.where)).toEqual(["Tests → A chat closed since"]);
+    await r.user.click(button());
+    await pass(0);
+    expect(screen.queryByRole("button", { name: /^Team/ })).toBeNull();
+    expect(screen.getByText("All green r1")).toBeTruthy();
+    expect(button().textContent).not.toContain("report");
+    expect(useConnectAttention.getState().byWorkspace[ws.id] ?? []).toEqual([]);
+    useConnectReports.setState({ seen: new Set() });
   });
 
   it("opens a report from the Inbox and stops counting it, and reads folders only with the canvas on screen", async () => {

@@ -13,8 +13,8 @@ import { tileQuestionWords } from "../../lib/tileStatusLine";
 import { useConnectRestores } from "../../store/connectRestore";
 import { useContinueOn } from "../../store/continueOnActions";
 import { ConnectRestore, TeamRestore } from "./Restore";
-import { chatState } from "../../lib/connectTeam";
-import { reported, useConnectReports } from "../../store/connectReports";
+import { chatState, teamShown } from "../../lib/connectTeam";
+import { reported, unreadReports, useConnectReports } from "../../store/connectReports";
 import { FocusMessages } from "./StartTeam";
 import { ConnectPanel } from "./Panel";
 import { CBtn } from "../ux";
@@ -408,17 +408,26 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     showMessages((n) => n + 1);
   };
   useEffect(() => { if (reveal) setReveal(null); }, [reveal]);
+  // Opened is read, shown where it is kept.
+  const openReport = (id: string) => {
+    useConnectReports.getState().see([id]);
+    setPanel(true);
+    setReveal({ request: id });
+    showMessages((n) => n + 1);
+  };
   const target = useConnectAttention((s) => s.target?.ws === ws ? s.target : null);
   useEffect(() => {
     if (!target || useConnectAttention.getState().target !== target) return;
     useConnectAttention.setState({ target: null });
     const item = enabled && items.find((item) => item.id === target.request);
     if (!item || !(pending(item) || item.status === "sent" || reported(item))) return;
-    if (reported(item)) useConnectReports.getState().see([item.id]);
     showGrid();
-    setPanel(true);
-    setReveal(target);
-    showMessages((n) => n + 1);
+    if (reported(item)) openReport(item.id);
+    else {
+      setPanel(true);
+      setReveal(target);
+      showMessages((n) => n + 1);
+    }
     open();
   }, [target]);
   const selectTile = (tileId: string) => {
@@ -438,7 +447,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     }
     open();
   };
-  const unread = items.filter((item) => reported(item) && !seen.has(item.id)).length;
+  const unread = unreadReports(items, peers, seen);
   const [teamSelection, showTeam] = useState(0);
   // The ages in the team view, which has nothing else that ticks.
   const slow = useConnectClock(enabled && visible && panel && peers.some((p) => p.orchestrator), 10_000);
@@ -460,7 +469,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     attention ? `${attention} for you` : "",
     enabled && terminals.size ? `${terminals.size} in terminal` : "",
     overdue ? `${overdue} over 10m` : "",
-    enabled && unread ? `${unread} ${unread === 1 ? "report" : "reports"}` : "",
+    enabled && unread.length ? `${unread.length} ${unread.length === 1 ? "report" : "reports"}` : "",
     excluded ? `${excluded} outside Connect` : "",
     hasOffer ? "Restore links" : "",
     enabled && !state.paused && state.team?.links.some((l) => l.state === "ready") ? "Recreate links" : "",
@@ -475,7 +484,8 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
           ? grid
           : () => {
               if (attention || overdue) showFirst();
-              else if (unread) { setPanel(true); showTeam((n) => n + 1); }
+              else if (unread.length && teamShown(state)) { setPanel(true); showTeam((n) => n + 1); }
+              else if (unread.length) openReport(unread[0].id);
               open();
             }
       }

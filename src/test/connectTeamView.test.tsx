@@ -9,7 +9,7 @@ import { taskInstructions } from "../lib/connectTeam";
 import { setPlatformForTests } from "../lib/platform";
 import { waitingWords } from "../lib/needsYou";
 import { connectReminders, connectRows, CONNECT_DELAY } from "../store/connectAttention";
-import { useConnectReports } from "../store/connectReports";
+import { unreadReports, useConnectReports } from "../store/connectReports";
 import { renderUi, screen, within } from "./render";
 
 const HOUR = 60 * 60_000;
@@ -49,7 +49,7 @@ const view = async (state: ConnectState, read: TeamFacts = { chats: {}, tasks: {
   return { p, ...r };
 };
 const member = (name: string) => within(within(screen.getByRole("region", { name: "Team" }))
-  .getByRole("button", { name: `Open ${name}` }).closest("li")!);
+  .getByRole("button", { name: `Open chat: ${name}` }).closest("li")!);
 const waits = () => within(screen.getByRole("region", { name: "Waits for you" }));
 
 afterEach(() => {
@@ -142,6 +142,55 @@ describe("the Team view", () => {
     expect(screen.getByText("Nothing waits for you in this team.")).toBeTruthy();
   });
 
+  it("keeps Start or restart as the person left it, and opens it while somebody still needs a message", async () => {
+    const all = { listening: ["d", "f", "g"] };
+    const p = { ws: "w", nodes, now: HOUR, onFocus: vi.fn(), onOpen: vi.fn() };
+    const r = renderUi(<TeamView {...p} state={team({ listening: ["d", "f"] })} />);
+    const start = () => screen.getByText("Start or restart the chats").closest("details")!;
+    expect(start().open).toBe(true);
+    // The last chat listens: now the orchestrator's own message is needed.
+    r.rerender(<TeamView {...p} state={team(all)} />);
+    expect(start().open).toBe(true);
+    await r.user.click(screen.getByText("Start or restart the chats"));
+    r.rerender(<TeamView {...p} state={team({ ...all, version: 2 })} />);
+    expect(start().open).toBe(false);
+    r.unmount();
+    // Only the orchestrator isn't listening.
+    const lead = renderUi(<TeamView {...p} state={team(all)} />);
+    expect(start().open).toBe(true);
+    lead.unmount();
+    renderUi(<TeamView {...p} state={team({ listening: ["a", "d", "f", "g"] })} />);
+    expect(start().open).toBe(false);
+  });
+
+  it("leaves out decisions of chats outside the team", async () => {
+    const ask = (id: string, from: string, to: string) => task(id, to, "manual", { kind: "ask", from });
+    await view(team({ nodes: [...team().nodes, peer("x"), peer("y")], items: [ask("1", "x", "y"), ask("2", "x", "d")] }), undefined,
+      [...nodes, node("x", "Out"), node("y", "Side")]);
+    expect(waits().getAllByRole("listitem").map((li) => li.textContent)).toEqual(["OutNeeds your decisionDecide"]);
+  });
+
+  it("says when the orchestrator has a report to pick up and isn't listening", async () => {
+    const note = task("n", "a", "sent", { kind: "note", from: "d", report: { task: "1", state: "completed" } });
+    const row = "LeadHas a report to pick up and isn’t listening. Send it the orchestrator messageOpen chat";
+    const items = [note, ended("1", "d", "completed", 1)];
+    const show = async (extra: Partial<ConnectState>, names = nodes) => {
+      const r = await view(team({ items, ...extra }), undefined, names);
+      const rows = waits().getAllByRole("listitem").map((li) => li.textContent);
+      r.unmount();
+      return rows;
+    };
+    expect(await show({})).toContain(row);
+    expect(await show({ listening: ["a"] })).not.toContain(row);
+    expect(await show({}, nodes.map((n) => (n.id === "a" ? { ...n, chat: "working" as const } : n)))).not.toContain(row);
+  });
+
+  it("names its number and its buttons as they read", async () => {
+    await view(team({ items: [ended("1", "d", "completed", 1), ended("2", "f", "blocked", 2)] }));
+    expect(screen.getByRole("button", { name: "Team 2 reports" })).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Open chat: Tests" }).length).toBeGreaterThan(0);
+  });
+
   it("reads nothing while the canvas is hidden, though the panel stays there", async () => {
     const tauri = renderUi(<TeamView ws="w" shown={false} state={team()} nodes={nodes} now={HOUR} onFocus={vi.fn()} onOpen={vi.fn()} />).tauri;
     await Promise.resolve();
@@ -176,6 +225,15 @@ describe("starting a team", () => {
     expect(screen.getByText("1 of 2 listening or at work")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Copy orchestrator message" })).toBeNull();
     workers.unmount();
+    // Stopped at a question, or waiting only for a chat that gives no tasks.
+    const standby = { f: { until: 1, remaining: 1, started: true, waiting: true, sources: ["g"] } };
+    const asked = renderUi(<FocusMessages state={team({ listening: ["d"], standby })} ids={["d", "f"]}
+      nodes={nodes.map((n) => (n.id === "d" ? { ...n, attention: "Asks you something" } : n))} />);
+    expect(screen.getByText("0 of 2 listening or at work")).toBeTruthy();
+    asked.unmount();
+    const fromLead = show(["d", "f"], team({ standby: { f: { ...standby.f, sources: ["a"] } } }));
+    expect(screen.getByText("1 of 2 listening or at work")).toBeTruthy();
+    fromLead.unmount();
     const lead = show(["a"]);
     expect(screen.getByRole("button", { name: "Copy orchestrator message" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Copy tasks message" })).toBeNull();
@@ -194,6 +252,17 @@ describe("reports in the Inbox", () => {
     expect(row).toMatchObject({ where: "D → A", since: 1000, target: { tileId: "t-d" } });
     expect(JSON.stringify(row)).not.toMatch(/Report 1|Task 1|shop/);
     expect(rows([ended("1", "gone", "completed", 1000)])[0]).toMatchObject({ where: "A chat closed since → A", target: { tileId: "t-a" } });
+    // The orchestrator has gone: the row leads to the chat that reported.
+    expect(rows([ended("1", "d", "completed", 1000, { from: "gone" })])[0]).toMatchObject({ where: "D → A chat closed since", target: { tileId: "t-d" } });
+    // Both have: no row, and the count follows the same rule.
+    const lost = ended("1", "gone", "completed", 1000, { from: "gone too" });
+    expect(rows([lost])).toEqual([]);
+    expect(unreadReports([lost, ended("2", "d", "completed", 1)], [peer("d")], new Set()).map((i) => i.id)).toEqual(["2"]);
+    // The note that carries it is the same report, not a second one.
+    const note = task("n", "a", "sent", { kind: "note", from: "d", created: HOUR - CONNECT_DELAY, report: { task: "1", state: "completed" } });
+    const both = [note, ended("1", "d", "completed", 1000)];
+    expect(rows(both).map((r) => r.connect.request)).toEqual(["1"]);
+    expect(rows(both, new Set(["1"])).map((r) => r.connect.request)).toEqual(["n"]);
     expect(rows([ended("1", "d", "completed", 1000)], new Set(["1"]))).toEqual([]);
     // Closed by the person or by time: nothing was reported.
     expect(rows([task("1", "d", "cancelled"), task("2", "d", "expired")])).toEqual([]);

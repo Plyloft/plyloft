@@ -1,8 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { OrchestratorSection } from "./Orchestrator";
 import { TaskFactLines, TeamView } from "./Team";
-import { orchestrators } from "../../lib/connectTeam";
-import { reported, useConnectReports } from "../../store/connectReports";
+import { teamShown } from "../../lib/connectTeam";
+import { reported, unreadReports, useConnectReports } from "../../store/connectReports";
 import { RuleEditor, WorkDetails, describeRule, validRules } from "./Prerequisites";
 import { Icon } from "../ux/Icon";
 import { linkPaused, type ConnectAction, type ConnectState } from "../../lib/connectIpc";
@@ -1201,9 +1201,9 @@ export function ConnectPanel(props: Props) {
     setDecision(null);
     setView("team");
   }
-  const hasTeam = !isWindows() && !state.paused && orchestrators(state).length > 0;
+  const hasTeam = teamShown(state);
   if (view === "team" && !hasTeam) setView("links");
-  const unread = useConnectReports((s) => state.items.filter((i) => reported(i) && !s.seen.has(i.id)).length);
+  const unread = useConnectReports((s) => unreadReports(state.items, state.nodes, s.seen).length);
   // A report opened from the team is read, and shown where it is kept.
   const [opened, setOpened] = useState<{ request: string } | null>(null);
   const openExchange = (id: string) => {
@@ -1296,7 +1296,7 @@ export function ConnectPanel(props: Props) {
         </CBtn>
         {hasTeam && (
           <CBtn active={view === "team"} aria-pressed={view === "team"} onClick={() => setView("team")}>
-            Team {unread > 0 && <span data-pending>{unread}</span>}
+            Team {unread > 0 && <span data-pending aria-label={unread === 1 ? "1 report" : `${unread} reports`}>{unread}</span>}
           </CBtn>
         )}
       </div>

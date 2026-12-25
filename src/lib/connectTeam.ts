@@ -1,5 +1,6 @@
 import type { ClaudeChatReadiness } from "./claudeChatReadiness";
 import type { ChatState, ConnectState, Edge, Item, Peer } from "./connectIpc";
+import { isWindows } from "./platform";
 import { tileHeaderStatusFor } from "./tileHeaderStatus";
 import { idleWarning, STARTING_MS } from "./tileStatusLine";
 import type { Tile } from "../store/tileStore";
@@ -37,6 +38,9 @@ export const between = (edge: Pick<Edge, "from" | "to">, a: string, b: string) =
 
 export const orchestrators = (state: ConnectState) => state.nodes.filter((p) => p.orchestrator);
 
+/** Whether Connect's panel has its Team tab. */
+export const teamShown = (state: ConnectState) => !isWindows() && !state.paused && orchestrators(state).length > 0;
+
 /** The orchestrators `id` takes tasks from. */
 export const tasksFrom = (state: ConnectState, id: string) =>
   orchestrators(state).filter((p) => state.edges.some((e) => e.tasksTo === id && between(e, p.id, id)));
@@ -51,8 +55,13 @@ export function teamOf(state: ConnectState): Peer[] {
   return [...leads, ...state.nodes.filter((p) => !p.orchestrator && leads.some((l) => takersOf(state, l.id).includes(p)))];
 }
 
-export const isListening = (state: ConnectState, id: string) =>
-  !!state.listening?.includes(id) || !!state.standby?.[id]?.waiting;
+/** For its team. A wait can be for other chats only, and then a task or a
+ *  report of the team doesn't end it. */
+export const isListening = (state: ConnectState, id: string) => {
+  if (state.listening?.includes(id)) return true;
+  const wait = state.standby?.[id];
+  return !!wait?.waiting && [...tasksFrom(state, id), ...takersOf(state, id)].some((p) => wait.sources.includes(p.id));
+};
 
 const STAGES: Partial<Record<Item["status"], number>> = { accepted: 0, received: 1, sent: 2 };
 export const taskOpen = (item: Item) => item.kind === "task" && item.status in STAGES;

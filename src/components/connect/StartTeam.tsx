@@ -38,7 +38,7 @@ export function StartTeam({ peer, state, nodes, onFocus }: Props) {
         <b>{named(id)}</b>
         <small>{readiness(state, nodeOf(id), id)}</small>
       </span>
-      <CBtn size="sm" aria-label={`Open ${named(id)}`} onClick={() => onFocus([id])}>Open chat</CBtn>
+      <CBtn size="sm" aria-label={`Open chat: ${named(id)}`} onClick={() => onFocus([id])}>Open chat</CBtn>
     </li>
   );
   const waiting = workers.filter((w) => readiness(state, nodeOf(w.id), w.id) === "Not listening").map((w) => w.id);
@@ -74,7 +74,7 @@ export function FocusMessages({ state, nodes, ids }: Pick<Props, "state" | "node
   const takes = ids.filter((id) => state.nodes.some((p) => p.orchestrator && takersOf(state, p.id).some((w) => w.id === id)));
   const leads = state.nodes.some((p) => p.orchestrator && ids.includes(p.id) && takersOf(state, p.id).length > 0);
   if (!takes.length && !leads) return null;
-  const heard = takes.filter((id) => readiness(state, nodes.find((n) => n.id === id), id) !== "Not listening").length;
+  const heard = takes.filter((id) => ["Listening", "Has a task"].includes(readiness(state, nodes.find((n) => n.id === id), id))).length;
   return (
     <>
       {takes.length > 0 && <>

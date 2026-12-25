@@ -2257,7 +2257,8 @@ follow the project you're in, not your first card's.
   orchestrator…** keeps the links and cancels its open tasks.
 - **Team**, beside **Messages**, is there while a chat is the orchestrator.
   **Waits for you** comes first: a question in a terminal, a decision, a
-  report you haven’t opened, and a chat that has a task but isn’t listening.
+  report you haven’t opened, a chat that has a task but isn’t listening, and
+  an orchestrator that has a report to pick up but isn’t listening.
   Below, each chat shows its task, the state, since when, and what Plyloft
   reads by itself with git in the folder the chat was opened in: branch,
   commit, files not committed, and files changed since the chat got the task.
@@ -2265,7 +2266,8 @@ follow the project you're in, not your first card's.
   a look. A task that asked only for an answer changes nothing either.
   This speaks of the folder, not of the chat. With **Same folder as …**,
   or if you edit there yourself, the changes can be anybody’s. Work in
-  another folder and files that git ignores aren’t seen. **Not known** means
+  another folder and files that git ignores aren’t seen. Only AI sessions
+  opened in Plyloft are counted as sharing a folder. **Not known** means
   that Plyloft couldn’t read it. The orchestrator can read the same facts,
   without the folder’s path. They don’t prove that the work is right.
 - **Messages** lists each task with its state: queued, received, working on
@@ -2317,7 +2319,8 @@ follow the project you're in, not your first card's.
   **Dismiss**. Restored links have manual decisions and wake notices off.
   If the chat was the orchestrator, had a role or a part in tasks, choose
   **Restore links, role and tasks** to bring those back too, or **Links
-  only**. Nothing comes back without that press. Earlier tasks and
+  only**. Nothing comes back without that press. Do this one chat at a time:
+  restore the links of the first before you continue the next. Earlier tasks and
   delegations stay closed. Then send the chat its message again.
   If verification is pending, ask the resumed Claude to list its Connect
   peers. Expired and unavailable links need to be created again.
