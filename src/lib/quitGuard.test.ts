@@ -202,3 +202,7 @@ assert.equal(quitAsks(idleShell, ask), false);
 assert.equal(heldMessagesLine(0), null);
 assert.match(heldMessagesLine(1)!, /^1 message from Plyloft hasn't /);
 assert.match(heldMessagesLine(2)!, /^2 messages from Plyloft haven't /);
+
+// Those that can't be kept are never said to stay.
+assert.equal(heldMessagesLine(1, 1), "1 message from Plyloft can't be kept: it's lost once Plyloft closes. Copy it from its card first.");
+assert.equal(heldMessagesLine(3, 2), `${heldMessagesLine(1)} 2 messages from Plyloft can't be kept: they're lost once Plyloft closes. Copy them from their cards first.`);

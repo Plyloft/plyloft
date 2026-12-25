@@ -22,7 +22,8 @@ export function forgetOrigin(key: string, text: string): void {
 }
 
 /** Said anew each time: a later one that went in holds all the earlier one
- *  did. Every other message is a request of its own. */
+ *  did. Every other message is a request of its own (the brief as it reads
+ *  now, sent as a fix, is the person's). */
 const REPEATED = new Set(["notice", "pr-fix", "ship-conflict", "checks-fix", "line-comments", "commit-dirty", "hook-fix"]);
 export function replacesEarlier(origin: string | null): boolean {
   return origin !== null && REPEATED.has(origin);
@@ -30,6 +31,7 @@ export function replacesEarlier(origin: string | null): boolean {
 
 const WHAT: Record<string, string> = {
   "pr-fix": "the pull request's fix",
+  "brief-fix": "the brief as it reads now",
   "ship-conflict": "the conflict to solve",
   "review-changes": "the changes you asked for",
   "checks-fix": "the failing checks",
@@ -46,15 +48,15 @@ export function unsentLine(m: Pick<HeldMessage, "origin" | "why" | "tried">): st
   return m.tried ? `${who} while ${what} was going in. ${MAY_BE_THERE}` : `${who} before ${what} reached the Builder.`;
 }
 
+/** Why a message can't be sent to a build the person didn't choose. */
+export const NOT_CHOSEN_REASON = "It was for the build you didn't choose, so it can't be sent. You can still copy it.";
+
 /** The Inbox row of a card with messages nobody sent. */
-export function unsentInboxWords(n: number, where: string, maybe = false): { title: string; detail: string } {
+export function unsentInboxWords(n: number, where: string | null, maybe = false): { title: string; detail: string } {
   const title = maybe
     ? `${n === 1 ? "A message" : `${n} messages`} to the Builder may not have arrived`
     : n === 1
       ? "A message to the Builder wasn't sent"
       : `${n} messages to the Builder weren't sent`;
-  return {
-    title,
-    detail: `In “${where}”`,
-  };
+  return { title, detail: where === null ? "Its card isn't on the board" : `In “${where}”` };
 }

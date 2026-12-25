@@ -11,15 +11,16 @@
  */
 import type { KanbanCard } from "../ipc";
 import { cardIdOfSessionKey } from "../lib/buildBoth";
-import { followOf, forgetOrigin, originOf, replacesEarlier } from "../lib/heldOrigins";
+import { followOf, forgetOrigin, originOf, replacesEarlier, unsentLine } from "../lib/heldOrigins";
 import { heldMessagesLoad, heldMessagesProjects, heldMessagesSave, type HeldMessage } from "../lib/heldMessagesIpc";
 import { heldMessagesLine } from "../lib/quitGuard";
 import type { WaitingSession } from "../lib/needsYou";
 import { ALREADY_DELIVERING_ERROR, ensureBuilderRuntime, followSent, NOT_AT_PROMPT_ERROR, onHeldMessages, untakenMessages, useBuilder } from "./builderStore";
+import { confirmChoice } from "./confirmStore";
 import { discardChecksResult } from "./checksDelivery";
 import { useKanban } from "./kanbanStore";
 import { pushToast } from "./toastStore";
-import { checksOwedNow, checksSpokenFor, dropUnsent, mayTellBuilder, speaksForChecks, useUnsent } from "./unsentStore";
+import { checksOwedNow, checksSpokenFor, dropUnsent, keyToSend, mayTellBuilder, speaksForChecks, useUnsent } from "./unsentStore";
 import { useWorkspaces } from "./workspaceStore";
 
 export { useUnsent } from "./unsentStore";
@@ -38,18 +39,21 @@ let saving: Promise<void> = Promise.resolve();
 const stateOf = (list: readonly HeldMessage[]) => JSON.stringify(list.map((m) => [m.id, m.why ?? "", m.tried === true]));
 const everything = () => [...useUnsent.getState().list, ...waiting];
 
-/** Said once for each: it still waits, only a quit would lose it. */
+/** Said once for each: it is still here, only a quit would lose it. */
 const toldTooLong = new Set<string>();
 function tellTooLong(ids: readonly string[]): void {
+  const { cantKeep } = useUnsent.getState();
+  if (ids.length !== cantKeep.size || ids.some((id) => !cantKeep.has(id))) useUnsent.setState({ cantKeep: new Set(ids) });
   const news = ids.filter((id) => !toldTooLong.has(id));
   if (!news.length) return;
   for (const id of news) toldTooLong.add(id);
-  const m = everything().find((w) => w.id === news[0]);
-  const title = m && cardOf(m)?.title;
+  const cards = everything().filter((m) => news.includes(m.id)).map((m) => cardOf(m)?.title);
+  const names = [...new Set(cards.filter((t) => t !== undefined))].map((t) => `“${t}”`).join(", ");
+  const one = news.length === 1;
   pushToast({
     kind: "warn",
-    title: "A message is too long to keep",
-    body: `It still waits for the Builder${title ? ` of “${title}”` : ""}, but it will be lost if Plyloft closes first.`,
+    title: one ? "A message can't be kept" : `${news.length} messages can't be kept`,
+    body: `${one ? "It's" : "They're"} still here${names ? `, on ${names}` : ""}, but lost once Plyloft closes. You can copy ${one ? "it" : "them"} first.`,
   });
 }
 
@@ -163,22 +167,31 @@ async function markTyping(key: string, texts: readonly string[], on: boolean): P
 /** The words of a sheet that closes the card's session, with the messages
  *  that wait there. */
 export function closeSessionBody(cardId: string, body: string): string {
-  const waits = heldMessagesLine(untakenMessages(cardId).length);
+  const { cantKeep } = useUnsent.getState();
+  const lost = waiting.filter((m) => m.sessionKey === cardId && cantKeep.has(m.id)).length;
+  const waits = heldMessagesLine(untakenMessages(cardId).length, lost);
   return waits ? `${body} ${waits}` : body;
 }
 
 const cardOf = (m: HeldMessage): KanbanCard | undefined =>
   useKanban.getState().byWorkspace[m.workspaceId]?.cards.find((c) => c.id === cardIdOfSessionKey(m.sessionKey));
 
+/** The cards of these messages seen on their board, by `ws::card`. */
+const cardsSeen = new Set<string>();
+const cardKey = (m: HeldMessage) => `${m.workspaceId}::${cardIdOfSessionKey(m.sessionKey)}`;
+
 /** A card that is gone (with its project, or by itself) or shipped has no
- *  Builder to tell. */
+ *  Builder to tell. Gone is seen here and then not: one a board opened
+ *  without (its file couldn't be read) leaves its messages in the Inbox. */
 function prune(): void {
+  for (const m of everything()) if (cardOf(m)) cardsSeen.add(cardKey(m));
   const { workspaces, loaded: known } = useWorkspaces.getState();
   dropUnsent((m) => {
     if (known && !workspaces.some((w) => w.id === m.workspaceId)) return true;
-    if (useKanban.getState().byWorkspace[m.workspaceId]?.loaded !== true) return false;
+    const board = useKanban.getState().byWorkspace[m.workspaceId];
+    if (!board?.loaded || board.loadFailed) return false;
     const card = cardOf(m);
-    return !card || card.shipStatus === "shipped";
+    return card ? card.shipStatus === "shipped" : cardsSeen.has(cardKey(m));
   });
 }
 
@@ -190,16 +203,34 @@ export function discardUnsent(m: HeldMessage): void {
   if (card && run) void discardChecksResult(card, run);
 }
 
+/** The Inbox's press on a message whose card isn't on the board. */
+export async function readLostMessage(id: string): Promise<void> {
+  const m = useUnsent.getState().list.find((u) => u.id === id);
+  if (!m) return;
+  const answer = await confirmChoice({ title: "A message for the Builder", body: unsentLine(m), text: m.text, confirmLabel: "Copy", altLabel: "Discard", cancelLabel: "Close", asIs: true });
+  if (answer === "alt") discardUnsent(m);
+  if (answer !== "confirm") return;
+  try {
+    await navigator.clipboard.writeText(m.text);
+  } catch {
+    pushToast({ kind: "error", title: "The message couldn't be copied", body: "It's still in the Inbox. Select its text and copy it." });
+    return;
+  }
+  pushToast({ kind: "info", title: "Message copied", body: "It stays in the Inbox until you discard it." });
+}
+
 /** The card's Send: only into an empty prompt, and only once. */
 export async function sendUnsent(m: HeldMessage): Promise<void> {
   const card = cardOf(m);
-  if (card && m.sessionKey === card.id) ensureBuilderRuntime(card);
+  const key = card ? keyToSend(m, card) : m.sessionKey;
+  if (!key) return;
+  if (card && key === card.id) ensureBuilderRuntime(card);
   try {
-    const sent = useBuilder.getState().deliverWhenIdle(m.sessionKey, m.text, undefined, `unsent:${m.id}`, { noHold: true });
+    const sent = useBuilder.getState().deliverWhenIdle(key, m.text, undefined, `unsent:${m.id}`, { noHold: true });
     if (!sent) throw new Error(NOT_AT_PROMPT_ERROR);
     await sent;
     discardUnsent(m);
-    if (m.follow) await followSent(m.workspaceId, m.sessionKey, m.follow, m.text);
+    if (m.follow) await followSent(m.workspaceId, key, m.follow, m.text);
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e);
     if (why === ALREADY_DELIVERING_ERROR) return;
@@ -243,13 +274,18 @@ export function unsentRows(
   };
   for (const m of list) {
     const card = boards[m.workspaceId]?.cards.find((c) => c.id === cardIdOfSessionKey(m.sessionKey));
-    if (card && mayTellBuilder(card)) add(card, m.at, card.builder?.vendor, m.tried === true || m.why === "failed");
+    const maybe = m.tried === true || m.why === "failed";
+    if (card && mayTellBuilder(card)) add(card, m.at, card.builder?.vendor, maybe);
+    if (card || !boards[m.workspaceId]?.loaded) continue;
+    const id = `unsent:${m.workspaceId}:lost:${m.id}`;
+    const target = { kind: "card" as const, cardId: cardIdOfSessionKey(m.sessionKey) };
+    rows.set(id, { id, workspaceId: m.workspaceId, agent: "Claude", where: "", since: m.at, target, question: "unsent", unsent: 1, unsentMaybe: maybe, lost: m.id });
   }
   for (const board of Object.values(boards)) {
     for (const card of board?.cards ?? []) {
       if (!card.builder?.undeliveredChecks || !mayTellBuilder(card) || checksSpokenFor(list, card)) continue;
       const owed = checksOwedNow(card);
-      if (owed?.ask) add(card, card.builder.undeliveredChecks.at, card.builder.vendor);
+      if (owed?.ask) add(card, card.builder.undeliveredChecks.at, card.builder.vendor, owed.tried);
     }
   }
   return [...rows.values()];
@@ -310,6 +346,8 @@ export async function reloadHeldMessagesForTests(): Promise<void> {
   waiting = [];
   typing.clear();
   toldTooLong.clear();
+  cardsSeen.clear();
   loaded = false;
+  useUnsent.setState({ cantKeep: new Set() });
   await load();
 }

@@ -345,7 +345,7 @@ interface BuilderStore {
     onQueued?: () => void,
     key?: string,
     /** `follow`: what else is true once it is in, should the card send it later. */
-    opts?: { noHold?: boolean; follow?: MessageFollow },
+    opts?: { noHold?: boolean; follow?: MessageFollow; /** What it is about, when `key` doesn't say. */ origin?: string },
   ) => Promise<void> | null;
   /** SL-5: where each card's Send to Builder stands — sending (resuming,
    *  writing) or queued (held for the prompt). Absent = none under way.
@@ -1695,6 +1695,7 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
   deliverWhenIdle: (cardId, text, onQueued, key, opts) => {
     const rt = get().byCard[cardId];
     if (!rt) return null;
+    const origin = opts?.origin ?? key ?? "notice";
     const slot = key ? `${cardId}\u0000${key}` : null;
     if (slot && exclusiveDeliveries.has(slot)) {
       return Promise.reject(new Error(ALREADY_DELIVERING_ERROR));
@@ -1707,7 +1708,7 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
     const hold = (front = false) => {
       // As `Back to the Builder` holds its message: the flush of the held
       // messages settles this wait, and a session that ends first rejects it.
-      noteOrigin(cardId, text, key ?? "notice", opts?.follow);
+      noteOrigin(cardId, text, origin, opts?.follow);
       const held = heldWaiters.wait(cardId, text);
       set((s) => {
         const cur = s.byCard[cardId];
@@ -1722,7 +1723,7 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
     const delivery: Promise<void> =
       // Behind what waits already: the messages go in in the order they were sent.
       rt.promptBoxIdle === true && rt.pending.length === 0 && !draftInTheWay(cardId, rt) && !writeUnderWay(rt.ptyId)
-        ? writePaste(rt.ptyId, text, (on) => heldMessages.typing(cardId, [text], on)).then(() => heldMessages.taken(cardId, [text], key ?? "notice")).catch((e) => {
+        ? writePaste(rt.ptyId, text, (on) => heldMessages.typing(cardId, [text], on)).then(() => heldMessages.taken(cardId, [text], origin)).catch((e) => {
             // 1.184.2: not at its prompt after all, nothing typed.
             if (!isBoxNotFree(e)) throw e;
             if (opts?.noHold) throw new Error(NOT_AT_PROMPT_ERROR);
@@ -2043,7 +2044,7 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
         reveal: () => openCardStep(workspaceId, cardId, "run"),
         waitForSession: () =>
           waitUntil(sessionOpen, FIX_SESSION_WAIT_MS, (ms) => new Promise((r) => setTimeout(r, ms))),
-        deliver: (text, onQueued) => get().deliverWhenIdle(cardId, text, onQueued, PR_FIX_KEY, { follow }),
+        deliver: (text, onQueued) => get().deliverWhenIdle(cardId, text, onQueued, PR_FIX_KEY, { follow, ...(brief ? { origin: "brief-fix" } : {}) }),
         queued: () => setBusy("queued"),
         notify: (kind, title, body, details) => pushToast({ kind, title, body, details }),
       });

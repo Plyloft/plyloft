@@ -6,9 +6,9 @@ import { discardChecksResult, sendChecksResult, useChecksDelivery } from "../sto
 import { useBuilder } from "../store/builderStore";
 import { cardIdOfSessionKey } from "../lib/buildBoth";
 import { liveSessionPty } from "../lib/needsYou";
-import { unsentLine } from "../lib/heldOrigins";
+import { NOT_CHOSEN_REASON, unsentLine } from "../lib/heldOrigins";
 import { discardUnsent, sendUnsent } from "../store/heldMessages";
-import { checksOwedNow, checksSpokenFor, mayTellBuilder, useChecksLeftOver, useUnsent } from "../store/unsentStore";
+import { checksOwedNow, checksSpokenFor, keyToSend, mayTellBuilder, useChecksLeftOver, useUnsent } from "../store/unsentStore";
 import { pushToast } from "../store/toastStore";
 
 /** 1.186.0: a message of Plyloft's the Builder never got: its text, and what
@@ -79,7 +79,7 @@ export function UnsentChecks({ card }: { card: KanbanCard }) {
   const open = Boolean(card.builder?.ptyId) && live === card.builder?.ptyId;
   return (
     <UnsentMessage
-      line={mine === "failed" ? "The checks' result didn't reach the Builder." : checksOwedLine(owed)}
+      line={checksOwedLine({ passed: owed.passed, tried: owed.tried || mine === "failed" })}
       text={owed.message}
       sendReason={open ? null : RESUME_FIRST}
       onSend={() => void sendChecksResult(card)}
@@ -98,13 +98,14 @@ export function UnsentMessages({ card }: { card: KanbanCard }) {
   return list
     .filter((m) => m.workspaceId === card.workspaceId && cardIdOfSessionKey(m.sessionKey) === card.id)
     .map((m) => {
-      const pty = liveSessionPty(card, m.sessionKey);
+      const key = keyToSend(m, card);
+      const pty = key && liveSessionPty(card, key);
       return (
         <UnsentMessage
           key={m.id}
           line={unsentLine(m)}
           text={m.text}
-          sendReason={pty && live[m.sessionKey]?.ptyId === pty ? null : RESUME_FIRST}
+          sendReason={!key ? NOT_CHOSEN_REASON : pty && live[key]?.ptyId === pty ? null : RESUME_FIRST}
           onSend={() => void sendUnsent(m)}
           onCopied={() => discardUnsent(m)}
           onDiscard={() => discardUnsent(m)}

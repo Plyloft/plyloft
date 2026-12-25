@@ -12,7 +12,7 @@
 import { create } from "zustand";
 import type { KanbanCard } from "../ipc";
 import type { ChecksOwed } from "../lib/checksDelivery";
-import { builderChecksDelivered } from "../lib/undeliveredIpc";
+import { builderChecksDelivered, builderChecksTyping } from "../lib/undeliveredIpc";
 import { isBoxNotFree } from "../lib/writeAtFreeBox";
 import {
   ensureBuilderRuntime,
@@ -62,6 +62,12 @@ async function record(card: KanbanCard, runId: string, tries: number): Promise<v
 async function send(card: KanbanCard, owed: ChecksOwed): Promise<boolean> {
   const session = sessionForMessage(card.workspaceId, card.id);
   if (!session?.idle) return false;
+  // In doubt from an earlier try: stays so, whatever this one does.
+  const doubt = owed.tried || useChecksDelivery.getState().byCard[card.id]?.state === "failed";
+  let marking: Promise<void> = Promise.resolve();
+  // On the card before the first key, as every other message.
+  const typing = (on: boolean) =>
+    doubt ? Promise.resolve() : (marking = marking.catch(() => {}).then(() => builderChecksTyping(card.workspaceId, card.id, owed.runId, on)));
   // Taken before the first wait: one at a time for each card.
   note(card.id, { runId: owed.runId, state: "sending", tries: 0, triedAt: Date.now() });
   try {
@@ -71,7 +77,7 @@ async function send(card: KanbanCard, owed: ChecksOwed): Promise<boolean> {
       note(card.id, undefined);
       return false;
     }
-    await writePaste(session.ptyId, owed.message);
+    await writePaste(session.ptyId, owed.message, typing);
   } catch (e) {
     if (isBoxNotFree(e)) note(card.id, undefined);
     else {

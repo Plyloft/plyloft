@@ -5,10 +5,26 @@
 import { create } from "zustand";
 import type { KanbanCard } from "../ipc";
 import { checksOwed, type ChecksOwed } from "../lib/checksDelivery";
+import { heldMessagesLine } from "../lib/quitGuard";
 import type { HeldMessage } from "../lib/heldMessagesIpc";
+import { parseLaneKey } from "../lib/buildBoth";
+import { heldMessageCount } from "./builderStore";
 import { useKanban } from "./kanbanStore";
 
-export const useUnsent = create<{ list: readonly HeldMessage[] }>(() => ({ list: [] }));
+/** `cantKeep`: the ids of those, here or still waiting, that didn't fit on
+ *  disk: they are lost once Plyloft closes. */
+export const useUnsent = create<{ list: readonly HeldMessage[]; cantKeep: ReadonlySet<string> }>(() => ({ list: [], cantKeep: new Set() }));
+
+/** For a sheet that closes Plyloft: the messages that wait, and those of all
+ *  that can't be kept. */
+export function messagesNow(): { messages: number; messagesLost: number } {
+  const { list, cantKeep } = useUnsent.getState();
+  return { messages: heldMessageCount() + list.filter((m) => cantKeep.has(m.id)).length, messagesLost: cantKeep.size };
+}
+export function heldLineNow(): string | null {
+  const { messages, messagesLost } = messagesNow();
+  return heldMessagesLine(messages, messagesLost);
+}
 
 export function dropUnsent(over: (m: HeldMessage) => boolean): void {
   const { list } = useUnsent.getState();
@@ -24,6 +40,15 @@ export function speaksForChecks(m: HeldMessage, card: KanbanCard): boolean {
 }
 export function checksSpokenFor(list: readonly HeldMessage[], card: KanbanCard): boolean {
   return list.some((m) => speaksForChecks(m, card));
+}
+
+/** The session a message goes to when the person sends it: the chosen build is
+ *  the card's Builder now, and the other has none (null). */
+export function keyToSend(m: Pick<HeldMessage, "sessionKey">, card: Pick<KanbanCard, "id" | "buildBoth">): string | null {
+  const lane = parseLaneKey(m.sessionKey)?.lane;
+  const outcome = card.buildBoth?.outcome;
+  if (!lane || (card.buildBoth && !outcome)) return m.sessionKey;
+  return outcome?.kind === "picked" && outcome.lane === lane ? card.id : null;
 }
 
 /** A card with a Builder to tell: not archived, not shipped, not moved back
@@ -42,7 +67,7 @@ export function lookForLeftOverChecks(): void {
   const found: string[] = [];
   const { runs } = useChecksLeftOver.getState();
   for (const [ws, board] of Object.entries(useKanban.getState().byWorkspace)) {
-    if (!board?.loaded) continue;
+    if (!board?.loaded || board.loadFailed) continue;
     const first = !boardsSeen.has(ws);
     boardsSeen.add(ws);
     for (const { builder } of board.cards) {

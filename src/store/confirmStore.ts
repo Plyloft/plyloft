@@ -20,6 +20,8 @@ export interface ConfirmRequest {
   /** 1.169.1 (R2): a list under the body, one line each (the commits a
    *  pull request would also carry). */
   items?: string[];
+  /** 1.186.0: a text to read as it is, under the body. */
+  text?: string;
   /** 1.171.0 A3 (DL-21): the list folded under this ("Show them"), the body
    *  read first. */
   itemsLabel?: string;

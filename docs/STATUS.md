@@ -25,7 +25,7 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - **Codex on Windows.** **Sign in** in Diagnostics runs `codex.cmd login` when Codex was installed with npm: PowerShell refused `codex login`. The same for Claude, and for updates through npm.
 - **A Claude chat just opened** no longer says Working while its welcome screen moves.
 
-**Known limits.** With a card closed, a turn that ends without Claude's or Codex's own closing line reads "session open". A message over 256 KB isn't kept across a quit: Plyloft says so while it waits. Checks stopped by a quit count as not run. The welcome screen was tested on an imitation, not on a recording of Claude 2.1.358.
+**Known limits.** With a card closed, a turn that ends without Claude's or Codex's own closing line reads "session open". A message over 256 KB isn't kept across a quit: Plyloft says so while it waits. Checks stopped by a quit count as not run. When Plyloft closed just after it told a Builder the checks' result, the card can only say that the Builder may have been told. The welcome screen was tested on an imitation, not on a recording of Claude 2.1.358.
 
 **Verification.** Automated checks. The walkthrough in the app and on Windows is still to do.
 

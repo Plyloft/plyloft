@@ -206,7 +206,7 @@ function QuitGuardSheetView() {
         </p>
       )}
       {words.workingNote && <p className="ux-sheet-text">{words.workingNote}</p>}
-      {heldMessagesLine(loss.messages ?? 0) && <p className="ux-sheet-text">{heldMessagesLine(loss.messages ?? 0)}</p>}
+      {heldMessagesLine(loss.messages ?? 0, loss.messagesLost) && <p className="ux-sheet-text">{heldMessagesLine(loss.messages ?? 0, loss.messagesLost)}</p>}
       {mergeNote && (
         <p className="ux-sheet-text" data-ply-quit-merges>
           {mergeNote}

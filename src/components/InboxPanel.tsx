@@ -178,7 +178,7 @@ function waitingItem(s: WaitingSession, workspaceName: string, limitAccountName:
     // 1.172.0 D2: a card's press has the card's names — Open the Builder
     // (or, while it plans, Open the conversation); a tile's is Open session.
     action: s.connect ? "Open in Connect" :
-      s.question === "intake-stopped" || s.question === "unsent"
+      s.lost ? "Read it" : s.question === "intake-stopped" || s.question === "unsent"
         ? "Open card"
         : s.question === "plan"
           ? "Open the plan"

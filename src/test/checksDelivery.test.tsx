@@ -187,3 +187,57 @@ describe("the failing checks the person sent, left unsent by a session that ende
     expect(useUnsent.getState().list).toEqual([]);
   });
 });
+
+describe("whether the Builder heard it", () => {
+  const MAYBE = "The checks failed. The Builder may have been told already: look at the session before you send it again.";
+  const typing = () => tauri().callsOf("builder_checks_typing").map((c) => c.args.on);
+  beforeEach(() => {
+    tauri().fixture("builder_checks_typing", ({ on }: Record<string, unknown>) => {
+      const b = onDisk.builder!;
+      onDisk = { ...onDisk, builder: { ...b, undeliveredChecks: { ...b.undeliveredChecks!, tried: on as boolean } } };
+      return null;
+    });
+  });
+  const relaunched = async () => {
+    resetChecksDeliveryForTests();
+    await given(onDisk);
+    lookForLeftOverChecks();
+    renderUi(<UnsentChecks card={now()} />);
+  };
+
+  it("is in doubt on disk before the first key, so after a delivery nobody recorded too", async () => {
+    let marked: unknown = null;
+    tauri().fixture("pty_write", () => {
+      marked = onDisk.builder!.undeliveredChecks!.tried;
+      return null;
+    });
+    await given(card(10));
+    tauri().fixture("builder_checks_delivered", () => {
+      throw new Error("disk full");
+    });
+    await stepChecksDelivery(now());
+    expect(writes()).toHaveLength(1);
+    expect(marked).toBe(true);
+    await relaunched();
+    expect(screen.getByText(MAYBE)).toBeTruthy();
+  });
+
+  it("stays in doubt when the write broke, here and after a restart", async () => {
+    await given(card(10));
+    tauri().fixture("pty_write", () => {
+      throw new Error("broken pipe");
+    });
+    await stepChecksDelivery(now());
+    const { unmount } = renderUi(<UnsentChecks card={now()} />);
+    expect(screen.getByText(MAYBE)).toBeTruthy();
+    unmount();
+    await relaunched();
+    expect(screen.getByText(MAYBE)).toBeTruthy();
+  });
+
+  it("a session that never took it leaves no doubt", async () => {
+    await given(card(10), RUNNING);
+    await stepChecksDelivery(now());
+    expect(typing()).toEqual([]);
+  });
+});
