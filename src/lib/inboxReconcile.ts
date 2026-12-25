@@ -39,8 +39,10 @@ export type PresentedWords = {
   action: string | null;
   /** UX P-A Mac walk 2: the action ships the card ("Ship it"). */
   ship?: boolean;
+  /** 1.186.0: a session that is open and not at work: no "working" of it. */
+  idle?: true;
   /** The row's dot where no loaded card gives it. */
-  dot?: "aborted";
+  dot?: "aborted" | "empty";
 };
 
 /** The card's own words for its row, when its rule says them. */
@@ -124,7 +126,17 @@ export type ReconcileInput = {
   waitingCards: ReadonlySet<string>;
   /** A card's checks as they are now (`useCardLive.ts::checksIn`). */
   checks?: (key: string) => LiveChecks | undefined;
+  /** 1.186.0: the Builders off screen that aren't at work, by card id: the
+   *  set the Board's cards are presented with. */
+  notWorking?: ReadonlySet<string>;
 };
+
+/** A Running row recorded as a build, whose session isn't at work or can't be
+ *  told: "Claude · session open", as the Board and the sidebar say. */
+function openSessionWords(ev: InboxEvent, card: KanbanCard, input: ReconcileInput): PresentedWords | undefined {
+  if (ev.kind !== "card_running" || ev.group !== "running" || !card.builder?.ptyId || !input.notWorking?.has(card.id)) return undefined;
+  return { detail: `${card.builder.vendor === "codex" ? "Codex" : "Claude"} · session open`, action: null, dot: "empty", idle: true };
+}
 
 function key(workspaceId: string, cardId: string): string {
   return `${workspaceId}::${cardId}`;
@@ -165,7 +177,7 @@ export function reconcileFeed(input: ReconcileInput): InboxFeed | null {
         continue;
       }
       const words = entry
-        ? cardRowWords(entry.presentation, ev.group) ?? genericRowWords(ev, entry.presentation)
+        ? cardRowWords(entry.presentation, ev.group) ?? openSessionWords(ev, entry.card, input) ?? genericRowWords(ev, entry.presentation)
         : undefined;
       if (words) changed = true;
       events.push(words ? { ...ev, presented: words } : ev);

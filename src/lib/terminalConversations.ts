@@ -205,12 +205,19 @@ export function reopenButtonWords(n: number): string {
   return n === 1 ? "Reopen it" : "Reopen them";
 }
 
-/** 1.169.0 (C3): the Inbox's pointer to the offer, which lives in
- *  Terminals. */
-export function reopenPointerWords(n: number): string {
-  return n === 1
-    ? "1 session was open when Plyloft quit · Reopen it in Terminals"
-    : `${n} sessions were open when Plyloft quit · Reopen them in Terminals`;
+/** 1.186.0: a project's sessions, by name: "A, B and 2 more". */
+export function reopenNames(rows: ReadonlyArray<{ kind: ConversationKind; title?: string | null }>): string {
+  const names = rows.map(conversationTitle);
+  if (names.length <= 1) return names[0] ?? "";
+  if (names.length <= 3) return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
+}
+
+/** 1.186.0: the Inbox reopened them all: "Reopened 7 sessions in 3
+ *  projects". */
+export function reopenedAllWords(sessions: number, projects: number): string {
+  const n = sessions === 1 ? "1 session" : `${sessions} sessions`;
+  return projects > 1 ? `Reopened ${n} in ${projects} projects` : `Reopened ${n}`;
 }
 
 /** The offer's tooltip: the sessions, by name. 1.179.0 (C2): `kindWord`

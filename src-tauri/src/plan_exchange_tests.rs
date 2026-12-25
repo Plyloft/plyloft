@@ -289,8 +289,8 @@ fn the_guards_and_the_cleanup_are_wired() {
     // refused): never a way round the build guard.
     assert!(body("commands.rs", "kanban_card_patch<").contains("build_refusal("));
     assert!(body("commands.rs", "intake_start(").contains("intake_refusal("));
-    for command in ["pty_write(", "pty_resize(", "pty_kill("] {
-        assert!(body("commands.rs", command).contains("refuse_plan_pty("), "{command}");
+    for (file, command) in [("pty_commands.rs", "pty_write<"), ("pty_commands.rs", "pty_resize<"), ("commands.rs", "pty_kill(")] {
+        assert!(body(file, command).contains("refuse_plan_pty("), "{command}");
     }
     let delete = body("commands.rs", "finish_card_delete(");
     let plans = delete.find("PlanExchanges>()").expect("plans forgotten on delete");
@@ -414,6 +414,8 @@ mod live {
         config: PathBuf,
         claude_config: PathBuf,
         log: PathBuf,
+        /// The fake `claude` and `codex`.
+        programs: (PathBuf, PathBuf),
         chats: chat::ChatRegistry,
         plans: PlanExchanges,
         env: Arc<TestEnv>,
@@ -505,26 +507,43 @@ mod live {
         let log = root.path().join("cli.log");
         let claude = install_fake(root.path(), &log, "fake-claude", FAKE_CLAUDE);
         let codex = install_fake(root.path(), &log, "fake-codex", FAKE_CODEX);
+        let programs = (claude, codex);
+        let app = tauri::test::mock_builder().build(tauri::test::mock_context(tauri::test::noop_assets())).unwrap();
+        let (chats, plans, env, kanban) = registries(root.path(), &programs, app.handle().clone(), chat_limits, ready, plan_limits);
+        Rig { root, config, claude_config, log, programs, chats, plans, env, kanban, _app: app, _env: guard }
+    }
+
+    type Registries = (chat::ChatRegistry, PlanExchanges, Arc<TestEnv>, Arc<crate::kanban::KanbanStore>);
+
+    /// Plyloft's state over what `root` holds on disk, as a launch reads it.
+    fn registries(
+        root: &Path,
+        (claude, codex): &(PathBuf, PathBuf),
+        app: tauri::AppHandle<tauri::test::MockRuntime>,
+        chat_limits: chat::ChatLimits,
+        ready: (bool, bool),
+        plan_limits: PlanLimits,
+    ) -> Registries {
+        let config = root.join("config");
         let chats = chat::ChatRegistry::with(
-            config.clone(),
+            config.to_path_buf(),
             chat_limits,
             chat::ChatOverrides {
                 claude: Some(claude.to_string_lossy().into_owned()),
                 codex: Some(codex.to_string_lossy().into_owned()),
-                claude_config: Some(claude_config.clone()),
-                codex_home: Some(codex_home),
+                claude_config: Some(root.join("claude-config")),
+                codex_home: Some(root.join("codex-home")),
                 ..chat::ChatOverrides::default()
             },
         );
         let events: Events = Arc::default();
         let sink = events.clone();
         chats.set_emitter(Arc::new(move |event: &str, payload: serde_json::Value| sink.lock().push((event.to_string(), payload))));
-        let app = tauri::test::mock_builder().build(tauri::test::mock_context(tauri::test::noop_assets())).unwrap();
-        let kanban = Arc::new(crate::kanban::KanbanStore::new(config.clone()).unwrap());
-        let project = root.path().join("project");
+        let kanban = Arc::new(crate::kanban::KanbanStore::new(config.to_path_buf()).unwrap());
+        let project = root.join("project");
         std::fs::create_dir_all(&project).unwrap();
         let env = Arc::new(TestEnv {
-            app: app.handle().clone(),
+            app,
             kanban: kanban.clone(),
             chats: chats.clone(),
             pty: crate::pty::PtyRegistry::default(),
@@ -534,7 +553,18 @@ mod live {
             refuse_send: Mutex::new(None),
         });
         let plans = PlanExchanges::with(chats.clone(), env.clone(), plan_limits);
-        Rig { root, config, claude_config, log, chats, plans, env, kanban, _app: app, _env: guard }
+        (chats, plans, env, kanban)
+    }
+
+    /// Quits, as the app does, and starts again on the same files.
+    #[cfg(unix)]
+    fn restart(rig: &mut Rig, chat_limits: chat::ChatLimits, ready: (bool, bool)) {
+        rig.plans.interrupt_active();
+        rig.chats.kill_all();
+        rig.env.pty.kill_all();
+        let app = rig._app.handle().clone();
+        let limits = PlanLimits { poll: Duration::from_millis(40), prompt_retry: Duration::from_millis(200), ..PlanLimits::default() };
+        (rig.chats, rig.plans, rig.env, rig.kanban) = registries(rig.root.path(), &rig.programs, app, chat_limits, ready, limits);
     }
 
     fn limits() -> chat::ChatLimits {
@@ -1027,6 +1057,129 @@ mod live {
         assert!(!sent.iter().any(|t| t == RETRY_TEXT), "no retry to a session that lost its context");
         assert_ne!(done.proposer_conversation.as_ref().unwrap().session_id.as_deref(), Some(sid.as_str()), "a new session id");
         assert!(done.proposer_conversation.unwrap().messages.iter().any(|m| m.role == "notice" && m.text.contains("Claude started a new session")));
+    }
+
+    /// Claude stops reading before the revision's message, short enough for
+    /// the system to have all of it: its session ends at the deadline, and
+    /// Retry goes into a new one with where the plan stands, though the old
+    /// session's transcript is still there to resume.
+    #[cfg(unix)]
+    #[test]
+    fn a_message_claude_never_took_goes_again_in_a_new_session() {
+        let rig = rig_with(chat::ChatLimits { echo_timeout: Duration::from_secs(3), ..limits() }, (true, true));
+        card(&rig, "c1");
+        std::fs::write(rig.root.path().join("codex-delay"), "").unwrap();
+        rig.plans.start("ws", "c1", ChatVendor::Claude, "Mind the CSV.", &[]).unwrap();
+        wait_for("the critique under way", || rig.plans.latest("ws", "c1").is_some_and(|e| e.turns.len() == 2 && e.turns[1].sent_message_id.is_some()));
+        let deaf = pids(&rig, "claude")[0];
+        // SAFETY: the fake this test started.
+        unsafe { libc::kill(deaf, libc::SIGSTOP) };
+        let paused = wait_status(&rig, "c1", ExchangeStatus::Paused);
+        let pause = paused.pause.as_ref().unwrap();
+        assert_eq!(pause.kind, PauseKind::Failed);
+        assert!(pause.reason.contains("Plyloft closed its session. Press Retry this turn"), "{}", pause.reason);
+        assert_eq!(paused.turns[2].role, TurnRole::Revise);
+        wait_for("its end", || !alive(deaf));
+        let old = log(&rig).lines().find_map(|l| l.split_once("sid=").map(|(_, rest)| rest.split(' ').next().unwrap().to_string())).unwrap();
+        assert!(crate::claude_session::find_transcript(&rig.claude_config, &old).is_some(), "it could be resumed");
+
+        rig.plans.retry("ws", "c1").unwrap();
+        let done = wait_status(&rig, "c1", ExchangeStatus::AwaitingMember);
+        assert_eq!(done.turns[2].sent, SentKind::Reseed);
+        let conversation = done.proposer_conversation.as_ref().unwrap();
+        assert_ne!(conversation.session_id.as_deref(), Some(old.as_str()));
+        assert!(!log(&rig).contains("resume=1"), "never the old conversation");
+        let fresh = pids(&rig, "claude")[1];
+        let took = |pid: i32| -> Vec<String> { log(&rig).lines().filter(|l| l.starts_with(&format!("claude {pid} msg["))).map(String::from).collect() };
+        assert_eq!(took(deaf).len(), 1, "only the first turn");
+        let taken = took(fresh);
+        assert_eq!(taken.iter().filter(|m| m.contains("Plyloft restarted")).count(), 1, "{taken:?}");
+        for part in ["Mind the CSV", "----- plan -----", "----- critique -----"] {
+            assert!(taken[0].contains(part), "{part}: {}", taken[0]);
+        }
+        let notices: Vec<&str> = conversation.messages.iter().filter(|m| m.role == "notice").map(|m| m.text.as_str()).collect();
+        assert!(!notices.iter().any(|n| n.contains("its own record of them is gone")), "{notices:?}");
+        assert!(notices.iter().any(|n| n.contains("Claude started a new session")), "{notices:?}");
+    }
+
+    /// Quit before the deadline: whether Claude read the message just before
+    /// its end isn't known, so Retry after the restart doesn't resume it.
+    #[cfg(unix)]
+    #[test]
+    fn a_quit_before_the_deadline_never_sends_the_message_twice() {
+        let mut rig = rig((true, true));
+        card(&rig, "c1");
+        std::fs::write(rig.root.path().join("codex-delay"), "").unwrap();
+        rig.plans.start("ws", "c1", ChatVendor::Claude, "Mind the CSV.", &[]).unwrap();
+        wait_for("the critique under way", || rig.plans.latest("ws", "c1").is_some_and(|e| e.turns.len() == 2 && e.turns[1].sent_message_id.is_some()));
+        let deaf = pids(&rig, "claude")[0];
+        // SAFETY: the fake this test started.
+        unsafe { libc::kill(deaf, libc::SIGSTOP) };
+        wait_for("the revision sent", || rig.plans.latest("ws", "c1").is_some_and(|e| e.turns.len() == 3 && e.turns[2].sent_message_id.is_some()));
+        restart(&mut rig, limits(), (true, true));
+        assert!(gone(deaf));
+        let paused = rig.plans.latest("ws", "c1").unwrap();
+        assert_eq!(paused.pause.as_ref().map(|p| p.kind), Some(PauseKind::Quit));
+        let old = paused.proposer_conversation.as_ref().unwrap().session_id.clone().unwrap();
+        assert!(crate::claude_session::find_transcript(&rig.claude_config, &old).is_some(), "it could be resumed");
+
+        rig.plans.retry("ws", "c1").unwrap();
+        let done = wait_status(&rig, "c1", ExchangeStatus::AwaitingMember);
+        assert_eq!(done.turns[2].sent, SentKind::Reseed);
+        assert_ne!(done.proposer_conversation.as_ref().unwrap().session_id.as_deref(), Some(old.as_str()));
+        assert!(!log(&rig).contains("resume=1"), "never the old conversation");
+    }
+
+    /// Quit after `turn/start` and before Codex confirmed the message: its
+    /// thread may hold it, so Retry goes to a new one.
+    #[cfg(unix)]
+    #[test]
+    fn a_quit_before_codex_confirms_never_sends_the_message_twice() {
+        let mut rig = rig((true, true));
+        card(&rig, "c1");
+        std::fs::write(rig.root.path().join("codex-delay"), "").unwrap();
+        rig.plans.start("ws", "c1", ChatVendor::Claude, "Mind the CSV.", &[]).unwrap();
+        wait_for("the critique's turn", || log(&rig).contains("turn/start"));
+        restart(&mut rig, limits(), (true, true));
+        let paused = rig.plans.latest("ws", "c1").unwrap();
+        assert_eq!(paused.pause.as_ref().map(|p| p.kind), Some(PauseKind::Quit));
+        let old = paused.critic_conversation.as_ref().unwrap();
+        assert!(old.messages.iter().rev().find(|m| m.role == "user").unwrap().source_id.is_none(), "not confirmed");
+        let old = old.session_id.clone().unwrap();
+        assert!(rig.root.path().join("threads").join(&old).exists(), "it could be resumed");
+
+        rig.plans.retry("ws", "c1").unwrap();
+        let done = wait_status(&rig, "c1", ExchangeStatus::AwaitingMember);
+        assert_eq!(done.turns[1].sent, SentKind::Reseed);
+        assert_ne!(done.critic_conversation.as_ref().unwrap().session_id.as_deref(), Some(old.as_str()));
+        assert!(!log(&rig).contains("thread/resume"), "never the old thread");
+    }
+
+    /// The walk of 31e808b: a Codex that names every thread alike started a
+    /// new one, was taken for the one before, and got the last message alone.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_codex_thread_gets_the_plan_and_its_last_critique_whatever_its_id() {
+        let mut rig = rig((true, true));
+        card(&rig, "c1");
+        std::fs::write(rig.root.path().join("codex-one-id"), "").unwrap();
+        rig.plans.start("ws", "c1", ChatVendor::Claude, "Mind the CSV.", &[]).unwrap();
+        wait_status(&rig, "c1", ExchangeStatus::AwaitingMember);
+        std::fs::write(rig.root.path().join("codex-delay"), "").unwrap();
+        let turns = log(&rig).matches("turn/start\"").count();
+        rig.plans.more("ws", "c1", None).unwrap();
+        wait_for("the next critique's turn", || log(&rig).matches("turn/start\"").count() > turns);
+        restart(&mut rig, limits(), (true, true));
+        rig.plans.retry("ws", "c1").unwrap();
+        let done = wait_status(&rig, "c1", ExchangeStatus::AwaitingMember);
+        let critic = done.critic_conversation.as_ref().unwrap();
+        let texts = user_texts(&done.critic_conversation);
+        let reseed = texts.last().unwrap();
+        for part in ["Plyloft restarted this conversation", "Mind the CSV", "----- plan -----", "----- critique -----"] {
+            assert!(reseed.contains(part), "{part}: {reseed}");
+        }
+        assert!(critic.messages.iter().any(|m| m.role == "notice" && m.text.contains("Codex started a new session")));
+        assert!(!log(&rig).contains("thread/resume"), "never the old thread");
     }
 
     /// The same for Codex: `thread/resume` fails into `thread/start`, and

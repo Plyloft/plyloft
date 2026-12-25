@@ -1651,8 +1651,8 @@ export function terminalReopenOffers() {
 }
 
 /** QoL 1.168 (D11): the offer was taken or put away. */
-export function terminalReopenDismiss(workspaceId: string) {
-  return invoke<void>("terminal_reopen_dismiss", { workspaceId });
+export function terminalReopenDismiss(workspaceId: string, rows?: string[]) {
+  return invoke<void>("terminal_reopen_dismiss", { workspaceId, rows });
 }
 
 /** QoL 1.168 (block 4, D6): a path printed in a tile, as Code opens it — a
@@ -3550,6 +3550,8 @@ export interface BuilderState {
    *  sent. Recorded when the review settles, cleared when the Builder
    *  receives it. Absent otherwise, and on cards before it. */
   undeliveredVerdict?: UndeliveredVerdict | null;
+  undeliveredChecks?: import("./lib/checksDelivery").UndeliveredChecks | null;
+  copiedVerdict?: number | null;
   /** CL-5: every review round the ledger folded for this card, oldest
    *  first. Absent on cards before it (Activity then shows the latest
    *  review alone). Failed, interrupted and skipped reviews are not rounds. */
@@ -9686,7 +9688,7 @@ export function shipUnverifiedCount() {
 // ── Verify pipeline (v1.10.x Phase B) ──────────────────
 
 export type VerifyStateOut =
-  | { kind: "queued"; position: number; workspace?: string }
+  | { kind: "queued"; position: number; workspace?: string; memory?: boolean }
   | { kind: "running"; step: string; startedAt: number }
   | { kind: "passed" }
   | { kind: "failed"; reason: string }
@@ -11475,6 +11477,8 @@ export type ChatMessage = {
   done: boolean;
   /** On a user message: it was not sent. On a notice: a warning. */
   isError: boolean;
+  /** With `isError` on a user message: it may still arrive. */
+  late?: boolean;
   tool?: ChatTool | null;
   pastedImages?: number;
   at: number;

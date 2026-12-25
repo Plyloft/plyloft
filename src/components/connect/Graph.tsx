@@ -3,6 +3,7 @@ import type { CSSProperties, KeyboardEvent, PointerEvent as ReactPointerEvent, R
 import { CBtn } from "../ui/primitives";
 import { Icon } from "../ux/Icon";
 import type { ExchangeWait, summarizeWaits } from "../../lib/connectActivity";
+import type { ChatState } from "../../lib/connectIpc";
 
 type Activity = ReturnType<typeof summarizeWaits>;
 import "../ux/connectGraph.css";
@@ -23,6 +24,8 @@ export type GraphNode = {
   ready: boolean;
   direction?: string;
   orchestrator?: boolean;
+  /** The closed word the orchestrator reads too. */
+  chat?: ChatState;
 };
 
 export type GraphEdge = {

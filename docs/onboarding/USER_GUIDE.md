@@ -1215,7 +1215,14 @@ failed**, *Session closed* → **Resume**); a card whose run or checks failed
 is there too, first. A row stays until what it asks is done; looking at it
 doesn't take it away, except a session's finished turn, which leaves the
 list once you have looked at it. A session that only waits for its usage limit to reset stays in gray and
-isn't counted; a session nobody has typed into isn't listed. Below come
+isn't counted; a session nobody has typed into isn't listed. A session that
+asks shows its question on the row, to read; you answer it in the session. In
+a command, what looks like a password or a key shows as "•••": the session's
+terminal shows the command whole, so read it there before you say yes.
+**Next one waiting for you** (**⌘⇧D**, **Ctrl+Shift+D** on Windows, from
+anywhere) opens the session that has waited longest, in whatever project it
+is; press it again for the next. After the sessions come the cards, the oldest
+first. Below come
 **Working**, **On hold** (a card in line for a free slot, or one whose
 Builder was working when Plyloft closed: *Paused when Plyloft closed*, with
 **Resume**; two or more paused are one row that opens the Board) and
@@ -1229,6 +1236,13 @@ the Board, a card's **→ Merge** opens the card). With nothing there, the Inbox
 *Nothing needs you* and offers **Go to the Board**. Clicking one of
 Plyloft's notifications opens the card or session it is about; back in
 Plyloft a while later, a message offers **Open** instead.
+
+**While you were away.** When you come back after 10 minutes or more without
+using Plyloft, or after the computer slept, the Inbox starts with what
+happened meanwhile: checks that passed or failed, reviews, pull requests
+merged, sessions and runs that finished or stopped, messages that weren't
+sent. Each line opens its place; **Dismiss** takes the list away. When
+nothing happened, there is no list.
 
 **Notes above the Board.** When Plyloft has something to tell you about the
 project — something that doesn't work, a shared setup to decide on, a
@@ -1413,7 +1427,12 @@ first. Check the name and last activity before choosing the fourth. Cancel leave
 choice available in Terminals. To open a past conversation directly, use
 **New → Resume…**. **Not now** puts the line away, and so does opening or
 starting any session in that project; **History › Sessions** and Resume…
-still have them, with **Resume**. Nothing reopens on its own. When you have closed every session, the page says so and points to
+still have them, with **Resume**. Nothing reopens on its own.
+The **Inbox** lists them for every project, under **Open when Plyloft quit**:
+**Reopen all 7**, for example, or one project's **Reopen them**. They open one at a
+time while you stay where you are; **Stop** lets the one that is starting
+finish and leaves the others there, also after you quit, for a week or until
+you open a session in their project. When you have closed every session, the page says so and points to
 Resume….
 
 **Work in a copy without a card.** To try something from a terminal
@@ -1494,8 +1513,18 @@ the file you're in, **⌘⌥S** (**Ctrl+Alt+S**) saves every file of the
 project, and **⌘W** (**Ctrl+W**) closes the file — only in Code, and a file
 with unsaved changes asks first: **Save and close**, **Don't save** or
 **Cancel**. Quitting Plyloft asks too, but only when something would be
-lost: files with unsaved changes (**Save all and quit**), or a Claude or
-Codex session in the middle of a turn.
+lost: files with unsaved changes (**Save all and quit**), a Claude or
+Codex session in the middle of a turn, or a message a Builder hasn't received
+yet.
+
+**Messages that wait.** Plyloft gives a Builder its messages, such as your
+line comments, only at its empty prompt. Until then the session's row in the
+sidebar says "1 message waiting". If the session ends or Plyloft closes first,
+the message isn't lost: the card shows it, and the **Inbox** says so. Press **Send** once the
+Builder is at its prompt, **Copy** to paste it yourself, or **Discard**.
+Plyloft never sends it by itself. When it can't tell whether the message
+arrived, it says so: look at the session before you send it again. The result
+of the checks works the same way.
 
 **Done and the archive.** A card reaches **Done** when it ships; dragging a
 card onto Done doesn't move it ("Done fills when a card ships"). To put a
@@ -1517,7 +1546,8 @@ dragging it does. A card changes column as its work moves, so **⌥←** and
 opens the card's menu, the same as a right-click: **Open**, **Move up**,
 **Move down**, **Move to** another column (off, with the reason), **Archive**
 and **Delete card…**. **⌘K** (**Ctrl+K**) finds a card from anywhere by its
-title or its issue number (**#42**). **Review a pull request…** is in the
+title or its issue number (**#42**), also one of another project, and an open
+session by its name. **Review a pull request…** is in the
 Board's **⋯** and in **⌘K**.
 
 **Seeing it running.** Once the Builder has made a change, the card has a
@@ -2043,7 +2073,10 @@ follow the project you're in, not your first card's.
 <!-- tour:inbox.open -->
 - **Open the Inbox**: everything waiting for you. **Needs you** shows each card
   as the Board does, with its state and its one press; scripts waiting for
-  your OK and things that were refused are there too. **News** sits below and **Clear the
+  your OK and things that were refused are there too. **Next one waiting for
+  you** (**⌘⇧D** / **Ctrl+Shift+D**) opens the session that has waited longest, then the
+  cards, and after
+  a while away the page starts with what happened meanwhile. **News** sits below and **Clear the
   news** clears it on its own.
 <!-- tour:inbox.every-project -->
 - **One Inbox for every project**: each row names its project, and the number
@@ -2109,6 +2142,9 @@ follow the project you're in, not your first card's.
   repository folder, always go one at a time. While checks run, a line under
   **Computer CPU** says where, and how many cards wait. Only these checks are
   counted: what you or an AI start in a terminal never waits.
+  When the computer is short of memory, new checks wait until there is room
+  again, or for about 10 minutes: the card says **Checks waiting for memory**, and
+  **Start anyway** runs them at once. Checks already running go on.
 - **Connect** opens a canvas over the grid. On Windows it works by copy and
   paste: you copy each message and paste it in the other chat. Automatic
   exchange is only available on Mac.
@@ -2227,14 +2263,18 @@ follow the project you're in, not your first card's.
   also end the window. An item already handed off cannot be recalled.
 - **The orchestrator** (Mac only) is a chat you choose to give tasks to
   the others and follow them. Select its card and open **Make this the
-  orchestrator**. Tick the chats to link and, for each, whether it **Takes
-  tasks**. **Make orchestrator** creates the missing two-way links in one
-  go. Links you already have stay as they are. Nothing is ticked for you
-  and no decision is delegated. The card then says **Orchestrator**.
-  Copy two messages and send each once, at a free prompt: **Copy
-  orchestrator message** in the orchestrator’s details, and **Copy tasks
-  message** in the details of each chat that takes tasks. The second one is
-  your permission for that chat to take tasks. The chat then waits for them
+  orchestrator**. Tick the chats that take tasks. **Make orchestrator**
+  creates the two-way links they don’t have yet in one go. Links you already
+  have stay as they are. Nothing is ticked for you and no decision is
+  delegated. The card then says **Orchestrator**.
+  Its details then hold both messages, and you send each one yourself at a
+  free prompt. **Copy tasks message** is the same for every chat that takes
+  tasks: copy it once and send it once in each. It is your permission for
+  that chat to take tasks. The list beside it says which chats are
+  listening. **Open chat** opens one, and **Open all** opens the ones that
+  don’t listen yet side by side, up to three at a time, with the messages in
+  the bar above them. Then send **Copy orchestrator message** in the
+  orchestrator. A chat that takes tasks waits for them
   in an open turn, which uses your plan. After 35 minutes with nothing new it
   stops listening and says so. That is a normal end: send the same message
   again to restart it, in the orchestrator too. Its own permission prompts
@@ -2251,6 +2291,38 @@ follow the project you're in, not your first card's.
   details to add it. One orchestrator is usually enough. You can make
   another with **Make this another orchestrator**. **Stop being the
   orchestrator…** keeps the links and cancels its open tasks.
+- **Team**, beside **Messages**, is there while a chat is the orchestrator.
+  **Waits for you** comes first: a question in a terminal, a decision, a
+  report you haven’t opened, a chat that has a task but isn’t listening, and
+  an orchestrator that has a report to pick up but isn’t listening.
+  Below, each chat shows its task, the state, since when, and what Plyloft
+  reads by itself with git in the folder the chat was opened in: branch,
+  commit, files not committed, and files changed since the chat got the task.
+  A chat that says it is done while **No change seen in its folder** is worth
+  a look. A task that asked only for an answer changes nothing either.
+  This speaks of the folder, not of the chat. With **Same folder as …**,
+  or if you edit there yourself, the changes can be anybody’s. Work in
+  another folder and files that git ignores aren’t seen. Only AI sessions
+  opened in Plyloft are counted as sharing a folder. **Not known** means
+  that Plyloft couldn’t read it. The orchestrator can read the same facts,
+  without the folder’s path. They don’t prove that the work is right.
+- **Cards for the Board.** Ask the orchestrator to split work into cards. It
+  proposes up to 10 at a time, and nothing is created yet: **Waits for you**
+  and the Inbox say **Proposes 3 cards**. Choose **Review**, read each text,
+  change it, reorder the cards or untick the ones you don’t want, then
+  **Create**. Each text becomes the instructions of whoever builds that card.
+  On a GitHub Issues board the sheet says how many issues it creates, where,
+  and that anyone who can read that repository can read them. If the board
+  changes while the sheet is open, close it and open it again. When GitHub
+  is slow, the sheet says that the issues follow in a moment. One that GitHub
+  didn’t get arrives at the next Sync. The
+  new cards wait in Not started like any other: nothing starts by
+  itself. **Dismiss** creates nothing. A proposal goes with its chat: if you
+  use **Continue on** before you decide, or Plyloft can’t verify the chat any
+  more, the Inbox and Connect say that the cards weren’t created. Ask the
+  orchestrator again. The orchestrator can then read how
+  these cards are going, and no others on the Board. After Plyloft restarts
+  the cards stay, but the orchestrator no longer follows them.
 - **Messages** lists each task with its state: queued, received, working on
   it, reported completed or blocked, or declined. States and reports are the
   chat’s own word, so check the work that matters. **Cancel task** closes a
@@ -2294,12 +2366,16 @@ follow the project you're in, not your first card's.
   retires the old links and cancels pending exchanges, even if you
   cancel a later folder prompt. To reconnect, close the terminal when
   ready, choose **New → Resume…** and create new links.
-- **Continue on** cancels exchanges and removes the old links. Finish any
+- **Continue on** cancels exchanges, removes the old links and drops a
+  proposal of cards you haven’t decided on, so decide first. Finish any
   setup in Claude. On the canvas, review the sessions, directions and
   topics and any GitHub prerequisites under **Restore previous links?**. Choose **Restore links** or
   **Dismiss**. Restored links have manual decisions and wake notices off.
-  The orchestrator role and who takes tasks don’t follow. Connect says so
-  after the switch, not before it: choose them again in the chat’s details.
+  If the chat was the orchestrator, had a role or a part in tasks, choose
+  **Restore links, role and tasks** to bring those back too, or **Links
+  only**. Nothing comes back without that press. Do this one chat at a time:
+  restore the links of the first before you continue the next. Earlier tasks and
+  delegations stay closed. Then send the chat its message again.
   If verification is pending, ask the resumed Claude to list its Connect
   peers. Expired and unavailable links need to be created again.
   If a switch fails, return to the grid and check which account is active.
@@ -2314,7 +2390,10 @@ follow the project you're in, not your first card's.
   **Awaiting review** means the recipient received it and owes a reply.
 - The **Inbox** and sidebar count each request once when it needs your
   decision, or after ten minutes if it still awaits a reply, check or delivery.
-  Choose **Open in Connect** to see that exchange. With session notifications
+  A task reported completed or blocked, or declined, is there at once and
+  stays until you open it or choose **Mark reports as read** in **Team**.
+  Choose **Open in Connect** to see that exchange, or **Review** to read
+  proposed cards. With session notifications
   enabled, Plyloft also sends a reminder at ten minutes if you are away from
   that workspace. It leaves out names and message text.
 - **Pause all** cancels pending exchanges and revokes delegations and wake notices.

@@ -260,13 +260,14 @@ and the release commit are on `origin/main`.
    and the guide is unchanged, `lastmod` is not run again (it dates pages in UTC,
    so near local midnight it would otherwise commit again).
 
-2. **MacBook**: `./scripts/release-preflight.sh`, which changes nothing in your files (it
-   does fetch from GitHub). It checks the app
+2. **MacBook**: `./scripts/release-preflight.sh`, which changes nothing in your files, except
+   for putting aside the site's untouched changelog draft (it does fetch from GitHub). It checks the app
    repo (on `main`, clean, equal to `origin/main` after a fetch, the version
    files in step, `node_modules` equal to the lockfile), the site repo (fetched,
-   `main` equal to `origin/main`, and the stale `src/data/releases.ts` draft
-   that `release.sh` leaves after each release, named with the two commands to
-   save it aside and discard it; the script never discards it), the guide check
+   `main` equal to `origin/main`, and the `src/data/releases.ts` draft that
+   `release.sh` leaves after each release: untouched, it is copied to
+   `~/.plyloft-changelog-draft-X.Y.Z-…` and put aside; edited by somebody, it
+   stops the check with the two commands to save and discard it), the guide check
    `release.sh` will run, the highlights' date against today (a warning), the
    signing identity, the updater key, and whether Apple accepts the notary
    profile right now (an expired agreement answers 403 and has nothing to do
@@ -286,11 +287,32 @@ and the release commit are on `origin/main`.
 
 Then **release-windows** with the tag, exactly as described in the order of a
 release above and in [RELEASING_WINDOWS](windows/RELEASING_WINDOWS.md); the
-exact command is printed at the end of `release.sh`. The detailed sections
+exact command is printed at the end of `release.sh`.
+
+**Is it out?** After the Mac release, and again once Windows is done:
+
+```bash
+./scripts/release-verify.sh          # or with a version: 1.185.0
+```
+
+It only reads, downloads about 60 MB into a temporary folder and never opens
+the app. It checks the tag, the release, `latest.json`, the downloads, the
+update signatures against the app's public key, that each file was signed as
+this version, and Apple's signature and notarisation. Any `✗` exits 1. *Windows not out yet* isn't an error. A
+changelog that isn't published yet is a `⚠`, and so is a `docs/STATUS.md`
+that still calls the version unreleased: it prints the line to write there.
+The next preflight repeats that reminder.
+
+The app inside the update archive (`Plyloft.app.tar.gz`) carries no notarisation
+ticket of its own: Tauri packs it before `release.sh` attaches the ticket, so
+macOS asks Apple online. The DMG carries its ticket.
+
+The detailed sections
 below are the reference for what these scripts do. The shared checks live in
 `scripts/lib/release-checks.sh`, sourced by `release.sh` and the preflight; the
 contracts are `scripts/test-release-site-step.sh`,
-`scripts/test-release-preflight.sh` and `scripts/test-release.sh`.
+`scripts/test-release-preflight.sh`, `scripts/test-release-verify.sh` and
+`scripts/test-release.sh`.
 
 ### Signed release + auto-update publish (`scripts/release.sh`)
 
@@ -522,6 +544,7 @@ bullet of the "What" part (its label and first sentence, card numbers
 removed), guessed areas, and `SINCE.count` one up
 (`scripts/site-changelog.mjs`). The change is left **uncommitted**: review and
 rewrite it in the site's plain words, commit it there, and rebuild the site.
+Left as it is, the next preflight puts it aside.
 The step never fails the release. It is skipped, with a line saying why, when
 the site folder is missing, when STATUS.md's top entry is another version, or
 when the version is already listed. Write the STATUS entry before releasing.

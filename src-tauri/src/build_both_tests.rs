@@ -400,7 +400,7 @@ fn a_lane_verify_is_read_from_the_registrys_last_status() {
         elapsed_ms: 1,
         reason: reason.map(str::to_string),
     };
-    assert_eq!(lane_verify_from_status(&S::Queued { position: 1, workspace: None }, &[], "s", 1), None);
+    assert_eq!(lane_verify_from_status(&S::Queued { position: 1, workspace: None, memory: false }, &[], "s", 1), None);
     let passed = lane_verify_from_status(&S::Passed, &[step("script:t", true, None)], "s", 1).unwrap();
     assert_eq!((passed.status.as_str(), passed.summary.as_deref()), ("passed", Some("all 1 step(s) passed")));
     let none = lane_verify_from_status(&S::Passed, &[], "s", 1).unwrap();

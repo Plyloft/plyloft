@@ -19,6 +19,7 @@ import {
   writePaste,
 } from "../store/builderStore";
 import { boxOf } from "./freeBox";
+import type { BuilderBoxRead } from "../lib/builderBoxIpc";
 import drawn from "./fixtures/drawnBoxes.json";
 import { act, renderUi, screen, waitFor } from "./render";
 import { TypedPromptNotice, WaitingMessage } from "../components/WaitingMessage";
@@ -138,6 +139,88 @@ describe("a message the screen didn't take", () => {
     tauri().fixture("builder_box_read", boxOf("claude"));
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(typed()).toEqual([]);
+  });
+
+  // Walk of 2026-12-25: a stopped Builder has drawn none of the letters typed
+  // into it, so its box looks empty; the message went out joined to them.
+  it("waits behind letters the session hasn't drawn, and the card says so", async () => {
+    attach();
+    let typedUnseen = true;
+    tauri().fixture("builder_box_read", () => ({ ...boxOf("claude"), typedUnseen }));
+    useBuilder.getState().markPromptBox("c1", true, true, false, true, false, false, false, false, false);
+    useBuilder.getState().inject("c1", "hello");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(draftHoldNotice(rt())).toBe("A Plyloft message is waiting: send or clear what you typed in the Builder's prompt.");
+    // A scan of that empty-looking screen changes nothing.
+    useBuilder.getState().markPromptBox("c1", true, true, false, true, false, false, false, false, false);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(typed()).toEqual([]);
+    expect(draftHoldNotice(rt())).toMatch(/send or clear what you typed/);
+    typedUnseen = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(typed()).toHaveLength(1);
+    expect(draftHoldNotice(rt())).toBeNull();
+    expect(rt().pending).toEqual([]);
+  });
+
+  const claudeBox = (text: string) => boxOf("claude", ["─".repeat(40), `❯ ${text}`.trimEnd(), "─".repeat(40), "  ⏵⏵ auto mode on (shift+tab to cycle)"]);
+  const scan = (draft: boolean) => useBuilder.getState().markPromptBox("c1", true, true, false, true, false, false, false, false, draft);
+
+  // The walk of 31e808b: the card's terminal read the still empty box and
+  // forgot the person had typed; drawn, their letters passed for nobody's.
+  for (const sent of ["while it is stopped", "once it reads again"]) {
+    it(`still waits once the letters are drawn, sent ${sent}`, async () => {
+      attach();
+      let seen: Partial<BuilderBoxRead> = { typedUnseen: true, unread: true };
+      let text = "";
+      tauri().fixture("builder_box_read", () => ({ ...claudeBox(text), ...seen }));
+      scan(false);
+      writeBuilderInput("pty1", "abc");
+      scan(false);
+      await vi.advanceTimersByTimeAsync(500);
+      if (sent === "while it is stopped") useBuilder.getState().inject("c1", "hello");
+      scan(false);
+      await vi.advanceTimersByTimeAsync(5_000);
+      [seen, text] = [{}, "abc"];
+      if (sent !== "while it is stopped") useBuilder.getState().inject("c1", "hello");
+      await vi.advanceTimersByTimeAsync(4_000);
+      scan(true);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(typed()).toEqual(["abc"]);
+      expect(draftHoldNotice(rt())).toMatch(/send or clear what you typed/);
+      text = "";
+      scan(false);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(typed()).toHaveLength(2);
+      expect(typed()[1]).toBe("\x1b[200~hello\x1b[201~\r");
+    });
+  }
+
+  it("takes the backend's word that the text there is the person's", async () => {
+    attach();
+    tauri().fixture("builder_box_read", { ...claudeBox("abc"), typed: true });
+    scan(false);
+    useBuilder.getState().inject("c1", "hello");
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(typed()).toEqual([]);
+    expect(draftHoldNotice(rt())).toMatch(/send or clear what you typed/);
+  });
+
+  it("waits while the session hasn't read a key, and says so once overdue", async () => {
+    attach();
+    let unread = true;
+    tauri().fixture("builder_box_read", () => ({ ...boxOf("claude"), unread }));
+    useBuilder.getState().markPromptBox("c1", true);
+    useBuilder.getState().inject("c1", "hello");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(draftHoldNotice(rt())).toBeNull();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(typed()).toEqual([]);
+    expect(waitingMessageOf(rt())).toBe("hello");
+    unread = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(typed()).toHaveLength(1);
+    expect(draftHoldNotice(rt())).toBeNull();
   });
 
   it("copied by the person, it isn't sent for whoever waited on it", async () => {
@@ -262,6 +345,32 @@ describe("a message the screen didn't take", () => {
     await vi.advanceTimersByTimeAsync(5 * 60_000);
     expect(typed()).toEqual(["my own words"]);
     expect(draftHoldNotice(rt())).toMatch(/send or clear what you typed/);
+  });
+});
+
+// `builder_box_write` answers false too while something typed there waits to
+// be read (`PTY_BUSY`), with the box on screen still free.
+describe("a write refused behind what was typed there", () => {
+  it("puts the message back in front of its queue, and it goes in once", async () => {
+    attach();
+    let busy = true;
+    const written: string[] = [];
+    tauri().fixture("builder_box_write", ({ data }: Record<string, unknown>) => {
+      if (busy) return false;
+      written.push(new TextDecoder().decode(new Uint8Array(data as number[])));
+      return true;
+    });
+    useBuilder.getState().markPromptBox("c1", true);
+    void useBuilder.getState().deliverWhenIdle("c1", "first");
+    await vi.advanceTimersByTimeAsync(10);
+    useBuilder.getState().inject("c1", "second");
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(tauri().callsOf("builder_box_write").length).toBeGreaterThan(1);
+    expect(rt().pending).toEqual(["first", "second"]);
+    busy = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(written).toEqual(["\x1b[200~first\n\nsecond\x1b[201~\r"]);
+    expect(rt().pending).toEqual([]);
   });
 });
 

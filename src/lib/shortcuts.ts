@@ -61,6 +61,7 @@ export type ShortcutId =
   | "rescanFiles"
   | "findCard"
   | "newCard"
+  | "nextWaiting"
   | "renameWorkspace"
   | "escape"
   | "quit";
@@ -142,6 +143,11 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: "newCard", keys: "⌘⇧N", label: "New card (on the Board)", group: "Go to", chord: { key: "n", shift: true, alt: false } },
 
   // Go to — the sidebar's places.
+  // 1.186.0: D is free on both: nothing binds ⌘⇧D or Ctrl+Shift+D here, in
+  // xterm, in the editor or in WebView2 (whose own are C, I, J, B, O and
+  // Delete), and a terminal's program can't tell Ctrl+Shift+D from Ctrl+D,
+  // which stays its own.
+  { id: "nextWaiting", keys: "⌘⇧D", label: "Next one waiting for you, in any project", group: "Go to", chord: { key: "d", shift: true, alt: false } },
   { id: "workspaceN", keys: "⌘1–9", label: "Switch to workspace 1–9", group: "Go to", chord: { key: /^[1-9]$/, shift: false, alt: false } },
   { id: "modeInbox", keys: "⌘⌥1", label: "Inbox", group: "Go to", chord: { code: "Digit1", shift: "any", alt: true } },
   { id: "modeBoard", keys: "⌘⌥2", label: "Board", group: "Go to", chord: { code: "Digit2", shift: "any", alt: true } },

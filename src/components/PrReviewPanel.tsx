@@ -14,6 +14,7 @@ import { ChallengerFindings } from "./ChallengerFindings";
 import { ClaudeReviewTrustStep } from "./ClaudeReviewTrust";
 import { CardReviewPanel } from "./CardReviewPanel";
 import { useBuilder } from "../store/builderStore";
+import { closeSessionBody } from "../store/heldMessages";
 import { useLiveChecks } from "../store/verifyStore";
 import { withLiveChecks, type ShownChecks } from "../lib/liveChecks";
 import { useKanban } from "../store/kanbanStore";
@@ -221,7 +222,7 @@ function PrReviewPanelOf({
   async function closeSession() {
     const ok = await confirmSheet({
       title: "Close the Builder session?",
-      body: `The card's copy of the repository and its commits stay. ${SEND_FIXES_LABEL} is offered once it is closed.`,
+      body: closeSessionBody(card.id, `The card's copy of the repository and its commits stay. ${SEND_FIXES_LABEL} is offered once it is closed.`),
       confirmLabel: "Close session",
     });
     if (!ok) return;

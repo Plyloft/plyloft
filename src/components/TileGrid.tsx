@@ -755,6 +755,7 @@ export function TileGrid({ env, workspace }: Props) {
         {layoutPicker}
         {resumeSheet}
         {newCopySheet}
+        {connect.sheet}
       </main>
     );
   }
@@ -824,6 +825,7 @@ export function TileGrid({ env, workspace }: Props) {
       {layoutPicker}
       {resumeSheet}
       {newCopySheet}
+      {connect.sheet}
     </main>
   );
 }

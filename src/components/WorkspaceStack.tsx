@@ -5,7 +5,8 @@ import { openConnectRequest } from "../store/openWaitingSession";
 import { showTile } from "../store/tileActions";
 import { useKanban } from "../store/kanbanStore";
 import { useInbox } from "../store/inboxStore";
-import { useReconciledFeed } from "../hooks/useNeedsYou";
+import { sessionStatesNow, useHiddenBuilders } from "../store/sessionStates";
+import type { InboxFeed } from "../ipc";
 import { useCardPresenter } from "../hooks/useCardLive";
 import { CARD_ROW_PREFIX } from "../lib/inboxReconcile";
 import { openCenterMode, switchToWorkspace, useUi } from "../store/uiStore";
@@ -50,10 +51,14 @@ import { WorkspaceIconChip } from "./WorkspaceIconChip";
  */
 export function WorkspaceStack({
   now,
+  feed,
   waiting,
   onNavigate,
 }: {
   now: number;
+  /** The one reading of the Inbox (`useNeedsYou`), with its `waiting`: read
+   *  again from that shortened list, a card lost its row (1.186.0). */
+  feed: InboxFeed | null;
   waiting: readonly WaitingSession[];
   onNavigate?: () => void;
 }) {
@@ -61,8 +66,8 @@ export function WorkspaceStack({
   const activeId = useWorkspaces((s) => s.activeId);
   const tilesBy = useTiles((s) => s.byWorkspace);
   const cardsBy = useKanban((s) => s.byWorkspace);
-  // P-A: the feed as the loaded cards say it, as every count reads it.
-  const events = useReconciledFeed(waiting)?.events ?? EMPTY_ARRAY;
+  const events = feed?.events ?? EMPTY_ARRAY;
+  const hidden = useHiddenBuilders((s) => s.byKey);
   const lastActiveAt = useUi((s) => s.workspaceActiveAt);
   const expanded = useUi((s) => s.stackExpanded);
   const showAll = useUi((s) => s.stackShowAll);
@@ -71,8 +76,9 @@ export function WorkspaceStack({
   const presenter = useCardPresenter();
 
   const entries = useMemo(
-    () =>
-      workspaceStack({
+    () => {
+      const states = sessionStatesNow();
+      return workspaceStack({
         workspaces,
         activeId,
         events,
@@ -83,11 +89,14 @@ export function WorkspaceStack({
           const card = cardsBy[ws]?.cards.find((c) => c.id === cardId);
           return card ? presenter(card) : null;
         },
+        builderAtWork: (cardId) => states[`builder:${cardId}`]?.kind === "working",
         lastActiveAt,
         // As the session rows: the clock when drawn (Windows walk, block 10).
         now: Math.max(now, Date.now()),
-      }),
-    [workspaces, activeId, events, waiting, tilesBy, cardsBy, lastActiveAt, now, presenter],
+      });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `hidden`: read through `sessionStatesNow`
+    [workspaces, activeId, events, waiting, tilesBy, cardsBy, lastActiveAt, now, presenter, hidden],
   );
 
   const recent = useMemo(

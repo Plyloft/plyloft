@@ -100,6 +100,9 @@ export type WorkspaceStackInput = {
   cardsByWorkspace: Record<string, { cards: readonly SessionCardInput[] } | undefined>;
   /** UX P-A Mac walk 5: what a loaded card says, by workspace. */
   presentOf?: (workspaceId: string, cardId: string) => ReturnType<StackPresentOf>;
+  /** 1.186.0: whether a card's Builder is at work (`sessionStatesNow`). One
+   *  at its prompt, or Plyloft can't tell of, isn't listed as working. */
+  builderAtWork?: (cardId: string) => boolean;
   /** When each workspace was last the active one this session; a workspace
    *  not active yet this session falls back to `lastOpenedAt`. */
   lastActiveAt?: Readonly<Record<string, number>>;
@@ -121,7 +124,7 @@ function countedEvent(e: InboxEvent): boolean {
 /** The feed's working rows: a card building, an agent run running. A queued
  *  card is waiting for a slot, not working. */
 function workingEvent(e: InboxEvent): boolean {
-  return e.group === "running" && (e.kind === "card_running" || e.kind === "run_running");
+  return e.group === "running" && !(e as ReconciledEvent).presented?.idle && (e.kind === "card_running" || e.kind === "run_running");
 }
 
 function eventTarget(e: InboxEvent): StackTarget {
@@ -147,6 +150,7 @@ export function stackItems(input: {
   cards: readonly SessionCardInput[];
   now: number;
   presentOf?: StackPresentOf;
+  builderAtWork?: (cardId: string) => boolean;
 }): StackItem[] {
   const needsItems: StackItem[] = [];
   const failedItems: StackItem[] = [];
@@ -249,6 +253,7 @@ export function stackItems(input: {
       // lists (a waiting session, an Inbox row: "Ready to ship") is that
       // item; its Builder session is not a second line for it.
       if (cardsListed.has(cardId)) continue;
+      if (input.builderAtWork && !input.builderAtWork(cardId)) continue;
       cardsListed.add(cardId);
       const card = byCard.get(cardId);
       workingItems.push({
@@ -322,6 +327,7 @@ export function workspaceStack(input: WorkspaceStackInput): StackEntry[] {
       tiles: input.tilesByWorkspace[ws.id]?.tiles ?? [],
       cards: input.cardsByWorkspace[ws.id]?.cards ?? [],
       now: input.now,
+      ...(input.builderAtWork ? { builderAtWork: input.builderAtWork } : {}),
       ...(input.presentOf ? { presentOf: (cardId: string) => input.presentOf!(ws.id, cardId) } : {}),
     });
     if (items.length === 0) continue;

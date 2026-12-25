@@ -931,13 +931,12 @@ fn the_chokepoints_and_the_workspace_call_sites_use_the_scope() {
     assert!(body_of("worktrees.rs", "run_bounded_output_capped_in").contains("redact_output"));
     assert!(body_of("github.rs", "current_login_at").contains("github_account::scoped_login()"));
     let sites: &[(&str, &str)] = &[
-        ("commands.rs", "kanban_card_create"),
+        // 1.186.0: what a card's making and its edits send.
+        ("card_github_line.rs", "send"),
         ("commands.rs", "kanban_card_delete_github"),
-        ("commands.rs", "kanban_card_patch"),
         // 1.175.0: the claim's functions moved to `card_claim.rs`.
         ("card_claim.rs", "claim_card"),
         ("card_claim.rs", "device_claim_card"),
-        ("commands.rs", "kanban_card_use_issue_remainder"),
         ("commands.rs", "card_overlap_check"),
         // SL-4: the claim gate and the worktree's fetch moved into the staged
         // half; the wrapper only runs the setup it hands back.

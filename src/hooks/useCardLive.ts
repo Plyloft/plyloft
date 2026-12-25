@@ -5,6 +5,7 @@ import { useSwarms } from "../store/swarmStore";
 import { useVerify } from "../store/verifyStore";
 import { liveChecksOf, withLiveChecks, type LiveChecks } from "../lib/liveChecks";
 import { useBuilder } from "../store/builderStore";
+import { hiddenNotWorkingKey, seenBuildersNow, useHiddenBuilders } from "../store/sessionStates";
 import { useIntake } from "../store/intakeStore";
 import { usePlanExchange } from "../store/planExchangeStore";
 import { useWorkspaces } from "../store/workspaceStore";
@@ -80,6 +81,8 @@ export type CardLiveSources = {
   /** `ws::card` → its checks, in line or running (not every step's
    *  progress: a card re-renders when its checks start or end). */
   verifying: ReadonlyMap<string, LiveChecks | undefined>;
+  /** `ws::card` of the checks that wait for memory. Absent in tests' sources. */
+  checksForMemory?: ReadonlySet<string>;
   /** False until the checks' jobs were read once. Absent in tests' sources. */
   checksKnown?: boolean;
   /** The Builder facts that change rarely. A session's output and keys
@@ -126,6 +129,10 @@ export type CardLiveSources = {
    *  (`builderSessionsKey`) — only what changes rarely (never per byte).
    *  Absent in tests' sources. */
   builderSessions?: ReadonlyMap<string, BuilderSessionFact>;
+  /** 1.186.0: the sessions no terminal shows that aren't at work, or that
+   *  Plyloft can't tell anything of (`hiddenNotWorkingKey`). Absent in tests'
+   *  sources. */
+  notWorking?: ReadonlySet<string>;
   /** 1.175.0 F5: the fix-round driver's state and the setting. Absent in
    *  tests' sources. */
   fixRound?: { state: FixRoundDriverState; setting: boolean };
@@ -199,7 +206,11 @@ export function builderSessionsMap(key: string): ReadonlyMap<string, BuilderSess
  *  changes only when one gets in line, starts or ends). */
 function verifyingKeys(s: ReturnType<typeof useVerify.getState>): string {
   return [...new Set([...Object.keys(s.byKey), ...Object.keys(s.unsure)])]
-    .map((key) => [key, liveChecksOf(s.byKey[key]) ?? (key in s.unsure ? "unsure" : null)])
+    .map((key) => {
+      const state = s.byKey[key]?.state;
+      const forMemory = state?.kind === "queued" && state.memory ? ["memory"] : [];
+      return [key, liveChecksOf(s.byKey[key]) ?? (key in s.unsure ? "unsure" : null), ...forMemory];
+    })
     .filter(([, checks]) => checks !== null)
     .map((entry) => entry.join("\t"))
     .sort()
@@ -213,6 +224,15 @@ function verifyingMap(key: string): ReadonlyMap<string, LiveChecks | undefined> 
       .filter(Boolean)
       .map((line) => line.split("\t"))
       .map(([card, checks]) => [card, checks === "unsure" ? undefined : (checks as LiveChecks)]),
+  );
+}
+
+function forMemorySet(key: string): ReadonlySet<string> {
+  return new Set(
+    key
+      .split("\n")
+      .filter((line) => line.endsWith("\tmemory"))
+      .map((line) => line.split("\t")[0]),
   );
 }
 
@@ -287,10 +307,12 @@ export function cardLiveFrom(
   const laneB = laneKey(card.id, "b");
   // SL-6: the two builds' sessions, as they are now (see `builder` above).
   const sessions = card.buildBoth ? useBuilder.getState() : null;
+  const seen = sessions ? seenBuildersNow() : {};
   return cardLive({
     linkedSwarmStatus: card.linkedSwarmId ? (src.swarmStatus.get(`${ws}::${card.linkedSwarmId}`) ?? null) : null,
     writerQueued: src.writerQueue[card.id] != null,
     checks: checksIn(src, `${ws}::${card.id}`),
+    checksForMemory: src.checksForMemory?.has(`${ws}::${card.id}`) ?? false,
     reviewTip,
     planner: intakeVendorFor(effectiveBuilderVendor(src.builder.vendorPref[card.id], card, src.builderDefault), src.readiness),
     // 1.171.0 C1 (Challenger 3): the AI Start build launches.
@@ -328,7 +350,8 @@ export function cardLiveFrom(
     intakeTrust: intakeTrustQuestion(card.id, src.builder.trustAsking),
     both: sessions
       ? {
-          live: { a: sessions.byCard[laneA] ?? null, b: sessions.byCard[laneB] ?? null },
+          live: { a: seen[laneA] ?? null, b: seen[laneB] ?? null },
+          notKnown: { a: !seen[laneA], b: !seen[laneB] },
           sentAt: { a: sessions.sentAt[laneA] ?? null, b: sessions.sentAt[laneB] ?? null },
           submittedAt: { a: sessions.submittedAt[laneA] ?? null, b: sessions.submittedAt[laneB] ?? null },
         }
@@ -357,11 +380,12 @@ export function cardLiveFrom(
 }
 
 /** 1.171.0 C1: the card's own Builder session, attached here and not
- *  waiting on the person: at work (the fix round's "Claude is fixing…"). */
+ *  waiting on the person: at work (the fix round's "Claude is fixing…"),
+ *  unless its screen, read off screen, says otherwise or can't be read. */
 function attachedBuilder(src: CardLiveSources, card: KanbanCard): CardLive["session"] {
   const s = src.builderSessions?.get(card.id);
   if (!s || !card.builder?.ptyId || s.ptyId !== card.builder.ptyId) return null;
-  return { vendor: s.vendor, state: "working", block: null, since: s.since, ...finishingFacts(s, card), ...searchFacts(s, card) };
+  return { vendor: s.vendor, state: src.notWorking?.has(card.id) ? null : "working", block: null, since: s.since, ...finishingFacts(s, card), ...searchFacts(s, card) };
 }
 
 /** 1.171.0 C2: Finish and check under way for the card's own session, and
@@ -397,6 +421,7 @@ export function cardLiveSourcesNow(): CardLiveSources {
     writerQueue: kanban.writerQueueByCard,
     swarmStatus: swarmStatusMap(swarmStatusKey(useSwarms.getState().byWorkspace)),
     verifying: verifyingMap(verifyingKeys(useVerify.getState())),
+    checksForMemory: forMemorySet(verifyingKeys(useVerify.getState())),
     checksKnown: useVerify.getState().known,
     builder,
     intakeStops: useIntake.getState().stoppedByCard,
@@ -412,6 +437,7 @@ export function cardLiveSourcesNow(): CardLiveSources {
     shipRefused: shipRefusedSet(shipRefusedKey(useErrorBlocks.getState().byWorkspace)),
     releasing: releasingMap(releasingKey(useErrorBlocks.getState().byWorkspace)),
     builderSessions: builderSessionsMap(builderSessionsKey(builder)),
+    notWorking: new Set(hiddenNotWorkingKey(useHiddenBuilders.getState()).split("\n")),
     fixRound: { state: useFixRound.getState(), setting: useSettings.getState().settings.behavior.checkFixRoundsByItself !== false },
     prDraftEarly: usePrDraftEarly.getState().byCard,
     sentToGitHub: useSentToGitHub.getState().byWorkspace,
@@ -446,6 +472,7 @@ export function useCardLiveSources(): CardLiveSources {
   const shipRefused = useErrorBlocks((s) => shipRefusedKey(s.byWorkspace));
   const releasing = useErrorBlocks((s) => releasingKey(s.byWorkspace));
   const sessionsKey = useBuilder(builderSessionsKey);
+  const notWorkingKey = useHiddenBuilders(hiddenNotWorkingKey);
   // 1.175.0 F5: the fix-round driver, and the setting it follows.
   const fixRoundState = useFixRound((s) => s);
   const fixRoundSetting = useSettings((s) => s.settings.behavior.checkFixRoundsByItself !== false);
@@ -459,6 +486,7 @@ export function useCardLiveSources(): CardLiveSources {
       writerQueue,
       swarmStatus: swarmStatusMap(swarmKey),
       verifying: verifyingMap(verifyingKey),
+      checksForMemory: forMemorySet(verifyingKey),
       checksKnown,
       builder: {
         trustAsking,
@@ -482,6 +510,7 @@ export function useCardLiveSources(): CardLiveSources {
       shipRefused: shipRefusedSet(shipRefused),
       releasing: releasingMap(releasing),
       builderSessions: builderSessionsMap(sessionsKey),
+      notWorking: new Set(notWorkingKey.split("\n")),
       fixRound: { state: fixRoundState, setting: fixRoundSetting },
       prDraftEarly,
       sentToGitHub,
@@ -512,6 +541,7 @@ export function useCardLiveSources(): CardLiveSources {
       shipRefused,
       releasing,
       sessionsKey,
+      notWorkingKey,
       fixRoundState,
       fixRoundSetting,
       prDraftEarly,
@@ -565,7 +595,10 @@ export function liveInboxCards(
       // row is the record's, so a waiting Builder's row can fold into it
       // (`foldWaitingIntoCardRows`); `reconcileFeed` leaves such a row as
       // Rust made it.
-      if (presentation.inbox.live || waitingCards.has(`${ws}::${card.id}`)) entries.push({ card, presentation });
+      // 1.186.0: so is one recorded as running whose session isn't at work:
+      // its Running row says "session open".
+      const idle = src.notWorking?.has(card.id) === true && recordInboxGroup(card) === "running";
+      if (presentation.inbox.live || idle || waitingCards.has(`${ws}::${card.id}`)) entries.push({ card, presentation });
     }
     if (entries.length > 0) out.set(ws, entries);
   }

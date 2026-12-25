@@ -4,9 +4,19 @@ import { CardChecksLine } from "../components/CardChecksLine";
 import { CARD_CHECKS_HINT, cardChecksChoices, cardChecksLine, queuedWords } from "../lib/checkQueue";
 import { useSettings } from "../store/settingsStore";
 import { DEFAULT_SETTINGS } from "../lib/settingsShape";
-import { act, renderUi, screen, waitFor } from "./render";
+import { STILL_SENDING_TITLE, startCardGithubWaiting } from "../lib/cardGithubWaiting";
+import { useToasts } from "../store/toastStore";
+import { act, renderUi, screen, tauri, waitFor } from "./render";
 
 const names = (id: string) => ({ w1: "Atelier", w2: "Lyra" })[id];
+
+describe("a press that waits for a card's edits to reach GitHub", () => {
+  it("says so", async () => {
+    await startCardGithubWaiting();
+    act(() => tauri().emit("card-github://waiting", "w1"));
+    expect(useToasts.getState().toasts.map((t) => t.title)).toContain(STILL_SENDING_TITLE);
+  });
+});
 
 describe("card checks at once", () => {
   it("says what runs and how many wait, and nothing when idle", () => {
@@ -18,7 +28,7 @@ describe("card checks at once", () => {
     });
     expect(cardChecksLine({ running: ["w1", "w2"], waiting: 3 }, names)).toEqual({
       running: "Card checks in 2 workspaces",
-      waiting: "3 waiting",
+      waiting: "3 queued",
       title: "Running now: Atelier, Lyra. Settings › Cards › AI and models sets how many run at once.",
     });
     // A workspace removed meanwhile has no name to say.
@@ -32,12 +42,22 @@ describe("card checks at once", () => {
     expect(queuedWords({ position: 0 }, names)).toBe("");
   });
 
+  it("says when memory is what they wait for", () => {
+    expect(queuedWords({ position: 1, memory: true }, names)).toBe(" · waiting for memory");
+    const line = cardChecksLine({ running: ["w1"], waiting: 2, held: 1 }, names);
+    expect(line?.waiting).toBe("2 queued, 1 for memory");
+    expect(cardChecksLine({ running: ["w1"], waiting: 2, held: 2 }, names)?.waiting).toBe("2 queued for memory");
+    expect(line?.title).toBe(
+      "Running now: Atelier. This computer is short of memory, so new checks wait. Settings › Cards › AI and models sets how many run at once.",
+    );
+  });
+
   it("follows the line in the sidebar", async () => {
     const { tauri, container } = renderUi(<CardChecksLine />, {
       fixtures: { check_queue_status: { running: ["gone"], waiting: 2 } },
     });
     expect(await screen.findByText("Card checks")).toBeTruthy();
-    expect(screen.getByText("2 waiting")).toBeTruthy();
+    expect(screen.getByText("2 queued")).toBeTruthy();
     act(() => tauri.emit("check-queue://changed", { running: [], waiting: 0 }));
     expect(container.textContent).toBe("");
     act(() => tauri.emit("check-queue://changed", { running: ["gone"], waiting: 0 }));

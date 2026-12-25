@@ -251,7 +251,7 @@ fn a_transcript_prompt_takes_the_oldest_waiting_message_and_a_re_read_changes_no
     // Sent, then the app quit before its echo was read: no source yet.
     let earlier = ChatMessage::new("user", "sent before the quit", 0);
     conversation.push(earlier.clone());
-    let mut pending = VecDeque::from([Pending { id: mine.id.clone(), pasted_at: None }]);
+    let mut pending = VecDeque::from([Pending { id: mine.id.clone(), pasted_at: None, never_typed: false }]);
     let transcript = lines(&[
         prompt("u1", None, serde_json::json!(" Compare these\n\nThe member attached these files. Read each one…")),
         assistant("a1", "msg_1", serde_json::json!([{"type":"text","text":"Done."}]), Some("end_turn")),
@@ -274,6 +274,50 @@ fn a_transcript_prompt_takes_the_oldest_waiting_message_and_a_re_read_changes_no
     again.push_bytes(transcript.as_bytes());
     assert!(merge_claude(&mut conversation, &again.take_dirty(), &mut VecDeque::new()).is_empty());
     assert_eq!(conversation.messages.len(), 4);
+}
+
+/// Given up waiting for, then read after all: its words go, whatever was sent
+/// meanwhile.
+#[test]
+fn a_late_message_that_arrives_is_a_message_like_any_other() {
+    use crate::chat_transcript::fixtures::*;
+    let read = |conversation: &mut chat_store::Conversation, words: &[&str], pending: &mut VecDeque<Pending>| {
+        let entries: Vec<_> = words.iter().enumerate().map(|(n, w)| prompt(&format!("u{n}"), None, serde_json::json!(w))).collect();
+        let mut fold = ClaudeFold::default();
+        fold.push_bytes(lines(&entries).as_bytes());
+        merge_claude(conversation, &fold.take_dirty(), pending);
+    };
+    let late = |text: &str| ChatMessage { is_error: true, late: true, ..ChatMessage::new("user", text, 0) };
+    let settled = |m: &ChatMessage, source: &str| !m.late && !m.is_error && m.source_id.as_deref() == Some(source);
+
+    let mut conversation = chat_store::Conversation::new(ChatVendor::Claude, 0);
+    conversation.push(ChatMessage { attachment_ids: vec!["a".into()], ..late("due") });
+    let next = ChatMessage::new("user", "tre", 0);
+    conversation.push(next.clone());
+    let mut pending = VecDeque::from([Pending { id: next.id, pasted_at: None, never_typed: false }]);
+    read(&mut conversation, &[" due\n\nThe member attached these files.", " tre"], &mut pending);
+    assert_eq!(conversation.messages.len(), 2);
+    assert!(settled(&conversation.messages[0], "u0") && settled(&conversation.messages[1], "u1"));
+
+    // Never taken, then sent once more: the echo is the one that waits.
+    let mut conversation = chat_store::Conversation::new(ChatVendor::Claude, 0);
+    conversation.push(late("due"));
+    let again = ChatMessage::new("user", "due", 0);
+    conversation.push(again.clone());
+    let mut pending = VecDeque::from([Pending { id: again.id, pasted_at: None, never_typed: false }]);
+    read(&mut conversation, &[" due"], &mut pending);
+    assert!(conversation.messages[0].late && settled(&conversation.messages[1], "u0"));
+
+    // A chat's terminal takes typing: other words are not the late message.
+    read(&mut conversation, &[" typed"], &mut VecDeque::new());
+    assert!(conversation.messages[0].late);
+
+    // After a restart its session is gone: not sent, never "may still arrive".
+    let saved = serde_json::to_string(&late("due")).unwrap();
+    assert!(saved.contains("\"late\":true"), "the window is told");
+    let read: ChatMessage = serde_json::from_str(&saved).unwrap();
+    assert!(read.is_error && !read.late);
+    assert!(!serde_json::to_string(&read).unwrap().contains("late"));
 }
 
 /// `(file, fn)` for each non-test function under `src` that calls a
@@ -407,7 +451,7 @@ mod live {
         log: PathBuf,
         registry: ChatRegistry,
         events: Events,
-        pty: crate::pty::PtyRegistry,
+        pty: Arc<crate::pty::PtyRegistry>,
         app: tauri::App<tauri::test::MockRuntime>,
     }
 
@@ -641,7 +685,7 @@ done
         let sink = events.clone();
         registry.set_emitter(Arc::new(move |event: &str, payload: Value| sink.lock().push((event.to_string(), payload))));
         let app = tauri::test::mock_builder().build(tauri::test::mock_context(tauri::test::noop_assets())).unwrap();
-        Rig { root, config, claude_config, log, registry, events, pty: crate::pty::PtyRegistry::default(), app }
+        Rig { root, config, claude_config, log, registry, events, pty: Arc::default(), app }
     }
 
     fn rig() -> Rig {
@@ -838,7 +882,7 @@ done
             snapshot(&rig, "card-1").messages.iter().any(|m| m.role == "notice" && m.text.contains("didn't take"))
         });
         assert!(!log(&rig).contains("msg[ two]"), "nothing was typed: {}", log(&rig));
-        assert_eq!(snapshot(&rig, "card-1").messages.iter().filter(|m| m.id == lost.id && m.is_error).count(), 1);
+        assert_eq!(snapshot(&rig, "card-1").messages.iter().filter(|m| m.id == lost.id && m.is_error && !m.late).count(), 1);
         // A live send is refused on the same screen, and leaves nothing behind.
         let refused = send(&rig, "card-1", "three", &[]).unwrap_err();
         assert!(refused.contains("isn't at its prompt"), "{refused}");
@@ -855,10 +899,318 @@ done
         assert!(snapshot(&rig, "card-1").messages.last().unwrap().done);
         let dropped = send(&rig, "card-1", "DROP this", &[]).unwrap();
         wait_for("the echo timeout", || {
-            snapshot(&rig, "card-1").messages.iter().any(|m| m.role == "notice" && m.text.contains("didn't take"))
+            snapshot(&rig, "card-1").messages.iter().any(|m| m.id == dropped.id && m.late)
         });
         wait_ready(&rig, "card-1");
         assert!(snapshot(&rig, "card-1").messages.iter().any(|m| m.id == dropped.id && m.is_error));
+    }
+
+    // ── A Claude that stopped reading (`pty_io.rs`) ──────────────────
+
+    /// `act`'s answer, when it came within `secs`.
+    fn within<T: Send + 'static>(secs: u64, act: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(act()));
+        rx.recv_timeout(Duration::from_secs(secs)).ok()
+    }
+
+    /// A rig whose Claude answers DEAF, draws its idle composer and never
+    /// reads again; `resumed`: what a resumed one does before it reads.
+    fn deaf_rig(echo_timeout: Duration, resumed: &str) -> Rig {
+        let limits = ChatLimits { echo_timeout, ..test_limits() };
+        let rig = rig_with(limits, None);
+        let claude = rig.root.path().join("fake-claude");
+        let body = std::fs::read_to_string(&claude).unwrap();
+        let raw = "/bin/stty raw -echo 2>/dev/null\n";
+        assert!(body.contains(raw));
+        let body = body
+            .replace(raw, &format!("{raw}[ -n \"$resume\" ] && {{ :; {resumed}; }}\n"))
+            .replace("  n=$((n+1))\n", "  n=$((n+1)); case \"$1\" in *DEAF*) idle; /bin/stty raw -echo; exec /bin/sleep 40;; esac\n");
+        write_script(&claude, &body);
+        rig
+    }
+
+    /// The card's chat with a message on its way into a Claude that doesn't
+    /// read it: more than the system takes (some 1 KB on a Mac).
+    fn stuck_chat() -> Rig {
+        stuck_chat_with(Duration::from_secs(60), 16_384)
+    }
+
+    fn stuck_chat_with(echo_timeout: Duration, length: usize) -> Rig {
+        let rig = deaf_rig(echo_timeout, ":");
+        rig.registry.open("ws", "card-1", ChatVendor::Claude).unwrap();
+        send(&rig, "card-1", "DEAF", &[]).unwrap();
+        // Its first message has no transcript entry: taken as answered.
+        let slot = rig.registry.slot("ws", "card-1").unwrap();
+        wait_for("the composer", || slot.lock().composer_idle);
+        {
+            let mut slot = slot.lock();
+            slot.pending.clear();
+            slot.status = ChatStatus::Ready;
+        }
+        let (registry, pty, app, context) = (rig.registry.clone(), rig.pty.clone(), rig.app.handle().clone(), context(&rig));
+        std::thread::spawn(move || registry.send(&app, &pty, "ws", "card-1", context, &"x".repeat(length), &[]));
+        std::thread::sleep(Duration::from_millis(500));
+        rig
+    }
+
+    /// Part of it still waits for that Claude: were it to read again, a
+    /// message sent once more would go twice.
+    #[test]
+    fn a_message_still_queued_at_its_deadline_goes_no_more() {
+        let rig = stuck_chat_with(Duration::from_secs(3), 16_384);
+        wait_status(&rig, "card-1", ChatStatus::Stopped);
+        assert!(gone(pids(&rig)[0]));
+        let messages = snapshot(&rig, "card-1").messages;
+        assert!(messages.iter().any(|m| m.role == "user" && m.is_error && m.text.contains("xxx")));
+        let notes: Vec<&str> = messages.iter().filter(|m| m.role == "notice").map(|m| m.text.as_str()).collect();
+        assert!(notes.last().unwrap().contains("closed its session"), "{notes:?}");
+        assert!(!messages.iter().any(|m| m.late), "it can't arrive any more");
+    }
+
+    /// A plan has no Send: its words name its own button, and its session
+    /// ends also when the system already has all of the message, so Retry
+    /// can't deliver it twice. A Next improvement round has no button.
+    #[test]
+    fn a_plan_whose_claude_stopped_reading_says_what_to_press() {
+        let rig = deaf_rig(Duration::from_secs(3), ":");
+        const PLAN: &str = "Claude didn't take the message in 45 seconds, so Plyloft closed its session. Press Retry this turn to send it again.";
+        for (key, length, ending) in [
+            (ChatKey::plan("ws", "card-1", "ex-1", PlanRole::Proposer), 16_384, PLAN),
+            (ChatKey::plan("ws", "card-1", "ex-2", PlanRole::Proposer), 200, PLAN),
+            (
+                ChatKey {
+                    workspace_id: "ws".into(),
+                    card_id: String::new(),
+                    lane: Lane::Improve { area: "a".into(), round: "r-1".into(), role: PlanRole::Proposer },
+                },
+                16_384,
+                "It won't arrive.",
+            ),
+        ] {
+            let spec = PlanLaneSpec { vendor: ChatVendor::Claude, instructions: "x".into(), add_dirs: vec![], sink: Arc::new(|_: &chat_store::Conversation| {}) };
+            rig.registry.plan_lane_open(&key, spec, chat_store::Conversation::new(ChatVendor::Claude, 0)).unwrap();
+            let say = |text: &str| PlanSend { stored: text.into(), claude: text.into(), codex: Value::Null, attachment_ids: vec![], turn: 0, relay_of: None, reseed: None };
+            rig.registry.plan_send(rig.app.handle(), &rig.pty, &key, say("DEAF")).unwrap();
+            let slot = rig.registry.inner.slot_for(&key).unwrap();
+            // Pasted at its composer; it goes deaf on it: taken as answered.
+            wait_for("the first message", || slot.lock().pending.iter().all(|p| p.pasted_at.is_some()));
+            std::thread::sleep(Duration::from_millis(800));
+            wait_for("the composer", || slot.lock().composer_idle);
+            {
+                let mut slot = slot.lock();
+                slot.pending.clear();
+                slot.status = ChatStatus::Ready;
+            }
+            rig.registry.plan_send(rig.app.handle(), &rig.pty, &key, say(&"x".repeat(length))).unwrap();
+            wait_for("its end", || rig.registry.lane_view(&key).unwrap().status == ChatStatus::Stopped);
+            let reason = rig.registry.lane_view(&key).unwrap().reason.unwrap();
+            assert!(reason.ends_with(ending), "{reason}");
+            wait_for("the process gone", || gone(*pids(&rig).last().unwrap()));
+            assert!(!rig.registry.lane_view(&key).unwrap().conversation.messages.iter().any(|m| m.late));
+            rig.registry.plan_end(&key);
+        }
+    }
+
+    /// The system has all of it: nobody can say whether Claude will read it.
+    #[test]
+    fn a_short_message_past_its_deadline_may_still_arrive() {
+        let rig = stuck_chat_with(Duration::from_secs(3), 200);
+        let own = |rig: &Rig| snapshot(rig, "card-1").messages.into_iter().find(|m| m.role == "user" && m.text.contains("xxx")).unwrap();
+        wait_for("the words on the message", || own(&rig).late);
+        assert_ne!(rig.registry.status_of("ws", "card-1").0, ChatStatus::Stopped);
+        assert!(!snapshot(&rig, "card-1").messages.iter().any(|m| m.role == "notice"), "nothing that would stay after it arrives");
+        // Its session ends: now it is not sent.
+        rig.registry.close("ws", "card-1").unwrap();
+        assert!(own(&rig).is_error && !own(&rig).late);
+    }
+
+    #[test]
+    fn a_deleted_card_ends_a_claude_that_stopped_reading() {
+        let rig = stuck_chat();
+        let registry = rig.registry.clone();
+        assert!(within(10, move || registry.forget_card("ws", "card-1")).is_some());
+        assert!(gone(pids(&rig)[0]));
+    }
+
+    /// A message with attachments is past what a pipe holds (some 64 KB).
+    #[test]
+    fn a_codex_that_stopped_reading_holds_up_nothing() {
+        for quit in [false, true] {
+            let rig = rig();
+            let codex = rig.root.path().join("fake-codex");
+            let body = std::fs::read_to_string(&codex).unwrap();
+            assert!(body.ends_with("  esac\ndone\n"));
+            write_script(&codex, &body.replace("  esac\ndone\n", "  esac\n  case \"$line\" in *DEAF*) exec /bin/sleep 40;; esac\ndone\n"));
+            rig.registry.open("ws", "card-1", ChatVendor::Codex).unwrap();
+            send(&rig, "card-1", "DEAF", &[]).unwrap();
+            wait_ready(&rig, "card-1");
+            let (registry, pty, app, context) = (rig.registry.clone(), rig.pty.clone(), rig.app.handle().clone(), context(&rig));
+            let long = "x".repeat(180_000);
+            assert!(within(3, move || registry.send(&app, &pty, "ws", "card-1", context, &long, &[])).is_some(), "send");
+            let registry = rig.registry.clone();
+            assert!(within(3, move || registry.interrupt("ws", "card-1")).is_some(), "Stop");
+            let registry = rig.registry.clone();
+            let ended = within(10, move || if quit { registry.kill_all() } else { registry.close("ws", "card-1").unwrap() });
+            assert!(ended.is_some(), "quit: {quit}");
+            assert!(gone(pids(&rig)[0]));
+        }
+    }
+
+    #[test]
+    fn a_claude_that_stopped_reading_holds_up_no_stop_and_no_close() {
+        let rig = stuck_chat();
+        rig.registry.slot("ws", "card-1").map(|slot| within(3, move || slot.lock().turn_open = true)).unwrap().expect("the chat's lock");
+        let registry = rig.registry.clone();
+        assert!(within(3, move || registry.interrupt("ws", "card-1")).is_some(), "Stop");
+        let registry = rig.registry.clone();
+        assert!(within(10, move || registry.close("ws", "card-1")).is_some(), "close");
+        assert!(gone(pids(&rig)[0]));
+    }
+
+    #[test]
+    fn the_quit_ends_a_claude_that_stopped_reading() {
+        let rig = stuck_chat();
+        let registry = rig.registry.clone();
+        assert!(within(10, move || registry.kill_all()).is_some(), "the chats' part of the quit");
+        assert!(gone(pids(&rig)[0]));
+    }
+
+    /// Asked on the main thread at every key of every terminal.
+    #[test]
+    fn whether_a_terminal_is_view_only_waits_for_no_chat() {
+        let rig = rig();
+        let key = ChatKey::plan("ws", "card-1", "ex-1", PlanRole::Proposer);
+        let spec = PlanLaneSpec { vendor: ChatVendor::Claude, instructions: "x".into(), add_dirs: vec![], sink: Arc::new(|_: &chat_store::Conversation| {}) };
+        rig.registry.plan_lane_open(&key, spec, chat_store::Conversation::new(ChatVendor::Claude, 0)).unwrap();
+        let message = PlanSend { stored: "one".into(), claude: "one".into(), codex: Value::Null, attachment_ids: vec![], turn: 0, relay_of: None, reseed: None };
+        rig.registry.plan_send(rig.app.handle(), &rig.pty, &key, message).unwrap();
+        let pty_id = rig.registry.lane_view(&key).unwrap().pty_id.unwrap();
+        let slot = rig.registry.inner.slot_for(&key).unwrap();
+        let held = slot.lock();
+        for (id, view_only) in [(pty_id.clone(), true), ("another".to_string(), false)] {
+            let registry = rig.registry.clone();
+            assert_eq!(within(2, move || registry.is_plan_pty(&id)), Some(view_only));
+        }
+        drop(held);
+        rig.registry.plan_end(&key);
+        assert!(!rig.registry.is_plan_pty(&pty_id), "gone with its session");
+    }
+
+    #[test]
+    fn a_message_for_a_resumed_claude_waits_behind_what_was_typed_there() {
+        let rig = deaf_rig(Duration::from_secs(5), "/bin/sleep 4");
+        rig.registry.open("ws", "card-1", ChatVendor::Claude).unwrap();
+        send(&rig, "card-1", "one", &[]).unwrap();
+        wait_ready(&rig, "card-1");
+        rig.registry.close("ws", "card-1").unwrap();
+        send(&rig, "card-1", "two", &[]).unwrap();
+        wait_for("the resume", || log(&rig).contains("resume=1"));
+        std::thread::sleep(Duration::from_millis(150));
+        let pty_id = rig.registry.slot("ws", "card-1").unwrap().lock().pty_id().unwrap();
+        // Emptied again with Ctrl-U: only its reading is waited for.
+        types(&rig, &pty_id, [vec![b'x'; 4096], vec![0x15]].concat());
+        wait_for("the message", || log(&rig).contains("msg[ two]"));
+        wait_ready(&rig, "card-1");
+        assert!(!snapshot(&rig, "card-1").messages.iter().any(|m| m.is_error));
+    }
+
+    fn types(rig: &Rig, pty_id: &str, data: Vec<u8>) {
+        rig.pty.queue_input(pty_id, data, crate::pty_io::InputKind::Typed, false, Box::new(|_| {})).unwrap();
+    }
+
+    /// Typed and read, but never drawn: the empty box on the screen isn't
+    /// known to be empty, so nothing is pasted, and the chat says so.
+    #[test]
+    fn a_message_for_a_resumed_claude_never_joins_letters_not_drawn_yet() {
+        let rig = deaf_rig(Duration::from_secs(2), "/bin/sleep 1");
+        rig.registry.open("ws", "card-1", ChatVendor::Claude).unwrap();
+        send(&rig, "card-1", "one", &[]).unwrap();
+        wait_ready(&rig, "card-1");
+        rig.registry.close("ws", "card-1").unwrap();
+        send(&rig, "card-1", "two", &[]).unwrap();
+        wait_for("the resume", || log(&rig).contains("resume=1"));
+        let pty_id = rig.registry.slot("ws", "card-1").unwrap().lock().pty_id().unwrap();
+        types(&rig, &pty_id, b"abc".to_vec());
+        wait_for("the notice", || {
+            snapshot(&rig, "card-1").messages.iter().any(|m| m.role == "notice" && m.text.contains("didn't take this message"))
+        });
+        assert!(!log(&rig).contains("two"), "nothing was pasted");
+    }
+
+    #[test]
+    fn a_message_for_a_live_claude_never_joins_letters_not_drawn_yet() {
+        let rig = rig();
+        rig.registry.open("ws", "card-1", ChatVendor::Claude).unwrap();
+        send(&rig, "card-1", "one", &[]).unwrap();
+        wait_ready(&rig, "card-1");
+        let pid = rig.registry.claude_pid("ws", "card-1").unwrap() as libc::pid_t;
+        let pty_id = rig.registry.slot("ws", "card-1").unwrap().lock().pty_id().unwrap();
+        unsafe { libc::kill(pid, libc::SIGSTOP) };
+        types(&rig, &pty_id, b"abc".to_vec());
+        wait_for("the letters written", || rig.pty.typed_unseen(&pty_id));
+        assert_eq!(send(&rig, "card-1", "two", &[]).unwrap_err(), crate::pty_io::PTY_BUSY);
+        unsafe { libc::kill(pid, libc::SIGCONT) };
+        assert!(!log(&rig).contains("two"));
+    }
+
+    /// Drawn in Claude's box, the person's text holds the chat's message too:
+    /// it went out joined to it.
+    #[test]
+    fn a_message_for_a_live_claude_never_joins_the_persons_text_in_its_box() {
+        let rig = rig();
+        let claude = rig.root.path().join("fake-claude");
+        let raw = "/bin/stty raw -echo 2>/dev/null\n";
+        let body = std::fs::read_to_string(&claude).unwrap();
+        let shows = format!("{raw}while IFS= read -r -s -n1 -d '' c; do printf '%s' \"$c\"; done\n");
+        write_script(&claude, &body.replace(raw, &shows));
+        rig.registry.open("ws", "card-1", ChatVendor::Claude).unwrap();
+        send(&rig, "card-1", "one", &[]).unwrap();
+        wait_ready(&rig, "card-1");
+        let slot = rig.registry.slot("ws", "card-1").unwrap();
+        let pty_id = slot.lock().pty_id().unwrap();
+        types(&rig, &pty_id, b"abc".to_vec());
+        wait_for("the letters drawn", || matches!(&slot.lock().proc, Some(Proc::Claude(c)) if c.screen.rows().iter().any(|row| row.contains("abc"))));
+        wait_for("the answer that names them", || send(&rig, "card-1", "two", &[]).unwrap_err() == DRAFT_IN_TERMINAL);
+        assert!(!snapshot(&rig, "card-1").messages.iter().any(|m| m.text == "two"));
+    }
+
+    /// Read, and something else drawn since: the box still looks empty.
+    #[test]
+    fn a_message_for_a_live_claude_waits_to_know_its_box() {
+        let rig = rig();
+        let claude = rig.root.path().join("fake-claude");
+        let raw = "/bin/stty raw -echo 2>/dev/null\n";
+        let body = std::fs::read_to_string(&claude).unwrap();
+        write_script(&claude, &body.replace(raw, &format!("{raw}while IFS= read -r -s -n1 -d '' c; do idle; done\n")));
+        rig.registry.open("ws", "card-1", ChatVendor::Claude).unwrap();
+        send(&rig, "card-1", "one", &[]).unwrap();
+        wait_ready(&rig, "card-1");
+        let pty_id = rig.registry.slot("ws", "card-1").unwrap().lock().pty_id().unwrap();
+        types(&rig, &pty_id, b"abc".to_vec());
+        std::thread::sleep(Duration::from_millis(800));
+        assert_eq!(send(&rig, "card-1", "two", &[]).unwrap_err(), DRAFT_NOT_KNOWN);
+    }
+
+    /// Two cards' chats at once, on one Claude folder: each session runs in a
+    /// folder of its own, which is where a move to another conversation is
+    /// looked for, so neither can take the other's.
+    #[test]
+    fn two_live_chats_never_follow_each_other() {
+        let rig = rig();
+        let key = |card: &str, lane: Lane| ChatKey { workspace_id: "ws".into(), card_id: card.into(), lane };
+        let plan = |role| Lane::Plan { exchange: "x1".into(), role };
+        let folders: std::collections::HashSet<PathBuf> = [
+            key("card-1", Lane::Chat), key("card-2", Lane::Chat), key("card-1", plan(PlanRole::Proposer)),
+            key("card-1", plan(PlanRole::Critic)), key("card-2", plan(PlanRole::Proposer)),
+        ]
+        .iter()
+        .map(|key| rig.registry.inner.lane_dir_for(key).unwrap())
+        .collect();
+        assert_eq!(folders.len(), 5, "{folders:?}");
+        // What Claude names a folder's transcripts by keeps them apart too.
+        let keys: std::collections::HashSet<String> = folders.iter().map(|f| crate::terminal_sessions::claude_project_key(&f.to_string_lossy())).collect();
+        assert_eq!(keys.len(), 5, "{keys:?}");
     }
 
     #[test]

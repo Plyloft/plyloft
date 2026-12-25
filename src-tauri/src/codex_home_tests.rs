@@ -838,7 +838,7 @@ fn a_missing_codex_home_is_a_named_refusal_not_a_panic() {
         &marketplace(library.path()),
     )
     .expect_err("must refuse");
-    assert!(error.contains("codex login"), "{error}");
+    assert!(error.contains(crate::typed_command::codex_login()), "{error}");
 }
 
 /// TOML is not JSON, and Ply no longer writes it by hand: a path with a
@@ -978,7 +978,7 @@ fn preflight_agrees_with_build_and_writes_nothing() {
 
     assert!(preflight(Path::new("/nonexistent/codex"), &market)
         .unwrap_err()
-        .contains("codex login"));
+        .contains(crate::typed_command::codex_login()));
 }
 
 /// W3 review B1: a member's own file that reached the overlay as a hard link

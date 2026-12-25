@@ -65,10 +65,10 @@ async function streaming() {
   const started = { id: "t1", ptyId: id, kind: "codex", cmd: "codex", args: [], label: "codex 1", status: "running", startedAt: Date.now() };
   act(() => useTiles.setState({ byWorkspace: { ws: { tiles: [started], expandedTileId: null, detailTileId: null } } } as never));
   const words: string[] = [];
-  const draw = (footer = "  ← for agents · esc to interrupt") => {
+  const draw = (footer = "  ← for agents · esc to interrupt", status = "") => {
     const lines: string[] = [];
     for (let i = 0; i < words.length; i += 6) lines.push(`  ${words.slice(i, i + 6).join(" ")}`);
-    const screen = ["\x1b[H\x1b[2J› Write 40 lines", "", ...lines.slice(8 - grid.rows), "", "› Ask Codex to do anything", "", "  gpt low · ~/x", footer];
+    const screen = ["\x1b[H\x1b[2J› Write 40 lines", "", ...lines.slice(10 - grid.rows), status, "", "› Ask Codex to do anything", "", "  gpt low · ~/x", footer];
     act(() => view.tauri.emit("pty://data", { id, data: Array.from(new TextEncoder().encode(screen.join("\r\n"))), offset: 0 }));
   };
   const tile = () => useTiles.getState().byWorkspace.ws.tiles[0];
@@ -84,7 +84,8 @@ async function streaming() {
   await stream(8_000);
   const since = tile().readiness!.leftReadyAt;
   wasReady = false;
-  return { tile, draw, stream, since, wasReady: () => wasReady };
+  const reset = () => { wasReady = false; };
+  return { tile, draw, stream, since, reset, wasReady: () => wasReady };
 }
 
 describe("a tile that is working", () => {
@@ -100,6 +101,26 @@ describe("a tile that is working", () => {
       expect(t.wasReady()).toBe(false); // nor could Compare write into it
     });
   }
+
+  it("keeps the time of a turn that starts while the refit is redrawn", async () => {
+    const t = await streaming();
+    t.draw("  ? for shortcuts");
+    await settle(8_000);
+    expect(tileReady(t.tile(), Date.now())).toBe(true);
+    compare(false);
+    refit(40);
+    await settle(100);
+    for (let s = 0; s < 3; s++) {
+      t.draw("  ? for shortcuts", `• Working (${s}s • esc to interrupt)`);
+      await settle(200);
+    }
+    const since = t.tile().readiness!.leftReadyAt;
+    expect(tileReady(t.tile(), Date.now())).toBe(false);
+    t.reset();
+    await t.stream(5_000);
+    expect(t.wasReady()).toBe(false);
+    expect(t.tile().readiness!.leftReadyAt).toBe(since);
+  });
 
   it("keeps it when Compare goes off and on again, here and in another workspace", async () => {
     const t = await streaming();

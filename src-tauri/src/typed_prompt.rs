@@ -116,9 +116,20 @@ fn try_typing(
         }
         let free = screen.takes_text(size());
         if free && settled {
-            break;
+            if !shown.take() {
+                return Typed::Over;
+            }
+            match write(body) {
+                Ok(()) => break,
+                // Something typed there waits to be read: the box isn't free.
+                Err(e) if e == crate::pty_io::PTY_BUSY => {}
+                Err(e) => {
+                    log::warn!("{pty_id}: first prompt write failed: {e}");
+                    return Typed::Over;
+                }
+            }
         }
-        settled = free;
+        settled = free && !settled;
         if started.elapsed() >= give_up {
             log::warn!("{pty_id}: no empty prompt box; Plyloft's first prompt was not typed");
             return Typed::NoBox;
@@ -128,23 +139,19 @@ fn try_typing(
         }
         std::thread::sleep(if free { SETTLE } else { POLL });
     }
-    if !shown.take() {
-        return Typed::Over;
-    }
-    if let Err(e) = write(body) {
-        log::warn!("{pty_id}: first prompt write failed: {e}");
-        return Typed::Over;
-    }
     std::thread::sleep(SUBMIT_DELAY);
     if !screen.takes_enter(&String::from_utf8_lossy(body), &size, &alive) {
         log::warn!("{pty_id}: the first prompt isn't in the box; its Enter was not typed");
         return Typed::Unsent;
     }
-    if let Err(e) = write(b"\r") {
-        log::warn!("{pty_id}: first prompt submit failed: {e}");
-        return Typed::Over;
+    match write(b"\r") {
+        Ok(()) => Typed::Sent,
+        Err(e) if e == crate::pty_io::PTY_BUSY => Typed::Unsent,
+        Err(e) => {
+            log::warn!("{pty_id}: first prompt submit failed: {e}");
+            Typed::Over
+        }
     }
-    Typed::Sent
 }
 
 /// [`try_typing`], and what didn't go out stays shown to the person until
@@ -243,6 +250,42 @@ mod tests {
             );
             assert_eq!(typed == Typed::Sent, sent, "{vendor}: {text:?} on {after:?}");
             assert_eq!(writes.borrow().len(), if sent { 2 } else { 1 });
+        }
+    }
+
+    /// Something the person typed there waits to be read: the text waits for
+    /// the box again and goes once; its Enter, refused, is the person's.
+    #[test]
+    fn a_refused_write_is_no_failure_and_types_nothing_twice() {
+        let claude = "\x1b[2J\x1b[H────────────\r\n❯ \r\n────────────\r\n  ? for shortcuts";
+        let holds = "\x1b[2J\x1b[H────────────\r\n❯ go\r\n────────────\r\n  ? for shortcuts";
+        for (refused, expected, went) in [
+            (&[0, 1][..], Typed::Sent, &["go", "\r"][..]),
+            (&[1][..], Typed::Unsent, &["go"][..]),
+            (&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9][..], Typed::NoBox, &[][..]),
+        ] {
+            let capture = std::sync::Arc::new(Mutex::new(claude.as_bytes().to_vec()));
+            let screen = TypedScreen::new("typed-3", "claude", capture.clone());
+            let (mut asked, mut written) = (0, Vec::new());
+            let typed = try_typing_once(
+                "typed-3",
+                b"go",
+                &screen,
+                || Some((12, 60)),
+                |data| {
+                    asked += 1;
+                    if refused.contains(&(asked - 1)) {
+                        return Err(crate::pty_io::PTY_BUSY.into());
+                    }
+                    written.push(String::from_utf8(data.to_vec()).unwrap());
+                    capture.lock().extend_from_slice(holds.as_bytes());
+                    Ok(())
+                },
+                || true,
+                Duration::from_secs(2),
+            );
+            assert_eq!(typed, expected, "refused: {refused:?}");
+            assert_eq!(written, went, "refused: {refused:?}");
         }
     }
 

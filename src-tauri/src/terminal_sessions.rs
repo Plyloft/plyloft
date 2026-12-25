@@ -35,7 +35,7 @@ pub const VERSION: u32 = 1;
 pub const WINDOW_DAYS: i64 = 28;
 pub const MAX_ROWS: usize = 500;
 pub const TITLE_MAX: usize = 60;
-const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+pub(crate) const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -759,6 +759,7 @@ pub fn mark_quit(config_dir: &Path) -> usize {
         .filter(|(pty, _)| guard.switch_pending(pty))
         .map(|(_, (path, row))| (path, row))
         .collect();
+    let before = read_last_quit(config_dir);
     let mut marked = 0usize;
     let mut grid = HashMap::new();
     let projects = config_dir.join("projects");
@@ -812,6 +813,9 @@ pub fn mark_quit(config_dir: &Path) -> usize {
             Err(error) => log::warn!("terminal sessions: quit not saved for {}: {error}", path.display()),
         }
     }
+    if let Some(before) = before {
+        carry_offered(config_dir, &before, at, &live, &mut grid);
+    }
     // Nothing of this launch is updated from here on.
     guard.live.clear();
     guard.switches.clear();
@@ -821,6 +825,54 @@ pub fn mark_quit(config_dir: &Path) -> usize {
         log::warn!("terminal sessions: quit time not saved: {error}");
     }
     marked
+}
+
+/// An offer nobody answered is carried over a quit this long after the
+/// session itself ended, so it doesn't come back for ever.
+pub const CARRY_DAYS: i64 = 7;
+/// And at most this many of a project, the latest ones.
+pub const CARRY_MAX: usize = 30;
+
+/// 1.186.0: what the last quit offered and nobody reopened or put away is
+/// offered after this one too: quitting half way through "Reopen all" lost
+/// the rest. A session resumed since, or put away, holds no mark any more.
+/// They come after the ones open now, in the order they had.
+fn carry_offered(config_dir: &Path, before: &LastQuit, at: i64, live: &HashSet<String>, grid: &mut HashMap<String, usize>) {
+    let Some(quit_at) = before.quit_at else { return };
+    let Ok(projects) = std::fs::read_dir(config_dir.join("projects")) else { return };
+    let was = |id: &str| before.grid_v1.as_ref().and_then(|g| g.get(id)).copied().unwrap_or(MAX_ROWS);
+    for path in projects.flatten().map(|p| p.path().join(FILE_NAME)).filter(|p| p.is_file()) {
+        let offered = |r: &SessionRow| r.open_at_quit == Some(quit_at);
+        if !load(&path).file.sessions.iter().any(offered) {
+            continue;
+        }
+        let done = update(&path, live, |rows| {
+            let mut keep: Vec<(usize, i64, String)> = rows
+                .iter()
+                .filter(|r| offered(r) && r.ended_at.is_some_and(|e| at - e <= CARRY_DAYS * DAY_MS))
+                .map(|r| (was(&r.id), r.started_at, r.id.clone()))
+                .collect();
+            keep.sort_by_key(|(_, started, _)| std::cmp::Reverse(*started));
+            keep.truncate(CARRY_MAX);
+            keep.sort();
+            let first = rows.iter().filter_map(|r| grid.get(&r.id)).max().map_or(0, |last| last + 1);
+            let ids: HashSet<&String> = keep.iter().map(|(_, _, id)| id).collect();
+            for row in rows.iter_mut().filter(|r| ids.contains(&r.id)) {
+                row.open_at_quit = Some(at);
+            }
+            let ranks: Vec<(String, usize)> = keep
+                .iter()
+                .enumerate()
+                .map(|(i, (_, _, id))| (id.clone(), first + i))
+                .filter(|(id, rank)| *rank < MAX_ROWS && crate::pty_tile_id::valid_tile_id(id).is_ok())
+                .collect();
+            (!keep.is_empty(), ranks)
+        });
+        match done {
+            Ok(ranks) => grid.extend(ranks),
+            Err(error) => log::warn!("terminal sessions: an offer not carried over for {}: {error}", path.display()),
+        }
+    }
 }
 
 /// The workspace's sessions that were open when Plyloft last quit and can be
@@ -909,11 +961,18 @@ fn has_conversation(homes: &CliHomes, kind: SessionKind, account: Option<&str>, 
 /// The offer was taken or put away: no row of the workspace is offered
 /// again. Returns whether the file changed.
 pub fn reopen_dismiss(config_dir: &Path, workspace_id: &str) -> Result<bool, String> {
+    reopen_dismiss_rows(config_dir, workspace_id, None)
+}
+
+/// [`reopen_dismiss`], of these rows alone when given: the ones whose folder
+/// or conversation is gone, while the others stay on offer.
+pub fn reopen_dismiss_rows(config_dir: &Path, workspace_id: &str, only: Option<&[String]>) -> Result<bool, String> {
     let path = path_for(config_dir, workspace_id);
     let guard = store().lock();
     update(&path, &guard.live_rows(), |rows| {
         let mut changed = false;
-        for row in rows.iter_mut().filter(|r| r.open_at_quit.is_some()) {
+        let asked = |r: &SessionRow| only.is_none_or(|ids| ids.contains(&r.id));
+        for row in rows.iter_mut().filter(|r| r.open_at_quit.is_some() && asked(r)) {
             row.open_at_quit = None;
             changed = true;
         }
@@ -1771,7 +1830,7 @@ fn mtime_ms(path: &Path) -> Option<i64> {
 
 /// The title a found transcript gives a list row, unless it is a card's
 /// intake, holds nothing the member typed, or ran somewhere else.
-fn listable(found: &crate::session_titles::Found) -> Option<(String, TitleSource)> {
+pub(crate) fn listable(found: &crate::session_titles::Found) -> Option<(String, TitleSource)> {
     if found.first_message.as_deref().is_some_and(crate::intake::opens_an_intake) {
         return None;
     }
@@ -1779,7 +1838,7 @@ fn listable(found: &crate::session_titles::Found) -> Option<(String, TitleSource
         // No message the member typed: an empty session (or only a command).
         return None;
     }
-    let (title, source) = found.best()?;
+    let (title, source) = found.listed()?;
     Some((clean_title(&title)?, source))
 }
 

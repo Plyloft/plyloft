@@ -702,7 +702,7 @@ fn a_release_waits_for_checks_in_line_or_running_whatever_the_card_says() {
         let r = registries();
         assert_eq!(
             fx.ship_card(&r).unwrap_err().to_string(),
-            "ship blocked: verify is currently running for this card"
+            "This card's checks are waiting or running. Ship it once they pass."
         );
         let batch = fx.ship_batch(&r).unwrap_err().to_string();
         assert!(batch.starts_with("ship_batch blocked:") && batch.contains("`Running`"), "{batch}");

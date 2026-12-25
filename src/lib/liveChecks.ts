@@ -1,4 +1,5 @@
 import type { KanbanCard, VerifyJobStatus } from "../ipc.ts";
+import { MEMORY_WAIT_SENTENCE } from "./checkQueue.ts";
 
 /** Where a card's checks are now: in line, running, or neither. */
 export type LiveChecks = "queued" | "running" | null;
@@ -38,6 +39,15 @@ export const RUN_CHECKS_TITLE = "Run the project's checks against this card's wo
 
 export const CHECKS_WAITING_LABEL = "Checks waiting";
 export const CHECKS_WAITING_SENTENCE = "They start when it's their turn.";
+
+export const CHECKS_WAITING_MEMORY_LABEL = "Checks waiting for memory";
+
+/** Checks in line: the state word and its sentence. */
+export function checksWaitingWords(forMemory: boolean | undefined): { label: string; helper: string } {
+  return forMemory
+    ? { label: CHECKS_WAITING_MEMORY_LABEL, helper: MEMORY_WAIT_SENTENCE }
+    : { label: CHECKS_WAITING_LABEL, helper: CHECKS_WAITING_SENTENCE };
+}
 
 /** What a sentence about a review adds on the checks beside it. */
 export function checksBesideReview(live: LiveChecks): string {

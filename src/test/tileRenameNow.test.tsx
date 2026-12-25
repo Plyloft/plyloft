@@ -265,6 +265,10 @@ describe("a member's tile name reaches the CLI", () => {
     rows = IDLE;
     expect(await passNameToCli("pty-1", "New title", async () => {})).toBe("unsent");
     expect(typed(view).pop()).toBe("/rename New title");
+    // Behind the person's own text it is no command: no Enter.
+    const joined = await passNameToCli("pty-1", "New title", async () => { rows = IDLE_ROW("abc/rename New title"); });
+    expect(joined).toBe("unsent");
+    expect(typed(view).pop()).toBe("/rename New title");
     off();
     expect(await passNameToCli("pty-1", "New title", async () => {})).toBe("deferred");
   });

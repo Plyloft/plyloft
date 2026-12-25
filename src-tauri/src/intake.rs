@@ -1717,7 +1717,8 @@ pub fn start_intake(
             log::warn!("intake: IntakeRegistry state unavailable for priming wait");
             return;
         };
-        let screen = crate::typed_box::TypedScreen::new(&pty_id_for_priming, "claude", transcript_for_priming);
+        let screen = crate::typed_box::TypedScreen::new(&pty_id_for_priming, "claude", transcript_for_priming)
+            .of(app_for_priming.try_state::<PtyRegistry>().map(|reg| reg.sessions_handle()));
         let size = || app_for_priming.try_state::<PtyRegistry>().and_then(|reg| reg.screen_size(&pty_id_for_priming));
         let alive = || {
             !exited_for_priming.load(Ordering::Relaxed)
@@ -1771,11 +1772,15 @@ fn write_conclude_submission(
     let mut draft_since: Option<Instant> = None;
     loop {
         match box_text() {
-            Some(text) if text.is_empty() => {
-                write(CONCLUDE_SENTINEL.as_bytes()).map_err(|e| format!("write conclude sentinel: {e}"))?;
-                settle();
-                break;
-            }
+            Some(text) if text.is_empty() => match write(CONCLUDE_SENTINEL.as_bytes()) {
+                Ok(()) => {
+                    settle();
+                    break;
+                }
+                // Something typed there waits to be read: the box isn't free.
+                Err(e) if e == crate::pty_io::PTY_BUSY => draft_since = None,
+                Err(e) => return Err(format!("write conclude sentinel: {e}")),
+            },
             Some(text) if own(&text) => break,
             Some(_) if draft_since.get_or_insert_with(Instant::now).elapsed() >= draft_wait => {
                 return Err(CONCLUDE_DRAFT.into());
@@ -1795,7 +1800,7 @@ fn write_conclude_submission(
         }
         poll();
     }
-    write(b"\r").map_err(|e| format!("write conclude submit: {e}"))
+    write(b"\r").map_err(|e| if e == crate::pty_io::PTY_BUSY { CONCLUDE_UNSENT.into() } else { format!("write conclude submit: {e}") })
 }
 
 /// Send the conclude sentinel to the PTY so the agent emits its proposal
@@ -1810,7 +1815,8 @@ pub fn send_conclude_sentinel(
         .get(card_id)
         .ok_or_else(|| format!("no active intake for card {card_id}"))?;
     let pty_id = session.pty_id.clone();
-    let screen = crate::typed_box::TypedScreen::new(&pty_id, &session.vendor, session.transcript_buf.clone());
+    let screen = crate::typed_box::TypedScreen::new(&pty_id, &session.vendor, session.transcript_buf.clone())
+        .of(Some(pty_registry.sessions_handle()));
     write_conclude_submission(
         || screen.box_text(pty_registry.screen_size(&pty_id)),
         || !session.exited.load(Ordering::Relaxed),
@@ -2760,6 +2766,40 @@ mod tests {
             );
             assert_eq!((result, calls.get()), (Err(said.to_string()), count));
         }
+    }
+
+    /// Refused behind something typed there: the request waits for the box
+    /// again and goes once; its Enter, refused, leaves it unsent.
+    #[test]
+    fn conclude_refused_behind_typing_types_nothing_twice() {
+        for (refused, result_is, went) in [
+            (&[0, 1][..], Ok(()), &[CONCLUDE_SENTINEL, "\r"][..]),
+            (&[1][..], Err(CONCLUDE_UNSENT.to_string()), &[CONCLUDE_SENTINEL][..]),
+        ] {
+            let shown = std::cell::RefCell::new(String::new());
+            let (mut asked, mut written) = (0, Vec::new());
+            let result = write_conclude_submission(
+                || Some(shown.borrow().clone()),
+                || true,
+                (Duration::from_secs(5), Duration::from_secs(5)),
+                |data| {
+                    asked += 1;
+                    if refused.contains(&(asked - 1)) {
+                        return Err(crate::pty_io::PTY_BUSY.into());
+                    }
+                    *shown.borrow_mut() = String::from_utf8(data.to_vec()).unwrap();
+                    written.push(shown.borrow().clone());
+                    Ok(())
+                },
+                || {},
+            );
+            assert_eq!(result, result_is);
+            assert_eq!(written, went);
+        }
+        // Refused to the end: nothing typed, and it says so.
+        let short = Duration::from_millis(1);
+        let result = write_conclude_submission(|| Some(String::new()), || true, (short, short), |_| Err(crate::pty_io::PTY_BUSY.into()), || {});
+        assert_eq!(result, Err(CONCLUDE_NOT_AT_PROMPT.into()));
     }
 
     fn now_for_test() -> i64 {

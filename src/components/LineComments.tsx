@@ -133,8 +133,8 @@ export function LineCommentList({
       resume: () => useBuilder.getState().resume(workspaceId, card.id),
       waitForSession: () =>
         waitUntil(sessionOpen, SESSION_WAIT_MS, (ms) => new Promise((r) => setTimeout(r, ms))),
-      deliver: (text, onQueued) =>
-        useBuilder.getState().deliverWhenIdle(card.id, text, onQueued, LINE_COMMENTS_KEY),
+      deliver: (text, onQueued, comments) =>
+        useBuilder.getState().deliverWhenIdle(card.id, text, onQueued, LINE_COMMENTS_KEY, { follow: { comments } }),
       markSent: (ids) => useKanban.getState().markLineCommentsSent(workspaceId, card.id, ids),
       notify: (kind, title, body, details) => pushToast({ kind, title, body, details }),
     });
@@ -163,7 +163,7 @@ export function LineCommentList({
           <div className="card-review-comment-actions">
             <span className="card-review-note" data-ply-line-comments-state={sendState ?? ""}>
               {sendState === "queued"
-                ? "Queued for the Builder: they go in when it is back at its prompt."
+                ? `Queued for the Builder: ${n === 1 ? "it goes" : "they go"} in when the Builder is back at its prompt.`
                 : sendState === "sending"
                   ? "Sending to the Builder…"
                   : !hasBuilder

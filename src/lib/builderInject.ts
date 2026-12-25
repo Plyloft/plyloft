@@ -393,6 +393,11 @@ export function isCursorReport(data: string): boolean {
   return /^(?:\x1b\[\d+;\d+R)+$/.test(data);
 }
 
+/** 1.186.0: `data` without the terminal's own reports: what the person typed. */
+export function withoutTerminalReports(data: string): string {
+  return data.replace(TERMINAL_REPORT, "");
+}
+
 /** v1.154.1 (J5): whether `data` from xterm's `onData` is only the
  *  terminal's own reports — then nothing was sent to the Builder. */
 export function isTerminalReport(data: string): boolean {

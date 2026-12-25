@@ -107,6 +107,14 @@ test("firstSentence stops at the first sentence end before a capital", () => {
   assert.equal(firstSentence("no end"), "no end");
 });
 
+test("noteOf: a bold label keeps the sentence after it", () => {
+  assert.equal(noteOf("**Orchestrator.** On Mac, choose one chat. It asks."), "Orchestrator: On Mac, choose one chat.");
+  assert.equal(noteOf("**Codex.** `/new` works with Codex 0.180.0. More."), "Codex: /new works with Codex 0.180.0.");
+  assert.equal(noteOf("**Card checks** wait their turn. More."), "Card checks wait their turn.");
+  assert.equal(noteOf("**Card checks at once**, a new setting. More."), "Card checks at once, a new setting.");
+  assert.equal(noteOf("**Alone.**"), "Alone.");
+});
+
 test("noteOf: a label becomes 'Label: first sentence'", () => {
   const [a, b, c, d] = topEntry(STATUS).bullets.map(noteOf);
   assert.equal(a, "Sign in to Plyloft: Everyone signs in once, Free included.");

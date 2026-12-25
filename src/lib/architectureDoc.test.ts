@@ -36,6 +36,11 @@ const FILE = /\.(rs|tsx?|css|mjs|sh|json|md)$/;
 const libRs = readFileSync(new URL("../../src-tauri/src/lib.rs", import.meta.url), "utf8");
 // Any module's command (`commands::`, `chat::`, `codex_app::` …).
 const registered = new Set([...libRs.matchAll(/\b[a-z_]+::([a-z0-9_]+),/g)].map((m) => m[1]));
+// The two `pty_commands::in_order` takes before that list, as long as it wraps it.
+if (/pty_commands::in_order\(\s*tauri::generate_handler!/.test(libRs)) {
+  const ptyRs = readFileSync(new URL("../../src-tauri/src/pty_commands.rs", import.meta.url), "utf8");
+  for (const [, name] of ptyRs.matchAll(/^\s*"([a-z0-9_]+)" => answer\(/gm)) registered.add(name);
+}
 
 let checked = 0;
 let commands = 0;

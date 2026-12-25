@@ -50,7 +50,13 @@ export const ChatItem = memo(function ChatItem({
               {message.pastedImages === 1 ? "1 image pasted in the terminal" : `${message.pastedImages} images pasted in the terminal`}
             </p>
           )}
-          {message.isError && <p className="ux-chat-flag">Not sent. Send it again when {name} is ready.</p>}
+          {message.isError && (
+            <p className="ux-chat-flag">
+              {message.late
+                ? `${name} hasn't taken this message so far. It may still arrive: look at ${name}'s screen before you send it again.`
+                : `Not sent. Send it again when ${name} is ready.`}
+            </p>
+          )}
         </li>
       );
     case "assistant":

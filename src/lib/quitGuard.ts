@@ -6,10 +6,11 @@
  * updater's relaunch ask first — but only when something would be lost
  * (owner decision D8): files with unsaved changes, or work in flight (a
  * Claude or Codex turn mid-way, a Builder working, a run, a review, a build,
- * a ship). A session waiting at its prompt loses nothing — its conversation
- * is kept and Resume continues it — so it never makes the quit ask.
+ * a ship), or a message of Plyloft's a Builder hasn't received (1.186.0). A
+ * session waiting at its prompt loses nothing — its conversation is kept and
+ * Resume continues it — so it never makes the quit ask.
  *
- * Unsaved files are always asked about. Work in flight is asked about while
+ * Unsaved files and waiting messages are always asked about. Work in flight is asked about while
  * `behavior.confirmQuitWithWorkingSessions` is on; the sheet's "Don't ask
  * again" turns it off.
  *
@@ -34,6 +35,12 @@ export type QuitReason = "quit" | "update";
 export interface QuitLoss {
   files: UnsavedFile[];
   working: RunningCounts;
+  /** 1.186.0: terminals open: said, never a reason to ask. */
+  terminals?: number;
+  /** 1.186.0: Plyloft's messages not sent yet. */
+  messages?: number;
+  /** Those of them that can't be kept (too long, or too many). */
+  messagesLost?: number;
 }
 
 export function workingTotal(c: RunningCounts): number {
@@ -53,11 +60,14 @@ export interface QuitAskOptions {
   /** The Windows close sheet already named what would stop: ask only about
    *  unsaved files. */
   workingAcknowledged: boolean;
+  /** How many waiting messages a sheet just named: only more of them ask. */
+  messagesSaid?: number;
 }
 
 /** Whether the quit asks at all. */
 export function quitAsks(loss: QuitLoss, opts: QuitAskOptions): boolean {
   if (loss.files.length > 0) return true;
+  if ((loss.messages ?? 0) > (opts.messagesSaid ?? 0)) return true;
   return workingCounted(loss, opts);
 }
 
@@ -139,6 +149,23 @@ function capitalized(text: string): string {
 /** The update sheet's own sentence (`updateWords.updateConfirmBody`), for a
  *  quit sheet whose work ended while it was open. */
 export const NOTHING_STOPS = "Nothing is running, so nothing stops.";
+/** 1.186.0: the same with a terminal open, which may be running a command. */
+export const ONLY_TERMINALS_STOP = "No AI work or checks are running. Commands in your terminals will stop.";
+
+/** 1.186.0: Plyloft's messages still waiting for a Builder's empty prompt.
+ *  They stay on their cards, unsent (`heldMessages.ts`). */
+export function heldMessagesLine(all: number, lost = 0): string | null {
+  const n = all - lost;
+  const gone =
+    lost === 1
+      ? "1 message from Plyloft can't be kept: it's lost once Plyloft closes."
+      : `${lost} messages from Plyloft can't be kept: they're lost once Plyloft closes.`;
+  if (n <= 0) return lost > 0 ? gone : null;
+  const kept = n === 1
+    ? "1 message from Plyloft hasn't reached its Builder yet. It stays on its card, and you send it from there."
+    : `${n} messages from Plyloft haven't reached their Builder yet. They stay on their cards, and you send them from there.`;
+  return lost > 0 ? `${kept} ${gone}` : kept;
+}
 
 export interface QuitSheetWords {
   title: string;
@@ -172,7 +199,7 @@ export function quitSheetWords(
     const update = reason === "update";
     return {
       title: update ? "Restart Plyloft to update?" : "Quit Plyloft?",
-      lede: NOTHING_STOPS,
+      lede: loss.terminals ? ONLY_TERMINALS_STOP : NOTHING_STOPS,
       workingNote: null,
       saveAll: null,
       anyway: update ? "Restart anyway" : "Quit Plyloft",

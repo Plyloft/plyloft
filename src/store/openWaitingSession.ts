@@ -1,3 +1,4 @@
+import { readLostMessage } from "./heldMessages";
 import { useConnectAttention } from "./connectAttention";
 import type { WaitingSession } from "../lib/needsYou";
 import { usePlanExchange } from "./planExchangeStore";
@@ -13,7 +14,7 @@ export const OPEN_THE_BUILDER = "Open the Builder";
 export const OPEN_SESSION = "Open session";
 
 /** What opening a waiting session needs to know. */
-export type WaitingSessionPlace = Pick<WaitingSession, "workspaceId" | "target" | "question" | "intake" | "episode" | "connect">;
+export type WaitingSessionPlace = Pick<WaitingSession, "workspaceId" | "target" | "question" | "intake" | "episode" | "connect" | "lost">;
 
 /** Only a live request can move the user from the Inbox or sidebar. */
 export function openConnectRequest(ws: string, request: string): void {
@@ -36,6 +37,7 @@ export function openConnectRequest(ws: string, request: string): void {
  */
 export function openWaitingSession(s: WaitingSessionPlace): void {
   if (s.connect) return openConnectRequest(s.workspaceId, s.connect.request);
+  if (s.lost) return void readLostMessage(s.lost);
   const workspaces = useWorkspaces.getState();
   if (workspaces.activeId !== s.workspaceId) void workspaces.setActive(s.workspaceId);
   if (s.target.kind === "card") {
@@ -54,6 +56,11 @@ export function openWaitingSession(s: WaitingSessionPlace): void {
     // C3 follow-up: the Builder's session keeps an open Review beside it.
     if (s.intake) useUi.getState().setCardStep(s.target.cardId, "intake");
     else useUi.getState().openCardSession(s.target.cardId);
+    // 1.186.0: a page left scrolled away; one just opened starts at its top.
+    if (s.question === "unsent") {
+      const page = `[data-ply-card-host][data-ply-card-id="${CSS.escape(s.target.cardId)}"]`;
+      requestAnimationFrame(() => document.querySelector(`${page} [data-ply-card-unsent]`)?.scrollIntoView?.({ block: "nearest" }));
+    }
     // Round 3: a card built by both shows the build the row is about.
     if (s.target.lane) useBuildBoth.getState().showLane(s.workspaceId, s.target.cardId, s.target.lane);
   } else {

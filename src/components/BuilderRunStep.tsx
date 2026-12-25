@@ -1,20 +1,17 @@
-import { showBackendText } from "../lib/backendMarks";
-import { useEffect, useId, useRef, useState } from "react";
-import { isChecksHold } from "../lib/checksConsent";
+import { useEffect, useId, useState } from "react";
 import { reviewerWords } from "../lib/words";
 import type { BuildLaneId, KanbanCard, WorktreeSetupRecord } from "../ipc";
 import { shipTargetOf } from "../lib/deliveryStage";
-import { builderResumedIdle, takeWaitingMessage, useBuilder, waitingMessageOf } from "../store/builderStore";
+import { useBuilder, waitingMessageOf } from "../store/builderStore";
+import { takeDueMessage, useDueMessages } from "../store/dueMessages";
 import { useWorkspaces } from "../store/workspaceStore";
 import { CARD_TRUST_TILE_LINE, isCardFolder } from "../lib/copyWords";
-import { useVerify } from "../store/verifyStore";
 import { useSettings } from "../store/settingsStore";
 import { deriveTileAttention, SILENCE_MS } from "../lib/attention";
 import { selfCheckNote } from "../lib/selfCheck";
-import { earlyFinishSheet } from "../lib/finishAndCheck";
+import { finishSheetNow } from "../store/finishAndCheck";
 import { resumedWithoutTurn } from "../lib/sessionActor";
 import { finishAndCheck } from "../store/finishAndCheck";
-import { verifyPassedMessage } from "../lib/checksWords";
 import { effectiveBuilderVendor, restartPermissionsChoosable, startFreshOffer } from "../lib/cardPage";
 import {
   BUILDER_PERMISSIONS,
@@ -124,8 +121,7 @@ export const SHIPPED_SESSION_CLOSED_WORDS = "The Builder session was closed. Thi
  *  the session closed and resumed (the Builder's own Resume), so it starts
  *  in today's theme. A close that failed has said so; nothing resumes. */
 export async function restartBuilderSession(workspaceId: string, cardId: string): Promise<boolean> {
-  const rt = useBuilder.getState().byCard[cardId];
-  if (earlyFinishSheet(rt, Date.now(), builderResumedIdle(cardId)) && !(await confirmSheet({ ...RESTART_WHILE_WORKING }))) return false;
+  if (finishSheetNow(cardId) && !(await confirmSheet({ ...RESTART_WHILE_WORKING }))) return false;
   if (!(await useBuilder.getState().close(workspaceId, cardId))) return false;
   try {
     await useBuilder.getState().resume(workspaceId, cardId);
@@ -194,12 +190,15 @@ export function CardSessionTrustLine({
 export function BuilderRunStep({
   card,
   resumeInNow = false,
+  overlapsInReview = false,
   startHold,
 }: {
   card: KanbanCard;
   /** GH #259: the card's Now callout already offers Resume and Start fresh;
    *  the section does not repeat them. */
   resumeInNow?: boolean;
+  /** The Review, open beside the session, says the overlap already. */
+  overlapsInReview?: boolean;
   startHold?: StartHold;
 }) {
   const ws = card.workspaceId;
@@ -223,43 +222,7 @@ export function BuilderRunStep({
   }, [outputAt]);
   const start = useBuilder((s) => s.start);
   const resume = useBuilder((s) => s.resume);
-  const inject = useBuilder((s) => s.inject);
   const [busy, setBusy] = useState(false);
-
-  // D12: when the verify job for this card reaches a terminal state while
-  // the session is alive, send the result back into it. Only transitions
-  // count — a card reopened with an old passed verify must not re-inject.
-  const verify = useVerify((s) => s.byKey[`${ws}::${card.id}`]);
-  const lastVerifyKind = useRef<string | null>(null);
-  useEffect(() => {
-    const kind = verify?.state.kind ?? null;
-    const prev = lastVerifyKind.current;
-    lastVerifyKind.current = kind;
-    if (!kind || !rt || prev === null) return;
-    if (prev !== "running" && prev !== "queued") return;
-    // 1.175.0 B2: the checks wait for this Mac's OK — nothing ran, so there
-    // is nothing for the Builder to fix.
-    if (isChecksHold(verify?.state)) return;
-    if (kind === "passed") {
-      inject(card.id, verifyPassedMessage(verify?.steps.length ?? 0));
-    } else if (kind === "failed" || kind === "timedOut") {
-      const failed = verify?.steps.filter((s) => !s.passed) ?? [];
-      const detail = failed
-        // 1.176.0 seams: the Builder reads the sentence, never a typed mark.
-        .map((s) => `- ${s.kind}: ${showBackendText(s.reason ?? "no reason recorded").slice(0, 1200)}`)
-        .join("\n");
-      const reason =
-        verify?.state.kind === "failed"
-          ? showBackendText(verify.state.reason)
-          : verify?.state.kind === "timedOut"
-            ? `timed out at ${verify.state.step}`
-            : "";
-      inject(
-        card.id,
-        `[Plyloft] Verification FAILED${reason ? ` — ${reason.slice(0, 300)}` : ""}.\n${detail}\nFix it in this folder, then stop: Plyloft checks your fix when you are done.`,
-      );
-    }
-  }, [verify, rt, inject, card.id]);
 
   // D8: the Challenger's verdict goes back into the open session. GH #135:
   // it used to be injected on the running → settled transition, and only
@@ -272,6 +235,7 @@ export function BuilderRunStep({
   const sendVerdict = useBuilder((s) => s.sendVerdict);
   const ackVerdict = useBuilder((s) => s.ackVerdict);
   const owedVerdict = verdictOwed(builder, useBuilder((s) => s.verdictDelivery[card.id]), Boolean(card.prReview));
+  const due = useDueMessages(card);
   // The session this card has, attached here — the only one a verdict is
   // written into (`live` below is the same fact, after the early return).
   const liveSession = Boolean(builder?.ptyId) && rt?.ptyId === builder?.ptyId;
@@ -397,7 +361,8 @@ export function BuilderRunStep({
   // Mac walk 4: no Build done while the session asks a question — the
   // folder-trust question, or one in view — there is nothing to save yet.
   const asking = Boolean(cardWords?.asks) || liveState?.id === "question";
-  const waitingMessage = live ? waitingMessageOf(rt, owedVerdict && verdictNeedsSending(owedVerdict) && owedVerdict.delivery !== "copied" ? owedVerdict.message : null) : null;
+  const waitingMessage = live ? waitingMessageOf(rt, due.length > 0 ? due[0].text : owedVerdict && verdictNeedsSending(owedVerdict) && owedVerdict.delivery !== "copied" ? owedVerdict.message : null) : null;
+  const messagesWaiting = (rt?.pending.length ?? 0) + (live ? due.length : 0);
   const who = builder.vendor === "claude" ? "Claude" : "Codex";
   // Walk 2026-10-23: "builds on gpt-6-astra with high effort".
   const sessionModel = modelSentenceWords(builder.model);
@@ -434,7 +399,7 @@ export function BuilderRunStep({
 
   async function onDone(withoutReview = false) {
     // P-B: pressed early it asks first (still working, or a question).
-    const sheet = earlyFinishSheet(rt, Date.now(), builderResumedIdle(card.id));
+    const sheet = finishSheetNow(card.id);
     if (sheet && !(await confirmSheet(sheet))) return;
     setBusy(true);
     try {
@@ -474,9 +439,9 @@ export function BuilderRunStep({
         {!builder.bypass && builder.permissionMode === GUIDED_PERMISSION_MODE && (
           <span title={guidedSessionTitle(builder.vendor, false, shipTargetOf(card))}>{GUIDED_SESSION_WORDS}</span>
         )}
-        {rt && rt.pending.length > 0 && (
+        {messagesWaiting > 0 && (
           <span title="Delivered when the Builder is back at its prompt">
-            {rt.pending.length} message{rt.pending.length === 1 ? "" : "s"} waiting for its prompt
+            {messagesWaiting} message{messagesWaiting === 1 ? "" : "s"} waiting for its prompt
           </span>
         )}
       </p>
@@ -492,8 +457,8 @@ export function BuilderRunStep({
           {review && <ReviewAgainButton card={card} review={review} />}
         </p>
       )}
-      {waitingMessage && <WaitingMessage text={waitingMessage} take={() => takeWaitingMessage(ws, card.id, waitingMessage)} />}
-      <OverlapWarnings workspaceId={ws} cardId={card.id} />
+      {waitingMessage && <WaitingMessage text={waitingMessage} take={() => takeDueMessage(card, waitingMessage)} />}
+      {!overlapsInReview && <OverlapWarnings workspaceId={ws} cardId={card.id} />}
       {/* GH #135: a settled verdict the Builder has not received. It goes
           in by itself while a session is live; the press is the way back
           when the write failed, or the session has to be resumed first.

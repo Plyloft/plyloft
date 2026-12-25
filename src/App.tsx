@@ -1,4 +1,4 @@
-import { currentConnectRows, useConnectAttention } from "./store/connectAttention";
+import { startCardGithubWaiting } from "./lib/cardGithubWaiting";
 // App root: warms workspaces, wires global IPC/shortcuts, and renders the workspace shell.
 import { useCompare } from "./store/compareStore";
 import { COMPARE_PASS_EVENT, type ComparePassDetail } from "./components/CompareBar";
@@ -65,6 +65,7 @@ import { closeTabAction, saveKeyAction } from "./lib/editorKeys";
 import { useColorScheme } from "./hooks/useColorScheme";
 import { usePageVisible } from "./hooks/usePageVisible";
 import { dismissToast, pushToast } from "./store/toastStore";
+import { sayRecoveredSettings } from "./lib/settingsRecovered";
 import { sayProjectListNotice } from "./lib/unreadableNotices";
 import { releasedByPollerWords } from "./lib/shipDone";
 import { installHeldAfter, useChecksConsent } from "./store/checksConsentStore";
@@ -99,9 +100,7 @@ import { startInboxSubscriptions, useInbox } from "./store/inboxStore";
 import { startSkillsHubSubscriptions } from "./store/skillsHubStore";
 import { startAllSkillsSubscriptions } from "./store/allSkillsStore";
 import { startBranchCleanupSubscriptions } from "./store/branchCleanupStore";
-import { startWorkModeSubscription, useWorkMode } from "./store/workModeStore";
-import { feedForMode } from "./lib/inboxView";
-import { foldWaitingIntoCardRows, reconcileFeed } from "./lib/inboxReconcile";
+import { startWorkModeSubscription } from "./store/workModeStore";
 import { cardRowsSeenOnScreen, tilesSeenOnScreen } from "./lib/seenOnScreen";
 import { onScreenNow } from "./store/onScreen";
 import { useTileSeen } from "./store/tileSeenStore";
@@ -111,10 +110,11 @@ import { startNotifyTargets } from "./store/notifyTargetOpen";
 import { startSignInReads } from "./store/signInReads";
 import { startPrAutoFix } from "./store/prAutoFixStore";
 import { startFixRound } from "./store/fixRoundStore";
+import { startHeldMessages } from "./store/heldMessages";
+import { startChecksDelivery } from "./store/checksDelivery";
+import { startSessionStates } from "./store/sessionStates";
 import { startPrDraftEarly } from "./store/prDraftEarlyStore";
 import { startSentToGitHub } from "./store/sentToGitHubStore";
-import { cardLiveSourcesNow, checksIn, liveInboxCards } from "./hooks/useCardLive";
-import { waitingCardKeys } from "./hooks/useNeedsYou";
 import { startSetupFinishSubscription } from "./store/setupFinishStore";
 import { startFirstCardGuideSubscription } from "./store/firstCardGuideStore";
 import { startFirstShipWatch } from "./store/firstShipWatch";
@@ -147,9 +147,12 @@ import { useLicense } from "./store/licenseStore";
 import { startDoctorSubscriptions, useDoctor } from "./store/doctorStore";
 import { startCodexUpdateSubscription } from "./lib/codexUpdate";
 import { startCliSeenSubscription } from "./lib/cliSeen";
-import { attentionCounts, waitingSessions } from "./lib/needsYou";
-import { finishingNow, useBuilderWaiting } from "./store/builderWaitingStore";
-import { listenForSweptIntakes, pollEndedIntakes, stoppedIntakesNow } from "./store/intakeEnded";
+import { attentionCounts } from "./lib/needsYou";
+import { startPresence } from "./store/presence";
+import { useWarmAsk } from "./store/reopenAll";
+import { needsYouNow } from "./store/needsYouNow";
+import { goToNextWaiting } from "./store/nextWaiting";
+import { listenForSweptIntakes, pollEndedIntakes } from "./store/intakeEnded";
 import { followPlanExchanges, usePlanExchange } from "./store/planExchangeStore";
 import { requestBoardNewTask } from "./lib/boardCommands";
 import {
@@ -318,7 +321,8 @@ function App() {
 
   useEffect(() => {
     refreshEnv().catch((e) => setError(failure("Plyloft couldn't check which tools are installed.", e)));
-    refresh().catch((e) => setError(failure("Plyloft couldn't load your workspaces.", e)));
+    // 1.186.0: While you were away counts from the last use, this launch included.
+    refresh().then(startPresence, (e) => setError(failure("Plyloft couldn't load your workspaces.", e)));
     useSettings.getState().load().catch(() => {});
     startSettingsSubscription().catch(() => {});
     // v1.49.0 (Team Mode Phase 0): one-time identity fetch. Backend
@@ -341,6 +345,8 @@ function App() {
     // 1.175.0 (R3): a project list that couldn't be read no longer stops
     // the launch; Plyloft starts with no projects and says so once.
     void sayProjectListNotice();
+    // 1.186.0: and the settings that couldn't be read.
+    void sayRecoveredSettings();
     // Round 4 (T1): and every board whose file couldn't be read, also the
     // board of a project that isn't opened this session.
     void sayUnreadableBoardsAtLaunch();
@@ -367,8 +373,12 @@ function App() {
     // G7: Fix failing checks by itself follows the cards whose switch is on.
     startPrAutoFix();
     startFixRound();
+    startChecksDelivery();
+    startSessionStates();
+    void startHeldMessages();
     startPrDraftEarly();
     startSentToGitHub();
+    void startCardGithubWaiting().catch((e) => console.error("startCardGithubWaiting failed:", e));
     // Skills hub H2: the team library's "Updated …" record, and the toast a
     // background pull raises when someone else changed a skill.
     startSkillsHubSubscriptions();
@@ -442,9 +452,8 @@ function App() {
   // v1.17.0 (Cycle E.5): also tracks LRU timestamps and evicts the least-
   // recently-active warmed workspace when warming would push the set past
   // WARMED_CAP.
-  useEffect(() => {
-    if (!activeId) return;
-    lastActiveAtRef.current[activeId] = Date.now();
+  const warmRef = useRef((id: string) => {
+    lastActiveAtRef.current[id] = Date.now();
     // v1.31.0: warming a not-yet-warmed workspace mounts its entire
     // per-workspace subtree (a fresh TileGrid + card host + CodeMirror
     // host + xterm instances) in one React commit — a single large
@@ -458,7 +467,7 @@ function App() {
     // `warmed`). LRU eviction stays inside the same updater.
     startTransition(() => {
       setWarmed((s) => {
-        if (s.has(activeId)) return s;
+        if (s.has(id)) return s;
         const next = new Set(s);
         // Never a workspace with a live session: evicting unmounts its
         // hosts, which kills its PTYs. All live → none leaves and the set
@@ -467,10 +476,11 @@ function App() {
         const builders = useBuilder.getState().byCard;
         const evict = workspacesToEvict({
           warmed: next,
-          activating: activeId,
+          activating: id,
           cap: WARMED_CAP,
           lastActiveAt: lastActiveAtRef.current,
-          isLive: (id) => workspaceHasLiveSession(id, tiles, builders),
+          // 1.186.0: nor the one on screen, when another warms behind it.
+          isLive: (x) => x === useWorkspaces.getState().activeId || workspaceHasLiveSession(x, tiles, builders),
         });
         for (const lruId of evict) {
           next.delete(lruId);
@@ -482,12 +492,24 @@ function App() {
           forgetFolderChanges(lruId);
           delete lastActiveAtRef.current[lruId];
         }
-        next.add(activeId);
+        next.add(id);
         return next;
       });
     });
+  });
+  // 1.186.0: also a project whose sessions the Inbox reopens in the
+  // background (`warmAsk`): its terminals need their hosts to start in.
+  const warmAsk = useWarmAsk((s) => s.ids);
+  useEffect(() => {
+    const id = warmAsk[0];
+    if (!id) return;
+    useWarmAsk.setState((s) => ({ ids: s.ids.filter((x) => x !== id) }));
+    if (useWorkspaces.getState().workspaces.some((w) => w.id === id)) warmRef.current(id);
+  }, [warmAsk]);
+  useEffect(() => {
+    if (!activeId) return;
+    warmRef.current(activeId);
   }, [activeId]);
-
   // Start a file-watcher for each newly-warmed workspace
   useEffect(() => {
     for (const id of warmed) {
@@ -1014,45 +1036,8 @@ function App() {
       // PR #347 walk: a closed or ended Builder session is not waiting —
       // its runtime goes even when its terminal never saw the exit.
       dropEndedBuilderSessions();
-      const cardsByWs = useKanban.getState().byWorkspace;
       const now = Date.now();
-      const waiting = waitingSessions({
-        tilesByWorkspace: useTiles.getState().byWorkspace,
-        builders: useBuilder.getState().byCard,
-        cardTitle: (ws, id) => cardsByWs[ws]?.cards.find((c) => c.id === id)?.title ?? null,
-        now,
-        trustAsking: useBuilder.getState().trustAsking,
-        sessionBlocks: useBuilder.getState().sessionBlocks,
-        // Round 3 (M1): counted as the Inbox counts it.
-        card: (ws, id) => cardsByWs[ws]?.cards.find((c) => c.id === id) ?? null,
-        loaded: (ws) => cardsByWs[ws]?.loaded === true,
-        sentAt: useBuilder.getState().sentAt,
-        submittedAt: useBuilder.getState().submittedAt,
-        doneAt: useBuilder.getState().doneAt,
-        // (Challenger, P-B) a Builder at its prompt during its self-check or
-        // Finish and check is not waiting for the person.
-        finishing: finishingNow,
-        // N14 walk F14: an intake that ended while its card still plans.
-        intakesStopped: stoppedIntakesNow(),
-        // Plan with two AIs: a plan that waits for the person, or is paused.
-        plans: Object.values(usePlanExchange.getState().open),
-        tileSeen: useTileSeen.getState().seen,
-      });
-      // UX P1 point 4 (P-B): the Board, the card and the sidebar read the
-      // same waiting Builders, held 3 s so a card does not hop columns.
-      useBuilderWaiting.getState().update(waiting, now);
-      // The feed as the sidebar reads it (`useShownFeed`): solo mode leaves
-      // out the pull requests waiting for review there, and here too.
-      // P-A (UX P1 point 2): reconciled with what the loaded cards say, as
-      // the sidebar's count is (`lib/inboxReconcile.ts`).
-      const liveSources = cardLiveSourcesNow();
-      const loaded = liveInboxCards(liveSources, now);
-      const feed = reconcileFeed({
-        feed: feedForMode(useInbox.getState().feed, useWorkMode.getState().mode === "solo"),
-        loaded,
-        waitingCards: new Set(waitingCardKeys(waiting)),
-        checks: (key) => checksIn(liveSources, key),
-      });
+      const { waiting, feed, rows } = needsYouNow(now);
       // QoL 1.168 (F6, D7): what is on screen is seen — the open card's
       // rows, the turns of the tiles in front. Counted from the next tick.
       const onScreen = onScreenNow();
@@ -1068,11 +1053,7 @@ function App() {
       notifyCardsNeedingYou(feed, onScreen, now);
       // QoL 1.168 (Challenger 4): what a burst held, as one banner.
       flushNotifyGate(now, useWorkspaces.getState().activeId);
-      // UX P-B Mac walk 1: one card, one row, as the Inbox draws it.
-      const total = attentionCounts(feed, [
-        ...foldWaitingIntoCardRows(waiting, feed, loaded),
-        ...currentConnectRows(useConnectAttention.getState().byWorkspace, now),
-      ]).total;
+      const total = attentionCounts(feed, rows).total;
       // v1.154.1 (walk G1), UX P-F: which Builders wait on their CLI's trust
       // question, Claude's bypass warning or its usage limit.
       void pollSessionBlocks(now);
@@ -1290,6 +1271,13 @@ function App() {
           openCenterMode(activeWs, "board");
           if (!useUi.getState().gridVisible) useUi.getState().setGridVisible(true);
           requestBoardNewTask(activeWs);
+          handled = true;
+        }
+      } else if (id === "nextWaiting") {
+        // 1.186.0: the next session or card that waits, in any project. A
+        // held key repeats: only the first press goes.
+        if (!visibleModalOpen()) {
+          if (!e.repeat) goToNextWaiting();
           handled = true;
         }
       } else if (id === "resume") {

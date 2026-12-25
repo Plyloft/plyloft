@@ -27,6 +27,14 @@ pub struct BoxRead {
     pub rows: Vec<String>,
     /// When its PTY last printed (ms).
     pub last_output_at: Option<i64>,
+    /// The person typed text the screen doesn't show yet, or may not
+    /// (`pty_typed.rs`): its box isn't known, however empty it looks.
+    pub typed_unseen: bool,
+    /// The text in the box is the person's.
+    pub typed: bool,
+    /// Its program hasn't read something yet, a key or Plyloft's own words:
+    /// not known either. Never true on Windows, which can't say.
+    pub unread: bool,
 }
 
 /// Codex moves these around its composer while nothing happens (0.154's
@@ -57,7 +65,7 @@ fn same_screen(vendor: &str, a: &[String], b: &[String]) -> bool {
 
 /// Runs `write` only while `source`'s screen is the one `judged` shows.
 /// False: nothing was written.
-fn write_if_same(
+pub(crate) fn write_if_same(
     grids: &ScreenGrids,
     source: &ScreenSource,
     size: Option<(u16, u16)>,
@@ -67,7 +75,12 @@ fn write_if_same(
     if !same_screen(&source.vendor, &grids.box_rows(source, size, now_ms()), judged) {
         return Ok(false);
     }
-    write().map(|()| true)
+    match write() {
+        Ok(()) => Ok(true),
+        // Something typed there waits to be read or drawn: the box isn't free.
+        Err(error) if error == crate::pty_io::PTY_BUSY => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 /// The live Builder session on `pty_id`; None once its child has ended.
@@ -86,9 +99,20 @@ fn live_source(app: &AppHandle, pty_id: &str) -> Option<ScreenSource> {
 pub async fn builder_box_read(app: AppHandle, pty_id: String) -> Result<Option<BoxRead>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let source = live_source(&app, &pty_id)?;
-        let size = app.state::<PtyRegistry>().screen_size(&pty_id);
-        let rows = app.state::<BuilderRegistry>().screens.box_rows(&source, size, now_ms());
-        Some(BoxRead { vendor: source.vendor, rows, last_output_at: (source.last_output_at > 0).then_some(source.last_output_at) })
+        let pty = app.state::<PtyRegistry>();
+        let (rows, look) = pty.look(&pty_id, || {
+            let rows = app.state::<BuilderRegistry>().screens.box_rows(&source, pty.screen_size(&pty_id), now_ms());
+            let text = crate::typed_box::box_text(&source.vendor, &rows, cfg!(windows));
+            (rows, text)
+        });
+        Some(BoxRead {
+            vendor: source.vendor,
+            rows,
+            last_output_at: (source.last_output_at > 0).then_some(source.last_output_at),
+            typed_unseen: look.unseen,
+            typed: look.typed,
+            unread: look.unread,
+        })
     })
     .await
     .map_err(|e| format!("builder screen: {e}"))
@@ -153,6 +177,8 @@ mod tests {
         // A write that fails says so.
         let now = grids.box_rows(&src, SIZE, 2);
         assert_eq!(write_if_same(&grids, &src, SIZE, &now, || Err("pty not found".into())), Err("pty not found".into()));
+        // Refused behind the person's typing: the window looks again.
+        assert_eq!(write_if_same(&grids, &src, SIZE, &now, || Err(crate::pty_io::PTY_BUSY.into())), Ok(false));
     }
 
     #[test]

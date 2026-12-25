@@ -2,7 +2,9 @@ use parking_lot::Mutex;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::Read;
+#[cfg(all(test, unix))]
+use std::io::Write;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread;
@@ -10,6 +12,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 
+use crate::pty_io::{Done, InputKind, PtyMaster, PtyWriter, Written, PTY_BUSY, PTY_GONE};
 use crate::shell_env;
 
 /// The PTY's program and arguments. On unix exactly `cmd` and `args`. On
@@ -86,8 +89,8 @@ pub(crate) fn refuse_print_mode(cmd: &str, args: &[String]) -> Result<(), String
 }
 
 pub struct PtySession {
-    pub master: Box<dyn MasterPty + Send>,
-    pub writer: Box<dyn Write + Send>,
+    pub master: PtyMaster,
+    pub writer: PtyWriter,
     pub killer: Box<dyn ChildKiller + Send + Sync>,
     /// v1.20.3: optional epoch-ms activity beacon stamped on every
     /// successful read (reader thread) and every successful write
@@ -103,6 +106,16 @@ pub struct PtySession {
     /// collected run's wait): from then its pid may be another process's,
     /// so nothing is signalled to it or its group (`end_sessions`).
     pub reaped: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl PtySession {
+    /// Before a session is ended: nothing that waits for it, in Plyloft or in
+    /// its terminal, is read any more.
+    fn drop_input(&self) {
+        self.writer.close();
+        #[cfg(unix)]
+        self.master.read(|pty| pty.as_raw_fd().map(crate::pty_writer::drop_unread));
+    }
 }
 
 /// #47: true when `pid` is the terminal's foreground process group — for a
@@ -345,6 +358,26 @@ fn stamp_activity(beacon: &Option<Arc<AtomicI64>>) {
     }
 }
 
+/// What follows a write that went through: the idle beacon (v1.20.3: a
+/// failed write must not extend the session's idle window), and a Codex
+/// tile's Enter for its `/resume` claim (1.179.0,
+/// `terminal_sessions::codex_claim`; in memory only).
+fn written_hook(id: &str, activity: Option<Arc<AtomicI64>>) -> Written {
+    let id = id.to_string();
+    Box::new(move |data| {
+        stamp_activity(&activity);
+        crate::terminal_sessions::note_input(&id, data);
+    })
+}
+
+/// A card chat's screen grid takes its terminal's new size (`spawn_chat`).
+fn tell_resize(hooks: &Mutex<HashMap<String, ResizeHook>>, id: &str, cols: u16, rows: u16) {
+    let hook = hooks.lock().get(id).cloned();
+    if let Some(hook) = hook {
+        hook(rows, cols);
+    }
+}
+
 /// v1.63.0: PTY output coalescing. The reader thread no longer emits one
 /// `pty://data` event per 4KB read — during fast streaming (claude output)
 /// that meant hundreds of Rust→WebView bridge crossings per second. Instead
@@ -429,6 +462,7 @@ fn run_reader_loop(
     tx: std::sync::mpsc::SyncSender<Vec<u8>>,
     capture: Option<Arc<Mutex<Vec<u8>>>>,
     activity: Option<Arc<AtomicI64>>,
+    input: Option<crate::pty_io::PtyInput>,
 ) {
     let mut buf = [0u8; 4096];
     loop {
@@ -438,6 +472,10 @@ fn run_reader_loop(
                 stamp_activity(&activity);
                 if let Some(cap) = &capture {
                     cap.lock().extend_from_slice(&buf[..n]);
+                }
+                // After the capture: a screen drawn from it shows what this says.
+                if let Some(input) = &input {
+                    input.drawn();
                 }
                 if tx.send(buf[..n].to_vec()).is_err() {
                     break;
@@ -538,6 +576,7 @@ fn spawn_stream_threads<R: tauri::Runtime>(
     reader: Box<dyn Read + Send>,
     capture: Option<Arc<Mutex<Vec<u8>>>>,
     activity: Option<Arc<AtomicI64>>,
+    input: crate::pty_io::PtyInput,
     gate: Option<Arc<crate::app_nap::ActivityGate>>,
 ) -> std::sync::mpsc::Receiver<()> {
     let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(STREAM_CHANNEL_SLOTS);
@@ -549,7 +588,7 @@ fn spawn_stream_threads<R: tauri::Runtime>(
         if let Some(g) = &gate {
             g.on_stream_start();
         }
-        run_reader_loop(reader, tx, capture, activity);
+        run_reader_loop(reader, tx, capture, activity, Some(input));
         if let Some(g) = &gate {
             g.on_stream_end();
         }
@@ -1365,7 +1404,12 @@ impl PtyRegistry {
         let _ = self.gate.set(gate);
     }
 
+    pub(crate) fn follow_cards(&self, read: crate::connect::proposals::ReadCards) {
+        self.connect.follow_cards(read);
+    }
+
     pub fn set_coordination(&self, registry: crate::coordination::CoordinationRegistry) {
+        self.connect.follow_folders(registry.clone());
         let _ = self.coordination.set(registry);
     }
 
@@ -1567,7 +1611,7 @@ impl PtyRegistry {
         drop(pair.slave);
 
         let writer = match crate::pty_writer::writer(pair.master.as_ref()) {
-            Ok(writer) => writer,
+            Ok(writer) => PtyWriter::from(writer),
             Err(error) => {
                 let error = format!("session writer: {error}");
                 let _ = killer.kill();
@@ -1593,12 +1637,13 @@ impl PtyRegistry {
             reader,
             None,
             None,
+            writer.input(),
             self.gate.get().cloned(),
         );
 
         let reaped = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let session = PtySession {
-            master: pair.master,
+            master: pair.master.into(),
             writer,
             killer,
             activity: None,
@@ -1675,32 +1720,62 @@ impl PtyRegistry {
         Ok(id)
     }
 
+    /// [`PtySessions::typed_unseen`].
+    #[cfg(test)]
+    pub(crate) fn typed_unseen(&self, id: &str) -> bool {
+        self.sessions_handle().typed_unseen(id)
+    }
+
+    /// [`PtySessions::look`].
+    pub(crate) fn look<T>(&self, id: &str, read: impl FnOnce() -> (T, Option<String>)) -> (T, crate::pty_io::BoxLook) {
+        self.sessions_handle().look(id, read)
+    }
+
+    /// Plyloft's own bytes into `id`: refused ([`crate::pty_io::PTY_BUSY`],
+    /// nothing written) while anything else waits there, or was typed and
+    /// isn't drawn yet; returns once they
+    /// were written, however long the program takes to read them.
     pub fn write(&self, id: &str, data: &[u8]) -> Result<(), String> {
         self.write_input(id, data, false)
     }
 
+    /// [`Self::write`], or the tile's name typed for the member.
     pub(crate) fn write_input(&self, id: &str, data: &[u8], automatic_rename: bool) -> Result<(), String> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let done = Box::new(move |result| {
+            let _ = tx.send(result);
+        });
+        self.queue_input(id, data.to_vec(), InputKind::Own, automatic_rename, done)?;
+        rx.recv().unwrap_or_else(|_| Err(PTY_GONE.into()))
+    }
+
+    /// Queues `data` for `id` ([`crate::pty_io`]) and returns at once: `done`
+    /// hears how it went, unless it is refused here.
+    pub(crate) fn queue_input(
+        &self,
+        id: &str,
+        data: Vec<u8>,
+        kind: InputKind,
+        automatic_rename: bool,
+        done: Done,
+    ) -> Result<(), String> {
+        let (input, activity) = {
+            let guard = self.sessions.lock();
+            let session = guard.get(id).ok_or(PTY_GONE)?;
+            (session.writer.input(), session.activity.clone())
+        };
+        if automatic_rename && !self.connect.prepare_input(id, false, true) {
+            return Err("connect-rename-deferred".into());
+        }
         let submit = data.contains(&b'\r') || data.contains(&b'\n') || data.contains(&3);
-        if automatic_rename {
-            if !self.connect.prepare_input(id, submit, true) {
-                return Err("connect-rename-deferred".into());
-            }
-        } else if submit {
+        input.push(data, kind, written_hook(id, activity), done).map_err(|e| match e.as_str() {
+            PTY_BUSY if automatic_rename => "connect-rename-deferred".into(),
+            _ => e,
+        })?;
+        // Only what was accepted is a submission.
+        if submit {
             self.connect.submitted(id);
         }
-        let mut guard = self.sessions.lock();
-        let session = guard.get_mut(id).ok_or_else(|| "pty not found".to_string())?;
-        session
-            .writer
-            .write_all(data)
-            .map_err(|e| format!("write: {e}"))?;
-        session.writer.flush().map_err(|e| format!("flush: {e}"))?;
-        // v1.20.3: stamp activity only after a fully successful write +
-        // flush. A failed write must not extend the session's idle window.
-        stamp_activity(&session.activity);
-        // 1.179.0: a Codex tile's Enter, for its `/resume` claim
-        // (`terminal_sessions::codex_claim`). In memory only.
-        crate::terminal_sessions::note_input(id, data);
         Ok(())
     }
 
@@ -1764,32 +1839,28 @@ impl PtyRegistry {
     /// its prompt line, so dictation may take Space. False while it runs a
     /// command or a builtin reads input; `None` if the PTY cannot say.
     pub fn shell_prompt_idle(&self, id: &str) -> Result<Option<bool>, String> {
-        let guard = self.sessions.lock();
-        let session = guard.get(id).ok_or_else(|| "pty not found".to_string())?;
-        Ok(shell_prompt_editing(session.master.as_ref(), session.process_id))
+        let (master, pid) = self.master_of(id)?;
+        Ok(master.read(|pty| shell_prompt_editing(pty, pid)))
     }
 
     /// Try it TI-4: whether the shell of `id` is running a command — on unix
     /// another process group holds the terminal, on Windows another process
     /// is in the tile's job ([`foreground_is`]). `None` when it can't say.
     pub fn command_running(&self, id: &str) -> Result<Option<bool>, String> {
-        let guard = self.sessions.lock();
-        let session = guard.get(id).ok_or_else(|| "pty not found".to_string())?;
-        Ok(foreground_is(session.master.as_ref(), session.process_id).map(|alone| !alone))
+        let (master, pid) = self.master_of(id)?;
+        Ok(master.read(|pty| foreground_is(pty, pid)).map(|alone| !alone))
     }
 
     /// QoL 1.168 (H1): see [`shell_alone`].
     pub fn shell_alone(&self, id: &str) -> Result<Option<bool>, String> {
-        let guard = self.sessions.lock();
-        let session = guard.get(id).ok_or_else(|| "pty not found".to_string())?;
-        Ok(shell_alone(session.master.as_ref(), session.process_id))
+        let (master, pid) = self.master_of(id)?;
+        Ok(master.read(|pty| shell_alone(pty, pid)))
     }
 
     /// GH #70: see [`shell_prompt_state`].
     pub fn shell_prompt_state(&self, id: &str) -> Result<Option<ShellPromptState>, String> {
-        let guard = self.sessions.lock();
-        let session = guard.get(id).ok_or_else(|| "pty not found".to_string())?;
-        Ok(shell_prompt_state(session.master.as_ref(), session.process_id))
+        let (master, pid) = self.master_of(id)?;
+        Ok(master.read(|pty| shell_prompt_state(pty, pid)))
     }
 
     /// 1.176.3 (dev-only frame capture, `builder_screens_capture.rs`): `id`'s
@@ -1797,7 +1868,7 @@ impl PtyRegistry {
     /// resized, written or signalled. Not in a release build.
     #[cfg(all(feature = "test-bridge", debug_assertions, any(target_os = "macos", windows)))]
     pub(crate) fn size(&self, id: &str) -> Option<(u16, u16)> {
-        let size = self.sessions.lock().get(id)?.master.get_size().ok()?;
+        let size = self.master_of(id).ok()?.0.read(|pty| pty.get_size()).ok()?;
         Some((size.rows, size.cols))
     }
 
@@ -1806,29 +1877,37 @@ impl PtyRegistry {
     /// the PTY's own size. A read (`get_size`: an ioctl on Unix, the stored
     /// size on ConPTY): nothing is resized, written or signalled.
     pub(crate) fn screen_size(&self, id: &str) -> Option<(u16, u16)> {
-        let size = self.sessions.lock().get(id)?.master.get_size().ok()?;
+        let size = self.master_of(id).ok()?.0.read(|pty| pty.get_size()).ok()?;
         Some((size.rows, size.cols))
     }
 
+    /// [`Self::request_resize`], waited for.
+    #[cfg(test)]
     pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), String> {
-        let guard = self.sessions.lock();
-        let session = guard.get(id).ok_or_else(|| "pty not found".to_string())?;
-        session
-            .master
-            .resize(PtySize {
-                rows,
-                cols,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .map_err(|e| format!("resize: {e}"))?;
-        drop(guard);
-        // A card chat's screen grid takes the same size (`spawn_chat`).
-        let hook = self.resize_hooks.lock().get(id).cloned();
-        if let Some(hook) = hook {
-            hook(rows, cols);
-        }
+        self.master_of(id)?.0.resize(cols, rows)?;
+        tell_resize(&self.resize_hooks, id, cols, rows);
         Ok(())
+    }
+
+    /// Sizes `id`'s terminal off this thread; of the sizes asked for while one is
+    /// being set, the last is set ([`PtyMaster::request_size`]).
+    pub(crate) fn request_resize(&self, id: &str, cols: u16, rows: u16, done: Done) -> Result<(), String> {
+        let (hooks, of) = (Arc::clone(&self.resize_hooks), id.to_string());
+        let input = self.sessions.lock().get(id).ok_or(PTY_GONE)?.writer.input();
+        input.resized();
+        let set = move |cols, rows| {
+            input.resized();
+            tell_resize(&hooks, &of, cols, rows);
+        };
+        self.master_of(id)?.0.request_size(cols, rows, set, done);
+        Ok(())
+    }
+
+    /// `id`'s terminal and its child's pid, kept past the registry's lock.
+    fn master_of(&self, id: &str) -> Result<(PtyMaster, Option<u32>), String> {
+        let guard = self.sessions.lock();
+        let session = guard.get(id).ok_or(PTY_GONE)?;
+        Ok((session.master.clone(), session.process_id))
     }
 
     pub fn kill(&self, id: &str) -> Result<(), String> {
@@ -1848,6 +1927,7 @@ impl PtyRegistry {
             .lock()
             .remove(id)
             .ok_or_else(|| "pty not found".to_string())?;
+        session.drop_input();
         if let Some(registry) = self.coordination.get() {
             if let Err(error) = registry.mark_killed_by_pty(id) {
                 log::warn!("coordination PTY kill persistence failed: {error}");
@@ -1869,6 +1949,7 @@ impl PtyRegistry {
 
     /// Ends a session no longer (or never) in the registry, without waiting.
     fn end_whole(&self, #[cfg_attr(unix, allow(unused_mut))] mut session: PtySession) {
+        session.drop_input();
         // Unix: the session is ended whole (`end_sessions`, with
         // `CLOSE_GRACE`) on a thread of its own — the close never waits for
         // it — and listed in `ending` meanwhile, so a quit then waits for it.
@@ -2099,7 +2180,7 @@ pub(crate) fn tile_keeps_folder_busy(
 /// the terminal's foreground process group when it is not the shell's own.
 #[cfg(unix)]
 pub(crate) fn foreground_job(session: &PtySession) -> Option<i32> {
-    let leader = session.master.process_group_leader()?;
+    let leader = session.master.read(|pty| pty.process_group_leader())?;
     let shell = session.process_id.map(|pid| pid as libc::pid_t);
     (Some(leader) != shell).then_some(leader as i32)
 }
@@ -2152,6 +2233,7 @@ impl PtyRegistry {
         // GH #124: under the same lock `register` checks, so a child is
         // either drained here or killed when it registers.
         self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+        guard.values().for_each(PtySession::drop_input);
         // TI-2: every Try session's running command (a dev server and its
         // children) first, all at once, bounded by the grace. On Windows the
         // killers below end each tile's Job Object, children included.
@@ -2251,6 +2333,7 @@ impl PtyRegistry {
             self.end_whole(session);
             return Err(crate::pty_tile_id::PTY_ID_IN_USE.into());
         }
+        session.writer.goes_to(&session.master);
         guard.insert(id, session);
         Ok(())
     }
@@ -2346,7 +2429,7 @@ impl PtyRegistry {
         drop(pair.slave);
 
         let writer = match crate::pty_writer::writer(pair.master.as_ref()) {
-            Ok(writer) => writer,
+            Ok(writer) => PtyWriter::from(writer),
             Err(error) => {
                 let error = format!("session writer: {error}");
                 let _ = killer.kill();
@@ -2373,12 +2456,13 @@ impl PtyRegistry {
             reader,
             capture.clone(),
             activity.clone(),
+            writer.input(),
             self.gate.get().cloned(),
         );
 
         let reaped = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let session = PtySession {
-            master: pair.master,
+            master: pair.master.into(),
             writer,
             killer,
             activity,
@@ -2544,7 +2628,7 @@ impl PtyRegistry {
         drop(pair.slave);
 
         let writer = match crate::pty_writer::writer(pair.master.as_ref()) {
-            Ok(writer) => writer,
+            Ok(writer) => PtyWriter::from(writer),
             Err(error) => {
                 let _ = killer.kill();
                 return Err(format!("session writer: {error}"));
@@ -2563,9 +2647,10 @@ impl PtyRegistry {
             reader,
             Some(capture),
             None,
+            writer.input(),
             self.gate.get().cloned(),
         );
-        let session = PtySession { master: pair.master, writer, killer, activity: None, process_id, reaped: Arc::clone(&reaped) };
+        let session = PtySession { master: pair.master.into(), writer, killer, activity: None, process_id, reaped: Arc::clone(&reaped) };
         self.register(id.clone(), session)?;
         drop(spawning);
         {
@@ -2601,6 +2686,8 @@ impl PtyRegistry {
     ///   `on_exit` run with its code once the output has drained, before
     ///   `pty://exit`.
     ///
+    /// `named` hears the PTY id before anything can write to it.
+    ///
     /// Returns the PTY id and the child's pid (its process group on unix).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn spawn_chat<R: tauri::Runtime>(
@@ -2615,6 +2702,7 @@ impl PtyRegistry {
         reaped: Arc<std::sync::atomic::AtomicBool>,
         on_exit: Box<dyn FnOnce(Option<i32>) + Send>,
         on_resize: ResizeHook,
+        named: impl FnOnce(&str),
     ) -> Result<(String, Option<u32>), String> {
         intent.validate()?;
         if !cwd.is_dir() {
@@ -2670,7 +2758,7 @@ impl PtyRegistry {
         let mut killer = session_killer(child.as_ref());
         drop(pair.slave);
         let writer = match crate::pty_writer::writer(pair.master.as_ref()) {
-            Ok(writer) => writer,
+            Ok(writer) => PtyWriter::from(writer),
             Err(error) => {
                 let error = format!("session writer: {error}");
                 let _ = killer.kill();
@@ -2688,9 +2776,10 @@ impl PtyRegistry {
             }
         };
         let drained_rx =
-            spawn_stream_threads(app.clone(), id.clone(), reader, Some(capture), None, self.gate.get().cloned());
-        let session = PtySession { master: pair.master, writer, killer, activity: None, process_id, reaped: Arc::clone(&reaped) };
+            spawn_stream_threads(app.clone(), id.clone(), reader, Some(capture), None, writer.input(), self.gate.get().cloned());
+        let session = PtySession { master: pair.master.into(), writer, killer, activity: None, process_id, reaped: Arc::clone(&reaped) };
         self.resize_hooks.lock().insert(id.clone(), on_resize);
+        named(&id);
         if let Err(error) = self.register(id.clone(), session) {
             self.resize_hooks.lock().remove(&id);
             Self::fail_coordination(&mut reservation, &error);
@@ -2867,7 +2956,7 @@ impl PtyRegistry {
         drop(pair.slave);
 
         let writer = match crate::pty_writer::writer(pair.master.as_ref()) {
-            Ok(writer) => writer,
+            Ok(writer) => PtyWriter::from(writer),
             Err(error) => {
                 let error = format!("session writer: {error}");
                 let _ = killer.kill();
@@ -2884,9 +2973,10 @@ impl PtyRegistry {
                 return Err(error);
             }
         };
+        let input = writer.input();
         let reaped = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let session = PtySession {
-            master: pair.master,
+            master: pair.master.into(),
             writer,
             killer,
             activity: None,
@@ -2933,6 +3023,7 @@ impl PtyRegistry {
                     Ok(0) => break,
                     Ok(n) => {
                         push_capped(&mut buf_handle.lock(), &buf[..n], screen_cap);
+                        input.drawn();
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                     Err(_) => break,
@@ -3244,13 +3335,46 @@ impl CollectRun {
 pub(crate) struct PtySessions(Arc<Mutex<HashMap<String, PtySession>>>);
 
 impl PtySessions {
-    pub(crate) fn write(&self, id: &str, data: &[u8]) -> Result<(), String> {
-        let mut guard = self.0.lock();
-        let session = guard.get_mut(id).ok_or_else(|| "pty not found".to_string())?;
-        session.writer.write_all(data).map_err(|e| format!("write: {e}"))?;
-        session.writer.flush().map_err(|e| format!("flush: {e}"))?;
-        crate::terminal_sessions::note_input(id, data);
-        Ok(())
+    /// Bytes for the session still wait to be read.
+    pub(crate) fn busy(&self, id: &str) -> bool {
+        self.0.lock().get(id).is_some_and(|session| session.writer.input().busy())
+    }
+
+    /// `id`'s screen doesn't say what its box holds
+    /// ([`crate::pty_io::PtyInput::typed_unseen`]). Asked before the screen is
+    /// read, never after.
+    pub(crate) fn typed_unseen(&self, id: &str) -> bool {
+        let input = self.0.lock().get(id).map(|session| session.writer.input());
+        input.is_some_and(|input| input.typed_unseen())
+    }
+
+    /// Reads `id`'s box ([`crate::pty_io::PtyInput::look`]).
+    pub(crate) fn look<T>(&self, id: &str, read: impl FnOnce() -> (T, Option<String>)) -> (T, crate::pty_io::BoxLook) {
+        let input = self.0.lock().get(id).map(|session| session.writer.input());
+        match input {
+            Some(input) => input.look(read),
+            None => (read().0, Default::default()),
+        }
+    }
+
+    /// Plyloft's own `data`, handed over whole or refused, as
+    /// [`PtyRegistry::write`] — but not waited for: `Ok` says its writer has
+    /// it with nothing before it, not that the program read it. For a caller
+    /// that holds a lock.
+    pub(crate) fn post(&self, id: &str, data: &[u8]) -> Result<(), String> {
+        let (input, activity) = {
+            let guard = self.0.lock();
+            let session = guard.get(id).ok_or(PTY_GONE)?;
+            (session.writer.input(), session.activity.clone())
+        };
+        let id = id.to_string();
+        let written = written_hook(&id, activity);
+        let done = Box::new(move |result| {
+            if let Err(e) = result {
+                log::warn!("pty {id}: Plyloft's message was not written: {e}");
+            }
+        });
+        input.push(data.to_vec(), InputKind::Own, written, done)
     }
 
     pub(crate) fn contains(&self, id: &str) -> bool {
@@ -3263,6 +3387,7 @@ impl PtySessions {
     /// [`end_collected`] does. On Windows the session's killer ends its job.
     pub(crate) fn end(&self, id: &str, process_id: Option<u32>, reaped: &std::sync::atomic::AtomicBool) {
         if let Some(mut session) = self.0.lock().remove(id) {
+            session.drop_input();
             let _ = session.killer.kill();
         }
         let exited = |grace: Duration| {
@@ -3323,6 +3448,7 @@ fn end_collected(
     process_id: Option<u32>,
 ) {
     if let Some(mut session) = sessions.lock().remove(id) {
+        session.drop_input();
         let _ = session.killer.kill();
     }
     let exited = |child: &mut (dyn portable_pty::Child + Send + Sync), grace: Duration| {
@@ -3351,6 +3477,10 @@ fn end_collected(
         log::warn!("collected session {id}: the child did not exit after its group was killed");
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "pty_stuck_tests.rs"]
+mod stuck_tests;
 
 #[cfg(test)]
 mod tests {
@@ -3555,8 +3685,8 @@ mod tests {
             while matches!(reader.read(&mut buf), Ok(n) if n > 0) {}
         });
         let session = PtySession {
-            writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap(),
-            master: pair.master,
+            writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap().into(),
+            master: pair.master.into(),
             killer,
             activity: None,
             process_id: Some(pid),
@@ -3724,8 +3854,8 @@ mod tests {
             let child = pair.slave.spawn_command(command).unwrap();
             let session = PtySession {
                 killer: child.clone_killer(),
-                writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap(),
-                master: pair.master,
+                writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap().into(),
+                master: pair.master.into(),
                 activity: None,
                 process_id: child.process_id(),
                 reaped: Default::default(),
@@ -3760,8 +3890,8 @@ mod tests {
         let pid = child.process_id().unwrap() as i32;
         let session = PtySession {
             killer: child.clone_killer(),
-            writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap(),
-            master: pair.master,
+            writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap().into(),
+            master: pair.master.into(),
             activity: None,
             process_id: child.process_id(),
             reaped: Default::default(),
@@ -3884,8 +4014,8 @@ mod tests {
         let reaped: Arc<std::sync::atomic::AtomicBool> = Default::default();
         let session = PtySession {
             killer: child.clone_killer(),
-            writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap(),
-            master: pair.master,
+            writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap().into(),
+            master: pair.master.into(),
             activity: None,
             process_id: child.process_id(),
             reaped: Arc::clone(&reaped),
@@ -3973,8 +4103,8 @@ mod tests {
         let reaped: Arc<std::sync::atomic::AtomicBool> = Default::default();
         let session = PtySession {
             killer: session_killer(child.as_ref()),
-            writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap(),
-            master: pair.master,
+            writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap().into(),
+            master: pair.master.into(),
             activity: None,
             process_id: Some(pid),
             reaped: Arc::clone(&reaped),
@@ -4025,8 +4155,8 @@ mod tests {
         let _ = child.wait();
         let session = PtySession {
             killer: session_killer(child.as_ref()),
-            writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap(),
-            master: pair.master,
+            writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap().into(),
+            master: pair.master.into(),
             activity: None,
             process_id: Some(pid),
             reaped: Arc::new(std::sync::atomic::AtomicBool::new(true)),
@@ -4065,8 +4195,8 @@ mod tests {
         let child = pair.slave.spawn_command(command).unwrap();
         let session = PtySession {
             killer: session_killer(child.as_ref()),
-            writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap(),
-            master: pair.master,
+            writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap().into(),
+            master: pair.master.into(),
             activity: None,
             process_id: child.process_id(),
             reaped: Default::default(),
@@ -4100,8 +4230,8 @@ mod tests {
             let _ = gone.wait();
             PtySession {
                 killer: gone.clone_killer(),
-                writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap(),
-                master: pair.master,
+                writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap().into(),
+                master: pair.master.into(),
                 activity: None,
                 process_id: Some(other_sid as u32),
                 reaped: Arc::new(std::sync::atomic::AtomicBool::new(true)),
@@ -5238,6 +5368,7 @@ mod tests {
             tx,
             Some(capture.clone()),
             Some(beacon.clone()),
+            None,
         );
         // Channel content equals capture content equals input, in order.
         let streamed: Vec<u8> = rx.try_iter().flatten().collect();
@@ -5293,6 +5424,10 @@ mod tests {
         let input = vec![1u8; 64 * 1024];
         let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(1);
         drop(rx);
-        run_reader_loop(std::io::Cursor::new(input), tx, None, None); // must return
+        run_reader_loop(std::io::Cursor::new(input), tx, None, None, None); // must return
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "pty_letters_tests.rs"]
+mod letters_tests;

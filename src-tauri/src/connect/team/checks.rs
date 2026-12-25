@@ -162,7 +162,7 @@ fn every_withdrawal_stops_a_queued_and_a_running_task() {
             let person = ["unlink", "relink", "pause", "mute orchestrator", "untick", "stop", "cancel"].contains(&event);
             assert_eq!(told.contains("The user cancelled this task"), person, "{event}: {told}");
             if person {
-                assert!(r.tasks_view("a").map_or(["stop", "mute orchestrator"].contains(&event), |v| v["tasks"][0]["cancelledBy"] == "user"), "{event}");
+                assert!(r.tasks_view("a", &HashMap::new()).map_or(["stop", "mute orchestrator"].contains(&event), |v| v["tasks"][0]["cancelledBy"] == "user"), "{event}");
             }
         }
     }
@@ -300,11 +300,18 @@ fn the_task_list_is_the_orchestrators_own_and_fits_one_frame() {
             r.report_task(&to, &key, "accepted", &"\"".repeat(1900)).unwrap();
         }
     }
-    let view = r.tasks_view("a").unwrap();
+    let view = r.tasks_view("a", &HashMap::new()).unwrap();
     assert_eq!(view["tasks"].as_array().unwrap().len(), 20);
     assert!(view["tasks"][0]["untrustedText"].is_string());
     assert!(view.to_string().len() < 7000, "{}", view.to_string().len());
-    assert!(r.tasks_view(&all[0]).is_err());
+    // What Plyloft read has a limit of its own, however long the names are.
+    let long = facts::long_for_tests();
+    let live = view["tasks"].as_array().unwrap().iter();
+    let live = live.map(|t| (t["task"].as_str().unwrap().to_owned(), long.clone())).collect();
+    let view = r.tasks_view("a", &live).unwrap();
+    assert!(view["tasks"][0]["plyloftFacts"].is_object() && view["tasks"][0]["untrustedText"].is_string());
+    assert!(view.to_string().len() < 20_000, "{}", view.to_string().len());
+    assert!(r.tasks_view(&all[0], &HashMap::new()).is_err());
 }
 
 #[test]

@@ -275,6 +275,78 @@ fn codex_s_first_message_is_the_one_after_its_own_context_and_a_rename_wins() {
     assert_eq!(read_codex(&r, Some(&index), "c1").best(), Some(("Cache tests".into(), TitleSource::User)));
 }
 
+/// Walk of 2026-12-25: a chat that got Plyloft's message for Connect was
+/// named after it ("I allow this chat to take tasks from my or…").
+const TASKS_MESSAGE: &str = "I allow this chat to take tasks from my orchestrator in Plyloft. Use ply_connect peers once. \
+    If a call fails in any other way or is interrupted, or a task was withdrawn, stop and tell me.";
+
+/// Walk of 2026-12-25: Codex 0.180.0 names a conversation after its first
+/// message by itself, in the same file a `/rename` goes to.
+#[test]
+fn codexs_own_name_from_a_plyloft_message_is_no_rename() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = dir.path().join("rollout.jsonl");
+    write(&r, &[json!({"type": "session_meta", "payload": {"id": "c1", "cwd": "/p", "source": "cli"}})]);
+    let index = dir.path().join("session_index.jsonl");
+    let named = |name: &str| {
+        write(&index, &[json!({"id": "c1", "thread_name": name})]);
+        read_codex(&r, Some(&index), "c1").best()
+    };
+    assert_eq!(named("I allow this chat to take tasks from my orchestrator in Ply…"), None);
+    assert_eq!(named("You are the orchestrator of my chats in Plyloft. Only I g…"), None);
+    for own in ["I allow", "I allow this chat to take tasks from my team", "Use ply_connect…"] {
+        assert_eq!(named(own), Some((own.into(), TitleSource::User)));
+    }
+}
+
+#[test]
+fn a_message_plyloft_wrote_names_no_codex_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = dir.path().join("rollout.jsonl");
+    let said = |text: &str| json!({"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}});
+    write(&r, &[said("<environment_context>…</environment_context>"), said(TASKS_MESSAGE)]);
+    let f = read_codex(&r, None, "c1");
+    assert_eq!(f.best(), None, "the tile keeps the name it has");
+    // Still a conversation: Resume lists it, under its first words.
+    assert_eq!(listable(&f).map(|t| t.1), Some(TitleSource::FirstMessage));
+    write(&r, &[said(TASKS_MESSAGE), said("write tests for the cache")]);
+    assert_eq!(read_codex(&r, None, "c1").best(), Some(("Write tests for the cache".into(), TitleSource::FirstMessage)));
+    // The person's own words after it, in the same message.
+    write(&r, &[said(&format!("{TASKS_MESSAGE} Start with the footer."))]);
+    assert_eq!(read_codex(&r, None, "c1").best(), Some(("Start with the footer".into(), TitleSource::FirstMessage)));
+    // Words about it are the person's.
+    write(&r, &[said("I allow this chat to take tasks from my orchestrator in Plyloft. Is that right?")]);
+    assert!(read_codex(&r, None, "c1").best().is_some());
+}
+
+/// Claude Code 2.1.358 wraps a paste, and titles the chat after it by itself.
+#[test]
+fn a_message_plyloft_wrote_names_no_claude_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let t = dir.path().join("t.jsonl");
+    let said = |text: String| json!({"type": "user", "message": {"role": "user", "content": text}});
+    let pasted = format!("\n\n<pasted_content id=\"5e36\">\n{TASKS_MESSAGE}\n</pasted_content id=\"5e36\">\n");
+    let title = json!({"type": "ai-title", "sessionId": "s", "aiTitle": "Listening for tasks"});
+    write(&t, &[said(pasted.clone()), title.clone()]);
+    assert_eq!(read_claude(&t).best(), None);
+    write(&t, &[said(pasted.clone()), title.clone(), said("fix the footer".into())]);
+    assert_eq!(read_claude(&t).best(), Some(("Fix the footer".into(), TitleSource::FirstMessage)));
+    // With the person's request in it, Claude's title is about that too.
+    write(&t, &[said(format!("{pasted} Then fix the footer.")), title.clone()]);
+    assert_eq!(read_claude(&t).best(), Some(("Listening for tasks".into(), TitleSource::Cli)));
+    // Any other paste is the person's.
+    write(&t, &[said("<pasted_content id=\"1\">\nan error log\n</pasted_content id=\"1\">".into()), title]);
+    assert_eq!(read_claude(&t).best(), Some(("Listening for tasks".into(), TitleSource::Cli)));
+}
+
+#[test]
+fn the_messages_plyloft_wrote_are_the_ones_connect_copies() {
+    let app = concat!(include_str!("../../src/lib/connectTeam.ts"), include_str!("../../src/components/connect/Panel.tsx"));
+    for (opens, ends) in crate::session_titles::PLYLOFT_MESSAGES {
+        assert!(app.contains(opens) && app.contains(ends), "{opens}");
+    }
+}
+
 #[test]
 fn a_live_claude_tile_takes_its_title_and_follows_a_clear_to_the_new_conversation() {
     let _serial = serial();
@@ -945,7 +1017,106 @@ fn reopen_offers_only_sessions_with_a_conversation_to_resume() {
 }
 
 #[test]
-fn only_the_last_quit_is_offered() {
+fn quitting_half_way_through_reopening_keeps_the_rest_on_offer() {
+    let _serial = serial();
+    reset_for_tests();
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = dir.path();
+    let start = |ws: &str, pty: &str, id: &str| record_start(cfg, ws, pty, SessionKind::Claude, "/p", Some(id.into())).unwrap();
+    for (pty, id) in [("p1", "one"), ("p2", "two"), ("p3", "three")] {
+        start("a", pty, id);
+    }
+    start("b", "p4", "four");
+    start("c", "p5", "five");
+    grid_fixture_opening_times(cfg, "a");
+    grid_order(cfg, "a", 1, ["p3", "p1", "p2"].map(String::from).to_vec());
+    mark_quit(cfg);
+    reset_for_tests();
+    let conv = |ws: &str| reopen_offer(cfg, ws).into_iter().filter_map(|s| s.row.cli_session_id).collect::<Vec<_>>();
+    assert_eq!(conv("a"), ["three", "one", "two"]);
+
+    // The next launch reopens one of "a" and one it closes again, puts "c"
+    // away, and quits.
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    start("a", "q1", "one");
+    grid_order(cfg, "a", 1, vec!["q1".into()]);
+    start("b", "q4", "four");
+    record_end("q4");
+    reopen_dismiss(cfg, "c").unwrap();
+    // One of "a" can't come back: that one alone.
+    let two = reopen_offer(cfg, "a").into_iter().find(|s| s.row.cli_session_id.as_deref() == Some("two")).unwrap().row.id;
+    assert!(reopen_dismiss_rows(cfg, "a", Some(&[two])).unwrap());
+    assert_eq!(mark_quit(cfg), 1, "only what ran is counted");
+    reset_for_tests();
+    assert_eq!(conv("a"), ["one", "three"]);
+    assert!(conv("b").is_empty(), "closed by the person");
+    assert!(conv("c").is_empty(), "put away");
+}
+
+/// Windows walk of 2026-12-25: a project's old offer and new sessions of its
+/// own at the same quit. The record joins them; only the window puts an offer
+/// away once a session opens there (`putAwayOnceWorking`, by
+/// `reopen_dismiss`).
+#[test]
+fn new_sessions_open_at_the_quit_join_the_projects_old_offer() {
+    let _serial = serial();
+    let (slot, other) = ("3f0c7f0e-8a51-4c55-9c5e-0d6a6f3b1a01", "3f0c7f0e-8a51-4c55-9c5e-0d6a6f3b1a02");
+    let codex: fn(&std::path::Path, &str, Option<&str>) = |cfg, pty, id| {
+        record_start(cfg, "a", pty, SessionKind::Codex, "/p", id.map(Into::into)).unwrap();
+    };
+    // What the second launch opens in "a", and what is offered after it.
+    type Opens<'a> = Box<dyn Fn(&std::path::Path) + 'a>;
+    let cases: Vec<(&str, Opens, Vec<Option<&str>>)> = vec![
+        // A shell has no row: for the record, as good as nothing.
+        ("a shell, or nothing", Box::new(|_| {}), vec![Some("old")]),
+        ("a Codex never identified", Box::new(|cfg| codex(cfg, other, None)), vec![Some("old")]),
+        ("a Codex with a conversation", Box::new(|cfg| codex(cfg, other, Some("new"))), vec![Some("new"), Some("old")]),
+        ("the same tile id again", Box::new(|cfg| codex(cfg, slot, None)), vec![Some("old")]),
+        ("one that ended by itself", Box::new(|cfg| { codex(cfg, other, Some("new")); record_end(other); }), vec![Some("old")]),
+        ("a new one, then the offer put away", Box::new(|cfg| { codex(cfg, other, None); reopen_dismiss(cfg, "a").unwrap(); }), vec![]),
+    ];
+    for (what, opens, expected) in cases {
+        reset_for_tests();
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path();
+        record_start(cfg, "a", slot, SessionKind::Claude, "/p", Some("old".into())).unwrap();
+        grid_order(cfg, "a", 1, vec![slot.into()]);
+        mark_quit(cfg);
+        reset_for_tests();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        opens(cfg);
+        grid_order(cfg, "a", 1, vec![slot.into(), other.into()]);
+        mark_quit(cfg);
+        reset_for_tests();
+        let offered: Vec<_> = reopen_offer(cfg, "a").into_iter().map(|s| s.row.cli_session_id).collect();
+        assert_eq!(offered.iter().map(Option::as_deref).collect::<Vec<_>>(), expected, "{what}");
+    }
+}
+
+#[test]
+fn an_unanswered_offer_ends_and_never_piles_up() {
+    let _serial = serial();
+    reset_for_tests();
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = dir.path();
+    for i in 0..CARRY_MAX + 5 {
+        record_start(cfg, "a", &format!("p{i}"), SessionKind::Claude, "/p", Some(format!("c{i}"))).unwrap();
+    }
+    record_start(cfg, "old", "o", SessionKind::Claude, "/p", Some("o".into())).unwrap();
+    mark_quit(cfg);
+    reset_for_tests();
+    let path = path_for(cfg, "old");
+    let mut file = load(&path).file;
+    file.sessions[0].ended_at = Some(now_ms() - CARRY_DAYS * DAY_MS - 1000);
+    crate::atomic::write_atomic_json(&path, &file).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    mark_quit(cfg);
+    assert_eq!(reopen_offer(cfg, "a").len(), CARRY_MAX);
+    assert!(reopen_offer(cfg, "old").is_empty());
+}
+
+#[test]
+fn what_nobody_answered_is_offered_after_the_next_quit_too() {
     let _serial = serial();
     reset_for_tests();
     let dir = tempfile::tempdir().unwrap();
@@ -954,13 +1125,13 @@ fn only_the_last_quit_is_offered() {
     mark_quit(cfg);
     reset_for_tests();
     assert_eq!(reopen_offer(cfg, "a").len(), 1);
-    // A later launch quits with nothing open in "a": what was open at the
-    // earlier quit is not offered as if it were the last one.
+    // 1.186.0: a later launch quits with "a" neither reopened nor put away:
+    // still offered. (Before, only what was open at the very last quit was.)
     std::thread::sleep(std::time::Duration::from_millis(2));
     record_start(cfg, "b", "pty-2", SessionKind::Codex, "/q", Some("two".into())).unwrap();
     mark_quit(cfg);
     reset_for_tests();
-    assert!(reopen_offer(cfg, "a").is_empty());
+    assert_eq!(reopen_offer(cfg, "a").len(), 1);
     assert_eq!(reopen_offer(cfg, "b").len(), 1);
     // An unreadable stamp is no quit at all.
     std::fs::write(cfg.join(LAST_QUIT_FILE), b"{ nope").unwrap();
@@ -2089,6 +2260,30 @@ fn claude_s_own_pid_is_the_pty_child_s_or_the_one_process_of_the_tile_that_is_cl
     assert_eq!(claude_session_pid(&sessions, root, &[root], cwd, None), Some(root), "no spawn known: as before");
     let _ = other.kill();
     let _ = other.wait();
+}
+
+/// Two Claude tiles at once in one folder share Claude's project folder too:
+/// each one's conversation is read by its own process, never by which file
+/// there was written last, so one's `/resume` or `/clear` is never the other's.
+#[test]
+fn two_claude_tiles_in_one_folder_each_keep_their_own_conversation() {
+    let claude = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let homes = CliHomes { claude: Some(claude.path().to_path_buf()), codex: None };
+    let spawn = chrono::Utc::now().timestamp_millis() - 60_000;
+    let cwd = folder.path().to_string_lossy().to_string();
+    let now_in = |pid: u32, id: &str| {
+        write(&claude.path().join(format!("sessions/{pid}.json")), &[json!({"pid": pid, "sessionId": id, "cwd": cwd, "startedAt": spawn + 500})]);
+        write(&claude.path().join("projects").join(claude_project_key(&cwd)).join(format!("{id}.jsonl")), &[json!({"type": "user"})]);
+    };
+    let current = |pid: u32| claude_current_session(&homes, None, Some(pid), folder.path(), Some(spawn));
+    let (one, two) = (u32::MAX - 5, u32::MAX - 6);
+    now_in(one, "first");
+    now_in(two, "second");
+    assert_eq!((current(one).as_deref(), current(two).as_deref()), (Some("first"), Some("second")));
+    // The second moves on: its file is the newest there, and still only its.
+    now_in(two, "third");
+    assert_eq!((current(one).as_deref(), current(two).as_deref()), (Some("first"), Some("third")));
 }
 
 /// Review S2-2 through the tile: a stale file under the PTY child's own pid

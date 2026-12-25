@@ -20,6 +20,7 @@ import { CBtn, Details, StatusLine } from "./ux";
 import { DeviceCode } from "./setup/DeviceCode";
 import { DEVICE_PAGE, OPEN_DEVICE_PAGE } from "../lib/signIn";
 import { pushErrorToast } from "../lib/errorToast";
+import { tellInputFull } from "../lib/ptyInputFull";
 
 /**
  * OB-3 — Setup's guided terminal (spec §7): Plyloft's words on top, a
@@ -230,8 +231,9 @@ function SetupTerminalPane({
       // Only the Enter gh's "Press Enter to open …" prompt waits for: one
       // typed earlier answered another question (Challenger P1).
       if (data.includes("\r") && waitsForEnter(recent)) onEnterRef.current?.();
-      ptyWrite(ptyId, enc.encode(data)).catch(() => {
-        // The run has ended; its terminal stays for reading.
+      ptyWrite(ptyId, enc.encode(data)).catch((error) => {
+        // Otherwise the run has ended; its terminal stays for reading.
+        tellInputFull(ptyId, error, data);
       });
     });
     const resize = () => {

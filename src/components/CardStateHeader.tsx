@@ -64,6 +64,8 @@ type Props = {
    *  "Read the review" — it opens the Review, where See the changes, Try it
    *  and Not right are. Never with `seeChanges` or `tryIt`. */
   checkFirst?: SecondaryAction;
+  /** 1.186.0: a press of its own, first of the actions (`CheckStartAnyway`). */
+  press?: ReactNode;
   /** 1.172.0 (C2; CP-19): a line under the actions, beside Ship it — the
    *  overlap with other cards. */
   chip?: ReactNode;
@@ -152,6 +154,7 @@ export const CardStateHeader = forwardRef<HTMLParagraphElement, Props>(
       tryIt,
       seeChanges,
       checkFirst,
+      press,
       chip,
       note,
       variants,
@@ -222,6 +225,7 @@ export const CardStateHeader = forwardRef<HTMLParagraphElement, Props>(
               )}
               {!error && (
             <>
+              {press}
               {checkFirst && (
                 <CBtn
                   tone="quiet"

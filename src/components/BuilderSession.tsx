@@ -1,3 +1,5 @@
+import { screenQuestion } from "../lib/questionText";
+import { registerQuestionReader } from "../store/questionReaders";
 import { terminalFailureLines } from "../lib/plainError";
 import { Icon } from "./ux";
 import { useEffect, useRef, useState } from "react";
@@ -57,6 +59,9 @@ import {
   forgetUnscannedKeys,
 } from "../store/builderStore";
 import { useBuilderContinueOn } from "../store/builderContinueOnActions";
+import { useDueMessages } from "../store/dueMessages";
+import { useKanban } from "../store/kanbanStore";
+import { cardInWorkspace } from "../lib/cardClaim";
 
 type Props = {
   workspaceId: string;
@@ -119,8 +124,9 @@ export function BuilderSession({ workspaceId, cardId, ptyId, vendor }: Props) {
   // session's end is the move's own: no "Session closed. Resume…" (the
   // card's line says "Closing…" / "Opening…").
   const moving = useBuilderContinueOn((s) => Boolean(s.byCard[cardId]?.working));
+  const due = useDueMessages(useKanban((s) => cardInWorkspace(s.byWorkspace, workspaceId, cardId))).length > 0;
   const holdNotice = useBuilder((s) =>
-    draftHoldNotice(s.byCard[cardId], Boolean(s.selfCheck[cardId] && s.selfCheck[cardId]?.deliveredAt == null)),
+    draftHoldNotice(s.byCard[cardId], due || Boolean(s.selfCheck[cardId] && s.selfCheck[cardId]?.deliveredAt == null)),
   );
 
   useEffect(() => {
@@ -205,6 +211,10 @@ export function BuilderSession({ workspaceId, cardId, ptyId, vendor }: Props) {
       () => {
         if (!cancelled) schedulePromptBoxScan();
       },
+    );
+
+    const unregisterQuestion = registerQuestionReader(`builder:${cardId}`, () =>
+      screenQuestion(vendor, scanTail(term.buffer.active, term.rows, term.rows).split("\n")),
     );
 
     let unlistenData: UnlistenFn | null = null;
@@ -460,6 +470,7 @@ export function BuilderSession({ workspaceId, cardId, ptyId, vendor }: Props) {
       cancelled = true;
       setBuilderObserved(cardId, false);
       unregisterScreen();
+      unregisterQuestion();
       if (promptBoxTimer) {
         clearTimeout(promptBoxTimer);
         // 1.174.5: no scan will read those keys; the last one read stands.

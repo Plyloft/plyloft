@@ -1285,7 +1285,7 @@ pub fn run_probe_locked(
                 &crate::codex_home::real_codex_home(),
             )
         });
-        proof = codex_auth_blocked_message(waiting).into();
+        proof = codex_auth_blocked_message(waiting).replace("codex login", crate::typed_command::codex_login());
     }
     let record = CapabilityRecord {
         schema_version: SCHEMA_VERSION,

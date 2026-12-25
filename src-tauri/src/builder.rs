@@ -1876,6 +1876,10 @@ pub fn start(
             // kept request for changes only (#378 P2-1); an approval has
             // nothing left to say to it. Resume keeps both as they were.
             undelivered_verdict: owed_verdict.clone(),
+            // A new session starts from the card as it is now; the person's
+            // own copy of a review stays theirs to send.
+            undelivered_checks: None,
+            copied_verdict: previous.as_ref().and_then(|b| b.copied_verdict),
             // CL-5: the card's review rounds outlive its sessions.
             review_rounds: previous.as_ref().map(|b| b.review_rounds.clone()).unwrap_or_default(),
             chosen_model: chosen.clone(),
@@ -3821,6 +3825,10 @@ fn record_snapshot(builder: &mut BuilderState, sha: &str, at: i64) -> (BuildSnap
     }
     kept.reverse();
     builder.snapshots = kept;
+    // 1.186.0: newer work: the last checks' result is about the old one.
+    if builder.snapshots.last().is_none_or(|s| s.sha != sha) {
+        builder.undelivered_checks = None;
+    }
     match builder.snapshots.iter().position(|s| s.sha == sha) {
         Some(i) if i + 1 == builder.snapshots.len() => {
             (builder.snapshots[i].clone(), SnapshotRecord::Unchanged)
@@ -4828,6 +4836,7 @@ pub fn record_shipped_unreviewed(
             // Builder nothing. Left standing, an approve would be offered on
             // the Ship step and injected into a later session.
             b.undelivered_verdict = None;
+            b.undelivered_checks = None;
         }
         Ok(())
     });
@@ -7044,6 +7053,8 @@ mod tests {
             waiting_review: None,
             handed_over: None,
             undelivered_verdict: None,
+            undelivered_checks: None,
+            copied_verdict: None,
             review_rounds: Vec::new(),
             chosen_model: None,
             claude_session_id: None,
@@ -7214,7 +7225,7 @@ mod tests {
         card.verify_history.push(entry(VerifyStatus::Failed, &tree_a));
         assert!(require_verified_snapshot(&card, wt, false).unwrap_err().contains("failed"));
         card.verify_history.push(entry(VerifyStatus::Passed, &tree_a));
-        assert!(require_verified_snapshot(&card, wt, true).unwrap_err().contains("still running"));
+        assert!(require_verified_snapshot(&card, wt, true).unwrap_err().contains("waiting or running"));
         assert_eq!(require_verified_snapshot(&card, wt, false), Ok(()));
     }
 

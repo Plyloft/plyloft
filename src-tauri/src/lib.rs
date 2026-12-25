@@ -3,6 +3,7 @@ mod app_nap;
 mod platform;
 mod legacy_install;
 mod microphone;
+mod terminal_reports;
 mod thumbnail;
 mod notification_access;
 mod dictation;
@@ -18,6 +19,8 @@ mod card_claim;
 // 1.173.0 (D1): where a project goes live (Railway, GitHub checks), read only.
 mod deploy_map;
 mod card_execution;
+mod card_github_line;
+mod check_memory;
 mod check_queue;
 mod checks_consent;
 mod skill_asks;
@@ -71,6 +74,7 @@ mod installed_self_check;
 mod intake;
 mod builder;
 mod builder_box;
+mod typed_command;
 mod typed_box;
 mod typed_prompt;
 mod builder_screens;
@@ -98,6 +102,7 @@ mod kept_copy;
 mod later_requests;
 mod line_comments;
 mod knowledge_migrate;
+mod issue_attempt;
 mod issue_edit;
 mod issue_text;
 mod fix_round;
@@ -173,6 +178,9 @@ mod pr_status;
 mod proposals;
 mod prompts;
 mod pty;
+mod pty_commands;
+mod pty_io;
+mod pty_typed;
 mod pty_tile_id;
 mod pty_writer;
 mod publish_filter;
@@ -246,6 +254,9 @@ mod swarms;
 mod templates;
 mod trash;
 mod try_session;
+mod held_messages;
+mod settings_recovery;
+mod undelivered_checks;
 mod unreadable_notices;
 #[cfg(test)]
 mod team_gate_allowed_ipc_tests;
@@ -263,6 +274,7 @@ mod team_free_tests;
 mod test_env;
 mod verify;
 mod verify_logs;
+mod while_away;
 mod watcher;
 mod watchdog;
 #[cfg(windows)]
@@ -472,6 +484,12 @@ fn run_exit_cleanup(app_handle: &tauri::AppHandle, why: &str) {
     let releases = ship::finish_releases_before_exit();
     if releases > 0 {
         log::warn!("exit: {releases} release(s) still in their local half after the wait");
+    }
+    // A card's issue being made or edited gets a moment to land, and no
+    // other goes; one that is cut below is looked for by the next Sync.
+    let cards = card_github_line::finish_before_exit();
+    if cards > 0 {
+        log::warn!("exit: {cards} card(s) still on their way to GitHub after the wait");
     }
     // Card starts / Sync run `git fetch origin` in its own process
     // group (so a timeout can kill ssh/upload-pack too); nothing else
@@ -1367,6 +1385,8 @@ pub fn run() {
             coordination_registry.set_app_handle(app.handle().clone());
             app.state::<pty::PtyRegistry>()
                 .set_coordination(coordination_registry.clone());
+            app.state::<pty::PtyRegistry>()
+                .follow_cards(connect::proposals::read_board(app.handle()));
             app.manage(coordination_registry);
             let reviewer_capabilities =
                 review_capabilities::ReviewerCapabilityRegistry::new(config_dir.clone())
@@ -1900,7 +1920,8 @@ pub fn run() {
 
             // Card checks: the line they wait in, and each card's recent
             // results.
-            let checks = check_queue::CheckQueue::new(initial_settings.card_checks_at_once());
+            let checks =
+                check_queue::CheckQueue::watching(initial_settings.card_checks_at_once(), check_memory::Watch::system());
             checks.tell_window(app.handle().clone());
             app.manage(verify::VerifyRegistry::on(checks.clone()));
             app.manage(checks);
@@ -2137,7 +2158,8 @@ pub fn run() {
             log::info!("startup: setup took {} ms", setup_started.elapsed().as_millis());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        // `pty_write` and `pty_resize` are taken by `in_order`.
+        .invoke_handler(pty_commands::in_order(tauri::generate_handler![
             app_quit,
             quit_listening,
             quit_not_listening,
@@ -2286,6 +2308,8 @@ pub fn run() {
             chat::chat_attachment_remove,
             compare::compare_tile_answer,
             connect::connect_control,
+            connect::facts::connect_team_facts,
+            connect::proposals::connect_cards_create,
             compare::compare_prepare_paste,
             plan_exchange::plan_exchange_start,
             plan_exchange::plan_exchange_get,
@@ -2306,8 +2330,6 @@ pub fn run() {
             commands::coordination_status,
             commands::coordination_handoff_recent,
             commands::pty_spawn,
-            commands::pty_write,
-            commands::pty_resize,
             commands::pty_kill,
             commands::pty_session_lightness,
             commands::pty_console_host,
@@ -2397,6 +2419,7 @@ pub fn run() {
             watchdog::watchdog_status,
             watchdog::machine_cpu_percent,
             check_queue::check_queue_status,
+            check_queue::check_start_anyway,
             program_folders::program_folders_check,
             setting_check::setting_check,
             commands::files_order_get,
@@ -2519,6 +2542,7 @@ pub fn run() {
             commands::inbox_mark_seen,
             commands::inbox_mark_all_seen,
             commands::activity_feed,
+            while_away::while_away_cards,
             commands::workspace_set_kanban_sync_mode,
             commands::kanban_github_push_local,
             commands::kanban_get_card,
@@ -2767,6 +2791,13 @@ pub fn run() {
             commands::builder_review_again,
             commands::builder_review_retry,
             commands::builder_verdict_delivered,
+            undelivered_checks::builder_checks_delivered,
+            undelivered_checks::builder_checks_typing,
+            undelivered_checks::builder_verdict_copied,
+            settings_recovery::settings_recovered,
+            held_messages::held_messages_load,
+            held_messages::held_messages_save,
+            held_messages::held_messages_projects,
             commands::builder_close,
             commands::builder_session_ended,
             commands::session_skill_drift,
@@ -2807,7 +2838,7 @@ pub fn run() {
             commands::intake_ended_cards,
             commands::card_plan_challenge_set,
             commands::card_plan_challenge_clear,
-        ])
+        ]))
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } => match window.label() {
                 "main" => {

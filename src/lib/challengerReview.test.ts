@@ -920,7 +920,7 @@ function builderCard(r: BuilderReview): KanbanCard {
   // real timers, and that a session that ends leaves it standing.
   assert.match(
     store,
-    /record: \(delivery\) => \{[\s\S]{0,600}?scheduleVerdictAck\(cardId, verdictDeps\(workspaceId, cardId\), verdictAckTimers\);/,
+    /record: \(delivery\) => \{[\s\S]{0,800}?scheduleVerdictAck\(cardId, verdictDeps\(workspaceId, cardId\), verdictAckTimers\);/,
   );
   assert.match(store, /setTimeout\([\s\S]{0,200}?fire\(\);/);
   // Owner-side review: detach does NOT cancel the booked acknowledgement —

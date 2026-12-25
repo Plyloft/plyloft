@@ -5,9 +5,9 @@ import { QuitGuardSheet } from "../components/QuitGuardSheet";
 import { useEditor } from "../store/editorStore";
 import { useTiles } from "../store/tileStore";
 import { useSettings } from "../store/settingsStore";
-import { confirmQuit } from "../store/quitGuardStore";
+import { acknowledgeWorkingForQuit, confirmQuit, peekQuitAsks } from "../store/quitGuardStore";
 import { useKanban } from "../store/kanbanStore";
-import { pollSessionBlocks, useBuilder } from "../store/builderStore";
+import { pollSessionBlocks, setBuilderObserved, useBuilder } from "../store/builderStore";
 import { act, renderUi, screen, tauri, waitFor, within } from "./render";
 
 const fixtures = {
@@ -174,6 +174,48 @@ describe("the quit guard", () => {
     );
   }
 
+  // 1.186.0 (Windows walk): a Builder at its prompt with letters in its box,
+  // a message for it waiting, nothing at work.
+  const oneMessageWaits = () => {
+    const now = Date.now();
+    act(() => {
+      setBuilderObserved("k1", true);
+      useBuilder.setState({
+        byCard: { k1: { workspaceId: "w1", ptyId: "p1", vendor: "claude", startedAt: now - 60_000, lastOutputAt: now - 30_000, promptBoxIdle: true, turnIdleSettled: true, pending: ["[Plyloft] again"] } },
+      } as never);
+    });
+  };
+  const noMessage = () =>
+    act(() => {
+      setBuilderObserved("k1", false);
+      useBuilder.setState({ byCard: {} });
+    });
+
+  it("asks when only a message waits, and says so", async () => {
+    renderUi(<QuitGuardSheet />, { fixtures });
+    oneMessageWaits();
+    await askQuit();
+    const sheet = await screen.findByRole("dialog");
+    expect(tauri().callsOf("quit_ack")[0].args).toEqual({ generation: 1, ask: true });
+    expect(sheet.textContent).toContain("Nothing is running, so nothing stops.");
+    expect(sheet.textContent).toContain("1 message from Plyloft hasn't reached its Builder yet.");
+    expect(within(sheet).queryByRole("checkbox")).toBeNull();
+    act(() => within(sheet).getByRole("button", { name: "Cancel" }).click());
+    await waitFor(() => expect(tauri().callsOf("quit_answer")[0].args).toEqual({ choice: "stay" }));
+    noMessage();
+  });
+
+  it("asks once: not again for the messages the Windows close sheet or the update's sheet said", async () => {
+    renderUi(<QuitGuardSheet />, { fixtures });
+    oneMessageWaits();
+    acknowledgeWorkingForQuit();
+    expect(peekQuitAsks()).toBe(false);
+    await expect(confirmQuit("quit")).resolves.toBe(true);
+    await expect(confirmQuit("update", { messagesSaid: 1 })).resolves.toBe(true);
+    expect(peekQuitAsks()).toBe(true);
+    noMessage();
+  });
+
   it("a pull request Plyloft merges itself never makes the quit ask", async () => {
     plyloftMergePending();
     try {
@@ -321,7 +363,7 @@ describe("the quit guard", () => {
         },
       }));
     });
-    expect(await within(sheet).findByText("Nothing is running, so nothing stops.", {}, { timeout: 2_500 })).toBeTruthy();
+    expect(await within(sheet).findByText("No AI work or checks are running. Commands in your terminals will stop.", {}, { timeout: 2_500 })).toBeTruthy();
     expect(within(sheet).queryByText(/is working/)).toBeNull();
     expect(within(sheet).queryByRole("checkbox")).toBeNull();
     // Never by itself: no answer until the press.

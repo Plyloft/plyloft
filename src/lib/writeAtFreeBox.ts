@@ -37,6 +37,7 @@ const AGAIN_MS = 60;
 const SHOWN_SETTLED_MS = 1_000;
 
 export function boxFree(seen: BuilderBoxRead, shown: string | null, now: number): boolean {
+  if (seen.typedUnseen || seen.unread) return false;
   const own = promptBoxState(seen.vendor, seen.rows);
   if (own === "asking") return false;
   const live = shown === null || shown.trim() === "" ? null : promptBoxState(seen.vendor, shown.split("\n"));
@@ -45,9 +46,10 @@ export function boxFree(seen: BuilderBoxRead, shown: string | null, now: number)
   return live === "free" && (seen.lastOutputAt === null || now - seen.lastOutputAt >= SHOWN_SETTLED_MS);
 }
 
-/** No free box, though nothing says why: no question, no turn running. */
+/** No free box, though nothing says why: no question, no turn running, no
+ *  keys of the person's on their way there. */
 export function boxUnproven(seen: BuilderBoxRead, shown: string | null, now: number): boolean {
-  if (boxFree(seen, shown, now)) return false;
+  if (seen.typedUnseen || boxFree(seen, shown, now)) return false;
   return [seen.rows, ...(shown ? [shown.split("\n")] : [])].every(
     (rows) => promptBoxState(seen.vendor, rows) !== "asking" && !turnRunningMatcherFor(seen.vendor)(settledTail(rows, 20).join("\n")),
   );
@@ -62,7 +64,7 @@ export async function writeWhen(
   for (let i = 0; i < TRIES; i++) {
     if (i > 0) await deps.sleep(AGAIN_MS);
     const seen = await deps.read();
-    if (!seen || deps.held() || !ok(seen, deps.shown())) return false;
+    if (!seen || seen.typedUnseen || seen.unread || deps.held() || !ok(seen, deps.shown())) return false;
     if (await deps.write(seen.rows, data)) return true;
   }
   return false;

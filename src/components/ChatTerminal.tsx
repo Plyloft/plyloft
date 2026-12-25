@@ -4,6 +4,7 @@ import { Terminal as XTerm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { chatScreen, onPtyData, onPtyExit, ptyWrite, type ChatScreenSnapshot } from "../ipc";
+import { tellInputFull } from "../lib/ptyInputFull";
 import { PLAN_VIEW_ONLY } from "../lib/planExchangeView";
 import { useColorScheme } from "../hooks/useColorScheme";
 import { useSettings } from "../store/settingsStore";
@@ -143,8 +144,9 @@ export function ChatTerminal({
         setAttach("live");
         if (!readOnly) {
           dataDisposable = term.onData((data) => {
-            ptyWrite(ptyId, enc.encode(data)).catch(() => {
-              // The session ended meanwhile: its exit says so.
+            ptyWrite(ptyId, enc.encode(data)).catch((e) => {
+              // Otherwise the session ended meanwhile: its exit says so.
+              tellInputFull(ptyId, e, data);
             });
           });
         }

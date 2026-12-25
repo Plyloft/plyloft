@@ -412,6 +412,7 @@ fn dependency_doctor_blocking(
     facts.latest = latest.join().unwrap_or_default();
     report.railway = railway.join().unwrap_or_default();
     crate::doctor::apply_latest(&mut report, &env, &facts);
+    crate::typed_command::apply(&mut report, env.claude_path.as_deref(), env.codex_path.as_deref(), cfg!(windows));
     // Microphone: a status read only — it never opens the device or prompts.
     report.microphone = crate::microphone::status().map(crate::doctor::microphone_status);
     // #47: whisper.cpp and the selected dictation model. File checks only;
@@ -1726,9 +1727,9 @@ pub fn terminal_grid_order(
 
 /// QoL 1.168 (D11): the offer was taken or put away; it isn't made again.
 #[tauri::command(async)]
-pub fn terminal_reopen_dismiss(app: tauri::AppHandle, workspace_id: String) -> Result<(), String> {
+pub fn terminal_reopen_dismiss(app: tauri::AppHandle, workspace_id: String, rows: Option<Vec<String>>) -> Result<(), String> {
     let config_dir = app.path().app_config_dir().map_err(|e| format!("config dir: {e}"))?;
-    crate::terminal_sessions::reopen_dismiss(&config_dir, &workspace_id).map(|_| ())
+    crate::terminal_sessions::reopen_dismiss_rows(&config_dir, &workspace_id, rows.as_deref()).map(|_| ())
 }
 
 /// QoL 1.168 (block 4, D6): a path printed in a terminal tile, as Code opens
@@ -1974,8 +1975,8 @@ pub async fn stop_card_try_sessions(
 /// Plan with two AIs (§6): a plan lane's hidden Claude terminal is
 /// view-only — the member's keys never reach it (they could run `!`
 /// commands or `/clear` under the driver). Refused here, in the IPC only:
-/// the driver's own pastes and Esc go through `PtySessions::write`.
-fn refuse_plan_pty(app: &tauri::AppHandle, id: &str) -> Result<(), String> {
+/// the driver's own pastes and Esc go through `PtySessions::post`.
+pub(crate) fn refuse_plan_pty<R: tauri::Runtime>(app: &tauri::AppHandle<R>, id: &str) -> Result<(), String> {
     match app.try_state::<crate::chat::ChatRegistry>() {
         Some(chats) if chats.is_plan_pty(id) => Err(PLAN_PTY_VIEW_ONLY.into()),
         _ => Ok(()),
@@ -1983,18 +1984,6 @@ fn refuse_plan_pty(app: &tauri::AppHandle, id: &str) -> Result<(), String> {
 }
 
 pub(crate) const PLAN_PTY_VIEW_ONLY: &str = "This terminal is view-only.";
-
-#[tauri::command]
-pub fn pty_write(
-    app: tauri::AppHandle,
-    registry: State<'_, PtyRegistry>,
-    id: String,
-    data: Vec<u8>,
-    automatic_rename: Option<bool>,
-) -> Result<(), String> {
-    refuse_plan_pty(&app, &id)?;
-    registry.write_input(&id, &data, automatic_rename.unwrap_or(false))
-}
 
 /// #47: a shell tile's prompt is idle — the shell itself holds the
 /// terminal's foreground and its line editor is editing the prompt (not a
@@ -2060,18 +2049,6 @@ pub fn pty_prompt_state(
     id: String,
 ) -> Result<Option<crate::pty::ShellPromptState>, String> {
     registry.shell_prompt_state(&id)
-}
-
-#[tauri::command]
-pub fn pty_resize(
-    app: tauri::AppHandle,
-    registry: State<'_, PtyRegistry>,
-    id: String,
-    cols: u16,
-    rows: u16,
-) -> Result<(), String> {
-    refuse_plan_pty(&app, &id)?;
-    registry.resize(&id, cols, rows)
 }
 
 /// 1.168.1 (#6, Windows): the light/dark a live Claude session Plyloft
@@ -2155,6 +2132,10 @@ pub fn workspace_delete(
     rounds.forget_workspace(&id);
     // Its Connect links kept for the next launch.
     ptys.connect.forget_workspace(&id);
+    // Plyloft's messages its cards' sessions never took.
+    if let Err(e) = crate::held_messages::forget_workspace(&store.config_dir, &id) {
+        log::warn!("held messages: cleanup for deleted workspace {id} failed: {e}");
+    }
     // Its card chats: sessions ended, records, attachments and chat folders
     // removed (on a thread of their own; nothing is stored for it again).
     let _ = chats.forget_workspace(&id);
@@ -3639,59 +3620,59 @@ pub fn kanban_load(
 /// never blocks creation. On success stamps the issue number and clears
 /// `sync_pending`; on failure (offline / `gh` error) flags `sync_pending` so
 /// the next reconcile/Sync retries the create.
-fn gh_sync_card_create(
+/// `patience`: how long a Sync of the board may keep it waiting. Returns the
+/// card as its issue was made from, `None` when none was made here.
+pub(crate) fn gh_sync_card_create(
     store: &KanbanStore,
     repo: &str,
     workspace_id: &str,
     card: &KanbanCard,
-) {
+    patience: std::time::Duration,
+) -> Option<KanbanCard> {
     // GH #81: a migration of local cards must not see this card between its
-    // save and its issue number.
-    // This runs on the main thread (a synchronous command): never wait out a
-    // migration, which holds the lock for a whole batch of `gh` calls. While
-    // one runs the card is left to Sync (`sync_pending`), which creates its
-    // issue under the lock — unless the migration already did.
+    // save and its issue number. A migration holds the lock for a whole
+    // batch of `gh` calls: past `patience` the card is left to Sync
+    // (`sync_pending`), which creates its issue under the lock — unless the
+    // migration already did.
     let lock = crate::github_sync::board_pass_lock(workspace_id);
-    let _pass = match lock.try_lock() {
-        Ok(guard) => guard,
-        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
-        Err(std::sync::TryLockError::WouldBlock) => {
-            let _ = store.set_github_sync(workspace_id, &card.id, None, Some(true), None);
-            return;
+    let until = std::time::Instant::now() + patience;
+    let _pass = loop {
+        match lock.try_lock() {
+            Ok(guard) => break guard,
+            Err(std::sync::TryLockError::Poisoned(p)) => break p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(std::sync::TryLockError::WouldBlock) => {
+                let _ = store.set_github_sync(workspace_id, &card.id, None, Some(true), None);
+                return None;
+            }
         }
     };
     // The card was saved before this lock: a migration may have given it an
     // issue meanwhile. Read it again and create nothing if so.
     let card = match store.get_card(workspace_id, &card.id) {
-        Ok(current) if current.gh_issue_number.is_some() => return,
+        Ok(current) if current.gh_issue_number.is_some() => return None,
         Ok(current) => current,
         Err(e) => {
             log::warn!("github_sync: card '{}' vanished before its issue: {e}", card.id);
-            return;
+            return None;
         }
     };
-    let card = &card;
     let body = crate::github::build_issue_body(
         card.notes.as_deref(),
         card.knowledge.as_deref(),
         card.gh_raw_remainder.as_deref(),
     );
-    // GH #204 review 2: this runs on the main thread — the create is its only
-    // wait; a timed-out one is left to Sync (`sync_pending`), which looks for
-    // the issue on its worker before creating again.
-    match crate::github::issue_create_without_waiting(repo, &card.id, &card.title, &body) {
-        Ok(number) => {
-            let _ = store.set_github_sync(
-                workspace_id,
-                &card.id,
-                Some(Some(number)),
-                Some(false),
-                None,
-            );
-        }
+    // GH #204 review 2: a timed-out create is left to Sync (`sync_pending`),
+    // which looks for the issue before creating again.
+    match crate::issue_attempt::create(store, repo, workspace_id, &card, &body, crate::github::LookFor::OnSync) {
+        // An edit made while it was created stays pending.
+        Ok(number) => crate::github_sync::settle_pushed(store, repo, workspace_id, &card, number).then_some(card),
         Err(e) => {
             log::warn!("github_sync: issue_create for card '{}' failed: {e}", card.id);
             let _ = store.set_github_sync(workspace_id, &card.id, None, Some(true), None);
+            None
         }
     }
 }
@@ -3840,14 +3821,8 @@ pub fn kanban_card_create<R: tauri::Runtime>(
     stamp_new_card(&mut card, &settings.snapshot());
     let created = store.create_card(&workspace_id, card)?;
     // v1.57.0 (3b): mirror to a GitHub issue when the board is GH-backed.
-    if let Some(repo) = workspace_github_target(&workspaces, &workspace_id) {
-        // OB-7b: the workspace's GitHub account for its issue calls.
-        let _github = crate::github_account::enter_for_workspace(&workspaces, &workspace_id);
-        gh_sync_card_create(&store, &repo, &workspace_id, &created);
-        gh_push_area_label_soon(&app, &workspace_id, &created.id);
-    }
+    crate::card_github_line::made(&app, &store, &created);
     crate::kanban::emit_kanban_changed(&app, &workspace_id);
-    // Re-read so the FE gets the stamped gh_issue_number / sync_pending.
     store.get_card(&workspace_id, &created.id)
 }
 
@@ -3878,11 +3853,7 @@ pub fn kanban_card_follow_up<R: tauri::Runtime>(
     // 1.173.0 (B3): a follow-up stays in the shipped card's area.
     card.area = store.get_card(&workspace_id, &original_card_id).ok().and_then(|o| crate::card_area::inherited_area(&o));
     let created = store.create_follow_up(&workspace_id, &original_card_id, card)?;
-    if let Some(repo) = workspace_github_target(&workspaces, &workspace_id) {
-        let _github = crate::github_account::enter_for_workspace(&workspaces, &workspace_id);
-        gh_sync_card_create(&store, &repo, &workspace_id, &created);
-        gh_push_area_label_soon(&app, &workspace_id, &created.id);
-    }
+    crate::card_github_line::made(&app, &store, &created);
     crate::kanban::emit_kanban_changed(&app, &workspace_id);
     store.get_card(&workspace_id, &created.id)
 }
@@ -4560,6 +4531,7 @@ pub async fn kanban_card_delete(
     worktree: Option<WorktreeChoice>,
 ) -> Result<CardDeleteOutcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        crate::card_github_line::settle(Some(&app), &workspace_id, &card_id);
         // Held across the snapshot and the row removal, not just the
         // cleanup: a Builder start or resume admitted in between would
         // spawn into the folder this is about to take away.
@@ -4652,6 +4624,7 @@ pub async fn kanban_card_delete_github(
     worktree: Option<WorktreeChoice>,
 ) -> Result<CardDeleteOutcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        crate::card_github_line::settle(Some(&app), &workspace_id, &card_id);
         // v1.85.0: closing the backing issue is a GitHub write — gated. The
         // unlicensed escape is flip-to-local, then plain delete.
         team_gate(&app.state::<crate::license::LicenseStore>())?;
@@ -4782,15 +4755,9 @@ pub fn kanban_card_patch<R: tauri::Runtime>(
     // 1.175.0 (D3): the card as it was, so only what this edit touched is written.
     let before = store.get_card(&workspace_id, &card_id)?;
     let updated = store.patch_card(&workspace_id, &card_id, patch, email)?;
-    if touched_body || touched_column {
-        if let Some(repo) = workspace_github_target(&workspaces, &workspace_id) {
-            // OB-7b: the workspace's GitHub account for its issue calls.
-            let _github = crate::github_account::enter_for_workspace(&workspaces, &workspace_id);
-            gh_sync_card_edit(&store, &repo, &workspace_id, Some(&before), &updated, touched_body, touched_column);
-        }
-    }
+    crate::card_github_line::edited(&app, &store, before, &updated, touched_body, touched_column);
     crate::kanban::emit_kanban_changed(&app, &workspace_id);
-    // Re-read so the FE sees any `sync_pending` flag set by the hook.
+    // With its `sync_pending`: GitHub has it later (`kanban://changed`).
     store.get_card(&workspace_id, &card_id)
 }
 
@@ -5278,6 +5245,7 @@ pub async fn kanban_card_claim(
     confirmed: Option<bool>,
 ) -> Result<ClaimOutcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        crate::card_github_line::settle(Some(&app), &workspace_id, &card_id);
         let outcome = claim_card(
             &app.state::<KanbanStore>(),
             &app.state::<WorkspaceStore>(),
@@ -5306,6 +5274,7 @@ pub async fn kanban_card_claim_state(
     card_id: String,
 ) -> Result<ClaimOutcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        crate::card_github_line::settle(Some(&app), &workspace_id, &card_id);
         let store = app.state::<KanbanStore>();
         let before = store.get_card(&workspace_id, &card_id)?;
         let outcome = claim_card(
@@ -5338,6 +5307,7 @@ pub async fn kanban_card_device_claim(
     take_over: Option<bool>,
 ) -> Result<KanbanCard, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        crate::card_github_line::settle(Some(&app), &workspace_id, &card_id);
         let store = app.state::<KanbanStore>();
         let how = if take_over.unwrap_or(false) {
             crate::device_claim::ClaimHere::TakeOver
@@ -5424,11 +5394,7 @@ pub fn kanban_card_use_issue_remainder<R: tauri::Runtime>(
     team_gate_github_card_write(&workspaces, &license, &workspace_id, true)?;
     let email = settings.snapshot().identity.user_email;
     let (before, updated) = (store.get_card(&workspace_id, &card_id)?, store.adopt_gh_remainder(&workspace_id, &card_id, email)?);
-    if let Some(repo) = workspace_github_target(&workspaces, &workspace_id) {
-        // OB-7b: the workspace's GitHub account for its issue calls.
-        let _github = crate::github_account::enter_for_workspace(&workspaces, &workspace_id);
-        gh_sync_card_edit(&store, &repo, &workspace_id, Some(&before), &updated, true, false);
-    }
+    crate::card_github_line::edited(&app, &store, before, &updated, true, false);
     crate::kanban::emit_kanban_changed(&app, &workspace_id);
     // Re-read so the FE sees any `sync_pending` flag set by the hook.
     store.get_card(&workspace_id, &card_id)
@@ -9093,7 +9059,7 @@ pub(crate) fn make_skill_card<R: tauri::Runtime>(
     // start. A failed label push stays `gh_labels_pending` for Sync.
     if let Some(repo) = workspace_github_target(&workspaces, workspace_id) {
         let _github = crate::github_account::enter_for_workspace(&workspaces, workspace_id);
-        gh_sync_card_create(&kanban, &repo, workspace_id, &created);
+        gh_sync_card_create(&kanban, &repo, workspace_id, &created, std::time::Duration::ZERO);
         if let Some(number) = kanban.get_card(workspace_id, &created.id).ok().and_then(|c| c.gh_issue_number) {
             crate::github_sync::push_status_labels(&kanban, &repo, workspace_id, &created.id, number);
         }
@@ -9946,7 +9912,7 @@ fn make_link_card<R: tauri::Runtime>(
     };
     if let Some(repo) = workspace_github_target(&workspaces, workspace_id) {
         let _github = crate::github_account::enter_for_workspace(&workspaces, workspace_id);
-        gh_sync_card_create(&kanban, &repo, workspace_id, &created);
+        gh_sync_card_create(&kanban, &repo, workspace_id, &created, std::time::Duration::ZERO);
     }
     crate::kanban::emit_kanban_changed(app, workspace_id);
     Ok(SkillsLinked { card: kanban.get_card(workspace_id, &created.id)?, skipped })
@@ -10504,7 +10470,7 @@ fn inbox_team_clone(settings: &SettingsStore, config_dir: &Path) -> Option<PathB
 /// disclosure home. Cross-workspace runs/swarms/ships/verify + cost, windowed
 /// 4 weeks. Pure view; no persisted state, no seen markers (it's history, not
 /// notifications). Absorbs the retired SwarmTab grid.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn activity_feed(
     workspaces: State<'_, WorkspaceStore>,
     kanban: State<'_, KanbanStore>,
@@ -12259,7 +12225,7 @@ pub async fn copy_make_card(
                 let store = app.state::<KanbanStore>();
                 let workspaces = app.state::<WorkspaceStore>();
                 let _github = crate::github_account::enter_for_workspace(&workspaces, &workspace_id);
-                gh_sync_card_create(&store, &repo, &workspace_id, &made.card);
+                gh_sync_card_create(&store, &repo, &workspace_id, &made.card, std::time::Duration::ZERO);
                 gh_push_area_label_soon(&app, &workspace_id, &made.card.id);
                 let card = store.get_card(&workspace_id, &made.card.id).unwrap_or_else(|_| made.card.clone());
                 CopyMadeCard { card, ..made }
@@ -13991,7 +13957,7 @@ fn push_follow_up_brief(store: &KanbanStore, repo: &str, workspace_id: &str, car
         Ok(_) => {
             let mine = crate::device_claim::this_id_for(repo);
             let _ = store.set_gh_claim(workspace_id, card_id, claim, mine.as_deref());
-            if let Err(e) = crate::github_sync::stamp_pushed(store, workspace_id, &uploaded, number) {
+            if let Err(e) = crate::github_sync::stamp_pushed(store, repo, workspace_id, &uploaded, number) {
                 log::warn!("ship: could not acknowledge the follow-up card's issue update: {e}");
             }
         }
@@ -14299,7 +14265,7 @@ fn card_ship_with_follow_up_blocking(
     let settings_now = app.state::<SettingsStore>().snapshot();
     let sync_create = |c: &KanbanCard| {
         if let Some(repo) = &repo {
-            gh_sync_card_create(&kanban, repo, &workspace_id, c);
+            gh_sync_card_create(&kanban, repo, &workspace_id, c, std::time::Duration::ZERO);
             // C1: the follow-up keeps the card's area, and its label.
             gh_push_area_label_soon(&app, &workspace_id, &c.id);
         }
@@ -15983,6 +15949,7 @@ pub async fn kanban_card_archive(
     // and the worktree prune are one step, and a Ship holds this lock from its
     // checks to its tag, so an archive never trashes a worktree mid-merge.
     tauri::async_runtime::spawn_blocking(move || {
+        crate::card_github_line::settle((auto != Some(true)).then_some(&app), &workspace_id, &card_id);
         let archived = {
             let _start = CARD_START_LOCK.lock().unwrap_or_else(|p| p.into_inner());
             kanban_card_archive_locked(
@@ -23436,7 +23403,7 @@ mod tests {
         );
 
         use crate::kanban::VerifyStatus::{Failed, Passed};
-        assert!(crate::verify::require_verified_commit(&sha, &tree, true, &[]).unwrap_err().contains("still running"));
+        assert!(crate::verify::require_verified_commit(&sha, &tree, true, &[]).unwrap_err().contains("waiting or running"));
         assert!(crate::verify::require_verified_commit(&sha, &tree, false, &[]).unwrap_err().contains("has not run"));
         assert!(crate::verify::require_verified_commit(&sha, &tree, false, &[verify_entry(Failed, &tree)])
             .unwrap_err()
@@ -23559,7 +23526,7 @@ mod tests {
         let mut ordinary = card.clone();
         ordinary.kind = None;
         assert!(super::ship_decision(&ordinary, wt, false).unwrap_err().contains("has not run"));
-        assert!(super::ship_decision(&card, wt, true).unwrap_err().contains("still running"));
+        assert!(super::ship_decision(&card, wt, true).unwrap_err().contains("waiting or running"));
         // A hand edit beyond the skill, committed: Verify again.
         std::fs::write(wt.join("README.md"), "by hand\n").unwrap();
         crate::worktrees::commit_pending_in_worktree(wt, "hand edit").unwrap();
@@ -24240,7 +24207,7 @@ mod card_claim_tests {
             .unwrap();
         github::take_test_gh_invocations();
         github::set_test_gh_responses(Vec::new());
-        super::gh_sync_card_create(&b.store, "o/r", &b.ws, &stale);
+        super::gh_sync_card_create(&b.store, "o/r", &b.ws, &stale, std::time::Duration::ZERO);
         let calls = github::take_test_gh_invocations();
         github::clear_test_gh_responses();
         assert!(calls.is_empty(), "{calls:?}");
@@ -24268,7 +24235,7 @@ mod card_claim_tests {
         let held = lock.lock().unwrap();
         github::take_test_gh_invocations();
         github::set_test_gh_responses(Vec::new());
-        super::gh_sync_card_create(&b.store, "o/r", &b.ws, &card);
+        super::gh_sync_card_create(&b.store, "o/r", &b.ws, &card, std::time::Duration::ZERO);
         drop(held);
         let calls = github::take_test_gh_invocations();
         github::clear_test_gh_responses();

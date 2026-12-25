@@ -1451,6 +1451,14 @@ not the box, however long it has been still.
 - The card's chat (`chat.rs`): `composer_idle` and `typed_box::
   claude_box_shown`.
 - Tiles: Compare's `deliveryGate`, and `cliRename.ts` for `/rename`.
+- A box that looks empty may only be undrawn: a program that isn't reading
+  hasn't shown the letters it was given. The queue refuses Plyloft's own words
+  until something was drawn after them (`pty_typed.rs`), but
+  what is drawn first may be something else: read the box through
+  `PtyRegistry::look`, which says whether an empty box is one (`known`) and
+  whether the text in it is the person's (`typed`), and treat `PTY_BUSY` as
+  "not now". The window's own scan never decides that what was typed is gone
+  (`builderStore::readBox`).
 - Closing a session types nothing: its writer comes from `pty_writer::writer`,
   never from portable-pty's `take_writer`, whose unix writer sends a newline
   and an end-of-file when dropped (a test scans the sources for it). What ends

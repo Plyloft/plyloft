@@ -33,6 +33,7 @@ fn no_session_writer_is_made_anywhere_else() {
 #[cfg(unix)]
 mod unix {
     use crate::pty::{PtyRegistry, PtySession};
+    use crate::pty_io::{InputKind, PtyWriter};
     use crate::pty_writer::writer;
     use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
     use std::io::{Read, Write};
@@ -83,8 +84,8 @@ mod unix {
             while matches!(reader.read(&mut buf), Ok(n) if n > 0) {}
         });
         let session = PtySession {
-            writer: writer(master.as_ref()).unwrap(),
-            master,
+            writer: writer(master.as_ref()).unwrap().into(),
+            master: master.into(),
             killer: child.clone_killer(),
             activity: None,
             process_id: Some(pid),
@@ -172,8 +173,8 @@ mod unix {
         let first = register(&registry, "tile", spawn("/bin/cat", &[]));
         let ((master, mut child), got) = recorder(dir.path());
         let session = PtySession {
-            writer: writer(master.as_ref()).unwrap(),
-            master,
+            writer: writer(master.as_ref()).unwrap().into(),
+            master: master.into(),
             killer: child.clone_killer(),
             activity: None,
             process_id: child.process_id(),
@@ -185,6 +186,84 @@ mod unix {
         assert!(!gone(first), "the live one with that id stays");
         registry.kill("tile").unwrap();
         until("the live one is gone", || gone(first));
+    }
+
+    /// Closed with 1 MiB on its way into a program that isn't reading yet and
+    /// outlives the hangup: when it reads, there is nothing, not even what the
+    /// system already held. The signals end it.
+    #[test]
+    fn what_still_waits_at_the_close_never_arrives() {
+        for quit in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let registry = PtyRegistry::default();
+            let (up, got) = (dir.path().join("up"), dir.path().join("got"));
+            let script = format!(
+                "trap '' HUP; stty raw -echo; : > '{}'; sleep 0.6; exec dd bs=1 of='{}' 2>/dev/null",
+                up.display(),
+                got.display()
+            );
+            let pid = register(&registry, "tile", spawn("/bin/sh", &["-c", &script]));
+            until("the program is up", || up.exists());
+            let mut waiting = vec![b'x'; 1024 * 1024 - 1];
+            waiting.push(b'\r');
+            registry.queue_input("tile", waiting, InputKind::Typed, false, Box::new(|_| {})).unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+            if quit {
+                registry.kill_all();
+            } else {
+                registry.kill("tile").unwrap();
+            }
+            until("the process is gone", || gone(pid));
+            // `got` is there: it did come to read.
+            assert_eq!(std::fs::read(&got).unwrap().len(), 0, "quit: {quit}");
+        }
+    }
+
+    /// Dropped while its thread waits for room, or before its first write,
+    /// the writer leaves no descriptor open.
+    #[test]
+    fn a_dropped_queue_closes_its_descriptor() {
+        let dir = tempfile::tempdir().unwrap();
+        let up = dir.path().join("up");
+        let script = format!("stty raw -echo; : > '{}'; exec sleep 25", up.display());
+        let (master, mut child) = spawn("/bin/sh", &["-c", &script]);
+        until("the program is up", || up.exists());
+        let before = open_descriptors_of(master.as_ref());
+        for size in [1024 * 1024, 0] {
+            let queue: PtyWriter = writer(master.as_ref()).unwrap().into();
+            assert_ne!(open_descriptors_of(master.as_ref()), before);
+            if size > 0 {
+                queue.input().push(vec![b'x'; size], InputKind::Typed, Box::new(|_| {}), Box::new(|_| {})).unwrap();
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            drop(queue);
+            let since = Instant::now();
+            until("its descriptor is closed", || open_descriptors_of(master.as_ref()) == before);
+            assert!(since.elapsed() < Duration::from_secs(1), "{:?}", since.elapsed());
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    /// Whole and in order into a program that reads, however slowly it takes it.
+    #[test]
+    fn a_long_paste_arrives_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let (up, got) = (dir.path().join("up"), dir.path().join("got"));
+        let script = format!("stty raw -echo; : > '{}'; exec cat > '{}'", up.display(), got.display());
+        let (master, mut child) = spawn("/bin/sh", &["-c", &script]);
+        until("the program is up", || up.exists());
+        std::thread::sleep(Duration::from_millis(200));
+        let sent: Vec<u8> = (0..1024 * 1024).map(|n: usize| b'a' + (n / 7 % 26) as u8).collect();
+        let since = Instant::now();
+        // Kept until it all arrived: dropped, it drops what is still unread.
+        let mut input = writer(master.as_ref()).unwrap();
+        input.write_all(&sent).unwrap();
+        println!("MEASURE 1 MiB written in {:?}", since.elapsed());
+        until("it all arrives", || std::fs::metadata(&got).is_ok_and(|m| m.len() as usize >= sent.len()));
+        assert!(std::fs::read(&got).unwrap() == sent);
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     #[test]

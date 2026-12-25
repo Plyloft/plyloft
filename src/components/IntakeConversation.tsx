@@ -15,6 +15,7 @@ import { TypedPromptNotice } from "./WaitingMessage";
 import { useColorScheme } from "../hooks/useColorScheme";
 import { useSettings } from "../store/settingsStore";
 import { followScreenReader, followTerminalReading, installTerminalHostKeys } from "./terminalReading";
+import { tellInputFull } from "../lib/ptyInputFull";
 import { xtermThemeFor } from "../lib/xtermTheme";
 import { installWideChars, WIDE_CHAR_OPTIONS } from "../lib/xtermUnicode";
 import { watchContentScroll } from "../lib/screenChange";
@@ -200,6 +201,7 @@ export function IntakeConversation({
         const enc = new TextEncoder();
         dataDisposable = term.onData((data) => {
           ptyWrite(ptyId, enc.encode(data)).catch((e) => {
+            if (tellInputFull(ptyId, e, data)) return;
             // Most common cause: PTY already gone (post-conclude). Don't spam.
             console.warn("intake ptyWrite failed:", e);
           });

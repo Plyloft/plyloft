@@ -45,7 +45,43 @@ export interface Edge {
   tasksTo?: string | null;
 }
 
+/** Who else worked in a folder. `sameAs` are chats of this room. */
+export interface SharedFolder {
+  sharingKnown: boolean;
+  sameAs: string[];
+  others: number;
+}
+
+/** What Plyloft read with git in the folder a chat was opened in, now. */
+export interface ChatFacts extends SharedFolder {
+  folder: string;
+  /** Null: not known. */
+  git: boolean | null;
+  branch: string | null;
+  commit: string | null;
+  /** Files not committed yet. */
+  changed: number | null;
+}
+
+/** The same folder, compared with what it was when the chat got the task. */
+export interface TaskFacts extends SharedFolder {
+  folder: string;
+  branch: string | null;
+  commit: string | null;
+  change: "none" | "seen" | "unknown";
+  files: number | null;
+}
+
+export interface TeamFacts {
+  chats: Record<string, ChatFacts>;
+  tasks: Record<string, TaskFacts>;
+}
+
 export interface Item {
+  /** Read by Plyloft when the chat reported the end of a task. */
+  facts?: TaskFacts | null;
+  /** When the chat took the task. */
+  receivedAt?: number | null;
   topic?: string | null;
   reason?: string | null;
   evidence?: { rule: Requirement; state: "pending" | "verified" | "failed" | "different" | "unknown"; checked: number }[];
@@ -76,9 +112,13 @@ export interface RestoreOffer {
   target?: { id: string } | null;
   id: string;
   source: string;
-  /** The source was an orchestrator or a link carried tasks. Not restored. */
-  team?: boolean;
-  links: { requirements?: Requirement[]; id: string; counterpart: string; outgoing: boolean; both: boolean; topic: string }[];
+  /** The source was the orchestrator, and the role typed for it. Restored
+   *  only with the press that says so. */
+  orchestrator?: boolean;
+  role?: string | null;
+  links: { requirements?: Requirement[]; id: string; counterpart: string; outgoing: boolean; both: boolean; topic: string;
+    /** Who took tasks: the other chat, or the one that moved. */
+    tasks?: "counterpart" | "chat" | null }[];
 }
 
 /** The links saved before the last quit, while the person decides. */
@@ -110,7 +150,39 @@ export interface ConnectState {
   nodes: Peer[];
   edges: Edge[];
   items: Item[];
+  proposals?: Proposal[];
+  lost?: LostProposal[];
 }
+
+/** Cards an orchestrator proposes. Untrusted text, kept in memory only. */
+export interface Proposal {
+  id: string;
+  from: string;
+  at: number;
+  /** open: waits for the person. creating: Create was pressed. */
+  stage: "open" | "creating" | "decided";
+  /** Hidden characters were taken out of the text. */
+  cleaned: boolean;
+  cards: { id: string; title: string; text: string; area: string | null; created: boolean }[];
+}
+
+/** A proposal that went away with its chat before the person decided. */
+export interface LostProposal {
+  id: string;
+  from: string;
+  name: string | null;
+  provider: string;
+  at: number;
+  /** The ones that weren't created. */
+  cards: number;
+  /** The chat is still there, but Plyloft can't verify it any more. */
+  unverified: boolean;
+}
+
+export type ProposedCard = { id: string; title: string; text: string; area: string | null };
+/** The board the sheet was opened on. The backend creates on no other. */
+export type ProposalBoard = { mode: "local" | "githubIssues"; repo: string | null };
+export type ProposalOutcome = { created: string[]; failed: { id: string; reason: string } | null; /** Issues still on their way to GitHub. */ following: number; /** Issues the next Sync makes. */ waiting: number };
 
 export type StateBeat = { op: "states"; states: Record<string, ChatState> };
 
@@ -120,12 +192,12 @@ export type ConnectAction =
   | { op: "role"; id: string; role: string | null }
   | { op: "retireCodex"; id: string; pty: string }
   | { op: "rememberLinks"; pty: string; to: string | null }
-  | { op: "restoreLinks"; id: string; target: string }
+  | { op: "restoreLinks"; id: string; target: string; team?: boolean }
   | { op: "dismissRestore"; id: string }
   | { op: "standby"; id: string; enabled: boolean }
   | { op: "wake"; id: string; enabled: boolean }
   | { op: "orchestrate"; id: string; topic: string; links: { id: string; tasks: boolean }[] }
-  | { op: "stopOrchestrating"; id: string }
+  | { op: "stopOrchestrating" | "dismissProposal"; id: string }
   | { op: "restoreTeam" | "dismissTeam" }
   | { op: "enable"; enabled: boolean }
   | { op: "trial"; id: string; version: string }
@@ -156,6 +228,12 @@ export function connectControl(workspaceId: string, action: ConnectAction | Stat
   return invoke<ConnectState | null>("connect_control", { workspaceId, action, version });
 }
 
+/** Folders read off the window's thread. Asked only while a team is shown. */
+export const connectTeamFacts = (workspaceId: string) => invoke<TeamFacts>("connect_team_facts", { workspaceId });
+
+/** The person's press. */
+export const connectCardsCreate = (workspaceId: string, proposal: string, cards: ProposedCard[], board: ProposalBoard) =>
+  invoke<ProposalOutcome>("connect_cards_create", { workspaceId, proposal, cards, board });
 
 export function linkPaused(state: ConnectState, edge: Edge) {
   return state.paused || edge.paused ||

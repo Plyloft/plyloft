@@ -235,12 +235,16 @@ export function foldScan(
      *  with no status row and no turn running, it is a redraw, as inside the
      *  window. A turn running still counts. */
     settling?: boolean;
-    /** The tile was not Ready when its latest redraw window opened. Its
+    /** The tile was not Ready when its latest redraw window opened, or has
+     *  shown a live status row since (a turn that started inside it). Its
      *  output goes on through the window: a changed screen counts there too,
      *  or a turn that only streams text (Codex: no status row, its box drawn)
      *  reads quiet for the whole window and, with a second refit in it (the
      *  Compare bar's reason row), Ready for a moment and "Working · 0s" again. */
     working?: boolean;
+    /** 1.186.0: a new Claude conversation nothing was sent to, its box empty
+     *  (`freshClaude.ts`): what moves above the box is its welcome. */
+    welcome?: boolean;
   },
 ): ScanMemory {
   const statusChangedAt =
@@ -267,6 +271,7 @@ export function foldScan(
   const redraw = (scan.rebaselining || settled) && scan.status === null && scan.running !== true;
   const idle = redraw && raw !== true ? memory.lastVerdict : raw;
   const changed =
+    scan.welcome !== true &&
     memory.lastSignature !== null &&
     scan.signature !== memory.lastSignature &&
     (!scan.rebaselining || scan.working === true);

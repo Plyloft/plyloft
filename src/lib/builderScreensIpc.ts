@@ -21,6 +21,9 @@ export type BuilderSessionScreen = {
   /** 1.176.3: when the rows above its composer last changed (ms), as the
    *  backend's reads saw it. */
   contentChangedAt?: number | null;
+  /** 1.186.0: the read after which that content was really seen to change
+   *  (never a first read, nor one after a long gap); null: not seen yet. */
+  contentChangedAfter?: number | null;
 };
 
 /** Every live Builder session but those in `observed` (their keys). */

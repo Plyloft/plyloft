@@ -72,10 +72,34 @@ async function main() {
     sizes.push(before === dims());
   }
 
+  // The renderer WebGL's dispose leaves behind, made while the Terminals are
+  // `display: none` (another workspace opened on its Board): how wide a row
+  // is when they come back, against one drawn in view.
+  const rowWidth = (term) => {
+    const range = document.createRange();
+    range.selectNodeContents([...term.element.querySelectorAll(".xterm-rows > div")].find((d) => d.textContent.includes("WIDE")));
+    return Math.round(range.getBoundingClientRect().width);
+  };
+  const [shown, away] = a.el.classList.contains("hidden") ? [b, a] : [a, b];
+  await new Promise((r) => shown.term.write("\x1b[H\x1b[2JWIDE ".padEnd(60, "x"), r));
+  await wait(100);
+  const stage = document.querySelector(".stage");
+  const letters = { inView: rowWidth(shown.term) };
+  shown.el.classList.add("hidden");
+  away.el.classList.remove("hidden");
+  stage.style.display = "none";
+  shown.term._core._renderService.setRenderer(shown.term._core._createRenderer());
+  await wait(200);
+  stage.style.display = "";
+  away.el.classList.add("hidden");
+  shown.el.classList.remove("hidden");
+  window.HiddenDraw?.drawShown(shown.term);
+  letters.back = rowWidth(shown.term);
+
   // A pane that changes size at every task: how many times the size observer
   // answers per frame (at most once: nothing to coalesce).
-  const pane = a.el.firstElementChild;
-  const seen = a.observed;
+  const pane = shown.el.firstElementChild;
+  const seen = shown.observed;
   let frames = 0, steps = 0, on = true;
   const count = () => { frames += 1; if (on) requestAnimationFrame(count); };
   requestAnimationFrame(count);
@@ -83,6 +107,6 @@ async function main() {
   while (performance.now() < end) { steps += 1; pane.style.marginRight = `${steps % 97}px`; await wait(1); }
   on = false;
 
-  post({ name: "hiddenDraw", rowsDrawn, staleFrames, sameSizeAfterSwitch: sizes.every(Boolean), sizeObserver: { steps, frames, calls: a.observed - seen } });
+  post({ name: "hiddenDraw", rowsDrawn, staleFrames, sameSizeAfterSwitch: sizes.every(Boolean), rowWidth: letters, sizeObserver: { steps, frames, calls: shown.observed - seen } });
 }
 main().catch((e) => post({ name: "hiddenDraw", error: String(e && e.stack || e) }));

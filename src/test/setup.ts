@@ -262,6 +262,10 @@ beforeEach(() => {
     // 1.175.0 (R3): the window asks once at launch whether the project list
     // couldn't be read — it could, unless a test says otherwise.
     project_list_notice: null,
+    // 1.186.0: every setting read; no message left from another run.
+    settings_recovered: null,
+    held_messages_load: [],
+    held_messages_save: null,
     project_list_trouble: null,
     // 1.175.0 F2: Setup's solo/team deduction asks GitHub once step 3 is
     // behind — nothing found, unless a test says otherwise.
@@ -295,6 +299,7 @@ beforeEach(() => {
     // gives some.
     machine_cpu_percent: null,
     check_queue_status: { running: [], waiting: 0 },
+    check_start_anyway: true,
     verify_list_inflight: [],
     watchdog_status: { startedAt: 0, episodes: [], lines: [], previousRun: null },
     // 1.179.0 (C1): AI and models' Claude accounts — Main alone unless a

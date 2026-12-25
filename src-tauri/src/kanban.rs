@@ -594,7 +594,7 @@ pub struct BuilderState {
     /// a rule the human typed. Local to this card, bounded
     /// (`CORRECTION_TEXTS_MAX` entries of at most `CORRECTION_TEXT_MAX`
     /// bytes). Empty on cards recorded before it.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::terminal_reports::clean_list")]
     pub correction_texts: Vec<String>,
     /// GH #104 walk (B3): how each changes-requested round ended, as the human
     /// or the Builder settled it — the pushback accepted, or the code changed
@@ -636,6 +636,15 @@ pub struct BuilderState {
     /// review replaces it). None otherwise, and on cards recorded before it.
     #[serde(default)]
     pub undelivered_verdict: Option<UndeliveredVerdict>,
+    /// 1.186.0: the last checks' result, until the Builder heard it
+    /// (`undelivered_checks.rs`). Left out of the file while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undelivered_checks: Option<crate::undelivered_checks::UndeliveredChecks>,
+    /// 1.186.0: `BuilderReview.at` of the review the person copied to send
+    /// themselves: Plyloft doesn't send that one, after a restart either.
+    /// Another review's `at` makes it moot. Left out of the file while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied_verdict: Option<i64>,
     /// CL-5: every review round the ledger folded for this card, oldest
     /// first — what Activity lists as "Round 2 · Codex · nothing blocking".
     /// Kept on the card because the reviewer records are capped across all
@@ -852,7 +861,8 @@ pub struct RequestDecision {
 impl BuilderState {
     /// GH #104 walk (B3): keep the words of one counted correction, bounded.
     pub fn remember_correction(&mut self, text: &str) {
-        let text = text.trim();
+        let text = crate::terminal_reports::without_reports(text);
+        let text = text.as_str();
         if text.is_empty() {
             return;
         }
@@ -1543,6 +1553,10 @@ pub struct KanbanCard {
     /// The pull still applies to the card. `false` on every legacy card.
     #[serde(default)]
     pub gh_labels_pending: bool,
+    /// 1.186.0: the card's issue was being made (`issue_attempt`): GitHub may
+    /// have it though the card has no number. `None` on every card before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gh_create_attempt: Option<crate::issue_attempt::CreateAttempt>,
     /// 1.175.0 (B3): the association with the repository of who opened the
     /// card's issue, as GitHub names it (`OWNER`, `MEMBER`, `COLLABORATOR`,
     /// `CONTRIBUTOR`, `NONE`, …), from the last read that said it. Anything
@@ -1969,6 +1983,7 @@ impl KanbanCard {
             gh_claim_here: false,
             gh_claim_lost_to: None,
             gh_labels_pending: false,
+            gh_create_attempt: None,
             gh_last_read: None,
             edit_conflicts: Vec::new(),
             unassign_pending: false,
@@ -6100,6 +6115,7 @@ mod tests {
             gh_claim_here: false,
             gh_claim_lost_to: None,
             gh_labels_pending: false,
+            gh_create_attempt: None,
             gh_last_read: None,
             edit_conflicts: Vec::new(),
             unassign_pending: false,
@@ -11117,6 +11133,29 @@ mod tests {
         assert!(builder.review_decisions.is_empty());
         assert_eq!(builder.changes_requested_count, 3, "and nothing beside it is lost");
         assert_eq!(builder.snapshots.len(), 1);
+    }
+
+    /// 1.186.0 (Windows walk): a click in the terminal left its mouse report,
+    /// without its escape, before the words. Not kept any more, and what a
+    /// board already holds is cleaned when read.
+    #[test]
+    fn a_terminals_reports_are_not_a_corrections_words() {
+        let mut builder: BuilderState = serde_json::from_value(serde_json::json!({
+            "vendor": "claude", "startedAt": 0, "snapshots": [], "userCorrections": 4,
+            "correctionTexts": [
+                "<35;47;16M<0;47;16M<0;47;16mReply only with MELA",
+                "<35;47;16M<0;47;16M",
+                "<0;1;1Muse a < b; c > d<65;3;4M here",
+                "<35;47;16M<35;4…"
+            ]
+        }))
+        .unwrap();
+        assert_eq!(builder.correction_texts, ["Reply only with MELA", "use a < b; c > d here"]);
+        assert_eq!(builder.user_corrections, 4);
+        builder.remember_correction("\u{1b}[<35;47;16M\u{1b}[200~use calcTriple\u{1b}[201~\u{1b}[I");
+        assert_eq!(builder.correction_texts.last().unwrap(), "use calcTriple");
+        builder.remember_correction("<0;47;16M");
+        assert_eq!(builder.correction_texts.len(), 3);
     }
 
     /// GH #104 walk (B3): the corrections' words are kept bounded — the last

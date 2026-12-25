@@ -118,6 +118,9 @@ describe("F7: Turn on in line", () => {
     // The try starts: Now's primary is another press now.
     view.rerender(note(card({ prAutoFix: true }), "open-builder"));
     expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+    // Also while the card's checks run on the fix.
+    view.rerender(<CardNowNote card={card({ prAutoFix: true })} actionId={null} noPullRequestWords={null} onlyHere={false} />);
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
     // The try ended (its fix pushed: GitHub has another head): the line goes.
     view.rerender(note(card({ prAutoFix: true, pr: { number: 8, state: "open", checks: "pending", headSha: "bbb", checkedAt: 3 } as never }), "open-builder"));
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();

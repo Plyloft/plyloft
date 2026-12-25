@@ -76,8 +76,13 @@ import { effectiveCenterMode, useUi } from "../store/uiStore";
 import { MAIN_ACCOUNT_ID } from "../lib/claudeAccountNames";
 import { usagePromptClear, weeklyUsageWatcher } from "../lib/claudeWeeklyUsage";
 import { useClaudeAccounts } from "../store/claudeAccountsStore";
+import { screenQuestion } from "../lib/questionText";
+import { registerQuestionReader } from "../store/questionReaders";
 import { codexResumePickerOpen, codexScreenFacts, liveScreenFacts, noteTileInput, registerTileScreen, registerTileSelection, screenShape } from "../lib/tileScreen";
+import { questionRecheck } from "../lib/questionGone";
+import type { TileQuestion } from "../lib/tileStatusLine";
 import { inputRowCells } from "../lib/inputRow";
+import { welcomeOnly } from "../lib/freshClaude";
 import { renameMayType } from "../lib/renameGate";
 import { DictationController } from "../lib/dictationController";
 import {
@@ -109,6 +114,8 @@ import {
 } from "../lib/screenChange";
 import { isWindows } from "../lib/platform";
 import { drawShown, holdHiddenDraws } from "../lib/hiddenDraw";
+import { tellInputFull } from "../lib/ptyInputFull";
+import { fitGrid, gridFor } from "../lib/gpuGrid";
 import { gridSender } from "../lib/builderResize";
 import { guardPty, isPtyClosing, type GuardedPty } from "../lib/ptyGone";
 import { handleAltArrowKey, handleTerminalClipboardKey, terminalKeyAction } from "../lib/terminalKeys";
@@ -215,6 +222,9 @@ function logDictationRefusal(message: string, rows: readonly string[]): void {
   logInfo(`${message}\n${body}`).catch(() => {});
 }
 
+/** Whether WebGL loaded the last time a tile asked: a new tile's grid. */
+let webglWorks = true;
+
 export function Terminal({
   cmd,
   args = [],
@@ -268,6 +278,8 @@ export function Terminal({
   // renderer's cells, stayed until a layout change: the 2026-10-20 Mac walk's
   // first shell tile got 120 columns where 125 fit, ~40 px short.
   const refitOnRendererChange = useRef<(() => void) | null>(null);
+  // Its grid is WebGL's also while the DOM renderer draws it (lib/gpuGrid).
+  const gpu = useRef(webglWorks);
   // QoL 1.168 (D3): Settings › Scrollback, on open tiles too — xterm takes
   // a new scrollback live (a smaller one drops the oldest lines).
   const scrollbackLines = useSettings((s) => s.settings.terminals.scrollbackLines);
@@ -354,7 +366,7 @@ export function Terminal({
     // reading panel beside the tiles). A tile only: it knows its workspace
     // and folder.
     const links = workspaceId && cwd ? installTerminalLinks(term, () => ({ workspaceId, cwd })) : null;
-    fit.fit();
+    fitGrid(term, fit, gpu.current);
     setTermInst(term);
 
     // v1.63.0: batch term.write behind rAF (+ hidden-window fallback) so
@@ -613,6 +625,8 @@ export function Terminal({
     };
     // 1.177.0 Compare: the screen now, read on demand (never stored).
     let lastDataStamp = 0;
+    /** 1.186.0: something went into this conversation since it opened. */
+    let sentSinceSpawn = false;
     keepCompareClocks();
     const unsubCompare = compareClocks ? useCompare.subscribe(keepCompareClocks) : null;
     const unregisterScreen =
@@ -635,6 +649,7 @@ export function Terminal({
           }, () => (lastDataStamp > 0 ? lastDataStamp : null), () => {
             // Round 8 (review M2): the member's text written straight to the PTY.
             lastInputAt = Date.now();
+            sentSinceSpawn = true;
           })
         : null;
     // 1.181.0 Compare (item 11): the text the member selected in this tile,
@@ -642,6 +657,8 @@ export function Terminal({
     // here).
     const unregisterSelection =
       screenTileId && vendor ? registerTileSelection(screenTileId, () => (term.hasSelection() ? term.getSelection() : "")) : null;
+    const unregisterQuestion =
+      screenTileId && vendor ? registerQuestionReader(`tile:${screenTileId}`, () => screenQuestion(vendor, screenRows(term))) : null;
     const statusCheck = vendor === "codex" ? codexStatusCheck() : null;
     const PROMPT_BOX_SETTLE_MS = 700;
     const PROMPT_BOX_TAIL_ROWS = 20;
@@ -656,6 +673,14 @@ export function Terminal({
       if (before !== tile?.codexChange) notifyCodexChange(id);
       // The start screen has no menu over it: `/new`'s own picker is gone.
       if (f.start && tile?.menuInView) useTiles.getState().markMenu(id, false);
+    };
+    /** A question or a numbered menu on these rows (Codex's /status panel, a
+     *  menu too, is told apart by the settled scan). */
+    const menuDrawn = (visibleRows: string[]): boolean => {
+      if (!vendor) return false;
+      const tail = settledTail(visibleRows, PROMPT_BOX_TAIL_ROWS).join("\n");
+      return decisionMatcherFor(vendor)(tail) || choiceMenuInView(vendor, tail)
+        || (vendor === "codex" && codexResumePickerOpen(visibleRows));
     };
     const schedulePromptBoxScan = (delay = PROMPT_BOX_SETTLE_MS) => {
       if (promptBoxTimer) clearTimeout(promptBoxTimer);
@@ -681,9 +706,7 @@ export function Terminal({
         // may read "Your turn"), kept on the tile for the relay bar's line.
         if (vendor) {
           const localStatus = vendor === "codex" && codexStatusPanel(visibleRows.join("\n"));
-          const menu = localStatus || decisionMatcherFor(vendor)(tail) || choiceMenuInView(vendor, tail)
-            || (vendor === "codex" && codexResumePickerOpen(visibleRows));
-          useTiles.getState().markMenu(ptyId, menu, localStatus);
+          useTiles.getState().markMenu(ptyId, localStatus || menuDrawn(visibleRows), localStatus);
         }
         // 1.177.0 Compare: a Codex tile whose buffer is back at its start
         // screen after a turn was on it started a new conversation (`/new`).
@@ -806,7 +829,8 @@ export function Terminal({
     /** When this tile last refitted while its header read Ready: its late
      *  repaint settles (B3 walk). 0: never, or it was working. */
     let refitAt = 0;
-    /** The header didn't read Ready when the last redraw window opened. */
+    /** The header didn't read Ready when the last redraw window opened, or
+     *  a live status row was drawn since. */
     let workingAtRedraw = false;
     const openRebaseline = () => {
       const now = Date.now();
@@ -814,6 +838,23 @@ export function Terminal({
       workingAtRedraw = scanMemory.lastVerdict === false || now - scanMemory.activityAt < READY_QUIET_MS;
       rebaselineUntil = now + RESIZE_REBASELINE_MS;
     };
+    /** On the rows of the last re-read, a menu of any kind. */
+    let menuOnRows = true;
+    const recheckQuestion = questionRecheck<TileQuestion>({
+      shown: () => (ptyId ? useTiles.getState().getTileByPtyId(ptyId)?.question ?? null : null),
+      read: async (screen) => {
+        const visibleRows = screenRows(term);
+        menuOnRows = menuDrawn(visibleRows) || (vendor === "codex" && codexStatusPanel(visibleRows.join("\n")));
+        const decision = vendor != null && decisionMatcherFor(vendor)(screen.split("\n").slice(-PROMPT_BOX_TAIL_ROWS).join("\n"));
+        return (await tileScreenBlock(screen)) ?? (decision ? { kind: "decision" } : null);
+      },
+      set: (now) => {
+        if (!ptyId || cancelled) return;
+        useTiles.getState().markQuestion(ptyId, now?.kind ?? null, now?.resetsAt ?? null);
+        // Its menu went with it, unless another is drawn.
+        if (!now && !menuOnRows) useTiles.getState().markMenu(ptyId, false);
+      },
+    });
     const scanReadiness = async () => {
       const id = ptyId;
       if (!id || !readinessKind) return;
@@ -830,6 +871,7 @@ export function Terminal({
       let waiting = false;
       let background = false;
       let running = false;
+      let welcome = false;
       if (readinessKind === "shell") {
         const state = await ptyPromptState(id).catch(() => null);
         if (seq !== readinessSeq || ptyId !== id) return;
@@ -847,7 +889,10 @@ export function Terminal({
         // Codex 0.180.0 keeps moving dots around a new conversation's box:
         // the settled scan may never run there, and the old links must close.
         if (readinessKind === "codex") noteCodexScreen(id);
+        // Nor would it see that a question was answered.
+        recheckQuestion(() => settledTail(visibleRows, 40).join("\n"));
         ({ idle, status, signature, waiting, background, running } = probe);
+        welcome = welcomeOnly({ kind: readinessKind, resumed: resumesConversation(readinessKind, args), sent: sentSinceSpawn, rows: visibleRows, cells: readinessKind === "claude" ? inputRowCells(term, "claude") : null });
       }
       const scannedAt = Date.now();
       scanMemory = foldScan(scanMemory, {
@@ -865,12 +910,15 @@ export function Terminal({
         }),
         settling: refitAt > 0 && scannedAt < refitAt + RESIZE_SETTLE_MS,
         working: workingAtRedraw,
+        welcome,
         now: scannedAt,
         // B3: a Claude or Codex screen's verdict, not output quiet — but a
         // turn it shows running still counts its output.
         screen: readinessKind !== "shell",
         running,
       });
+      // A turn that starts inside the window: its text counts there too.
+      if (status !== null && scanMemory.lastVerdict === false) workingAtRedraw = true;
       const verdict = scanMemory.lastVerdict ?? null;
       useTiles.getState().markReadiness(id, readinessKind, {
         lastOutputAt: scanMemory.activityAt,
@@ -1053,7 +1101,7 @@ export function Terminal({
         // and the grid's reflow must not reach a gone session (lib/ptyGone).
         // A size the PTY has already isn't sent again (`lib/builderResize`).
         const sendGrid = gridSender((cols, rows) => ptyResize(ptyId ?? wantedId, cols, rows), spawned);
-        if (ptyId) pty = guardPty(ptyId, { write: ptyWrite, resize: (_id, cols, rows) => sendGrid(cols, rows) });
+        if (ptyId) pty = guardPty(ptyId, { write: ptyWrite, refused: tellInputFull, resize: (_id, cols, rows) => sendGrid(cols, rows) });
         if (onPtyId && ptyId) onPtyId(ptyId);
         // GH #70: a shell already idle at its prompt is judged by the
         // foreground probe, whatever it printed (now never lost: R7).
@@ -1090,6 +1138,7 @@ export function Terminal({
             // nothing (`read -s answer; sleep 30`), so the scan cannot wait
             // for output.
             if (input.submitted) {
+              sentSinceSpawn = true;
               scheduleReadinessScan();
               // QoL 1.168 (D7): a turn starts with the member's own line.
               if (ptyId) {
@@ -1122,7 +1171,7 @@ export function Terminal({
             // or working tile keeps counting.
             refitAt = workingAtRedraw ? 0 : Date.now();
             const before = [term.cols, term.rows];
-            fit.fit();
+            fitGrid(term, fit, gpu.current);
             if (term.cols !== before[0] || term.rows !== before[1]) sizeChangedAt = Date.now();
             pty?.resize(term.cols, term.rows);
           } catch {
@@ -1135,7 +1184,7 @@ export function Terminal({
           // actually changes; same columns, nothing is sent).
           refitOnRendererChange.current = () => {
             const before = [term.cols, term.rows];
-            const dims = fit.proposeDimensions();
+            const dims = gridFor(term, fit, gpu.current);
             if (!dims || (dims.cols === before[0] && dims.rows === before[1])) return;
             refit();
           };
@@ -1179,6 +1228,7 @@ export function Terminal({
       dictation?.dispose();
       unregisterScreen?.();
       unregisterSelection?.();
+      unregisterQuestion?.();
       unsubCompare?.();
       term.textarea?.removeEventListener("blur", onDictationBlur);
       if (promptBoxTimer) clearTimeout(promptBoxTimer);
@@ -1246,18 +1296,22 @@ export function Terminal({
             // ignore
           }
           addon = null;
-          // Back on the DOM renderer, whose cells can be wider.
+          // Back on the DOM renderer until WebGL loads again: its cells.
+          gpu.current = false;
           refitOnRendererChange.current?.();
         });
         term.loadAddon(candidate);
         addon = candidate;
+        gpu.current = webglWorks = true;
         // Not on the dispose below (a workspace switched away): the tile is
         // hidden then, and a PTY resize there would make every switch redraw
         // the shell or TUI twice. Coming back reloads WebGL, the same cells.
         refitOnRendererChange.current?.();
       } catch {
-        // WebGL unavailable — DOM renderer is always correct.
+        // WebGL unavailable — the DOM renderer, and its own cells.
         addon = null;
+        gpu.current = webglWorks = false;
+        refitOnRendererChange.current?.();
       }
     }, 60 + Math.random() * 240);
     return () => {
@@ -1315,7 +1369,7 @@ export function Terminal({
       const text = shellQuoteJoin(detail.paths) + " ";
       const enc = new TextEncoder();
       if (screenTileId) noteTileInput(screenTileId);
-      ptyWrite(id, enc.encode(text)).catch(() => {});
+      ptyWrite(id, enc.encode(text)).catch((e) => void tellInputFull(id, e, text));
     }
     window.addEventListener("atelier:window-drop", onDrop);
     return () => window.removeEventListener("atelier:window-drop", onDrop);
@@ -1338,7 +1392,7 @@ export function Terminal({
     const enc = new TextEncoder();
     // Round 8 (review M2): a dropped path is the member's input.
     if (screenTileId) noteTileInput(screenTileId);
-    ptyWrite(id, enc.encode(text)).catch(() => {});
+    ptyWrite(id, enc.encode(text)).catch((e) => void tellInputFull(id, e, text));
   }
 
   /** D4: the hint and the tile's drop border on (a label) or off (null). */

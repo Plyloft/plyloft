@@ -9,7 +9,9 @@ import { useTiles } from "../store/tileStore";
 import { showTile } from "../store/tileActions";
 import { useKanban } from "../store/kanbanStore";
 import { useBuilder } from "../store/builderStore";
+import { useDueCount } from "../store/dueMessages";
 import { useContinueOn } from "../store/continueOnActions";
+import { seenBuilders, useHiddenBuilders } from "../store/sessionStates";
 import type { KanbanCard, ShellEnvInfo } from "../ipc";
 import { useNeedsYou, useNow } from "../hooks/useNeedsYou";
 import { EMPTY_ARRAY } from "../lib/empties";
@@ -159,7 +161,7 @@ export function WorkspaceSidebar({ env, onNavigate }: Props) {
         {active && (
           <WorkspaceSection ws={active} mode={mode} go={go} onNavigate={onNavigate} />
         )}
-        <WorkspaceStack now={now} waiting={attention.waiting} onNavigate={onNavigate} />
+        <WorkspaceStack now={now} feed={attention.feed} waiting={attention.waiting} onNavigate={onNavigate} />
       </nav>
       {/* 1.169.0 (C9): Help is a row of its own, at the bottom of the
           navigation above the foot's line — out of the scrolling list, so
@@ -262,7 +264,10 @@ function WorkspaceSection({
   // CL-7: who is working — the Builder runtimes the attached xterms keep
   // (last output, the prompt scans). Read, never polled: the one-second
   // clock above already redraws these rows.
-  const byKey = useBuilder((s) => s.byCard);
+  // 1.186.0: with a card closed, as the backend reads its screen.
+  const byCard = useBuilder((s) => s.byCard);
+  const hidden = useHiddenBuilders((s) => s.byKey);
+  const byKey = useMemo(() => seenBuilders(byCard, hidden), [byCard, hidden]);
   const sentAt = useBuilder((s) => s.sentAt);
   const submittedAt = useBuilder((s) => s.submittedAt);
   const doneAt = useBuilder((s) => s.doneAt);
@@ -270,6 +275,7 @@ function WorkspaceSection({
   const continueOn = useContinueOn((s) => s.byTile);
   // P-A (UX P1 point 2): a Builder row's card says what its Board card says.
   const presenter = useCardPresenter();
+  const dueCount = useDueCount(cards);
   const rows = useMemo(() => {
     const presentOf = (cardId: string) => {
       const card = cards.find((c) => c.id === cardId);
@@ -280,8 +286,8 @@ function WorkspaceSection({
     // ConPTY scan saying Ready) redraws both, and a ticker that paused or
     // lags must not leave the row on an older verdict than its header.
     const rowTiles = tiles.map((t) => (continueOn[t.id]?.working ? { ...t, moving: true } : t));
-    return sessionRows(rowTiles, cards, Math.max(now, Date.now()), { byKey, sentAt, submittedAt, doneAt, presentOf });
-  }, [tiles, cards, now, byKey, sentAt, submittedAt, doneAt, presenter, continueOn]);
+    return sessionRows(rowTiles, cards, Math.max(now, Date.now()), { byKey, sentAt, submittedAt, doneAt, presentOf, pendingOf: (key) => (byCard[key]?.pending.length ?? 0) + dueCount(key) });
+  }, [tiles, cards, now, byKey, byCard, sentAt, submittedAt, doneAt, presenter, continueOn, dueCount]);
   // GH #117: the count is the rows listed beneath, Builders included.
   const liveCount = terminalsCount(rows);
   return (
@@ -389,8 +395,15 @@ function NavSessions({
             <span className="shell-session-text">
               <span className={`shell-session-name${row.plainShell ? " is-shell" : ""}`}>{row.name}</span>
               <span className="shell-session-state" aria-hidden="true">
-                {row.state}
+                {row.waits ? row.said : row.state}
               </span>
+              {/* 1.186.0: on a line of its own, whole at the sidebar's default
+                  width; the row's name and tooltip say both. */}
+              {row.waits && (
+                <span className="shell-session-state" aria-hidden="true">
+                  {row.waits}
+                </span>
+              )}
             </span>
           ) : (
             <span className={`shell-session-name${row.plainShell ? " is-shell" : ""}`}>

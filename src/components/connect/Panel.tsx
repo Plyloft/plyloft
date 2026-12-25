@@ -1,5 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { OrchestratorSection } from "./Orchestrator";
+import { TaskFactLines, TeamView } from "./Team";
+import { CLOSED_CHAT, openProposals, teamShown } from "../../lib/connectTeam";
+import { reported, unreadReports, useConnectReports } from "../../store/connectReports";
 import { RuleEditor, WorkDetails, describeRule, validRules } from "./Prerequisites";
 import { Icon } from "../ux/Icon";
 import { linkPaused, type ConnectAction, type ConnectState } from "../../lib/connectIpc";
@@ -16,6 +19,9 @@ type Item = ConnectState["items"][number];
 type Pair = { from: string; to: string };
 
 type Props = {
+  ws?: string;
+  shown?: boolean;
+  teamSelection?: number;
   messageSelection?: number;
   reveal?: { request: string } | null;
   now?: number;
@@ -31,11 +37,12 @@ type Props = {
   onFocus: (ids: string[]) => void;
   act: (action: ConnectAction) => Promise<boolean>;
   busy: boolean;
+  onReview?: (proposal: string) => void;
 };
 
 function name(nodes: GraphNode[], id: string) {
   const node = nodes.find(n => n.id === id);
-  if (!node) return "Former session";
+  if (!node) return CLOSED_CHAT;
   return node.sessionNumber != null && nodes.some(n => n.id !== id && n.name === node.name)
     ? `#${node.sessionNumber} · ${node.name}` : node.name;
 }
@@ -834,7 +841,7 @@ function ItemCard({
 }) {
   const card = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    if ((!detail && reveal?.request !== item.id) || !isOutstanding(item)) return;
+    if ((!detail && reveal?.request !== item.id) || !(isOutstanding(item) || reported(item))) return;
     focusInPanel(card.current);
   }, [detail, reveal?.request, item.id]);
   const [cancelling, setCancelling] = useState(false);
@@ -953,6 +960,7 @@ function ItemCard({
         </>
       )}
       <WorkDetails item={item} />
+      {item.facts && <TaskFactLines facts={item.facts} ended name={(id) => name(nodes, id)} />}
       {pending && item.to.map((id) => !item.received.includes(id) && item.notices?.[id] &&
         !item.reviews.some((r) => r.by === id) && (
         <p key={id} className="ux-connect-panel-hint">
@@ -1163,7 +1171,7 @@ function ItemCard({
 
 export function ConnectPanel(props: Props) {
   const { state, nodes, selected, selectedEdge, draft, onSelect, onEdge, onDraft, act, busy } = props;
-  const [view, setView] = useState<"links" | "messages">("links");
+  const [view, setView] = useState<"links" | "messages" | "team">("links");
   const [decision, setDecision] = useState<string | null>(null);
   const pending = outstanding(state.items);
   const onlyDecision = pending.length === 1 && decisionReady(pending[0]) ? pending[0].id : null;
@@ -1188,6 +1196,29 @@ export function ConnectPanel(props: Props) {
     setDecision(props.reveal?.request ?? onlyDecision);
     setView("messages");
   }
+  const [lastTeam, setLastTeam] = useState(0);
+  if (props.teamSelection && lastTeam !== props.teamSelection) {
+    setLastTeam(props.teamSelection);
+    setDecision(null);
+    setView("team");
+  }
+  const hasTeam = teamShown(state);
+  if (view === "team" && !hasTeam) setView("links");
+  const unread = useConnectReports((s) => unreadReports(state.items, state.nodes, s.seen).length);
+  const proposed = openProposals(state).length;
+  const teamWaits = [
+    proposed && `${proposed} ${proposed === 1 ? "proposal" : "proposals"}`,
+    unread && `${unread} ${unread === 1 ? "report" : "reports"}`,
+  ].filter(Boolean);
+  // A report opened from the team is read, and shown where it is kept.
+  const [opened, setOpened] = useState<{ request: string } | null>(null);
+  const openExchange = (id: string) => {
+    if (state.items.some((i) => i.id === id && reported(i))) useConnectReports.getState().see([id]);
+    setDecision(id);
+    setOpened({ request: id });
+    setView("messages");
+  };
+  useLayoutEffect(() => { if (opened) setOpened(null); }, [opened]);
   const edge = state.edges.find((edge) => edge.id === selectedEdge);
   const peer = state.nodes.find((peer) => peer.id === selected);
   const selectedNode = nodes.find((n) => n.id === selected);
@@ -1269,6 +1300,11 @@ export function ConnectPanel(props: Props) {
         >
           Messages <span data-pending={pending.length > 0 || undefined}>{pending.length}</span>
         </CBtn>
+        {hasTeam && (
+          <CBtn active={view === "team"} aria-pressed={view === "team"} onClick={() => setView("team")}>
+            Team {teamWaits.length > 0 && <span data-pending aria-label={teamWaits.join(", ")}>{unread + proposed}</span>}
+          </CBtn>
+        )}
       </div>
       {!state.enabled ? (
         <p className="ux-connect-panel-hint">Turn on Connect to coordinate this workspace.</p>
@@ -1280,7 +1316,10 @@ export function ConnectPanel(props: Props) {
               work continues.
             </p>
           )}
-          {view === "links" ? (
+          {view === "team" ? (
+            <TeamView ws={props.ws} shown={props.shown} state={state} nodes={nodes} now={props.now ?? Date.now()}
+              onFocus={props.onFocus} onOpen={openExchange} onReview={props.onReview} />
+          ) : view === "links" ? (
             <>
               {nodes.length < 2 && (
                 <p className="ux-connect-panel-hint">
@@ -1500,7 +1539,7 @@ export function ConnectPanel(props: Props) {
                 <section className="ux-connect-panel-list" aria-label="Recent exchanges">
                   <h3>Recent exchanges</h3>
                   {history.map((item) => (
-                    <ItemCard key={item.id} {...props} item={item} />
+                    <ItemCard key={item.id} {...props} reveal={opened ?? props.reveal} item={item} />
                   ))}
                 </section>
               )}

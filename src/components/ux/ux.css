@@ -3366,7 +3366,7 @@
 
 /* ── 1.174.0 (DR3): the Release sheet (mockups/release.html 2–5) ──── */
 /* Walk fix (DR3 early walk): the foot's line is words, not code. */
-.ux-sheet-note .ux-release-foot {
+.ux-sheet-note :is(.ux-release-foot, .ux-connect-proposal-foot) {
   font-family: var(--font-ui);
   font-size: var(--type-small);
 }
@@ -3597,6 +3597,9 @@
   font-size: var(--type-body);
   line-height: var(--type-body-lh);
   color: var(--muted);
+}
+.ux-inbox-lede:not(:empty) + .ux-group {
+  margin-top: var(--page-space-sm);
 }
 /* A5 (A0 tidy tables): an Inbox row is a ux Row in its section's Group;
    its label holds the state dot, the workspace chip and the title. */
@@ -4000,6 +4003,10 @@
 .ux-card-now {
   position: relative;
   outline: none;
+}
+/* The lines and the press under the box: clear of it and of each other. */
+.ux-card-now > :is(.ux-overlap-chip, .ux-card-muted, .ux-card-section-actions) {
+  margin-top: var(--space-sm);
 }
 .ux-card-now .ux-callout-actions {
   flex-wrap: wrap;
@@ -4481,8 +4488,8 @@ h3.ux-card-field-label {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: var(--space-xs);
-  padding: var(--space-xs) var(--space-sm);
+  gap: var(--space-sm);
+  padding: var(--space-md) var(--space-lg);
   border: 1px solid var(--border);
   border-radius: 6px;
   font-size: var(--type-small);
@@ -4494,6 +4501,25 @@ h3.ux-card-field-label {
 .ux-waiting-message > .ux-output {
   width: 100%;
   margin: 0;
+}
+.ux-unsent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+/* The words of the first press start where the message's do. */
+.ux-waiting-message > :is(.cbtn, .ux-unsent-actions) {
+  margin-left: calc(var(--page-space-md) * -1);
+}
+/* 1.186.0: under Now, on the page itself. */
+.ux-card-unsent {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  margin-top: var(--space-md);
+}
+.ux-card-unsent:empty {
+  display: none;
 }
 .ux-card-session-note {
   display: flex;
@@ -4833,6 +4859,16 @@ h3.ux-card-field-label {
   display: flex;
   align-items: center;
   gap: var(--space-md);
+}
+.ux-checks-memory {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+}
+.ux-checks-memory > p {
+  flex: 1 1 24ch;
+  margin: 0;
 }
 .ux-card-challenge-head > .ux-card-subheading {
   margin: 0;

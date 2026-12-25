@@ -25,10 +25,17 @@ export function isPtyGone(error: unknown): boolean {
 // Ids Plyloft has asked Rust to kill. PTY ids are never reused, and a closed
 // tile's id is a few bytes, so the set is not pruned.
 const closing = new Set<string>();
+const heard: ((id: string) => void)[] = [];
+
+/** For the app's life: `hear` is told of every PTY Plyloft kills. */
+export function onPtyClosing(hear: (id: string) => void): void {
+  heard.push(hear);
+}
 
 /** Plyloft is killing this PTY: no more writes or resizes go to it. */
 export function markPtyClosing(id: string): void {
   closing.add(id);
+  heard.forEach((hear) => hear(id));
 }
 
 export function isPtyClosing(id: string): boolean {
@@ -38,6 +45,8 @@ export function isPtyClosing(id: string): boolean {
 export interface PtyCalls {
   write: (id: string, data: Uint8Array) => Promise<unknown>;
   resize: (id: string, cols: number, rows: number) => Promise<unknown>;
+  /** A refused write the caller tells the person about: true when it did. */
+  refused?: (id: string, error: unknown, data: Uint8Array) => boolean;
 }
 
 export interface GuardedPty {
@@ -53,18 +62,19 @@ export interface GuardedPty {
 export function guardPty(id: string, calls: PtyCalls): GuardedPty {
   let closed = false;
   const live = () => !closed && !closing.has(id);
-  const settle = (call: Promise<unknown>) => {
+  const settle = (call: Promise<unknown>, data?: Uint8Array) => {
     call.catch((error: unknown) => {
       if (isPtyGone(error)) {
         closed = true;
         return;
       }
+      if (data && calls.refused?.(id, error, data)) return;
       throw error;
     });
   };
   return {
     write(data) {
-      if (live()) settle(calls.write(id, data));
+      if (live()) settle(calls.write(id, data), data);
     },
     resize(cols, rows) {
       if (live()) settle(calls.resize(id, cols, rows));

@@ -857,6 +857,90 @@ section.ux-connect-team {
 .ux-connect-team-chats > li > * + * {
   margin-inline-start: var(--space-lg);
 }
+.ux-connect-team-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ux-connect-team-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6.5rem;
+  align-items: start;
+  gap: var(--space-sm);
+  padding-block: var(--space-sm);
+  overflow-wrap: anywhere;
+}
+.ux-connect-team-row + .ux-connect-team-row {
+  border-top: 1px solid var(--border);
+}
+/* In the Team view the rows line up with their headings. */
+.ux-connect-panel-list > .ux-connect-team-rows > .ux-connect-team-row {
+  padding-inline: var(--space-lg);
+}
+.ux-connect-team-row > :first-child {
+  display: grid;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+.ux-connect-team-row p,
+.ux-connect-team-start p {
+  margin: 0;
+}
+.ux-connect-team-row small,
+.ux-connect-team-facts {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.ux-connect-team-row > button {
+  width: 100%;
+  justify-content: center;
+}
+.ux-connect-team-task {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.ux-connect-team-facts {
+  display: grid;
+}
+.ux-connect-proposal {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ux-connect-proposal > li {
+  display: grid;
+  gap: var(--space-sm);
+  padding-block: var(--space-md);
+  overflow-wrap: anywhere;
+}
+.ux-connect-proposal > li + li {
+  border-top: 1px solid var(--border);
+}
+.ux-connect-proposal small {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.ux-connect-proposal-text {
+  box-sizing: border-box;
+  resize: none;
+}
+.ux-connect-proposal-head,
+.ux-connect-proposal-area {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+.ux-connect-proposal-area {
+  justify-content: flex-start;
+}
+.ux-connect-team-start {
+  display: grid;
+  gap: var(--space-sm);
+  margin-top: var(--space-sm);
+}
 .ux-connect-team-offer {
   display: flex;
   flex-wrap: wrap;
@@ -868,12 +952,4 @@ section.ux-connect-team {
 }
 .ux-connect-item-status:is([data-status="blocked"], [data-status="declined"])::before {
   background: var(--warn);
-}
-/* The theme picked in Plyloft can differ from the Mac's. Without this an
-   unticked box is painted white on a dark panel and reads as ticked. */
-:root:is([data-theme="dark"], [data-theme="void"]) .ux-connect-team .ux-checkbox {
-  color-scheme: dark;
-}
-:root[data-theme="light"] .ux-connect-team .ux-checkbox {
-  color-scheme: light;
 }

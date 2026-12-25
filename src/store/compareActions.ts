@@ -3,7 +3,8 @@
 // and words are pure (`lib/compareView`); this file touches the stores, the
 // backend commands and the PTY. Every hand-over is the member's press. An
 // answer's text is never logged or put in a toast or an error.
-import { ptyWrite, tileScreenBlock } from "../ipc";
+import { tileScreenBlock } from "../ipc";
+import { ptyWriteOwn } from "../lib/ptyOwnWrite";
 import { compareTileAnswer, comparePreparePaste, type CompareAnswer, type ComparePreparedPaste } from "../lib/compareIpc";
 import {
   answerSeen,
@@ -668,7 +669,7 @@ export async function deliver(workspaceId: string, mode: "send" | "put", byKey =
       },
     },
     {
-      write: (bytes) => ptyWrite(toPty, bytes),
+      write: (bytes) => ptyWriteOwn(toPty, bytes),
       screen: () => tileScreenNow(toTile.id),
       now: () => Date.now(),
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

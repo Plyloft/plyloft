@@ -34,6 +34,7 @@ import { usePlanExchange } from "../store/planExchangeStore";
 import { chatKey } from "../store/chatStore";
 import type { PlanOpenCard } from "../ipc";
 import { useSettings } from "../store/settingsStore";
+import { useUnsent } from "../store/unsentStore";
 import { newCardBuilderVendor, type Settings } from "../lib/settingsShape";
 import { fieldById } from "../lib/settingsFields";
 
@@ -5583,6 +5584,49 @@ describe("the Review and the session, open together (C3)", () => {
     await user.click(skip);
     await waitFor(() => expect(section("outcome").contains(document.activeElement)).toBe(true));
     expect(shown("run") && shown("outcome")).toBe(true);
+  });
+
+  // 1.186.0 (Mac walk): it showed only once the Builder's session was open.
+  it("a message not sent is right under Now, whatever is open, with the session closed too", async () => {
+    const kept = (id: string, text: string) => ({ id, workspaceId: BOARD_WS, sessionKey: "c1", ptyId: "old", text, origin: "notice", at: 1, why: "ended" as const });
+    useUnsent.setState({ list: [kept("m1", "[Plyloft] one"), kept("m2", "[Plyloft] two")] });
+    try {
+      const card = changesRequested();
+      const { user } = open({ ...card, builder: { ...card.builder!, ptyId: null } } as KanbanCard);
+      const box = document.querySelector<HTMLElement>("[data-ply-card-unsent]")!;
+      expect(within(box).getByText("[Plyloft] one")).toBeTruthy();
+      expect(within(box).getByText("[Plyloft] two")).toBeTruthy();
+      expect(shown("run")).toBe(false);
+      expect(box.closest("[data-ply-card-section]")).toBeNull();
+      expect(screen.getByRole("region", { name: "Now" }).nextElementSibling).toBe(box);
+      act(() => useUi.getState().openCardSession("c1"));
+      expect(screen.getAllByText("[Plyloft] one")).toHaveLength(1);
+      // From the Inbox, on a page scrolled away: brought into view.
+      const scrolled = vi.fn();
+      box.scrollIntoView = scrolled;
+      const { openWaitingSession } = await import("../store/openWaitingSession");
+      act(() => openWaitingSession({ workspaceId: BOARD_WS, target: { kind: "card", cardId: "c1" }, question: "unsent" } as never));
+      await waitFor(() => expect(scrolled).toHaveBeenCalled());
+      await user.click(within(box).getAllByRole("button", { name: "Discard" })[0]);
+      expect(screen.queryByText("[Plyloft] one")).toBeNull();
+    } finally {
+      useUnsent.setState({ list: [] });
+    }
+  });
+
+  it("the overlap is said once with the Review and the session open together", async () => {
+    const { user, tauri } = open(changesRequested(), [], {
+      card_overlap_check: [{ kind: "local_card", otherId: "c9", otherTitle: "Login page", files: ["a"] }],
+    });
+    const boxes = () => document.querySelectorAll('[data-ply-card-section="run"] [data-ply-overlap-warnings]').length;
+    act(() => useUi.getState().openReviewWithSession("c1"));
+    expect(shown("run") && shown("outcome")).toBe(true);
+    await waitFor(() => expect(tauri.callsOf("card_overlap_check").length).toBeGreaterThan(0));
+    await act(async () => {});
+    expect(boxes()).toBe(0);
+    // The session alone says it itself.
+    await user.click(within(section("outcome")).getAllByRole("button", { name: "Hide" })[0]);
+    await waitFor(() => expect(boxes()).toBe(1));
   });
 
   it("openCardSession keeps an open Review beside the session, else opens the session alone", () => {

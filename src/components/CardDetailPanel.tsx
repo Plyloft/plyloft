@@ -54,7 +54,7 @@ import { UnattendedAsksNote } from "./UnattendedAsksNote";
 import { useTeamAllowed } from "../store/accountStore";
 import { openPlanSettings } from "../store/planPrompts";
 import { useVerify } from "../store/verifyStore";
-import { CHECKS_WAITING_SENTENCE, withLiveChecks } from "../lib/liveChecks";
+import { checksWaitingWords, withLiveChecks } from "../lib/liveChecks";
 import {
   EMPTY_COORDINATION_STATUS,
   useCoordination,
@@ -134,6 +134,8 @@ import { briefSetupLine, briefSetupMore, factsBeforeBuild } from "../lib/briefSe
 import { CardPickers } from "./CardPickers";
 import { BriefMoreDetail, BriefPlan, BriefSetupLine } from "./CardBrief";
 import { draftHoldNotice, useBuilder } from "../store/builderStore";
+import { useDueMessages } from "../store/dueMessages";
+import { closeSessionBody } from "../store/heldMessages";
 import { useSettings } from "../store/settingsStore";
 import { PlanChallengePanel } from "./PlanChallengePanel";
 import { CardMore, CardPageDropLabel, useCardFileIngest, useCardPageDrop } from "./CardMore";
@@ -173,6 +175,8 @@ import { FirstCardGuide } from "./FirstCardGuide";
 import { CardStateHeader, type SecondaryAction } from "./CardStateHeader";
 import { fixRoundSecondary } from "./fixRoundNow";
 import { CardNowNote } from "./CardNowNote";
+import { CheckStartAnyway } from "./CheckStartAnyway";
+import { CardUnsent } from "./UnsentMessages";
 import type { TourAnchor } from "../lib/tutorial/manifest";
 import { focusBrief, focusFollowUpBrief, takeBriefFocus } from "./followUpFocus";
 import {
@@ -975,6 +979,7 @@ function CardDetailEditor({
   const verifyJob = useVerify(
     (s) => s.byKey[`${card.workspaceId}::${card.id}`] ?? null,
   );
+  const checksSince = useVerify((s) => (verifyJob ? s.checksSince[verifyJob.verifyRunId]?.at : undefined));
   const [taggedOutcome, setOutcomePresentation] =
     useState<OutcomePresentationSummary & { cardId?: string }>({
       loading: card.lastRunStatus === "success",
@@ -1580,7 +1585,7 @@ function CardDetailEditor({
   // the findings (The result), never with a P1 open.
   const followUpHelper =
     presentationState === "changes-requested" ? shipWithFollowUpHelper(card.builder) : null;
-  const checksNow = (live.checks ?? card.verifyStatus) === "queued" ? CHECKS_WAITING_SENTENCE : checksRunningWords(checkSteps.length);
+  const checksNow = (live.checks ?? card.verifyStatus) === "queued" ? checksWaitingWords(live.checksForMemory).helper : checksRunningWords(checkSteps.length);
   const baseHelper = askingTrust || presentation.rule === "builder-waiting" || presentation.rule === "finishing"
     ? statePresentation.helper
     : bothNow
@@ -2193,10 +2198,12 @@ function CardDetailEditor({
   }, [sessionFocusNoteSet, sessionFocusNoteShown]);
   // 2026-10-15: a message of Plyloft's waits on the member's `!` or `/`
   // draft — Now says so, the session panel open or not.
+  const dueToBuilder = useDueMessages(card).length > 0;
   const draftHold = draftHoldNotice(
     builderRt,
-    // 1.174.5: the self-check and a verdict wait outside the held messages.
-    useBuilder((s) => Boolean(s.selfCheck[card.id] && s.selfCheck[card.id]?.deliveredAt == null)) || owedVerdict != null,
+    // 1.174.5: the self-check waits outside the held messages; so do the
+    // checks' result and a verdict (`dueMessages.ts`).
+    useBuilder((s) => Boolean(s.selfCheck[card.id] && s.selfCheck[card.id]?.deliveredAt == null)) || dueToBuilder,
   );
   const fixBusy = useBuilder((s) => s.fixBusy[card.id] ?? null);
   // F16: Start build pressed and on its way.
@@ -2391,6 +2398,7 @@ function CardDetailEditor({
         headline: statePresentation.label,
         card,
         selfCheck: live.session?.selfCheck ?? null,
+        checksSince,
       });
 
   // GH #306: a Ship that didn't go through is a failure's amber, not done.
@@ -3039,7 +3047,7 @@ function CardDetailEditor({
         if (
           await confirmSheet({
             title: "Close the Builder session?",
-            body: "The card's copy of the repository and its commits stay.",
+            body: closeSessionBody(card.id, "The card's copy of the repository and its commits stay."),
             confirmLabel: "Close session",
           })
         ) {
@@ -4144,10 +4152,13 @@ function CardDetailEditor({
             variants={areaPress ? undefined : nowVariants}
             planFirst={!areaPress && planFirstShown ? { items: planFirstItems, tour: "card-plan-two-ais" } : undefined}
             // 1.175.0 F8: the one note under Now's primary (`nowNote`, by rank).
+            press={presentationState === "checking" && presentation.rule === "base" ? <CheckStartAnyway card={card} /> : undefined}
             note={<CardNowNote card={card} actionId={statePresentation.actionId} noPullRequestWords={outcomePresentation.noPullRequestWords}
               onlyHere={outcomePresentation.onlyHere} />}
             onAction={areaPress ? (e) => stopAreaPress(e) : pressPrimary}
           />}
+
+          <CardUnsent card={card} />
 
           {/* 1.172.0 (C3 follow-up): with the Review and the session open
               together, the Review sits in column 1 on a wide page but after
@@ -4403,6 +4414,7 @@ function CardDetailEditor({
                 card={card}
                 // 1.171.0 C2: a Finish and check that stopped offers Resume
                 // in Now too, beside Finish and check again.
+                overlapsInReview={reviewOpen}
                 resumeInNow={presentationState === "session-closed" || presentation.rule === "check-stopped"}
                 // 1.174.0 C4 (G3a walk): its Start build holds as Now's.
                 startHold={{ reason: held ? (heldReason ?? askEmptyReason) : null, before: saveBriefFirst }}
