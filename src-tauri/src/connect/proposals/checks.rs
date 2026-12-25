@@ -195,7 +195,7 @@ fn a_press_makes_the_ticked_cards_in_order_as_the_person_left_them() {
         })
         .unwrap();
     assert_eq!(made, [("Mine".into(), "Do 3".into()), ("Card 1".into(), String::new())]);
-    assert_eq!(done, Outcome { created: vec![picks[1].id.clone(), picks[0].id.clone()], failed: None, waiting: 0 });
+    assert_eq!(done, Outcome { created: vec![picks[1].id.clone(), picks[0].id.clone()], failed: None, following: 0, waiting: 0 });
     assert_eq!(stage(&hub), Stage::Decided);
     // No text is kept once it's decided.
     assert!(hub.0.lock()["w"].proposals[0].cards.iter().all(|c| c.text.is_empty()));
@@ -637,14 +637,14 @@ fn on_a_github_board_each_card_gets_its_issue_and_no_more() {
     crate::github::clear_test_gh_responses();
     assert_eq!(calls.len(), 2, "{calls:?}");
     assert!(calls.iter().all(|c| format!("{c:?}").contains("\"issue\", \"create\"")), "{calls:?}");
-    assert_eq!(without_issue(app, "w", &on("o/r"), &["c1".into(), "c2".into()]), 0);
+    assert_eq!(issues_left(app, "w", &on("o/r"), &["c1".into(), "c2".into()]), (0, 0));
     // GitHub didn't answer: the card is there, and its issue comes later.
     crate::github::set_test_gh_responses(vec![Err("offline".into())]);
     make_card(app, "w", &on("o/r"), &pick("c3", None)).unwrap();
     crate::github::take_test_gh_invocations();
     crate::github::clear_test_gh_responses();
-    assert_eq!(without_issue(app, "w", &on("o/r"), &["c2".into(), "c3".into()]), 1);
-    assert_eq!(without_issue(app, "w", &here(), &["c3".into()]), 0);
+    assert_eq!(issues_left(app, "w", &on("o/r"), &["c2".into(), "c3".into()]), (0, 1));
+    assert_eq!(issues_left(app, "w", &here(), &["c3".into()]), (0, 0));
     let mut board = app.state::<KanbanStore>().load("w").unwrap();
     board.pop();
     assert_eq!(board.iter().map(|c| c.gh_issue_number).collect::<Vec<_>>(), [Some(41), Some(42)]);
