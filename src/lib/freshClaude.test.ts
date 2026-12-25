@@ -13,7 +13,7 @@ const snow = (n: number) => [
   "",
   ...BOX,
 ];
-const fresh = { kind: "claude", resumed: false, sent: false };
+const fresh = { kind: "claude", resumed: false, sent: false, cells: null };
 
 assert.equal(welcomeOnly({ ...fresh, rows: snow(1) }), true);
 assert.equal(welcomeOnly({ ...fresh, sent: true, rows: snow(1) }), false);
@@ -25,6 +25,14 @@ assert.equal(welcomeOnly({ ...fresh, rows: boxed(["Welcome"], "❯ fix it") }), 
 assert.equal(welcomeOnly({ ...fresh, rows: boxed(["✻ Working… (3s · esc to interrupt)", ""]) }), false);
 assert.equal(welcomeOnly({ ...fresh, rows: ["Do you want to proceed?", "❯ 1. Yes", "  2. No"] }), false);
 assert.equal(welcomeOnly({ ...fresh, rows: ["Welcome", "loading"] }), false);
+
+// Claude's own suggestion in the box: faint, so no draft (with no cells to
+// tell, it isn't known, and the ordinary rules hold).
+const TRY = '❯ Try "fix lint errors"';
+const cells = (plain: boolean) => Array.from(TRY).map((ch, i) => ({ ch, plain: i < 2 || plain }));
+assert.equal(welcomeOnly({ ...fresh, rows: boxed(["Welcome"], TRY), cells: cells(false) }), true);
+assert.equal(welcomeOnly({ ...fresh, rows: boxed(["Welcome"], TRY), cells: cells(true) }), false);
+assert.equal(welcomeOnly({ ...fresh, rows: boxed(["Welcome"], TRY) }), false);
 
 /** The header over twenty seconds of snow. */
 function readyAfterSnow(sent: boolean): boolean {

@@ -861,7 +861,7 @@ export function Terminal({
         // the settled scan may never run there, and the old links must close.
         if (readinessKind === "codex") noteCodexScreen(id);
         ({ idle, status, signature, waiting, background, running } = probe);
-        welcome = welcomeOnly({ kind: readinessKind, resumed: resumesConversation(readinessKind, args), sent: sentSinceSpawn, rows: visibleRows });
+        welcome = welcomeOnly({ kind: readinessKind, resumed: resumesConversation(readinessKind, args), sent: sentSinceSpawn, rows: visibleRows, cells: readinessKind === "claude" ? inputRowCells(term, "claude") : null });
       }
       const scannedAt = Date.now();
       scanMemory = foldScan(scanMemory, {

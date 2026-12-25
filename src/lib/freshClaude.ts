@@ -16,8 +16,10 @@ export function welcomeOnly(tile: {
   /** Something went in: a line of the person's, or text of Plyloft's. */
   sent: boolean;
   rows: readonly string[];
+  /** The input row's cells: Claude's own faint suggestion is no draft. */
+  cells: Parameters<typeof liveScreenFacts>[2];
 }): boolean {
   if (tile.kind !== "claude" || tile.resumed || tile.sent) return false;
-  const facts = liveScreenFacts("claude", tile.rows, null);
+  const facts = liveScreenFacts("claude", tile.rows, tile.cells);
   return claudeBoxProof(tile.rows).ready && facts.draft === false && !facts.decision && facts.working !== true;
 }
