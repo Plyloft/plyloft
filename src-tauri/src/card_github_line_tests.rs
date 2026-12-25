@@ -444,6 +444,47 @@ echo "end $1 $2" >> calls
         assert_eq!(card.gh_last_read.unwrap().title.as_deref(), Some("One"));
     }
 
+    /// Proposed cards, as the press on Create makes them.
+    fn press(board: &Board, titles: &[&str], patience: Duration) -> impl Fn() -> (usize, usize) {
+        use crate::connect::proposals::{issues_left, maker};
+        let on = serde_json::from_value(serde_json::json!({ "mode": "githubIssues", "repo": "o/r" })).unwrap();
+        let mut make = maker(board.app.handle(), &board.ws, &on, patience);
+        for title in titles {
+            let pick = serde_json::json!({ "id": format!("p-{title}"), "title": title, "text": "How", "area": null });
+            make(&serde_json::from_value(pick).unwrap()).unwrap();
+        }
+        drop(make);
+        let ids: Vec<String> = titles.iter().map(|t| format!("p-{t}")).collect();
+        let (app, ws) = (board.app.handle().clone(), board.ws.clone());
+        move || issues_left(&app, &ws, &on, &ids)
+    }
+
+    #[test]
+    fn proposed_cards_get_one_issue_each_in_their_order() {
+        let board = Board::new("0.1");
+        let left = press(&board, &["One", "Two", "Three", "Four"], Duration::from_secs(90));
+        assert_eq!(left(), (0, 0), "nothing left to say");
+        assert_eq!(board.creates(), 4);
+        for (n, title) in (7..).zip(["One", "Two", "Three", "Four"]) {
+            let card = board.store().get_card(&board.ws, &format!("p-{title}")).unwrap();
+            assert_eq!((card.gh_issue_number, card.sync_pending), (Some(n), false), "{title}");
+            assert_eq!(board.lines(&format!("title.{n}")), [title]);
+        }
+    }
+
+    #[test]
+    fn a_proposed_cards_slow_issue_follows_and_one_that_failed_waits_for_a_sync() {
+        let slow = Board::new("1");
+        let left = press(&slow, &["One"], Duration::from_millis(50));
+        assert_eq!(left(), (1, 0), "on its way");
+        LINE.settle(&(slow.ws.clone(), "p-One".into()), Duration::from_secs(90));
+        assert_eq!((left(), slow.creates()), ((0, 0), 1));
+        drop(slow);
+        let cut = Board::new("0");
+        cut.write("dies", "");
+        assert_eq!(press(&cut, &["One"], Duration::from_secs(90))(), (0, 1));
+    }
+
     /// Plyloft ended (a quit, a crash) once GitHub had made the issue and
     /// before its number was on the card.
     fn ended_while_making_it() -> Board {

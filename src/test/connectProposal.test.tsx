@@ -19,7 +19,7 @@ const proposal = (n: number, extra: Partial<Proposal> = {}): Proposal => ({
 });
 const workspace = (extra: Partial<Workspace> = {}) =>
   useWorkspaces.setState({ activeId: "w", workspaces: [{ id: "w", name: "Shop", cwd: "/p", createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null, ...extra } as Workspace] });
-const sheet = (p: Proposal | undefined, create: unknown = { created: [], failed: null, waiting: 0 }, first = p!) => {
+const sheet = (p: Proposal | undefined, create: unknown = { created: [], failed: null, following: 0, waiting: 0 }, first = p!) => {
   const props = { ws: "w", first, who: "Lead", act: vi.fn(async () => true), onClose: vi.fn() };
   const r = renderUi(<ProposalSheet {...props} live={p} />, { fixtures: { connect_cards_create: create } });
   r.tauri.allowUnhandled();
@@ -39,7 +39,7 @@ afterEach(() => {
 
 describe("the sheet of proposed cards", () => {
   it("creates on the press only, in the order and with the words the person left", async () => {
-    const { sent, user, props } = sheet(proposal(3), { created: ["c3", "c1"], failed: null, waiting: 0 });
+    const { sent, user, props } = sheet(proposal(3), { created: ["c3", "c1"], failed: null, following: 0, waiting: 0 });
     expect(screen.getAllByRole<HTMLInputElement>("checkbox").every((c) => c.checked)).toBe(true);
     expect(sent()).toEqual([]);
     const title = card(1).getByRole("textbox", { name: "Title of card 1" });
@@ -69,11 +69,11 @@ describe("the sheet of proposed cards", () => {
     expect(create().textContent).toBe("Creating 2 of 3…");
     expect(create().disabled).toBe(true);
     expect(screen.queryByRole("button", { name: "Dismiss" })).toHaveProperty("disabled", true);
-    await act(async () => done({ created: ["c1", "c2", "c3"], failed: null, waiting: 0 }));
+    await act(async () => done({ created: ["c1", "c2", "c3"], failed: null, following: 0, waiting: 0 }));
   });
 
   it("stays on a failure half way and then makes only the rest", async () => {
-    const { sent, user, props } = sheet(proposal(3), { created: ["c1"], failed: { id: "c2", reason: "The disk is full." }, waiting: 0 });
+    const { sent, user, props } = sheet(proposal(3), { created: ["c1"], failed: { id: "c2", reason: "The disk is full." }, following: 0, waiting: 0 });
     await user.click(create());
     expect((await screen.findByRole("alert")).textContent).toBe("1 of 3 cards created. “Card 2” wasn’t: The disk is full.");
     expect(props.onClose).not.toHaveBeenCalled();
@@ -93,7 +93,7 @@ describe("the sheet of proposed cards", () => {
   it("names the repository and the number of issues before the press", async () => {
     useAccount.setState({ gates: { teamAllowed: true } as never });
     workspace({ kanbanSyncMode: "githubIssues", githubOwnerRepo: "o/r" });
-    const { user, sent } = sheet(proposal(2), { created: ["c1"], failed: null, waiting: 0 });
+    const { user, sent } = sheet(proposal(2), { created: ["c1"], failed: null, following: 0, waiting: 0 });
     expect(screen.getByText("Creates 2 issues in o/r. Anyone who can read o/r can read them.")).toBeTruthy();
     await user.click(card(2).getByRole("checkbox"));
     expect(screen.getByText("Creates 1 issue in o/r. Anyone who can read o/r can read it.")).toBeTruthy();
@@ -242,7 +242,7 @@ describe("the sheet of proposed cards", () => {
   it("stays to say that the issues come later", async () => {
     useAccount.setState({ gates: { teamAllowed: true } as never });
     workspace({ kanbanSyncMode: "githubIssues", githubOwnerRepo: "o/r" });
-    const { user, props, show } = sheet(proposal(2), { created: ["c1", "c2"], failed: null, waiting: 2 });
+    const { user, props, show } = sheet(proposal(2), { created: ["c1", "c2"], failed: null, following: 0, waiting: 2 });
     await user.click(create());
     expect(await screen.findByText("2 cards created. Their issues arrive at the next Sync.")).toBeTruthy();
     show(proposal(2, { stage: "decided" }));
@@ -255,9 +255,23 @@ describe("the sheet of proposed cards", () => {
   });
 
   it("says how many issues come later when only some do", async () => {
-    const { user } = sheet(proposal(3), { created: ["c1", "c2", "c3"], failed: null, waiting: 1 });
+    const { user } = sheet(proposal(3), { created: ["c1", "c2", "c3"], failed: null, following: 0, waiting: 1 });
     await user.click(create());
     expect(await screen.findByText("3 cards created. The issue of 1 of them arrives at the next Sync.")).toBeTruthy();
+  });
+
+  it("says that the issues follow, and speaks of a Sync only for those that need one", async () => {
+    const all = { created: ["c1", "c2", "c3"], failed: null };
+    for (const [result, words] of [
+      [{ following: 3, waiting: 0 }, "3 cards created. Their issues follow in a moment."],
+      [{ following: 1, waiting: 0 }, "3 cards created. The issue of 1 of them follows in a moment."],
+      [{ following: 2, waiting: 1 }, "3 cards created. The issues of 2 of them follow in a moment. The issue of 1 of them arrives at the next Sync."],
+    ] as const) {
+      const { user, unmount } = sheet(proposal(3), { ...all, ...result });
+      await user.click(create());
+      expect(await screen.findByText(words)).toBeTruthy();
+      unmount();
+    }
   });
 
   it("keeps the focus on the card it moved", async () => {
@@ -294,7 +308,7 @@ describe("the sheet of proposed cards", () => {
     now.cards[0].created = true;
     show(now);
     expect(aloud()).toBe("Creating 2 of 2…");
-    await act(async () => done({ created: ["c1", "c2"], failed: null, waiting: 0 }));
+    await act(async () => done({ created: ["c1", "c2"], failed: null, following: 0, waiting: 0 }));
   });
 
   it("keeps the text when the proposal goes away, and creates nothing", async () => {

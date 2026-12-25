@@ -272,6 +272,12 @@ pub(crate) fn settle<R: tauri::Runtime>(tell: Option<&tauri::AppHandle<R>>, work
     LINE.settle(&key, SETTLE);
 }
 
+/// Wait at most `longest` for this card's half to be over, sent or not. False
+/// when it is still here: it goes on by itself.
+pub(crate) fn settle_within(workspace_id: &str, card_id: &str, longest: Duration) -> bool {
+    LINE.settle(&(workspace_id.into(), card_id.into()), longest)
+}
+
 /// A card just made, already saved: its issue on a GitHub Issues board, and
 /// its area's label. Nothing on any other.
 pub(crate) fn made<R: tauri::Runtime>(app: &tauri::AppHandle<R>, store: &KanbanStore, card: &KanbanCard) {

@@ -2289,8 +2289,9 @@ follow the project you're in, not your first card's.
   **Create**. Each text becomes the instructions of whoever builds that card.
   On a GitHub Issues board the sheet says how many issues it creates, where,
   and that anyone who can read that repository can read them. If the board
-  changes while the sheet is open, close it and open it again. When an issue
-  can’t be made at once, the sheet says that it arrives at the next Sync. The
+  changes while the sheet is open, close it and open it again. When GitHub
+  is slow, the sheet says that the issues follow in a moment. One that GitHub
+  didn’t get arrives at the next Sync. The
   new cards wait in Not started like any other: nothing starts by
   itself. **Dismiss** creates nothing. A proposal goes with its chat: if you
   use **Continue on** before you decide, or Plyloft can’t verify the chat any
