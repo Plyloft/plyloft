@@ -639,7 +639,7 @@ impl Clocks {
 }
 
 #[cfg(target_os = "macos")]
-mod os_clock {
+pub(crate) mod os_clock {
     fn read(clock: libc::clockid_t) -> u64 {
         let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
         // SAFETY: `ts` is a valid timespec for clock_gettime to fill.
@@ -657,7 +657,7 @@ mod os_clock {
 }
 
 #[cfg(windows)]
-mod os_clock {
+pub(crate) mod os_clock {
     /// The interrupt time without the time spent asleep (100 ns units).
     pub fn awake_ms() -> u64 {
         let mut t: u64 = 0;
@@ -673,7 +673,7 @@ mod os_clock {
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-mod os_clock {
+pub(crate) mod os_clock {
     use std::sync::OnceLock;
     use std::time::Instant;
     fn ms() -> u64 {

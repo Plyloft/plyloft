@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { CardChecksLine } from "./CardChecksLine";
-import { MachineCpu } from "./MachineCpu";
+import { MachineLoadRows } from "./MachineLoad";
+import { loadWords } from "../lib/machineLoad";
+import { useMachineLoad, useNamedLoads } from "../store/machineLoadStore";
 import { headerTurnsReadyAt } from "../lib/tileHeaderStatus";
 import { useShipReadyTotal } from "../store/shipReadyHooks";
 import { openHeaderRelease, useHeaderRelease } from "../store/projectRelease";
@@ -350,6 +352,13 @@ function NavSessions({
       ? mode === "board" && openCardId === target.cardId
       : mode === "terminals" && target.tileId != null && expandedTileId === target.tileId;
   const view = capSessionRows(rows, expanded);
+  // 1.187.0: what the session makes the computer do, in its row's tooltip.
+  const loads = useNamedLoads();
+  const cores = useMachineLoad((s) => s.load?.cores ?? 0);
+  const uses = (key: string) => {
+    const load = loads.find((l) => l.row === key);
+    return load ? ` ${loadWords(load, cores)}.` : "";
+  };
   if (rows.length === 0) return null;
 
   function open(target: SessionTarget) {
@@ -381,8 +390,8 @@ function NavSessions({
           aria-label={`${row.name}, ${row.spokenState}`}
           title={
             row.target.kind === "card"
-              ? `${row.name} — ${row.state}. Opens the card.`
-              : `${row.name} — ${row.state}. Opens it in Terminals.`
+              ? `${row.name} — ${row.state}. Opens the card.${uses(row.key)}`
+              : `${row.name} — ${row.state}. Opens it in Terminals.${uses(row.key)}`
           }
         >
           <span className={`shell-dot shell-dot--${row.dot}`} aria-hidden="true" />
@@ -466,7 +475,7 @@ function SidebarFoot({
   const finish = useSetupRequired().finish;
   return (
     <div className="shell-foot">
-      <MachineCpu />
+      <MachineLoadRows onNavigate={onNavigate} />
       <CardChecksLine />
       {/* UX-3.8: what floated over the window as banners is a quiet row
           here — an update, a missing tool, a drain. */}

@@ -40,3 +40,43 @@
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.ux-machine-load {
+  display: flex;
+  align-items: center;
+}
+.ux-machine-load > .ux-machine-cpu {
+  flex: 1;
+  min-width: 0;
+}
+/* While the computer is busy: words only, no colour. */
+.ux-machine-busy {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 0 var(--space-sm) var(--space-xs);
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: var(--type-caption);
+  line-height: var(--type-caption-lh);
+  text-align: left;
+  color: var(--muted);
+}
+.ux-machine-busy-who {
+  color: var(--fg);
+}
+/* A card's title can be long: two lines, whole in the tooltip. */
+.ux-machine-busy-who,
+.ux-machine-load .ux-menu-item-label > span:first-child {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+button.ux-machine-busy {
+  cursor: pointer;
+}
+button.ux-machine-busy:hover .ux-machine-busy-who {
+  text-decoration: underline;
+}

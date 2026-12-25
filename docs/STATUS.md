@@ -26,6 +26,20 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 **Known limits.** On Windows the setting isn't there yet: the check on who may ask needs its own version for Windows, tried on a real PC. Only for Claude 2.1.358 or later, and for chats opened after turning it on. While a question waits, the chat says that it is in Plyloft's Inbox and doesn't show it, until you go to that chat. In a grid of tiles, that is when you click its tile. A question with drawings to compare is asked in the chat. If one of your own hooks also answers that question, Claude may ask in the chat after you answered. Card planning chats and Codex still ask in the chat.
 
 **Verification.** An experiment with the real Claude 2.1.358 in a test folder (2026-12-25): one and several choices, own words, time over, a hook that fails or is stopped, Esc, a resumed and a background session, and the person's own hooks. Automated checks. Not walked in the app yet.
+## Unreleased — See which session keeps the computer busy
+
+**Where.** For Mac and Windows.
+
+**Why.** With several sessions working, the computer could be full with nothing saying which one to look at: what weighs is often not the AI but the emulator, tests and databases it started.
+
+**What.**
+- **What your sessions use.** The arrow beside **Computer CPU** lists open sessions, Builders and card checks, the heaviest first: about how many cores, how much memory, and the names of the heaviest programs. It counts what each one started, short-lived programs too. Press one to go to it. The same figures are in the tooltip of the session's row. Plyloft's own part has its row, and so does what started in Plyloft without a session that can be named.
+- **The computer is busy.** After a whole minute at 90% or more, one quiet line under **Computer CPU** names the session that uses the most and opens it, if it uses at least one core and a tenth of the computer. Otherwise it says what your sessions use together, or as far as Plyloft can see. It goes when a minute averages under 75%, and for a minute after a heavy session or a card's checks end.
+- **Plyloft only tells you.** It stops, slows and reorders nothing. Only names of programs, never what they were started with, and nothing is saved.
+
+**Known limits.** Figures are averages over 20 seconds, a minute while the computer is busy. On Mac, a server whose starter is gone before Plyloft sees it (as `pg_ctl` does) has no session: it is under **Started in Plyloft, session not known**, or in **Everything else** when macOS doesn't say it started here, as when Plyloft itself was opened from a terminal. What a detached program did after the last look before it ended isn't counted. That row relies on two things Apple doesn't document: without them Plyloft says less, never that a session isn't the cause. Programs of another user (`sudo`, `top`) count when they end, all at once, less one core for the time they were seen running, and their memory doesn't. On Windows, an app opened from a session counts for it, and a computer with more than 64 logical processors has no figure for the whole computer.
+
+**Verification.** Focused automated checks, some with real processes on a Mac. A look at 1,580 processes takes 4.4 ms, 0.09% of a core at the fastest pace (development build). A pretend server started as `pg_ctl` does used about 45 s of processor time in 45 s: 44.8 are under **Started in Plyloft, session not known**. Work with `ps` and `top` always beside it: 92.3 s told of 92.2. The Windows part compiles and hasn't run yet. Not walked yet.
 
 ## v1.186.0 — Always know what is going on, and nothing gets lost
 
