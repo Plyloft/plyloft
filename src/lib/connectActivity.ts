@@ -3,7 +3,7 @@ import type { Item } from "./connectIpc";
 import { formatElapsed } from "./playfulStatus";
 
 export type ReviewPhase = "pickup" | "review" | "decision" | "receipt" | "check";
-export type ExchangePhase = ReviewPhase | "message";
+export type ExchangePhase = ReviewPhase | "message" | "task" | "work";
 
 export type ExchangeWait = {
   requestId: string;
@@ -25,9 +25,17 @@ export function reviewPhase(item: Item, recipient: string): ReviewPhase | null {
   return item.received.includes(recipient) ? "review" : "pickup";
 }
 
+// Work on a task takes as long as it takes. It is shown, never chased.
+function taskPhase(item: Item): ExchangePhase | null {
+  if (item.status === "sent") return "task";
+  return item.status === "received" || item.status === "accepted" ? "work" : null;
+}
+
+export const working = (item: Item) => item.status === "received" || item.status === "accepted";
+
 export function exchangeWaits(item: Item): ExchangeWait[] {
   return item.to.flatMap((to) => {
-    const phase =
+    const phase = item.kind === "task" ? taskPhase(item) :
       item.kind === "note" &&
       item.status === "sent" &&
       !item.received.includes(to)
@@ -48,7 +56,7 @@ export function exchangeWaits(item: Item): ExchangeWait[] {
 }
 
 export function isOutstanding(item: Item) {
-  return item.status === "manual" || item.status === "waiting" || item.status === "sent" ||
+  return item.status === "manual" || item.status === "waiting" || item.status === "sent" || working(item) ||
     (item.status === "approved" && item.held === true);
 }
 
@@ -56,7 +64,7 @@ export function isOutstanding(item: Item) {
 // change the backend order of the history or count a group more than once.
 export function outstanding(items: Item[]) {
   return items.filter(isOutstanding).sort((a, b) =>
-    Number(b.status === "manual") - Number(a.status === "manual") || a.created - b.created,
+    Number(b.status === "manual") - Number(a.status === "manual") || Number(working(a)) - Number(working(b)) || a.created - b.created,
   );
 }
 
@@ -69,6 +77,8 @@ export function nextStep(item: Item, name: (id: string) => string) {
   if (first.phase === "check") return `GitHub checks for ${from}`;
   if (first.phase === "receipt") return `Decision queued for ${from}`;
   const target = name(first.to) + (waits.length > 1 ? ` + ${waits.length - 1}` : "");
+  if (first.phase === "task") return `Task queued for ${target}`;
+  if (first.phase === "work") return `${target} has a task from ${from}`;
   if (first.phase === "message") return `Message queued for ${target}`;
   if (waits.length > 1) return `${from} needs reviews from ${target}`;
   return first.phase === "review" ? `${from} awaits ${target}’s review` : `Request queued for ${target}`;
@@ -81,6 +91,8 @@ const LABELS: Record<ExchangePhase, string> = {
   decision: "Your decision",
   receipt: "Decision not yet received",
   message: "Message queued",
+  task: "Task queued",
+  work: "Task in progress",
 };
 const SHORT: Record<ExchangePhase, string> = {
   check: "check",
@@ -89,6 +101,8 @@ const SHORT: Record<ExchangePhase, string> = {
   decision: "decision",
   receipt: "undelivered decision",
   message: "message",
+  task: "queued task",
+  work: "task",
 };
 
 export type ConnectTileBadge = {
@@ -121,7 +135,8 @@ export function summarizeWaits(waits: ExchangeWait[], now: number) {
     .join(" · ");
   const simple = stages.length === 1 && stages[0].count === 1;
   const label = simple ? LABELS[phases[0]] : detail;
-  const oldest = Math.min(...waits.map((w) => w.created));
+  const chased = waits.filter((w) => w.phase !== "work");
+  const oldest = Math.min(...(chased.length ? chased : waits).map((w) => w.created));
   const elapsed = requestAge(oldest, now);
   const age = `${count > 1 ? "oldest " : ""}${elapsed}`;
   const shortLabel = simple
@@ -137,7 +152,7 @@ export function summarizeWaits(waits: ExchangeWait[], now: number) {
     age,
     count,
     phases,
-    long: now - oldest >= 10 * 60 * 1000,
+    long: chased.length > 0 && now - oldest >= 10 * 60 * 1000,
   };
 }
 
@@ -176,6 +191,8 @@ export function activityDetail(
         decision: "Your decision",
         receipt: `${name(w.from)} awaiting decision receipt`,
         message: `${name(w.to)} to receive message`,
+        task: `${name(w.to)} to receive the task`,
+        work: `${name(w.to)} has the task`,
       }[w.phase];
       return `${name(w.from)} → ${name(w.to)} · ${action} · ${requestAge(w.created, now)} old`;
     })

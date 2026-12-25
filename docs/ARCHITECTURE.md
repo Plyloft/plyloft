@@ -119,6 +119,52 @@ addressed session under normal delivery and acknowledgement checks. A sent
 notice is not evidence that Claude received the request. No automatic retry.
 The room remains the authority for receipt, votes, cancellation and expiry.
 
+**Orchestrator, tasks and saved links.** `connect/team.rs` holds the mark the
+member gives a launch (`Peer.orchestrator`) and, per two-way link, the end
+that takes tasks from the other (`Edge.tasks_to`). `connect_control` gains
+`orchestrate` (validates every chat first, then creates only the missing
+two-way links with no delegation), `stopOrchestrating`, `states`,
+`restoreTeam` and `dismissTeam`. The mark alone opens no route. It is
+refused off macOS and ends with the launch, its conversation or Connect.
+While an orchestrator exists, the window sends `states`: one closed word per
+chat (`lib/connectTeam.ts::chatState`, from what the tile header shows). The
+room forgets each after 20 seconds, never puts them in its projection, answers
+the beat with nothing and without touching the saved links' lock, and
+only the orchestrator's `peers` reads them, as `unknown` when stale.
+The sidecar tools `assign` and `tasks` are the orchestrator's. `assign`
+queues one item per recipient, all or none, and returns at once. The item
+travels through the existing receive, standby and acknowledgement paths. Its
+route (mark, two-way link, tick, nobody paused) is checked again under the
+lock at the handoff. The recipient's `report` moves it from received to
+accepted or declined, then completed or blocked. Peer text stays untrusted
+data, and the consent to take tasks is in the message the member pastes.
+A task has 4,000 bytes, 35 minutes to be received and four hours to be
+reported. A chat holds at most 5 open tasks and an orchestrator 20.
+A task the member closed says so (`Item.by_person`: the refusal of the next
+`report`, `cancelledBy` in `tasks`); one whose chat ended or whose time ran
+out doesn't name anybody.
+Task routes can't form a circle. The note made from a report carries
+`report` (`taskReport` for the agent), which only the backend sets. A reply is
+at most 48 KB, so the 64 KB socket holds it whole; longer opinions are cut.
+`connect/topology.rs` keeps the topology alone in `connect-teams.json`: the
+conversation IDs, the name the member typed for a chat (never an automatic
+title), mark, roles and links with direction, topic, who takes
+tasks and whether they had GitHub conditions or were paused. It is read once at startup and
+written after a change of topology, outside the room lock, never while
+quitting. Reading it opens nothing. The room offers it, matching only
+conversations identified again (Claude's session file, read at its first Connect call or when it
+moves to a new ID; Codex's verified call), lists every link whole, and one press makes fresh ones. What the
+member withdraws (mark, role, tick, link) also leaves the links still on
+offer. Closing or restarting a tile (`end`, from `pty_kill`, which a terminal also sends when
+it unmounts after its CLI ended) forgets the links that chat was using, never
+the ones still on offer. Links in use reach the offer only when Plyloft
+itself restarts, not when a chat does. A CLI that ends by itself (`ended`) only sets them
+aside: written, not offered until the next start. A quit calls `quitting`
+first, so the chats it ends keep theirs. A resumed Claude's saved links follow
+it to its new ID. A muted chat comes back active. A failed write is retried apart with
+a growing wait, and once more at quit. A conversation open twice (one chat in the file, the linked tile's), a paused
+link and a link with GitHub conditions are never recreated by a guess.
+
 After workspace opt-in on macOS, the tile preflight probes the selected
 CLI with a bounded version check. Each proof belongs to one workspace,
 provider and PTY. The spawn checks the executable, PATH and process image.
@@ -345,6 +391,7 @@ No new IPCs; pure FE aggregation against existing `useAgents` + `useKanban` stat
 | `installed_self_check.rs` *(Direction C Part 3 self-check SC-1)* | Observation-only P3-1 receipt authority. Defines the exact fourteen check ids, nineteen card states (twenty-one since v1.112.0: `challenger-reviewing`, `changes-requested`), bounded typed DOM/action/Intake/capability facts, and the read-only IntakeRegistry+PtyRegistry checkpoint. Card-state facts carry their observed card id and distinguish deterministic `seeded` presentation evidence from lifecycle-`reached` evidence; one session may cover multiple cards in its locked workspace while Intake continuity remains anchored to the card open at Begin. Missing store authority remains nullable instead of being inferred from rendered DOM; transition samples pair by opaque id rather than list adjacency; diagnostic reasons are backend-normalized to the shared cap. Frontend provenance/status/path fields are rejected; a claimed pass requires supporting facts; Tauri recomputes `overall`, stamps native bundle identity plus observation-count/cap diagnostics, and atomically writes schema-v1 JSON only inside the existing app-log directory. No product state or lifecycle process is touched. |
 | `files.rs` | Stateless filesystem helpers: `list_dir`, `read_text_file` (rejects > 5 MB / NUL-containing files / non-UTF-8), `write_text_file` (atomic via tempfile sibling). |
 | `files_order.rs` | `FilesOrderStore` over `files-order.json`. Per-workspace × per-directory custom ordering for the FilesPanel drag-drop reorder. |
+| `check_queue.rs` | The one line for card checks (Verify), in memory only: `behavior.cardChecksAtOnce` places (1 to 8, default 1, applied live by `after_window_save`), first come first served. Two that share a workspace or a real checkout (`checkout_of`: links resolved, up to the folder with `.git`) never run together; the one that waits for a checkout takes no place. `VerifyRegistry` joins it and holds the `Place` until the run ends or its worker panics. `check_queue_status` and the event `check-queue://changed` (told in the order the changes happen) serve the sidebar line. At exit `close()` keeps waiting runs from starting. |
 | `machine_cpu.rs` | On each existing watchdog tick, the desktop samples computer-wide CPU counters outside the watchdog locks. One cached percentage serves the sidebar through `machine_cpu_percent` and verified Connect agents through the optional `machineCpuPercent` field of `peers`. Null means unknown. A gap over seven seconds, a sleep interval or an invalid read invalidates the sample. No process enumeration, logging, new worker, persisted state or scheduling action. |
 | `watchdog.rs`, `memory_facts.rs` *(1.173.0 H1)* | **A frozen window says so in the log.** The frontend's heartbeat (`lib/heartbeat.ts`: IPC `watchdog_beat` every 2 s visible, 30 s hidden, no logging) and a `watchdog` thread (1 s tick, 5 s while hidden, `park_timeout`) whose pure `Decider` (injected ms clocks) logs one WARN at 10, 30 and 120 s of a visible window's silence and one INFO when it answers; posts a no-op through `run_on_main_thread` every 5 s and logs a stall past 5 s (30 s hidden: App Nap). A gap in its own ticks on the awake clock (macOS `CLOCK_UPTIME_RAW`, Windows `QueryUnbiasedInterruptTime`) is Plyloft starved — one WARN and a `busy` episode — while time on the clock that counts sleep only (`CLOCK_MONOTONIC_RAW`, `GetTickCount64`) is one INFO `the computer slept` and nobody's silence. Silence counts only while both the OS (`window_shown`) and the page (each beat) say visible; no beat 30 s after start is one WARN. `watchdog::quitting()` at the top of `run_exit_cleanup` stops the probes. Each WARN carries `memory_facts::read()` (macOS `host_statistics64`, `sysctlbyname` vm.swapusage/hw.memsize/vm.pagesize, `proc_pid_rusage` footprint of the app process only; Windows `GlobalMemoryStatusEx`, `K32GetProcessMemoryInfo`) — no child process. `run.json` (persistence map; atomic, ≤ once a minute, at once on a WARN up to 3 per freeze) carries the run to the next start, which logs `startup: the last run (since …) did not end cleanly…` when it has no `ended_at`. `watchdog::stop()` in `run_exit_cleanup`, just before `exit: cleanup done`, ends the thread and closes the marker (Hard rules 3, 4). `watchdog_status` feeds Settings › Diagnostics › Responsiveness (`lib/responsiveness.ts` words; Copy details has the watchdog's lines). Close/focus tell it the window is hidden/shown (`window_shown`). Test bridge `app.freeze` (dev builds) freezes the page or the main thread for a walk. |
 | `watcher.rs` | `WatcherRegistry`: per-workspace `notify` debouncer (250 ms). `SelfWriteTracker` with 750 ms TTL prevents echo from `fs_write_text_file`. `NOISY_NAMES` excludes `.git`, `.atelier`, `node_modules`, `target`, `dist`, etc. App-state dirs are added to `excluded` at startup. Emits `fs://changed` events; the events struct is `Deserialize`-able. |
@@ -907,7 +954,7 @@ Events: `plan://state` (the current exchange without its messages, the lanes' st
 
 - `chat://state` — `{workspaceId, cardId, vendor, status idle|starting|working|ready|stopped, reason?, attention?, usage, ptyId?}` — a card chat's state (part 1).
 - `chat://messages` — `{workspaceId, cardId, vendor, messages}` — added or changed chat messages, by `id` (streamed Codex text at most every 150 ms).
-- `pty://data` — `{id, data, offset}` — every chunk read from a PTY's stdout. The window has one listener for it (`src/lib/ptyDataHub.ts`, behind `ipc.ts::onPtyData`): a packet is turned into bytes once and handed, synchronously and in order, only to the readers whose `wants` takes its id. `pty://exit` keeps one listener per reader (rare, nothing to convert).
+- `pty://data` — `{id, data, offset}` — every chunk read from a PTY's stdout. The window has one listener for it (`src/lib/ptyDataHub.ts`, behind `ptyDataIpc.ts::onPtyData`, re-exported by `ipc.ts`): a packet is turned into bytes once and handed, synchronously and in order, only to the readers whose `wants` takes its id. `pty://exit` keeps one listener per reader (rare, nothing to convert).
 - `pty://exit` — `{id, code}`.
 - `fs://changed` — `{workspaceId, path, kind}` — file watcher.
 - `search://result` / `search://done` — streaming search.
@@ -974,6 +1021,17 @@ The navigation sidebar and mode-switched center are the current shell. `gridVisi
 ~/Library/Application Support/com.mbadv.ply/          migrated once from com.matteo.atelier
 ├── workspaces.json                                  v0.1.0  workspaces + active id
 │                                                            v0.5.0: + accentColor: Option<String>
+├── connect-teams.json                               Connect orchestrator (`connect/topology.rs`): {version 1,
+│                                                            workspaces: {<ws>: {savedAt, chats[{conversation, provider,
+│                                                            orchestrator?, role?, name?}], links[{from, to, both?, topic,
+│                                                            tasksTo?, checks?, paused?}]}}}. from/to/tasksTo are conversation
+│                                                            IDs. Topology only: no automatic title, message, task, delegation,
+│                                                            account or folder. At most 256 KB, 50 workspaces (oldest
+│                                                            dropped), 32 chats and 64 links each. An invalid link is
+│                                                            dropped, a damaged or oversized file ignored and replaced
+│                                                            at the next change; one of a newer version is neither read
+│                                                            nor written. An entry goes with Turn off, Dismiss (what
+│                                                            wasn't recreated) and its workspace.
 ├── projects/<ws>/copies.json                        1.173.0 A2  {schemaVersion 1, copies[{ id copy-<short8>, name,
 │                                                            branch plyloft/copy-…, path, baseBranch, baseCommit,
 │                                                            baseSource?, baseNote?, createdAt, state active|trashed,

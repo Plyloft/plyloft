@@ -172,6 +172,7 @@ try {
           if (cmd === "probe_localhost_ports") return Promise.resolve([]);
           if (cmd === "ripgrep_available") return Promise.resolve(true);
           if (cmd === "machine_cpu_percent") return Promise.resolve(68);
+          if (cmd === "check_queue_status") return Promise.resolve({ running: ["smoke"], waiting: 1 });
           if (cmd === "drain_status")
             return Promise.resolve({ draining: false, startedAt: null });
           if (cmd === "dependency_doctor")

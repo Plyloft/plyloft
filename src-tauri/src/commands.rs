@@ -2115,6 +2115,7 @@ pub fn workspace_delete(
     chats: State<'_, crate::chat::ChatRegistry>,
     plans: State<'_, crate::plan_exchange::PlanExchanges>,
     rounds: State<'_, crate::next_improvement::round::Rounds>,
+    ptys: State<'_, crate::pty::PtyRegistry>,
     id: String,
 ) -> Result<(), String> {
     // GH #222 review 4: never while a release of it is committed here but
@@ -2128,6 +2129,8 @@ pub fn workspace_delete(
     plans.forget_workspace(&id);
     // Its Next improvement rounds (E2): stopped, nothing written again.
     rounds.forget_workspace(&id);
+    // Its Connect links kept for the next launch.
+    ptys.connect.forget_workspace(&id);
     // Its card chats: sessions ended, records, attachments and chat folders
     // removed (on a thread of their own; nothing is stored for it again).
     let _ = chats.forget_workspace(&id);
@@ -3049,6 +3052,9 @@ pub(crate) fn after_window_save(app: &tauri::AppHandle, watcher: &WatcherRegistr
                 }
             }
         }
+    }
+    if let Some(checks) = tauri::Manager::try_state::<crate::check_queue::CheckQueue>(app) {
+        checks.set_places(saved.card_checks_at_once());
     }
     watcher.set_enabled(saved.behavior.file_watcher_enabled);
     // A changed (or cleared) PATH override is recorded for every later
@@ -13275,7 +13281,7 @@ pub async fn pr_review_merge_head(
                         &app.state::<WorkspaceStore>(),
                         &app.state::<AgentRegistry>(),
                         &app.state::<SwarmRegistry>(),
-                        VerifyRequest { workspace_id: workspace_id.clone(), card_id: card_id.clone(), post_outcome_issue: false },
+                        VerifyRequest { workspace_id: workspace_id.clone(), card_id: card_id.clone(), post_outcome_issue: false, new_work: true },
                     ) {
                         log::warn!("pr_review: {card_id}: merged and built; Verify didn't start: {e}");
                     }
@@ -14490,6 +14496,7 @@ fn ship_tree_gate(
                         workspace_id: card.workspace_id.clone(),
                         card_id: card.id.clone(),
                         post_outcome_issue: false,
+                        new_work: true,
                     },
                 )
             })?;

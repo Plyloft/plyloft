@@ -18,6 +18,7 @@ mod card_claim;
 // 1.173.0 (D1): where a project goes live (Railway, GitHub checks), read only.
 mod deploy_map;
 mod card_execution;
+mod check_queue;
 mod checks_consent;
 mod skill_asks;
 mod team_leave_seat;
@@ -336,6 +337,11 @@ fn run_exit_cleanup(app_handle: &tauri::AppHandle, why: &str) {
     // `watchdog::stop()` still ends its thread last.
     watchdog::quitting();
     log::info!("exit: {why}; stopping every child process");
+    // Before any step below ends a chat: closing one drops its saved links,
+    // quitting must not.
+    if let Some(registry) = app_handle.try_state::<pty::PtyRegistry>() {
+        registry.connect.quitting();
+    }
     // QoL 1.168 (block 4, D11): before any PTY is killed, the Claude and
     // Codex tiles still running are recorded as open at this quit, so the
     // next launch can offer to reopen them; their exits then write nothing.
@@ -421,6 +427,11 @@ fn run_exit_cleanup(app_handle: &tauri::AppHandle, why: &str) {
     // 1.176.0 R5: the automatic Codex update's process tree, and none after.
     if codex_auto_update::shutdown() {
         log::info!("exit: stopped the automatic Codex update");
+    }
+    // Card checks that wait don't start; the running ones end below, with
+    // `kill_active_steps`.
+    if let Some(checks) = app_handle.try_state::<check_queue::CheckQueue>() {
+        checks.close();
     }
     // Plan with two AIs: a running exchange is saved `paused{quit}` before
     // its sessions end below, so it reads "Plyloft quit while …" on the
@@ -1309,6 +1320,8 @@ pub fn run() {
             // 1.179.0 (C1): where the Claude account folders are, so every
             // reader derives an account's folder as its commands made it.
             ai_accounts::init(&config_dir);
+            // Which chats Connect had linked, offered again, never applied.
+            app.state::<pty::PtyRegistry>().connect.open_teams(&config_dir);
             // A card's chat: its sessions, killed on quit (`run_exit_cleanup`)
             // and when their card is deleted; idle ones suspended.
             {
@@ -1883,9 +1896,12 @@ pub fn run() {
             // frontend orchestrates the polling + 10s grace window.
             app.manage(drain::DrainCoordinator::default());
 
-            // v1.10.x (Phase B): verify pipeline registry. Holds the
-            // single-active-verify queue and per-card recent results.
-            app.manage(verify::VerifyRegistry::default());
+            // Card checks: the line they wait in, and each card's recent
+            // results.
+            let checks = check_queue::CheckQueue::new(initial_settings.card_checks_at_once());
+            checks.tell_window(app.handle().clone());
+            app.manage(verify::VerifyRegistry::on(checks.clone()));
+            app.manage(checks);
             // GH #62: the full step logs of each card's last verify run.
             verify_logs::init(&config_dir);
 
@@ -2377,6 +2393,7 @@ pub fn run() {
             watchdog::watchdog_beat,
             watchdog::watchdog_status,
             watchdog::machine_cpu_percent,
+            check_queue::check_queue_status,
             program_folders::program_folders_check,
             setting_check::setting_check,
             commands::files_order_get,

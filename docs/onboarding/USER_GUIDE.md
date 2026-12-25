@@ -472,9 +472,10 @@ A card is one task. Its life:
    that reviews the change; it can't edit — reviews it. (The **?** beside
    **Reviewer** on the card's facts line says the same.) Meanwhile the
    card says what is happening and for how long (**Claude is re-reading its
-   work · 1m 20s**, then **Running checks**, **Reviewing**); you can leave
-   it, and Plyloft tells you when it's done. If the work isn't finished, tell
-   the agent what's missing instead. An AI session is always in one of five
+   work · 1m 20s**, then **Running checks**, or **Checks waiting** until
+   it's their turn, and **Reviewing**); you can leave it, and Plyloft tells
+   you when it's done. If the work isn't finished, tell the agent what's
+   missing instead. An AI session is always in one of five
    states, the same on the card, the Board, the Inbox and Terminals:
    **Working**, **Asks you something**, **Your turn** (it says it's done:
    check it, or tell it what's missing — the card moves to Needs you),
@@ -2101,6 +2102,13 @@ follow the project you're in, not your first card's.
   waiting before you start another build or test suite. Connect agents can
   read the same percentage. Plyloft leaves the choice of when to start to
   you and your agents.
+- **Card checks wait their turn.** The checks Plyloft runs on a card share
+  one line for all your workspaces: one card at a time to start with.
+  **Settings › Cards › AI and models › Card checks at once** changes the
+  number. Cards of the same workspace, or of two workspaces in the same
+  repository folder, always go one at a time. While checks run, a line under
+  **Computer CPU** says where, and how many cards wait. Only these checks are
+  counted: what you or an AI start in a terminal never waits.
 - **Connect** opens a canvas over the grid. On Windows it works by copy and
   paste: you copy each message and paste it in the other chat. Automatic
   exchange is only available on Mac.
@@ -2217,6 +2225,63 @@ follow the project you're in, not your first card's.
   available for ordinary receipt. Changing a participating link, muting
   a participant or submitting a new prompt after listening starts can
   also end the window. An item already handed off cannot be recalled.
+- **The orchestrator** (Mac only) is a chat you choose to give tasks to
+  the others and follow them. Select its card and open **Make this the
+  orchestrator**. Tick the chats to link and, for each, whether it **Takes
+  tasks**. **Make orchestrator** creates the missing two-way links in one
+  go. Links you already have stay as they are. Nothing is ticked for you
+  and no decision is delegated. The card then says **Orchestrator**.
+  Copy two messages and send each once, at a free prompt: **Copy
+  orchestrator message** in the orchestrator’s details, and **Copy tasks
+  message** in the details of each chat that takes tasks. The second one is
+  your permission for that chat to take tasks. The chat then waits for them
+  in an open turn, which uses your plan. After 35 minutes with nothing new it
+  stops listening and says so. That is a normal end: send the same message
+  again to restart it, in the orchestrator too. Its own permission prompts
+  still apply, and you answer them in its terminal.
+  The orchestrator sees whether each linked chat is working, on your turn,
+  asking you something or at its usage limit. It gets that one word, never
+  what is on the screen, or “unknown” when Plyloft isn’t sure. Being the
+  orchestrator lets it approve nothing for you and gives no permissions. A
+  delegation you already set on one of its links stays, and its details say
+  so. Plyloft refuses a choice where tasks would run in a circle, back to
+  the chat that gave the first one.
+  A chat you open later is never linked by itself. The details of both
+  chats show **Not linked**. Use **Choose chats…** in the orchestrator’s
+  details to add it. One orchestrator is usually enough. You can make
+  another with **Make this another orchestrator**. **Stop being the
+  orchestrator…** keeps the links and cancels its open tasks.
+- **Messages** lists each task with its state: queued, received, working on
+  it, reported completed or blocked, or declined. States and reports are the
+  chat’s own word, so check the work that matters. **Cancel task** closes a
+  task. If the chat already received it, it is told at its next report that
+  you cancelled it and to stop, so stop it in its terminal if it is working now. A task waits up
+  to 35 minutes to be received, then the chat has up to four hours to report.
+  Pausing, muting, disconnecting, replacing the link or starting a new
+  conversation also cancels its tasks. A chat can hold up to 5 open tasks
+  and an orchestrator up to 20.
+- **After a restart** (Mac only) the chats don’t talk until you say so. If
+  Connect had links here, Terminals says so. Choose **Turn on Connect** before you
+  reopen the chats, then open Connect. **Recreate the links from last
+  time?** lists the chats, what is missing and every link with its direction,
+  its topic and who takes tasks from whom. One press on **Recreate** is your
+  consent to those links. It makes them fresh between the same conversations
+  that are open again, with the orchestrator, roles and who takes tasks. Plyloft matches the
+  conversation itself, never a title or the time. A reopened chat can read
+  **Open, not checked yet**: select it on the canvas, choose **Copy setup
+  message** and send it in the chat. It counts once it has answered. A chat
+  that isn’t open shows the name you gave it with the pencil, if it has one.
+  Links to chats still missing stay on
+  offer. Earlier messages, tasks and delegations never come back. A paused
+  link and one with GitHub prerequisites are named but not recreated: create
+  them again yourself. What you take back stays taken back, also in the links
+  still on offer. Closing or restarting a chat’s terminal while Plyloft is open
+  forgets the links it was using. The offer comes back only after Plyloft
+  itself restarts, not after a chat does. Quitting keeps them, also for a chat that had ended by
+  itself in a terminal you left open. Links still on offer stay until you
+  recreate them or choose **Dismiss**, which forgets them. Muting isn’t kept:
+  a chat you had muted comes back active. Plyloft keeps them on this Mac
+  only, never in your project.
 - **Listening** means the session is waiting to receive one message. After
   delivery, ask it to listen again if needed. If a message is waiting for
   Codex, use **Open** beside the recipient in **Messages**. This brings
@@ -2233,6 +2298,8 @@ follow the project you're in, not your first card's.
   setup in Claude. On the canvas, review the sessions, directions and
   topics and any GitHub prerequisites under **Restore previous links?**. Choose **Restore links** or
   **Dismiss**. Restored links have manual decisions and wake notices off.
+  The orchestrator role and who takes tasks don’t follow. Connect says so
+  after the switch, not before it: choose them again in the chat’s details.
   If verification is pending, ask the resumed Claude to list its Connect
   peers. Expired and unavailable links need to be created again.
   If a switch fails, return to the grid and check which account is active.
@@ -2251,7 +2318,8 @@ follow the project you're in, not your first card's.
   enabled, Plyloft also sends a reminder at ten minutes if you are away from
   that workspace. It leaves out names and message text.
 - **Pause all** cancels pending exchanges and revokes delegations and wake notices.
-  **Turn off** clears the workspace's links and messages, as does quitting.
+  **Turn off** clears the workspace's links and messages for good. Quitting
+  clears them too, and the next launch can offer the links again.
   Each CLI can retain its own history. Reconnect after switching accounts.
 <!-- tour:terminals.layouts -->
 - **Arrange your sessions**. Drag a session by its title to move it in the
@@ -2784,6 +2852,7 @@ models. **Details › Technical** shows what the last session and review ran on.
 | Where Plyloft looks for the claude, codex, git and gh commands | Settings › Look and feel › **Editor and terminals** › Program folders (left empty: what your login shell reports) |
 | Screen reader support (VoiceOver, Narrator, NVDA) in the terminal you're typing in | Settings › Look and feel › **Appearance** › Accessibility |
 | Which AI builds your cards, models | Settings › Cards › **AI and models** |
+| How many cards run their checks at once on this computer | Settings › Cards › **AI and models** › Card checks at once |
 | One card's models | The card › **Change…** at the end of its facts line |
 | Claude accounts, which one new sessions use, safety copies | Settings › Cards › **AI and models** › Claude accounts (safety copies: ⋯ on the Primary row) |
 | Notifications, and whether they get through | Settings › Look and feel › **Notifications** |

@@ -74,11 +74,12 @@ const reviewing = fixtureCard("reviewing", {
   lastRunStatus: "success",
   builder: builder({ ptyId: "pty-1", review }),
 });
-const r = presentCard(reviewing, cardLive({ now: NOW, verificationActive: true }));
+const r = presentCard(reviewing, cardLive({ now: NOW, checks: "running" }));
 assert.equal(r.headline, "Reviewing");
 assert.equal(
   r.sentence,
   "Codex is reviewing Claude's work without changing it, and your checks are running. You can leave this; Plyloft tells you when it's done.",
 );
+assert.match(presentCard(reviewing, cardLive({ now: NOW, checks: "queued" })).sentence, /, and your checks are waiting for their turn\. /);
 
 console.log("waitLine: ok");

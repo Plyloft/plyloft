@@ -688,6 +688,7 @@ export function TileGrid({ env, workspace }: Props) {
     return (
       <main className="tile-grid-wrap">
         {header}
+        {!showingCopies && connect.teamLine}
         {showingCopies ? (
           <div className="tile-grid-body">{copiesView}</div>
         ) : connect.visible ? (
@@ -761,6 +762,7 @@ export function TileGrid({ env, workspace }: Props) {
   return (
     <main className="tile-grid-wrap">
       {header}
+      {!showingCopies && connect.teamLine}
       <ReopenSessionsOffer workspaceId={ws.id} variant="bar" offer={reopenOffer} />
       {!showingCopies && connect.focusBar}
       {/* 1.180.1: a file a tile's link opened sits on the right of the

@@ -9,9 +9,76 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
+## Unreleased — One stuck terminal no longer stops the others
+
+**State.** In preparation, not released.
+
+**Why.** When a program in a terminal stopped reading what you typed, the whole window could stop with it: the other terminals, closing a tile and Cmd-Q.
+
+**What.**
+- **Typing** in a terminal whose program isn't reading waits for that program alone. The other terminals, the window and quitting go on.
+- **Too much waiting.** Once 1 MB waits for one terminal, Plyloft says that it didn't keep what you typed next, instead of keeping half of it. What you type after that on the same line isn't kept either, up to Enter.
+- **Messages from Plyloft**, such as an answer passed on by Compare or a note to a Builder, aren't written into a terminal that still has something waiting.
+- **Card chats and Plan with two AIs.** If Claude stops reading before a whole message went in, Plyloft closes that session after 45 seconds, so the message can't arrive late, and asks you to send it again.
+- **Text size.** Going back to a workspace, a terminal keeps its number of columns, so its program doesn't redraw twice, and letters no longer come back twice as wide for a moment.
+- **Working** in a tile's header no longer starts over when Compare is switched off just before you send to Codex.
+
+**Known limits.** Text can be 2 to 4% wider for up to a few tenths of a second when you come back to a workspace. After a refusal, a second Enter sends what was in the box before. A Codex chat whose program stays open but stops reading still waits until you close it. Codex can say *Working · 0s* for a moment when you empty its box or close its Recap. Zooming the window can still leave pieces of an earlier screen in Claude's scrollback. Not walked on Windows.
+
+**Verification.** Automated checks, and a walkthrough on a Mac on 2026-12-25 with a program that stops reading: the window kept answering and Cmd-Q took 0.2 seconds. That walkthrough came before the last fixes to the letters' width and the notice, and before this work was joined with the orchestrator and the line for card checks.
+
+## Unreleased — An orchestrator for your linked chats
+
+**State.** In preparation, not released.
+
+**Why.** With several linked chats, you had to pass on each task and collect each reply yourself. After a restart, every Connect link had to be drawn again. See [Connect](plans/CONNECT.md).
+
+**What.**
+- **Orchestrator.** In Connect, choose one chat that gives tasks to the others and collects their reports. You pick which chats it is linked to and which ones take tasks. It sees whether each one is working, on your turn, asking you something or at its usage limit. The role lets it approve nothing for you and gives no permissions.
+- **Tasks.** Messages shows each task as queued, received, working on it, reported completed or blocked, or declined. You can cancel one at any time.
+- **After a restart.** Connect lists the links of last time with their direction, topic and who takes tasks. One press recreates them between the same conversations once they are open again. Earlier messages, tasks and delegations never come back.
+- **Connect.** Very long opinions from many reviewers are shortened to fit one reply, instead of ending the connection.
+
+**Persisted file.** `connect-teams.json`, in Plyloft's app data on this Mac, keeps conversation IDs, roles, links and the names you gave the chats, never an automatic title, a message or a task. The migration test `older_and_newer_files_migrate_safely` reads the smallest file and one with later fields, and leaves a file from a newer version untouched.
+
+**Known limits.** Mac only: on Windows Connect stays on copy and paste. A chat that waits for tasks stops listening after 35 minutes with nothing new, and you send its message again. Waiting uses your plan. Turn Connect on before you reopen the chats. A muted chat comes back active. Paused links and links with GitHub prerequisites are listed but have to be drawn again. Continue on doesn't carry the role or who takes tasks, and says so only after the switch. After a restart a reopened chat may first have to answer the setup message before its links can be recreated.
+
+**Verification.** Automated checks, and two walkthroughs on 2026-12-25 with real Claude chats and a real Codex chat: a task given, received and reported, a task cancelled, roles, the offer after a restart, and quitting with no process left. Not walked: a chat stopped on a permission prompt while it holds a task, and the 35 minutes with nothing new.
+
+## Unreleased — Many terminals at once cost less
+
+**State.** In preparation, not released.
+
+**Why.** With many terminals open, every piece of output went through every tile, and tiles nobody was looking at were still drawn.
+
+**What.**
+- **Output** goes only to the tile it belongs to. With 15 tiles, handing over one packet went from 6.4 to 0.8 µs on an M4; reading the packet itself (31 µs) is unchanged.
+- **Hidden workspaces** draw nothing while hidden, and what was printed is there when you come back.
+- **Resizing** sends a terminal each size once.
+- **Large deletions** in a project folder keep Plyloft less busy: removing 20,000 files went from about 2.5–3 s to about 0.5 s of processor time.
+- **Working** in a tile's header no longer starts over when Compare is switched on or off during a turn.
+
+**Known limits.** Coming back to a workspace, or zooming the window, can still leave pieces of an earlier screen in Claude's scrollback, as before; the visible part is right. Overall processor use with a full Mac was not compared. Not walked on Windows.
+
+**Verification.** Automated checks, and walkthroughs on a Mac on 2026-12-25 with 15 terminals of 19,000 lines each and with real Claude and Codex chats.
+
+## Unreleased — Card checks wait their turn
+
+**State.** In preparation, not released.
+
+**Why.** Several cards could run their checks at the same moment and slow the whole computer down.
+
+**What.**
+- **Card checks at once**, a new setting for this computer: 1 at first, up to 8. The others wait in line, and the card, the Board and Home say which are waiting and which are running.
+- **After quitting**, a card whose checks were waiting or running says that they didn't finish, and *Run the checks* works again.
+- **A result belongs to its own run.** When newer work waits for its checks, an earlier Passed doesn't stand for it, and Ship refuses until the checks are over.
+- **No double run.** A card whose checks wait or run can't start them a second time.
+
+**Known limits.** Only the checks Plyloft runs for cards stand in line. Tests and builds an AI starts by itself in a terminal don't.
+
 ## v1.184.1 — Connect and Compare follow Codex 0.180.0
 
-**State.** In preparation, not released. The version that brings Windows up to date from 1.181.0.
+**State.** Released on 2026-12-24 for Mac and Windows. Both automatic update channels carry it, and it brings Windows up to date from 1.181.0.
 
 **Why.** Codex 0.180.0 draws moving dots around its input box. Plyloft could take them for text you typed, and Connect left that version on manual copy. On Windows, Connect promised an automatic exchange that only works on Mac.
 

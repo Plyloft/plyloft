@@ -5,6 +5,7 @@ import { useDoctor } from "../../store/doctorStore";
 import { pickerNote, setupFixes, singleInstalled, vendorOption, vendorReadiness, VENDOR_NAME as READY_VENDOR_NAME } from "../../lib/vendorReadiness";
 import { ChooseField, ResetThisPage, SettingsPage, TextRow, ToggleRow } from "./rows";
 import { useMacSettings } from "./useMacSettings";
+import { CARD_CHECKS_HINT, cardChecksChoices } from "../../lib/checkQueue";
 import { newCardsLine } from "../../lib/settingsShape";
 import { WorkspaceModelsSection, catalogName, onlyInTitle } from "./WorkspaceModelsSection";
 import { ClaudeAccountsSection } from "./ClaudeAccountsSection";
@@ -92,6 +93,7 @@ export function BuildsRunsPage({
   }, [landing]);
   const vendorField = field("behavior.builderVendor");
   const synthField = field("behavior.discussionSynthesizer");
+  const cardChecksField = field("behavior.cardChecksAtOnce");
   const permissionsField = field("behavior.builderPermissions");
   const permissions = readBuilderPermissions(mac.value(permissionsField)) ?? "asks";
   // 1.174.0 (DS4, W3): the AI a new card really starts with — the last
@@ -292,6 +294,14 @@ export function BuildsRunsPage({
             label="Close a run's tile when it finishes"
             hint="A tile a card opened closes itself a few seconds after the run ends. Tiles you opened yourself always stay."
           />
+          <Row kind="choice" label="Card checks at once" hint={CARD_CHECKS_HINT}>
+            <Select
+              label="Card checks at once"
+              value={String(mac.value(cardChecksField))}
+              onChange={(next) => void mac.set(cardChecksField, next)}
+              options={cardChecksChoices(Number(mac.value(cardChecksField)))}
+            />
+          </Row>
           <ToggleRow
             mac={mac}
             field={field("behavior.injectGlobalMemories")}

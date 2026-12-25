@@ -5,7 +5,7 @@
   border-bottom: 1px solid var(--border);
   background: var(--raised);
   font-size: var(--text-sm);
-  max-height: 35%;
+  max-height: 45%;
   overflow: auto;
 }
 .ux-connect-restore-head,
@@ -25,6 +25,10 @@
 }
 .ux-connect-restore-topic {
   display: block;
+  color: var(--muted);
+}
+.ux-connect-restore-state {
+  margin-inline-start: var(--space-sm);
   color: var(--muted);
 }
 .ux-connect-restore-note {

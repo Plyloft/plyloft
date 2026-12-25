@@ -229,7 +229,7 @@ export function stackItems(input: {
       target: eventTarget(e),
       eventId: e.id,
       // Mac walk 5: the Inbox row's dot, which is its card's.
-      ...(p ? { dot: p.dot.state } : {}),
+      ...(p ? { dot: p.dot.state } : (e as ReconciledEvent).presented?.dot ? { dot: (e as ReconciledEvent).presented!.dot } : {}),
     };
     if (e.cardId) cardsListed.add(e.cardId);
     (item.state === "failed" ? failedItems : needsItems).push(item);

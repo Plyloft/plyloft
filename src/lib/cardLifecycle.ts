@@ -401,6 +401,8 @@ export type CardPrimaryActionId =
   /** 1.175.0 B2: the repository's checks wait for this computer's OK —
    *  Allow and run (`checksConsent.ts`). */
   | "allow-checks"
+  /** The last checks came to no result: run them again. */
+  | "run-checks"
   /** GH #257: a queued card has no run of its own yet — the Board's
    *  running and queued work is what there is to see. */
   | "see-queue"

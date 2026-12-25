@@ -63,12 +63,16 @@ export function CheckLine({
   onChange,
   disabled,
   hint,
+  label,
   children,
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
   disabled?: boolean;
   hint?: ReactNode;
+  /** What a screen reader says instead of the words, where several lines
+   *  share them ("Tests takes tasks"). It has to contain them. */
+  label?: string;
   children: ReactNode;
 }) {
   return (
@@ -77,6 +81,7 @@ export function CheckLine({
         <input
           type="checkbox"
           className="ux-checkbox"
+          aria-label={label}
           checked={checked}
           disabled={disabled}
           onChange={(e) => onChange(e.target.checked)}

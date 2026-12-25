@@ -3,6 +3,7 @@
 import type { CardPresentationState, KanbanCard } from "../ipc.ts";
 import { NO_CHECKS_WORD, cardHasNoChecks } from "./checksWords.ts";
 import { verifyNotNeeded } from "./skillCards.ts";
+import { CHECKS_UNFINISHED_WORD, withLiveChecks, type ShownChecks } from "./liveChecks.ts";
 import {
   ATTENTION_COLUMNS,
   readyToShipForStage,
@@ -49,7 +50,8 @@ const CHECKS_LABEL: Record<string, string> = {
 
 /** The Checks column: the verify pipeline's word, or a dash. GH #333: a
  *  pass with no checks set up says so, never "Passed". */
-export function boardChecksLabel(card: Pick<KanbanCard, "verifyStatus" | "verifyHistory">): string {
+export function boardChecksLabel(card: ShownChecks<Pick<KanbanCard, "verifyStatus" | "verifyHistory">>): string {
+  if (card.checksUnfinished) return CHECKS_UNFINISHED_WORD;
   // Skills hub H3a: a skill card's commit changed only skill files.
   if (card.verifyStatus === "passed" && verifyNotNeeded(card.verifyHistory)) return "Not needed";
   if (cardHasNoChecks(card)) return NO_CHECKS_WORD;
@@ -97,7 +99,7 @@ export function boardListRow(
     blocked: p.blocked != null,
     run: p.dot,
     builder: boardBuilder(card, effectiveVendor),
-    checks: boardChecksLabel(card),
+    checks: boardChecksLabel(withLiveChecks(card, p.checks)),
     updatedAt: card.updatedAt,
     rule: p.rule,
   };

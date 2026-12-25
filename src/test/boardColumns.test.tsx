@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { KanbanBoard } from "../components/KanbanBoard";
 import { act, renderUi, screen, within } from "./render";
-import { seedBoard, boardCard } from "./boardFixtures";
+import { seedBoard, seedRunningChecks, boardCard } from "./boardFixtures";
 
 describe("the Board's attention columns", () => {
   it("puts each card in the column its state asks for, with counts", () => {
@@ -43,6 +43,7 @@ describe("the Board's attention columns", () => {
         }),
       ]),
     );
+    seedRunningChecks("checks");
     renderUi(<KanbanBoard workspaceId="ws-1" />);
 
     const column = (name: string) =>
