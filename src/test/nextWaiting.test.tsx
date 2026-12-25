@@ -8,7 +8,11 @@ import { useTiles } from "../store/tileStore";
 import { useToasts } from "../store/toastStore";
 import { useUi } from "../store/uiStore";
 import { useWorkspaces } from "../store/workspaceStore";
-import { boardWorkspace } from "./boardFixtures";
+import { setLeaveGuard } from "../lib/leaveGuard";
+import { registerConfirmHost, useConfirmSheet } from "../store/confirmStore";
+import { useKanban } from "../store/kanbanStore";
+import { useUnsent } from "../store/unsentStore";
+import { boardCard, boardWorkspace } from "./boardFixtures";
 import { act, tauri } from "./render";
 
 const NOW = Date.now();
@@ -75,6 +79,42 @@ describe("Next one waiting for you", () => {
     go();
     expect(lastToast()?.body).toBe("The Inbox has one other thing to answer.");
     expect(at().ws).toBe("a");
+  });
+
+  it("a card already on screen isn't opened again, and staying on a page skips nothing", () => {
+    act(() => useInbox.setState({ feed: feed([event("old", "b", NOW - 9 * 60_000), event("new", "c", NOW - 60_000)]) }));
+    let leave = () => {};
+    setLeaveGuard((proceed) => ((leave = proceed), false));
+    go();
+    expect(at().ws).toBe("a");
+    setLeaveGuard(null);
+    go(NOW + 1000);
+    expect(at()).toMatchObject({ ws: "b", card: "card-old" });
+    void leave;
+  });
+
+  it("a card on screen whose Builder waits isn't gone to again", () => {
+    act(() => {
+      useUnsent.setState({ list: [{ id: "m", workspaceId: "a", sessionKey: "k", ptyId: "p", text: "t", origin: "fix", at: NOW - 5 }] as never });
+      useKanban.setState({ byWorkspace: { a: { cards: [boardCard("k", { workspaceId: "a", builder: { vendor: "claude" } as never })], loaded: true } } } as never);
+      useUi.getState().selectCard("a", "k", true);
+    });
+    go();
+    expect(lastToast()?.title).toBe("Nothing else is waiting for you");
+    act(() => useUnsent.setState({ list: [] }));
+  });
+
+  it("a message whose card is gone is read, not opened as a card", () => {
+    const gone = registerConfirmHost();
+    act(() => {
+      useUnsent.setState({ list: [{ id: "m", workspaceId: "a", sessionKey: "gone", ptyId: "p", text: "the words", origin: "fix", at: NOW - 5 }] as never });
+      useKanban.setState({ byWorkspace: { a: { cards: [], loaded: true } } } as never);
+    });
+    go();
+    expect(at().card).not.toBe("gone");
+    expect(useConfirmSheet.getState().queue[0]?.text).toBe("the words");
+    gone();
+    act(() => useUnsent.setState({ list: [] }));
   });
 
   it("says when the only one is already open", () => {

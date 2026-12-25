@@ -29,8 +29,7 @@ function onScreen(p: WaitingPlace): boolean {
   const { workspaceId, target, connect } = p.session;
   if (here.workspaceId !== workspaceId || connect) return false;
   if (target.kind === "tile") return here.mode === "terminals" && here.expandedTileId === target.tileId;
-  // Its card may be open on another page than the session that asks.
-  return here.cardId === target.cardId && last?.id === p.id;
+  return here.cardId === target.cardId;
 }
 
 export function goToNextWaiting(now = Date.now()): void {
@@ -39,11 +38,12 @@ export function goToNextWaiting(now = Date.now()): void {
   if (!last || now - last.at > ROUND_MS) visited = new Set();
   const next = pickNext(places, visited, onScreen);
   if (!next) return sayNone(places.length > 0, attentionCounts(feed, rows, branchCleanupCounts(useBranchCleanup.getState().pending)).total);
-  // Every one was visited: a new round.
-  if (visited.has(next.id)) visited = new Set();
-  visited.add(next.id);
-  last = { id: next.id, at: now };
   leavePage(() => {
+    // Only once it goes there: a page the person stays on skips nothing.
+    // Every one was visited: a new round.
+    if (visited.has(next.id)) visited = new Set();
+    visited.add(next.id);
+    last = { id: next.id, at: now };
     if (useUi.getState().settingsOverlayOpen) useUi.getState().setSettingsOverlayOpen(false);
     if (next.kind === "session") openWaitingSession(next.session);
     else useInbox.getState().open(next.event);
