@@ -4,6 +4,7 @@
 // wrong is a broken rehearsal, not a defect.
 import { alive, sleep, until } from "./app.mjs";
 import { endOf, sessionsOf, submittedBy } from "./lib.mjs";
+import { SECOND } from "./sandbox.mjs";
 import { check } from "./ui.mjs";
 
 const SCREENS = ["permission", "trust", "prompt"];
@@ -380,6 +381,84 @@ export const SCENARIOS = [
       await back("Reopen", tile, () => ui.press("Reopen it", "button"));
       await ui.openCard("Card A");
       await back("Resume", card, () => ui.press("Resume", "button"));
+    },
+  },
+  {
+    name: "reopen-all",
+    about: "Three sessions in two projects, a quit, and the Inbox's Reopen all: stopped after the first, nothing else starts; the rest is offered then and after another quit, the page stays where it is, and nothing opens by itself.",
+    secondProject: true,
+    async run({ app, ui }) {
+      const said = ["ALPHA-WORDS", "BETA-WORDS", "GAMMA-WORDS"];
+      const tiles = [];
+      const talk = async (tile, words) => {
+        const session = await newTile(ui);
+        await ui.type(tile, words, "terminal", { submit: true });
+        await until("the pretend answer", 10, () => submittedBy(ui.log(), session.pid).length === 1);
+        tiles.push(session);
+      };
+      await talk("claude 1", said[0]);
+      await talk("claude 2", said[1]);
+      await ui.project(SECOND.name);
+      await talk("claude 1", said[2]);
+      const ids = tiles.map((t) => t.session);
+      await sleep(1500);
+
+      const openedSince = (since) => sessionsOf(ui.log()).filter((s) => s.at >= since);
+      /** Quits, opens again and looks at the Inbox: all three, none started. */
+      const again = async (pids, what) => {
+        await quits(app, ui, pids, what);
+        const since = Date.now();
+        await app.start();
+        await ui.click("Inbox", "button", 0);
+        await ui.expectText('heading "Open when Plyloft quit"');
+        await ui.expectText('button "Reopen all 3"');
+        await sleep(5000);
+        check(openedSince(since).length === 0, `${what}: a session opened by itself after the restart`);
+        ui.say("Nothing opened by itself.");
+      };
+      /** Still the Inbox, still in the second project: the sidebar lists the
+       *  first one among the others. */
+      const samePage = async (when) => {
+        check(await ui.shows('heading "Inbox"'), `${when}: the page is no longer the Inbox`);
+        check(!(await ui.shows('heading "Terminals"')), `${when}: Terminals opened`);
+        check((await ui.tree("rehearsal,")).includes('button "rehearsal,'), `${when}: the project changed`);
+      };
+
+      await again(tiles.map((t) => t.pid), "The first quit");
+      await samePage("After the restart");
+      // The first one stays busy, so Stop comes while it starts.
+      ui.control("screen", "working");
+      let since = Date.now();
+      await ui.press("Reopen all 3", "button");
+      const first = await until("the first session", 30, () => openedSince(since)[0]);
+      await ui.press("Stop", "button");
+      await ui.expectText("Stopping…");
+      check(first.resumed && ids.includes(first.session), `the first one opened another conversation (${first.session})`);
+      ui.control("screen", "prompt");
+      // Longer than a session that isn't up holds the line (20 s).
+      await sleep(24_000);
+      const extra = openedSince(since).length - 1;
+      check(extra === 0, `${extra} more session(s) opened after Stop`);
+      ui.say("Stop after the first: nothing else opened in 24 s.");
+      await ui.expectText('button "Reopen all 2"');
+      await samePage("After Stop");
+      await ui.staysSilent(first.pid, 0, 1, "The reopened session");
+
+      await again([first.pid], "The second quit");
+      await samePage("After the second restart");
+      since = Date.now();
+      await ui.press("Reopen all 3", "button");
+      await until("the three sessions", 90, () => openedSince(since).length >= 3);
+      await sleep(3000);
+      const back = openedSince(since);
+      check(back.every((s) => s.resumed) && back.map((s) => s.session).sort().join() === [...ids].sort().join(), `Reopen all opened ${back.map((s) => s.session).join(", ")}, not the same three conversations`);
+      for (const s of back) ui.nothingSince(s.pid, 0, "Reopen all");
+      for (let i = 1; i < back.length; i += 1) {
+        check(ui.log().some((e) => e.pid === back[i - 1].pid && e.event === "screen" && e.at <= back[i].at), "two sessions opened together");
+      }
+      check(!(await ui.shows('heading "Open when Plyloft quit"')), "the offer is still there with all three back");
+      await samePage("After Reopen all");
+      ui.say("Reopen all: the same three conversations, one at a time, 0 bytes in them.");
     },
   },
 ];

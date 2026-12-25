@@ -70,6 +70,20 @@ export class Ui {
     });
   }
 
+  /** Goes to another project, from the sidebar's list or the switcher. */
+  async project(name) {
+    await until(`the project “${name}”`, 10, async () => {
+      const row = (await this.tree(name)).split("\n").find((l) => l.includes(`"${name}`) && /\[ref=e\d+\]/.test(l));
+      if (row) {
+        await this.app.call("ui.click", { ref: /\[ref=(e\d+)\]/.exec(row)[1] });
+        return true;
+      }
+      await this.click("1 more workspace", "button").catch(() => {});
+      return null;
+    }, 400);
+    await sleep(500);
+  }
+
   async openCard(title) {
     await this.board();
     await until(`the card “${title}”`, 10, async () => {

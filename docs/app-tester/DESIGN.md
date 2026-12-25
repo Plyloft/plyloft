@@ -860,6 +860,8 @@ walks' reports, or to `--report <folder>`.
   files all resolve in there: the installed app's data and the real CLIs'
   folders are never opened. All of it is on the internal disk, because macOS
   keeps the test app off an external one.
+- **Two projects.** A scenario with `secondProject` starts with a second one,
+  "second project", beside "rehearsal" (`reopen-all`).
 - **What isn't its own.** `open --env` adds to the environment macOS gives any
   app, it doesn't clear it: a variable set with `launchctl setenv` gets in,
   unless it is one of the run's own. The page's storage (`localStorage`, in
