@@ -7,7 +7,7 @@ authors = ["matteo"]
 edition = "2021"
 
 [workspace]
-members = ["crates/ply-collab", "crates/ply-memory", "crates/ply-mcp", "crates/vt100"]
+members = ["crates/ply-channel", "crates/ply-collab", "crates/ply-memory", "crates/ply-mcp", "crates/vt100"]
 resolver = "2"
 
 [lib]
@@ -179,6 +179,8 @@ windows-core = "0.62"
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# The local channel Connect's tools use. Not for Windows yet.
+ply-channel = { path = "crates/ply-channel" }
 # Nonblocking local Connect notification, same version as Windows.
 socket2 = "0.6"
 objc2 = "0.5"

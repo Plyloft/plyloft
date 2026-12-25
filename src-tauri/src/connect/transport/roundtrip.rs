@@ -1,5 +1,6 @@
 //! Synthetic stdio clients of the real sidecar, each in its own Unix session.
 use super::*;
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -24,18 +25,12 @@ struct Client {
 }
 impl Client {
     fn start(hub: &Hub, key: &str, executable: &Path) -> Self {
-        let dir = tempfile::Builder::new()
-            .prefix("ply-connect-test-")
-            .tempdir_in("/private/tmp")
-            .unwrap();
-        let socket = dir.path().join("channel");
-        let listener = UnixListener::bind(&socket).unwrap();
-        listener.set_nonblocking(true).unwrap();
+        let listener = Listener::bind().unwrap();
+        let socket = listener.address().to_owned();
         // Queue an unrelated process first. It must not consume the endpoint.
         let mut unrelated = UnixStream::connect(&socket).unwrap();
         unrelated.set_read_timeout(Some(LIMIT)).unwrap();
         let endpoint = Endpoint {
-            _dir: dir,
             listener,
             executable: executable.to_owned(),
         };

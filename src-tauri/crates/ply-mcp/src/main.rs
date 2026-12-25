@@ -1,7 +1,9 @@
 use ply_mcp::{parse_launch_args, serve, PROTOCOL_VERSION, SERVER_NAME, SERVER_VERSION};
 use std::io::{self, BufReader};
 
-#[cfg(target_os = "macos")]
+// On Windows only its tests, over the named pipe: nothing there starts it.
+#[cfg(any(target_os = "macos", all(test, windows)))]
+#[cfg_attr(windows, allow(dead_code))]
 mod connect;
 
 const USAGE: &str = "\
