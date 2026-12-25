@@ -288,8 +288,22 @@ describe("findings that were going in when Plyloft closed", () => {
     await restarted(tried);
     tauri().fixture("builder_box_write", false);
     await useBuilder.getState().sendVerdict("ws", "c1", owed(), "press");
-    expect(tauri().callsOf("builder_verdict_typing")).toEqual([]);
+    // Marked again, never unmarked.
+    expect(tauri().callsOf("builder_verdict_typing").map((c) => c.args.on)).toEqual([true]);
     expect(onDisk.builder?.undeliveredVerdict?.tried).toBe(true);
+  });
+
+  it("are marked at the next Send when the broken one couldn't be", async () => {
+    await restarted();
+    // The earlier try broke, and its mark never reached the disk.
+    useBuilder.setState({ verdictDelivery: { c1: { at: 9, ptyId: "pty1", state: "failed", error: "gone", leftOver: true } } });
+    let atFirstKey: boolean | undefined;
+    tauri().fixture("pty_write", () => {
+      atFirstKey ??= onDisk.builder?.undeliveredVerdict?.tried;
+      return null;
+    });
+    expect(await useBuilder.getState().sendVerdict("ws", "c1", owed(), "press")).toBe("sent");
+    expect(atFirstKey).toBe(true);
   });
 });
 

@@ -373,6 +373,7 @@ for late in "dmg" "app"; do
   TICKET_LATE="$late 2" run_release "$root" "$root/out" || fail "a late ticket for the $late stopped the release: $(<"$root/out")"
   [[ "$(grep -c "stapler staple .*[.]$late\$" "$root/calls.log")" == 3 ]] || fail "the $late's ticket was not asked for three times"
   grep -Fq "Waiting for Apple's ticket for" "$root/out" || fail "the wait is not said: $(<"$root/out")"
+  grep -Fq "Could not find base64 encoded ticket" "$root/out" || fail "stapler's own words are not shown at the first failed try: $(<"$root/out")"
   grep -q '^gh release create' "$root/calls.log" || fail "not published after the $late's late ticket"
   root="$(make_root "never-$late")"
   mkdir -p "$root/home/.tauri" && echo key >"$root/home/.tauri/ply.key"

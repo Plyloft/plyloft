@@ -298,11 +298,12 @@ async function sendOnce(
   // Left over until it arrived: then it is a delivery like any other, and a
   // session started afresh hears of the review as ever.
   const base = { ...landed, ...(owed.leftOver ? { leftOver: true } : {}) };
-  // In doubt from an earlier try: stays so, whatever this one does.
+  // In doubt from an earlier try: stays so, whatever this one does. Marked
+  // again all the same: that try's mark may never have reached the disk.
   const doubt = owed.tried || owed.delivery === "failed";
   let marking: Promise<void> = Promise.resolve();
   const typing = (on: boolean) =>
-    doubt || !deps.typing ? Promise.resolve() : (marking = marking.catch(() => {}).then(() => deps.typing!(owed.at, on)));
+    (doubt && !on) || !deps.typing ? Promise.resolve() : (marking = marking.catch(() => {}).then(() => deps.typing!(owed.at, on)));
   // 1.171.0 C2 (K3): from the first byte the Builder is getting it; the card
   // says so (never "doesn't have it yet") until the write lands or fails.
   deps.record({ ...base, state: "sending" });

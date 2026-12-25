@@ -76,7 +76,8 @@ async function send(card: KanbanCard, owed: ChecksOwed): Promise<boolean> {
 }
 
 async function sendOnce(card: KanbanCard, owed: ChecksOwed): Promise<boolean> {
-  // In doubt from an earlier try: stays so, whatever this one does.
+  // In doubt from an earlier try: stays so, whatever this one does. Marked
+  // again all the same: that try's mark may never have reached the disk.
   const was = useChecksDelivery.getState().byCard[card.id];
   const failed = was?.runId === owed.runId && was.state === "failed" ? was : undefined;
   const doubt = owed.tried || failed !== undefined;
@@ -93,7 +94,7 @@ async function sendOnce(card: KanbanCard, owed: ChecksOwed): Promise<boolean> {
   let marking: Promise<void> = Promise.resolve();
   // On the card before the first key, as every other message.
   const typing = (on: boolean) =>
-    doubt ? Promise.resolve() : (marking = marking.catch(() => {}).then(() => builderChecksTyping(card.workspaceId, card.id, owed.runId, on)));
+    doubt && !on ? Promise.resolve() : (marking = marking.catch(() => {}).then(() => builderChecksTyping(card.workspaceId, card.id, owed.runId, on)));
   // Taken before the first wait: one at a time for each card.
   note(card.id, { runId: owed.runId, state: "sending", waits: was?.runId === owed.runId && was.waits, tries: 0, triedAt: Date.now() });
   try {

@@ -19,6 +19,8 @@ staple_ticket() { # what it is, its path
     (( try < 16 && SECONDS + pause <= until )) || break
     if (( try == 1 )); then
       echo "  ▸ Waiting for Apple's ticket for $1: it can come a little after the approval. Asking again every ${pause}s, for up to $(( most / 60 )) minutes…"
+      echo "    What stapler said:"
+      sed 's/^/    /' <<<"$out"
     fi
     sleep "$pause"
   done
