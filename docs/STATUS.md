@@ -48,6 +48,21 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - **This page.** The check after a release gives the line to write here, and the next preflight names a version that is out and still says it isn't.
 
 **Known limits.** The Mac app inside the automatic update carries no notarisation ticket of its own, because the update is packed before the ticket is attached: macOS asks Apple online. The installer carries it.
+## Unreleased — A team that starts in one place and shows its work
+
+**State.** In preparation, not released. Mac only, like the orchestrator.
+
+**What.**
+- **Start.** One tick for each chat that takes tasks. The orchestrator's details then hold both messages, the same tasks message for every chat, and say who is listening. Plyloft can open the chats that aren't listening yet side by side. You still send every message.
+- **Team.** A new view in Connect shows each chat's task, its state and since when, with what waits for you on top.
+- **Beside a report,** Plyloft says what it read by itself in the chat's folder: branch, commit, files changed since the chat got the task, and which other chats use the same folder. A chat that says it is done while no change was seen is easy to spot. The orchestrator can read the same facts.
+- **Inbox.** A task reported completed or blocked, or declined, waits there until you open it.
+- **Cards for the Board.** The orchestrator can propose up to 10 cards. You read them, change them, and only your press on Create makes them. Nothing starts. It can then read how those cards are going, and no others. On a GitHub board the sheet names the repository and who can read the issues, and creates nothing if the board changed since it opened. If the chat goes before you decide, the Inbox and Connect say so.
+- **Continue on.** One press brings back the links, the role and who takes tasks. Earlier tasks and delegations stay closed.
+
+**Known limits.** Plyloft reads only the folder the chat was opened in, without the files git ignores. It can't say who changed a file, and it doesn't see that you edited one yourself. Which reports you opened is forgotten when Plyloft quits, like the reports. A proposal of cards, and which cards came from it, are forgotten too: the cards stay.
+
+**Verification.** Automated checks only. Not walked yet.
 
 ## Unreleased — One stuck terminal no longer stops the others
 

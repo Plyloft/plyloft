@@ -10,6 +10,8 @@ mod launch;
 mod progress;
 use progress::Progress;
 mod evidence;
+pub(crate) mod facts;
+pub(crate) mod proposals;
 mod restore;
 mod standby;
 mod team;
@@ -48,7 +50,12 @@ fn clean(s: &str, limit: usize) -> Result<String> {
     Ok(s.to_owned())
 }
 #[derive(Clone, Default)]
-pub(crate) struct Hub(Arc<Mutex<HashMap<String, Room>>>, Arc<topology::Store>);
+pub(crate) struct Hub(
+    Arc<Mutex<HashMap<String, Room>>>,
+    Arc<topology::Store>,
+    Arc<std::sync::OnceLock<crate::coordination::CoordinationRegistry>>,
+    Arc<std::sync::OnceLock<proposals::ReadCards>>,
+);
 #[derive(Default, Serialize, Clone)]
 pub(crate) struct Room {
     enabled: bool,
@@ -73,6 +80,11 @@ pub(crate) struct Room {
     ended: HashMap<String, Vec<String>>,
     #[serde(skip)]
     states: HashMap<String, (ChatState, i64)>,
+    proposals: Vec<proposals::Proposal>,
+    lost: Vec<proposals::Lost>,
+    // When each chat proposed, for the hourly limit.
+    #[serde(skip)]
+    proposed: Vec<(String, i64)>,
 }
 #[derive(Serialize, Clone)]
 struct Peer {
@@ -153,6 +165,14 @@ struct Item {
     evidence: Vec<Evidence>,
     progress: Vec<Progress>,
     report: Option<TaskReport>,
+    // Plyloft's own reading of the chat's folder: before the task was handed
+    // over (never leaves the backend), and when the chat reported its end.
+    #[serde(skip)]
+    start: Option<Arc<facts::Start>>,
+    facts: Option<facts::TaskFacts>,
+    // When the chat's CLI took a task. None for anything else.
+    #[serde(rename = "receivedAt")]
+    received_at: Option<i64>,
     #[serde(skip)]
     reportable: bool,
     id: String,
@@ -224,6 +244,9 @@ pub(crate) enum Action {
     Names {
         names: HashMap<String, Option<String>>,
     },
+    DismissProposal {
+        id: String,
+    },
     Role {
         id: String,
         role: Option<String>,
@@ -243,6 +266,8 @@ pub(crate) enum Action {
     RestoreLinks {
         id: String,
         target: String,
+        #[serde(default)]
+        team: bool,
     },
     DismissRestore {
         id: String,
@@ -327,6 +352,7 @@ impl Room {
                 }
             }
         }
+        self.prune_proposals();
         self.version += 1;
     }
     #[cfg(any(test, target_os = "macos"))]
@@ -446,6 +472,7 @@ impl Room {
 
     fn remove(&mut self, id: &str) {
         self.finish_restore_source(id);
+        self.lose_proposal(id, false);
         self.invalidate(id);
         self.nodes.retain(|p| p.id != id);
         self.edges.retain(|e| e.from != id && e.to != id);
@@ -612,6 +639,9 @@ impl Room {
                 evidence,
                 progress: vec![],
                 report: None,
+                start: None,
+                facts: None,
+                received_at: None,
                 reportable: false,
                 id: key.clone(),
                 from,
@@ -729,6 +759,7 @@ impl Room {
                     }
                 }
             }
+            Action::DismissProposal { id } => self.dismiss_proposal(&id)?,
             Action::Role { id, role } => {
                 self.active(&id)?;
                 let role = role.map(|s| clean(&s, 180)).transpose()?;
@@ -761,7 +792,7 @@ impl Room {
             Action::RestoreTeam => self.restore_team()?,
             Action::DismissTeam => self.dismiss_team(),
             Action::RememberLinks { pty, to } => return self.remember_links(&pty, to),
-            Action::RestoreLinks { id, target } => return self.restore_links(&id, &target),
+            Action::RestoreLinks { id, target, team } => return self.restore_links(&id, &target, team),
             Action::DismissRestore { id } => return self.dismiss_restore(&id),
             Action::Wake { id, enabled } => {
                 let edge = self
@@ -820,6 +851,8 @@ impl Room {
                     self.states.clear();
                     self.edges.clear();
                     self.items.clear();
+                    self.proposals.clear();
+                    self.lost.clear();
                     self.paused = false;
                     for p in &mut self.nodes {
                         p.paused = false;

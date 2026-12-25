@@ -146,6 +146,47 @@ out doesn't name anybody.
 Task routes can't form a circle. The note made from a report carries
 `report` (`taskReport` for the agent), which only the backend sets. A reply is
 at most 48 KB, so the 64 KB socket holds it whole; longer opinions are cut.
+`connect/facts.rs` reads what stands beside a report. Right before a task is
+handed over it keeps the state of the folder that chat was opened in (`git
+status` and a stamp of size and times for each changed file), and at the
+report `completed` or `blocked` it compares: no change, changed with a count,
+or not known. The result is frozen on the task (`Item.facts`) and on the note
+to the orchestrator. Git runs outside the room lock and off the main thread,
+only with commands that read (`GIT_OPTIONAL_LOCKS=0`), 3 seconds for one
+folder and 5 for a team, with an 8 second cache for the views (never a
+reading that began before the task's own first one, never one that failed).
+`core.fsmonitor` is off, so git runs no program the repository names to list
+changes; a configured `clean` filter (Git LFS) can still run, as with any
+`git status`. A repository inside the folder (a submodule or not) that
+differs hides what changes in it: then "no change" reads "not known". The window asks
+with `connect_team_facts`, only while the Team view is on screen. The folders
+other sessions use come from `CoordinationRegistry`, including those that
+ended while the task ran; other programs and the person aren't counted. `tasks` and the note carry them as `plyloftFacts`,
+apart from `untrustedReport`: the folder's name, never its path. They say what
+changed in a folder, never which chat changed it.
+`connect/proposals.rs` holds the cards an orchestrator proposes
+(`propose_cards`: 1–10 cards, a title of 120 characters, a text of 4,000
+bytes, 32 KB in all, one waiting per orchestrator, 5 an hour; refused whole,
+never cut). Hidden and direction-changing characters and blank glyphs are removed
+(one variation selector or joiner at a time stays, where an emoji or a Persian
+word needs it), more than two empty lines in a row become two, and Plyloft's
+own issue marks are made plain text. The sheet shows every text whole. A
+proposal lives in the room, in memory, and
+goes when its chat closes, stops being an orchestrator, or Connect is turned
+off. When it goes without a press in Connect (the chat ended, Continue on, no
+longer verified) `Room.lost` keeps whose it was and how many cards weren't
+created, never their text, until the person dismisses it. Only the window's `connect_cards_create` makes cards: off the main
+thread, one press at a time, one card after the other through
+`kanban_card_create` (the plan's rule, the area, the issue on a GitHub board),
+stopping at the first failure. The sheet pins the board's mode and repository
+when it opens and every card is checked against them; the answer counts the
+cards whose issue isn't on GitHub yet. Each card has its ID from the proposal on, so
+another press makes only the rest. `cards` gives the orchestrator fixed words
+about those cards, with the title it gave, read from this computer's board.
+A Continue on offer (`connect/restore.rs`) also remembers the mark, the role
+and who takes tasks. `restoreLinks` applies them only with `team: true`, after
+the same checks as a new choice (both ends capable, the giver still marked, no
+circle), all before the first change.
 `connect/topology.rs` keeps the topology alone in `connect-teams.json`: the
 conversation IDs, the name the member typed for a chat (never an automatic
 title), mark, roles and links with direction, topic, who takes

@@ -1379,6 +1379,8 @@ pub fn run() {
             coordination_registry.set_app_handle(app.handle().clone());
             app.state::<pty::PtyRegistry>()
                 .set_coordination(coordination_registry.clone());
+            app.state::<pty::PtyRegistry>()
+                .follow_cards(connect::proposals::read_board(app.handle()));
             app.manage(coordination_registry);
             let reviewer_capabilities =
                 review_capabilities::ReviewerCapabilityRegistry::new(config_dir.clone())
@@ -2300,6 +2302,8 @@ pub fn run() {
             chat::chat_attachment_remove,
             compare::compare_tile_answer,
             connect::connect_control,
+            connect::facts::connect_team_facts,
+            connect::proposals::connect_cards_create,
             compare::compare_prepare_paste,
             plan_exchange::plan_exchange_start,
             plan_exchange::plan_exchange_get,
