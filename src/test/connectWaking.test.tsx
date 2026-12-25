@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useWaking, WakingRow } from "../components/connect/Waking";
 import type { ConnectState, Peer } from "../lib/connectIpc";
-import type { WakeNext } from "../lib/connectWaking";
+import { HELD, type WakeNext } from "../lib/connectWaking";
 import type { CompareAnswer } from "../lib/compareIpc";
 import { setPlatformForTests } from "../lib/platform";
 import { registerTileScreen, type TileScreenNow } from "../lib/tileScreen";
@@ -130,4 +130,9 @@ describe("the permission", () => {
     r.rerender(row({ ...on, left: 0, stopped: "used" }));
     expect(screen.getByText("Stopped: every wake was used")).toBeTruthy();
   });
+});
+
+it("says how a Codex whose conversation isn't known can be woken again", () => {
+  expect(HELD.changed).toMatch(/free prompt.*use Connect.*can be woken again/);
+  expect(HELD.changed).not.toMatch(/was sent/);
 });

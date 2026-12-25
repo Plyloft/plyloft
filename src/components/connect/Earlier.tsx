@@ -28,7 +28,7 @@ export function ForgetWork({ onForget, busy }: { onForget: () => Promise<unknown
     <CBtn size="sm" tone="quiet" disabled={busy} onClick={async () => {
       if (await confirmSheet({
         title: "Forget the tasks, reports and proposed cards of last time?",
-        body: "Their texts are deleted from this computer, and so are the copies Plyloft kept of a file it couldn’t read. Your links and the cards on the Board stay.",
+        body: "Their texts are deleted from this computer. If Plyloft kept a copy of a damaged file, that copy is deleted too, and it may hold other projects’ texts. Your links and the cards on the Board stay.",
         confirmLabel: "Forget them",
         destructive: true,
       })) await onForget();
