@@ -6914,6 +6914,7 @@ version = "0.5.0"
             gh_claim_here: false,
             gh_claim_lost_to: None,
             gh_labels_pending: false,
+            gh_create_attempt: None,
             gh_last_read: None,
             edit_conflicts: Vec::new(),
             unassign_pending: false,

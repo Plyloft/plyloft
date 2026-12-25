@@ -299,6 +299,7 @@ beforeEach(() => {
     // gives some.
     machine_cpu_percent: null,
     check_queue_status: { running: [], waiting: 0 },
+    check_start_anyway: true,
     verify_list_inflight: [],
     watchdog_status: { startedAt: 0, episodes: [], lines: [], previousRun: null },
     // 1.179.0 (C1): AI and models' Claude accounts — Main alone unless a

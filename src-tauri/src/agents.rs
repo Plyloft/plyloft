@@ -2515,7 +2515,8 @@ impl AgentRegistry {
             let app_for_prompt = app.clone();
             let pty_for_prompt = pty_id.clone();
             thread::spawn(move || {
-                let screen = crate::typed_box::TypedScreen::new(&pty_for_prompt, "claude", repl_screen.clone());
+                let screen = crate::typed_box::TypedScreen::new(&pty_for_prompt, "claude", repl_screen.clone())
+                    .of(app_for_prompt.try_state::<PtyRegistry>().map(|reg| reg.sessions_handle()));
                 crate::typed_prompt::type_when_free(
                     &pty_for_prompt,
                     &body,

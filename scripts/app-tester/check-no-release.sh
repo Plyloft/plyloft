@@ -22,6 +22,15 @@ for f in src-tauri/tauri.conf.json src-tauri/tauri.release.conf.json scripts/rel
   fi
 done
 
+# 1b. Nothing that builds or bundles a release takes the rehearsal's pretend
+# CLIs (scripts/rehearsal), and the app never names them.
+for f in src-tauri/tauri.conf.json src-tauri/tauri.release.conf.json src-tauri/build.rs scripts/release.sh \
+         scripts/install-local.sh scripts/build-sidecar.sh vite.config.ts .github/workflows/release*.yml; do
+  [ -f "$f" ] || continue
+  if grep -n "scripts/rehearsal\|pretend-cli\|PLYLOFT_PRETEND" "$f" >/dev/null; then bad "$f mentions the rehearsal"; fi
+done
+if git grep --untracked -q "PLYLOFT_PRETEND\|pretend-cli" -- src src-tauri; then bad "the app names the rehearsal's pretend CLI"; fi
+
 # 2. The Cargo feature exists, is not a default, and the guards are in place.
 grep -q '^test-bridge = \[\]' src-tauri/Cargo.toml || bad "Cargo.toml: test-bridge feature missing or not empty"
 if awk '/^\[features\]/{f=1;next} /^\[/{f=0} f && /^default *=/' src-tauri/Cargo.toml | grep -q test-bridge; then
@@ -80,7 +89,7 @@ while IFS= read -r file; do
   [[ "$file" =~ $allowed ]] || bad "__PLY_TEST_BRIDGE__ used in $file"
 done < <(git grep --untracked -l "__PLY_TEST_BRIDGE__" -- ':!docs' ':!scripts/app-tester' || true)
 
-MARKERS='test-bridge://|__plyTestBridge|__plyTestTerminals|bridge\.sock|bridge\.port|com\.mbadv\.ply\.test|capture\.request\.taken'
+MARKERS='test-bridge://|__plyTestBridge|__plyTestTerminals|bridge\.sock|bridge\.port|com\.mbadv\.ply\.test|capture\.request\.taken|PLYLOFT_PRETEND'
 # Launch A2: the Sign-in screen's debug-only skip (account.rs) reads this
 # variable only under debug_assertions; a release binary never names it.
 SIGNIN_SKIP_MARKER='PLYLOFT_DEV_SKIP_SIGNIN'

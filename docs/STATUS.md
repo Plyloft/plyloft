@@ -29,6 +29,37 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 **Verification.** Automated checks. The walkthrough in the app and on Windows is still to do.
 
+## Unreleased — A rehearsal of the riskiest moments, before every release
+
+**State.** In preparation, not released. Nothing changes in the app itself.
+
+**Why.** Walks by hand with a pretend Claude and Codex found defects that the automated tests missed: words typed into a question, messages out of order, a result that never arrived.
+
+**What.**
+- **One command** (`scripts/rehearsal/run.mjs`) repeats those walks on a Mac in about 10 minutes, with a pretend Claude and Codex: no AI, no GitHub, no plan used. It says what held and what didn't, with the evidence ([design](app-tester/DESIGN.md), "The rehearsal").
+
+**Known limits.** Mac only. It doesn't prove that the real Claude and Codex still draw the screens the pretend ones draw.
+
+## Unreleased — New card checks wait when memory is short
+
+**State.** In preparation, not released.
+
+**Why.** A Mac with 16 GB froze twice with several agents and builds running together: its memory was full. And on a project whose cards are GitHub issues, the window stopped while GitHub answered after every change to a card.
+
+**What.**
+- **New card checks wait** when the computer is short of memory. The card, the Board and the line under *Computer CPU* say so. Checks that already run are never stopped or slowed.
+- **They start by themselves** when there is room again, or after about 10 minutes, always one after the other. With no other card check running, the first starts after 2 minutes.
+- **The checks of a release** don't wait: you asked for the release, and *Stop the release* ends them.
+- **Start anyway** on the card runs that card's checks at once.
+- **A few low seconds don't count.** On a Mac, Plyloft goes first by what macOS itself says about memory; disk space used as memory is no alarm by itself.
+- **Making or changing a card** on a GitHub Issues board no longer stops the window while GitHub answers. The change is saved here at once and reaches the issue in order, one line for each card. If you quit before it got there, the next Sync sends it. Deleting, archiving or claiming a card first waits for its own changes to arrive, and says so when that takes a while.
+- **One card, one issue.** When Plyloft closed while GitHub was making a card's issue, the next Sync made a second one. Quitting now waits up to 4 seconds for it, and after a crash the card finds the issue it already has.
+- **A Sync while a change is on its way** no longer asks which version of your own title to keep.
+
+**Known limits.** Only the checks Plyloft runs on a card wait: what you or an AI start in a terminal doesn't. A check that starts with enough memory can still fill it. For a few seconds a new card has no issue number yet. If somebody changes a new issue's title or text on GitHub before the card finds it again after a crash, the card doesn't know it, and a second issue can still be made.
+
+**Verification.** Automated checks, with a pretend memory reader and a pretend GitHub that answers slowly. Not walked in the app yet, nor on Windows.
+
 ## Unreleased — One stuck terminal no longer stops the others
 
 **State.** In preparation, not released.
@@ -38,14 +69,14 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 **What.**
 - **Typing** in a terminal whose program isn't reading waits for that program alone. The other terminals, the window and quitting go on.
 - **Too much waiting.** Once 1 MB waits for one terminal, Plyloft says that it didn't keep what you typed next, instead of keeping half of it. What you type after that on the same line isn't kept either, up to Enter.
-- **Messages from Plyloft**, such as an answer passed on by Compare or a note to a Builder, aren't written into a terminal that still has something waiting. Nor after something you typed that its program hasn't read or shown yet, Up arrow and Tab included: a stopped Builder looked like an empty prompt, and the message went out joined to your letters. The card says that the message is waiting, and it goes once your text was shown and then sent or cleared.
+- **Messages from Plyloft**, such as an answer passed on by Compare or a note to a Builder, aren't written into a terminal that still has something waiting. Nor after something you typed that its program hasn't read or shown yet, Up arrow and Tab included: a stopped Builder looked like an empty prompt, and the message went out joined to your letters. The card says that the message is waiting, and it goes once your text was shown and then sent or cleared, not as soon as the program draws something again. Text of yours in Claude's terminal also stops a message from a card's chat, which used to go out joined to it.
 - **Closing** a terminal, or quitting, drops what still waits for it: a program that takes its time to end receives nothing more, not even what the system already held for it on a Mac.
 - **Card chats.** If Claude stops reading before a whole message went in, Plyloft closes that session after 45 seconds, so the message can't arrive late, and asks you to send it again. A short message that Claude hasn't taken by then may still arrive: the chat says so under it.
-- **Plan with two AIs.** When Claude doesn't take a message in 45 seconds, Plyloft always closes that session. *Retry this turn* starts a new one and gives it the plan so far, so Claude never gets the message twice. The same holds when you quit before Claude, or Codex, took it.
+- **Plan with two AIs.** When Claude doesn't take a message in 45 seconds, Plyloft always closes that session. *Retry this turn* starts a new one and gives it the plan so far, so Claude never gets the message twice. The same holds when you quit before Claude, or Codex, took it. A Codex that starts a new conversation always gets the plan so far, and the plan says so.
 - **Text size.** Going back to a workspace, a terminal keeps its number of columns, so its program doesn't redraw twice, and letters no longer come back twice as wide for a moment.
 - **Working** in a tile's header no longer starts over when Compare is switched off just before you send to Codex.
 
-**Known limits.** Text can be 2 to 4% wider for up to a few tenths of a second when you come back to a workspace. After a refusal, a second Enter sends what was in the box before. A Codex chat whose program stays open but stops reading still waits until you close it. Codex can say *Working · 0s* for a moment when you empty its box or close its Recap. A terminal whose program reads whole lines can hold up what you type there for longer, never the other terminals. Zooming the window can still leave pieces of an earlier screen in Claude's scrollback. On Windows, a key that changes nothing on screen can keep a message waiting until the session shows something else. Not walked on Windows.
+**Known limits.** Text can be 2 to 4% wider for up to a few tenths of a second when you come back to a workspace. After a refusal, a second Enter sends what was in the box before. A Codex chat whose program stays open but stops reading still waits until you close it. Codex can say *Working · 0s* for a moment when you empty its box or close its Recap. A terminal whose program reads whole lines can hold up what you type there for longer, never the other terminals. Zooming the window can still leave pieces of an earlier screen in Claude's scrollback. On Windows, a key that changes nothing on screen can keep a message waiting until the session shows something else. After a key that puts no text in the box, such as a Tab or the number that answers a question, a message can wait 10 seconds longer (30 on Windows). Not walked on Windows.
 
 **Verification.** Automated checks, and a walkthrough on a Mac on 2026-12-25 with a program that stops reading: the window kept answering and Cmd-Q took 0.2 seconds. A second one, with the orchestrator and the line for card checks joined in, passed 15 steps of 17; what it found about the words of a late message is fixed. A third walked closing with text still waiting and the new session of *Retry this turn*, and found the message joined to letters a stopped Builder hadn't shown. That fix is covered by automated checks only.
 

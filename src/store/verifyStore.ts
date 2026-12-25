@@ -315,3 +315,14 @@ export function resetVerifyForTests() {
   answered.clear();
   useVerify.setState({ byKey: {}, inflight: [], known: false, unsure: {}, checksSince: {} });
 }
+
+type CardRef = { workspaceId: string; id: string };
+
+function memoryHolds(s: VerifyStoreShape, card: CardRef): boolean {
+  const state = s.byKey[key(card.workspaceId, card.id)]?.state;
+  return state?.kind === "queued" && state.memory === true;
+}
+
+/** The card's checks: it is their turn, and they wait for memory. */
+export const waitsForMemory = (card: CardRef): boolean => memoryHolds(useVerify.getState(), card);
+export const useWaitsForMemory = (card: CardRef): boolean => useVerify((s) => memoryHolds(s, card));

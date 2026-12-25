@@ -580,7 +580,7 @@ pub(crate) fn file_skill_card<R: tauri::Runtime>(
     };
     if let Some(repo) = workspace_github_target(&workspaces, workspace_id) {
         let _github = crate::github_account::enter_for_workspace(&workspaces, workspace_id);
-        gh_sync_card_create(&kanban, &repo, workspace_id, &created);
+        gh_sync_card_create(&kanban, &repo, workspace_id, &created, std::time::Duration::ZERO);
         if let Some(number) = kanban.get_card(workspace_id, &created.id).ok().and_then(|c| c.gh_issue_number) {
             crate::github_sync::push_status_labels(&kanban, &repo, workspace_id, &created.id, number);
         }

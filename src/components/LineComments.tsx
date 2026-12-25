@@ -163,7 +163,7 @@ export function LineCommentList({
           <div className="card-review-comment-actions">
             <span className="card-review-note" data-ply-line-comments-state={sendState ?? ""}>
               {sendState === "queued"
-                ? "Queued for the Builder: they go in when it is back at its prompt."
+                ? `Queued for the Builder: ${n === 1 ? "it goes" : "they go"} in when the Builder is back at its prompt.`
                 : sendState === "sending"
                   ? "Sending to the Builder…"
                   : !hasBuilder

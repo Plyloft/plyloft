@@ -116,7 +116,7 @@ async function sendClaimed(deps: LineCommentSendDeps): Promise<LineCommentSendOu
   const what = count(unsent.length);
   const written = deps.deliver(message, () => {
     deps.queued();
-    deps.notify("info", "Queued for the Builder", `${what} go in when the Builder is back at its prompt.`);
+    deps.notify("info", "Queued for the Builder", `${what} ${unsent.length === 1 ? "goes" : "go"} in when the Builder is back at its prompt.`);
   }, ids);
   if (written === null) {
     deps.notify(
