@@ -1925,7 +1925,7 @@ mod tests {
         // (lib/builderResize; what reaches the PTY: tileResize.test.tsx).
         for wired in [
             "gridSender((cols, rows) => ptyResize(ptyId ?? wantedId, cols, rows), spawned)",
-            "guardPty(ptyId, { write: ptyWrite, resize: (_id, cols, rows) => sendGrid(cols, rows) })",
+            "guardPty(ptyId, { write: ptyWrite, refused: tellInputFull, resize: (_id, cols, rows) => sendGrid(cols, rows) })",
         ] {
             assert!(
                 ordinary_terminal.contains(wired),
