@@ -56,6 +56,8 @@ export interface Toast {
    *  dismissed by hand when the drag ends, so it must not expire underneath
    *  a drag the user is still holding. */
   ttlMs?: number;
+  /** 1.186.0: no press, but it stays until dismissed: nothing else says it. */
+  stays?: boolean;
   /** 1.168.1 (walk #12): a notice the app also keeps somewhere else (the
    *  "Updated to" toast — Help keeps its dot and New in this version). It
    *  stays until dismissed while it is alone; once it has been on screen
@@ -162,6 +164,7 @@ const timers = new Map<string, TimerEntry>();
 /** How long the toast stays, or `null` for "until dismissed": an action
  *  toast stays unless its action has a window of its own (Undo). */
 export function computeTtl(t: Omit<Toast, "id" | "createdAt">): number | null {
+  if (t.stays) return null;
   if (t.ttlMs != null) return t.ttlMs;
   if (t.action) return t.action.ttlMs ?? null;
   if (t.kind === "info") return AUTO_DISMISS_INFO_MS;

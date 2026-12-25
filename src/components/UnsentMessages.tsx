@@ -64,6 +64,16 @@ export function UnsentMessage({
   );
 }
 
+/** What wasn't sent to this card's Builder, on its page whatever is open. */
+export function CardUnsent({ card }: { card: KanbanCard }) {
+  return (
+    <div className="ux-card-unsent" data-ply-card-unsent="">
+      <UnsentChecks card={card} />
+      <UnsentMessages card={card} />
+    </div>
+  );
+}
+
 export const RESUME_FIRST = "Resume the Builder session first.";
 
 /** The checks' result a restart or an ended session left unsent, or one whose

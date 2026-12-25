@@ -30,11 +30,14 @@ const EMPTY_MAILBOX: MailboxEntry[] = EMPTY_ARRAY;
 export function CardRunStep({
   card,
   resumeInNow = false,
+  overlapsInReview,
   startHold,
 }: {
   card: KanbanCard;
   /** The Now callout offers Resume and Start fresh (a closed session). */
   resumeInNow?: boolean;
+  /** The Review is open and lists the overlap (`BuilderRunStep`). */
+  overlapsInReview?: boolean;
   /** 1.174.0 C4 (G3a walk): the card page's start rules, so this Start
    *  build holds as Now's does (`BuilderStartPanel`). */
   startHold?: StartHold;
@@ -45,7 +48,7 @@ export function CardRunStep({
   // chain until v1.110 retires it from the primary flow.
   // SL-6: built by both and not picked yet — the two builds and the pick.
   if (isUndecided(card)) return <BuildBothStep card={card} />;
-  if (card.builder) return <BuilderRunStep card={card} resumeInNow={resumeInNow} startHold={startHold} />;
+  if (card.builder) return <BuilderRunStep card={card} resumeInNow={resumeInNow} overlapsInReview={overlapsInReview} startHold={startHold} />;
   return <SwarmRunStep card={card} startHold={startHold} />;
 }
 

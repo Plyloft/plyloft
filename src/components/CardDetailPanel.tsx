@@ -175,6 +175,8 @@ import { FirstCardGuide } from "./FirstCardGuide";
 import { CardStateHeader, type SecondaryAction } from "./CardStateHeader";
 import { fixRoundSecondary } from "./fixRoundNow";
 import { CardNowNote } from "./CardNowNote";
+import { CheckStartAnyway } from "./CheckStartAnyway";
+import { CardUnsent } from "./UnsentMessages";
 import type { TourAnchor } from "../lib/tutorial/manifest";
 import { focusBrief, focusFollowUpBrief, takeBriefFocus } from "./followUpFocus";
 import {
@@ -4150,10 +4152,13 @@ function CardDetailEditor({
             variants={areaPress ? undefined : nowVariants}
             planFirst={!areaPress && planFirstShown ? { items: planFirstItems, tour: "card-plan-two-ais" } : undefined}
             // 1.175.0 F8: the one note under Now's primary (`nowNote`, by rank).
-            note={<CardNowNote card={card} checking={presentationState === "checking" && presentation.rule === "base"} actionId={statePresentation.actionId} noPullRequestWords={outcomePresentation.noPullRequestWords}
+            press={presentationState === "checking" && presentation.rule === "base" ? <CheckStartAnyway card={card} /> : undefined}
+            note={<CardNowNote card={card} actionId={statePresentation.actionId} noPullRequestWords={outcomePresentation.noPullRequestWords}
               onlyHere={outcomePresentation.onlyHere} />}
             onAction={areaPress ? (e) => stopAreaPress(e) : pressPrimary}
           />}
+
+          <CardUnsent card={card} />
 
           {/* 1.172.0 (C3 follow-up): with the Review and the session open
               together, the Review sits in column 1 on a wide page but after
@@ -4409,6 +4414,7 @@ function CardDetailEditor({
                 card={card}
                 // 1.171.0 C2: a Finish and check that stopped offers Resume
                 // in Now too, beside Finish and check again.
+                overlapsInReview={reviewOpen}
                 resumeInNow={presentationState === "session-closed" || presentation.rule === "check-stopped"}
                 // 1.174.0 C4 (G3a walk): its Start build holds as Now's.
                 startHold={{ reason: held ? (heldReason ?? askEmptyReason) : null, before: saveBriefFirst }}

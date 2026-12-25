@@ -32,7 +32,6 @@ import { sessionBlockHeadline, sessionBlockSentence } from "../lib/sessionBlock"
 import { FINISH_AGAIN_LABEL, FINISH_BUSY_LABEL, FINISH_LABEL, resumeFailedHelper } from "../lib/cardLifecycle";
 import { ago } from "../lib/cardPage";
 import { confirmSheet } from "../store/confirmStore";
-import { UnsentMessages } from "./UnsentMessages";
 import { finishSheetNow } from "../store/finishAndCheck";
 import { BuilderSession } from "./BuilderSession";
 import { WorktreeSetupNote } from "./BuilderRunStep";
@@ -102,7 +101,6 @@ export function BuildBothStep({ card }: { card: KanbanCard }) {
           ? " One build ended without a result: the other is the one to pick."
           : ` Press ${FINISH_LABEL} on each when it's finished; the Reviewer then compares the two, and you pick the one the card continues with.`}
       </p>
-      <UnsentMessages card={card} />
       <Segmented<BuildLaneId>
         label="Build"
         value={shown}

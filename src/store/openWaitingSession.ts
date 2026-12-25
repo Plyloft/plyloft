@@ -56,6 +56,11 @@ export function openWaitingSession(s: WaitingSessionPlace): void {
     // C3 follow-up: the Builder's session keeps an open Review beside it.
     if (s.intake) useUi.getState().setCardStep(s.target.cardId, "intake");
     else useUi.getState().openCardSession(s.target.cardId);
+    // 1.186.0: a page left scrolled away; one just opened starts at its top.
+    if (s.question === "unsent") {
+      const page = `[data-ply-card-host][data-ply-card-id="${CSS.escape(s.target.cardId)}"]`;
+      requestAnimationFrame(() => document.querySelector(`${page} [data-ply-card-unsent]`)?.scrollIntoView?.({ block: "nearest" }));
+    }
     // Round 3: a card built by both shows the build the row is about.
     if (s.target.lane) useBuildBoth.getState().showLane(s.workspaceId, s.target.cardId, s.target.lane);
   } else {

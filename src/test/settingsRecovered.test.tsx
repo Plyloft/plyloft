@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { tauri } from "./tauri";
 import { sayRecoveredSettings, settingsRecoveredToast } from "../lib/settingsRecovered";
-import { useToasts } from "../store/toastStore";
+import { isPersistent, useToasts } from "../store/toastStore";
 
 it("says once which settings were reset, where, and that the rest stayed", async () => {
   tauri().fixture("settings_recovered", { all: false, fields: ["terminals.scrollbackLines", "appearance"], keptAs: "/c/settings.json.broken-1" });
@@ -9,6 +9,8 @@ it("says once which settings were reset, where, and that the rest stayed", async
   const { toasts } = useToasts.getState();
   const toast = toasts[toasts.length - 1]!;
   expect(toast.title).toBe("Some settings went back to their defaults");
+  // Until the person closes it: only it names the settings and the copy.
+  expect(isPersistent(toast)).toBe(true);
   expect(toast.body).toMatch(/^Plyloft couldn't read them and kept all the others\. Look at Settings › .*Appearance.*Editor and terminals/);
   expect(toast.details).toContain("/c/settings.json.broken-1");
 });

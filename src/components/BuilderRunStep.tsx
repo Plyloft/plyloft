@@ -12,7 +12,6 @@ import { selfCheckNote } from "../lib/selfCheck";
 import { finishSheetNow } from "../store/finishAndCheck";
 import { resumedWithoutTurn } from "../lib/sessionActor";
 import { finishAndCheck } from "../store/finishAndCheck";
-import { UnsentChecks, UnsentMessages } from "./UnsentMessages";
 import { effectiveBuilderVendor, restartPermissionsChoosable, startFreshOffer } from "../lib/cardPage";
 import {
   BUILDER_PERMISSIONS,
@@ -191,12 +190,15 @@ export function CardSessionTrustLine({
 export function BuilderRunStep({
   card,
   resumeInNow = false,
+  overlapsInReview = false,
   startHold,
 }: {
   card: KanbanCard;
   /** GH #259: the card's Now callout already offers Resume and Start fresh;
    *  the section does not repeat them. */
   resumeInNow?: boolean;
+  /** The Review, open beside the session, says the overlap already. */
+  overlapsInReview?: boolean;
   startHold?: StartHold;
 }) {
   const ws = card.workspaceId;
@@ -456,9 +458,7 @@ export function BuilderRunStep({
         </p>
       )}
       {waitingMessage && <WaitingMessage text={waitingMessage} take={() => takeDueMessage(card, waitingMessage)} />}
-      <OverlapWarnings workspaceId={ws} cardId={card.id} />
-      <UnsentChecks card={card} />
-      <UnsentMessages card={card} />
+      {!overlapsInReview && <OverlapWarnings workspaceId={ws} cardId={card.id} />}
       {/* GH #135: a settled verdict the Builder has not received. It goes
           in by itself while a session is live; the press is the way back
           when the write failed, or the session has to be resumed first.
