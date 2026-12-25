@@ -176,7 +176,7 @@ pub(crate) fn require_verified_commit(
     let short = &head_sha[..head_sha.len().min(8)];
     if verify_in_flight {
         return Err(format!(
-            "Verify is still running on {short}, the commit Ship would publish — Ship once it passes"
+            "The checks on {short}, the commit Ship would publish, are waiting or running. Ship it once they pass."
         ));
     }
     match verify_result_on(tree, history) {

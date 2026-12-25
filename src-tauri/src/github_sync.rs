@@ -1732,6 +1732,7 @@ pub fn reconcile(
     }
 
     // ── push: retry every card with an unsynced local edit ──────────────
+    crate::issue_attempt::relink_before_sending(store, workspace_id, repo)?;
     let local = store.load(workspace_id)?;
     // A card reviewing a pull request stays local: never an issue.
     for listed in local.iter().filter(|c| c.sync_pending && c.pr_review.is_none()) {
@@ -1909,6 +1910,7 @@ pub fn reconcile(
 /// the status label pending.
 pub(crate) fn stamp_pushed(
     store: &KanbanStore,
+    repo: &str,
     workspace_id: &str,
     uploaded: &KanbanCard,
     number: u64,
@@ -1922,7 +1924,7 @@ pub(crate) fn stamp_pushed(
         card.gh_create_attempt = None;
         if uploaded.gh_issue_number.is_none() && card.sync_pending {
             // What came after is judged by what the issue was made with.
-            card.gh_last_read = crate::issue_edit::edited_since(uploaded, card);
+            card.gh_last_read = crate::issue_edit::edited_since(repo, uploaded, card);
         }
         // A move while the issue was created may have come after its status
         // label went on (the move's own push saw no issue number): keep the
@@ -1954,7 +1956,7 @@ pub(crate) fn settle_pushed(
     // gone. Checking first and stamping after would leave a window for a
     // delete in between. Once stamped, the card is a GitHub card, which the
     // local delete refuses.
-    let stamp_error = match stamp_pushed(store, workspace_id, uploaded, number) {
+    let stamp_error = match stamp_pushed(store, repo, workspace_id, uploaded, number) {
         Ok(()) => return true,
         Err(e) => e,
     };
@@ -2008,6 +2010,7 @@ pub fn push_local(
     let _pass = lock.lock().unwrap_or_else(|p| p.into_inner());
     // R2: a board opened from its last saved copy reads before it writes.
     pull_first_if_restored(store, workspace_id, repo, labels)?;
+    crate::issue_attempt::relink_before_sending(store, workspace_id, repo)?;
     let local = store.load(workspace_id)?;
     let mut summary = PushSummary::default();
     for listed in local

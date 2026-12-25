@@ -7214,7 +7214,7 @@ mod tests {
         card.verify_history.push(entry(VerifyStatus::Failed, &tree_a));
         assert!(require_verified_snapshot(&card, wt, false).unwrap_err().contains("failed"));
         card.verify_history.push(entry(VerifyStatus::Passed, &tree_a));
-        assert!(require_verified_snapshot(&card, wt, true).unwrap_err().contains("still running"));
+        assert!(require_verified_snapshot(&card, wt, true).unwrap_err().contains("waiting or running"));
         assert_eq!(require_verified_snapshot(&card, wt, false), Ok(()));
     }
 

@@ -13952,7 +13952,7 @@ fn push_follow_up_brief(store: &KanbanStore, repo: &str, workspace_id: &str, car
         Ok(_) => {
             let mine = crate::device_claim::this_id_for(repo);
             let _ = store.set_gh_claim(workspace_id, card_id, claim, mine.as_deref());
-            if let Err(e) = crate::github_sync::stamp_pushed(store, workspace_id, &uploaded, number) {
+            if let Err(e) = crate::github_sync::stamp_pushed(store, repo, workspace_id, &uploaded, number) {
                 log::warn!("ship: could not acknowledge the follow-up card's issue update: {e}");
             }
         }
@@ -23398,7 +23398,7 @@ mod tests {
         );
 
         use crate::kanban::VerifyStatus::{Failed, Passed};
-        assert!(crate::verify::require_verified_commit(&sha, &tree, true, &[]).unwrap_err().contains("still running"));
+        assert!(crate::verify::require_verified_commit(&sha, &tree, true, &[]).unwrap_err().contains("waiting or running"));
         assert!(crate::verify::require_verified_commit(&sha, &tree, false, &[]).unwrap_err().contains("has not run"));
         assert!(crate::verify::require_verified_commit(&sha, &tree, false, &[verify_entry(Failed, &tree)])
             .unwrap_err()
@@ -23521,7 +23521,7 @@ mod tests {
         let mut ordinary = card.clone();
         ordinary.kind = None;
         assert!(super::ship_decision(&ordinary, wt, false).unwrap_err().contains("has not run"));
-        assert!(super::ship_decision(&card, wt, true).unwrap_err().contains("still running"));
+        assert!(super::ship_decision(&card, wt, true).unwrap_err().contains("waiting or running"));
         // A hand edit beyond the skill, committed: Verify again.
         std::fs::write(wt.join("README.md"), "by hand\n").unwrap();
         crate::worktrees::commit_pending_in_worktree(wt, "hand edit").unwrap();

@@ -41,8 +41,9 @@ type Key = (String, String);
 /// What is owed to a card's issue.
 #[derive(Debug, Clone, Default)]
 struct Owed {
-    /// The repository the card's issues were in at the edit: it goes there
-    /// or nowhere.
+    /// The repository the board was on. An edit of an issue goes there or
+    /// nowhere, a Sync included (`GhLastRead::repo`); a card with no issue
+    /// yet gets one where its board is by then.
     repo: String,
     /// The issue itself: the card was just made.
     create: bool,
@@ -292,7 +293,7 @@ pub(crate) fn edited<R: tauri::Runtime>(
 ) {
     let Some(repo) = on_github(app, after).filter(|_| text || column) else { return };
     let own_pending = !before.sync_pending || LINE.state.lock().has(&key_of(after));
-    crate::issue_edit::owe(store, &before, after, text, column);
+    crate::issue_edit::owe(store, &repo, &before, after, text, column);
     join(app, after, Owed { repo, before: Some(Box::new(before)), text, column, own_pending, ..Default::default() });
 }
 

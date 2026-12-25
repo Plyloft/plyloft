@@ -638,6 +638,7 @@ fn every_composer_of_a_cards_text_for_an_ai_is_listed() {
         ("commands.rs", 3, false, "a new issue's body, to GitHub; the Plan challenge's snapshot, kept to tell a later edit (card_brief_text), sent to nobody"),
         ("device_claim.rs", 2, false, "an issue's body rebuilt around the claim marker, to GitHub"),
         ("github_sync.rs", 11, false, "the Sync: to and from GitHub"),
+        ("issue_attempt.rs", 2, false, "a hash of the brief a new issue was made with, kept on the card and compared; the text goes nowhere"),
         ("issue_edit.rs", 19, false, "D3: a card edit's write to GitHub"),
         ("issue_text.rs", 7, true, "the rule itself"),
         ("kanban.rs", 12, true, "card_dispatch_prompt: for_agent for an issue card; card_brief_text (see commands.rs, builder.rs); the store's own patch and search"),

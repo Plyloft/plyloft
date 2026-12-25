@@ -184,13 +184,16 @@ mod with_a_slow_gh {
 
     /// Keeps each issue's title, by its number; `seconds` go by before each
     /// answer, and again after a new title went in. With a file `dies`, it
-    /// is killed once the issue is made.
+    /// is killed once the issue is made; with `crowded`, a search of the
+    /// newest issues doesn't reach these.
     const GH: &str = r#"#!/bin/sh
 echo "start $1 $2 $3" >> calls
 nap() { sleep "$(cat seconds)"; }
 nap
-issue() { printf '{"number":%s,"title":"%s","body":"","state":"OPEN","updatedAt":"2026-12-25T10:00:00Z","createdAt":"%s"}' "$1" "$(cat title.$1)" "$(cat made.$1)"; }
+by() { if [ -f author.$1 ]; then printf '{"login":"%s"}' "$(cat author.$1)"; else printf null; fi; }
+issue() { printf '{"number":%s,"title":"%s","body":"","state":"OPEN","updatedAt":"2026-12-25T10:00:00Z","createdAt":"%s","author":%s}' "$1" "$(cat title.$1)" "$(cat made.$1)" "$(by $1)"; }
 case "$1 $2" in
+"api user") echo me ;;
 "issue create")
   n=$((7 + $(ls made.* 2>/dev/null | wc -l)))
   echo "$6" > title.$n
@@ -204,6 +207,10 @@ case "$1 $2" in
   first=1
   case "$*" in *closed*) ;; *) for f in title.*; do
     [ -f "$f" ] || continue
+    case "$*" in *"--author @me"*)
+      [ -f crowded ] && continue
+      [ -f "author.${f#title.}" ] && [ "$(cat "author.${f#title.}")" != me ] && continue ;;
+    esac
     [ $first = 1 ] || printf ','
     first=0
     issue "${f#title.}"
@@ -398,8 +405,19 @@ echo "end $1 $2" >> calls
         let workspaces: tauri::State<'_, WorkspaceStore> = board.app.state();
         workspaces.set_kanban_sync(&board.ws, KanbanSyncMode::GitHubIssues, Some("o/other".into())).unwrap();
         board.settled();
+        board.patch(serde_json::json!({ "knowledge": "Learned here" }));
+        board.settled();
+        // Issue 7 of the other repository is somebody else's.
+        on_gh(board.dir.path(), || crate::github_sync::reconcile(&board.store(), &board.ws, "o/other", None, &Default::default())).unwrap();
         assert_eq!(board.lines("titles"), ["Two"]);
-        assert!(board.card().sync_pending);
+        assert!(!board.lines("calls").iter().any(|c| c.starts_with("start issue edit") && c.contains("body")));
+        assert_eq!(board.lines("calls").iter().filter(|c| c.starts_with("start issue edit")).count(), 1, "nor its Knowledge");
+        let card = board.card();
+        assert_eq!((card.title.as_str(), card.knowledge.as_deref(), card.sync_pending), ("Three", Some("Learned here"), true));
+        // Back where they were made, they go.
+        board.sync(&board.store());
+        assert_eq!(board.lines("title.7"), ["Three"]);
+        assert!(!board.card().sync_pending);
     }
 
     /// GitHub's title changed there meanwhile: still a question, never an
@@ -467,6 +485,37 @@ echo "end $1 $2" >> calls
         let card = store.get_card(&board.ws, "c").unwrap();
         assert!(!card.sync_pending && card.edit_conflicts.is_empty(), "{:?}", card.edit_conflicts);
         assert_eq!((board.creates(), board.lines("title.7")), (1, vec!["Two".to_string()]));
+    }
+
+    #[test]
+    fn an_issue_of_somebody_else_is_never_taken_for_it() {
+        let _serial = crate::github::test_serial_lock();
+        crate::github::invalidate_login_cache();
+        let board = ended_while_making_it();
+        let now = std::fs::read_to_string(board.dir.path().join("made.7")).unwrap();
+        board.write("author.7", "teammate");
+        let store = board.relaunched();
+        board.refresh(&store);
+        assert_eq!(store.get_card(&board.ws, "c").unwrap().gh_issue_number, None);
+        // Ours is there too, and theirs is newer.
+        let board = ended_while_making_it();
+        for (file, text) in [("author.7", "me"), ("title.8", "One"), ("made.8", now.as_str()), ("author.8", "teammate")] {
+            board.write(file, text);
+        }
+        let store = board.relaunched();
+        board.refresh(&store);
+        assert_eq!(store.get_card(&board.ws, "c").unwrap().gh_issue_number, Some(7));
+        crate::github::invalidate_login_cache();
+    }
+
+    #[test]
+    fn a_sync_reads_the_board_before_it_makes_an_issue_again() {
+        let board = ended_while_making_it();
+        board.write("crowded", "");
+        let store = board.relaunched();
+        board.sync(&store);
+        assert_eq!((board.creates(), store.get_card(&board.ws, "c").unwrap().gh_issue_number), (1, Some(7)));
+        assert_eq!(store.load(&board.ws).unwrap().len(), 1);
     }
 
     #[test]

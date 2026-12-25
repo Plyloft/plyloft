@@ -72,6 +72,10 @@ pub struct GhLastRead {
     /// The issue's `updatedAt` when it was last read for a write.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
+    /// 1.186.0: the repository the edit was made for. Its issue number means
+    /// another issue anywhere else. Absent on an edit from before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
 }
 
 impl GhLastRead {
@@ -215,6 +219,10 @@ fn write_touched(
     number: u64,
     touched: &Touched,
 ) -> Result<Written, String> {
+    // It waits here until the board is on that repository again.
+    if let Some(made_for) = card.gh_last_read.as_ref().and_then(|l| l.repo.as_deref()).filter(|r| !r.eq_ignore_ascii_case(repo)) {
+        return Err(format!("the edit was made for {made_for}, and the board is on {repo} now"));
+    }
     let issue = crate::github::issue_view(repo, number)?;
     let remote = remote_of(&issue, card);
     let open = |part: EditPart| card.edit_conflicts.iter().any(|c| c.part == part);
@@ -282,14 +290,14 @@ fn write_touched(
     let title_owed = write_title && !written.title;
     let brief_owed = (write_brief || write_knowledge) && !written.body;
     let updated_at = remote.updated_at.clone();
-    let (touched, sent) = (touched.clone(), card.clone());
+    let (touched, sent, made_for) = (touched.clone(), card.clone(), repo.to_string());
     let mine = crate::device_claim::this_id_for(repo);
     let recorded = store.with_card_unstamped(workspace_id, &card.id, |c| {
         for conflict in conflicts {
             c.edit_conflicts.retain(|x| x.part != conflict.part);
             c.edit_conflicts.push(conflict);
         }
-        let since = edited_since(&sent, c).unwrap_or_default();
+        let since = edited_since(&made_for, &sent, c).unwrap_or_default();
         let before = c.gh_last_read.take().unwrap_or_default();
         let later = |since: Option<String>, before: Option<String>, in_step: bool| {
             since.and_then(|sent| if in_step { Some(sent) } else { before })
@@ -299,6 +307,7 @@ fn write_touched(
             brief: if brief_owed && write_brief { touched.brief } else { later(since.brief, before.brief, brief_in_step) },
             knowledge: Some(String::new()).filter(|_| (brief_owed && touched.knowledge) || since.knowledge.is_some()),
             updated_at: Some(updated_at).filter(|u| !u.is_empty()),
+            repo: Some(made_for),
         };
         c.gh_last_read = Some(last).filter(|l| !l.is_empty());
         if let Some(claim) = claim_written {
@@ -370,7 +379,7 @@ pub(crate) fn gh_sync_card_edit(
                 let touched = touched_by(before, card);
                 // The baselines are kept first: if the write doesn't land,
                 // the Sync that sends it judges it by the same ones.
-                remember(store, workspace_id, card, &touched);
+                remember(store, repo, workspace_id, card, &touched);
                 write_touched(store, repo, workspace_id, card, number, &touched).map(|_| ())
             }
             // Plyloft's own text: no baseline to hold it to.
@@ -397,14 +406,14 @@ pub(crate) fn gh_sync_card_edit(
 /// The edit that turned `before` into `after` is saved, and its issue
 /// doesn't have it yet (`card_github_line`): the card says so, with what a
 /// Sync needs to judge the edit by, in one write.
-pub(crate) fn owe(store: &KanbanStore, before: &KanbanCard, after: &KanbanCard, text: bool, column: bool) {
+pub(crate) fn owe(store: &KanbanStore, repo: &str, before: &KanbanCard, after: &KanbanCard, text: bool, column: bool) {
     let owed = store.with_card_unstamped(&after.workspace_id, &after.id, |c| {
         if text {
             c.sync_pending = true;
             // One with no issue is sent whole when it gets one. By the card
             // as it is here: the edit before this one may have just landed.
             if c.gh_issue_number.is_some() {
-                c.gh_last_read = baselines(c, &touched_by(before, c));
+                c.gh_last_read = baselines(repo, c, &touched_by(before, c));
             }
         }
         c.gh_labels_pending |= column && c.gh_issue_number.is_some();
@@ -416,25 +425,27 @@ pub(crate) fn owe(store: &KanbanStore, before: &KanbanCard, after: &KanbanCard, 
 }
 
 /// `touched` as the card keeps it until its write lands.
-fn baselines(card: &KanbanCard, touched: &Touched) -> Option<GhLastRead> {
+fn baselines(repo: &str, card: &KanbanCard, touched: &Touched) -> Option<GhLastRead> {
     let last = GhLastRead {
         title: touched.title.clone(),
         brief: touched.brief.clone(),
         knowledge: Some(String::new()).filter(|_| touched.knowledge),
         updated_at: card.gh_last_read.as_ref().and_then(|l| l.updated_at.clone()),
+        // One still waiting for another repository keeps the card there.
+        repo: card.gh_last_read.as_ref().and_then(|l| l.repo.clone()).or_else(|| Some(repo.to_string())),
     };
     Some(last).filter(|l| !l.is_empty())
 }
 
 /// The baselines of what was edited after GitHub took `sent`'s text.
-pub(crate) fn edited_since(sent: &KanbanCard, now: &KanbanCard) -> Option<GhLastRead> {
+pub(crate) fn edited_since(repo: &str, sent: &KanbanCard, now: &KanbanCard) -> Option<GhLastRead> {
     let touched = touched_by(sent, &KanbanCard { gh_last_read: None, ..now.clone() });
-    baselines(now, &touched)
+    baselines(repo, now, &touched)
 }
 
 /// Keep the baselines of `touched` on the card until its write lands.
-fn remember(store: &KanbanStore, workspace_id: &str, card: &KanbanCard, touched: &Touched) {
-    let last = baselines(card, touched);
+fn remember(store: &KanbanStore, repo: &str, workspace_id: &str, card: &KanbanCard, touched: &Touched) {
+    let last = baselines(repo, card, touched);
     if card.gh_last_read == last {
         return;
     }
