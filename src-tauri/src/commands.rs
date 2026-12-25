@@ -1727,9 +1727,9 @@ pub fn terminal_grid_order(
 
 /// QoL 1.168 (D11): the offer was taken or put away; it isn't made again.
 #[tauri::command(async)]
-pub fn terminal_reopen_dismiss(app: tauri::AppHandle, workspace_id: String) -> Result<(), String> {
+pub fn terminal_reopen_dismiss(app: tauri::AppHandle, workspace_id: String, rows: Option<Vec<String>>) -> Result<(), String> {
     let config_dir = app.path().app_config_dir().map_err(|e| format!("config dir: {e}"))?;
-    crate::terminal_sessions::reopen_dismiss(&config_dir, &workspace_id).map(|_| ())
+    crate::terminal_sessions::reopen_dismiss_rows(&config_dir, &workspace_id, rows.as_deref()).map(|_| ())
 }
 
 /// QoL 1.168 (block 4, D6): a path printed in a terminal tile, as Code opens

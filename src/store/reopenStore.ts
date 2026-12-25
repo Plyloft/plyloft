@@ -46,6 +46,9 @@ export function settleReopen(workspaceId: string, settled: ReadonlyMap<string, s
   const left = rows.filter((r) => !settled.has(r.id));
   if (left.length === 0) return dismissReopen(workspaceId);
   if (settled.size === 0) return;
+  // One that can't come back isn't offered after the next quit either.
+  const gone = [...settled].filter(([, tile]) => tile === null).map(([id]) => id);
+  if (gone.length > 0) void terminalReopenDismiss(workspaceId, gone).catch(() => {});
   const before = s.layoutIn?.[workspaceId];
   const back = [...settled].filter((x): x is [string, string] => x[1] != null);
   useReopen.setState({

@@ -971,9 +971,12 @@ fn quitting_half_way_through_reopening_keeps_the_rest_on_offer() {
     start("b", "q4", "four");
     record_end("q4");
     reopen_dismiss(cfg, "c").unwrap();
+    // One of "a" can't come back: that one alone.
+    let two = reopen_offer(cfg, "a").into_iter().find(|s| s.row.cli_session_id.as_deref() == Some("two")).unwrap().row.id;
+    assert!(reopen_dismiss_rows(cfg, "a", Some(&[two])).unwrap());
     assert_eq!(mark_quit(cfg), 1, "only what ran is counted");
     reset_for_tests();
-    assert_eq!(conv("a"), ["one", "three", "two"]);
+    assert_eq!(conv("a"), ["one", "three"]);
     assert!(conv("b").is_empty(), "closed by the person");
     assert!(conv("c").is_empty(), "put away");
 }

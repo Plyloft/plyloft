@@ -1115,7 +1115,7 @@ thing saved is the time of the last use, in the window's own storage
 (`ply.lastUse`, at most every 15 s); a missing or odd value is no absence.
 The summary is read from History, the cards (`review.at`, `pr.mergedAt`), the
 messages not sent and `sessionStatesNow()`, only what carries a time inside
-the absence; it is read off the main thread (boards not opened: `while_away.rs`), again 15
+the absence; it is read off the main thread (boards not opened: `while_away.rs`), 5 seconds after a launch, again 15
 and 90 seconds after the return, until when the start of the absence is kept;
 it stays in
 memory, and carries no text of a prompt, an answer or a question.

@@ -37,7 +37,7 @@ export const LAST_USE_KEY = "ply.lastUse";
  *  screen read after sleep, arrive a little later. Each event carries its
  *  own time, so nothing that happened since the return gets in. */
 export const LOOK_AGAIN_MS = [15_000, 90_000];
-/** At launch the first look waits for the window to have drawn its projects. */
+/** At launch the first look comes this much later, after the launch's own work. */
 export const LAUNCH_WAIT_MS = 5_000;
 
 export type Away = Absence & { rows: AwayRow[]; more: boolean };

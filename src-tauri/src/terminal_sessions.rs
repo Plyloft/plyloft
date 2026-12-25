@@ -961,11 +961,18 @@ fn has_conversation(homes: &CliHomes, kind: SessionKind, account: Option<&str>, 
 /// The offer was taken or put away: no row of the workspace is offered
 /// again. Returns whether the file changed.
 pub fn reopen_dismiss(config_dir: &Path, workspace_id: &str) -> Result<bool, String> {
+    reopen_dismiss_rows(config_dir, workspace_id, None)
+}
+
+/// [`reopen_dismiss`], of these rows alone when given: the ones whose folder
+/// or conversation is gone, while the others stay on offer.
+pub fn reopen_dismiss_rows(config_dir: &Path, workspace_id: &str, only: Option<&[String]>) -> Result<bool, String> {
     let path = path_for(config_dir, workspace_id);
     let guard = store().lock();
     update(&path, &guard.live_rows(), |rows| {
         let mut changed = false;
-        for row in rows.iter_mut().filter(|r| r.open_at_quit.is_some()) {
+        let asked = |r: &SessionRow| only.is_none_or(|ids| ids.contains(&r.id));
+        for row in rows.iter_mut().filter(|r| r.open_at_quit.is_some() && asked(r)) {
             row.open_at_quit = None;
             changed = true;
         }

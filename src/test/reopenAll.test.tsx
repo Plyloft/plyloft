@@ -155,6 +155,7 @@ describe("the Inbox's offer to reopen the sessions of the last quit", () => {
     await r.user.click(screen.getByRole("button", { name: /^Reopen it/ }));
     await waitFor(() => expect(useReopenAll.getState().run).toBeNull());
     expect(useToasts.getState().toasts.slice(-1)[0].title).toBe("That session couldn't be reopened");
+    expect(r.tauri.callsOf("terminal_reopen_dismiss").map((c) => c.args)).toEqual([{ workspaceId: "a", rows: ["1"] }]);
     await r.user.click(screen.getByRole("button", { name: /^Choose in Terminals/ }));
     expect(useUi.getState().centerMode.a).toBe("terminals");
   });
