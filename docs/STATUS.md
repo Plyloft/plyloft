@@ -9,6 +9,18 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
+## Unreleased — A dependable base for 1.187.0
+
+**What.**
+- **The Reviewer's findings after a restart.** Findings (or an approval) that were still to send to the Builder when Plyloft closed no longer go by themselves: they wait on the card and in the Inbox with **Send**, **Copy** and **Discard**, like any other message that never went in. Discarded ones stay discarded.
+- **A name typed while Settings opens.** What you type in a project's **Name** or **Setup command** as the page is still loading is kept. The page could put the old text back over it.
+- **The Mac update carries Apple's ticket.** The app inside the automatic update has its own notarisation ticket, as the one in the installer. `release.sh` packs and signs the update again after the ticket is attached, checks it, and stops before publishing if any of it fails; `release-verify.sh` reports an update without it.
+- **For who works on Plyloft.** The walks' test tool reads its accounts and repositories from `walk.env` and doesn't start without them. The rehearsal also plays a team in Connect, a GitHub Issues board where a card is deleted at once, and the smallest window. Three tests that failed on a busy Mac no longer depend on its speed.
+
+**Known limits.** Findings of a review that ends in this run, and those kept for a Builder that never started, still go by themselves at its empty prompt. That Apple gives the app its ticket at this point of the release is seen only in the first real one.
+
+**Verification.** Automated checks. The Name test failed 3 times in 150 on a busy Mac before the fix and never after; the quit tests pass 20 of 20 on one. The update's repacking was tried with a throwaway key on a copy of the test app: signature, contents and code signature hold. The three new rehearsal scenarios are tested in parts, not run in the app yet. The findings after a restart haven't been walked.
+
 ## v1.186.0 — Always know what is going on, and nothing gets lost
 
 **State.** Merged on 2026-12-25 (pull request 43). Not released yet.
