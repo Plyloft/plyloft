@@ -1220,8 +1220,9 @@ asks shows its question on the row, to read; you answer it in the session. In
 a command, what looks like a password or a key shows as "•••": the session's
 terminal shows the command whole, so read it there before you say yes.
 **Next one waiting for you** (**⌘⇧D**, **Ctrl+Shift+D** on Windows, from
-anywhere) opens what has waited longest, in whatever project it is; press it
-again for the next. Below come
+anywhere) opens the session that has waited longest, in whatever project it
+is; press it again for the next. After the sessions come the cards, the oldest
+first. Below come
 **Working**, **On hold** (a card in line for a free slot, or one whose
 Builder was working when Plyloft closed: *Paused when Plyloft closed*, with
 **Resume**; two or more paused are one row that opens the Board) and
@@ -2071,7 +2072,8 @@ follow the project you're in, not your first card's.
 - **Open the Inbox**: everything waiting for you. **Needs you** shows each card
   as the Board does, with its state and its one press; scripts waiting for
   your OK and things that were refused are there too. **Next one waiting for
-  you** (**⌘⇧D** / **Ctrl+Shift+D**) opens what has waited longest, and after
+  you** (**⌘⇧D** / **Ctrl+Shift+D**) opens the session that has waited longest, then the
+  cards, and after
   a while away the page starts with what happened meanwhile. **News** sits below and **Clear the
   news** clears it on its own.
 <!-- tour:inbox.every-project -->

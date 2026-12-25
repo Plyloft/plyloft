@@ -17,7 +17,7 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 **What.**
 - **The question, in the Inbox.** A session that asks shows its own words on its row, to read; you answer in the session. When Plyloft can't read them for certain, it says "Asks you something". Passwords and keys in a command show as "•••" there; the terminal shows it whole. The words are never saved or put in a notification.
-- **Next one waiting for you** (**⌘⇧D**, **Ctrl+Shift+D** on Windows, also in **⌘K** and in the Inbox) opens the session or card that has waited longest, in any project.
+- **Next one waiting for you** (**⌘⇧D**, **Ctrl+Shift+D** on Windows, also in **⌘K** and in the Inbox) opens the session that has waited longest, in any project, then the cards, the oldest first.
 - **⌘K** finds open sessions by name, and the cards of your other projects.
 - **Reopen what was open.** After a restart the Inbox lists every project's sessions in one place: **Reopen all**, or one project. They open one at a time, **Stop** leaves the rest on offer, also after another quit, and nothing reopens by itself.
 - **While you were away.** After 10 minutes without using Plyloft, or after the computer slept, the Inbox says what happened: checks passed or failed, reviews, pull requests merged, runs and sessions that finished or stopped, messages not sent. Each line opens its place. With nothing to say, it isn't there.

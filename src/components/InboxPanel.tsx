@@ -793,7 +793,7 @@ export function InboxPanel() {
             now={now}
             action={
               key === "needs_you" && needs > 1 ? (
-                <CBtn tone="quiet" size="sm" title={`Opens what has waited longest (${shortcutKeys("nextWaiting")})`} onClick={() => goToNextWaiting()}>
+                <CBtn tone="quiet" size="sm" title={`Opens the session that has waited longest, then the cards (${shortcutKeys("nextWaiting")})`} onClick={() => goToNextWaiting()}>
                   {NEXT_WAITING}
                 </CBtn>
               ) : key === "news" && newsIds.length > 0 ? (

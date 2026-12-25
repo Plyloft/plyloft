@@ -1097,7 +1097,8 @@ nothing when they can't be read for certain. A question is never answered from t
 
 **Next one waiting** (`store/nextWaiting.ts`) goes through what the Inbox
 counts (`store/needsYouNow.ts`, which the app's own tick reads too), the
-longest wait first, each once a round.
+live sessions that wait first (with the cards whose Builder asks), then the
+cards, the oldest first in each, each once a round.
 
 **Reopening every project's sessions** (`store/reopenAll.ts`) starts on a
 press only, one session at a time: the next one waits until the one before is
