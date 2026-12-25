@@ -85,12 +85,38 @@ pub(super) struct Failure {
     pub(super) reason: String,
 }
 /// Not seen, or it turns the text round: the person would press Create on
-/// something else than what they read. The joiner of an emoji stays.
+/// something else than what they read. A blank glyph hides like the rest.
 fn hides(c: char) -> bool {
-    matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180b}'..='\u{180f}' | '\u{200b}'
-        | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}'
-        | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+    matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'
+        | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{feff}'
+        | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
         || (c.is_control() && c != '\n' && c != '\t')
+}
+
+/// Without what hides. An emoji and a Persian word need a variation selector
+/// or a joiner: one of each stays, the selector right after something seen
+/// and the joiner between two. A row of them would spell a text out unseen.
+fn seen(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut joiner = None;
+    let (mut selected, mut after) = (true, false);
+    for c in text.chars().filter(|c| !hides(*c)) {
+        match c {
+            '\u{fe00}'..='\u{fe0f}' if !selected && joiner.is_none() => {
+                out.push(c);
+                selected = true;
+            }
+            '\u{200c}' | '\u{200d}' if after => joiner = joiner.or(Some(c)),
+            '\u{fe00}'..='\u{fe0f}' | '\u{200c}' | '\u{200d}' => {}
+            _ => {
+                after = !c.is_whitespace();
+                selected = !after;
+                out.extend(joiner.take().filter(|_| after));
+                out.push(c);
+            }
+        }
+    }
+    out
 }
 
 /// The text as the person will read it, and whether something hidden went.
@@ -98,7 +124,7 @@ fn hides(c: char) -> bool {
 /// too, and would be believed there: they become plain text.
 pub(super) fn visible(text: &str, lines: bool) -> (String, bool) {
     let text = text.replace("\r\n", "\n").replace(['\r', '\u{2028}', '\u{2029}', '\u{85}'], "\n");
-    let mut out: String = text.chars().filter(|c| !hides(*c)).collect();
+    let mut out = seen(&text);
     let mut cleaned = out.len() != text.len();
     let mut from = 0;
     while let Some(at) = out[from..].find("<!--").map(|at| from + at) {

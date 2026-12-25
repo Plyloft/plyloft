@@ -98,6 +98,8 @@ fn every_limit_refuses_the_whole_proposal_and_cuts_nothing() {
         ("long title", one("é".repeat(121), "x".into())),
         ("long text", one("T".into(), "x".repeat(4001))),
         ("empty title", one(" \u{202e}\u{200b} ".into(), "x".into())),
+        ("blank title", one("\u{a0}\u{3000}\u{2800}\u{2003}\u{200d}\u{fe0f}".into(), "x".into())),
+        ("blank text", one("T".into(), "\u{2800}\n\u{17b4}\u{200c}".into())),
         ("empty text", one("T".into(), "\u{7}".into())),
         ("no text", json!([{"title": "T"}])),
         ("long area", json!([{"title": "T", "text": "x", "area": "a".repeat(65)}])),
@@ -137,6 +139,19 @@ fn what_hides_or_reorders_text_goes_and_the_sheet_says_so() {
         ("a\u{200b}b\u{feff}c\u{2060}d\u{ad}e", "abcde"),
         ("a\u{e0041}\u{e0042}b\u{e0100}", "ab"),
         ("a\u{1b}[31mb\u{9b}c\u{7}", "a[31mbc"),
+        // Blanks that no eye tells from an empty place.
+        ("a\u{2800}b\u{17b4}c\u{17b5}d\u{1d173}e\u{1d17a}f", "abcdef"),
+        // An emoji and a Persian word need one of these at a time.
+        ("\u{2764}\u{fe0f}\u{200d}\u{1f525} 1\u{fe0f}\u{20e3}", "\u{2764}\u{fe0f}\u{200d}\u{1f525} 1\u{fe0f}\u{20e3}"),
+        ("\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}", "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}"),
+        // More than one spells something out where nobody sees it.
+        ("a\u{fe00}\u{fe01}\u{fe0f}b", "a\u{fe00}b"),
+        ("a\u{200c}\u{200d}\u{200c}b", "a\u{200c}b"),
+        ("a\u{200d}\u{fe0f}\u{200d}b", "a\u{200d}b"),
+        ("a\u{fe0f}\u{200d}\u{fe0f}\u{200d}b", "a\u{fe0f}\u{200d}b"),
+        ("a\u{200d}\u{2800}\u{200d}b", "a\u{200d}b"),
+        // And next to nothing they join nothing.
+        ("\u{fe0f}a \u{200d}b\u{200c} c\u{200d}\nd\u{200d}", "a b c\nd"),
         ("<!-- plyloft:claim device=x -->", "< !-- plyloft:claim device=x -->"),
         ("<\u{200b}!--/Atelier:notes -->", "< !--/Atelier:notes -->"),
         ("<!-- mine --><!--\nplyloft:x", "<!-- mine -->< !--\nplyloft:x"),
