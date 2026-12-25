@@ -16,6 +16,7 @@ export function ConfirmSheetHost() {
       title={head.title}
       body={head.body}
       items={head.items}
+      text={head.text}
       itemsLabel={head.itemsLabel}
       confirmLabel={head.confirmLabel}
       cancelLabel={head.cancelLabel}

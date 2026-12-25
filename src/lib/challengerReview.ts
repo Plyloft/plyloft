@@ -1028,7 +1028,10 @@ export function verdictOwed(
   // GH #129: the message names a request for changes still owed beside it.
   const message = reviewSettledMessage(review, builder?.handedOver?.snapshotN);
   if (!message) return null;
-  const current = verdictDeliveryFor(lastDelivery, owed.at, builder?.ptyId);
+  const current =
+    verdictDeliveryFor(lastDelivery, owed.at, builder?.ptyId) ??
+    // 1.186.0: copied before a restart: still the person's to send.
+    (builder?.copiedVerdict === owed.at ? { at: owed.at, ptyId: "", state: "copied" as const } : null);
   const ackAttempts = current?.ackAttempts ?? 0;
   const delivery =
     current == null

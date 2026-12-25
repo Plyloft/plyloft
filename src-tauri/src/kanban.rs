@@ -636,6 +636,15 @@ pub struct BuilderState {
     /// review replaces it). None otherwise, and on cards recorded before it.
     #[serde(default)]
     pub undelivered_verdict: Option<UndeliveredVerdict>,
+    /// 1.186.0: the last checks' result, until the Builder heard it
+    /// (`undelivered_checks.rs`). Left out of the file while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undelivered_checks: Option<crate::undelivered_checks::UndeliveredChecks>,
+    /// 1.186.0: `BuilderReview.at` of the review the person copied to send
+    /// themselves: Plyloft doesn't send that one, after a restart either.
+    /// Another review's `at` makes it moot. Left out of the file while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied_verdict: Option<i64>,
     /// CL-5: every review round the ledger folded for this card, oldest
     /// first — what Activity lists as "Round 2 · Codex · nothing blocking".
     /// Kept on the card because the reviewer records are capped across all

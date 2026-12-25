@@ -11,6 +11,8 @@ type Props = {
   body?: string;
   /** R2: a list under the body, one line each. */
   items?: string[];
+  /** A text to read as it is, under the body. */
+  text?: string;
   /** 1.171.0 A3 (DL-21): the list folded under this; the body comes first. */
   itemsLabel?: string;
   confirmLabel?: string;
@@ -63,6 +65,7 @@ export function ConfirmDialog({
   title,
   body,
   items,
+  text,
   itemsLabel,
   confirmLabel = "Confirm",
   cancelLabel = "Cancel",
@@ -168,6 +171,8 @@ export function ConfirmDialog({
             <p className="ux-sheet-lede">{machineWords(body)}</p>
           ) : undefined}
         </>
+      ) : text ? (
+        <pre className="ux-output" tabIndex={0}>{text}</pre>
       ) : hint ? (
         // 1.173.0 (C2): a quiet sentence in the body.
         <p className="ux-sheet-hint">{words(hint)}</p>

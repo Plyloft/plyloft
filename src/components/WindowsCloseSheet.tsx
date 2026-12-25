@@ -11,6 +11,7 @@ import {
 } from "../lib/closeChoice";
 import { useTiles } from "../store/tileStore";
 import { useBuilder } from "../store/builderStore";
+import { heldLineNow } from "../store/unsentStore";
 import { useAgents } from "../store/agentStore";
 import { useVerify } from "../store/verifyStore";
 import { useShip } from "../store/shipStore";
@@ -190,6 +191,7 @@ function WindowsCloseSheetView({
       }
     >
       <p className="ux-sheet-text">{stopSentence(counts)}</p>
+      {heldLineNow() && <p className="ux-sheet-text">{heldLineNow()}</p>}
       {/* 1.171.0 B2 (K4): Quit leaves these to Plyloft's next start. */}
       {mergeNote && (
         <p className="ux-sheet-text" data-ply-quit-merges>

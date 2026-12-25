@@ -4,6 +4,8 @@ import { usePageVisible } from "./usePageVisible";
 import { useTiles } from "../store/tileStore";
 import { useBuilder } from "../store/builderStore";
 import { useKanban } from "../store/kanbanStore";
+import { unsentRows, useUnsent } from "../store/heldMessages";
+import { seenBuilders, useHiddenBuilders } from "../store/sessionStates";
 import { useShownFeed } from "../store/inboxStore";
 import { attentionCounts, waitingSessions, type WaitingSession } from "../lib/needsYou";
 import { useIntake } from "../store/intakeStore";
@@ -99,7 +101,9 @@ export function useNeedsYou(now: number): NeedsYou {
   const publishedAt = useConnectAttention((s) => s.publishedAt);
   const connectNow = Math.max(now, publishedAt);
   const tilesBy = useTiles((s) => s.byWorkspace);
-  const builders = useBuilder((s) => s.byCard);
+  const byCard = useBuilder((s) => s.byCard);
+  const hidden = useHiddenBuilders((s) => s.byKey);
+  const builders = useMemo(() => seenBuilders(byCard, hidden), [byCard, hidden]);
   const trustAsking = useBuilder((s) => s.trustAsking);
   const sessionBlocks = useBuilder((s) => s.sessionBlocks);
   const sentAt = useBuilder((s) => s.sentAt);
@@ -113,6 +117,8 @@ export function useNeedsYou(now: number): NeedsYou {
   // N14 walk F14: an intake that ended while its card still plans.
   const intakeStops = useIntake((s) => s.stoppedByCard);
   const plannerOf = usePlannerOf();
+  // 1.186.0: messages no session took.
+  const unsent = useUnsent((s) => s.list);
   // N18: the card-branch cleanup's asks are Needs you rows too.
   const cleanup = useBranchCleanup((s) => s.pending);
   // Plan with two AIs: a plan that waits for the person, or is paused.
@@ -156,10 +162,10 @@ export function useNeedsYou(now: number): NeedsYou {
     });
     // UX P-B Mac walk 1: one card, one row — a waiting Builder's row folds
     // into its card's row when the card speaks for itself.
-    const waiting = [...foldWaitingIntoCardRows(live, feed, liveCards), ...currentConnectRows(connect, connectNow)];
+    const waiting = [...foldWaitingIntoCardRows(live, feed, liveCards), ...currentConnectRows(connect, connectNow), ...unsentRows(unsent, cardsBy)];
     const { byWorkspace, total, needs } = attentionCounts(feed, waiting, branchCleanupCounts(cleanup));
     return { waiting, byWorkspace, total, needs, feed, builderWaiting };
-  }, [live, builderWaiting, liveCards, shownFeed, sources, cleanup, connect, connectNow]);
+  }, [live, builderWaiting, liveCards, shownFeed, sources, cleanup, connect, connectNow, unsent, cardsBy]);
 }
 
 /** A clock for the attention counts: once a second while the window is on

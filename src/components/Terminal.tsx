@@ -78,6 +78,7 @@ import { usagePromptClear, weeklyUsageWatcher } from "../lib/claudeWeeklyUsage";
 import { useClaudeAccounts } from "../store/claudeAccountsStore";
 import { codexResumePickerOpen, codexScreenFacts, liveScreenFacts, noteTileInput, registerTileScreen, registerTileSelection, screenShape } from "../lib/tileScreen";
 import { inputRowCells } from "../lib/inputRow";
+import { welcomeOnly } from "../lib/freshClaude";
 import { renameMayType } from "../lib/renameGate";
 import { DictationController } from "../lib/dictationController";
 import {
@@ -620,6 +621,8 @@ export function Terminal({
     };
     // 1.177.0 Compare: the screen now, read on demand (never stored).
     let lastDataStamp = 0;
+    /** 1.186.0: something went into this conversation since it opened. */
+    let sentSinceSpawn = false;
     keepCompareClocks();
     const unsubCompare = compareClocks ? useCompare.subscribe(keepCompareClocks) : null;
     const unregisterScreen =
@@ -642,6 +645,7 @@ export function Terminal({
           }, () => (lastDataStamp > 0 ? lastDataStamp : null), () => {
             // Round 8 (review M2): the member's text written straight to the PTY.
             lastInputAt = Date.now();
+            sentSinceSpawn = true;
           })
         : null;
     // 1.181.0 Compare (item 11): the text the member selected in this tile,
@@ -838,6 +842,7 @@ export function Terminal({
       let waiting = false;
       let background = false;
       let running = false;
+      let welcome = false;
       if (readinessKind === "shell") {
         const state = await ptyPromptState(id).catch(() => null);
         if (seq !== readinessSeq || ptyId !== id) return;
@@ -856,6 +861,7 @@ export function Terminal({
         // the settled scan may never run there, and the old links must close.
         if (readinessKind === "codex") noteCodexScreen(id);
         ({ idle, status, signature, waiting, background, running } = probe);
+        welcome = welcomeOnly({ kind: readinessKind, resumed: resumesConversation(readinessKind, args), sent: sentSinceSpawn, rows: visibleRows, cells: readinessKind === "claude" ? inputRowCells(term, "claude") : null });
       }
       const scannedAt = Date.now();
       scanMemory = foldScan(scanMemory, {
@@ -873,6 +879,7 @@ export function Terminal({
         }),
         settling: refitAt > 0 && scannedAt < refitAt + RESIZE_SETTLE_MS,
         working: workingAtRedraw,
+        welcome,
         now: scannedAt,
         // B3: a Claude or Codex screen's verdict, not output quiet — but a
         // turn it shows running still counts its output.
@@ -1100,6 +1107,7 @@ export function Terminal({
             // nothing (`read -s answer; sleep 30`), so the scan cannot wait
             // for output.
             if (input.submitted) {
+              sentSinceSpawn = true;
               scheduleReadinessScan();
               // QoL 1.168 (D7): a turn starts with the member's own line.
               if (ptyId) {

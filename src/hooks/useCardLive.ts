@@ -5,6 +5,7 @@ import { useSwarms } from "../store/swarmStore";
 import { useVerify } from "../store/verifyStore";
 import { liveChecksOf, withLiveChecks, type LiveChecks } from "../lib/liveChecks";
 import { useBuilder } from "../store/builderStore";
+import { hiddenNotWorkingKey, seenBuildersNow, useHiddenBuilders } from "../store/sessionStates";
 import { useIntake } from "../store/intakeStore";
 import { usePlanExchange } from "../store/planExchangeStore";
 import { useWorkspaces } from "../store/workspaceStore";
@@ -128,6 +129,10 @@ export type CardLiveSources = {
    *  (`builderSessionsKey`) — only what changes rarely (never per byte).
    *  Absent in tests' sources. */
   builderSessions?: ReadonlyMap<string, BuilderSessionFact>;
+  /** 1.186.0: the sessions no terminal shows that aren't at work, or that
+   *  Plyloft can't tell anything of (`hiddenNotWorkingKey`). Absent in tests'
+   *  sources. */
+  notWorking?: ReadonlySet<string>;
   /** 1.175.0 F5: the fix-round driver's state and the setting. Absent in
    *  tests' sources. */
   fixRound?: { state: FixRoundDriverState; setting: boolean };
@@ -302,6 +307,7 @@ export function cardLiveFrom(
   const laneB = laneKey(card.id, "b");
   // SL-6: the two builds' sessions, as they are now (see `builder` above).
   const sessions = card.buildBoth ? useBuilder.getState() : null;
+  const seen = sessions ? seenBuildersNow() : {};
   return cardLive({
     linkedSwarmStatus: card.linkedSwarmId ? (src.swarmStatus.get(`${ws}::${card.linkedSwarmId}`) ?? null) : null,
     writerQueued: src.writerQueue[card.id] != null,
@@ -344,7 +350,8 @@ export function cardLiveFrom(
     intakeTrust: intakeTrustQuestion(card.id, src.builder.trustAsking),
     both: sessions
       ? {
-          live: { a: sessions.byCard[laneA] ?? null, b: sessions.byCard[laneB] ?? null },
+          live: { a: seen[laneA] ?? null, b: seen[laneB] ?? null },
+          notKnown: { a: !seen[laneA], b: !seen[laneB] },
           sentAt: { a: sessions.sentAt[laneA] ?? null, b: sessions.sentAt[laneB] ?? null },
           submittedAt: { a: sessions.submittedAt[laneA] ?? null, b: sessions.submittedAt[laneB] ?? null },
         }
@@ -373,11 +380,12 @@ export function cardLiveFrom(
 }
 
 /** 1.171.0 C1: the card's own Builder session, attached here and not
- *  waiting on the person: at work (the fix round's "Claude is fixing…"). */
+ *  waiting on the person: at work (the fix round's "Claude is fixing…"),
+ *  unless its screen, read off screen, says otherwise or can't be read. */
 function attachedBuilder(src: CardLiveSources, card: KanbanCard): CardLive["session"] {
   const s = src.builderSessions?.get(card.id);
   if (!s || !card.builder?.ptyId || s.ptyId !== card.builder.ptyId) return null;
-  return { vendor: s.vendor, state: "working", block: null, since: s.since, ...finishingFacts(s, card), ...searchFacts(s, card) };
+  return { vendor: s.vendor, state: src.notWorking?.has(card.id) ? null : "working", block: null, since: s.since, ...finishingFacts(s, card), ...searchFacts(s, card) };
 }
 
 /** 1.171.0 C2: Finish and check under way for the card's own session, and
@@ -429,6 +437,7 @@ export function cardLiveSourcesNow(): CardLiveSources {
     shipRefused: shipRefusedSet(shipRefusedKey(useErrorBlocks.getState().byWorkspace)),
     releasing: releasingMap(releasingKey(useErrorBlocks.getState().byWorkspace)),
     builderSessions: builderSessionsMap(builderSessionsKey(builder)),
+    notWorking: new Set(hiddenNotWorkingKey(useHiddenBuilders.getState()).split("\n")),
     fixRound: { state: useFixRound.getState(), setting: useSettings.getState().settings.behavior.checkFixRoundsByItself !== false },
     prDraftEarly: usePrDraftEarly.getState().byCard,
     sentToGitHub: useSentToGitHub.getState().byWorkspace,
@@ -463,6 +472,7 @@ export function useCardLiveSources(): CardLiveSources {
   const shipRefused = useErrorBlocks((s) => shipRefusedKey(s.byWorkspace));
   const releasing = useErrorBlocks((s) => releasingKey(s.byWorkspace));
   const sessionsKey = useBuilder(builderSessionsKey);
+  const notWorkingKey = useHiddenBuilders(hiddenNotWorkingKey);
   // 1.175.0 F5: the fix-round driver, and the setting it follows.
   const fixRoundState = useFixRound((s) => s);
   const fixRoundSetting = useSettings((s) => s.settings.behavior.checkFixRoundsByItself !== false);
@@ -500,6 +510,7 @@ export function useCardLiveSources(): CardLiveSources {
       shipRefused: shipRefusedSet(shipRefused),
       releasing: releasingMap(releasing),
       builderSessions: builderSessionsMap(sessionsKey),
+      notWorking: new Set(notWorkingKey.split("\n")),
       fixRound: { state: fixRoundState, setting: fixRoundSetting },
       prDraftEarly,
       sentToGitHub,
@@ -530,6 +541,7 @@ export function useCardLiveSources(): CardLiveSources {
       shipRefused,
       releasing,
       sessionsKey,
+      notWorkingKey,
       fixRoundState,
       fixRoundSetting,
       prDraftEarly,

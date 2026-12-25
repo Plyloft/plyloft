@@ -37,11 +37,11 @@ export interface LineCommentSendDeps {
   resume(): Promise<void>;
   /** Wait for the card's session to attach; false when it did not in time. */
   waitForSession(): Promise<boolean>;
-  /** Write the message now (at the prompt) or hold it until then; resolves
+  /** `ids`: the comments it holds. Write the message now (at the prompt) or hold it until then; resolves
    *  once it is written, rejects when the write failed or the session
    *  ended first, null when no session is open. `onQueued` is called when
    *  it is held. */
-  deliver(text: string, onQueued: () => void): Promise<void> | null;
+  deliver(text: string, onQueued: () => void, ids: string[]): Promise<void> | null;
   /** The card is being shipped: nothing is sent into it meanwhile. */
   shipping(): boolean;
   markSent(ids: string[]): Promise<void>;
@@ -117,7 +117,7 @@ async function sendClaimed(deps: LineCommentSendDeps): Promise<LineCommentSendOu
   const written = deps.deliver(message, () => {
     deps.queued();
     deps.notify("info", "Queued for the Builder", `${what} ${unsent.length === 1 ? "goes" : "go"} in when the Builder is back at its prompt.`);
-  });
+  }, ids);
   if (written === null) {
     deps.notify(
       "warn",

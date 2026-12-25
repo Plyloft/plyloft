@@ -28,6 +28,9 @@ export function waitLine(input: {
   card: Pick<KanbanCard, "builder">;
   /** The self-check Finish and check waits on (`SessionFacts.selfCheck`). */
   selfCheck?: { since: number; delivered: boolean } | null;
+  /** When the checks took their place in line, or started running
+   *  (`verifyStore.checksSince`); null when not known. */
+  checksSince?: number | null;
 }): WaitLine | null {
   const builder = input.card.builder ?? null;
   if (input.rule === "finishing") {
@@ -43,11 +46,9 @@ export function waitLine(input: {
     return { what: input.headline, since: review.at };
   }
   if (input.state === "checking") {
-    // The checks start right after the save that recorded the last version
-    // (`useVerify.start` follows `builder_done`); the verify job's own
-    // `startedAt` is its current step's, so the save is the whole run's start.
-    const snapshots = builder?.snapshots ?? [];
-    return { what: input.headline, since: snapshots[snapshots.length - 1]?.at ?? null };
+    // 1.186.0: waiting in line and running each count from their own start,
+    // never from the save before them.
+    return { what: input.headline, since: input.checksSince ?? null };
   }
   return null;
 }

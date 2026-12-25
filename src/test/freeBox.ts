@@ -42,4 +42,5 @@ export function freeBoxes(stub: TauriStub): void {
     return true;
   });
   stub.fixture("typed_prompt_waiting", null);
+  stub.fixture("builder_session_screens", []);
 }

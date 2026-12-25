@@ -2722,6 +2722,7 @@ fn settle_released_builder(card: &mut KanbanCard) {
     if let Some(b) = card.builder.as_mut() {
         b.shipped_unreviewed = line;
         b.undelivered_verdict = None;
+        b.undelivered_checks = None;
     }
 }
 

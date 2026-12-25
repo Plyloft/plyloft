@@ -144,7 +144,15 @@ export type LiveSessions = {
   /** P-A (UX P1 point 2): what the card says (`presentCard`) — a question
    *  its session waits on is said in the card's words, on every surface. */
   presentOf?: (cardId: string) => Pick<CardPresentation, "rule" | "headline" | "dot" | "waiting" | "checks"> | null;
+  /** 1.186.0: how many of Plyloft's messages wait for a session. */
+  pendingOf?: (key: string) => number;
 };
+
+/** 1.186.0: Plyloft's messages that wait for the session's empty prompt. */
+export function pendingWords(n: number): string | null {
+  if (n <= 0) return null;
+  return n === 1 ? "1 message waiting" : `${n} messages waiting`;
+}
 
 const ACTOR_DOT: Record<ActorWords["dot"], SessionDot> = {
   running: "running",
@@ -307,6 +315,7 @@ export function sessionRows(
           card: { worktreeSetup: card.worktreeSetup, buildBoth: card.buildBoth },
           lane: lane.lane,
           live: live?.byKey[key] ?? null,
+          notKnown: live != null && !live.byKey[key],
           sentAt: live?.sentAt?.[key] ?? null,
           submittedAt: live?.submittedAt?.[key] ?? null,
           now,
@@ -326,7 +335,10 @@ export function sessionRows(
       continue;
     }
     if (!card.builder?.ptyId) continue;
-    const { state, spokenState, dot, rule } = builderRowState(card, live, now);
+    const { state: said, spokenState: spoken, dot, rule } = builderRowState(card, live, now);
+    const waits = pendingWords(live?.pendingOf?.(card.id) ?? 0);
+    const state = waits ? `${said} · ${waits}` : said;
+    const spokenState = waits ? `${spoken} · ${waits}` : spoken;
     all.push({
       key: `builder-${card.id}`,
       kind: "builder",

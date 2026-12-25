@@ -9,6 +9,26 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
+## Unreleased — What each session is doing, true with its card closed too
+
+**State.** In preparation, not released. For Mac and Windows.
+
+**Why.** Plyloft followed a Builder through its card's page. With the card closed, the sidebar kept its last word, a question wasn't told, and the result of the checks could never reach the Builder. A quit dropped the messages that were waiting, and one value Plyloft couldn't read in its settings reset all of them.
+
+**What.**
+- **Sidebar, Inbox and notifications** say what a Builder is doing with its card closed, or never opened: a question at once, your turn only when its turn is proven over. When Plyloft can't tell, it says "session open", never "working".
+- **The checks' result** goes to the Builder once, whichever page is open. A result left over from before a restart, or from a session that ended, is shown on the card with **Send**, **Copy** and **Discard**.
+- **Messages that wait** for a Builder's prompt show beside its session in the sidebar, survive a quit, a crash and the end of their session, and are then on the card and in the Inbox, also for projects not opened yet. Only a press sends them. When Plyloft had started to type one, it says that it may have arrived. The sheets before quitting and before closing a session say how many there are.
+- **Copied findings** of the Reviewer aren't sent as well after a restart.
+- **Settings.** A value Plyloft can't read goes back to its default alone; the others stay, the file is kept, and Plyloft says which it was.
+- **True words.** Finish and check no longer says "still working" of a session whose turn is over. The quit sheet no longer says that nothing stops with a terminal open. Checks that wait and checks that run each count their own time.
+- **Codex on Windows.** **Sign in** in Diagnostics runs `codex.cmd login` when Codex was installed with npm: PowerShell refused `codex login`. The same for Claude, and for updates through npm.
+- **A Claude chat just opened** no longer says Working while its welcome screen moves.
+
+**Known limits.** With a card closed, a turn that ends without Claude's or Codex's own closing line reads "session open". A message over 256 KB isn't kept across a quit: Plyloft says so while it waits. Checks stopped by a quit count as not run. When Plyloft closed just after it told a Builder the checks' result, the card can only say that the Builder may have been told. The welcome screen was tested on an imitation, not on a recording of Claude 2.1.358.
+
+**Verification.** Automated checks. The walkthrough in the app and on Windows is still to do.
+
 ## Unreleased — A rehearsal of the riskiest moments, before every release
 
 **State.** In preparation, not released. Nothing changes in the app itself.
@@ -19,6 +39,7 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - **One command** (`scripts/rehearsal/run.mjs`) repeats those walks on a Mac in about 10 minutes, with a pretend Claude and Codex: no AI, no GitHub, no plan used. It says what held and what didn't, with the evidence ([design](app-tester/DESIGN.md), "The rehearsal").
 
 **Known limits.** Mac only. It doesn't prove that the real Claude and Codex still draw the screens the pretend ones draw.
+
 ## Unreleased — New card checks wait when memory is short
 
 **State.** In preparation, not released.

@@ -134,6 +134,7 @@ import { briefSetupLine, briefSetupMore, factsBeforeBuild } from "../lib/briefSe
 import { CardPickers } from "./CardPickers";
 import { BriefMoreDetail, BriefPlan, BriefSetupLine } from "./CardBrief";
 import { draftHoldNotice, useBuilder } from "../store/builderStore";
+import { closeSessionBody } from "../store/heldMessages";
 import { useSettings } from "../store/settingsStore";
 import { PlanChallengePanel } from "./PlanChallengePanel";
 import { CardMore, CardPageDropLabel, useCardFileIngest, useCardPageDrop } from "./CardMore";
@@ -975,6 +976,7 @@ function CardDetailEditor({
   const verifyJob = useVerify(
     (s) => s.byKey[`${card.workspaceId}::${card.id}`] ?? null,
   );
+  const checksSince = useVerify((s) => (verifyJob ? s.checksSince[verifyJob.verifyRunId]?.at : undefined));
   const [taggedOutcome, setOutcomePresentation] =
     useState<OutcomePresentationSummary & { cardId?: string }>({
       loading: card.lastRunStatus === "success",
@@ -2391,6 +2393,7 @@ function CardDetailEditor({
         headline: statePresentation.label,
         card,
         selfCheck: live.session?.selfCheck ?? null,
+        checksSince,
       });
 
   // GH #306: a Ship that didn't go through is a failure's amber, not done.
@@ -3039,7 +3042,7 @@ function CardDetailEditor({
         if (
           await confirmSheet({
             title: "Close the Builder session?",
-            body: "The card's copy of the repository and its commits stay.",
+            body: closeSessionBody(card.id, "The card's copy of the repository and its commits stay."),
             confirmLabel: "Close session",
           })
         ) {

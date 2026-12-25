@@ -4,6 +4,7 @@ import { useSettings } from "./settingsStore";
 import { useTiles } from "./tileStore";
 import { useBuilder } from "./builderStore";
 import { useKanban } from "./kanbanStore";
+import { buildersForNews, useHiddenBuilders } from "./sessionStates";
 import {
   EMPTY_TRACKER,
   sessionsToNotify,
@@ -37,7 +38,7 @@ export function createWaitingNotifier(): (now: number) => void {
     const tiles = useTiles.getState().byWorkspace;
     const ended = turnsEnded({
       tilesByWorkspace: tiles,
-      builders: useBuilder.getState().byCard,
+      builders: buildersForNews(now),
       cardTitle: (ws, id) => kanban[ws]?.cards.find((c) => c.id === id)?.title ?? null,
       now,
     });
@@ -65,6 +66,8 @@ export function createWaitingNotifier(): (now: number) => void {
       // self-check, or the press itself) is not waiting for the person; the
       // card says so, and its result is the card notifier's.
       if (key && (builders.selfCheck[key] || builders.doneBusy[key])) continue;
+      // 1.186.0: a session resumed out of sight ended no turn.
+      if (key && useHiddenBuilders.getState().byKey[key]?.state.kind === "idle") continue;
       // Capture the conversation before the async native send. By the time
       // its banner is clicked, the same tile may have become another chat.
       const tile = s.id.startsWith("tile:")

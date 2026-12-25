@@ -244,7 +244,6 @@ export const SCENARIOS = [
   {
     name: "result-card-closed",
     about: "A card's checks end while another page is open: the Builder is told the result, once.",
-    expectedToFail: "The result is sent by the open card's page, so a closed card's Builder never hears it.",
     async run({ ui }) {
       const session = await ui.startBuild("Card A");
       ui.commit(session, "work for Card A");
@@ -255,7 +254,7 @@ export const SCENARIOS = [
       await sleep(1000);
       const since = Date.now();
       await ui.passChecks(session);
-      await ui.arrivesOnce(session.pid, since, ["Verification passed"], { seconds: 15, knownDefect: true });
+      await ui.arrivesOnce(session.pid, since, ["Verification passed"], { seconds: 15 });
     },
   },
   {
