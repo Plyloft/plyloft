@@ -416,12 +416,11 @@ export const SCENARIOS = [
         check(openedSince(since).length === 0, `${what}: a session opened by itself after the restart`);
         ui.say("Nothing opened by itself.");
       };
-      /** Still the Inbox, still in the second project: the sidebar lists the
-       *  first one among the others. */
+      /** Still the Inbox, still in the second project. */
       const samePage = async (when) => {
         check(await ui.shows('heading "Inbox"'), `${when}: the page is no longer the Inbox`);
         check(!(await ui.shows('heading "Terminals"')), `${when}: Terminals opened`);
-        check((await ui.tree("rehearsal,")).includes('button "rehearsal,'), `${when}: the project changed`);
+        check(await ui.shows(`button "${SECOND.name}, switch workspace"`), `${when}: the project changed`);
       };
 
       await again(tiles.map((t) => t.pid), "The first quit");
