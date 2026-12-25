@@ -945,7 +945,63 @@ fn reopen_offers_only_sessions_with_a_conversation_to_resume() {
 }
 
 #[test]
-fn only_the_last_quit_is_offered() {
+fn quitting_half_way_through_reopening_keeps_the_rest_on_offer() {
+    let _serial = serial();
+    reset_for_tests();
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = dir.path();
+    let start = |ws: &str, pty: &str, id: &str| record_start(cfg, ws, pty, SessionKind::Claude, "/p", Some(id.into())).unwrap();
+    for (pty, id) in [("p1", "one"), ("p2", "two"), ("p3", "three")] {
+        start("a", pty, id);
+    }
+    start("b", "p4", "four");
+    start("c", "p5", "five");
+    grid_fixture_opening_times(cfg, "a");
+    grid_order(cfg, "a", 1, ["p3", "p1", "p2"].map(String::from).to_vec());
+    mark_quit(cfg);
+    reset_for_tests();
+    let conv = |ws: &str| reopen_offer(cfg, ws).into_iter().filter_map(|s| s.row.cli_session_id).collect::<Vec<_>>();
+    assert_eq!(conv("a"), ["three", "one", "two"]);
+
+    // The next launch reopens one of "a" and one it closes again, puts "c"
+    // away, and quits.
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    start("a", "q1", "one");
+    grid_order(cfg, "a", 1, vec!["q1".into()]);
+    start("b", "q4", "four");
+    record_end("q4");
+    reopen_dismiss(cfg, "c").unwrap();
+    assert_eq!(mark_quit(cfg), 1, "only what ran is counted");
+    reset_for_tests();
+    assert_eq!(conv("a"), ["one", "three", "two"]);
+    assert!(conv("b").is_empty(), "closed by the person");
+    assert!(conv("c").is_empty(), "put away");
+}
+
+#[test]
+fn an_unanswered_offer_ends_and_never_piles_up() {
+    let _serial = serial();
+    reset_for_tests();
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = dir.path();
+    for i in 0..CARRY_MAX + 5 {
+        record_start(cfg, "a", &format!("p{i}"), SessionKind::Claude, "/p", Some(format!("c{i}"))).unwrap();
+    }
+    record_start(cfg, "old", "o", SessionKind::Claude, "/p", Some("o".into())).unwrap();
+    mark_quit(cfg);
+    reset_for_tests();
+    let path = path_for(cfg, "old");
+    let mut file = load(&path).file;
+    file.sessions[0].ended_at = Some(now_ms() - CARRY_DAYS * DAY_MS - 1000);
+    crate::atomic::write_atomic_json(&path, &file).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    mark_quit(cfg);
+    assert_eq!(reopen_offer(cfg, "a").len(), CARRY_MAX);
+    assert!(reopen_offer(cfg, "old").is_empty());
+}
+
+#[test]
+fn what_nobody_answered_is_offered_after_the_next_quit_too() {
     let _serial = serial();
     reset_for_tests();
     let dir = tempfile::tempdir().unwrap();
@@ -954,13 +1010,13 @@ fn only_the_last_quit_is_offered() {
     mark_quit(cfg);
     reset_for_tests();
     assert_eq!(reopen_offer(cfg, "a").len(), 1);
-    // A later launch quits with nothing open in "a": what was open at the
-    // earlier quit is not offered as if it were the last one.
+    // 1.186.0: a later launch quits with "a" neither reopened nor put away:
+    // still offered. (Before, only what was open at the very last quit was.)
     std::thread::sleep(std::time::Duration::from_millis(2));
     record_start(cfg, "b", "pty-2", SessionKind::Codex, "/q", Some("two".into())).unwrap();
     mark_quit(cfg);
     reset_for_tests();
-    assert!(reopen_offer(cfg, "a").is_empty());
+    assert_eq!(reopen_offer(cfg, "a").len(), 1);
     assert_eq!(reopen_offer(cfg, "b").len(), 1);
     // An unreadable stamp is no quit at all.
     std::fs::write(cfg.join(LAST_QUIT_FILE), b"{ nope").unwrap();
