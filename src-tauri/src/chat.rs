@@ -1962,16 +1962,7 @@ impl ChatRegistry {
                 .and_then(|dir| crate::claude_session::find_transcript(&dir, id)),
             _ => None,
         };
-        // A plan's Retry sends its message again. The last one never read back
-        // from Claude (its session ended on it: the deadline, a quit, a crash)
-        // may have reached it just before: resumed, Claude would have it twice.
-        let unsure = key.is_plan()
-            && conversation
-                .messages
-                .iter()
-                .rev()
-                .find(|m| m.role == "user" && m.id != message_id)
-                .is_some_and(|m| m.source_id.is_none());
+        let unsure = unsure_of_last(&key, conversation, message_id);
         let left_behind = unsure && transcript.is_some();
         let transcript = transcript.filter(|_| !unsure);
         let resumable = transcript.is_some();
@@ -2155,7 +2146,11 @@ impl ChatRegistry {
         for dir in &start.make_dirs {
             std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
         }
-        let thread_id = slot.file(&config)?.conversation(ChatVendor::Codex).and_then(|c| c.session_id.clone());
+        let thread_id = slot
+            .file(&config)?
+            .conversation(ChatVendor::Codex)
+            .filter(|c| !unsure_of_last(&key, c, message_id))
+            .and_then(|c| c.session_id.clone());
         let session_key = codex_session_key(&key);
         slot.generation += 1;
         let generation = slot.generation;
@@ -3317,6 +3312,15 @@ impl Inner {
         self.push_note(slot, ChatVendor::Codex, notice(reason, true), changed);
         self.take_proc(slot, ChatStatus::Stopped, Some(reason.to_string()))
     }
+}
+
+/// A plan's Retry sends its message again. The last one before `message_id`
+/// never read back from its AI (the session ended on it: the deadline, a quit,
+/// a crash) may have reached it just before: resumed, the AI would have it
+/// twice, so that session is never resumed.
+fn unsure_of_last(key: &ChatKey, conversation: &chat_store::Conversation, message_id: &str) -> bool {
+    let last = conversation.messages.iter().rev().find(|m| m.role == "user" && m.id != message_id);
+    key.is_plan() && last.is_some_and(|m| m.source_id.is_none())
 }
 
 /// The message given up waiting for ([`ChatMessage::late`]) that `words` is:

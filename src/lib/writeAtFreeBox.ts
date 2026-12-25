@@ -37,7 +37,7 @@ const AGAIN_MS = 60;
 const SHOWN_SETTLED_MS = 1_000;
 
 export function boxFree(seen: BuilderBoxRead, shown: string | null, now: number): boolean {
-  if (seen.typedUnseen) return false;
+  if (seen.typedUnseen || seen.unread) return false;
   const own = promptBoxState(seen.vendor, seen.rows);
   if (own === "asking") return false;
   const live = shown === null || shown.trim() === "" ? null : promptBoxState(seen.vendor, shown.split("\n"));
@@ -64,7 +64,7 @@ export async function writeWhen(
   for (let i = 0; i < TRIES; i++) {
     if (i > 0) await deps.sleep(AGAIN_MS);
     const seen = await deps.read();
-    if (!seen || seen.typedUnseen || deps.held() || !ok(seen, deps.shown())) return false;
+    if (!seen || seen.typedUnseen || seen.unread || deps.held() || !ok(seen, deps.shown())) return false;
     if (await deps.write(seen.rows, data)) return true;
   }
   return false;
