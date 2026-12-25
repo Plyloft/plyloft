@@ -111,9 +111,16 @@ pub(super) fn visible(text: &str, lines: bool) -> (String, bool) {
         from = at + 4;
     }
     if !lines {
-        out = out.replace(['\n', '\t'], " ");
+        return (out.split_whitespace().collect::<Vec<_>>().join(" "), cleaned);
     }
-    (out.trim().to_owned(), cleaned)
+    // An empty stretch would push what follows it out of sight.
+    let mut empty = 0;
+    let kept = out.trim().split('\n').filter_map(|line| {
+        let blank = line.trim().is_empty();
+        empty = if blank { empty + 1 } else { 0 };
+        (empty <= 2).then_some(if blank { "" } else { line })
+    });
+    (kept.collect::<Vec<_>>().join("\n"), cleaned)
 }
 
 fn title_of(text: &str) -> Result<(String, bool)> {

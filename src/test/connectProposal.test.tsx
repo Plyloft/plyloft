@@ -140,6 +140,28 @@ describe("the sheet of proposed cards", () => {
     expect(create().disabled).toBe(true);
   });
 
+  it("shows a long text whole, with nothing left below a fold of the field", async () => {
+    // No layout here: the browser's own measure stands in, 20 a line.
+    const height = vi.spyOn(HTMLTextAreaElement.prototype, "scrollHeight", "get")
+      .mockImplementation(function (this: HTMLTextAreaElement) { return this.value.split("\n").length * 20; });
+    const p = proposal(2);
+    p.cards[0].text = Array.from({ length: 180 }, (_, i) => `Line ${i + 1}`).join("\n");
+    const { user, unmount } = sheet(p);
+    const field = card(1).getByRole<HTMLTextAreaElement>("textbox", { name: "Text of card 1" });
+    expect(parseInt(field.style.height)).toBeGreaterThanOrEqual(180 * 20);
+    expect(field.className).toContain("ux-connect-proposal-text");
+    await user.type(field, "{Enter}more");
+    expect(parseInt(field.style.height)).toBeGreaterThanOrEqual(181 * 20);
+    // A long title too, on one line whatever is typed or pasted.
+    const title = card(1).getByRole<HTMLTextAreaElement>("textbox", { name: "Title of card 1" });
+    expect(title.style.height).toBe("20px");
+    await user.type(title, "{Enter}!");
+    await user.paste("\nand");
+    expect(title.value).toBe("Card 1! and");
+    unmount();
+    height.mockRestore();
+  });
+
   it("says when the Board has a card with that title", () => {
     useKanban.setState({ byWorkspace: { w: { cards: [{ id: "old", title: "card 1 ", archived: false }] } } as never });
     sheet(proposal(2));

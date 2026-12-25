@@ -7,7 +7,8 @@ import { useTeamAllowed } from "../../store/accountStore";
 import { currentAreaFor, useAreasView } from "../../store/areaStore";
 import { useKanban } from "../../store/kanbanStore";
 import { useWorkspaces } from "../../store/workspaceStore";
-import { CBtn, CheckLine, Select, Sheet, TextField } from "../ux";
+import { CBtn, CheckLine, Select, Sheet } from "../ux";
+import { GrowingText } from "./GrowingText";
 
 const MAX_TITLE = 120;
 const MAX_TEXT = 4000;
@@ -165,10 +166,11 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
                   <CBtn size="sm" tone="quiet" disabled={creating || n === edits.length} aria-label={`Move down card ${n}`} onClick={() => move(i, 1)}>Move down</CBtn>
                 </span>
               </div>
-              <TextField wide label={`Title of card ${n}`} value={c.title} error={c.on && !!wrongTitle(c)}
-                disabled={creating} readOnly={gone} onChange={(title) => change(c.id, { title })} />
-              <textarea className="ux-card-textarea" aria-label={`Text of card ${n}`} rows={5} value={c.text}
-                disabled={creating} readOnly={gone} onChange={(e) => change(c.id, { text: e.target.value })} />
+              <GrowingText aria-label={`Title of card ${n}`} value={c.title} aria-invalid={(c.on && !!wrongTitle(c)) || undefined}
+                disabled={creating} readOnly={gone} onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
+                onChange={(title) => change(c.id, { title: title.replace(/[\r\n]+/g, " ") })} />
+              <GrowingText aria-label={`Text of card ${n}`} value={c.text}
+                disabled={creating} readOnly={gone} onChange={(text) => change(c.id, { text })} />
               {areas.length > 0 && (
                 <span className="ux-connect-proposal-area">
                   <label htmlFor={`${field}-${c.id}`}>Area</label>

@@ -144,6 +144,12 @@ fn what_hides_or_reorders_text_goes_and_the_sheet_says_so() {
         assert_eq!(visible(from, true), (to.into(), from != to), "{from:?}");
     }
     assert_eq!(visible("a\r\nb\u{2028}c\td\n", true).0, "a\nb\nc\td");
+    // Nothing waits far below an empty stretch, whatever the stretch is made of.
+    let far = format!("Do it{}and then this", "\n \u{a0}\t\u{3000}\n".repeat(400));
+    assert_eq!(visible(&far, true), ("Do it\n\n\nand then this".into(), false));
+    assert_eq!(visible("a\n\n\nb\n\nc\n  d", true).0, "a\n\n\nb\n\nc\n  d");
+    // Nor in a title.
+    assert_eq!(visible(&format!("Fix it{}and that", " \u{2003}".repeat(50)), false).0, "Fix it and that");
     // A title is one line.
     assert_eq!(visible(" a\r\nb\tc", false).0, "a b c");
     let mut room = team();
