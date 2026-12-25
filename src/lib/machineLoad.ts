@@ -18,12 +18,22 @@ export type SessionLoad = {
   programs: string[];
 };
 
+/** A part of the load that is no session's. */
+export type PartLoad = Pick<SessionLoad, "cores" | "memoryBytes" | "programs">;
+
 export type MachineLoad = {
   cores: number;
   busyCores: number | null;
   busy: boolean;
+  /** While busy, what it is said to be busy with (`Says`). */
+  says: "session" | "together" | "unplaced" | "others" | null;
   heaviest: string | null;
+  /** Sessions run, and there is no figure of now yet. */
+  reading: boolean;
   sessions: SessionLoad[];
+  plyloft: PartLoad | null;
+  /** Started in Plyloft, by a session it can't name. */
+  unplaced: PartLoad | null;
 };
 
 export type LoadTarget =
@@ -139,34 +149,50 @@ export function sessionsCores(load: MachineLoad): number {
   return load.sessions.reduce((sum, s) => sum + (s.cores ?? 0), 0);
 }
 
-export function otherProgramsWords(load: MachineLoad): string | null {
+/** What is left of the computer's figure. It can hold a server that left its
+ *  session, so it is never called "other programs". */
+export function everythingElseWords(load: MachineLoad): string | null {
   if (load.busyCores == null) return null;
-  return upper(coresWords(Math.max(0, load.busyCores - sessionsCores(load)), load.cores));
+  const known = sessionsCores(load) + (load.plyloft?.cores ?? 0) + (load.unplaced?.cores ?? 0);
+  return upper(coresWords(Math.max(0, load.busyCores - known), load.cores));
 }
 
-export type BusySign = { what: string; who: string; title: string; opens: NamedLoad | null };
+export type BusySign = { what: string; who: string; uses: string; title: string; opens: NamedLoad | null };
 
 export const COMPUTER_IS_BUSY = "The computer is busy";
+export const UNPLACED = "Started in Plyloft, session not known";
 
 /** The one quiet line, while the computer has been full for a minute. Null
  *  otherwise, and with no session open: *Computer CPU* says it already. */
 export function busySign(load: MachineLoad | null, named: readonly NamedLoad[]): BusySign | null {
   if (!load?.busy || named.length === 0) return null;
-  const first = named.find((n) => n.id === load.heaviest);
-  if (!first || first.cores == null) {
-    return {
-      what: COMPUTER_IS_BUSY,
-      who: "Mostly other programs, not your sessions",
-      title: `Your sessions use ${coresWords(sessionsCores(load), load.cores)}. The rest is other programs.`,
-      opens: null,
-    };
+  const sign = (who: string, cores: number, title: string, opens: NamedLoad | null = null): BusySign => ({
+    what: COMPUTER_IS_BUSY, who, uses: upper(coresWords(cores, load.cores)), title, opens,
+  });
+  const all = sessionsCores(load);
+  switch (load.says) {
+    case "session": {
+      const first = named.find((n) => n.id === load.heaviest);
+      if (first?.cores == null) return null;
+      const together = named.length > 1 ? ` All your sessions together: ${coresWords(all, load.cores)}.` : "";
+      const title = `${first.name}. Of your sessions, this one uses the most. ${loadWords(first, load.cores)}.${together}${first.target ? " Opens it." : ""}`;
+      return sign(first.name, first.cores, title, first.target ? first : null);
+    }
+    case "together":
+      return sign("Your sessions together", all, "No session stands out. The arrow above lists what each one uses.");
+    case "unplaced": {
+      const cores = load.unplaced?.cores;
+      if (cores == null) return null;
+      const programs = load.unplaced?.programs.length ? `: ${load.unplaced.programs.join(", ")}` : "";
+      return sign(UNPLACED, cores, `Programs that kept running after what started them ended${programs}. Plyloft can't tell which session they come from.`);
+    }
+    case "others":
+      return sign(
+        "Your sessions, as far as Plyloft can see",
+        all,
+        "The rest comes from other programs, or from ones a session started that Plyloft can't follow.",
+      );
+    default:
+      return null;
   }
-  const together =
-    named.length > 1 ? ` All your sessions together: ${coresWords(sessionsCores(load), load.cores)}.` : "";
-  return {
-    what: COMPUTER_IS_BUSY,
-    who: `${first.name}: ${coresWords(first.cores, load.cores)}`,
-    title: `Of your sessions, this one uses the most. ${loadWords(first, load.cores)}.${together}${first.target ? " Opens it." : ""}`,
-    opens: first.target ? first : null,
-  };
 }

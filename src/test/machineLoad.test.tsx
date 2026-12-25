@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MachineLoadRows } from "../components/MachineLoad";
 import type { KanbanCard } from "../ipc";
-import { busySign, coresWords, loadWords, memoryWords, namedLoad, otherProgramsWords, type LoadNames, type MachineLoad, type SessionLoad } from "../lib/machineLoad";
+import { busySign, coresWords, loadWords, memoryWords, namedLoad, everythingElseWords, type LoadNames, type MachineLoad, type SessionLoad } from "../lib/machineLoad";
 import { useMachineLoad } from "../store/machineLoadStore";
 import { useTiles } from "../store/tileStore";
 import { useUi } from "../store/uiStore";
@@ -12,7 +12,9 @@ const GB = 1024 ** 3;
 const session = (id: string, over: Partial<SessionLoad> = {}): SessionLoad => ({
   id, kind: "provider-tile", workspaceId: "w", cardId: null, cores: 1, memoryBytes: GB, programs: [], ...over,
 });
-const load = (over: Partial<MachineLoad> = {}): MachineLoad => ({ cores: 10, busyCores: 5, busy: false, heaviest: null, sessions: [], ...over });
+const load = (over: Partial<MachineLoad> = {}): MachineLoad => ({
+  cores: 10, busyCores: 5, busy: false, says: null, heaviest: null, reading: false, sessions: [], plyloft: null, unplaced: null, ...over,
+});
 const card = (over: object) => ({ id: "c1", title: "Fix the totals", ...over }) as unknown as KanbanCard;
 const names: LoadNames = {
   workspaces: [{ id: "w", name: "Shop" }, { id: "cold", name: "Site" }],
@@ -38,8 +40,9 @@ describe("the words", () => {
       "About 3 of 10 cores, about 7.2 GB of memory · qemu, Python",
     );
     expect(loadWords({ cores: null, memoryBytes: GB, programs: [] }, 10)).toBe("About 1.0 GB of memory");
-    expect(otherProgramsWords(load({ busyCores: 9, sessions: [session("p1", { cores: 3 })] }))).toBe("About 6 of 10 cores");
-    expect(otherProgramsWords(load({ busyCores: null }))).toBeNull();
+    const part = (cores: number) => ({ cores, memoryBytes: GB, programs: [] });
+    expect(everythingElseWords(load({ busyCores: 9, sessions: [session("p1", { cores: 3 })], plyloft: part(1), unplaced: part(2) }))).toBe("About 3 of 10 cores");
+    expect(everythingElseWords(load({ busyCores: null }))).toBeNull();
   });
 });
 
@@ -72,12 +75,30 @@ describe("the line while the computer is busy", () => {
     expect(busySign(calm, named(calm))).toBeNull();
     expect(busySign(load({ busy: true }), [])).toBeNull();
   });
-  it("names the session, or says it isn't one", () => {
-    const ours = load({ busy: true, heaviest: "p1", busyCores: 10, sessions: [session("p1", { cores: 3 }), session("p2", { cores: 1 })] });
-    expect(busySign(ours, named(ours))).toMatchObject({ what: "The computer is busy", who: "Claude 1: about 3 of 10 cores", opens: { id: "p1" } });
-    expect(busySign(ours, named(ours))?.title).toContain("All your sessions together: about 4 of 10 cores.");
-    const theirs = load({ busy: true, busyCores: 10, sessions: [session("p1", { cores: 0.4 })] });
-    expect(busySign(theirs, named(theirs))).toMatchObject({ who: "Mostly other programs, not your sessions", opens: null });
+  const two = [session("p1", { cores: 3 }), session("p2", { cores: 1 })];
+  it("names the session that weighs", () => {
+    const l = load({ busy: true, says: "session", heaviest: "p1", busyCores: 10, sessions: two });
+    expect(busySign(l, named(l))).toMatchObject({ what: "The computer is busy", who: "Claude 1", uses: "About 3 of 10 cores", opens: { id: "p1" } });
+    expect(busySign(l, named(l))?.title).toMatch(/^Claude 1\. Of your sessions, this one uses the most\./);
+    expect(busySign(l, named(l))?.title).toContain("All your sessions together: about 4 of 10 cores.");
+  });
+  it("names none when none stands out", () => {
+    const l = load({ busy: true, says: "together", busyCores: 10, sessions: [session("p1", { cores: 0.9 }), session("p2", { cores: 0.8 })] });
+    expect(busySign(l, named(l))).toMatchObject({ who: "Your sessions together", uses: "About 2 of 10 cores", opens: null });
+  });
+  it("says what started here and has no session it can name", () => {
+    const l = load({ busy: true, says: "unplaced", busyCores: 10, sessions: two, unplaced: { cores: 4, memoryBytes: GB, programs: ["postgres"] } });
+    expect(busySign(l, named(l))).toMatchObject({ who: "Started in Plyloft, session not known", uses: "About 4 of 10 cores", opens: null });
+    expect(busySign(l, named(l))?.title).toContain("postgres");
+  });
+  it("never says the load isn't from a session: it can't know", () => {
+    const l = load({ busy: true, says: "others", busyCores: 10, sessions: [session("p1", { cores: 0.4 })] });
+    const sign = busySign(l, named(l));
+    expect(sign).toMatchObject({ who: "Your sessions, as far as Plyloft can see", uses: "About half a core", opens: null });
+    expect(sign?.title).toContain("or from ones a session started that Plyloft can't follow");
+    // The named session ended a moment ago: no line, whoever it would blame.
+    const gone = load({ busy: true, says: "session", heaviest: "p9", busyCores: 10, sessions: [session("p1")] });
+    expect(busySign(gone, named(gone))).toBeNull();
   });
 });
 
@@ -92,7 +113,7 @@ describe("in the sidebar", () => {
     useWorkspaces.setState({ workspaces: [{ id: "w", name: "Shop", cwd: "/w" }, { id: "v", name: "Site", cwd: "/v" }] as never, activeId: "v" });
     useTiles.setState({ byWorkspace: { w: { tiles: [{ id: "t1", label: "Claude 1", ptyId: "p1", kind: "claude", status: "running" }], expandedTileId: null } } } as never);
   };
-  const busy = load({ busy: true, heaviest: "p1", busyCores: 10, sessions: [session("p1", { cores: 3, programs: ["Python"] })] });
+  const busy = load({ busy: true, says: "session", heaviest: "p1", busyCores: 10, sessions: [session("p1", { cores: 3, programs: ["Python"] })] });
 
   it("shows one line while it is busy, and a press goes to the session", async () => {
     const { tauri } = renderUi(<MachineLoadRows />, { fakeTimers: true, fixtures: { [command]: load({ sessions: [session("p1")] }), workspace_set_active: null } });
@@ -103,7 +124,7 @@ describe("in the sidebar", () => {
     tauri.fixture(command, busy);
     await tick(5000);
     const line = screen.getByRole("button", { name: /The computer is busy/ });
-    expect(line.textContent).toContain("Claude 1: about 3 of 10 cores");
+    expect(line.textContent).toBe("The computer is busyClaude 1About 3 of 10 cores");
     fireEvent.click(line);
     expect(useWorkspaces.getState().activeId).toBe("w");
     expect(useTiles.getState().byWorkspace.w?.expandedTileId).toBe("t1");
@@ -123,9 +144,56 @@ describe("in the sidebar", () => {
     const items = screen.getAllByRole("menuitem");
     expect(items.map((i) => i.textContent)).toEqual([
       "Claude 1 ShopAbout 3 of 10 cores, about 1.0 GB of memory · Python",
-      "Other programsAbout 7 of 10 cores",
+      "Everything elseAbout 7 of 10 cores",
     ]);
     expect((items[1] as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  const list = async (answer: MachineLoad) => {
+    const ui = renderUi(<MachineLoadRows />, { fakeTimers: true, fixtures: { [command]: answer } });
+    act(seed);
+    await tick();
+    fireEvent.click(screen.getByRole("button", { name: "What your sessions use" }));
+    await tick();
+    return { ...ui, rows: () => screen.getAllByRole("menuitem").map((i) => i.textContent) };
+  };
+
+  it("tells reading from no session", async () => {
+    const { tauri, rows } = await list(load({ reading: true }));
+    expect(rows()).toEqual(["Reading…"]);
+    tauri.fixture(command, load());
+    await tick(5000);
+    expect(rows()).toEqual(["No session is open"]);
+  });
+
+  it("names Plyloft's own part, and says how many sessions it leaves out", async () => {
+    const part = { cores: 1, memoryBytes: GB, programs: [] };
+    const { rows } = await list(load({ busyCores: null, sessions: Array.from({ length: 10 }, (_, i) => session(`s${i}`)), plyloft: part, unplaced: part }));
+    expect(rows().slice(8)).toEqual([
+      "2 more, not shown",
+      "Started in Plyloft, session not knownAbout 1 of 10 cores, about 1.0 GB of memory",
+      "Plyloft itselfAbout 1 of 10 cores, about 1.0 GB of memory",
+    ]);
+  });
+
+  it("keeps a long name whole in the tooltips", async () => {
+    const long = "Move every order of the old shop to the new one without losing a single invoice";
+    const { tauri } = await list(busy);
+    act(() => useTiles.setState({ byWorkspace: { w: { tiles: [{ id: "t1", label: long, ptyId: "p1" }] } } } as never));
+    tauri.fixture(command, busy);
+    await tick(5000);
+    expect(screen.getAllByRole("menuitem")[0].title).toContain(long);
+    expect(screen.getByRole("button", { name: /The computer is busy/ }).title).toContain(long);
+  });
+
+  it("keeps the keyboard's place when the line goes", async () => {
+    const { tauri } = renderUi(<MachineLoadRows />, { fakeTimers: true, fixtures: { [command]: busy } });
+    act(seed);
+    await tick();
+    act(() => screen.getByRole("button", { name: /The computer is busy/ }).focus());
+    tauri.fixture(command, load({ sessions: [session("p1")] }));
+    await tick(5000);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "What your sessions use" }));
   });
 
   it("asks nothing while hidden, one question at a time, and forgets on a failure", async () => {

@@ -64,6 +64,14 @@
 }
 .ux-machine-busy-who {
   color: var(--fg);
+}
+/* A card's title can be long: two lines, whole in the tooltip. */
+.ux-machine-busy-who,
+.ux-machine-load .ux-menu-item-label > span:first-child {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   overflow-wrap: anywhere;
 }
 button.ux-machine-busy {

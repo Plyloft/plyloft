@@ -17,6 +17,8 @@ export type MenuItem =
       /** Profile names are user text. Preserve them on every platform and
        *  keep focus attached to the same account across a settings refresh. */
       profile?: { id: string; detail: string };
+      /** 1.187.0: the tooltip, for a label the menu cuts. */
+      title?: string;
       /** GH #325: one of a set of choices (a menuitemradio) — true on the
        *  current one, drawn with a check. A current choice is selected, not
        *  disabled: picking it again is allowed. */
@@ -174,6 +176,7 @@ export function MenuList({
         role={item.checked === undefined ? "menuitem" : item.toggle ? "menuitemcheckbox" : "menuitemradio"}
         aria-checked={item.checked}
         disabled={item.disabled}
+        title={item.title}
         className={[
           "ux-menu-item",
           item.danger ? "ux-menu-item--danger" : "",
