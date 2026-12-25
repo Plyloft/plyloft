@@ -3,7 +3,7 @@ use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, Pt
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Read;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use std::io::Write;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -1850,13 +1850,15 @@ impl PtyRegistry {
         Some((size.rows, size.cols))
     }
 
+    /// [`Self::request_resize`], waited for.
+    #[cfg(test)]
     pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), String> {
         self.master_of(id)?.0.resize(cols, rows)?;
         tell_resize(&self.resize_hooks, id, cols, rows);
         Ok(())
     }
 
-    /// [`Self::resize`] off this thread; of the sizes asked for while one is
+    /// Sizes `id`'s terminal off this thread; of the sizes asked for while one is
     /// being set, the last is set ([`PtyMaster::request_size`]).
     pub(crate) fn request_resize(&self, id: &str, cols: u16, rows: u16, done: Done) -> Result<(), String> {
         let (hooks, of) = (Arc::clone(&self.resize_hooks), id.to_string());
