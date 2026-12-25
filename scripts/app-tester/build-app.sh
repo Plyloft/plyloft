@@ -23,9 +23,9 @@ cd "$ROOT"
 : "${CARGO_TARGET_DIR:?set CARGO_TARGET_DIR to the target dir of this lane (e.g. ~/ply-build/sl0)}"
 export CARGO_TARGET_DIR
 export PLY_TEST_BRIDGE=1
-# 1.176.3: the dev-only screen capture compiles only with this feature, so no
-# other gate builds or tests it; every test app build runs its own tests.
-(cd src-tauri && cargo test --lib --features test-bridge builder_screens_capture >&2)
+# The dev-only screen capture (1.176.3) and the trace of what is written into
+# terminals compile only with this feature, so no other gate builds or tests them; every test app build runs its own tests.
+(cd src-tauri && cargo test --lib --features test-bridge -- builder_screens_capture pty_writer >&2)
 npx tauri build --debug --features test-bridge \
   --config src-tauri/tauri.test.conf.json --bundles app --no-sign >&2
 APP="$CARGO_TARGET_DIR/debug/bundle/macos/Plyloft Test.app"

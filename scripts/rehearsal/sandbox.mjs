@@ -162,6 +162,7 @@ export function keepEvidence(paths, folder) {
     }
   };
   copy(paths.log, "pretend-cli.jsonl");
+  copy(paths.writes, "app-writes.jsonl");
   try {
     const logs = readdirSync(paths.appLogs).filter((f) => f.endsWith(".log")).map((f) => join(paths.appLogs, f));
     logs.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);

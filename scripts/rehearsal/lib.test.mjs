@@ -1,17 +1,18 @@
 // The rehearsal's own logic, in the normal gate (scripts/ppvp.sh). No app, no
 // screen: the rehearsal itself is run by hand (docs/PPVP.md).
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { runningTests, takeLock } from "./app.mjs";
+import { bornSince, familyOf, removeAbandoned, runningTests, takeLock, until } from "./app.mjs";
 import { CheckFailed } from "./bridge.mjs";
 import * as lib from "./lib.mjs";
 import { conversationFolder, makeBox, MARKER_FILE, parseClaudeArgs, QUESTIONS, refusal, rowsFor } from "./pretend-cli.mjs";
 import { board, installPretendClis, verifyScript, wipe } from "./sandbox.mjs";
 import { SCENARIOS } from "./scenarios.mjs";
+import { Ui } from "./ui.mjs";
 
 const temp = (t) => {
   const dir = mkdtempSync(join(tmpdir(), "rehearsal-"));
@@ -89,6 +90,33 @@ test("one walk at a time: a lock held by hand is never taken over, a crashed one
   assert.equal(takeLock(path), null);
 });
 
+test("two runs that find the same abandoned lock: the second never removes the first one's", (t) => {
+  const path = join(temp(t), "walk");
+  takeLock(path, { pid: 7, start: () => "then" });
+  const dead = { pid: 7, start: "then" };
+  // The first run takes it over; the second read `dead` before that.
+  assert.equal(typeof takeLock(path, { pid: 8, start: (pid) => (pid === 7 ? "" : "now") }), "function");
+  assert.equal(removeAbandoned(path, dead), false);
+  assert.equal(JSON.parse(readFileSync(join(path, "rehearsal.json"), "utf8")).pid, 8);
+  // And nobody removes anything while somebody else is at it.
+  mkdirSync(`${path}.taking`);
+  assert.equal(removeAbandoned(path, { pid: 8, start: "now" }), false);
+  assert.ok(existsSync(path));
+});
+
+test("an app that never answered is found by its own program and its start", () => {
+  const listing = [
+    "   10 Fri Dec 25 11:00:00 2026     /x/Plyloft Test.app/Contents/MacOS/atelier",
+    "   11 Fri Dec 25 11:00:05 2026     /y/Plyloft Test.app/Contents/MacOS/atelier",
+    "   12 Fri Dec 25 11:00:05 2026     /Applications/Plyloft.app/Contents/MacOS/atelier",
+    "   13 Fri Dec 25 11:00:05 2026     /x/Plyloft Test.app/Contents/MacOS/atelier",
+  ].join("\n");
+  const asked = Date.parse("Fri Dec 25 11:00:05 2026") + 400;
+  assert.equal(bornSince("/x/Plyloft Test.app", asked, listing), 13);
+  assert.equal(bornSince("/x/Plyloft Test.app", asked + 2000, listing), null);
+  assert.deepEqual(familyOf(13, " 13 1\n 20 13\n 21 20\n 22 1"), [13, 20, 21]);
+});
+
 test("a running Plyloft Test is seen, the installed app isn't one", () => {
   const listing = ["  10 /Applications/Plyloft.app/Contents/MacOS/atelier", "  11 /x/Plyloft Test.app/Contents/MacOS/atelier", "  12 /x/Plyloft Test Member.app/Contents/MacOS/atelier", "  13 /x/Plyloft Test.app/Contents/MacOS/ply-mcp"].join("\n");
   assert.deepEqual(runningTests(listing), [11, 12]);
@@ -108,6 +136,37 @@ test("once and in order", () => {
   assert.throws(() => lib.onceInOrder([{ text: "second" }, { text: "first" }], ["first", "second"]), /before/);
   assert.throws(() => lib.onceInOrder([{ text: "first" }, { text: "first" }], ["first"]), /2 times/);
   assert.throws(() => lib.onceInOrder([], ["first"]), /0 times/);
+});
+
+test("bytes in a question and processes left win over a known defect", () => {
+  const known = { expectedToFail: "why" };
+  const defect = new CheckFailed("never came", { knownDefect: true });
+  assert.equal(lib.verdict(null, {}), null);
+  assert.equal(lib.outcome(known, lib.verdict(defect, {})), "known");
+  const typed = lib.verdict(defect, { atQuestions: [{ text: "\r" }] });
+  assert.equal(lib.outcome(known, typed), "failed");
+  assert.match(typed.message, /typed into a question.*never came/);
+  assert.equal(lib.outcome(known, lib.verdict(defect, { left: [{ pid: 4, command: "x" }] })), "failed");
+  assert.equal(lib.outcome(known, lib.verdict(null, { left: [{ pid: 4, command: "x" }] })), "failed");
+  assert.equal(lib.outcome({}, lib.verdict(new Error("no button"), { atQuestions: [{ text: "a" }] })), "failed");
+  assert.equal(lib.outcome(known, lib.verdict(defect, { foreign: "a real CLI" })), "broken");
+});
+
+test("only a message that never came is the known defect, not one that came twice", async () => {
+  const ui = (sent) => new Ui({ log: () => sent.map((text) => ({ event: "submitted", pid: 1, at: 1, text })) }, { say: () => {} });
+  const ask = (sent) => ui(sent).arrivesOnce(1, 0, ["RESULT"], { seconds: 0, settle: 0, knownDefect: true }).then(() => null, (error) => error.knownDefect);
+  assert.equal(await ask([]), true);
+  assert.equal(await ask(["RESULT", "RESULT"]), false);
+  assert.equal(await ask(["RESULT"]), null);
+});
+
+test("what Plyloft wrote counts though the session never read it", () => {
+  const writes = [{ event: "armed", at: 1 }, { event: "wrote", pid: 5, at: 9, bytes: 1, hex: "0d" }, { event: "wrote", pid: 6, at: 9, bytes: 1, hex: "61" }];
+  assert.deepEqual(lib.writtenTo(writes, 5, 9).map((e) => e.hex), ["0d"]);
+  assert.equal(lib.writtenTo(writes, 5, 10).length, 0);
+  const ui = new Ui({ log: () => [], writes: () => writes }, { say: () => {} });
+  assert.throws(() => ui.nothingSince(5, 9, "Close"), /Plyloft wrote 1 bytes into the session's terminal: 0d/);
+  ui.nothingSince(7, 0, "Close");
 });
 
 test("the exit code: a known defect passes, a broken rehearsal never does", () => {
@@ -147,6 +206,26 @@ test("the pretend CLI refuses without its marker, --version included", (t) => {
   assert.match(execFileSync(join(paths.bin, "claude"), ["--version"], { env, encoding: "utf8" }), /Claude Code/);
   assert.match(execFileSync(join(paths.bin, "codex"), ["--version"], { env, encoding: "utf8" }), /codex-cli/);
 });
+
+for (const signal of ["SIGHUP", "SIGTERM"]) {
+  test(`what is typed right before ${signal} is read and logged, and the end says so`, async (t) => {
+    const dir = temp(t);
+    const paths = { base: dir, bin: join(dir, "bin"), control: join(dir, "control") };
+    installPretendClis(paths);
+    const env = { PATH: "/usr/bin:/bin", PLYLOFT_PRETEND_CLI: "1", PLYLOFT_PRETEND_ROOT: dir, CLAUDE_CONFIG_DIR: join(dir, "config") };
+    mkdirSync(env.CLAUDE_CONFIG_DIR);
+    // `script` gives it a terminal; `cat`, because script wants a plain pipe.
+    const child = spawn("/bin/sh", ["-c", 'cat | script -q /dev/null "$0" --session-id s', join(paths.bin, "claude")], { cwd: dir, env, stdio: ["pipe", "ignore", "ignore"] });
+    t.after(() => child.kill());
+    const log = () => (existsSync(join(paths.control, "log.jsonl")) ? lib.parseLog(readFileSync(join(paths.control, "log.jsonl"), "utf8")) : []);
+    const { pid } = await until("the session", 20, () => log().find((e) => e.event === "screen") && log().find((e) => e.event === "started"));
+    child.stdin.write("/exit\r");
+    process.kill(pid, signal);
+    await until("its end", 10, () => log().some((e) => e.event === "ended"));
+    assert.equal(lib.endOf(log(), pid)?.signal, signal);
+    assert.equal(lib.receivedBy(log(), pid).map((e) => e.text).join(""), "/exit\r");
+  });
+}
 
 test("pretend codex app-server takes a turn", (t) => {
   const dir = temp(t);

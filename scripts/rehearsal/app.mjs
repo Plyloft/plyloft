@@ -1,7 +1,7 @@
 // "Plyloft Test" as the rehearsal runs it: one at a time, a clean environment,
 // a home of its own, and nothing left running at the end.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { Bridge } from "./bridge.mjs";
@@ -28,6 +28,13 @@ const ps = (args) => {
   }
 };
 const startOf = (pid) => ps(["-o", "lstart=", "-p", String(pid)]).trim();
+const signal = (pid, name) => {
+  try {
+    process.kill(pid, name);
+  } catch {
+    // Gone meanwhile.
+  }
+};
 export const alive = (pid) => {
   const state = ps(["-o", "stat=", "-p", String(pid)]).trim();
   return state !== "" && !state.startsWith("Z");
@@ -62,9 +69,51 @@ export function takeLock(path = defaultLock(), { pid = process.pid, start = star
       return null; // Somebody else's: never taken over.
     }
     if (start(owner.pid) === owner.start) return null;
-    rmSync(path, { recursive: true, force: true }); // A rehearsal that crashed.
+    removeAbandoned(path, owner); // A rehearsal that crashed.
   }
   return null;
+}
+
+/** Two that find the same abandoned lock: one removes it, looking again first,
+ *  so the other can't remove the lock the first has taken meanwhile. */
+export function removeAbandoned(path, owner) {
+  const turn = `${path}.taking`;
+  try {
+    if (existsSync(turn) && Date.now() - statSync(turn).mtimeMs > 60_000) rmSync(turn, { recursive: true, force: true });
+    mkdirSync(turn);
+  } catch {
+    return false; // Somebody else's turn.
+  }
+  try {
+    const now = JSON.parse(readFileSync(join(path, "rehearsal.json"), "utf8"));
+    if (now.pid !== owner.pid || now.start !== owner.start) return false;
+    rmSync(path, { recursive: true, force: true });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(turn, { recursive: true, force: true });
+  }
+}
+
+/** This very app's process, started since `asked` (ms): how an app that never
+ *  answered is found. `listing`: `ps` lines of pid, start time and program. */
+export function bornSince(app, asked, listing = ps(["-axo", "pid=,lstart=,comm="])) {
+  const programs = new Set([app, existsSync(app) ? realpathSync(app) : app].map((a) => join(a, "Contents", "MacOS", "atelier")));
+  for (const row of listing.split("\n")) {
+    const [, pid, start, program] = /^\s*(\d+)\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d+)\s+(.+?)\s*$/.exec(row) ?? [];
+    // The start time has whole seconds.
+    if (pid && programs.has(program) && Date.parse(start) >= Math.floor(asked / 1000) * 1000) return Number(pid);
+  }
+  return null;
+}
+
+/** `pid` and everything under it, from `ps` lines of pid and parent. */
+export function familyOf(pid, listing = ps(["-axo", "pid=,ppid="])) {
+  const rows = listing.split("\n").map((l) => l.trim().split(/\s+/).map(Number));
+  const family = [pid];
+  for (let i = 0; i < family.length; i += 1) for (const [child, parent] of rows) if (parent === family[i] && !family.includes(child)) family.push(child);
+  return family;
 }
 
 /** Why the rehearsal can't start with this app, or null. */
@@ -81,10 +130,14 @@ export class App {
     Object.assign(this, { app, paths, user });
     this.bridge = new Bridge(paths);
     this.pid = null;
+    this.asked = null; // When `open` was asked for an app not known by pid yet.
+    this.stopping = false;
+    this.foreign = null;
     this.seen = new Map(); // Every process this app started: pid → start time.
   }
 
   call(method, params, timeoutMs) {
+    if (this.foreign && method !== "app.quit") return Promise.reject(new Error(this.foreign));
     return this.bridge.call(method, params, timeoutMs);
   }
 
@@ -92,19 +145,30 @@ export class App {
     return parseLog(readFileSync(this.paths.log, "utf8"));
   }
 
+  /** What Plyloft wrote into its terminals (src-tauri/src/pty_trace.rs). */
+  writes() {
+    return parseLog(readFileSync(this.paths.writes, "utf8"));
+  }
+
   async start() {
+    if (this.stopping) throw new Error("stopped");
     const env = launchEnv(this.paths, { user: this.user });
     const problems = realCliProblems(env.PATH, this.paths.bin);
     if (problems.length) throw new Error(`refused to start: ${problems.join("; ")}`);
     if (runningTests().length) throw new Error("another Plyloft Test is running: quit it first");
     rmSync(this.paths.socket, { force: true });
     rmSync(this.paths.token, { force: true });
+    // Written again by the app that starts now, or it says nothing of it.
+    rmSync(join(this.paths.profile, "cli-seen.json"), { force: true });
+    rmSync(this.paths.writes, { force: true });
     // Through `open`, so that macOS counts the app as itself and not as a part
-    // of the terminal this runs in; and with an empty environment of its own.
+    // of the terminal this runs in.
     const args = ["-n", this.app];
     for (const [name, value] of Object.entries(env)) args.push("--env", `${name}=${value}`);
+    this.asked = Date.now();
     execFileSync("/usr/bin/open", args, { env: { PATH: "/usr/bin:/bin", HOME: homedir() } });
-    const info = await until("Plyloft Test to start", 60, async () => {
+    const info = await until("Plyloft Test to start", 90, async () => {
+      if (this.stopping) throw new Error("stopped");
       if (!existsSync(this.paths.token) || !existsSync(this.paths.socket)) return null;
       try {
         const found = await this.call("app.info", {}, 5000);
@@ -114,15 +178,39 @@ export class App {
         return null;
       }
     }, 200);
+    if (this.stopping) throw new Error("stopped");
     this.pid = info.pid;
+    this.asked = null;
     this.seen.set(info.pid, startOf(info.pid));
     const { configDir } = await this.call("app.state", { kind: "profile" });
     if (configDir !== this.paths.profile) {
       await this.quit();
       throw new Error(`refused: Plyloft Test uses ${configDir}, not the rehearsal's own profile`);
     }
+    if (!existsSync(this.paths.writes)) {
+      await this.quit();
+      throw new Error("this Plyloft Test doesn't trace what it writes into terminals: build it again from this source");
+    }
     await this.checkClis();
+    this.watch();
     return info;
+  }
+
+  /** Looks at what runs under the app all along: a session of a few seconds is
+   *  seen too, and a CLI that isn't ours stops the scenario at its next step. */
+  watch() {
+    clearInterval(this.watching);
+    let looking = false;
+    this.watching = setInterval(async () => {
+      if (looking || !this.pid) return;
+      looking = true;
+      try {
+        await this.noteProcesses();
+      } catch {
+        // `foreign` says it; or the app is quitting.
+      }
+      looking = false;
+    }, 1500);
   }
 
   /** Before anything is pressed: the app itself says which CLIs it found. */
@@ -151,19 +239,19 @@ export class App {
     const { processes } = await this.call("app.state", { kind: "processes" });
     for (const p of processes) if (!this.seen.has(p.pid)) this.seen.set(p.pid, startOf(p.pid));
     const foreign = foreignAgents(processes, this.paths.bin);
-    if (foreign.length) throw new Error(`a CLI that isn't the pretend one is running: ${foreign.map((p) => p.args ?? p.command).join("; ")}`);
+    if (foreign.length) {
+      this.foreign = `a CLI that isn't the pretend one is running: ${foreign.map((p) => p.args ?? p.command).join("; ")}`;
+      throw new Error(this.foreign);
+    }
     return processes;
   }
 
   /** The normal way out, children ended. Returns the seconds it took. */
   async quit() {
     if (!this.pid) return 0;
+    clearInterval(this.watching);
+    await this.noteProcesses().catch(() => {}); // `foreign` says what matters.
     const began = Date.now();
-    try {
-      await this.noteProcesses();
-    } catch (error) {
-      if (/isn't the pretend one/.test(error.message)) this.foreign = error.message;
-    }
     try {
       await this.call("app.quit", {}, 5000);
     } catch {
@@ -186,10 +274,36 @@ export class App {
       .map(([pid]) => ({ pid, command: ps(["-ww", "-o", "args=", "-p", String(pid)]).trim().slice(0, 160) }));
   }
 
-  /** The last resort after a scenario that broke: only our own processes. */
-  async end() {
+  /** The app `open` was asked for and that never answered: found by its own
+   *  program and start time, and ended with what it had started. */
+  async endUnanswered(seconds = 10) {
+    const { asked } = this;
+    const pid = await until("the app that was starting", seconds, () => bornSince(this.app, asked)).catch(() => null);
+    this.asked = null;
+    if (!pid) return;
+    for (const p of familyOf(pid)) this.seen.set(p, startOf(p));
+    // Its normal way out, if it gets as far as answering.
+    this.pid = pid;
+    await until("it to answer", 10, () => !alive(pid) || (existsSync(this.paths.token) && existsSync(this.paths.socket) && this.call("app.info", {}, 2000).then(() => true, () => false)), 200).catch(() => {});
+    if (alive(pid)) await this.quit().catch(() => {});
+    for (const [p, start] of this.seen) if (alive(p) && startOf(p) === start) signal(p, "SIGTERM");
+    await until("it to end", 5, () => !alive(pid)).catch(() => {});
+    this.pid = alive(pid) ? pid : null;
+  }
+
+  /** The last resort after a scenario that broke, or a stop: only our own
+   *  processes. Asked twice, it ends once. */
+  end() {
+    this.stopping = true;
+    this.ended ??= this.endNow();
+    return this.ended;
+  }
+
+  async endNow() {
+    clearInterval(this.watching);
     this.bridge.close();
     let left = [];
+    if (!this.pid && this.asked) await this.endUnanswered();
     if (this.pid && alive(this.pid)) {
       try {
         await this.quit();
@@ -198,13 +312,7 @@ export class App {
       }
     }
     await until("the last processes to end", 5, () => (left = this.leftovers()).length === 0).catch(() => {});
-    for (const { pid } of left) {
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {
-        // Gone meanwhile.
-      }
-    }
+    for (const { pid } of left) signal(pid, "SIGKILL");
     return left;
   }
 }
