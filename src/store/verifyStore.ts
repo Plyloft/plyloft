@@ -79,7 +79,8 @@ export const useVerify = create<VerifyStoreShape>((set, get) => ({
   refreshInflight: async () => {
     const request = ++asked;
     try {
-      const list = await verifyListInflight();
+      // Null with no backend (the headless smoke run).
+      const list = (await verifyListInflight()) ?? [];
       if (inflightAnswered > request) return;
       inflightAnswered = request;
       // A finished one still listed is read once its card is (`verify://done`).
