@@ -626,7 +626,12 @@ describe("Settings › Project opening", () => {
         workspace_adoption_status: () => adoption("local"),
         workspace_definition_refresh: () => report(),
         workspace_definition_get: () => view,
-        workspace_rename: null,
+        // As the app does: the list read back after a rename has the new name.
+        workspace_rename: (args: unknown) => {
+          const { id, name } = args as { id: string; name: string };
+          useWorkspaces.setState((s) => ({ workspaces: s.workspaces.map((w) => (w.id === id ? { ...w, name } : w)) }));
+          return null;
+        },
       });
       await screen.findAllByText(/shared with the project/);
       const name = (await screen.findByRole("textbox", { name: "Name" })) as HTMLInputElement;
@@ -640,6 +645,9 @@ describe("Settings › Project opening", () => {
       expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Lyra web");
       await waitFor(() => expect(r.tauri.callsOf("workspace_rename")).toHaveLength(1));
       expect(r.tauri.callsOf("workspace_rename")[0].args).toMatchObject({ name: "Lyra web" });
+      // And once the page has read back what the save left.
+      await act(() => new Promise((ok) => setTimeout(ok, 50)));
+      expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Lyra web");
     });
   });
 });
