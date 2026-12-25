@@ -407,7 +407,7 @@ mod live {
         log: PathBuf,
         registry: ChatRegistry,
         events: Events,
-        pty: crate::pty::PtyRegistry,
+        pty: Arc<crate::pty::PtyRegistry>,
         app: tauri::App<tauri::test::MockRuntime>,
     }
 
@@ -639,7 +639,7 @@ done
         let sink = events.clone();
         registry.set_emitter(Arc::new(move |event: &str, payload: Value| sink.lock().push((event.to_string(), payload))));
         let app = tauri::test::mock_builder().build(tauri::test::mock_context(tauri::test::noop_assets())).unwrap();
-        Rig { root, config, claude_config, log, registry, events, pty: crate::pty::PtyRegistry::default(), app }
+        Rig { root, config, claude_config, log, registry, events, pty: Arc::default(), app }
     }
 
     fn rig() -> Rig {
@@ -834,6 +834,108 @@ done
         });
         wait_ready(&rig, "card-1");
         assert!(snapshot(&rig, "card-1").messages.iter().any(|m| m.id == dropped.id && m.is_error));
+    }
+
+    // ── A Claude that stopped reading (`pty_io.rs`) ──────────────────
+
+    /// `act`'s answer, when it came within `secs`.
+    fn within<T: Send + 'static>(secs: u64, act: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(act()));
+        rx.recv_timeout(Duration::from_secs(secs)).ok()
+    }
+
+    /// A rig whose Claude answers DEAF, draws its idle composer and never
+    /// reads again; `resumed`: what a resumed one does before it reads.
+    fn deaf_rig(echo_timeout: Duration, resumed: &str) -> Rig {
+        let limits = ChatLimits { echo_timeout, ..test_limits() };
+        let rig = rig_with(limits, None);
+        let claude = rig.root.path().join("fake-claude");
+        let body = std::fs::read_to_string(&claude).unwrap();
+        let raw = "/bin/stty raw -echo 2>/dev/null\n";
+        assert!(body.contains(raw));
+        let body = body
+            .replace(raw, &format!("{raw}[ -n \"$resume\" ] && {{ :; {resumed}; }}\n"))
+            .replace("  n=$((n+1))\n", "  n=$((n+1)); case \"$1\" in *DEAF*) idle; /bin/stty raw -echo; exec /bin/sleep 40;; esac\n");
+        write_script(&claude, &body);
+        rig
+    }
+
+    /// The card's chat with a message on its way into a Claude that doesn't
+    /// read it: more than the system takes (some 1 KB on a Mac).
+    fn stuck_chat() -> Rig {
+        let rig = deaf_rig(Duration::from_secs(60), ":");
+        rig.registry.open("ws", "card-1", ChatVendor::Claude).unwrap();
+        send(&rig, "card-1", "DEAF", &[]).unwrap();
+        // Its first message has no transcript entry: taken as answered.
+        let slot = rig.registry.slot("ws", "card-1").unwrap();
+        wait_for("the composer", || slot.lock().composer_idle);
+        {
+            let mut slot = slot.lock();
+            slot.pending.clear();
+            slot.status = ChatStatus::Ready;
+        }
+        let (registry, pty, app, context) = (rig.registry.clone(), rig.pty.clone(), rig.app.handle().clone(), context(&rig));
+        std::thread::spawn(move || registry.send(&app, &pty, "ws", "card-1", context, &"x".repeat(16_384), &[]));
+        std::thread::sleep(Duration::from_millis(500));
+        rig
+    }
+
+    #[test]
+    fn a_claude_that_stopped_reading_holds_up_no_stop_and_no_close() {
+        let rig = stuck_chat();
+        rig.registry.slot("ws", "card-1").map(|slot| within(3, move || slot.lock().turn_open = true)).unwrap().expect("the chat's lock");
+        let registry = rig.registry.clone();
+        assert!(within(3, move || registry.interrupt("ws", "card-1")).is_some(), "Stop");
+        let registry = rig.registry.clone();
+        assert!(within(10, move || registry.close("ws", "card-1")).is_some(), "close");
+        assert!(gone(pids(&rig)[0]));
+    }
+
+    #[test]
+    fn the_quit_ends_a_claude_that_stopped_reading() {
+        let rig = stuck_chat();
+        let registry = rig.registry.clone();
+        assert!(within(10, move || registry.kill_all()).is_some(), "the chats' part of the quit");
+        assert!(gone(pids(&rig)[0]));
+    }
+
+    /// Asked on the main thread at every key of every terminal.
+    #[test]
+    fn whether_a_terminal_is_view_only_waits_for_no_chat() {
+        let rig = rig();
+        let key = ChatKey::plan("ws", "card-1", "ex-1", PlanRole::Proposer);
+        let spec = PlanLaneSpec { vendor: ChatVendor::Claude, instructions: "x".into(), add_dirs: vec![], sink: Arc::new(|_: &chat_store::Conversation| {}) };
+        rig.registry.plan_lane_open(&key, spec, chat_store::Conversation::new(ChatVendor::Claude, 0)).unwrap();
+        let message = PlanSend { stored: "one".into(), claude: "one".into(), codex: Value::Null, attachment_ids: vec![], turn: 0, relay_of: None, reseed: None };
+        rig.registry.plan_send(rig.app.handle(), &rig.pty, &key, message).unwrap();
+        let pty_id = rig.registry.lane_view(&key).unwrap().pty_id.unwrap();
+        let slot = rig.registry.inner.slot_for(&key).unwrap();
+        let held = slot.lock();
+        for (id, view_only) in [(pty_id.clone(), true), ("another".to_string(), false)] {
+            let registry = rig.registry.clone();
+            assert_eq!(within(2, move || registry.is_plan_pty(&id)), Some(view_only));
+        }
+        drop(held);
+        rig.registry.plan_end(&key);
+        assert!(!rig.registry.is_plan_pty(&pty_id), "gone with its session");
+    }
+
+    #[test]
+    fn a_message_for_a_resumed_claude_waits_behind_what_was_typed_there() {
+        let rig = deaf_rig(Duration::from_secs(5), "/bin/sleep 4");
+        rig.registry.open("ws", "card-1", ChatVendor::Claude).unwrap();
+        send(&rig, "card-1", "one", &[]).unwrap();
+        wait_ready(&rig, "card-1");
+        rig.registry.close("ws", "card-1").unwrap();
+        send(&rig, "card-1", "two", &[]).unwrap();
+        wait_for("the resume", || log(&rig).contains("resume=1"));
+        std::thread::sleep(Duration::from_millis(150));
+        let pty_id = rig.registry.slot("ws", "card-1").unwrap().lock().pty_id().unwrap();
+        rig.pty.queue_input(&pty_id, vec![b'x'; 4096], crate::pty_io::InputKind::Typed, false, Box::new(|_| {})).unwrap();
+        wait_for("the message", || log(&rig).contains("msg[ two]"));
+        wait_ready(&rig, "card-1");
+        assert!(!snapshot(&rig, "card-1").messages.iter().any(|m| m.is_error));
     }
 
     #[test]
