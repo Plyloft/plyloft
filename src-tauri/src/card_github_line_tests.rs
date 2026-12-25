@@ -217,6 +217,7 @@ case "$1 $2" in
   done ;; esac
   printf ']' ;;
 "issue edit")
+  echo "$3 $*" >> edits
   if [ "$6" = --title ]; then echo "$7" > title.$3; echo "$7" >> titles; nap; fi ;;
 esac
 echo "end $1 $2" >> calls
@@ -407,17 +408,30 @@ echo "end $1 $2" >> calls
         board.settled();
         board.patch(serde_json::json!({ "knowledge": "Learned here" }));
         board.settled();
+        // Nor its column, or what a move does to the claim marker.
+        let calls = board.lines("calls").len();
+        board.patch(serde_json::json!({ "columnId": "complete" }));
+        board.settled();
+        assert_eq!(board.lines("calls").len(), calls, "{:?}", board.lines("calls"));
+        assert!(board.card().gh_labels_pending);
+        // A move that sends it without the line (Move back) owes it too.
+        let store = board.store();
+        store.set_gh_labels_pending(&board.ws, "c", false).unwrap();
+        on_gh(board.dir.path(), || crate::issue_edit::gh_sync_card_edit(&store, "o/other", &board.ws, None, &board.card(), false, true));
+        assert_eq!(board.lines("calls").len(), calls, "{:?}", board.lines("calls"));
+        assert!(board.card().gh_labels_pending);
         // Issue 7 of the other repository is somebody else's.
         on_gh(board.dir.path(), || crate::github_sync::reconcile(&board.store(), &board.ws, "o/other", None, &Default::default())).unwrap();
         assert_eq!(board.lines("titles"), ["Two"]);
-        assert!(!board.lines("calls").iter().any(|c| c.starts_with("start issue edit") && c.contains("body")));
+        assert!(!board.lines("edits").iter().any(|e| e.contains("--body")), "{:?}", board.lines("edits"));
         assert_eq!(board.lines("calls").iter().filter(|c| c.starts_with("start issue edit")).count(), 1, "nor its Knowledge");
         let card = board.card();
         assert_eq!((card.title.as_str(), card.knowledge.as_deref(), card.sync_pending), ("Three", Some("Learned here"), true));
         // Back where they were made, they go.
         board.sync(&board.store());
         assert_eq!(board.lines("title.7"), ["Three"]);
-        assert!(!board.card().sync_pending);
+        assert!(!board.card().sync_pending && !board.card().gh_labels_pending);
+        assert!(board.lines("edits").iter().any(|e| e.contains("--add-label status:done")), "{:?}", board.lines("edits"));
     }
 
     /// GitHub's title changed there meanwhile: still a question, never an

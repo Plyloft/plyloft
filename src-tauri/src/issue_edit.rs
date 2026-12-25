@@ -205,6 +205,12 @@ fn who_changed(repo: &str, number: u64, part: EditPart) -> (Option<String>, Opti
     }
 }
 
+/// The repository `card`'s waiting edit was made for, when `repo` is another:
+/// there its issue number is somebody else's issue.
+fn waits_for_another<'a>(card: &'a KanbanCard, repo: &str) -> Option<&'a str> {
+    card.gh_last_read.as_ref()?.repo.as_deref().filter(|made_for| !made_for.eq_ignore_ascii_case(repo))
+}
+
 /// Write the parts of `card` in `touched` to issue `number`, each only if
 /// GitHub still has what this computer last read of it; raise a question
 /// for a part both changed. Reads the issue once (`Err`: nothing was
@@ -220,7 +226,7 @@ fn write_touched(
     touched: &Touched,
 ) -> Result<Written, String> {
     // It waits here until the board is on that repository again.
-    if let Some(made_for) = card.gh_last_read.as_ref().and_then(|l| l.repo.as_deref()).filter(|r| !r.eq_ignore_ascii_case(repo)) {
+    if let Some(made_for) = waits_for_another(card, repo) {
         return Err(format!("the edit was made for {made_for}, and the board is on {repo} now"));
     }
     let issue = crate::github::issue_view(repo, number)?;
@@ -391,7 +397,10 @@ pub(crate) fn gh_sync_card_edit(
             landed = false;
         }
     }
-    if labels {
+    if labels && waits_for_another(card, repo).is_some() {
+        // Its column waits with its text; no label or claim marker there.
+        let _ = store.set_gh_labels_pending(workspace_id, &card.id, true);
+    } else if labels {
         // Serialized, for the column the card has *now* (a Resume push can
         // race a later move), with `gh_labels_pending` set unless delivered.
         crate::github_sync::push_status_labels(store, repo, workspace_id, &card.id, number);

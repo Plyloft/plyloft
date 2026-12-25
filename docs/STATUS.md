@@ -74,8 +74,12 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - **A Sync while a change is on its way** no longer asks which version of your own title to keep.
 
 **Known limits.** Only the checks Plyloft runs on a card wait: what you or an AI start in a terminal doesn't. A check that starts with enough memory can still fill it. For a few seconds a new card has no issue number yet. If somebody changes a new issue's title or text on GitHub before the card finds it again after a crash, the card doesn't know it, and a second issue can still be made.
+- When a board changes repository, a card with nothing waiting doesn't remember the one its issue is in.
+- *Keep mine* pressed for a question from the old repository is asked again, with the new repository's text.
+- After a repository is renamed on GitHub, an edit that was waiting keeps waiting under the old name.
 
 **Verification.** Automated checks, with a pretend memory reader and a pretend GitHub that answers slowly. Not walked in the app yet, nor on Windows.
+
 ## Unreleased — Releases need less checking by hand
 
 **State.** In preparation, not released. Only the release scripts change, not the app.
