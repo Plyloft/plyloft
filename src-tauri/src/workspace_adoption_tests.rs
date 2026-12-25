@@ -916,8 +916,12 @@ fn a_reconcile_retry_of_a_failed_migration_keeps_the_card_status() {
     assert!(store.get_card("ws", "done").unwrap().sync_pending);
 
     // Sync: the retry creates the issue with its status label before pulling.
+    // 1.186.0: "offline" doesn't say whether GitHub made the issue, so it is
+    // looked for first, among the open ones and among this account's newest.
     crate::github::take_test_gh_invocations();
     crate::github::set_test_gh_responses(vec![
+        Ok("[]".into()),
+        Ok("[]".into()),
         Ok("https://github.com/o/lyra/issues/9".into()),
         Ok(String::new()),
         Ok(r#"[{"number":9,"title":"Shipped","body":"<!-- atelier:notes -->\nbrief\n<!-- /atelier:notes -->\n","assignees":[],"labels":[{"name":"status:done"}],"state":"OPEN","updatedAt":""}]"#.into()),
@@ -925,7 +929,9 @@ fn a_reconcile_retry_of_a_failed_migration_keeps_the_card_status() {
     crate::github_sync::reconcile(&store, "ws", "o/lyra", None, &Default::default()).unwrap();
     let calls = crate::github::take_test_gh_invocations();
     crate::github::clear_test_gh_responses();
-    let labels = calls[1].join(" ");
+    assert!(calls[..2].iter().all(|c| c.join(" ").starts_with("issue list")), "{calls:?}");
+    assert_eq!(calls.iter().filter(|c| c.join(" ").starts_with("issue create")).count(), 1);
+    let labels = calls[3].join(" ");
     assert!(
         labels.starts_with("issue edit 9 --repo o/lyra --add-label status:done"),
         "{calls:?}"
@@ -1092,8 +1098,8 @@ fn an_edit_made_while_its_issue_was_created_stays_pending() {
             Ok(())
         })
         .unwrap();
-    crate::github_sync::stamp_pushed(&store, "ws", &uploaded_edited, 21).unwrap();
-    crate::github_sync::stamp_pushed(&store, "ws", &uploaded_untouched, 22).unwrap();
+    crate::github_sync::stamp_pushed(&store, "o/lyra", "ws", &uploaded_edited, 21).unwrap();
+    crate::github_sync::stamp_pushed(&store, "o/lyra", "ws", &uploaded_untouched, 22).unwrap();
     let edited = store.get_card("ws", "edited").unwrap();
     assert_eq!(edited.gh_issue_number, Some(21));
     assert!(edited.sync_pending, "the next Sync pushes the new brief");
@@ -1109,9 +1115,8 @@ fn an_edit_made_while_its_issue_was_created_stays_pending() {
     crate::github::set_test_gh_responses(vec![
         // 1.173.0 (C2): the live claim marker is read before the edit.
         // 1.175.0 (D3): the issue has the card's title, so only the brief
-        // is written (a pending card with no baseline writes each part
-        // that differs, alone).
-        Ok(r#"{"number":21,"title":"Title","body":""}"#.into()),
+        // is written: it still has the one it was made with (1.186.0).
+        Ok(r#"{"number":21,"title":"Title","body":"<!-- atelier:notes -->\nold brief\n<!-- /atelier:notes -->\n"}"#.into()),
         Ok(String::new()),
         Ok(String::new()),
         Ok(r#"[]"#.into()),
@@ -1399,7 +1404,7 @@ fn a_move_while_the_issue_was_created_keeps_the_label_push_pending() {
             Ok(())
         })
         .unwrap();
-    crate::github_sync::stamp_pushed(&store, "ws", &uploaded, 51).unwrap();
+    crate::github_sync::stamp_pushed(&store, "o/r", "ws", &uploaded, 51).unwrap();
     let card = store.get_card("ws", "m").unwrap();
     assert_eq!(card.gh_issue_number, Some(51));
     assert!(!card.sync_pending, "title and body went up as they are");

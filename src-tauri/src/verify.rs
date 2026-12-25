@@ -176,7 +176,7 @@ pub(crate) fn require_verified_commit(
     let short = &head_sha[..head_sha.len().min(8)];
     if verify_in_flight {
         return Err(format!(
-            "Verify is still running on {short}, the commit Ship would publish — Ship once it passes"
+            "The checks on {short}, the commit Ship would publish, are waiting or running. Ship it once they pass."
         ));
     }
     match verify_result_on(tree, history) {
@@ -2622,7 +2622,7 @@ mod tests {
         assert!(guard < body.find("persist_outcome(").unwrap());
         // The flag is up before the step's end can be read.
         let groups = crate::worktrees::FetchRegistry::refusing_with("quitting");
-        let mut cmd = std::process::Command::new("/bin/sleep");
+        let mut cmd = crate::platform::new_command("/bin/sleep");
         std::os::unix::process::CommandExt::process_group(cmd.arg("30"), 0);
         let (mut child, _group) = groups.spawn(&mut cmd).unwrap();
         assert_eq!(groups.shutdown(), 1);

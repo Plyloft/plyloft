@@ -48,7 +48,7 @@ impl CreateAttempt {
 
     /// The card takes `number`. What was edited since is owed, judged by
     /// what the issue was made with.
-    fn settle(self, card: &mut KanbanCard, number: u64, body_now: &str) {
+    fn settle(self, card: &mut KanbanCard, repo: &str, number: u64, body_now: &str) {
         let title = (card.title != self.title).then(|| self.title.clone());
         let brief = (brief_hash(card.notes.as_deref()) != self.brief).then(|| self.brief.clone());
         let knowledge = brief_hash(Some(&normalised_body(body_now))) != self.body;
@@ -58,6 +58,7 @@ impl CreateAttempt {
             brief,
             knowledge: knowledge.then(String::new),
             updated_at: None,
+            repo: Some(repo.to_string()),
         });
         card.gh_issue_number = Some(number);
         card.gh_create_attempt = None;
@@ -113,7 +114,7 @@ pub(crate) fn create(
         Ok((number, found)) => {
             if let (true, Some(attempt)) = (found, earlier) {
                 let settled = store.with_card_unstamped(workspace_id, &card.id, |c| {
-                    attempt.settle(c, number, body);
+                    attempt.settle(c, repo, number, body);
                     Ok(())
                 });
                 if let (Ok(_), Ok(now)) = (settled, store.get_card(workspace_id, &card.id)) {
@@ -147,10 +148,17 @@ pub(crate) fn relink(store: &KanbanStore, workspace_id: &str, repo: &str, issues
             let created = i.created_at.as_deref().and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
             created.is_some_and(|at| attempt.made(&i.title, &i.body, at.with_timezone(&chrono::Utc)))
         });
-        let Some(number) = made.map(|i| i.number).max() else { continue };
+        // Somebody else's issue with the same words is theirs: ours first,
+        // then one whose author, or our account, isn't known.
+        let ours = |i: &&GhIssue| match (crate::github::author_login(i), crate::github::current_login()) {
+            (Some(author), Ok(me)) => Some(author.eq_ignore_ascii_case(&me)),
+            _ => None,
+        };
+        let made = made.map(|i| (ours(&i), i.number)).filter(|(ours, _)| *ours != Some(false));
+        let Some((_, number)) = made.max() else { continue };
         let settled = store.with_card_unstamped(workspace_id, &card.id, |c| {
             let body = crate::device_claim::card_issue_body(c, None);
-            attempt.settle(c, number, &body);
+            attempt.settle(c, repo, number, &body);
             Ok(())
         });
         match settled {
@@ -163,6 +171,18 @@ pub(crate) fn relink(store: &KanbanStore, workspace_id: &str, repo: &str, issues
         }
     }
     relinked
+}
+
+/// Before anything is sent: a card with an attempt nobody saw the end of may
+/// have its issue among all the open ones, where a create's own look-up
+/// reads only the newest.
+pub(crate) fn relink_before_sending(store: &KanbanStore, workspace_id: &str, repo: &str) -> Result<(), String> {
+    let local = store.load(workspace_id)?;
+    if local.iter().any(|c| c.gh_issue_number.is_none() && c.gh_create_attempt.is_some() && c.pr_review.is_none()) {
+        let issues = crate::github::issue_list(repo, "open", crate::github::OPEN_ISSUES_LIMIT)?;
+        relink(store, workspace_id, repo, &issues, &local);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -202,5 +222,27 @@ mod tests {
         assert!(!attempt.made("One", "a", now));
         assert!(!attempt.made("One", "a\nb", now + chrono::Duration::minutes(10)));
         assert!(!attempt.made("One", "a\nb", now - chrono::Duration::minutes(10)));
+    }
+
+    /// Only a list GitHub gave says that an issue isn't there.
+    #[test]
+    fn an_answer_that_says_nothing_makes_no_second_issue() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = KanbanStore::new(dir.path().to_path_buf()).unwrap();
+        let mut card = KanbanCard::new("c".into(), "ws".into(), "One".into(), None, crate::kanban::KanbanColumnId::Todo);
+        card.sync_pending = true;
+        card.gh_create_attempt = Some(CreateAttempt::of(&card, ""));
+        store.create_card("ws", card.clone()).unwrap();
+        for nothing in [Ok(String::new()), Ok("null".into()), Ok("{}".into()), Err("HTTP 502".to_string())] {
+            crate::github::take_test_gh_invocations();
+            crate::github::set_test_gh_responses(vec![nothing.clone(), nothing.clone(), nothing.clone()]);
+            assert!(create(&store, "o/r", "ws", &card, "", LookFor::Now).is_err(), "{nothing:?}");
+            assert!(crate::github_sync::reconcile(&store, "ws", "o/r", None, &Default::default()).is_err(), "{nothing:?}");
+            let calls = crate::github::take_test_gh_invocations();
+            assert!(!calls.is_empty() && calls.iter().all(|c| c[1] == "list"), "{calls:?}");
+            let kept = store.get_card("ws", "c").unwrap();
+            assert!(kept.gh_create_attempt.is_some() && kept.sync_pending && kept.gh_issue_number.is_none());
+        }
+        crate::github::clear_test_gh_responses();
     }
 }

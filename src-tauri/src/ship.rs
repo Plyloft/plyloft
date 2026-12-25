@@ -1343,7 +1343,7 @@ fn ship_checks_refusal(status: VerifyStatus, skip_verify: bool) -> Option<&'stat
         // Even with skip_verify, refuse if a verify is actively running —
         // the card's working tree is in flux.
         VerifyStatus::Queued | VerifyStatus::Running if skip_verify => {
-            Some("ship blocked: a verify is in progress; wait for it to finish before skip-verify ship")
+            Some("This card's checks are waiting or running. Once they finish, you can ship it without them.")
         }
         _ if skip_verify => None,
         VerifyStatus::Passed | VerifyStatus::Legacy | VerifyStatus::Skipped => None,
@@ -1351,7 +1351,7 @@ fn ship_checks_refusal(status: VerifyStatus, skip_verify: bool) -> Option<&'stat
             "ship blocked: card has not been verified yet. Wait for verify to complete or use Skip verify.",
         ),
         VerifyStatus::Queued | VerifyStatus::Running => {
-            Some("ship blocked: verify is currently running for this card")
+            Some("This card's checks are waiting or running. Ship it once they pass.")
         }
         VerifyStatus::Failed => Some(
             "ship blocked: most recent verify failed. Re-run verify, fix the failure, or use Skip verify.",
@@ -5880,7 +5880,7 @@ mod tests {
         use crate::verify::settled_status;
         for saved in [VerifyStatus::Passed, VerifyStatus::Skipped, VerifyStatus::Legacy] {
             let now = settled_status(saved, true);
-            assert_eq!(ship_checks_refusal(now, false), Some("ship blocked: verify is currently running for this card"));
+            assert_eq!(ship_checks_refusal(now, false), Some("This card's checks are waiting or running. Ship it once they pass."));
             assert!(ship_checks_refusal(now, true).is_some());
             assert!(batch_checks_refusal("Tidy", now).unwrap().contains("`Running`"));
             let idle = settled_status(saved, false);

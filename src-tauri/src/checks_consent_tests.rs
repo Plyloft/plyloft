@@ -368,7 +368,16 @@ fn a_held_run_is_known_to_the_window_by_its_reason() {
     let words = include_str!("../../src/lib/checksConsent.ts");
     assert!(words.contains("export const CHECKS_OK_LABEL = \"The checks need your OK\";"));
     assert!(words.contains("state?.kind === \"failed\" && state.reason === CHECKS_OK_LABEL"));
-    assert!(include_str!("../../src/components/BuilderRunStep.tsx").contains("if (isChecksHold(verify?.state)) return;"));
+    // 1.186.0: the Builder is told what the card owes it, and a held run
+    // owes nothing: only a run that ended does (`verify::persist_outcome`).
+    let mut card = crate::kanban::KanbanCard::new("c".into(), "ws".into(), "One".into(), None, crate::kanban::KanbanColumnId::InProgress);
+    card.builder = Some(serde_json::from_str(r#"{"vendor":"claude","ptyId":"p","snapshots":[]}"#).unwrap());
+    crate::verify::held_card(&mut card, 1, None);
+    assert!(card.checks_hold.is_some() && card.builder.unwrap().undelivered_checks.is_none());
+    let verify = include_str!("verify.rs");
+    assert_eq!(verify.matches("undelivered_checks::record(").count(), 1);
+    let hold = verify.split_once("fn hold_for_consent(").unwrap().1.split_once("\n}\n").unwrap().0;
+    assert!(!hold.contains("undelivered_checks") && !hold.contains("persist_outcome("));
 }
 
 /// Round 2 (G5): one of two builds whose checks wait for the OK is waiting,
