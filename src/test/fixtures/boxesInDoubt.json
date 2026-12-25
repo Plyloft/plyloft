@@ -619,6 +619,20 @@
    ]
   },
   {
+   "name": "codex: its model picker cut, the chosen row empty",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    "  Credits:             62500 credits",
+    "",
+    "  Select Model and Effort",
+    "",
+    "›",
+    "                            and everyday work.",
+    "  2. GPT-6.2-Astra          Our most capable model for"
+   ]
+  },
+  {
    "name": "codex: the Recap's keys left above a finished answer",
    "vendor": "codex",
    "state": "free",

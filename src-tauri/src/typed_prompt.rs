@@ -136,7 +136,7 @@ fn try_typing(
         return Typed::Over;
     }
     std::thread::sleep(SUBMIT_DELAY);
-    if !screen.takes_enter(&size, &alive) {
+    if !screen.takes_enter(&String::from_utf8_lossy(body), &size, &alive) {
         log::warn!("{pty_id}: the first prompt isn't in the box; its Enter was not typed");
         return Typed::Unsent;
     }
@@ -204,6 +204,47 @@ pub fn typed_prompt_take(pty_id: String) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 1.184.2: the Enter goes only while the box shows the text just typed: a
+    /// menu that came up meanwhile may look like a box with something in it.
+    #[test]
+    fn a_menu_between_the_text_and_its_enter_gets_no_enter() {
+        const LONG: &str = "Card title: make the import faster\nBrief: read it in one pass, then stop.";
+        let codex = "\x1b[2J\x1b[H─ Worked for 3s • 11:22\r\n\r\n› Ask Codex to do anything\r\n\r\n  ? for shortcuts";
+        let claude = "\x1b[2J\x1b[H────────────\r\n❯ \r\n────────────\r\n  ? for shortcuts";
+        let over = |rows: &str| format!("\x1b[2J\x1b[H{rows}");
+        for (vendor, start, text, after, sent) in [
+            ("codex", codex, LONG, over("  Trust this repository?\r\n\r\n› Yes, continue\r\n  No, quit"), false),
+            ("codex", codex, "go", over("  Trust this repository?\r\n\r\n› Yes, continue\r\n  No, quit"), false),
+            ("codex", codex, LONG, over("› Card title: make the import faster\r\n  Brief: read it in one pass, then stop.\r\n\r\n  ? for shortcuts"), true),
+            ("codex", codex, LONG, over("› [Pasted Content 3210 chars]\r\n\r\n  ? for shortcuts"), true),
+            ("claude", claude, LONG, over("────────────\r\n❯ somebody else's words\r\n────────────\r\n  ? for shortcuts"), false),
+            ("claude", claude, LONG, over("────────────\r\n❯ [Pasted text #1 +1 lines]\r\n────────────\r\n  ? for shortcuts"), true),
+            ("claude", claude, LONG, over("────────────\r\n❯ Card title: make the\r\n  import faster\r\n  Brief: read it in one pass,\r\n  then stop.\r\n────────────\r\n  ? for shortcuts"), true),
+            // Its top pushed off the screen: the text's own end proves it.
+            ("claude", claude, LONG, over("  Brief: read it in one pass, then stop.\r\n────────────\r\n  ? for shortcuts"), true),
+            ("claude", claude, LONG, over("  Do you want to proceed?\r\n────────────\r\n  ? for shortcuts"), false),
+        ] {
+            let capture = std::sync::Arc::new(Mutex::new(start.as_bytes().to_vec()));
+            let screen = TypedScreen::new("typed-2", vendor, capture.clone());
+            let writes = std::cell::RefCell::new(Vec::new());
+            let typed = try_typing_once(
+                "typed-2",
+                text.as_bytes(),
+                &screen,
+                || Some((12, 60)),
+                |data| {
+                    writes.borrow_mut().push(data.to_vec());
+                    capture.lock().extend_from_slice(after.as_bytes());
+                    Ok(())
+                },
+                || true,
+                Duration::from_secs(2),
+            );
+            assert_eq!(typed == Typed::Sent, sent, "{vendor}: {text:?} on {after:?}");
+            assert_eq!(writes.borrow().len(), if sent { 2 } else { 1 });
+        }
+    }
 
     /// One of the two gets the prompt, never both.
     #[test]

@@ -110,7 +110,14 @@ export class HeldMessageWaiters {
    *  `only`: just the waiters of these messages. */
   take(cardId: string, only?: readonly string[]): ((error?: unknown) => void) & { putBack: () => void } {
     const all = this.byCard.get(cardId) ?? [];
-    const list = only ? all.filter((w) => w.text !== undefined && only.includes(w.text)) : all;
+    // One waiter for each message: two may have the same words.
+    const texts = [...(only ?? [])];
+    const list = only
+      ? all.filter((w) => {
+          const i = texts.findIndex((text) => text === w.text);
+          return i >= 0 && texts.splice(i, 1).length > 0;
+        })
+      : all;
     const rest = all.filter((w) => !list.includes(w));
     if (rest.length > 0) this.byCard.set(cardId, rest);
     else this.byCard.delete(cardId);

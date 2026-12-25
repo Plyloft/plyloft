@@ -38,6 +38,8 @@ const ESCAPED = /^[\s│|]*[>❯›]\s*[!/]/;
 /** Claude's placeholder in an empty box. */
 const CLAUDE_EMPTY = /^[\s│|]*[>❯]\s*(?:Try ".*)?[\s│|]*$/;
 
+const NUMBERED = /^[\s│|]*[❯›>]*\s*\d+\.\s/;
+
 const STATUS_MAX = 12;
 const CLAUDE_IDLE_HINT = /\(shift\+tab to cycle\)|\? for shortcuts/i;
 export const RULE_ROW = /^\s*╰?[─━]{8,}╯?\s*$/;
@@ -110,6 +112,8 @@ export function promptBoxState(vendor: string, screen: readonly string[]): Promp
   if (rows.slice(Math.max(0, at - 12), at).some((r) => CODEX_STATUS.test(r))) return "unknown";
   const footer = rows.slice(at + 1).filter((r) => r.replace(CODEX_GLYPHS, "").trim() !== "");
   if (footer.length === 0 || ESCAPED.test(rows[at])) return "unknown";
+  // A numbered row under it is a menu's: `typed_box.rs::codex_box`, the same.
+  if (rows.slice(at).some((r) => NUMBERED.test(r))) return "unknown";
   // The splash Codex draws right before its trust question has the hints
   // alone, no model row over them: they prove the box only under a turn that
   // ended.

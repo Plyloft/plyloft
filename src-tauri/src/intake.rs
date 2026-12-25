@@ -3024,7 +3024,7 @@ mod tests {
         assert!(!crate::typed_box::holds_text("claude", &screen.rows(size), false), "nothing typed yet: no Enter");
         // The prompt drawn in the box: its Enter may go. A question over it: not.
         buf.lock().extend_from_slice("\x1b[5;1H\x1b[2K\u{276f} Card title: x".as_bytes());
-        assert!(screen.takes_enter(|| size, || true));
+        assert!(screen.takes_enter("Card title: x", || size, || true));
         buf.lock().extend_from_slice(RECORDED_TRUST.as_bytes());
         assert!(!crate::typed_box::holds_text("claude", &screen.rows(size), false));
     }

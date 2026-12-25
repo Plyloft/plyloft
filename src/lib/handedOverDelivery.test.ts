@@ -171,4 +171,15 @@ function deps(over: Partial<DeliverDeps> & { idle?: boolean; open?: boolean }) {
   assert.deepEqual(seen, ["first copied", "second sent"]);
 }
 
+// Two messages with the same words, one copied: one sender hears it.
+{
+  const waiters = new HeldMessageWaiters();
+  const seen: string[] = [];
+  for (const who of ["a", "b"]) void waiters.wait("c1", "same").then(() => seen.push(`${who} sent`), () => seen.push(`${who} copied`));
+  waiters.take("c1", ["same"])(new CopiedByHand());
+  waiters.take("c1")();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(seen, ["a copied", "b sent"]);
+}
+
 console.log("handed-over delivery tests passed");

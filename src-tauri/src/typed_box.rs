@@ -53,14 +53,16 @@ impl TypedScreen {
         box_text(&self.source.vendor, &self.rows(size), cfg!(windows))
     }
 
-    /// Whether the text's Enter may go: waits a little for the box to draw it.
-    pub(crate) fn takes_enter(&self, size: impl Fn() -> Option<(u16, u16)>, alive: impl Fn() -> bool) -> bool {
+    /// Whether the Enter of `text`, just typed, may go: waits a little for the
+    /// box to show it. Another text there may be a menu's row.
+    pub(crate) fn takes_enter(&self, text: &str, size: impl Fn() -> Option<(u16, u16)>, alive: impl Fn() -> bool) -> bool {
         let until = Instant::now() + HOLDS_WAIT;
         loop {
             if !alive() {
                 return false;
             }
-            if holds_text(&self.source.vendor, &self.rows(size()), cfg!(windows)) {
+            let rows = self.rows(size());
+            if holds_text(&self.source.vendor, &rows, cfg!(windows)) && shows_text(&self.source.vendor, &rows, text) {
                 return true;
             }
             if Instant::now() >= until {
@@ -357,6 +359,32 @@ pub(crate) fn claude_box_shown(rows: &[String], windows: bool) -> bool {
         let top = rows[..bottom].iter().rposition(|row| is_top_rule(row));
         top.is_some_and(|top| top + 1 < bottom && after_chevron(&rows[top + 1]).is_some())
     })
+}
+
+/// The box shows `text`: its first words, its end where the box scrolled, or
+/// the CLI's `[Pasted …]` block. `promptBoxState.ts::mayEnterAfterPaste`.
+fn shows_text(vendor: &str, rows: &[String], text: &str) -> bool {
+    const WORDS: usize = 24;
+    let compact = |text: &str| -> Vec<char> {
+        text.chars().filter(|c| !c.is_whitespace() && !is_moving_glyph(*c) && !matches!(c, '│' | '|')).collect()
+    };
+    let rows = settled(rows);
+    let shown = if vendor == "codex" {
+        let Some(at) = rows.iter().rposition(|row| row.starts_with('›')) else { return false };
+        &rows[at..]
+    } else {
+        let Some(bottom) = rows.iter().rposition(|row| is_bottom_rule(row)) else { return false };
+        &rows[rows[..bottom].iter().rposition(|row| is_top_rule(row)).map_or(0, |top| top + 1)..bottom]
+    };
+    let shown = shown.join(" ");
+    let mut pasted = shown.split("[Pasted").skip(1).filter_map(|rest| rest.split_once(']'));
+    if pasted.any(|(block, _)| block.contains(|c: char| c.is_ascii_digit())) {
+        return true;
+    }
+    let (shown, text) = (compact(shown.trim_start().trim_start_matches(['❯', '›', '>'])), compact(text));
+    let start = &text[..text.len().min(WORDS)];
+    let end = &text[text.len().saturating_sub(WORDS)..];
+    !text.is_empty() && (shown.starts_with(start) || (end.len() == WORDS && shown.windows(WORDS).any(|at| at == end)))
 }
 
 /// The box is still what the screen's bottom shows, with text in it (its
