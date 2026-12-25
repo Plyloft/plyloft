@@ -9,6 +9,7 @@ use super::*;
 use crate::kanban::KanbanCard;
 use crate::workspace::KanbanSyncMode;
 use serde_json::{json, Value};
+use std::time::Duration;
 
 const MAX_CARDS: usize = 10;
 /// In characters, the others in bytes.
@@ -103,8 +104,9 @@ pub(crate) struct Outcome {
     /// Everything of this proposal made so far, by card ID.
     pub(super) created: Vec<String>,
     pub(super) failed: Option<Failure>,
-    /// How many of them have no issue on GitHub yet, on a board that keeps
-    /// them there.
+    /// On a GitHub board: how many issues are still on their way, and how
+    /// many wait for the next Sync.
+    pub(super) following: usize,
     pub(super) waiting: usize,
 }
 #[derive(Debug, Serialize, PartialEq)]
@@ -505,7 +507,7 @@ impl Hub {
                 room.settle_proposal(key);
             }
         }
-        Ok(Outcome { created: made.into_iter().filter(|m| m.1).map(|m| m.0).collect(), failed, waiting: 0 })
+        Ok(Outcome { created: made.into_iter().filter(|m| m.1).map(|m| m.0).collect(), failed, following: 0, waiting: 0 })
     }
 }
 
@@ -544,15 +546,35 @@ pub(super) fn make_card<R: tauri::Runtime>(app: &tauri::AppHandle<R>, ws: &str, 
     Ok(())
 }
 
-/// The cards just made whose issue GitHub doesn't have yet. The next Sync
-/// makes it.
-pub(super) fn without_issue<R: tauri::Runtime>(app: &tauri::AppHandle<R>, ws: &str, board: &Board, made: &[String]) -> usize {
+/// How long the press waits for one card's issue, so that the issues come in
+/// the order of the cards. Past it, it waits for none of the others.
+const ISSUE_PATIENCE: Duration = Duration::from_secs(5);
+
+/// The cards, and on a GitHub board their issues one after the other.
+pub(crate) fn maker<'a, R: tauri::Runtime>(app: &'a tauri::AppHandle<R>, ws: &'a str, board: &'a Board, patience: Duration) -> impl FnMut(&Pick) -> Result<()> + 'a {
+    let mut in_time = true;
+    move |pick| {
+        make_card(app, ws, board, pick)?;
+        if in_time {
+            in_time = crate::card_github_line::settle_within(ws, &pick.id, patience);
+        }
+        Ok(())
+    }
+}
+
+/// Of the cards just made, how many issues are still on their way, and how
+/// many GitHub didn't get: the next Sync makes those.
+pub(crate) fn issues_left<R: tauri::Runtime>(app: &tauri::AppHandle<R>, ws: &str, board: &Board, made: &[String]) -> (usize, usize) {
     use tauri::Manager;
     if board.repo.is_none() {
-        return 0;
+        return (0, 0);
     }
+    // The line first: what leaves it meanwhile is on the board by then.
+    let sending: Vec<&String> = made.iter().filter(|id| !crate::card_github_line::settle_within(ws, id, Duration::ZERO)).collect();
     let cards = app.state::<crate::kanban::KanbanStore>().load(ws).unwrap_or_default();
-    cards.iter().filter(|c| c.gh_issue_number.is_none() && made.contains(&c.id)).count()
+    let without = cards.iter().filter(|c| c.gh_issue_number.is_none() && made.contains(&c.id));
+    let (following, waiting): (Vec<_>, Vec<_>) = without.partition(|c| sending.contains(&&c.id));
+    (following.len(), waiting.len())
 }
 
 /// Reads this computer's board, never GitHub.
@@ -579,8 +601,8 @@ pub(crate) async fn connect_cards_create(
 ) -> std::result::Result<Outcome, String> {
     let hub = registry.connect.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut done = hub.create_cards(&workspace_id, &proposal, cards, |pick| make_card(&app, &workspace_id, &board, pick))?;
-        done.waiting = without_issue(&app, &workspace_id, &board, &done.created);
+        let mut done = hub.create_cards(&workspace_id, &proposal, cards, maker(&app, &workspace_id, &board, ISSUE_PATIENCE))?;
+        (done.following, done.waiting) = issues_left(&app, &workspace_id, &board, &done.created);
         Ok(done)
     })
     .await

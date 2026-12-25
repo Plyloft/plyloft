@@ -179,8 +179,10 @@ created, never their text, until the person dismisses it. Only the window's `con
 thread, one press at a time, one card after the other through
 `kanban_card_create` (the plan's rule, the area, the issue on a GitHub board),
 stopping at the first failure. The sheet pins the board's mode and repository
-when it opens and every card is checked against them; the answer counts the
-cards whose issue isn't on GitHub yet. Each card has its ID from the proposal on, so
+when it opens and every card is checked against them; it waits up to
+5 seconds for each issue (`card_github_line::settle_within`), so they come in
+the order of the cards, and past that for none of the rest. The answer counts
+the issues still on their way and those left to the next Sync. Each card has its ID from the proposal on, so
 another press makes only the rest. `cards` gives the orchestrator fixed words
 about those cards, with the title it gave, read from this computer's board.
 A Continue on offer (`connect/restore.rs`) also remembers the mark, the role
