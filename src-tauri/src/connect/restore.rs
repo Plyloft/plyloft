@@ -287,7 +287,7 @@ impl Room {
                     None => None,
                     // Both ends as in a choice of the person's: a two-way link,
                     // tools at both, and the mark on the one that gives.
-                    Some(_) if !link.both || !self.active(there)?.capable => {
+                    Some(_) if !link.both || self.active(there).map(|p| !p.capable || p.pending_resume)? => {
                         return Err("A chat can't take tasks as before. Restore the links only, then choose its tasks again.".into());
                     }
                     Some("chat") if self.active(there)?.orchestrator => Some((there.clone(), target_id.to_owned())),
@@ -551,6 +551,17 @@ mod tests {
         assert!(refused.unwrap_err().contains("in a circle"));
         assert_eq!(room.edges.len(), edges);
         assert!(!room.peer("new").unwrap().orchestrator);
+        room.control(Action::RestoreLinks { id: offer, target: "new".into(), team: false }).unwrap();
+    }
+
+    #[test]
+    fn a_chat_not_identified_yet_takes_no_tasks_back() {
+        let (mut room, offer) = led();
+        moved(&mut room);
+        room.nodes.iter_mut().find(|p| p.id == "d").unwrap().pending_resume = true;
+        let refused = room.control(Action::RestoreLinks { id: offer.clone(), target: "new".into(), team: true });
+        assert!(refused.unwrap_err().contains("can't take tasks as before"));
+        assert!(room.edges.is_empty() && !room.peer("new").unwrap().orchestrator);
         room.control(Action::RestoreLinks { id: offer, target: "new".into(), team: false }).unwrap();
     }
 }
