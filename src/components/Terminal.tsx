@@ -323,7 +323,7 @@ export function Terminal({
     // same rebaseline (Challenger, C1).
     themeReportsRef.current = trackThemeReports(term, isDarkTerminalTheme(theme), {
       onReport: () => {
-        rebaselineUntil = Date.now() + RESIZE_REBASELINE_MS;
+        openRebaseline();
         if (ptyId) useTiles.getState().noteResize(ptyId);
       },
     });
@@ -812,6 +812,14 @@ export function Terminal({
     /** When this tile last refitted while its header read Ready: its late
      *  repaint settles (B3 walk). 0: never, or it was working. */
     let refitAt = 0;
+    /** The header didn't read Ready when the last redraw window opened. */
+    let workingAtRedraw = false;
+    const openRebaseline = () => {
+      const now = Date.now();
+      // The rule of tileHeaderStatus.
+      workingAtRedraw = scanMemory.lastVerdict === false || now - scanMemory.activityAt < READY_QUIET_MS;
+      rebaselineUntil = now + RESIZE_REBASELINE_MS;
+    };
     const scanReadiness = async () => {
       const id = ptyId;
       if (!id || !readinessKind) return;
@@ -862,6 +870,7 @@ export function Terminal({
           windowMs: RESIZE_REBASELINE_MS,
         }),
         settling: refitAt > 0 && scannedAt < refitAt + RESIZE_SETTLE_MS,
+        working: workingAtRedraw,
         now: scannedAt,
         // B3: a Claude or Codex screen's verdict, not output quiet — but a
         // turn it shows running still counts its output.
@@ -1108,19 +1117,16 @@ export function Terminal({
 
         const refit = () => {
           try {
-            rebaselineUntil = Date.now() + RESIZE_REBASELINE_MS;
+            openRebaseline();
             // …and for the silence clock: a waiting session stays waiting
             // through the TUI's redraw (lib/attention outputRestartsSilence).
             if (ptyId) useTiles.getState().noteResize(ptyId);
             // B3 walk: every other tile resized in the same layout change
             // keeps rebaselining through this refit's window.
             noteLayoutRefit();
-            // Armed only on a tile whose header reads Ready now (the rule of
-            // tileHeaderStatus): a starting or working tile keeps counting.
-            refitAt =
-              scanMemory.lastVerdict !== false && Date.now() - scanMemory.activityAt >= READY_QUIET_MS
-                ? Date.now()
-                : 0;
+            // Armed only on a tile whose header reads Ready now: a starting
+            // or working tile keeps counting.
+            refitAt = workingAtRedraw ? 0 : Date.now();
             const before = [term.cols, term.rows];
             fitGrid(term, fit, gpu.current);
             if (term.cols !== before[0] || term.rows !== before[1]) sizeChangedAt = Date.now();
