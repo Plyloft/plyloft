@@ -64,6 +64,7 @@ describe("the Inbox's offer to reopen the sessions of the last quit", () => {
     expect(names()).toEqual(["One"]);
     up("One");
     await waitFor(() => expect(names()).toEqual(["One", "Two"]));
+    expect(document.body.textContent).toContain("2 sessions");
     up("Two", { ptyId: "p2", question: "trust" });
     await waitFor(() => expect(names()).toEqual(["One", "Two", "Three"]));
     // A project not opened yet is asked for in the background.

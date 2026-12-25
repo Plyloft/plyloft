@@ -28,8 +28,13 @@ export function ReopenAllOffer() {
   const projects = useMemo(() => {
     const tiles = useTiles.getState().byWorkspace;
     return workspaces
-      .map((w) => ({ id: w.id, name: w.name, rows: stillOffered(offers[w.id] ?? [], env, tiles[w.id]?.tiles ?? []) }))
-      .filter((p) => p.rows.length > 0 || run?.queue.includes(p.id));
+      .map((w) => ({
+        id: w.id,
+        name: w.name,
+        // While they open, its row stays as it was pressed.
+        rows: run?.queue.includes(w.id) ? (offers[w.id] ?? []) : stillOffered(offers[w.id] ?? [], env, tiles[w.id]?.tiles ?? []),
+      }))
+      .filter((p) => p.rows.length > 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `running` is what the tiles say
   }, [workspaces, offers, env, running, run?.queue]);
   if (projects.length === 0) return null;

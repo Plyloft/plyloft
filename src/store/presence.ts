@@ -152,9 +152,17 @@ export function startPresence(): void {
     lastUse = null;
   }
   const here = () => personHere();
-  const events = ["keydown", "pointerdown", "pointermove", "wheel"] as const;
+  // The webview also says "moved" when the page moves under a still pointer.
+  let spot = "";
+  const moved = (e: PointerEvent) => {
+    const at = `${e.screenX},${e.screenY}`;
+    if (spot !== "" && at !== spot) here();
+    spot = at;
+  };
+  const events = ["keydown", "pointerdown", "wheel"] as const;
   // On the way in: a terminal keeps its keys to itself.
   for (const e of events) window.addEventListener(e, here, { capture: true, passive: true });
+  window.addEventListener("pointermove", moved, { capture: true, passive: true });
   window.addEventListener("focus", here);
   const timer = setInterval(() => {
     const now = Date.now();
@@ -163,6 +171,7 @@ export function startPresence(): void {
   }, TICK_MS);
   stop = () => {
     for (const e of events) window.removeEventListener(e, here, { capture: true });
+    window.removeEventListener("pointermove", moved, { capture: true });
     window.removeEventListener("focus", here);
     clearInterval(timer);
   };

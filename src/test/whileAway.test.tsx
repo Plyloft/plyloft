@@ -89,6 +89,20 @@ describe("While you were away", () => {
     expect(document.body.textContent).not.toContain("PROMPT WORDS");
   });
 
+  it("a page that moves under a still pointer isn't the person; a pointer that moves is", () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(T0);
+    show([]);
+    act(() => startPresence());
+    const move = (x: number) => act(() => void window.dispatchEvent(new MouseEvent("pointermove", { screenX: x, screenY: 1 })));
+    move(5);
+    clock.mockReturnValue(T0 + MIN);
+    move(5);
+    expect(localStorage.getItem(LAST_USE_KEY)).toBe(String(T0));
+    move(6);
+    expect(localStorage.getItem(LAST_USE_KEY)).toBe(String(T0 + MIN));
+    vi.restoreAllMocks();
+  });
+
   it("remembers the last use across a launch; an older version's nothing, or garbage, is no absence", async () => {
     vi.spyOn(Date, "now").mockReturnValue(T0 + 30 * MIN);
     for (const old of [null, "what", String(T0 + 90 * MIN)]) {
