@@ -315,6 +315,7 @@ export function sessionRows(
           card: { worktreeSetup: card.worktreeSetup, buildBoth: card.buildBoth },
           lane: lane.lane,
           live: live?.byKey[key] ?? null,
+          notKnown: live != null && !live.byKey[key],
           sentAt: live?.sentAt?.[key] ?? null,
           submittedAt: live?.submittedAt?.[key] ?? null,
           now,

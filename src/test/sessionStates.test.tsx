@@ -8,6 +8,8 @@ import { sessionRows } from "../lib/sessionRows";
 import { turnsEnded } from "../lib/waitingNotify";
 import { refreshBuilderScreens, setBuilderObserved, useBuilder } from "../store/builderStore";
 import { useKanban } from "../store/kanbanStore";
+import { cardLiveFrom, cardLiveSourcesNow } from "../hooks/useCardLive";
+import { laneKey } from "../lib/buildBoth";
 import { sessionsToNotify, EMPTY_TRACKER, type WaitingTracker } from "../lib/waitingNotify";
 import { STALE_MS, buildersForNews, seenBuildersNow, sessionStatesNow, startSessionStates, updateHiddenBuilders } from "../store/sessionStates";
 
@@ -197,4 +199,32 @@ it("a working session is never your turn because the readings stopped", async ()
   const later = Date.now() + STALE_MS + 1;
   expect(seenBuildersNow(later).c1).toBeUndefined();
   expect(sessionStatesNow(later)["builder:c1"].kind).toBe("unknown");
+});
+
+describe("the card's own words", () => {
+  const live = (c: KanbanCard) => cardLiveFrom(cardLiveSourcesNow(), c);
+  it("never say at work when it isn't known", async () => {
+    useBuilder.getState().attach("c1", "ws", "pty1", "claude");
+    await screenIs(RUNNING, 500);
+    expect(live(card).session?.state).toBe("working");
+    await screenIs(NO_PROOF);
+    expect(live(card).session?.state).toBeNull();
+  });
+  it("nor for either of two builds, read off their screens", async () => {
+    const both = {
+      ...card,
+      builder: null,
+      buildBoth: { lanes: [{ lane: "a", vendor: "claude", ptyId: "pa", startedAt: 5 }, { lane: "b", vendor: "codex", ptyId: "pb", startedAt: 5 }] },
+    } as unknown as KanbanCard;
+    useKanban.setState({ byWorkspace: { ws: { cards: [both], loaded: true } } } as never);
+    useBuilder.getState().attach(laneKey("c1", "a"), "ws", "pa", "claude");
+    useBuilder.getState().attach(laneKey("c1", "b"), "ws", "pb", "codex");
+    await screenIs(NO_PROOF, 60_000, { key: laneKey("c1", "a") });
+    const facts = live(both).both!;
+    expect(facts.live.a).toBeNull();
+    expect(facts.notKnown?.a).toBe(true);
+    const s = useBuilder.getState();
+    const rows = sessionRows([], [both], Date.now(), { byKey: seenBuildersNow(), sentAt: s.sentAt, submittedAt: s.submittedAt, doneAt: s.doneAt, pendingOf: () => 0 });
+    expect(rows[0].state).toBe("Claude · session open");
+  });
 });
