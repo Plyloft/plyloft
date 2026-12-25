@@ -126,6 +126,8 @@ describe("a card's checks, as they are now", () => {
     const now = () => screen.getByRole("region", { name: "Now" }).textContent;
     await waitFor(() => expect(now()).toContain("This computer is short of memory."));
     const press = await screen.findByRole("button", { name: "Start anyway" });
+    // Beside Now's other presses, in its box.
+    expect(press.closest(".ux-callout-actions")).toBeTruthy();
     page.tauri.fixture("check_start_anyway", () => (job(RUNNING), true));
     await page.user.click(press);
     expect(page.tauri.callsOf("check_start_anyway").map((c) => c.args)).toEqual([{ workspaceId: BOARD_WS, cardId: "c1" }]);

@@ -23,6 +23,7 @@ export function settingsRecoveredToast(r: SettingsRecovery) {
   if (r.all) {
     return {
       kind: "warn" as const,
+      stays: true,
       title: "Your settings went back to their defaults",
       body: "Plyloft couldn't read its settings file. Your projects and cards are untouched.",
       details: kept,
@@ -32,6 +33,7 @@ export function settingsRecoveredToast(r: SettingsRecovery) {
   const one = r.fields.length === 1;
   return {
     kind: "warn" as const,
+    stays: true,
     title: one ? "A setting went back to its default" : "Some settings went back to their defaults",
     body: `Plyloft couldn't read ${one ? "it" : "them"} and kept all the others.${pages.length ? ` Look at Settings › ${listed(pages)}.` : ""}`,
     details: `${r.fields.map((f) => fieldById(f)?.label ?? f).join("\n")}\n${kept}`,
