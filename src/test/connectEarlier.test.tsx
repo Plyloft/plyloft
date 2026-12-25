@@ -1,0 +1,86 @@
+import { describe, expect, it, vi } from "vitest";
+import { Earlier, WorkTrouble } from "../components/connect/Earlier";
+import type { GraphNode } from "../components/connect/Graph";
+import type { ConnectState, KeptTask, Proposal } from "../lib/connectIpc";
+import { connectRows } from "../store/connectAttention";
+import { waitingWords } from "../lib/needsYou";
+import { renderUi, screen, within } from "./render";
+
+const node = (id: string, name: string): GraphNode => ({
+  id, name, provider: "Codex", account: "", status: "Connected", detail: "", paused: false, ready: true, sessionNumber: 2,
+});
+const task = (id: string, extra: Partial<KeptTask> = {}): KeptTask => ({
+  id, from: { id: null, name: "Lead", provider: "Claude" }, to: { id: "d", name: null, provider: "Codex" },
+  text: "Task " + id, state: "toResume", received: false, created: 1, at: 1, report: null, facts: null, needs: null, ...extra,
+});
+const proposal: Proposal = {
+  id: "p", from: "p", who: { name: null, provider: "Claude" }, at: 5, stage: "open", cleaned: false,
+  cards: [{ id: "c", title: "First", text: "Do it", area: null, created: false }],
+};
+const room = (extra: Partial<ConnectState>): ConnectState => ({
+  enabled: true, paused: false, version: 1, nodes: [], edges: [], items: [], ...extra,
+});
+const show = (state: ConnectState) => {
+  const p = { state, nodes: [node("d", "Tests")], act: vi.fn(async () => true), busy: false, onReview: vi.fn() };
+  return { p, ...renderUi(<Earlier {...p} />) };
+};
+const row = (text: string) => within(screen.getByText(text).closest("li")!);
+
+describe("what is left of the last time", () => {
+  it("shows nothing when nothing is left", () => {
+    show(room({ before: [], proposals: [{ ...proposal, who: null }] }));
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
+  it("resumes one task on its own press, and says what is missing first", async () => {
+    const { p, user } = show(room({ before: [
+      task("done", { state: "completed", report: "It works" }), task("ready"),
+      task("closed", { needs: "chats" }), task("unlinked", { needs: "links" }), task("lost", { needs: "unknown" }),
+    ] }));
+    expect(p.act).not.toHaveBeenCalled();
+    expect(row("Task ready").getByText("Lead → #2 Tests")).toBeTruthy();
+    expect(row("Task closed").getByText(/Open both chats again first/)).toBeTruthy();
+    expect((row("Task closed").getByRole("button", { name: /^Resume/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((row("Task unlinked").getByRole("button", { name: /^Resume/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(row("Task lost").queryByRole("button", { name: /^Resume/ })).toBeNull();
+    expect(row("Task done").queryByRole("button", { name: /^Resume/ })).toBeNull();
+    expect(row("Task done").getByText("It works")).toBeTruthy();
+    await user.click(row("Task ready").getByRole("button", { name: "Resume: Task ready" }));
+    expect(p.act).toHaveBeenCalledExactlyOnceWith({ op: "resumeTask", id: "ready" });
+    await user.click(row("Task done").getByRole("button", { name: "Remove: Task done" }));
+    expect(p.act).toHaveBeenLastCalledWith({ op: "dropTask", id: "done" });
+  });
+
+  it("clears all the finished ones at once", async () => {
+    const { p, user } = show(room({ before: [task("a", { state: "completed" }), task("b", { state: "expired" })] }));
+    await user.click(screen.getByRole("button", { name: "Remove finished tasks" }));
+    expect(p.act).toHaveBeenCalledExactlyOnceWith({ op: "dropTask", id: "*" });
+  });
+
+  it("reviews a proposal whose chat isn't here, from Connect and from the Inbox", async () => {
+    const state = room({ proposals: [proposal] });
+    const { p, user } = show(state);
+    expect(screen.getByText("Claude chat")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Review: Proposes 1 card" }));
+    expect(p.onReview).toHaveBeenCalledExactlyOnceWith("p");
+    const [waits] = connectRows("w", [], new Map(), 10, new Set(), state.proposals);
+    expect(waitingWords(waits)).toEqual({ title: "Connect · Proposes 1 card", detail: "Claude chat" });
+    // One whose chat only isn't shown yet stays out, as before.
+    expect(connectRows("w", [], new Map(), 10, new Set(), [{ ...proposal, who: null }])).toEqual([]);
+  });
+});
+
+describe("a file that couldn't be read", () => {
+  it.each([
+    ["damaged", "x.unreadable-1", /The file is kept as x\.unreadable-1 in Plyloft’s app data\. Your links, projects and cards aren’t affected/],
+    ["partly", "x.unreadable-1", /A copy of the whole file is kept as x\.unreadable-1/],
+    ["newer", null, /A newer Plyloft saved/],
+    ["unread", null, /couldn’t open/],
+  ] as const)("says it, %s, until the person dismisses it", async (why, file, words) => {
+    const act = vi.fn(async () => true);
+    const { user } = renderUi(<WorkTrouble state={room({ enabled: false, trouble: { why, file } })} act={act} busy={false} />);
+    expect(screen.getByRole("status").textContent).toMatch(words);
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(act).toHaveBeenCalledExactlyOnceWith({ op: "dismissTrouble" });
+  });
+});

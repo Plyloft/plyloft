@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { exchangeWaits, summarizeWaits } from "../lib/connectActivity";
 import type { Item, LostProposal, Proposal } from "../lib/connectIpc";
-import { CLOSED_CHAT, openProposals, proposes } from "../lib/connectTeam";
+import { CLOSED_CHAT, openProposals, proposer, proposes } from "../lib/connectTeam";
 import type { WaitingSession } from "../lib/needsYou";
 import { reported, reportedAt, unreadReports } from "./connectReports";
 
@@ -34,7 +34,8 @@ export function connectRows(ws: string, items: Item[], peers: Map<string, PeerLa
     });
   }
   for (const p of openProposals({ proposals })) {
-    const chat = peers.get(p.from);
+    // Decided on without its chat too: the row opens Connect, no terminal.
+    const chat = peers.get(p.from) ?? (p.who && { tileId: "", label: proposer(p, () => ""), provider: p.who.provider });
     if (!chat) continue;
     rows.push({
       id: "connect:" + p.id,

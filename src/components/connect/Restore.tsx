@@ -88,7 +88,7 @@ export function TeamRestore({ state, nodes, act, busy }: Omit<Props, "ws" | "til
         </div>
       </div>
       {/* What to do comes before the lists, so a long one never hides it. */}
-      <span className="ux-connect-restore-note">Until you recreate them, these chats don’t talk. Earlier messages, tasks and delegations stay closed.</span>
+      <span className="ux-connect-restore-note">Until you recreate them, these chats don’t talk. Earlier messages and delegations don’t come back. Tasks wait for you to resume them.</span>
       {!state.enabled && <span className="ux-connect-restore-note">Enable Connect first, then reopen the chats with New → Resume….</span>}
       {state.enabled && has("missing") && (
         <span className="ux-connect-restore-note">Reopen a missing conversation with New → Resume… while Connect is on. A chat opened before that has to be closed and resumed.</span>

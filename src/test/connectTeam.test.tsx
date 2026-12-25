@@ -437,6 +437,15 @@ describe("in Terminals", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: "Connect links from last time" })).toBeNull());
   });
 
+  it("says while Connect is off that tasks are kept, or that they could not be read", async () => {
+    const kept = { id: "t", from: { id: null, name: null, provider: "Claude" }, to: { id: null, name: null, provider: "Codex" }, text: "Fix it",
+      state: "toResume" as const, received: true, created: 1, at: 1, report: null, facts: null, needs: "chats" as const };
+    mount({ ...room({ before: [kept], trouble: { why: "damaged", file: "kept.json" } }), enabled: false, version: 0, nodes: [] });
+    const line = await screen.findByRole("region", { name: "Connect links from last time" });
+    expect(line.textContent).toContain("Connect kept 1 task or proposal from last time.");
+    expect(screen.getByRole("status", { name: "Tasks from last time" }).textContent).toContain("kept.json");
+  });
+
   it("shows nothing on Windows", async () => {
     setPlatformForTests("windows");
     const r = mount({ ...room({ team: offer }), enabled: false, version: 0, nodes: [] });

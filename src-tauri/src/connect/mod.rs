@@ -16,6 +16,7 @@ mod restore;
 mod standby;
 mod team;
 mod topology;
+mod work;
 use evidence::{Evidence, Requirement};
 use restore::RestoreOffer;
 use team::{ChatState, Member, TaskReport};
@@ -55,6 +56,7 @@ pub(crate) struct Hub(
     Arc<topology::Store>,
     Arc<std::sync::OnceLock<crate::coordination::CoordinationRegistry>>,
     Arc<std::sync::OnceLock<proposals::ReadCards>>,
+    Arc<work::Store>,
 );
 #[derive(Default, Serialize, Clone)]
 pub(crate) struct Room {
@@ -85,6 +87,17 @@ pub(crate) struct Room {
     // When each chat proposed, for the hourly limit.
     #[serde(skip)]
     proposed: Vec<(String, i64)>,
+    // Tasks of last time, and those of a chat that ended by itself.
+    #[serde(skip)]
+    kept: Vec<work::Task>,
+    // The first ones, as the window may show them.
+    before: Vec<work::Kept>,
+    // Whose a finished task was, once its chat is gone.
+    #[serde(skip)]
+    gone: HashMap<String, work::Who>,
+    trouble: Option<work::Trouble>,
+    #[serde(skip)]
+    bell: Option<work::Bell>,
 }
 #[derive(Serialize, Clone)]
 struct Peer {
@@ -201,8 +214,43 @@ struct Item {
     #[serde(skip)]
     #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
     by_person: bool,
+    // The person queued it again after a restart: the chat may have begun.
+    resumed: bool,
 }
 impl Item {
+    fn task(id: String, from: String, to: String, text: String) -> Self {
+        let created = now();
+        Self {
+            topic: None,
+            reason: None,
+            evidence: vec![],
+            progress: vec![],
+            report: None,
+            start: None,
+            facts: None,
+            received_at: None,
+            reportable: false,
+            id,
+            from,
+            to: vec![to],
+            text,
+            revision: String::new(),
+            kind: "task",
+            status: "sent",
+            reviews: vec![],
+            received: vec![],
+            notices: HashMap::new(),
+            claimed: HashSet::new(),
+            created,
+            delegated: false,
+            origin: "agent",
+            held: false,
+            relayable: false,
+            deadline: created + TTL,
+            by_person: false,
+            resumed: false,
+        }
+    }
     fn open(&self) -> bool {
         matches!(self.status, "waiting" | "manual" | "sent")
             || (self.held && self.status == "approved")
@@ -289,6 +337,15 @@ pub(crate) enum Action {
     },
     RestoreTeam,
     DismissTeam,
+    /// One task of last time, queued again.
+    ResumeTask {
+        id: String,
+    },
+    /// Off that list. `*`: every finished one.
+    DropTask {
+        id: String,
+    },
+    DismissTrouble,
     CheckRelay {
         id: String,
     },
@@ -354,6 +411,9 @@ impl Room {
         }
         self.prune_proposals();
         self.version += 1;
+        if let Some(bell) = &self.bell {
+            bell.ring();
+        }
     }
     #[cfg(any(test, target_os = "macos"))]
     fn acknowledge_decision(&mut self, key: &str) {
@@ -465,6 +525,7 @@ impl Room {
         self.nodes[i].pending_resume = false;
         if let Some(old) = old {
             self.follow_copy(&old, session);
+            self.follow_work(&old, session);
         }
         self.changed();
         true
@@ -472,6 +533,7 @@ impl Room {
 
     fn remove(&mut self, id: &str) {
         self.finish_restore_source(id);
+        self.note_gone(id);
         self.lose_proposal(id, false);
         self.invalidate(id);
         self.nodes.retain(|p| p.id != id);
@@ -658,6 +720,7 @@ impl Room {
                 origin: if agent { "agent" } else { "member" },
                 deadline,
                 by_person: false,
+                resumed: false,
                 delegated: grant.is_some(),
                 held,
                 relayable: false,
@@ -720,7 +783,7 @@ impl Room {
         done
     }
     fn perform(&mut self, action: Action) -> Result<()> {
-        if !self.enabled && !matches!(action, Action::Enable { .. } | Action::View | Action::DismissTeam) {
+        if !self.enabled && !matches!(action, Action::Enable { .. } | Action::View | Action::DismissTeam | Action::DismissTrouble) {
             return Err("Enable Connect first.".into());
         }
         match action {
@@ -791,6 +854,9 @@ impl Room {
             }
             Action::RestoreTeam => self.restore_team()?,
             Action::DismissTeam => self.dismiss_team(),
+            Action::ResumeTask { id } => self.resume_task(&id)?,
+            Action::DropTask { id } => self.drop_task(&id)?,
+            Action::DismissTrouble => self.trouble = None,
             Action::RememberLinks { pty, to } => return self.remember_links(&pty, to),
             Action::RestoreLinks { id, target, team } => return self.restore_links(&id, &target, team),
             Action::DismissRestore { id } => return self.dismiss_restore(&id),
@@ -853,6 +919,8 @@ impl Room {
                     self.items.clear();
                     self.proposals.clear();
                     self.lost.clear();
+                    self.kept.clear();
+                    self.gone.clear();
                     self.paused = false;
                     for p in &mut self.nodes {
                         p.paused = false;
@@ -1069,11 +1137,22 @@ impl Hub {
         // the room lock: `remember` takes the two in this order.
         let first = !self.0.lock().get(ws).is_some_and(|r| r.loaded);
         let saved = if first { self.1.team(ws) } else { None };
+        let work = if first { self.4.work(ws) } else { None };
+        let heard = matches!(action, Action::DismissTrouble);
+        if heard {
+            self.4.dismiss_trouble();
+        }
+        let (trouble, bell) = (self.4.trouble(), self.4.bell());
         let mut rooms = self.0.lock();
         let room = rooms.entry(ws.clone()).or_default();
         if !room.loaded {
             room.loaded = true;
             room.saved = saved;
+            room.trouble = trouble;
+            room.bell = bell;
+            if let Some(work) = work {
+                room.load_work(work);
+            }
         }
         room.expire(now());
         if !matches!(action, Action::View | Action::States { .. }) && Some(room.version) != version {
@@ -1082,7 +1161,15 @@ impl Hub {
         room.control(action)?;
         room.expire(now());
         room.settle_team();
+        room.settle_work();
         let view = room.clone();
+        if heard {
+            // One file for all of them: said once.
+            for other in rooms.values_mut().filter(|r| r.trouble.is_some()) {
+                other.trouble = None;
+                other.changed();
+            }
+        }
         drop(rooms);
         if remember {
             self.remember(ws);
@@ -1222,8 +1309,9 @@ impl Hub {
             self.remember(&ws);
         }
     }
-    /// Chats end with Plyloft from here on. The saved teams stay as they are.
+    /// Chats end with Plyloft from here on. What is saved stays as it is.
     pub(crate) fn quitting(&self) {
+        self.4.close(&self.0);
         self.1.close();
     }
     pub(crate) fn shutdown(&self) {

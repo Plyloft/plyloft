@@ -13,7 +13,8 @@ import { tileQuestionWords } from "../../lib/tileStatusLine";
 import { useConnectRestores } from "../../store/connectRestore";
 import { useContinueOn } from "../../store/continueOnActions";
 import { ConnectRestore, LostProposals, TeamRestore } from "./Restore";
-import { CLOSED_CHAT, chatState, openProposals, teamShown } from "../../lib/connectTeam";
+import { Earlier, WorkTrouble } from "./Earlier";
+import { CLOSED_CHAT, chatState, openProposals, proposer, teamShown } from "../../lib/connectTeam";
 import { reported, unreadReports, useConnectReports } from "../../store/connectReports";
 import { FocusMessages } from "./StartTeam";
 import { ProposalSheet } from "./Proposal";
@@ -113,6 +114,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     }
   };
   const visible = mode === "map";
+  const held = (state.before ?? []).filter((t) => t.state === "toResume").length + openProposals(state).length;
   const enabled = state.enabled;
   const grid = useCallback(() => {
     setMode("grid");
@@ -427,7 +429,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
   const proposals = openProposals(state);
   const onReview = (id: string) => {
     const proposal = proposals.find((p) => p.id === id);
-    if (proposal) setReview({ proposal, who: peerName(proposal.from) });
+    if (proposal) setReview({ proposal, who: proposer(proposal, peerName) });
   };
   // Opened is read, shown where it is kept.
   const openReport = (id: string) => {
@@ -492,6 +494,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     return !tile.pendingClose && (change?.failed || (change?.closeFailed && !peers.some((p) => p.pty === tile.ptyId)));
   }) : [];
   const excluded = enabled ? changedChats.length : 0;
+  const resumable = (state.before ?? []).filter((t) => t.state === "toResume" && !t.needs).length;
   const summary = [
     recover.length ? "Account switch failed" : "",
     attention ? `${attention} for you` : "",
@@ -502,6 +505,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     excluded ? `${excluded} outside Connect` : "",
     hasOffer ? "Restore links" : "",
     enabled && !state.paused && state.team?.links.some((l) => l.state === "ready") ? "Recreate links" : "",
+    enabled && !state.paused && resumable ? `${resumable} to resume` : "",
   ].filter(Boolean);
   const button = (
     <CBtn
@@ -629,7 +633,9 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
         ))}
         <ConnectRestore ws={ws} state={state} tiles={tiles} nodes={nodes} act={act} busy={busy} />
         {enabled && <LostProposals state={state} nameOf={lostName} act={act} busy={busy} />}
+        <WorkTrouble state={state} act={act} busy={busy} />
         <TeamRestore state={state} nodes={nodes} act={act} busy={busy} />
+        {enabled && !state.paused && <Earlier state={state} nodes={nodes} act={act} busy={busy} onReview={onReview} />}
         {error && (
           <div role="alert" className="ux-connect-warning">
             {error}{" "}
@@ -647,7 +653,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
           <div className="ux-connect-warning" role="alert">
             {confirm === "disable" ? "Clear links and messages for this workspace?" : "Pause all links?"}{" "}
             Pending exchanges will be cancelled and delegations revoked. Terminal work continues.
-            {confirm === "disable" && !isWindows() && " These links won’t be offered after a restart."}
+            {confirm === "disable" && !isWindows() && " These links and their tasks won’t be offered after a restart."}
             <CBtn onClick={() => setConfirm(null)}>Keep working</CBtn>
             <CBtn
               tone="danger"
@@ -687,7 +693,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
             <p className="ux-connect-intro-note">
               Agents follow your waiting instructions. A link never grants command permissions.
               Connect forgets messages when you turn it off or quit. Each assistant may keep its own history.
-              {!isWindows() && " After a restart it can offer the same links again."}
+              {!isWindows() && " After a restart it can offer the same links again, and tasks to resume."}
             </p>
             <CBtn tone="accent" disabled={busy} onClick={() => void act({ op: "enable", enabled: true })}>
               Enable Connect here
@@ -755,17 +761,20 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     badges,
     selectTile,
     // Chats reopened before Connect is on come back without its tools.
-    teamLine: !enabled && !visible && !later && state.team ? (
-      <div className="ux-connect-restore" role="region" aria-label="Connect links from last time">
+    teamLine: !visible && (state.trouble || (!enabled && !later && (state.team || held > 0))) ? (<>
+      <WorkTrouble state={state} act={act} busy={busy} />
+      {!enabled && !later && (state.team || held > 0) && <div className="ux-connect-restore" role="region" aria-label="Connect links from last time">
         <div className="ux-connect-restore-head">
-          <span>Connect linked {state.team.chats.length} chats here last time. Turn it on before you reopen them.</span>
+          <span>{state.team
+            ? `Connect linked ${state.team.chats.length} chats here last time. Turn it on before you reopen them.`
+            : `Connect kept ${held} ${held === 1 ? "task or proposal" : "tasks and proposals"} from last time. Turn it on before you reopen the chats.`}</span>
           <div className="ux-connect-restore-actions">
             <CBtn size="sm" disabled={busy} onClick={() => void turnOn()}>Turn on Connect</CBtn>
             <CBtn size="sm" tone="quiet" onClick={() => setLater(true)}>Not now</CBtn>
           </div>
         </div>
-      </div>
-    ) : null,
+      </div>}
+    </>) : null,
     focusBar: focusing ? (
       <div className="ux-connect-strip">
         <strong>Focus</strong>

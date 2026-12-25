@@ -45,6 +45,10 @@ export const proposes = (p: Proposal) => {
   return `Proposes ${p.cards.length} ${p.cards.length === 1 ? "card" : "cards"}${made ? `, ${made} created` : ""}`;
 };
 
+/** Its chat by name, also when that chat isn't here. */
+export const proposer = (p: Pick<Proposal, "from" | "who">, name: (id: string) => string) =>
+  p.who ? p.who.name ?? `${p.who.provider} chat` : name(p.from);
+
 /** Whether Connect's panel has its Team tab. */
 export const teamShown = (state: ConnectState) => !isWindows() && !state.paused && orchestrators(state).length > 0;
 

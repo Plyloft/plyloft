@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { ConnectState, Item, TeamFacts } from "../../lib/connectIpc";
 import { chatFactWords, sharedWords, taskFactWords, taskPlaceWords, useTeamFacts } from "../../lib/connectFacts";
 import { requestAge } from "../../lib/connectActivity";
-import { CLOSED_CHAT, isListening, openProposals, openTasksOf, orchestrators, proposes, takersOf, taskOpen, tasksFrom, teamOf } from "../../lib/connectTeam";
+import { CLOSED_CHAT, isListening, openProposals, openTasksOf, orchestrators, proposer, proposes, takersOf, taskOpen, tasksFrom, teamOf } from "../../lib/connectTeam";
 import { reported, reportedAt, unreadReports, useConnectReports } from "../../store/connectReports";
 import { CBtn } from "../ux";
 import type { GraphNode } from "./Graph";
@@ -139,7 +139,7 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
       key: i.id, who: name(i.from), what: "Needs your decision", button: "Decide", open: () => onOpen(i.id),
     })),
     ...openProposals(state).map((p) => ({
-      key: p.id, who: name(p.from), what: proposes(p), button: "Review", open: () => onReview?.(p.id),
+      key: p.id, who: proposer(p, name), what: proposes(p), button: "Review", open: () => onReview?.(p.id),
     })),
     ...[...reports].sort((a, b) => Number(b.status !== "completed") - Number(a.status !== "completed") || reportedAt(a) - reportedAt(b))
       .map((i) => ({
