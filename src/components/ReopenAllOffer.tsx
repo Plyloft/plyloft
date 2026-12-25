@@ -101,7 +101,7 @@ export function ReopenAllOffer() {
               action={
                 <CBtn
                   size="sm"
-                  disabled={inLine}
+                  disabled={inLine || run?.stopping === true}
                   aria-label={`${n === 0 ? "Choose in Terminals" : reopenButtonWords(n)}: ${p.name}`}
                   onClick={() => {
                     if (n > 0) return void reopenProjects([p.id], env);

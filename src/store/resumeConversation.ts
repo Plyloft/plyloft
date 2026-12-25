@@ -47,6 +47,9 @@ export type ResumeOutcome =
       canOpenAnyway?: boolean;
       /** 1.174.0: the folder it ran in is gone. */
       folderGone?: boolean;
+      /** 1.186.0: nothing to try again: its folder, its conversation or its
+       *  account is gone. */
+      gone?: boolean;
     };
 
 export async function resumeConversation(
@@ -79,9 +82,9 @@ export async function resumeConversation(
     return { kind: "failed", message: OPEN_ELSEWHERE };
   }
   if (check.kind === "elsewhere" && !how.anyway) return { kind: "failed", message: OPEN_ELSEWHERE, canOpenAnyway: true };
-  if (check.kind === "folderGone") return { kind: "failed", message: FOLDER_GONE, folderGone: true };
-  if (check.kind === "conversationGone") return { kind: "failed", message: goneMessage(t.kind) };
-  if (check.kind === "accountRemoved") return { kind: "failed", message: ACCOUNT_REMOVED };
+  if (check.kind === "folderGone") return { kind: "failed", message: FOLDER_GONE, folderGone: true, gone: true };
+  if (check.kind === "conversationGone") return { kind: "failed", message: goneMessage(t.kind), gone: true };
+  if (check.kind === "accountRemoved") return { kind: "failed", message: ACCOUNT_REMOVED, gone: true };
   const opts = {
     args: t.kind === "claude" ? ["--resume", t.cliSessionId] : ["resume", t.cliSessionId],
     label: t.title ?? undefined,

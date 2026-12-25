@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ReopenAllOffer } from "../components/ReopenAllOffer";
 import type { ShellEnvInfo, TerminalSession } from "../ipc";
 import { useDoctor } from "../store/doctorStore";
-import { resetReopenAllForTests, UP_WAIT_MS, useReopenAll, useWarmAsk } from "../store/reopenAll";
+import { reopenProjects, resetReopenAllForTests, UP_WAIT_MS, useReopenAll, useWarmAsk } from "../store/reopenAll";
 import { resetReopenForTests, useReopen } from "../store/reopenStore";
 import { useTiles } from "../store/tileStore";
 import { useToasts } from "../store/toastStore";
@@ -96,6 +96,46 @@ describe("the Inbox's offer to reopen the sessions of the last quit", () => {
     act(() => void useTiles.getState().addShellTile("a", "/x"));
     expect(useReopen.getState().byWorkspace.a).toBeUndefined();
     expect(useReopen.getState().byWorkspace.b).toHaveLength(1);
+  });
+
+  it("while it stops, another project's Reopen waits: nothing stopped starts again", async () => {
+    const r = show({ a: [row("1", "One"), row("2", "Two")], b: [row("3", "Three")] });
+    const button = (name: RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
+    await r.user.click(button(/^Reopen them: Project a/));
+    await waitFor(() => expect(names()).toEqual(["One"]));
+    await r.user.click(button(/^Stop/));
+    expect(button(/^Reopen it: Project b/).disabled).toBe(true);
+    await act(async () => reopenProjects(["b"], env));
+    up("One");
+    await waitFor(() => expect(useReopenAll.getState().run).toBeNull());
+    expect(names()).toEqual(["One"]);
+    await r.user.click(button(/^Reopen it: Project b/));
+    await waitFor(() => expect(names()).toEqual(["One", "Three"]));
+    expect(useReopen.getState().byWorkspace.a.map((x) => x.title)).toEqual(["Two"]);
+  });
+
+  it("one that couldn't be checked this time stays offered", async () => {
+    const r = show({ a: [row("1", "One")] }, { check: () => Promise.reject(new Error("busy")) });
+    await r.user.click(screen.getByRole("button", { name: /^Reopen it/ }));
+    await waitFor(() => expect(useToasts.getState().toasts).toHaveLength(1));
+    expect(useReopen.getState().byWorkspace.a).toHaveLength(1);
+    expect(r.tauri.callsOf("terminal_reopen_dismiss")).toHaveLength(0);
+  });
+
+  it("with the window hidden the line waits, so they don't start together on the way back", async () => {
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const flip = (v: boolean) => act(() => { hidden.mockReturnValue(v); document.dispatchEvent(new Event("visibilitychange")); });
+    const r = show({ a: [row("1", "One"), row("2", "Two")] }, { fakeTimers: true });
+    await r.user.click(screen.getByRole("button", { name: /^Reopen them/ }));
+    flip(true);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(3 * UP_WAIT_MS)));
+    expect(names()).toEqual(["One"]);
+    flip(false);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1000)));
+    expect(names()).toEqual(["One"]);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(UP_WAIT_MS)));
+    expect(names()).toEqual(["One", "Two"]);
+    hidden.mockRestore();
   });
 
   it("goes on after a while when one never comes up", async () => {

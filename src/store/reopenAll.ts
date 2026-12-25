@@ -76,10 +76,11 @@ export function stopReopening(): void {
 export async function reopenProjects(workspaceIds: readonly string[], env: ShellEnvInfo | null | undefined): Promise<void> {
   const on = useReopenAll.getState().run;
   const ids = workspaceIds.filter((id) => !on?.queue.includes(id) && knownOf(id, env).length > 0);
-  if (ids.length === 0) return;
+  // While it stops nothing joins the line: the stopped ones would go on.
+  if (ids.length === 0 || on?.stopping) return;
   const more = ids.reduce((n, id) => n + knownOf(id, env).length, 0);
   if (on) {
-    patch({ queue: [...on.queue, ...ids], total: on.total + more, stopping: false });
+    patch({ queue: [...on.queue, ...ids], total: on.total + more });
     return;
   }
   useReopenAll.setState({ run: { queue: ids, now: null, done: 0, total: more, stopping: false } });
@@ -95,10 +96,12 @@ export async function reopenProjects(workspaceIds: readonly string[], env: Shell
       holdReopen(workspaceId);
       const rows = useReopen.getState().byWorkspace[workspaceId] ?? [];
       for (const r of knownOf(workspaceId, env)) {
+        await untilSeen();
         if (useReopenAll.getState().run?.stopping) break;
         patch({ now: { workspaceId, title: conversationTitle(r) } });
         const tileId = await reopenOne(workspaceId, r, env, failed);
-        settled.set(r.id, tileId);
+        // One that may work the next time stays offered.
+        if (tileId !== undefined) settled.set(r.id, tileId);
         if (tileId) {
           opened += 1;
           projects.add(workspaceId);
@@ -123,7 +126,7 @@ async function reopenOne(
   r: Known,
   env: ShellEnvInfo | null | undefined,
   failed: { title: string; message: string }[],
-): Promise<string | null> {
+): Promise<string | null | undefined> {
   const out = await resumeConversation(
     {
       workspaceId,
@@ -136,10 +139,10 @@ async function reopenOne(
     },
     env,
     { show: false },
-  ).catch(() => ({ kind: "failed" as const, message: "Plyloft couldn't open it. Try Resume… for it." }));
+  ).catch(() => ({ kind: "failed" as const, gone: false, message: "Plyloft couldn't open it. Try Resume… for it." }));
   if (out.kind === "failed") {
     failed.push({ title: conversationTitle(r), message: machineWords(out.message) });
-    return null;
+    return out.gone ? null : undefined;
   }
   // The tile first: a project with a live tile is never the one that makes
   // room for another (`lib/warmedEviction.ts`).
@@ -153,6 +156,22 @@ export function isUp(t: Tile | undefined): boolean {
   return t.ptyId != null && (t.promptBoxIdle === true || t.question != null || t.menuInView === true);
 }
 
+/** A hidden window draws no terminal and starts none: the line waits, or they
+ *  would all start together when it comes back. Stop ends the wait. */
+function untilSeen(): Promise<void> {
+  return new Promise((resolve) => {
+    const look = () => {
+      if (document.hidden && !useReopenAll.getState().run?.stopping) return;
+      document.removeEventListener("visibilitychange", look);
+      unsubscribe();
+      resolve();
+    };
+    const unsubscribe = useReopenAll.subscribe(look);
+    document.addEventListener("visibilitychange", look);
+    look();
+  });
+}
+
 function untilUp(workspaceId: string, tileId: string): Promise<void> {
   return new Promise((resolve) => {
     let unsubscribe = () => {};
@@ -162,10 +181,13 @@ function untilUp(workspaceId: string, tileId: string): Promise<void> {
       unsubscribe();
       resolve();
     };
-    const timer = setTimeout(() => {
+    // Time with the window hidden is no time to start in.
+    const late = () => {
+      if (document.hidden && !useReopenAll.getState().run?.stopping) return void untilSeen().then(() => (timer = setTimeout(late, UP_WAIT_MS)));
       unsubscribe();
       resolve();
-    }, UP_WAIT_MS);
+    };
+    let timer = setTimeout(late, UP_WAIT_MS);
     unsubscribe = useTiles.subscribe(look);
     look();
   });
