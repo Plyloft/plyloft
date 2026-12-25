@@ -723,6 +723,7 @@ impl Room {
                     return Ok(());
                 }
                 for (id, name) in updates {
+                    self.settle_name(&id, &name);
                     if let Some(peer) = self.nodes.iter_mut().find(|p| p.id == id) {
                         peer.name = name;
                     }

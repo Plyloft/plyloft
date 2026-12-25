@@ -814,3 +814,26 @@ fn a_conversation_open_twice_keeps_its_links() {
         assert_eq!(saved.chats.iter().filter(|c| c.orchestrator).count(), 1);
     }
 }
+
+/// The saved name never comes back over what the person did with it since.
+#[test]
+fn a_name_changed_or_removed_stays_so_in_the_offer() {
+    for now in [None, Some("Reviews".to_string())] {
+        let dir = TempDir::new().unwrap();
+        let old = before_quit(&dir);
+        let mut room = reopened(&old, &["a"]);
+        room.nodes[0].name = Some("Release lead".into());
+        let hub = hub(&dir, Some(room));
+        view(&hub);
+        let named = |r: Room| {
+            let offer = serde_json::to_value(r.team.unwrap()).unwrap();
+            let lead = offer["chats"].as_array().unwrap().iter().find(|c| c["orchestrator"] == true).unwrap().clone();
+            lead["name"].as_str().map(str::to_owned)
+        };
+        let after = act(&hub, Action::Names { names: [("new-a".to_string(), now.clone())].into() }).unwrap();
+        assert_eq!(named(after), now);
+        assert!(!file(&dir).contains("Release lead"));
+        hub.shutdown();
+        assert_eq!(named(view(&self::hub(&dir, None))), now);
+    }
+}

@@ -528,6 +528,16 @@ impl Room {
         }
     }
 
+    /// So does the name, also when the person takes it away.
+    pub(super) fn settle_name(&mut self, key: &str, name: &Option<String>) {
+        let ids = self.conversations(key);
+        for chat in self.saved.iter_mut().flat_map(|t| &mut t.chats) {
+            if ids.contains(&chat.conversation) {
+                chat.name.clone_from(name);
+            }
+        }
+    }
+
     /// A link the person has drawn between two of those chats replaces the
     /// saved one for good, also if it is unticked, paused or removed later,
     /// and also when a chat was not checked yet.

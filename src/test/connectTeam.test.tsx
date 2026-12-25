@@ -381,7 +381,10 @@ describe("in Terminals", () => {
     });
     return { ...r, sent, set: (next: Partial<ConnectState>) => { state = { ...state, ...next, version: state.version + 1 }; } };
   }
-  afterEach(() => useTiles.setState({ byWorkspace: {} }));
+  afterEach(() => {
+    vi.useRealTimers();
+    useTiles.setState({ byWorkspace: {} });
+  });
 
   it("asks to turn Connect on before the chats come back, and does nothing alone", async () => {
     const r = mount({ ...room({ team: { ...offer, links: [offer.links[1]] } }), enabled: false, version: 0, nodes: [] });
@@ -403,15 +406,19 @@ describe("in Terminals", () => {
   });
 
   it("tells the backend closed words, and only while there is an orchestrator", async () => {
+    // The room is read again every 1.5 s. The test moves that clock itself.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
     const tile = useTiles.getState().addClaudeTile(ws.id, ws.cwd, { label: "Secret title", cliSessionId: "c1", account: "main" });
     useTiles.getState().setPtyId(tile.id, "pty-a");
     const r = mount(room({ nodes: [peer("a")], edges: [] }));
     r.tauri.allowUnhandled(); // the tile's own reads
     await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
-    await act(async () => { await new Promise((done) => setTimeout(done, 100)); });
+    await pass(10_000); // two beats, had there been anybody to tell
     expect(r.sent.some((a) => a.op === "states")).toBe(false);
     r.set({ nodes: [peer("a", { orchestrator: true })] });
-    await waitFor(() => expect(r.sent.some((a) => a.op === "states")).toBe(true), { timeout: 4000 });
+    await pass(1500);
+    expect(r.sent.some((a) => a.op === "states")).toBe(true);
     const states = r.sent.find((a) => a.op === "states")!;
     expect(Object.keys(states).sort()).toEqual(["op", "states"]);
     expect(states).toEqual({ op: "states", states: { a: "unknown" } });
