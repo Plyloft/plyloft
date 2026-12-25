@@ -393,7 +393,7 @@ describe("a card built by both", () => {
     expect(screen.getAllByText("Building with both").length).toBeGreaterThan(0);
     // CL-7: each build named by its vendor; no session attached here (the
     // terminals are stand-ins), so each keeps its stage's word.
-    expect(within(screen.getByRole("region", { name: "Now" })).getByText("Claude · working. Codex · working.")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Now" })).getByText("Claude · session open. Codex · session open.")).toBeTruthy();
     const run = runSection();
     expect(within(run).getByTestId("terminal-c1#both-a")).toBeTruthy();
     expect(within(run).getByTestId("terminal-c1#both-b")).toBeTruthy();
@@ -411,7 +411,7 @@ describe("a card built by both", () => {
     };
     expect(hiddenLane(a)).toBe(false);
     expect(hiddenLane(b)).toBe(true);
-    await user.click(within(run).getByRole("button", { name: "Codex · working", hidden: true }));
+    await user.click(within(run).getByRole("button", { name: "Codex · session open", hidden: true }));
     expect(hiddenLane(a)).toBe(true);
     expect(hiddenLane(b)).toBe(false);
     // Both terminals stay mounted whichever is shown.
@@ -639,7 +639,8 @@ describe("Build with both side by side while building (SP-3)", () => {
     for (const [id, name] of [["a", "Claude"], ["b", "Codex"]] as const) {
       const card = within(section).getByRole("article", { name: `${name}'s build` });
       expect(card.getAttribute("data-ply-build-both-card")).toBe(id);
-      expect(within(card).getByText("Working")).toBeTruthy();
+      // No screen of it was read: nothing says it is at work.
+      expect(within(card).getByText("Session open")).toBeTruthy();
       expect(within(card).getByText("Started 3m ago")).toBeTruthy();
       // Visible: no `hidden: true` here.
       expect(within(card).getByRole("button", { name: "Open this Builder" })).toBeTruthy();
