@@ -817,6 +817,8 @@ fn signal_session(sid: i32, members: &HashMap<i32, Vec<i32>>, signal: libc::c_in
 /// the session itself (`setsid`: tmux, screen, a CLI's own daemon).
 #[cfg(unix)]
 fn end_sessions(units: &[EndingSession], grace: Duration) {
+    #[cfg(test)]
+    tests::GRACES.lock().extend(units.iter().map(|u| (u.sid, grace)));
     let mut sids: Vec<i32> = units.iter().map(|u| u.sid).collect();
     sids.sort_unstable();
     sids.dedup();
@@ -3972,6 +3974,15 @@ mod tests {
     #[cfg(unix)]
     const LEFT_ALONE: Duration = Duration::from_secs(60);
 
+    /// The grace each session was ended with. A clock can't tell the quit's
+    /// from a close's on a Mac that stops for seconds; this can.
+    #[cfg(unix)]
+    pub(super) static GRACES: Mutex<Vec<(i32, Duration)>> = Mutex::new(Vec::new());
+    #[cfg(unix)]
+    fn graces_of(sid: i32) -> Vec<Duration> {
+        GRACES.lock().iter().filter(|(s, _)| *s == sid).map(|(_, g)| *g).collect()
+    }
+
     /// The B walk's ⌘Q: a child that ignores SIGHUP and SIGTERM (as a CLI
     /// still saving its session behaves, for a while) is gone when the quit's
     /// `kill_all` returns — its whole group, the grandchild too.
@@ -3984,6 +3995,7 @@ mod tests {
         let started = Instant::now();
         registry.kill_all();
         assert!(started.elapsed() < LEFT_ALONE / 2, "the quit waited {:?}", started.elapsed());
+        assert_eq!(graces_of(sid), [QUIT_GRACE], "the quit's own grace, not a close's");
         assert!(!left_of(sid, &mut child), "the session outlived the quit");
     }
 
@@ -4020,6 +4032,7 @@ mod tests {
         let started = Instant::now();
         registry.kill_all();
         assert!(started.elapsed() < LEFT_ALONE, "the quit waited {:?}", started.elapsed());
+        assert!(graces_of(sid).contains(&QUIT_GRACE), "the quit's own grace: {:?}", graces_of(sid));
         assert!(!left_of(sid, &mut child), "the closing session outlived the quit");
     }
 
