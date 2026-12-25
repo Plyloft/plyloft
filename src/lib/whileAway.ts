@@ -96,13 +96,28 @@ export function eventsOfHistory(rows: readonly ActivityRow[], a: Absence): AwayE
   });
 }
 
+/** What is read of a card, on a board open here or not (`while_away.rs`). */
+export type AwayCard = {
+  workspaceId: string;
+  id: string;
+  title: string;
+  review?: { status: string; verdict?: string | null; at: number } | null;
+  mergedAt?: number | null;
+};
+export const awayCard = (c: KanbanCard): AwayCard => ({
+  workspaceId: c.workspaceId,
+  id: c.id,
+  title: c.title,
+  review: c.builder?.review,
+  mergedAt: c.pr?.mergedAt,
+});
+
 /** A card's review and its pull request, as the card records them. */
-export function eventsOfCards(cards: readonly KanbanCard[], a: Absence): AwayEvent[] {
+export function eventsOfCards(cards: readonly AwayCard[], a: Absence): AwayEvent[] {
   const out: AwayEvent[] = [];
   for (const c of cards) {
-    if (c.archived) continue;
     const base = { workspaceId: c.workspaceId, title: c.title, target: { kind: "card" as const, cardId: c.id } };
-    const review = c.builder?.review;
+    const { review, mergedAt } = c;
     if (review && within(review.at, a)) {
       const what: AwayKind | null =
         review.status === "failed"
@@ -118,7 +133,7 @@ export function eventsOfCards(cards: readonly KanbanCard[], a: Absence): AwayEve
                   : null;
       if (what) out.push({ ...base, what, at: review.at });
     }
-    if (within(c.pr?.mergedAt, a)) out.push({ ...base, what: "merged", at: c.pr!.mergedAt! });
+    if (within(mergedAt, a)) out.push({ ...base, what: "merged", at: mergedAt });
   }
   return out;
 }

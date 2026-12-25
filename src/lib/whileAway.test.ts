@@ -1,7 +1,7 @@
 // Run: node --experimental-strip-types src/lib/whileAway.test.ts
 import assert from "node:assert/strict";
 import type { ActivityRow, KanbanCard } from "../ipc";
-import { absenceAt, AWAY_MS, awayRows, eventsOfCards, eventsOfHistory, eventsOfSessions, HISTORY_MS, historyCut, savedPresence, SLEPT_MS } from "./whileAway.ts";
+import { awayCard, absenceAt, AWAY_MS, awayRows, eventsOfCards, eventsOfHistory, eventsOfSessions, HISTORY_MS, historyCut, savedPresence, SLEPT_MS } from "./whileAway.ts";
 
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;
@@ -44,7 +44,7 @@ assert.deepEqual(
 
 const card = (over: object) => ({ id: "c", workspaceId: "w", title: "Dark mode", ...over }) as unknown as KanbanCard;
 const review = (over: object) => card({ builder: { review: { status: "done", verdict: "approve", at: NOW - 5, excerpt: "the answer", ...over } } });
-const whatOf = (c: KanbanCard) => eventsOfCards([c], a).map((e) => e.what);
+const whatOf = (c: KanbanCard) => eventsOfCards([awayCard(c)], a).map((e) => e.what);
 assert.deepEqual(whatOf(review({})), ["approved"]);
 assert.deepEqual(whatOf(review({ verdict: "changes_requested" })), ["changes"]);
 assert.deepEqual(whatOf(review({ verdict: "incomplete" })), ["reviewIncomplete"]);
@@ -54,7 +54,6 @@ assert.deepEqual(whatOf(review({ status: "skipped" })), []);
 assert.deepEqual(whatOf(review({ status: "running" })), []);
 assert.deepEqual(whatOf(card({ pr: { state: "merged", mergedAt: NOW - 5 } })), ["merged"]);
 assert.deepEqual(whatOf(card({ pr: { state: "merged" } })), [], "no time: not said");
-assert.deepEqual(whatOf(card({ archived: true, pr: { mergedAt: NOW - 5 } })), []);
 
 const session = (kind: string, since: number | null, question?: string) =>
   eventsOfSessions([{ workspaceId: "w", target: { kind: "tile", tileId: "t" }, title: "T", state: { kind, since, question } as never }], a).map((e) => e.what);

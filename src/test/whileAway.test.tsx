@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WhileAway } from "../components/WhileAway";
 import { SLEPT_MS } from "../lib/whileAway";
-import { LAST_USE_KEY, personHere, resetPresenceForTests, startPresence, useWhileAway } from "../store/presence";
+import { LAST_USE_KEY, LAUNCH_WAIT_MS, personHere, resetPresenceForTests, startPresence, useWhileAway } from "../store/presence";
 import { useKanban } from "../store/kanbanStore";
 import { useTiles } from "../store/tileStore";
 import { useUi } from "../store/uiStore";
@@ -20,7 +20,7 @@ const check = (over: object) => ({
 
 function show(rows: object[], boards: Record<string, object[]> = {}) {
   const r = renderUi(<WhileAway now={T0 + 60 * MIN} visible />, {
-    fixtures: { activity_feed: feed(rows), kanban_load: ((args: { workspaceId: string }) => boards[args.workspaceId] ?? []) as never },
+    fixtures: { activity_feed: feed(rows), while_away_cards: ((args: { workspaceIds: string[] }) => args.workspaceIds.flatMap((id) => boards[id] ?? [])) as never },
   });
   r.tauri.allowUnhandled();
   return r;
@@ -38,7 +38,7 @@ beforeEach(() => {
 
 describe("While you were away", () => {
   it("tells what happened since, a line a card, each opening its place, until dismissed", async () => {
-    const review = { ...boardCard("c1", { title: "Dark mode" }), workspaceId: "b", builder: { review: { status: "done", verdict: "approve", at: T0 + 4 * MIN, excerpt: "ANSWER TEXT" } } };
+    const review = { workspaceId: "b", id: "c1", title: "Dark mode", review: { status: "done", verdict: "approve", at: T0 + 4 * MIN } };
     const r = show([check({}), check({ cardId: "c0", title: "Before", at: T0 - 1 })], { b: [review] });
     act(() => personHere(T0));
     expect(document.body.textContent).not.toContain("While you were away");
@@ -47,9 +47,8 @@ describe("While you were away", () => {
     expect(document.body.textContent).toContain("Checks failed · The Reviewer approved");
     expect(document.body.textContent).toContain("Project b");
     expect(document.body.textContent).not.toContain("Before");
-    expect(document.body.textContent).not.toContain("ANSWER TEXT");
     // Nothing is written but the time.
-    expect(r.tauri.calls.every((c) => ["activity_feed", "kanban_load"].includes(c.cmd))).toBe(true);
+    expect(r.tauri.calls.every((c) => ["activity_feed", "while_away_cards"].includes(c.cmd))).toBe(true);
     await r.user.click(screen.getByRole("button", { name: /Dark mode/ }));
     expect(useUi.getState().selectedCardId.b).toBe("c1");
     await r.user.click(screen.getByRole("button", { name: "Dismiss" }));
@@ -60,7 +59,8 @@ describe("While you were away", () => {
     const held = (id: string, over: object) => ({ id, workspaceId: "b", sessionKey: id, ptyId: "p", text: "PROMPT WORDS", origin: "fix", at: T0 + MIN, ...over });
     act(() => useUnsent.setState({ list: [held("c1", {}), held("c2", { tried: true }), held("c3", { at: T0 - 1 })] as never }));
     const card = (id: string) => ({ ...boardCard(id, { title: `Card ${id}` }), workspaceId: "b", builder: { vendor: "claude" } });
-    show([], { b: ["c1", "c2", "c3"].map(card) });
+    act(() => useKanban.setState({ byWorkspace: { b: { cards: ["c1", "c2", "c3"].map(card), loaded: true } } } as never));
+    show([]);
     act(() => personHere(T0));
     act(() => personHere(T0 + 30 * MIN));
     await waitFor(() => expect(document.body.textContent).toContain("A message wasn't sent"));
@@ -76,7 +76,7 @@ describe("While you were away", () => {
     act(() => personHere(T0 + SLEPT_MS - 1));
     expect(r.tauri.callsOf("activity_feed")).toHaveLength(0);
     act(() => personHere(T0 + 60 * MIN));
-    await waitFor(() => expect(r.tauri.callsOf("kanban_load")).toHaveLength(2));
+    await waitFor(() => expect(r.tauri.callsOf("while_away_cards")).toHaveLength(1));
     expect(useWhileAway.getState().away).toBeNull();
     expect(document.body.textContent).not.toContain("While you were away");
   });
@@ -119,22 +119,55 @@ describe("While you were away", () => {
   });
 
   it("remembers the last use across a launch; an older version's nothing, or garbage, is no absence", async () => {
-    vi.spyOn(Date, "now").mockReturnValue(T0 + 30 * MIN);
+    vi.useFakeTimers({ now: T0 + 30 * MIN });
     for (const old of [null, "what", String(T0 + 90 * MIN)]) {
       resetPresenceForTests();
       if (old == null) localStorage.removeItem(LAST_USE_KEY);
       else localStorage.setItem(LAST_USE_KEY, old);
       const r = show([check({})]);
       act(() => startPresence());
+      await act(async () => void (await vi.advanceTimersByTimeAsync(LAUNCH_WAIT_MS)));
       expect(r.tauri.callsOf("activity_feed")).toHaveLength(0);
       expect(localStorage.getItem(LAST_USE_KEY)).toBe(String(T0 + 30 * MIN));
+      vi.setSystemTime(T0 + 30 * MIN);
       r.unmount();
     }
     resetPresenceForTests();
     localStorage.setItem(LAST_USE_KEY, String(T0));
-    show([check({})]);
+    const r = show([check({})]);
     act(() => startPresence());
-    await waitFor(() => expect(document.body.textContent).toContain("Checks failed"));
-    vi.restoreAllMocks();
+    // The launch comes first; and a quit before the last look loses nothing.
+    expect(r.tauri.callsOf("activity_feed")).toHaveLength(0);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(LAUNCH_WAIT_MS)));
+    expect(document.body.textContent).toContain("Checks failed");
+    act(() => personHere());
+    expect(localStorage.getItem(LAST_USE_KEY)).toBe(String(T0));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(90_000)));
+    expect(Number(localStorage.getItem(LAST_USE_KEY))).toBeGreaterThan(T0 + 30 * MIN);
+    vi.useRealTimers();
+  });
+
+  it("away again before the readings end: it still counts from the first time", async () => {
+    vi.useFakeTimers({ now: T0 });
+    const r = show([]);
+    act(() => personHere(T0));
+    act(() => personHere(T0 + 30 * MIN));
+    act(() => personHere(T0 + 33 * MIN));
+    r.tauri.fixture("activity_feed", feed([check({ at: T0 + 5 * MIN })]));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(20_000)));
+    expect(document.body.textContent).toContain("Checks failed");
+    vi.useRealTimers();
+  });
+
+  it("a clock that paused for a minute and a half is no sleep, later on either", async () => {
+    vi.useFakeTimers({ now: T0 });
+    const r = show([check({})]);
+    act(() => startPresence());
+    vi.setSystemTime(T0 + 60_000);
+    await vi.advanceTimersByTimeAsync(30_000);
+    act(() => personHere(T0 + 150_000));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(r.tauri.callsOf("activity_feed")).toHaveLength(0);
+    vi.useRealTimers();
   });
 });

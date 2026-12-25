@@ -5,10 +5,11 @@
  * storage); the summary itself lives in memory until it is dismissed.
  */
 import { create } from "zustand";
-import { activityFeed, kanbanLoad, type KanbanCard } from "../ipc";
+import { activityFeed } from "../ipc";
 import { cardIdOfSessionKey } from "../lib/buildBoth";
 import {
   absenceAt,
+  awayCard,
   awayRows,
   eventsOfCards,
   eventsOfHistory,
@@ -16,12 +17,14 @@ import {
   historyCut,
   savedPresence,
   SAVE_EVERY_MS,
+  SLEPT_MS,
   TICK_MS,
   type Absence,
   type AwayEvent,
   type AwayRow,
   type AwaySession,
 } from "../lib/whileAway";
+import { whileAwayCards } from "../lib/whileAwayIpc";
 import { mayTellBuilder, useUnsent } from "./unsentStore";
 import { useKanban } from "./kanbanStore";
 import { sessionStatesNow } from "./sessionStates";
@@ -34,6 +37,8 @@ export const LAST_USE_KEY = "ply.lastUse";
  *  screen read after sleep, arrive a little later. Each event carries its
  *  own time, so nothing that happened since the return gets in. */
 export const LOOK_AGAIN_MS = [15_000, 90_000];
+/** At launch the first look waits for the window to have drawn its projects. */
+export const LAUNCH_WAIT_MS = 5_000;
 
 export type Away = Absence & { rows: AwayRow[]; more: boolean };
 export const useWhileAway = create<{ away: Away | null }>(() => ({ away: null }));
@@ -42,6 +47,9 @@ let lastUse: number | null = null;
 let tick: number | null = null;
 let savedAt = 0;
 let seen = false;
+/** The re-readings aren't over: this absence still counts from its start,
+ *  also after a new one, or a quit. */
+let reading = false;
 let current: Absence | null = null;
 let timers: ReturnType<typeof setTimeout>[] = [];
 
@@ -52,6 +60,7 @@ export function awaySeen(): void {
 
 export function dismissAway(): void {
   current = null;
+  reading = false;
   timers.forEach(clearTimeout);
   timers = [];
   useWhileAway.setState({ away: null });
@@ -67,25 +76,36 @@ function save(now: number): void {
 }
 
 /** The person used Plyloft now. */
-export function personHere(now = Date.now()): void {
+export function personHere(now = Date.now(), atLaunch = false): void {
   const absence = absenceAt({ lastUse, tick }, now);
   lastUse = now;
   tick = now;
-  if (absence || now - savedAt >= SAVE_EVERY_MS || now < savedAt) save(now);
-  if (absence) startSummary(absence);
+  if (absence) startSummary(absence, atLaunch);
+  if (!reading && (now - savedAt >= SAVE_EVERY_MS || now < savedAt)) save(now);
 }
 
-function startSummary(absence: Absence): void {
-  const before = useWhileAway.getState().away;
+function startSummary(absence: Absence, atLaunch: boolean): void {
+  const before = reading ? current : seen ? null : useWhileAway.getState().away;
   timers.forEach(clearTimeout);
-  // One nobody looked at yet goes on: its hours are still news.
-  current = before && !seen ? { since: before.since, back: absence.back } : absence;
+  // One nobody looked at yet, or still being read, goes on: its hours are
+  // still news.
+  current = before ? { since: before.since, back: absence.back } : absence;
   seen = false;
+  reading = true;
   const mine = current;
   const sessions = new Map<string, AwayEvent>();
   const look = () => void summarize(mine, sessions);
-  timers = LOOK_AGAIN_MS.map((ms) => setTimeout(look, ms));
-  look();
+  timers = LOOK_AGAIN_MS.map((ms, i) =>
+    setTimeout(() => {
+      if (i === LOOK_AGAIN_MS.length - 1) {
+        reading = false;
+        if (lastUse != null) save(lastUse);
+      }
+      look();
+    }, ms),
+  );
+  if (atLaunch) timers.push(setTimeout(look, LAUNCH_WAIT_MS));
+  else look();
 }
 
 function sessionsNow(): AwaySession[] {
@@ -121,21 +141,25 @@ async function summarize(a: Absence, sessions: Map<string, AwayEvent>): Promise<
   const unsent = useUnsent.getState().list;
   const events: AwayEvent[] = [...sessions.values(), ...eventsOfHistory(feed?.rows ?? [], a)];
   const open = useWorkspaces.getState().workspaces;
-  for (const w of open) {
-    const board = useKanban.getState().byWorkspace[w.id];
-    let cards: readonly KanbanCard[];
-    try {
-      cards = board?.loaded ? board.cards : ((await kanbanLoad(w.id)) ?? []);
-    } catch {
-      continue; // Its Board says why when it is opened.
+  const boards = useKanban.getState().byWorkspace;
+  const cold: string[] = [];
+  for (const { id } of open) {
+    const board = boards[id];
+    if (!board?.loaded) {
+      cold.push(id);
+      continue;
     }
-    events.push(...eventsOfCards(cards, a));
+    events.push(...eventsOfCards(board.cards.filter((c) => !c.archived).map(awayCard), a));
+    // A project with an unsent message has its board read at launch.
     for (const m of unsent) {
-      if (m.workspaceId !== w.id || m.at <= a.since || m.at > a.back) continue;
-      const card = cards.find((c) => c.id === cardIdOfSessionKey(m.sessionKey));
-      if (card && mayTellBuilder(card)) events.push({ workspaceId: w.id, target: { kind: "card", cardId: card.id }, title: card.title, what: m.tried === true || m.why === "failed" ? "unsentMaybe" : "unsent", at: m.at });
+      if (m.workspaceId !== id || m.at <= a.since || m.at > a.back) continue;
+      const card = board.cards.find((c) => c.id === cardIdOfSessionKey(m.sessionKey));
+      if (!card || !mayTellBuilder(card)) continue;
+      const what = m.tried === true || m.why === "failed" ? "unsentMaybe" : "unsent";
+      events.push({ workspaceId: id, target: { kind: "card", cardId: card.id }, title: card.title, what, at: m.at });
     }
   }
+  if (cold.length > 0) events.push(...eventsOfCards((await whileAwayCards(cold, a.since).catch(() => null)) ?? [], a));
   if (current !== a) return;
   const known = new Set(open.map((w) => w.id));
   const rows = awayRows(events.filter((e) => known.has(e.workspaceId)));
@@ -167,7 +191,7 @@ export function startPresence(): void {
   const timer = setInterval(() => {
     const now = Date.now();
     // A jump is left for the person's return to find (`absenceAt`).
-    if (tick == null || now - tick < 2 * TICK_MS || now < tick) tick = now;
+    if (tick == null || now - tick < SLEPT_MS || now < tick) tick = now;
   }, TICK_MS);
   stop = () => {
     for (const e of events) window.removeEventListener(e, here, { capture: true });
@@ -176,7 +200,7 @@ export function startPresence(): void {
     clearInterval(timer);
   };
   // Opening Plyloft is using it.
-  personHere();
+  personHere(Date.now(), true);
 }
 
 export function resetPresenceForTests(): void {

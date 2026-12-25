@@ -10470,7 +10470,7 @@ fn inbox_team_clone(settings: &SettingsStore, config_dir: &Path) -> Option<PathB
 /// disclosure home. Cross-workspace runs/swarms/ships/verify + cost, windowed
 /// 4 weeks. Pure view; no persisted state, no seen markers (it's history, not
 /// notifications). Absorbs the retired SwarmTab grid.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn activity_feed(
     workspaces: State<'_, WorkspaceStore>,
     kanban: State<'_, KanbanStore>,
