@@ -155,6 +155,8 @@ export type InboxItem = {
   session?: { id: string; name: string; open: () => void };
   /** That question, while it waits here. */
   asked?: AskedNow;
+  /** One of its questions left unanswered: said under the row. */
+  left?: boolean;
 };
 
 const DOT_CLASS: Record<InboxItem["dot"], string> = {
@@ -522,6 +524,7 @@ export function InboxPanel() {
   const { waiting, needs, feed, builderWaiting } = useNeedsYou(now);
   const boards = useKanban((s) => s.byWorkspace);
   const asks = useInboxQuestions((s) => s.waiting);
+  const left = useInboxQuestions((s) => s.left);
   const licensed = useTeamAllowed();
   const fixSent = useBuilder((s) => s.fixSent);
   const cleanupPending = useBranchCleanup((s) => s.pending);
@@ -739,14 +742,15 @@ export function InboxPanel() {
     map.needs_you = answerableFirst(
       needsYouOrder(map.needs_you).map((i) => {
         const asked = askedOf(i.session?.id, asks);
-        return asked ? { ...i, asked } : i;
+        if (asked) return { ...i, asked };
+        return i.session && left.some((l) => l.session === i.session?.id) ? { ...i, left: true } : i;
       }),
     );
     // F1 (BI-7): two cards or more Plyloft's quit paused are one row per
     // workspace; it opens the Board, where each card has its Resume.
     map.on_hold = groupPaused(map.on_hold);
     return map;
-  }, [feed, open, waiting, workspaces, boards, licensed, fixSent, cleanupPending, cleanupBusy, presentOf, builderWaiting, merging, runMerge, updating, runUpToDate, areaViews, accountRows, asks]);
+  }, [feed, open, waiting, workspaces, boards, licensed, fixSent, cleanupPending, cleanupBusy, presentOf, builderWaiting, merging, runMerge, updating, runUpToDate, areaViews, accountRows, asks, left]);
 
   // F1: Clear the news takes only the news rows; what needs you stays.
   const newsIds = newsRowIds(feed?.events ?? []);
@@ -759,18 +763,7 @@ export function InboxPanel() {
   const [recentOpen, setRecentOpen] = useState(false);
 
   return (
-    <div
-      className="ux-inbox"
-      data-ply-inbox=""
-      tabIndex={-1}
-      // 1.187.0: a question came or went and the rows moved: a press meant
-      // for what was there before does nothing.
-      onClickCapture={(e) => {
-        if (!pressTooSoon(useInboxQuestions.getState().movedAt, Date.now())) return;
-        e.preventDefault();
-        e.stopPropagation();
-      }}
-    >
+    <div className="ux-inbox" data-ply-inbox="" tabIndex={-1}>
       <InboxQuestionsSaid />
       {/* UX-3.5: the screen header; Refresh sits in the ⋯ (F1: Clear the news
           is News's own). The count lives on the sidebar's Inbox row. */}
@@ -946,7 +939,9 @@ function InboxRow({ item, now }: { item: InboxItem; now: number }) {
       onPress={item.action && !asked ? item.open : undefined}
       action={
         asked ? (
-          <CBtn size="sm" aria-describedby={describedBy} data-ply-rule={item.rule} onClick={() => {
+          <CBtn size="sm" aria-describedby={describedBy} data-ply-rule={item.rule} onClick={(e) => {
+            // The rows moved just now: meant for another question's.
+            if (e.detail !== 0 && pressTooSoon(useInboxQuestions.getState().movedAt, Date.now())) return;
             answerInTheChat(asked);
             session?.open();
           }}>
@@ -974,7 +969,7 @@ function InboxRow({ item, now }: { item: InboxItem; now: number }) {
     </Row>
   );
   if (!asked) {
-    return session ? (
+    return session && item.left ? (
       <>
         {row}
         <LeftUnderRow session={session.id} />

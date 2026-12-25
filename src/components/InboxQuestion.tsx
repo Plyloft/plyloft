@@ -63,7 +63,7 @@ function useStandsStill() {
   useLayoutEffect(moved);
   const tooSoon = () => {
     moved();
-    return pressTooSoon(place.current?.since ?? 0, Date.now());
+    return pressTooSoon(Math.max(place.current?.since ?? 0, useInboxQuestions.getState().movedAt), Date.now());
   };
   /** Other buttons in the same place: as if it had moved. */
   const changed = () => {
@@ -121,7 +121,8 @@ export function InboxQuestion({ asked, name }: { asked: AskedNow; name: string }
       aria-label={questionLabel(name)}
       tabIndex={-1}
       onClickCapture={(e) => {
-        if (!tooSoon()) return;
+        // A key (detail 0) goes where the focus is, wherever that moved.
+        if (e.detail === 0 || !tooSoon()) return;
         e.preventDefault();
         e.stopPropagation();
       }}
@@ -235,9 +236,9 @@ export function LeftUnderRow({ session }: { session: string }) {
 
 /** Below every row: what the person answered in the last minute, as Claude
  *  got it, and the questions that left while their row did too. */
-export function JustAnsweredRows({ rows }: { rows: readonly { session?: { id: string }; asked?: AskedNow }[] }) {
+export function JustAnsweredRows({ rows }: { rows: readonly { session?: { id: string }; left?: boolean }[] }) {
   const answered = useInboxQuestions((s) => s.answered);
-  const left = useInboxQuestions((s) => s.left).filter((l) => !rows.some((r) => !r.asked && r.session?.id === l.session));
+  const left = useInboxQuestions((s) => s.left).filter((l) => !rows.some((r) => r.left && r.session?.id === l.session));
   return (
     <>
       {left.length > 0 && (
