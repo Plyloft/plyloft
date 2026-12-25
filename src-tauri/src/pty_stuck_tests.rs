@@ -278,3 +278,40 @@ fn what_the_person_typed_and_nobody_has_drawn_holds_plyloft_s_words() {
     registry.kill_all();
     let _ = child.wait();
 }
+
+/// Whatever the key, what the program hasn't read may change its box.
+#[test]
+fn any_key_not_read_yet_holds_plyloft_s_words() {
+    let registry = PtyRegistry::default();
+    let (mut child, printed) = started(&registry, "tile", ECHOES);
+    let pid = child.process_id().unwrap() as libc::pid_t;
+    unsafe { libc::kill(pid, libc::SIGSTOP) };
+    // Ctrl-E: no text, no line of its own.
+    types(&registry, "tile", b"\x05");
+    assert_eq!(registry.write("tile", b"later"), Err(crate::pty_io::PTY_BUSY.into()));
+    assert_eq!(registry.write("tile", b"\x1b"), Ok(()));
+    unsafe { libc::kill(pid, libc::SIGCONT) };
+    let until = Instant::now() + Duration::from_secs(5);
+    while registry.write("tile", b"later").is_err() {
+        assert!(Instant::now() < until, "held for ever");
+        thread::sleep(Duration::from_millis(20));
+    }
+    until_printed(&printed, "later");
+    registry.kill_all();
+    let _ = child.wait();
+}
+
+/// With no word on what was read (the terminal is being resized), what is
+/// printed proves nothing.
+#[test]
+fn a_drawing_counts_only_where_the_system_says_it_was_read() {
+    let writer = PtyWriter::from(Box::new(std::io::sink()) as Box<dyn Write + Send>);
+    let input = writer.input();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let done = Box::new(move |result| tx.send(result).unwrap());
+    input.push(b"abc".to_vec(), crate::pty_io::InputKind::Typed, Box::new(|_| {}), done).unwrap();
+    rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    input.drawn();
+    thread::sleep(Duration::from_millis(200));
+    assert!(input.typed_unseen());
+}

@@ -16,6 +16,8 @@ export type BuilderBoxRead = {
   /** The person typed text the screen doesn't show yet (`pty_typed.rs`): the
    *  box isn't known, however empty it looks. */
   typedUnseen?: boolean;
+  /** Its program hasn't read something yet: not known either. */
+  unread?: boolean;
 };
 
 /** Null when the session isn't a live Builder's. */

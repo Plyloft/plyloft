@@ -1130,6 +1130,31 @@ mod live {
         assert!(!log(&rig).contains("resume=1"), "never the old conversation");
     }
 
+    /// Quit after `turn/start` and before Codex confirmed the message: its
+    /// thread may hold it, so Retry goes to a new one.
+    #[cfg(unix)]
+    #[test]
+    fn a_quit_before_codex_confirms_never_sends_the_message_twice() {
+        let mut rig = rig((true, true));
+        card(&rig, "c1");
+        std::fs::write(rig.root.path().join("codex-delay"), "").unwrap();
+        rig.plans.start("ws", "c1", ChatVendor::Claude, "Mind the CSV.", &[]).unwrap();
+        wait_for("the critique's turn", || log(&rig).contains("turn/start"));
+        restart(&mut rig, limits(), (true, true));
+        let paused = rig.plans.latest("ws", "c1").unwrap();
+        assert_eq!(paused.pause.as_ref().map(|p| p.kind), Some(PauseKind::Quit));
+        let old = paused.critic_conversation.as_ref().unwrap();
+        assert!(old.messages.iter().rev().find(|m| m.role == "user").unwrap().source_id.is_none(), "not confirmed");
+        let old = old.session_id.clone().unwrap();
+        assert!(rig.root.path().join("threads").join(&old).exists(), "it could be resumed");
+
+        rig.plans.retry("ws", "c1").unwrap();
+        let done = wait_status(&rig, "c1", ExchangeStatus::AwaitingMember);
+        assert_eq!(done.turns[1].sent, SentKind::Reseed);
+        assert_ne!(done.critic_conversation.as_ref().unwrap().session_id.as_deref(), Some(old.as_str()));
+        assert!(!log(&rig).contains("thread/resume"), "never the old thread");
+    }
+
     /// The same for Codex: `thread/resume` fails into `thread/start`, and
     /// the re-seed goes in place of the retry.
     #[test]
