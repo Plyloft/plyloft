@@ -3,6 +3,7 @@ mod app_nap;
 mod platform;
 mod legacy_install;
 mod microphone;
+mod terminal_reports;
 mod thumbnail;
 mod notification_access;
 mod dictation;

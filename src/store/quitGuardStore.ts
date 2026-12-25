@@ -325,23 +325,25 @@ export const useQuitGuard = create<QuitGuardState>(() => ({ ask: null, hosts: 0 
 let nextId = 1;
 
 /** The Windows close sheet named what would stop and the person chose Quit:
- *  the quit that follows asks only about unsaved files. */
+ *  the quit that follows asks only about unsaved files, and messages that
+ *  sheet didn't count. */
 let workingAcknowledgedUntil = 0;
+let messagesAcknowledged = 0;
 export function acknowledgeWorkingForQuit(now = Date.now()): void {
   workingAcknowledgedUntil = now + 10_000;
+  messagesAcknowledged = messagesNow().messages;
 }
-function takeWorkingAcknowledged(now = Date.now()): boolean {
-  const acknowledged = now < workingAcknowledgedUntil;
-  workingAcknowledgedUntil = 0;
-  return acknowledged;
-}
+const acknowledged = (now = Date.now()) =>
+  now < workingAcknowledgedUntil
+    ? { workingAcknowledged: true, messagesSaid: messagesAcknowledged }
+    : { workingAcknowledged: false, messagesSaid: 0 };
 
 /** Whether a quit now would ask, without taking the close sheet's
  *  acknowledgement (`confirmQuit` takes it). */
 export function peekQuitAsks(now = Date.now(), opts: { unsure?: boolean } = {}): boolean {
   return quitAsks(quitLossNow(opts), {
     askWorking: askWorkingSetting(),
-    workingAcknowledged: now < workingAcknowledgedUntil,
+    ...acknowledged(now),
   });
 }
 
@@ -362,23 +364,29 @@ export function askWorkingSetting(): boolean {
  * Whether it is all right to end Plyloft now. Resolves `true` at once when
  * nothing would be lost, or when no host is mounted (never hold a quit back
  * for a sheet nobody can see). `workingAcknowledged`: the work in flight was
- * already named (the Windows close sheet, the update dialog).
+ * already named (the Windows close sheet, the update dialog). `messagesSaid`:
+ * how many waiting messages it named too.
  */
 export function confirmQuit(
   reason: QuitReason,
-  opts: { workingAcknowledged?: boolean } = {},
+  opts: { workingAcknowledged?: boolean; messagesSaid?: number } = {},
 ): Promise<boolean> {
-  const workingAcknowledged = takeWorkingAcknowledged() || opts.workingAcknowledged === true;
+  const closeSheet = acknowledged();
+  workingAcknowledgedUntil = 0;
+  const said = {
+    workingAcknowledged: closeSheet.workingAcknowledged || opts.workingAcknowledged === true,
+    messagesSaid: Math.max(closeSheet.messagesSaid, opts.messagesSaid ?? 0),
+  };
   // No live Builder: nothing to read, the answer comes at once as before.
-  if (noBuilderScreensToRead()) return askQuit(reason, workingAcknowledged, true);
-  return freshBuilderScreens().then((read) => askQuit(reason, workingAcknowledged, read));
+  if (noBuilderScreensToRead()) return askQuit(reason, said, true);
+  return freshBuilderScreens().then((read) => askQuit(reason, said, read));
 }
 
-function askQuit(reason: QuitReason, workingAcknowledged: boolean, screensRead: boolean): Promise<boolean> {
+function askQuit(reason: QuitReason, said: { workingAcknowledged: boolean; messagesSaid: number }, screensRead: boolean): Promise<boolean> {
   // Review F1: the screens read just now; unread, each session no terminal
   // shows counts as at work, and the sheet asks.
   const loss = quitLossNow({ unsure: !screensRead });
-  const asks = quitAsks(loss, { askWorking: askWorkingSetting(), workingAcknowledged });
+  const asks = quitAsks(loss, { askWorking: askWorkingSetting(), ...said });
   const { hosts, ask } = useQuitGuard.getState();
   if (!asks || hosts === 0) return Promise.resolve(true);
   // QoL 1.168 review: a second ask while the sheet is up (⌘Q over the
@@ -389,7 +397,7 @@ function askQuit(reason: QuitReason, workingAcknowledged: boolean, screensRead: 
   logTilesWhy();
   return new Promise<boolean>((resolve) => {
     useQuitGuard.setState({
-      ask: { id: nextId++, reason, loss, workingAcknowledged, screensRead, resolve },
+      ask: { id: nextId++, reason, loss, workingAcknowledged: said.workingAcknowledged, screensRead, resolve },
     });
   });
 }

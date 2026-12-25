@@ -357,6 +357,19 @@ function skillProposal(over: Partial<ProposalView> = {}): ProposalView {
     observeBuilderTyping(start, "\u001b[200~/compact\u001b[201~\r").correction,
     false,
   );
+  // 1.186.0 (Windows walk): what the terminal says by itself is no word of the
+  // person's: a mouse click, the focus, the cursor's place, a colour's answer.
+  const click = "\u001b[<35;47;16M\u001b[<0;47;16M\u001b[<0;47;16m";
+  for (const report of [click, "\u001b[I\u001b[O", "\u001b[12;40R", "\u001b[M a1", "\u001b]11;rgb:1e1e/1e1e/1e1e\u001b\\"]) {
+    assert.deepEqual(observeBuilderTyping(start, `${report}use ${report}calcTriple\r`).texts, ["use calcTriple"], JSON.stringify(report));
+    assert.deepEqual(observeBuilderTyping(start, `${report}\r`).texts, [], "a click and Return say nothing");
+  }
+  assert.equal(correctionPayload(`${click}use it`), "use it");
+  // A click between the keys of a word, each in its own chunk.
+  let clicked = start;
+  for (const chunk of ["no", click, ", that"]) clicked = observeBuilderTyping(clicked, chunk).state;
+  assert.deepEqual(observeBuilderTyping(clicked, "\r").texts, ["no, that"]);
+
   // A very long paste cannot grow the buffer without bound.
   const long = observeBuilderTyping(start, "x".repeat(20000));
   assert.ok(long.state.typed.length <= 4096);

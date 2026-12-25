@@ -15,6 +15,9 @@ import { useKanban } from "../store/kanbanStore";
 import { useInbox } from "../store/inboxStore";
 import { useUi } from "../store/uiStore";
 import { REORDER_HOLD_MS } from "../lib/workspaceStack";
+import { FREE_BOX } from "./freeBox";
+import { refreshBuilderScreens, setBuilderObserved, useBuilder } from "../store/builderStore";
+import { updateHiddenBuilders } from "../store/sessionStates";
 import type { InboxEvent, InboxFeed, KanbanCard } from "../ipc";
 import { act, nextFrame, renderUi, screen, tauri, within } from "./render";
 
@@ -586,5 +589,84 @@ describe("the stack of other workspaces", () => {
   it("draws nothing with one workspace", async () => {
     await renderWith([ws("a", "alpha", 1)], "a");
     expect(screen.queryByRole("region", { name: "Other workspaces" })).toBeNull();
+  });
+});
+
+// 1.186.0 (Windows walk): the Builder of a card in another project is still, its
+// fixes done. The Inbox said "Claude finished the fixes"; the sidebar, "working".
+describe("a Builder in another project, as the one source says it", () => {
+  const RULE = "─".repeat(40);
+  const BOX = [RULE, "❯", RULE, "  ⏵⏵ auto mode on (shift+tab to cycle)"];
+  const SCREENS = {
+    still: FREE_BOX.claude,
+    working: ["✻ Working… (12s · esc to interrupt)", "", ...BOX],
+    unreadable: ["Some earlier text", "", ...BOX],
+  };
+  const card = {
+    id: "c1",
+    workspaceId: "b",
+    title: "Trip total",
+    columnId: "in_progress",
+    lastRunStatus: "success",
+    worktreePath: "/w/q",
+    builder: {
+      vendor: "claude",
+      ptyId: "pty1",
+      startedAt: 5,
+      snapshots: [{ n: 1, sha: "a", at: 6 }],
+      review: { snapshotN: 1, provider: "codex", degraded: false, status: "done", verdict: "changes_requested", at: 8 },
+    },
+  } as unknown as KanbanCard;
+  const running = { workspaceId: "b", cardId: "c1", title: "Trip total", kind: "card_running", group: "running", seenEligible: false } as const;
+
+  async function shown(rows: string[], events: Partial<InboxEvent>[], attached = false, of: KanbanCard = card) {
+    const at = Date.now() - (rows === SCREENS.working ? 500 : 60_000);
+    tauri().allowUnhandled();
+    tauri().fixture("builder_session_screens", [{ key: "c1", vendor: "claude", exited: false, lastOutputAt: at, contentChangedAt: at, rows }]);
+    act(() => {
+      useBuilder.setState({ ...(attached ? {} : { byCard: {} }), sentAt: {}, submittedAt: {}, doneAt: {}, trustAsking: {}, sessionBlocks: {}, verdictDelivery: { c1: { state: "sent", at: 8, ptyId: "pty1" } } } as never);
+      useKanban.setState({ byWorkspace: { b: { cards: [of], loaded: true } } } as never);
+      useInbox.setState({ feed: feed(events) } as never);
+      useUi.getState().toggleStackExpanded("b", true);
+    });
+    await act(async () => {
+      await refreshBuilderScreens();
+      updateHiddenBuilders();
+    });
+    await renderWith(WS, "a");
+    return stack().textContent ?? "";
+  }
+
+  it.each([["with no row of its own", []], ["with the feed's running row", [running]]])("at its prompt: needs you, never working (%s)", async (_n, events) => {
+    const text = await shown(SCREENS.still, events as Partial<InboxEvent>[]);
+    expect(text).toContain("1 needs you");
+    expect(text).toContain("Trip total");
+    expect(text).not.toMatch(/working/i);
+  });
+
+  // The walk's own case: its card's page stays mounted in the project it left,
+  // and the session's row in the Inbox folds into the card's.
+  it("its terminal still mounted, the fixes done: the Inbox's row, never working", async () => {
+    const at = Date.now() - 60_000;
+    setBuilderObserved("c1", true);
+    try {
+      act(() => useBuilder.setState({ byCard: { c1: { workspaceId: "b", ptyId: "pty1", vendor: "claude", startedAt: 5, lastOutputAt: at, promptBoxIdle: true, turnIdle: true, turnIdleSettled: true, lastSettledScanAt: at, pending: [] } } } as never));
+      const text = await shown(SCREENS.still, [{ workspaceId: "b", cardId: "c1", title: "Trip total" }], true);
+      expect(text).toContain("1 needs you");
+      expect(text).toContain("Claude finished the fixes");
+      expect(text).not.toMatch(/working/i);
+    } finally {
+      setBuilderObserved("c1", false);
+    }
+  });
+
+  it("can't be told: never working", async () => {
+    // As recorded while it builds; and with a review's verdict on it.
+    const building = { ...card, lastRunStatus: "running", builder: { ...card.builder!, review: undefined } } as unknown as KanbanCard;
+    expect(await shown(SCREENS.unreadable, [running], false, building)).not.toMatch(/working/i);
+  });
+
+  it("at work: working", async () => {
+    expect(await shown(SCREENS.working, [running])).toContain("1 working");
   });
 });

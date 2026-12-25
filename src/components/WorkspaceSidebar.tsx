@@ -161,7 +161,7 @@ export function WorkspaceSidebar({ env, onNavigate }: Props) {
         {active && (
           <WorkspaceSection ws={active} mode={mode} go={go} onNavigate={onNavigate} />
         )}
-        <WorkspaceStack now={now} waiting={attention.waiting} onNavigate={onNavigate} />
+        <WorkspaceStack now={now} feed={attention.feed} waiting={attention.waiting} onNavigate={onNavigate} />
       </nav>
       {/* 1.169.0 (C9): Help is a row of its own, at the bottom of the
           navigation above the foot's line — out of the scrolling list, so
@@ -395,8 +395,15 @@ function NavSessions({
             <span className="shell-session-text">
               <span className={`shell-session-name${row.plainShell ? " is-shell" : ""}`}>{row.name}</span>
               <span className="shell-session-state" aria-hidden="true">
-                {row.state}
+                {row.waits ? row.said : row.state}
               </span>
+              {/* 1.186.0: on a line of its own, whole at the sidebar's default
+                  width; the row's name and tooltip say both. */}
+              {row.waits && (
+                <span className="shell-session-state" aria-hidden="true">
+                  {row.waits}
+                </span>
+              )}
             </span>
           ) : (
             <span className={`shell-session-name${row.plainShell ? " is-shell" : ""}`}>

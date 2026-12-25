@@ -595,7 +595,10 @@ export function liveInboxCards(
       // row is the record's, so a waiting Builder's row can fold into it
       // (`foldWaitingIntoCardRows`); `reconcileFeed` leaves such a row as
       // Rust made it.
-      if (presentation.inbox.live || waitingCards.has(`${ws}::${card.id}`)) entries.push({ card, presentation });
+      // 1.186.0: so is one recorded as running whose session isn't at work:
+      // its Running row says "session open".
+      const idle = src.notWorking?.has(card.id) === true && recordInboxGroup(card) === "running";
+      if (presentation.inbox.live || idle || waitingCards.has(`${ws}::${card.id}`)) entries.push({ card, presentation });
     }
     if (entries.length > 0) out.set(ws, entries);
   }

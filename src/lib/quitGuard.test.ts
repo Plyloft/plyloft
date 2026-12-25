@@ -33,6 +33,16 @@ assert.equal(quitAsks(oneSession, { askWorking: true, workingAcknowledged: true 
 // A ship in flight counts.
 assert.equal(quitAsks({ files: [], working: { ...NOTHING_RUNNING, shipping: true } }, ask), true);
 
+// 1.186.0 (Windows walk): messages that wait ask by themselves, whatever the
+// setting about work in progress; not those another sheet already said.
+const oneMessage: QuitLoss = { ...nothing, messages: 1 };
+assert.equal(quitAsks(oneMessage, ask), true);
+assert.equal(quitAsks(oneMessage, { askWorking: false, workingAcknowledged: true }), true);
+assert.equal(quitAsks(oneMessage, { ...ask, messagesSaid: 1 }), false);
+assert.equal(quitAsks({ ...nothing, messages: 2 }, { ...ask, messagesSaid: 1 }), true);
+assert.equal(quitSheetWords(oneMessage, "quit", ask).lede, "Nothing is running, so nothing stops.");
+assert.equal(quitSheetWords(oneMessage, "quit", ask).dontAsk, null);
+
 assert.equal(workingLine(NOTHING_RUNNING), null);
 assert.equal(workingLine({ ...NOTHING_RUNNING, sessions: 1 }), "1 session is working");
 assert.equal(
@@ -195,10 +205,10 @@ console.log("quitGuard.test.ts: ok");
 }
 
 // 1.186.0: with a terminal open the sheet doesn't say nothing stops; the
-// messages that wait are said, and neither makes a quit ask.
+// messages that wait are said. The terminal alone never makes a quit ask.
 const idleShell: QuitLoss = { files: [], working: { ...NOTHING_RUNNING }, terminals: 1, messages: 2 };
 assert.equal(quitSheetWords(idleShell, "quit", ask).lede, "No AI work or checks are running. Commands in your terminals will stop.");
-assert.equal(quitAsks(idleShell, ask), false);
+assert.equal(quitAsks({ ...idleShell, messages: 0 }, ask), false);
 assert.equal(heldMessagesLine(0), null);
 assert.match(heldMessagesLine(1)!, /^1 message from Plyloft hasn't /);
 assert.match(heldMessagesLine(2)!, /^2 messages from Plyloft haven't /);

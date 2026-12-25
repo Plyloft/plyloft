@@ -7,6 +7,9 @@ import { waitingSessions } from "../lib/needsYou";
 import { sessionRows } from "../lib/sessionRows";
 import { turnsEnded } from "../lib/waitingNotify";
 import { refreshBuilderScreens, setBuilderObserved, useBuilder } from "../store/builderStore";
+import { WorkspaceSidebar } from "../components/WorkspaceSidebar";
+import { useWorkspaces } from "../store/workspaceStore";
+import { renderUi } from "./render";
 import { useKanban } from "../store/kanbanStore";
 import { cardLiveFrom, cardLiveSourcesNow } from "../hooks/useCardLive";
 import { laneKey } from "../lib/buildBoth";
@@ -118,6 +121,23 @@ it("with the card closed a message shows on its row, and goes at the next empty 
   await screenIs(ENDED);
   await vi.waitFor(() => expect(tauri().callsOf("pty_write")).toHaveLength(1));
   expect(row()).not.toContain("waiting");
+});
+
+it("the count has a line of its own in the sidebar, and the row's name and tooltip say both", async () => {
+  useBuilder.getState().attach("c1", "ws", "pty1", "claude");
+  tauri().fixture("builder_box_read", boxOf("claude", RUNNING));
+  await screenIs(RUNNING, 500);
+  useBuilder.getState().inject("c1", "[Plyloft] hello");
+  tauri().fixture("drain_status", { draining: false, startedAt: null });
+  useWorkspaces.setState({ workspaces: [{ id: "ws", name: "one", cwd: "/tmp/one", createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null }], activeId: "ws" });
+  renderUi(<WorkspaceSidebar env={null} />);
+  const drawn = document.querySelector<HTMLElement>(".shell-session")!;
+  const lines = [...drawn.querySelectorAll(".shell-session-state")].map((l) => l.textContent);
+  expect(lines).toHaveLength(2);
+  expect(lines[0]).toMatch(/^Claude · working/);
+  expect(lines[1]).toBe("1 message waiting");
+  expect(drawn.getAttribute("aria-label")).toMatch(/1 message waiting$/);
+  expect(drawn.title).toContain("1 message waiting");
 });
 
 describe("a turn already over is no news", () => {

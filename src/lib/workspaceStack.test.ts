@@ -116,6 +116,7 @@ function input(over: Partial<WorkspaceStackInput> & {
     tilesByWorkspace,
     cardsByWorkspace,
     lastActiveAt: over.lastActiveAt,
+    ...(over.builderAtWork ? { builderAtWork: over.builderAtWork } : {}),
     ...(over.presentOf ? { presentOf: over.presentOf } : {}),
     now: NOW,
   };
@@ -282,6 +283,15 @@ test("Builders: waiting from its session, working otherwise; a feed run of the s
     ],
   );
   assert.equal(b.items[2].words, "Working");
+});
+
+test("1.186.0 (Windows walk): a live Builder is listed as working only while its session is at work", () => {
+  const cards = { b: { cards: [{ id: "k1", title: "one", builder: { ptyId: "p1" } }, { id: "k2", title: "two", builder: { ptyId: "p2" } }] } };
+  const [b] = workspaceStack(
+    input({ workspaces: WS, activeId: "a", cardsByWorkspace: cards, waiting: [], builderAtWork: (id) => id === "k2" }),
+  );
+  assert.deepEqual(b.items.map((i) => i.name), ["Card · two"]);
+  assert.equal(b.working, 1);
 });
 
 test("a cold workspace shows its running agent runs from the feed; a run with its own tile is not listed twice", () => {

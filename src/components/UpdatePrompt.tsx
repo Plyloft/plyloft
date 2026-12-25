@@ -5,7 +5,7 @@ import { error as logError, info as logInfo } from "@tauri-apps/plugin-log";
 import { useKanban } from "../store/kanbanStore";
 import { useTiles } from "../store/tileStore";
 import { builderScreensReadFailing, freshBuilderScreens, useBuilder } from "../store/builderStore";
-import { heldLineNow } from "../store/dueMessages";
+import { heldLineNow, messagesNow } from "../store/dueMessages";
 import { useAgents } from "../store/agentStore";
 import { useSwarms } from "../store/swarmStore";
 import { useVerify } from "../store/verifyStore";
@@ -84,6 +84,9 @@ async function notifyNative(version: string): Promise<void> {
 // shared — this component runs the checks and draws the dialog, and the
 // sidebar's status row ("Ply X is available · Install") reads the same state.
 let sharedFlow: UpdateFlow | null = null;
+/** 1.186.0: the waiting messages the update's sheets have named: only more of
+ *  them ask again. */
+let messagesSaid = 0;
 
 
 export function updateFlow(): UpdateFlow {
@@ -96,7 +99,7 @@ export function updateFlow(): UpdateFlow {
       // downloaded are asked about again before the install — on Windows the
       // installer ends Plyloft itself, so nothing after it would ask. Cancel
       // keeps the download: "Update ready — restart when you're done".
-      beforeInstall: () => confirmQuit("update", { workingAcknowledged: true }),
+      beforeInstall: () => confirmQuit("update", { workingAcknowledged: true, messagesSaid }),
       log: updateLog,
       notify: (version) => void notifyNative(version),
     });
@@ -465,14 +468,17 @@ export function UpdatePromptView() {
       body={
         state.kind === "confirming" ? updateConfirmBody(workingNow(), open, heldLineNow()) : null
       }
-      onConfirm={() =>
+      onConfirm={() => {
+        if (state.kind === "confirming") messagesSaid = messagesNow().messages;
         // QoL 1.168 S1-2: the quit sheet first, when something would be lost
         // (a ready update asks in `beforeInstall`).
-        state.kind === "ready"
-          ? void flow.confirmInstall()
-          : void confirmQuit("update").then((ok) => (ok ? flow.confirmInstall() : undefined))
-      }
-      onWhenDone={() => flow.installWhenIdle()}
+        if (state.kind === "ready") void flow.confirmInstall();
+        else void confirmQuit("update", { messagesSaid }).then((ok) => (ok ? flow.confirmInstall() : undefined));
+      }}
+      onWhenDone={() => {
+        if (state.kind === "confirming") messagesSaid = messagesNow().messages;
+        flow.installWhenIdle();
+      }}
       onRetry={() => void flow.retry()}
       onLater={() => flow.later()}
     />

@@ -69,26 +69,6 @@ function sameWaiting(a: BuilderWaitingByCard, b: BuilderWaitingByCard): boolean 
   });
 }
 
-/** P-A: the shown feed, reconciled with the loaded cards' presentations. */
-export function useReconciledFeed(waiting: readonly WaitingSession[]): InboxFeed | null {
-  const feed = useShownFeed();
-  const sources = useCardLiveSources();
-  // UX P-B Mac walk 2: the cards presented with the same live sessions.
-  const builderWaiting = useStableLiveWaiting(sources.builderWaiting, waiting);
-  const loaded = useMemo(() => liveInboxCards(sourcesWithLiveWaiting(sources, builderWaiting)), [sources, builderWaiting]);
-  const waitingKey = waitingCardKeys(waiting).join("\n");
-  return useMemo(
-    () =>
-      reconcileFeed({
-        feed,
-        loaded,
-        waitingCards: new Set(waitingKey ? waitingKey.split("\n") : []),
-        checks: (key) => checksIn(sources, key),
-      }),
-    [feed, loaded, waitingKey, sources],
-  );
-}
-
 /**
  * UX-4.4: the one attention signal (`lib/needsYou.ts`), read from the live
  * stores. `now` comes from the caller's ticker — a session starts waiting
@@ -159,6 +139,7 @@ export function useNeedsYou(now: number): NeedsYou {
       loaded: liveCards,
       waitingCards: new Set(waitingCardKeys(live)),
       checks: (key) => checksIn(sources, key),
+      notWorking: sources.notWorking,
     });
     // UX P-B Mac walk 1: one card, one row — a waiting Builder's row folds
     // into its card's row when the card speaks for itself.
