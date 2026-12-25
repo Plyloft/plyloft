@@ -105,6 +105,8 @@ export type WaitingTileInput = AttentionTile & {
   readiness?: Readiness;
   /** When the member last submitted a line (`tileStore.markSubmitted`). */
   submittedAt?: number;
+  /** 1.187.0: its question waits in the Inbox since then. */
+  askedInInboxAt?: number;
 };
 
 /**
@@ -171,6 +173,8 @@ export type WaitingBuilderInput = {
   /** The PTY this runtime was attached to — checked against the card's
    *  live session (`liveSessionPty`). */
   ptyId?: string;
+  /** 1.187.0: its question waits in the Inbox since then. */
+  askedInInboxAt?: number;
 };
 
 /**
@@ -292,7 +296,11 @@ export function waitingSessions(input: {
     });
   }
   const trust = input.trustAsking ?? {};
+  // 1.187.0: Claude asks a question only once past those: one that waits in
+  // the Inbox makes an earlier mark an old one.
+  const asked = (key: string) => input.builders[key]?.askedInInboxAt != null;
   for (const [key, q] of Object.entries(trust)) {
+    if (asked(key)) continue;
     const card = cardIdOfSessionKey(key);
     const lane = parseLaneKey(key)?.lane;
     out.push({
@@ -308,7 +316,7 @@ export function waitingSessions(input: {
   }
   const blocks = input.sessionBlocks ?? {};
   for (const [key, q] of Object.entries(blocks)) {
-    if (trust[key]) continue;
+    if (trust[key] || asked(key)) continue;
     const card = cardIdOfSessionKey(key);
     const lane = parseLaneKey(key)?.lane;
     out.push({
@@ -324,7 +332,7 @@ export function waitingSessions(input: {
     });
   }
   for (const [cardId, b] of Object.entries(input.builders)) {
-    if (trust[cardId] || blocks[cardId]) continue;
+    if ((trust[cardId] || blocks[cardId]) && !asked(cardId)) continue;
     // PR #347 walk: a closed or ended session is not waiting.
     if (input.card && builderSessionGone(cardId, b, input.card, input.loaded)) continue;
     const a = deriveTileAttention(
@@ -387,7 +395,7 @@ export function waitingSessions(input: {
       workspaceId: b.workspaceId,
       agent: b.vendor === "codex" ? "Codex" : "Claude",
       where: input.cardTitle(b.workspaceId, card) ?? "a card's session",
-      since: b.lastOutputAt ?? b.startedAt,
+      since: b.askedInInboxAt ?? b.lastOutputAt ?? b.startedAt,
       target: lane ? { kind: "card", cardId: card, lane } : { kind: "card", cardId: card },
       session: state,
       vendor: b.vendor,
@@ -412,7 +420,7 @@ export function waitingSessions(input: {
         workspaceId,
         agent: t.kind === "claude" ? "Claude" : "Codex",
         where: t.label,
-        since: t.sessionIdleSince ?? t.lastOutputAt ?? t.startedAt,
+        since: t.askedInInboxAt ?? t.sessionIdleSince ?? t.lastOutputAt ?? t.startedAt,
         target: { kind: "tile", tileId: t.id },
         // P3: the trust question and the usage limit in their own words.
         ...(t.question === "trust"

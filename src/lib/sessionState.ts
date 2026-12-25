@@ -35,6 +35,9 @@ export type SessionFactsNow = {
   submittedAt?: number | null;
   /** The backend reads it stopped at one of these (`builder_session_blocks`). */
   block?: Exclude<SessionQuestion, "choice"> | null;
+  /** Its own question waits in the Inbox since then: Claude handed it over
+   *  before drawing it, so no screen shows it. */
+  asked?: number | null;
   /** Finish and check saved its work and nothing was sent since. */
   saved?: boolean;
 };
@@ -45,6 +48,7 @@ const settled = (state: SessionState, facts: SessionFactsNow): SessionState =>
 /** A Builder whose terminal is on screen here, from that terminal's scans. */
 export function shownBuilderState(live: LiveSession, facts: SessionFactsNow, now: number): SessionState {
   const last = live.lastOutputAt ?? live.startedAt;
+  if (facts.asked != null) return { kind: "asks", since: facts.asked, question: "choice" };
   if (facts.block) return { kind: "asks", since: last, question: facts.block };
   const attention = deriveTileAttention({ ...live, kind: live.vendor, status: "running" }, now);
   const over: SessionState = { kind: "yourTurn", since: live.turnIdleAt ?? last };
@@ -102,6 +106,7 @@ export function hiddenBuilderState(
   notKnown = false,
 ): SessionState | null {
   if (screen?.exited) return null;
+  if (facts.asked != null) return { kind: "asks", since: facts.asked, question: "choice" };
   if (facts.block) return { kind: "asks", since: screen?.lastOutputAt ?? null, question: facts.block };
   if (!screen) return { kind: "unknown", since: null };
   const seen = offScreenState(screen, now);

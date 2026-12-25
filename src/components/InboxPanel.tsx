@@ -69,6 +69,11 @@ import { ModeHeader } from "./ModeHeader";
 import { CBtn, Callout, Group, Icon, MoreMenu, Page, PChip, Row, Section } from "./ux";
 import { ReopenAllOffer } from "./ReopenAllOffer";
 import { WhileAway } from "./WhileAway";
+import { ANSWER_IN_THE_CHAT, InboxQuestion, InboxQuestionsSaid, JustAnsweredRows, LeftUnderRow } from "./InboxQuestion";
+import { answerableFirst, pressTooSoon, shownOfGroup } from "../lib/inboxAnswer";
+import type { AskedNow } from "../lib/inboxQuestionsIpc";
+import { useInboxQuestions } from "../store/askedInInbox";
+import { answerInTheChat, askedOf } from "../store/inboxQuestions";
 import { RecentMessagesSheet } from "./RecentMessagesSheet";
 import { linkDidNotOpen } from "../lib/linkToast";
 import { MERGE_STILL_RUNNING, pressOnce, prMergePressKey, sayStillRunning } from "../lib/pressOnce";
@@ -145,6 +150,11 @@ export type InboxItem = {
   cards?: number;
   seen: boolean;
   open: () => void;
+  /** 1.187.0: the session the row is about, for its question to answer
+   *  here, and the way to its chat. */
+  session?: { id: string; name: string; open: () => void };
+  /** That question, while it waits here. */
+  asked?: AskedNow;
 };
 
 const DOT_CLASS: Record<InboxItem["dot"], string> = {
@@ -200,6 +210,7 @@ function waitingItem(s: WaitingSession, workspaceName: string, limitAccountName:
     // (`attentionCounts`).
     seen: s.muted != null,
     open: () => openWaitingSession(s),
+    ...(!s.connect && !s.lost && s.question == null ? { session: { id: s.id, name: s.where, open: () => openWaitingSession(s) } } : {}),
   };
 }
 
@@ -510,6 +521,7 @@ export function InboxPanel() {
   // (`lib/inboxReconcile.ts`), the one the counts read too.
   const { waiting, needs, feed, builderWaiting } = useNeedsYou(now);
   const boards = useKanban((s) => s.byWorkspace);
+  const asks = useInboxQuestions((s) => s.waiting);
   const licensed = useTeamAllowed();
   const fixSent = useBuilder((s) => s.fixSent);
   const cleanupPending = useBranchCleanup((s) => s.pending);
@@ -706,16 +718,35 @@ export function InboxPanel() {
         group === "needs_you" && asking?.state === "question" && asking.releaseAt == null
           ? withCardQuestion(item.detail, `builder:${asking.lane ? laneKey(card.id, asking.lane) : card.id}`)
           : item.detail;
-      map[group].push({ ...item, ...paused, detail, workspaceName: chipOf(item, ev.workspaceId, card), rule: p.rule, dot: cardDot(p) });
+      const session = asking
+        ? {
+            session: {
+              id: `builder:${asking.lane ? laneKey(card.id, asking.lane) : card.id}`,
+              name: card.title,
+              open: () =>
+                openWaitingSession({
+                  workspaceId: ev.workspaceId,
+                  target: { kind: "card", cardId: card.id, ...(asking.lane ? { lane: asking.lane } : {}) },
+                }),
+            },
+          }
+        : {};
+      map[group].push({ ...item, ...paused, ...session, detail, workspaceName: chipOf(item, ev.workspaceId, card), rule: p.rule, dot: cardDot(p) });
     }
     // F1 (BI-10): a failure comes first in Needs you (stable otherwise).
     // A5 (scene 1): then Merge, then Ship it — the order says where to start.
-    map.needs_you = needsYouOrder(map.needs_you);
+    // 1.187.0: before them, the questions to answer here.
+    map.needs_you = answerableFirst(
+      needsYouOrder(map.needs_you).map((i) => {
+        const asked = askedOf(i.session?.id, asks);
+        return asked ? { ...i, asked } : i;
+      }),
+    );
     // F1 (BI-7): two cards or more Plyloft's quit paused are one row per
     // workspace; it opens the Board, where each card has its Resume.
     map.on_hold = groupPaused(map.on_hold);
     return map;
-  }, [feed, open, waiting, workspaces, boards, licensed, fixSent, cleanupPending, cleanupBusy, presentOf, builderWaiting, merging, runMerge, updating, runUpToDate, areaViews, accountRows]);
+  }, [feed, open, waiting, workspaces, boards, licensed, fixSent, cleanupPending, cleanupBusy, presentOf, builderWaiting, merging, runMerge, updating, runUpToDate, areaViews, accountRows, asks]);
 
   // F1: Clear the news takes only the news rows; what needs you stays.
   const newsIds = newsRowIds(feed?.events ?? []);
@@ -728,7 +759,19 @@ export function InboxPanel() {
   const [recentOpen, setRecentOpen] = useState(false);
 
   return (
-    <div className="ux-inbox">
+    <div
+      className="ux-inbox"
+      data-ply-inbox=""
+      tabIndex={-1}
+      // 1.187.0: a question came or went and the rows moved: a press meant
+      // for what was there before does nothing.
+      onClickCapture={(e) => {
+        if (!pressTooSoon(useInboxQuestions.getState().movedAt, Date.now())) return;
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+    >
+      <InboxQuestionsSaid />
       {/* UX-3.5: the screen header; Refresh sits in the ⋯ (F1: Clear the news
           is News's own). The count lives on the sidebar's Inbox row. */}
       <ModeHeader
@@ -804,6 +847,8 @@ export function InboxPanel() {
             }
           />
         ))}
+        {/* Last, so that it pushes no row down under the pointer. */}
+        <JustAnsweredRows rows={groups.needs_you} />
         {shipped > 0 && activeId && (
           <CBtn
             tone="quiet"
@@ -838,7 +883,7 @@ function InboxGroupSection({
 }) {
   const [all, setAll] = useState(false);
   if (items.length === 0) return null;
-  const shown = all ? items : items.slice(0, INBOX_GROUP_CAP);
+  const shown = shownOfGroup(items, all);
   return (
     <Section title={label} count={count} countInline action={action}>
       <Group label={label}>
@@ -846,7 +891,7 @@ function InboxGroupSection({
           <InboxRow key={item.id} item={item} now={now} />
         ))}
       </Group>
-      {items.length > INBOX_GROUP_CAP && (
+      {items.length > INBOX_GROUP_CAP && shownOfGroup(items, false).length < items.length && (
         <CBtn tone="quiet" size="sm" className="ux-inbox-more" onClick={() => setAll(!all)}>
           {all ? "Show fewer" : `Show all ${items.length}`}
         </CBtn>
@@ -866,6 +911,9 @@ function InboxRow({ item, now }: { item: InboxItem; now: number }) {
   // N19: the detail shows up to two lines; its full text is its tooltip and
   // describes the row's buttons, so a clamped sentence is never lost.
   const detailId = useId();
+  // 1.187.0: Claude's own question, to answer here; the row's one press then
+  // gives it back to the chat.
+  const { asked, session } = item;
   const describedBy = item.detail ? detailId : undefined;
   const moreItems = [
     ...(item.more ?? []).map((m) => ({ label: m.label, onSelect: m.act })),
@@ -878,7 +926,7 @@ function InboxRow({ item, now }: { item: InboxItem; now: number }) {
       <span className="ux-inbox-title">{item.title}</span>
     </span>
   );
-  return (
+  const row = (
     <Row
       kind="item"
       muted={item.seen}
@@ -895,9 +943,16 @@ function InboxRow({ item, now }: { item: InboxItem; now: number }) {
         ) : undefined
       }
       onOpen={item.action ? undefined : item.open}
-      onPress={item.action ? item.open : undefined}
+      onPress={item.action && !asked ? item.open : undefined}
       action={
-        item.action ? (
+        asked ? (
+          <CBtn size="sm" aria-describedby={describedBy} data-ply-rule={item.rule} onClick={() => {
+            answerInTheChat(asked);
+            session?.open();
+          }}>
+            {ANSWER_IN_THE_CHAT}
+          </CBtn>
+        ) : item.action ? (
           <CBtn
             size="sm"
             disabled={item.busy}
@@ -917,5 +972,21 @@ function InboxRow({ item, now }: { item: InboxItem; now: number }) {
     >
       <span className="ux-inbox-when">{item.opened ? prOpenedWords(item.at, now) : inboxWhen(item.at, now)}</span>
     </Row>
+  );
+  if (!asked) {
+    return session ? (
+      <>
+        {row}
+        <LeftUnderRow session={session.id} />
+      </>
+    ) : (
+      row
+    );
+  }
+  return (
+    <>
+      {row}
+      <InboxQuestion key={asked.id} asked={asked} name={session?.name ?? item.title} />
+    </>
   );
 }

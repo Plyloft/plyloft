@@ -67,6 +67,7 @@ mod history_search;
 mod inbox;
 mod inbox_eligibility;
 mod inbox_gui_proof;
+mod inbox_questions;
 #[cfg(test)]
 mod inbox_eligibility_ipc_tests;
 mod instruction_files;
@@ -1342,6 +1343,16 @@ pub fn run() {
             ai_accounts::init(&config_dir);
             // Which chats Connect had linked, offered again, never applied.
             app.state::<pty::PtyRegistry>().connect.open_teams(&config_dir);
+            // Claude's own questions in the Inbox, only while the setting is on.
+            {
+                let (settings, window) = (app.handle().clone(), app.handle().clone());
+                app.state::<pty::PtyRegistry>().inbox_questions.wire(
+                    move || settings.try_state::<settings::SettingsStore>().is_some_and(|s| s.answer_questions_in_inbox()),
+                    move || {
+                        let _ = window.emit(inbox_questions::CHANGED, ());
+                    },
+                );
+            }
             // A card's chat: its sessions, killed on quit (`run_exit_cleanup`)
             // and when their card is deleted; idle ones suspended.
             {
@@ -2308,6 +2319,10 @@ pub fn run() {
             chat::chat_attachment_remove,
             compare::compare_tile_answer,
             connect::connect_control,
+            inbox_questions::inbox_questions_list,
+            inbox_questions::inbox_question_answer,
+            inbox_questions::inbox_question_release,
+            inbox_questions::inbox_questions_without_effect,
             connect::facts::connect_team_facts,
             connect::proposals::connect_cards_create,
             compare::compare_prepare_paste,

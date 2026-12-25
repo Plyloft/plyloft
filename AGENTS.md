@@ -85,6 +85,14 @@ touching live state; an implementation request does not authorize resetting it.
   logged, never persisted. With two pairs, the shortcut and every write act on the
   pair the member is in, and *Include my question* adds only the member's
   own words from the same in-memory read, never logged or persisted.
+- The one exception to "Plyloft answers no screen of an AI" (owner,
+  2026-12-25, 1.187.0, `inbox_questions`, off by default): it may hand Claude
+  the answer the person chose to Claude's own multiple-choice question
+  (`AskUserQuestion`), through Claude Code's documented hook, to the exact
+  session and question that asked. Never a key pressed or the screen read for
+  it, never a default, suggested or completed answer; permissions, plans,
+  folder trust and sign-ins stay in the chat; in doubt, and as soon as the
+  person looks at that chat, the question goes back to it.
 - Connect in Terminals keeps its graph and requests in memory, scoped to a
   workspace. Keep Compare manual. Connect never writes to the PTY or answers
   CLI prompts. Reviews cannot grant tool permissions. See the [runtime

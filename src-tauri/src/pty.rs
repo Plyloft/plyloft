@@ -626,6 +626,8 @@ fn await_stream_drained(drained_rx: &std::sync::mpsc::Receiver<()>) {
 #[derive(Default)]
 pub struct PtyRegistry {
     pub(crate) connect: crate::connect::Hub,
+    /// 1.187.0: Claude's own questions waiting for an answer in the Inbox.
+    pub(crate) inbox_questions: crate::inbox_questions::Hub,
     #[cfg(target_os = "macos")]
     pub(crate) compatibility: crate::connect::compatibility::Proofs,
     /// Shared with a collected session's wait ([`CollectRun`]), which may
@@ -1493,6 +1495,7 @@ impl PtyRegistry {
         if self.sessions.lock().contains_key(&id) {
             return Err(crate::pty_tile_id::PTY_ID_IN_USE.into());
         }
+        let (args, mut asks) = self.with_inbox_questions(&id, cmd, args, &intent);
         if try_target.is_some() && intent.execution_kind != crate::coordination::ExecutionKind::ShellTile {
             return Err("a Try session is a shell tile".into());
         }
@@ -1657,6 +1660,9 @@ impl PtyRegistry {
         if let Some(binding) = connect.as_mut() {
             binding.start(process_id);
         }
+        if let Some(asks) = asks.as_mut() {
+            asks.start(process_id);
+        }
         self.note_account(&id, account.as_deref(), claude_cwd, &reaped);
         if let Some(dir) = shell_tile_cwd {
             self.shell_tile_cwds.lock().insert(id.clone(), dir);
@@ -1699,6 +1705,7 @@ impl PtyRegistry {
                 // From here the pid is no longer the child's to signal.
                 reaped.store(true, Ordering::SeqCst);
                 drop(connect);
+                drop(asks);
                 // #378 (P3-b): a tile whose process ended keeps no folder busy.
                 tile_cwds.lock().remove(&id);
                 try_sessions.lock().remove(&id);
@@ -2220,6 +2227,21 @@ impl PtyRegistry {
         self.closed.load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// 1.187.0: Claude's settings for this session with the hook that hands
+    /// its questions to the Inbox, only while the setting is on; `args`
+    /// unchanged otherwise (`inbox_questions`).
+    fn with_inbox_questions(
+        &self,
+        id: &str,
+        cmd: &str,
+        mut args: Vec<String>,
+        intent: &crate::coordination::SpawnIntent,
+    ) -> (Vec<String>, Option<crate::inbox_questions::Launch>) {
+        let version = shell_env::get().claude_version.clone();
+        let asks = crate::inbox_questions::Launch::prepare(&self.inbox_questions, id, cmd, intent, version.as_deref(), &mut args);
+        (args, asks)
+    }
+
     /// Quit only (the exit cleanup: `RunEvent::ExitRequested` or `Exit`): kills every session and closes
     /// the registry for good — every later spawn fails. Never call it to
     /// stop sessions while Ply keeps running; use `kill` per session.
@@ -2227,6 +2249,7 @@ impl PtyRegistry {
         // Spawns under way register first; later ones see `closed`.
         let _spawning = self.spawn_gate.write();
         self.connect.shutdown();
+        self.inbox_questions.shutdown();
         #[cfg(target_os = "macos")]
         self.compatibility.shutdown();
         let mut guard = self.sessions.lock();
@@ -2371,6 +2394,8 @@ impl PtyRegistry {
         // settings; and the folder a Put back looks for live sessions in.
         let args = crate::claude_theme::account_session_args(cmd, args, &intent);
         let claude_cwd = claude_session_cwd(&intent, cwd.as_deref().map(std::path::PathBuf::from));
+        let id = Uuid::new_v4().to_string();
+        let (args, mut asks) = self.with_inbox_questions(&id, cmd, args, &intent);
         // 1.180.1: see spawn_tile.
         let _starting = self.share_ahead(&intent, claude_cwd.as_deref(), Some(&app));
         let pty_system = pty_system();
@@ -2406,7 +2431,6 @@ impl PtyRegistry {
         let managed: Vec<(String, String)> = injection.env.iter().cloned().chain(account_vars).collect();
         session_env(&mut command, &env.path, true, &ports, &managed);
 
-        let id = Uuid::new_v4().to_string();
         let mut reservation = self.begin_coordination(intent)?;
         // GH #124: held from before the child exists until it is
         // registered, so `kill_all` either waits for it and kills it, or it
@@ -2473,6 +2497,9 @@ impl PtyRegistry {
             Self::fail_coordination(&mut reservation, &error);
             return Err(error);
         }
+        if let Some(asks) = asks.as_mut() {
+            asks.start(process_id);
+        }
         self.note_account(&id, account.as_deref(), claude_cwd, &reaped);
         drop(spawning);
         let tracking = match reservation.take() {
@@ -2505,6 +2532,7 @@ impl PtyRegistry {
                 let exit = child.wait();
                 // From here the pid is no longer the child's to signal.
                 reaped.store(true, Ordering::SeqCst);
+                drop(asks);
                 let code = exit.ok().map(|s| s.exit_code() as i32);
                 await_stream_drained(&drained_rx);
                 drop(codex_home);

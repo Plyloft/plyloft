@@ -54,6 +54,41 @@ export function CheckRow({
 }
 
 /**
+ * 1.187.0: one of the choices of a question somebody asked (Claude's, in the
+ * Inbox), drawn as CheckRow: picked one (`radio`) or more (`checkbox`) at a
+ * time. Never picked beforehand; picking sends nothing.
+ */
+export function ChoiceRow({
+  kind,
+  name,
+  checked = false,
+  onPick,
+  hint,
+  children,
+}: {
+  kind: "radio" | "checkbox";
+  /** The radio's group. */
+  name?: string;
+  checked?: boolean;
+  onPick: (next: boolean) => void;
+  hint?: string;
+  children: ReactNode;
+}) {
+  const words = (
+    <span className="ux-check-row-body">
+      <span>{children}</span>
+      {hint && <span className="ux-check-row-hint">{hint}</span>}
+    </span>
+  );
+  return (
+    <label className="ux-check-row">
+      <input type={kind} className="ux-checkbox" name={name} checked={checked} onChange={(e) => onPick(e.target.checked)} />
+      {words}
+    </label>
+  );
+}
+
+/**
  * SL-3: one remembered choice beside the action it changes ("Merge when
  * checks pass" beside Ship as a PR) — a checkbox and its words on one line,
  * no hairline. A hint says what it does, under it, when there is one.

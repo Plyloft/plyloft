@@ -1,0 +1,289 @@
+/**
+ * 1.187.0: Claude's own multiple-choice questions that wait in the Inbox
+ * (`inbox_questions/mod.rs`; off unless the person turned it on). In memory
+ * only: the texts are never saved, logged or put in a notification.
+ *
+ * While one waits its session "asks", wherever its state is read: the tile
+ * and the Builder's runtime carry `askedInInboxAt`, over what their screen
+ * says (Claude draws only that it waits).
+ */
+import { cardIdOfSessionKey, laneKey } from "../lib/buildBoth";
+import { builderWaitingKey } from "../lib/builderWaiting";
+import { answerWords, isAnswered, looksAlike, NOT_WAITING, WENT_BACK } from "../lib/inboxAnswer";
+import { liveSessionPty } from "../lib/needsYou";
+import { isMac } from "../lib/platform";
+import {
+  inboxQuestionAnswer,
+  inboxQuestionRelease,
+  inboxQuestionsList,
+  onInboxQuestionsChanged,
+  type AskedNow,
+  type GivenAnswer,
+} from "../lib/inboxQuestionsIpc";
+import { useInboxQuestions, type JustAnswered } from "./askedInInbox";
+import { useBuilder, useBuilderScreensRead } from "./builderStore";
+import { useBuilderWaiting } from "./builderWaitingStore";
+import { useKanban } from "./kanbanStore";
+import { lookedAt } from "./lookedAt";
+import { needsYouNow } from "./needsYouNow";
+import { updateHiddenBuilders } from "./sessionStates";
+import { useTiles } from "./tileStore";
+import { useUi } from "./uiStore";
+import { useWorkspaces } from "./workspaceStore";
+
+/** How long the Inbox says what was answered, or that a question left. */
+export const ANSWERED_SHOWN_MS = 60_000;
+const LEFT_KEPT = 20;
+
+/** The PTY of an Inbox row's session: `tile:<id>`, `builder:<session key>`. */
+export function ptyOfSession(session: string): string | null {
+  if (session.startsWith("tile:")) {
+    const id = session.slice("tile:".length);
+    for (const board of Object.values(useTiles.getState().byWorkspace)) {
+      const tile = board?.tiles.find((t) => t.id === id);
+      if (tile) return tile.ptyId ?? null;
+    }
+    return null;
+  }
+  if (!session.startsWith("builder:")) return null;
+  const key = session.slice("builder:".length);
+  const card = cardIdOfSessionKey(key);
+  for (const board of Object.values(useKanban.getState().byWorkspace)) {
+    const found = board?.cards.find((c) => c.id === card);
+    if (found) return liveSessionPty(found, key);
+  }
+  return useBuilder.getState().byCard[key]?.ptyId ?? null;
+}
+
+/** The question this session waits with in the Inbox, the oldest first. */
+export function askedOf(session: string | undefined, waiting: readonly AskedNow[]): AskedNow | null {
+  if (!session || waiting.length === 0) return null;
+  const pty = ptyOfSession(session);
+  return (pty && waiting.find((q) => q.ptyId === pty)) || null;
+}
+
+type Place = { session: string; name: string };
+/** The row each waiting question was last drawn on, by its id. */
+const placeOf = new Map<string, Place>();
+/** Given back already; the backend may still list it for a moment. */
+const givenBack = new Set<string>();
+/** On its way to Claude: `answerInInbox` says how it ended. */
+const sending = new Set<string>();
+
+/** The sessions the Inbox draws a row for, by their PTY: the rows really on
+ *  the page (`needsYouNow`), a card's own row included. */
+function drawnPlaces(now: number): Map<string, Place> {
+  const out = new Map<string, Place>();
+  const add = (session: string, name: string) => {
+    const pty = ptyOfSession(session);
+    if (pty) out.set(pty, { session, name });
+  };
+  const { rows, feed } = needsYouNow(now);
+  const boards = useKanban.getState().byWorkspace;
+  const asking = useBuilderWaiting.getState().byCard;
+  for (const e of feed?.events ?? []) {
+    if (e.group !== "needs_you" || !e.cardId) continue;
+    const card = boards[e.workspaceId]?.cards.find((c) => c.id === e.cardId);
+    const builder = asking[builderWaitingKey(e.workspaceId, e.cardId)];
+    if (card && builder) add(`builder:${builder.lane ? laneKey(card.id, builder.lane) : card.id}`, card.title);
+  }
+  for (const s of rows) if (!s.connect && !s.lost && s.question == null) add(s.id, s.where);
+  return out;
+}
+
+/** The sessions that wait here ask; the others are as their screen says. */
+function mark(): void {
+  const at = new Map<string, number>();
+  for (const q of useInboxQuestions.getState().waiting) if (!at.has(q.ptyId)) at.set(q.ptyId, q.askedAt);
+  useTiles.getState().markAskedInInbox(at);
+  useBuilder.getState().markAskedInInbox(at);
+}
+
+function running(pty: string): boolean {
+  if (Object.values(useTiles.getState().byWorkspace).some((b) => b?.tiles.some((t) => t.ptyId === pty))) {
+    return Object.values(useTiles.getState().byWorkspace).some((b) => b?.tiles.some((t) => t.ptyId === pty && t.status === "running"));
+  }
+  return Object.values(useKanban.getState().byWorkspace).some((b) =>
+    b?.cards.some((c) => c.builder?.ptyId === pty || c.buildBoth?.lanes.some((l) => l.ptyId === pty)),
+  );
+}
+
+/** What waits now. A question that left is told of: always when the person
+ *  had picked or written something, else for a minute, and not when they
+ *  went to its chat themselves or its session ended. */
+function setWaiting(list: AskedNow[], how: { byPerson?: boolean; line?: string } = {}): void {
+  const s = useInboxQuestions.getState();
+  // One on its way stays until Claude has it or it is known that it hasn't.
+  const next = [...s.waiting.filter((q) => sending.has(q.id) && !list.some((n) => n.id === q.id)), ...list];
+  const gone = s.waiting.filter((q) => !next.some((n) => n.id === q.id));
+  const came = next.some((n) => !s.waiting.some((q) => q.id === n.id));
+  const left = [...s.left];
+  const drafts = { ...s.drafts };
+  let said = s.said;
+  for (const q of gone) {
+    const place = placeOf.get(q.id);
+    const draft = drafts[q.id];
+    delete drafts[q.id];
+    placeOf.delete(q.id);
+    const written = (draft?.answers ?? []).flatMap((a, i) =>
+      isAnswered(a) ? [{ question: q.questions[i].question, answer: answerWords(q.questions[i], a) }] : [],
+    );
+    if (!place || (written.length === 0 && (how.byPerson || !running(q.ptyId)))) continue;
+    const line = how.line ?? (givenBack.has(q.id) || Date.now() >= q.expiresAt - 1_000 ? WENT_BACK : NOT_WAITING);
+    left.push({ id: q.id, ...place, line, written });
+    said = `“${place.name}”: ${line}`;
+    if (written.length === 0) window.setTimeout(() => forgetLeft(q.id), ANSWERED_SHOWN_MS);
+  }
+  useInboxQuestions.setState({
+    waiting: next,
+    left: left.slice(-LEFT_KEPT),
+    drafts,
+    said,
+    ...(gone.length > 0 || came || next.length !== s.waiting.length ? { movedAt: Date.now() } : {}),
+  });
+  mark();
+  updateHiddenBuilders();
+}
+
+export function forgetLeft(id: string): void {
+  useInboxQuestions.setState((s) => ({ left: s.left.filter((l) => l.id !== id) }));
+}
+
+/** Back to the chat, where Claude asks it as always. */
+function giveBack(q: AskedNow, byPerson: boolean): void {
+  givenBack.add(q.id);
+  void inboxQuestionRelease(q.id).catch(() => {});
+  const { waiting } = useInboxQuestions.getState();
+  if (waiting.some((w) => w.id === q.id)) setWaiting(waiting.filter((w) => w.id !== q.id), { byPerson });
+}
+
+/** The person's own press. */
+export function answerInTheChat(q: AskedNow): void {
+  giveBack(q, true);
+}
+
+const seen = (q: AskedNow) => {
+  const place = placeOf.get(q.id);
+  return place ? lookedAt(place.session) : false;
+};
+
+/** Whoever is in the chat answers there, however they got there. */
+function releaseLookedAt(): void {
+  for (const q of useInboxQuestions.getState().waiting) if (!sending.has(q.id) && seen(q)) giveBack(q, true);
+}
+
+/** Each second while one waits: gone past its time, no longer on a row, or
+ *  its chat in front of the person, it goes back. */
+export function settleInboxQuestions(now = Date.now()): void {
+  const { waiting } = useInboxQuestions.getState();
+  if (waiting.length === 0) return;
+  const drawn = drawnPlaces(now);
+  for (const q of waiting) {
+    if (sending.has(q.id)) continue;
+    const place = drawn.get(q.ptyId);
+    if (place) placeOf.set(q.id, place);
+    if (seen(q)) giveBack(q, true);
+    else if (!place || now >= q.expiresAt) giveBack(q, false);
+  }
+}
+
+let reading = 0;
+export async function readInboxQuestions(): Promise<void> {
+  const turn = ++reading;
+  const list = (await inboxQuestionsList()) ?? [];
+  if (turn !== reading) return;
+  for (const id of givenBack) if (!list.some((q) => q.id === id)) givenBack.delete(id);
+  const here = list.filter((q) => !givenBack.has(q.id));
+  // The person couldn't tell its choices apart here.
+  for (const q of here) if (looksAlike(q)) giveBack(q, false);
+  setWaiting(here.filter((q) => !givenBack.has(q.id)));
+  settleInboxQuestions();
+}
+
+/** Hand over the person's answer. Throws with the sentence to show. */
+export async function answerInInbox(q: AskedNow, name: string, answers: GivenAnswer[]): Promise<void> {
+  if (sending.has(q.id)) return;
+  sending.add(q.id);
+  let line: string | null = null;
+  try {
+    const said = await inboxQuestionAnswer(q.id, q.ptyId, answers);
+    const lines = q.questions.map((x, i) => ({ question: x.question, answer: said[i] ?? "" }));
+    const done: JustAnswered = { id: q.id, name, lines };
+    useInboxQuestions.setState((s) => {
+      const { [q.id]: _sent, ...drafts } = s.drafts;
+      return { answered: [...s.answered, done], drafts, waiting: s.waiting.filter((w) => w.id !== q.id), movedAt: Date.now(), said: `“${name}” has your answer.` };
+    });
+    placeOf.delete(q.id);
+    mark();
+    updateHiddenBuilders();
+    window.setTimeout(() => useInboxQuestions.setState((s) => ({ answered: s.answered.filter((a) => a.id !== q.id) })), ANSWERED_SHOWN_MS);
+  } catch (e) {
+    line = String(e);
+    throw e;
+  } finally {
+    sending.delete(q.id);
+    // Not delivered: it stays, or it left with what the person wrote kept.
+    const list = await inboxQuestionsList().catch(() => null);
+    const { waiting } = useInboxQuestions.getState();
+    if (line != null && list && !list.some((w) => w.id === q.id) && waiting.some((w) => w.id === q.id)) {
+      setWaiting(waiting.filter((w) => w.id !== q.id), { line });
+    }
+    await readInboxQuestions().catch(() => {});
+  }
+}
+
+/** The person's picks and words so far, kept while the question waits. */
+export function keepDraft(id: string, answers: GivenAnswer[], reviewing: boolean): void {
+  useInboxQuestions.setState((s) => (s.waiting.some((q) => q.id === id) ? { drafts: { ...s.drafts, [id]: { answers, reviewing } } } : s));
+}
+
+/** Look again whenever the person may have come to a chat. */
+export function watchInboxQuestions(): () => void {
+  const none = () => useInboxQuestions.getState().waiting.length === 0;
+  let due = false;
+  const look = () => {
+    if (due || none()) return;
+    due = true;
+    // After the press, the focus and the page it opens are in place.
+    window.setTimeout(() => {
+      due = false;
+      releaseLookedAt();
+    }, 0);
+  };
+  const settle = () => settleInboxQuestions();
+  const timer = window.setInterval(settle, 1_000);
+  document.addEventListener("focusin", look, true);
+  document.addEventListener("visibilitychange", look);
+  window.addEventListener("focus", look);
+  const stops = [
+    useUi.subscribe(look),
+    useWorkspaces.subscribe(look),
+    useBuilderScreensRead.subscribe(look),
+    useTiles.subscribe((s, was) => {
+      if (Object.keys(s.byWorkspace).some((ws) => s.byWorkspace[ws]?.expandedTileId !== was.byWorkspace[ws]?.expandedTileId)) look();
+    }),
+    // A card's terminal that opens starts a new runtime.
+    useBuilder.subscribe((s, was) => {
+      if (s.byCard !== was.byCard && !none()) mark();
+    }),
+  ];
+  return () => {
+    window.clearInterval(timer);
+    document.removeEventListener("focusin", look, true);
+    document.removeEventListener("visibilitychange", look);
+    window.removeEventListener("focus", look);
+    for (const stop of stops) stop();
+  };
+}
+
+let started = false;
+/** Started once, at launch (`App.tsx`). Mac only for now, as the backend. */
+export async function startInboxQuestions(): Promise<void> {
+  if (started || !isMac()) return;
+  started = true;
+  const again = () => void readInboxQuestions().catch(() => {});
+  await onInboxQuestionsChanged(again);
+  watchInboxQuestions();
+  // A window that starts again finds what still waits.
+  again();
+}

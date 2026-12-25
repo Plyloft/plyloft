@@ -1019,6 +1019,11 @@ pub struct BehaviorSettings {
     /// every earlier settings.json → on, as that notification was before.
     #[serde(default = "default_true")]
     pub notify_on_session_waiting: bool,
+    /// 1.187.0: Claude's multiple-choice questions wait in the Inbox for the
+    /// person's answer (`inbox_questions`). Off unless turned on: absent from
+    /// every earlier settings.json, or a value that isn't a bool, reads off.
+    #[serde(default, deserialize_with = "lenient")]
+    pub answer_questions_in_inbox: bool,
     // GH #175: `experimentalLayout` (v0.5.0's switch back to the v0.4.0
     // shell) is gone: nothing had read it since the tile grid became the only
     // shell. An old settings.json that still has it loads — serde ignores the
@@ -1532,6 +1537,7 @@ impl Default for BehaviorSettings {
             external_write_reload_strategy: ReloadStrategy::default(),
             notify_on_agent_done: true,
             notify_on_session_waiting: true,
+            answer_questions_in_inbox: false,
             run_history_retention: RunHistoryRetention::default(),
             command_blocks_enabled: false,
             notify_on_swarm_done: true,
@@ -2097,6 +2103,11 @@ impl SettingsStore {
         fs::write(&tmp, json).map_err(|e| format!("write tmp: {e}"))?;
         crate::platform::rename(&tmp, &path).map_err(|e| format!("rename: {e}"))?;
         Ok(())
+    }
+
+    /// 1.187.0: read at every question, so turning it off is at once.
+    pub fn answer_questions_in_inbox(&self) -> bool {
+        self.state.lock().behavior.answer_questions_in_inbox
     }
 
     pub fn snapshot(&self) -> Settings {
@@ -2758,6 +2769,28 @@ mod tests {
         let reloaded = SettingsStore::new(dir.path().to_path_buf()).unwrap().snapshot();
         assert!(!reloaded.behavior.notify_on_session_waiting, "false round-trips");
         assert!(!reloaded.behavior.notify_on_agent_done);
+    }
+
+    /// Tier 2 schema-migration test (1.187.0): answering Claude's questions in
+    /// the Inbox is off for every earlier settings.json and for a value that
+    /// isn't a yes; only a saved yes turns it on.
+    #[test]
+    fn answering_questions_in_the_inbox_is_off_until_turned_on() {
+        for behavior in [r#"{}"#, r#"{"answerQuestionsInInbox":"yes"}"#, r#"{"answerQuestionsInInbox":null}"#] {
+            let old = format!(r#"{{"schemaVersion":1,"behavior":{behavior}}}"#);
+            let parsed: Settings = serde_json::from_str(&old).expect("parse");
+            assert!(!parsed.behavior.answer_questions_in_inbox, "{behavior}");
+            assert!(parsed.behavior.notify_on_session_waiting, "the others keep theirs");
+        }
+        assert!(!BehaviorSettings::default().answer_questions_in_inbox);
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(dir.path().to_path_buf()).unwrap();
+        assert!(!store.answer_questions_in_inbox());
+        let mut next = store.snapshot();
+        next.behavior.answer_questions_in_inbox = true;
+        store.replace(next).unwrap();
+        assert!(store.answer_questions_in_inbox());
+        assert!(SettingsStore::new(dir.path().to_path_buf()).unwrap().answer_questions_in_inbox());
     }
 
     /// Tier 2 schema-migration test: a settings.json that predates the

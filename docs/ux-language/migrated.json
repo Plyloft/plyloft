@@ -59,6 +59,8 @@
     "src/components/settings/ResetPage.tsx",
     "src/components/SkillRootIgnoreFix.tsx",
     "src/components/InboxPanel.tsx",
+    "src/components/InboxQuestion.tsx",
+    "src/components/settings/InboxAnswersNote.tsx",
     "src/components/ActivityView.tsx",
     "src/components/AutoFixOffer.tsx",
     "src/components/CardStateHeader.tsx",

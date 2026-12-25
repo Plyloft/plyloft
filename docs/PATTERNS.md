@@ -1431,7 +1431,9 @@ the polling bound. Never hand-write a second stale duration in the error.
 
 ### Plyloft types only into a CLI's free prompt box
 
-Plyloft answers no screen of an AI (1.184.2). Its messages go in with an
+Plyloft answers no screen of an AI (1.184.2). The one exception types nothing:
+the person's own answer to Claude's `AskUserQuestion`, handed over through its
+hook (1.187.0, `inbox_questions`; AGENTS.md). Its messages go in with an
 Enter, and on a screen that asks (folder trust, a permission, a plan) that
 Enter is an answer. So every write Plyloft makes by itself reads the screen
 right then and needs positive proof of the box; a screen it doesn't know is
