@@ -633,6 +633,28 @@
    ]
   },
   {
+   "name": "codex: its Recap, the keys cut without a mark",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    ">_ OpenAI Codex (v0.180.0)",
+    "     ~/code/app",
+    "",
+    "  Local  ^x b cycle",
+    "",
+    "  Your 2026 Codex Recap",
+    "",
+    "› Watch now",
+    "  Don’t ask again for 2026",
+    "",
+    "  ↑↓ choose · enter select · esc dis",
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ]
+  },
+  {
    "name": "codex: the Recap's keys left above a finished answer",
    "vendor": "codex",
    "state": "free",

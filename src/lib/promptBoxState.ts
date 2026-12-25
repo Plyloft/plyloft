@@ -16,6 +16,7 @@ import {
   choiceMenuInView,
   claudeTurnRunning,
   codexComposerHoldsPaste,
+  codexMenuAboveComposer,
   codexOverlayOpen,
   decisionMatcherFor,
   settledTail,
@@ -113,7 +114,7 @@ export function promptBoxState(vendor: string, screen: readonly string[]): Promp
   const footer = rows.slice(at + 1).filter((r) => r.replace(CODEX_GLYPHS, "").trim() !== "");
   if (footer.length === 0 || ESCAPED.test(rows[at])) return "unknown";
   // A numbered row under it is a menu's: `typed_box.rs::codex_box`, the same.
-  if (rows.slice(at).some((r) => NUMBERED.test(r))) return "unknown";
+  if (rows.slice(at).some((r) => NUMBERED.test(r)) || codexMenuAboveComposer(rows, at, true)) return "unknown";
   // The splash Codex draws right before its trust question has the hints
   // alone, no model row over them: they prove the box only under a turn that
   // ended.
