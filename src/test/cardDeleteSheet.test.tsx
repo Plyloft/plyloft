@@ -1,9 +1,11 @@
 // GH #276: the Delete card sheet over work that exists only on this Mac —
 // words first (no path, no trash rule in the first layer), and the choice
 // that loses the work as the lead action, apart from Cancel and the safe one.
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { useCardDelete } from "../components/CardDeleteDialog";
+import { resetCardRemovalsForTests, UNDO_WINDOW_MS } from "../store/boardStore";
 import { useIdentity } from "../store/identityStore";
+import { useKanban } from "../store/kanbanStore";
 import { boardCard } from "./boardFixtures";
 import { nextFrame, renderUi, screen, waitFor, within } from "./render";
 
@@ -61,6 +63,51 @@ describe("the Delete card sheet", () => {
     await mine.user.click(screen.getByRole("button", { name: "Ask" }));
     await nextFrame();
     expect(screen.getByRole("dialog", { name: "Delete card?" }).textContent).not.toContain("Deleting it closes the issue for everyone.");
+  });
+
+  describe("a card deleted before its issue had a number (1.186.0, walk on a real GitHub board)", () => {
+    const original = useKanban.getState();
+    afterEach(() => {
+      vi.useRealTimers();
+      resetCardRemovalsForTests();
+      useKanban.setState(original, true);
+    });
+
+    it.each([
+      ["the issue arrived during Undo: it closes with the card", 241, "github"],
+      ["no issue yet: the plain delete", null, "plain"],
+    ])("%s", async (_name, number, path) => {
+      const plain = vi.fn(async () => true);
+      const github = vi.fn(async () => true);
+      const card = boardCard("just-made", { ghIssueNumber: null });
+      useKanban.setState({ removeCard: plain, removeCardGithub: github });
+      function NewCard() {
+        const { requestDelete, dialog } = useCardDelete();
+        return (
+          <>
+            <button type="button" onClick={() => requestDelete(card)}>
+              Ask
+            </button>
+            {dialog}
+          </>
+        );
+      }
+      const r = renderUi(<NewCard />, { fixtures: worktreeRead });
+      await r.user.click(screen.getByRole("button", { name: "Ask" }));
+      await nextFrame();
+      const press = within(screen.getByRole("dialog", { name: "Delete card?" })).getByRole("button", { name: "Delete" });
+      vi.useFakeTimers();
+      press.click();
+      useKanban.setState((s) => ({
+        byWorkspace: {
+          ...s.byWorkspace,
+          [card.workspaceId]: { ...s.byWorkspace[card.workspaceId], cards: [{ ...card, ghIssueNumber: number }] },
+        },
+      }));
+      await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS);
+      expect(github).toHaveBeenCalledTimes(path === "github" ? 1 : 0);
+      expect(plain).toHaveBeenCalledTimes(path === "plain" ? 1 : 0);
+    });
   });
 
   it("says what is at stake in words, the path behind Details, Delete everything on the left", async () => {

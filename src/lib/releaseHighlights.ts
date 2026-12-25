@@ -53,6 +53,28 @@ export const FIRST_HIGHLIGHTS = "1.167.0";
 /** Newest first. Every release from 1.167.0 on has one. */
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
   {
+    version: "1.186.0",
+    date: "2026-12-26",
+    title: "Always know what is going on, and nothing gets lost",
+    points: [
+      {
+        text: "The Inbox shows what each session asks, in its own words. Next one waiting for you (⌘⇧D, Ctrl+Shift+D on Windows) takes you to the session that has waited longest, in any project.",
+      },
+      {
+        text: "Close a card and its Builder still tells you what it is doing, and still gets the result of its checks. A message that could not go in is kept, also after a restart, until you send or discard it.",
+      },
+      {
+        text: "Back after a while? The Inbox says what happened while you were away, and Reopen all brings back the sessions of every project, one at a time.",
+      },
+      {
+        text: "New card checks wait when the computer is short of memory, and start by themselves when there is room. Start anyway skips the wait.",
+      },
+      {
+        text: "On Mac, a team of chats starts in one place in Connect. You see each task and the files that changed, and the orchestrator can propose cards that only you create.",
+      },
+    ],
+  },
+  {
     version: "1.185.0",
     date: "2026-12-25",
     title: "An orchestrator for your chats, and card checks that wait their turn",
