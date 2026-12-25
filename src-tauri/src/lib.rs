@@ -2778,6 +2778,7 @@ pub fn run() {
             settings_recovery::settings_recovered,
             held_messages::held_messages_load,
             held_messages::held_messages_save,
+            held_messages::held_messages_projects,
             commands::builder_close,
             commands::builder_session_ended,
             commands::session_skill_drift,

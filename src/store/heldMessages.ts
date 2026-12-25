@@ -11,17 +11,16 @@
  */
 import type { KanbanCard } from "../ipc";
 import { cardIdOfSessionKey } from "../lib/buildBoth";
-import { checksOwed } from "../lib/checksDelivery";
-import { APP_STARTED_AT } from "../lib/appStartedAt";
 import { followOf, forgetOrigin, originOf, replacesEarlier } from "../lib/heldOrigins";
-import { heldMessagesLoad, heldMessagesSave, type HeldMessage } from "../lib/heldMessagesIpc";
+import { heldMessagesLoad, heldMessagesProjects, heldMessagesSave, type HeldMessage } from "../lib/heldMessagesIpc";
 import { heldMessagesLine } from "../lib/quitGuard";
 import type { WaitingSession } from "../lib/needsYou";
 import { ALREADY_DELIVERING_ERROR, ensureBuilderRuntime, followSent, NOT_AT_PROMPT_ERROR, onHeldMessages, untakenMessages, useBuilder } from "./builderStore";
 import { discardChecksResult } from "./checksDelivery";
 import { useKanban } from "./kanbanStore";
 import { pushToast } from "./toastStore";
-import { checksSpokenFor, dropUnsent, speaksForChecks, useUnsent } from "./unsentStore";
+import { checksOwedNow, checksSpokenFor, dropUnsent, mayTellBuilder, speaksForChecks, useUnsent } from "./unsentStore";
+import { useWorkspaces } from "./workspaceStore";
 
 export { useUnsent } from "./unsentStore";
 
@@ -39,13 +38,28 @@ let saving: Promise<void> = Promise.resolve();
 const stateOf = (list: readonly HeldMessage[]) => JSON.stringify(list.map((m) => [m.id, m.why ?? "", m.tried === true]));
 const everything = () => [...useUnsent.getState().list, ...waiting];
 
+/** Said once for each: it still waits, only a quit would lose it. */
+const toldTooLong = new Set<string>();
+function tellTooLong(ids: readonly string[]): void {
+  const news = ids.filter((id) => !toldTooLong.has(id));
+  if (!news.length) return;
+  for (const id of news) toldTooLong.add(id);
+  const m = everything().find((w) => w.id === news[0]);
+  const title = m && cardOf(m)?.title;
+  pushToast({
+    kind: "warn",
+    title: "A message is too long to keep",
+    body: `It still waits for the Builder${title ? ` of “${title}”` : ""}, but it will be lost if Plyloft closes first.`,
+  });
+}
+
 async function saveAll(): Promise<void> {
   try {
     for (;;) {
       const all = everything();
       const next = stateOf(all);
       if (next === saved) return;
-      await heldMessagesSave(all);
+      tellTooLong((await heldMessagesSave(all)) ?? []);
       saved = next;
     }
   } catch {
@@ -156,9 +170,12 @@ export function closeSessionBody(cardId: string, body: string): string {
 const cardOf = (m: HeldMessage): KanbanCard | undefined =>
   useKanban.getState().byWorkspace[m.workspaceId]?.cards.find((c) => c.id === cardIdOfSessionKey(m.sessionKey));
 
-/** A card that is gone or shipped has no Builder to tell. */
+/** A card that is gone (with its project, or by itself) or shipped has no
+ *  Builder to tell. */
 function prune(): void {
+  const { workspaces, loaded: known } = useWorkspaces.getState();
   dropUnsent((m) => {
+    if (known && !workspaces.some((w) => w.id === m.workspaceId)) return true;
     if (useKanban.getState().byWorkspace[m.workspaceId]?.loaded !== true) return false;
     const card = cardOf(m);
     return !card || card.shipStatus === "shipped";
@@ -226,12 +243,12 @@ export function unsentRows(
   };
   for (const m of list) {
     const card = boards[m.workspaceId]?.cards.find((c) => c.id === cardIdOfSessionKey(m.sessionKey));
-    if (card) add(card, m.at, card.builder?.vendor, m.tried === true || m.why === "failed");
+    if (card && mayTellBuilder(card)) add(card, m.at, card.builder?.vendor, m.tried === true || m.why === "failed");
   }
   for (const board of Object.values(boards)) {
     for (const card of board?.cards ?? []) {
-      if (!card.builder?.undeliveredChecks || card.shipStatus === "shipped" || checksSpokenFor(list, card)) continue;
-      const owed = checksOwed(card, APP_STARTED_AT);
+      if (!card.builder?.undeliveredChecks || !mayTellBuilder(card) || checksSpokenFor(list, card)) continue;
+      const owed = checksOwedNow(card);
       if (owed?.ask) add(card, card.builder.undeliveredChecks.at, card.builder.vendor);
     }
   }
@@ -246,6 +263,19 @@ async function load(): Promise<void> {
     loaded = true;
   } catch {
     console.warn("held messages: not read");
+  }
+}
+
+/** The boards of the projects not opened yet that hold something unsent, so
+ *  the Inbox names their cards from the launch on. */
+export async function readTheirBoards(): Promise<void> {
+  const { workspaces } = useWorkspaces.getState();
+  const boards = useKanban.getState().byWorkspace;
+  const ids = workspaces.map((w) => w.id).filter((id) => !boards[id]?.loaded);
+  try {
+    for (const id of (ids.length ? await heldMessagesProjects(ids) : null) ?? []) await useKanban.getState().loadFromDisk(id);
+  } catch {
+    console.warn("held messages: a project's board wasn't read");
   }
 }
 
@@ -265,12 +295,21 @@ export async function startHeldMessages(): Promise<void> {
   }, 2_000);
   await load();
   syncHeldMessages();
+  if (useWorkspaces.getState().loaded) void readTheirBoards();
+  else {
+    const stop = useWorkspaces.subscribe((s) => {
+      if (!s.loaded) return;
+      stop();
+      void readTheirBoards();
+    });
+  }
 }
 
 /** Tests only. */
 export async function reloadHeldMessagesForTests(): Promise<void> {
   waiting = [];
   typing.clear();
+  toldTooLong.clear();
   loaded = false;
   await load();
 }

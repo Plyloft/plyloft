@@ -496,6 +496,8 @@ interface BuilderStore {
       sentBody: string;
       markSent: boolean;
       key: string;
+      /** The checks' run it is about. */
+      run?: string;
       /** 1.172.0 (A1): the person's own words, kept on the card once sent
        *  (`laterRequests`), so the Challenger reviews against them too. */
       laterRequest?: { text: string; source: "notRight" | "changes" | "chat" };
@@ -2119,6 +2121,7 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
       changesSent: options.markSent,
       // 1.175.0 F5: this computer's failed checks are a round Plyloft sent.
       round: options.key === "checks-fix" ? "checks" : "",
+      ...(options.run ? { run: options.run } : {}),
       ...(options.laterRequest ? { requests: [options.laterRequest] } : {}),
     };
     const outcome = await sendChangesToBuilder({

@@ -14,6 +14,11 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 const FILE: &str = "held_messages.json";
+/// The longest message kept, and all of them together, in bytes. One that
+/// doesn't fit still waits for its session; the person is told it wouldn't
+/// survive a quit. A text is never cut.
+const MAX_TEXT: usize = 256 * 1024;
+const MAX_ALL: usize = 4 * 1024 * 1024;
 /// One file at a time: two saves never cross.
 static WRITING: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
@@ -53,6 +58,8 @@ pub struct HeldFollow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub round: Option<String>,
     pub pr: String,
+    /// The checks' run it is about.
+    pub run: String,
 }
 
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,7 +101,31 @@ pub(crate) fn load(dir: &Path) -> Result<Vec<HeldMessage>, String> {
     }
 }
 
-pub(crate) fn save(dir: &Path, messages: Vec<HeldMessage>) -> Result<(), String> {
+/// Keeps what fits, in order, and returns the ids of the others.
+pub(crate) fn save(dir: &Path, messages: Vec<HeldMessage>) -> Result<Vec<String>, String> {
+    let mut all = 0;
+    let (kept, left): (Vec<_>, Vec<_>) = messages.into_iter().partition(|m| {
+        let asked = m.follow.iter().flat_map(|f| &f.requests).map(|r| r.text.len()).sum::<usize>();
+        let fits = m.text.len() <= MAX_TEXT && all + m.text.len() + asked <= MAX_ALL;
+        if fits {
+            all += m.text.len() + asked;
+        }
+        fits
+    });
+    write(dir, kept)?;
+    Ok(left.into_iter().map(|m| m.id).collect())
+}
+
+/// A project taken out of Plyloft: its cards are gone, and so is what waited
+/// for them.
+pub(crate) fn forget_workspace(dir: &Path, workspace_id: &str) -> Result<(), String> {
+    let mut messages = load(dir)?;
+    let before = messages.len();
+    messages.retain(|m| m.workspace_id != workspace_id);
+    if messages.len() == before { Ok(()) } else { write(dir, messages) }
+}
+
+fn write(dir: &Path, messages: Vec<HeldMessage>) -> Result<(), String> {
     let _writing = WRITING.lock();
     let path = dir.join(FILE);
     if messages.is_empty() {
@@ -123,9 +154,33 @@ pub async fn held_messages_load(app: tauri::AppHandle) -> Result<Vec<HeldMessage
     tauri::async_runtime::spawn_blocking(move || load(&dir)).await.map_err(|e| e.to_string())?
 }
 
-/// The whole list, as the window has it now.
+/// The projects whose cards hold something a Builder never heard: a message
+/// here, or the checks' result on a card. The Inbox names them at launch
+/// before the project is opened, so the window reads those boards then. The
+/// boards are only looked at: reading one settles it, which is its load's job.
+fn projects(dir: &Path, ids: &[String]) -> Vec<String> {
+    let held = load(dir).unwrap_or_default();
+    let owes = |id: &str| {
+        std::fs::read(crate::kanban::boards_dir(dir).join(format!("{id}.json")))
+            .is_ok_and(|board| holds(&board, b"\"undeliveredChecks\""))
+    };
+    ids.iter().filter(|id| held.iter().any(|m| &m.workspace_id == *id) || owes(id)).cloned().collect()
+}
+
+fn holds(text: &[u8], word: &[u8]) -> bool {
+    text.windows(word.len()).any(|w| w == word)
+}
+
 #[tauri::command]
-pub async fn held_messages_save(app: tauri::AppHandle, messages: Vec<HeldMessage>) -> Result<(), String> {
+pub async fn held_messages_projects(app: tauri::AppHandle, ids: Vec<String>) -> Result<Vec<String>, String> {
+    let dir = dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || projects(&dir, &ids)).await.map_err(|e| e.to_string())
+}
+
+/// The whole list, as the window has it now. Answers with the ids of those
+/// too long to keep.
+#[tauri::command]
+pub async fn held_messages_save(app: tauri::AppHandle, messages: Vec<HeldMessage>) -> Result<Vec<String>, String> {
     let dir = dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || save(&dir, messages)).await.map_err(|e| e.to_string())?
 }
@@ -179,6 +234,44 @@ mod tests {
         std::fs::write(dir.path().join(FILE), "{\"mess").unwrap();
         assert!(load(dir.path()).unwrap().is_empty());
         assert_eq!(std::fs::read_to_string(dir.path().join(format!("{FILE}.unreadable"))).unwrap(), "{\"mess");
+    }
+
+    #[test]
+    fn one_too_long_is_named_and_never_cut() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = |id: &str, n: usize| HeldMessage { text: "x".repeat(n), ..message(id) };
+        let left = save(dir.path(), vec![message("a"), long("big", MAX_TEXT + 1), message("b")]).unwrap();
+        assert_eq!(left, ["big"]);
+        assert_eq!(load(dir.path()).unwrap(), vec![message("a"), message("b")]);
+        let many: Vec<_> = (0..20).map(|n| long(&n.to_string(), MAX_TEXT)).collect();
+        let left = save(dir.path(), many).unwrap();
+        let kept = load(dir.path()).unwrap();
+        assert_eq!(kept.len() + left.len(), 20);
+        assert!(!left.is_empty() && kept.iter().all(|m| m.text.len() == MAX_TEXT));
+    }
+
+    #[test]
+    fn a_deleted_project_takes_its_own_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = HeldMessage { workspace_id: "other".into(), ..message("b") };
+        save(dir.path(), vec![message("a"), other.clone()]).unwrap();
+        forget_workspace(dir.path(), "ws").unwrap();
+        assert_eq!(load(dir.path()).unwrap(), vec![other]);
+        let commands = include_str!("commands.rs");
+        let delete = &commands[commands.find("pub fn workspace_delete(").unwrap()..];
+        assert!(delete[..delete.find("#[tauri::command]").unwrap()].contains("held_messages::forget_workspace("));
+    }
+
+    #[test]
+    fn the_projects_with_something_unsent_are_named_before_they_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let boards = crate::kanban::boards_dir(dir.path());
+        std::fs::create_dir_all(&boards).unwrap();
+        std::fs::write(boards.join("checks.json"), r#"{"cards":[{"builder":{"undeliveredChecks":{"at":1}}}]}"#).unwrap();
+        std::fs::write(boards.join("quiet.json"), r#"{"cards":[]}"#).unwrap();
+        save(dir.path(), vec![message("a")]).unwrap();
+        let ids = ["ws", "checks", "quiet", "never opened"].map(String::from);
+        assert_eq!(projects(dir.path(), &ids), ["ws", "checks"]);
     }
 
     #[test]

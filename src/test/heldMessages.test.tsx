@@ -10,9 +10,11 @@ import { UnsentChecks, UnsentMessages } from "../components/UnsentMessages";
 import type { HeldMessage } from "../lib/heldMessagesIpc";
 import { unsentLine } from "../lib/heldOrigins";
 import { waitingWords } from "../lib/needsYou";
-import { setBuilderObserved, useBuilder } from "../store/builderStore";
-import { reloadHeldMessagesForTests, startHeldMessages, syncHeldMessages, unsentRows, useUnsent } from "../store/heldMessages";
+import { setBuilderObserved, untakenMessages, useBuilder } from "../store/builderStore";
+import { readTheirBoards, reloadHeldMessagesForTests, startHeldMessages, syncHeldMessages, unsentRows, useUnsent } from "../store/heldMessages";
 import { useKanban } from "../store/kanbanStore";
+import { useToasts } from "../store/toastStore";
+import { useWorkspaces } from "../store/workspaceStore";
 
 const card = { id: "c1", workspaceId: "ws", title: "T", columnId: "in_progress", builder: { vendor: "claude", ptyId: "pty1", startedAt: 5, snapshots: [] } } as unknown as KanbanCard;
 let disk: HeldMessage[] = [];
@@ -271,4 +273,52 @@ it("goes with a card that shipped or was deleted", async () => {
   board([{ ...card, shipStatus: "shipped" } as KanbanCard]);
   syncHeldMessages();
   await vi.waitFor(() => expect(disk).toEqual([]));
+});
+
+it("the card and the Inbox go by the same rule: archived, or moved back without a Builder, neither says it", async () => {
+  await relaunchedWith();
+  for (const over of [{ archived: true }, { builder: null, columnId: "todo" }]) {
+    const c = { ...card, ...over } as unknown as KanbanCard;
+    board([c]);
+    syncHeldMessages();
+    expect(unsentRows(useUnsent.getState().list, useKanban.getState().byWorkspace)).toEqual([]);
+    const { unmount } = renderUi(<UnsentMessages card={c} />);
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    unmount();
+  }
+  // Kept: the card may come back.
+  expect(texts()).toHaveLength(1);
+});
+
+it("a project taken out of Plyloft takes them with it", async () => {
+  await relaunchedWith();
+  const before = useWorkspaces.getState();
+  useWorkspaces.setState({ workspaces: [], loaded: true });
+  useKanban.setState({ byWorkspace: {} } as never);
+  syncHeldMessages();
+  await vi.waitFor(() => expect(disk).toEqual([]));
+  useWorkspaces.setState({ workspaces: before.workspaces, loaded: before.loaded });
+});
+
+it("one too long to keep is said once, and still waits", async () => {
+  tauri().fixture("held_messages_save", ({ messages }: Record<string, unknown>) => (messages as HeldMessage[]).map((m) => m.id));
+  busySession();
+  useBuilder.getState().inject("c1", "[Plyloft] one");
+  await vi.waitFor(() => expect(useToasts.getState().toasts.filter((t) => t.title === "A message is too long to keep")).toHaveLength(1));
+  expect(untakenMessages("c1")).toEqual(["[Plyloft] one"]);
+});
+
+it("the Inbox names the cards of a project not opened yet", async () => {
+  const before = useWorkspaces.getState();
+  useWorkspaces.setState({ workspaces: [{ id: "ws" }, { id: "quiet" }] as never, loaded: true });
+  useKanban.setState({ byWorkspace: {} } as never);
+  await relaunchedWith();
+  useKanban.setState({ byWorkspace: {} } as never);
+  tauri().fixture("held_messages_projects", ["ws"]);
+  tauri().fixture("kanban_load", () => [card]);
+  expect(unsentRows(useUnsent.getState().list, useKanban.getState().byWorkspace)).toEqual([]);
+  await readTheirBoards();
+  expect(unsentRows(useUnsent.getState().list, useKanban.getState().byWorkspace)).toHaveLength(1);
+  expect(useKanban.getState().byWorkspace.quiet).toBeUndefined();
+  useWorkspaces.setState({ workspaces: before.workspaces, loaded: before.loaded });
 });

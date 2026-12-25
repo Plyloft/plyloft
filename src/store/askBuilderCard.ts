@@ -33,6 +33,7 @@ export async function askBuilderToFixChecks(card: KanbanCard): Promise<ChangesOu
       sentBody: "The failing checks are in its session. When it says it's done, press Finish and check.",
       markSent: true,
       key: "checks-fix",
+      run: last?.verifyRunId,
     }),
   );
 }

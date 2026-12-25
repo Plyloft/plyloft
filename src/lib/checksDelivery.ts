@@ -22,7 +22,8 @@ export type ChecksOwed = {
   passed: boolean;
   /** What the Builder is told. */
   message: string;
-  /** It ended before this Plyloft started: shown, and sent only on a press. */
+  /** Left over, from another run of Plyloft or a session that ended: shown,
+   *  and sent only on a press. */
   ask: boolean;
 };
 
@@ -40,7 +41,7 @@ export function checksResultMessage(entry: Pick<VerifyEntry, "status" | "summary
 /** What the card owes its Builder, or null. */
 export function checksOwed(
   card: Pick<KanbanCard, "builder" | "verifyHistory">,
-  appStartedAt: number,
+  leftOver: (verifyRunId: string) => boolean,
 ): ChecksOwed | null {
   const owed = card.builder?.undeliveredChecks;
   if (!owed) return null;
@@ -50,13 +51,13 @@ export function checksOwed(
     runId: owed.verifyRunId,
     passed: entry.status === "passed",
     message: checksResultMessage(entry),
-    ask: owed.at < appStartedAt,
+    ask: leftOver(owed.verifyRunId),
   };
 }
 
 /** The card's line for a result that waits for the person. */
 export function checksOwedLine(owed: Pick<ChecksOwed, "passed">): string {
   return owed.passed
-    ? "The checks passed, but Plyloft closed before the Builder heard it."
-    : "The checks failed, but Plyloft closed before the Builder heard it.";
+    ? "The checks passed, but the Builder hasn't heard it."
+    : "The checks failed, but the Builder hasn't heard it.";
 }

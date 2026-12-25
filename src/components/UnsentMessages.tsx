@@ -1,15 +1,14 @@
 import type { ReactNode } from "react";
 import type { KanbanCard } from "../ipc";
 import { CBtn, StateWord } from "./ux";
-import { APP_STARTED_AT } from "../lib/appStartedAt";
-import { checksOwed, checksOwedLine } from "../lib/checksDelivery";
+import { checksOwedLine } from "../lib/checksDelivery";
 import { discardChecksResult, sendChecksResult, useChecksDelivery } from "../store/checksDelivery";
 import { useBuilder } from "../store/builderStore";
 import { cardIdOfSessionKey } from "../lib/buildBoth";
 import { liveSessionPty } from "../lib/needsYou";
 import { unsentLine } from "../lib/heldOrigins";
 import { discardUnsent, sendUnsent } from "../store/heldMessages";
-import { checksSpokenFor, useUnsent } from "../store/unsentStore";
+import { checksOwedNow, checksSpokenFor, mayTellBuilder, useChecksLeftOver, useUnsent } from "../store/unsentStore";
 import { pushToast } from "../store/toastStore";
 
 /** 1.186.0: a message of Plyloft's the Builder never got: its text, and what
@@ -67,9 +66,11 @@ export function UnsentMessage({
 
 export const RESUME_FIRST = "Resume the Builder session first.";
 
-/** The checks' result a restart left unsent, or one whose write failed. */
+/** The checks' result a restart or an ended session left unsent, or one whose
+ *  write failed. */
 export function UnsentChecks({ card }: { card: KanbanCard }) {
-  const owed = checksOwed(card, APP_STARTED_AT);
+  useChecksLeftOver((s) => s.runs);
+  const owed = mayTellBuilder(card) ? checksOwedNow(card) : null;
   const sent = useChecksDelivery((s) => s.byCard[card.id]);
   const live = useBuilder((s) => s.byCard[card.id]?.ptyId);
   const mine = owed && sent?.runId === owed.runId ? sent.state : null;
@@ -93,6 +94,7 @@ export function UnsentChecks({ card }: { card: KanbanCard }) {
 export function UnsentMessages({ card }: { card: KanbanCard }) {
   const list = useUnsent((s) => s.list);
   const live = useBuilder((s) => s.byCard);
+  if (!mayTellBuilder(card)) return null;
   return list
     .filter((m) => m.workspaceId === card.workspaceId && cardIdOfSessionKey(m.sessionKey) === card.id)
     .map((m) => {

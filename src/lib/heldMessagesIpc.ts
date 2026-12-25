@@ -30,11 +30,18 @@ export type MessageFollow = {
   round?: "" | "checks" | "pr";
   /** The state of the pull request it answers (`prFixKey`). */
   pr?: string;
+  /** The checks' run it is about. */
+  run?: string;
 };
 
 export function heldMessagesLoad() {
   return invoke<HeldMessage[]>("held_messages_load");
 }
+/** Answers with the ids of the ones too long to keep. */
 export function heldMessagesSave(messages: HeldMessage[]) {
-  return invoke<void>("held_messages_save", { messages });
+  return invoke<string[] | null>("held_messages_save", { messages });
+}
+/** Of these projects, the ones whose cards hold something unsent. */
+export function heldMessagesProjects(ids: string[]) {
+  return invoke<string[] | null>("held_messages_projects", { ids });
 }
