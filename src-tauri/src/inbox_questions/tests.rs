@@ -263,6 +263,48 @@ fn the_hook_joins_the_settings_plyloft_already_passes() {
     }
 }
 
+#[test]
+fn past_the_time_shown_it_goes_back_even_if_the_computer_slept() {
+    let (hub, _, _) = hub();
+    let line = Fake::default();
+    let held = ask(&hub, "p1", &line, LONG, LONG);
+    let w = waiting(&hub);
+    // A sleep: the clock on the wall went on, the process's own did not.
+    hub.0.state.lock().held[0].waiting.expires_at = chrono::Utc::now().timestamp_millis() - 1;
+    assert_eq!(hub.answer(&w.id, "p1", &[answer(&[0], None), answer(&[0], None)]).unwrap_err(), GONE);
+    let until = Instant::now() + Duration::from_secs(3);
+    while !held.is_finished() {
+        assert!(Instant::now() < until, "still waiting past the time shown");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    held.join().unwrap();
+    assert!(line.given.lock().is_empty());
+}
+
+#[test]
+fn what_keeps_the_setting_from_working_is_said() {
+    let (hub, on, _) = hub();
+    let said = |v: Option<&str>| serde_json::to_value(hub.without_effect(v)).unwrap();
+    assert_eq!(said(Some("2.1.358")), json!({"claude": null, "version": "2.1.358", "needs": "2.1.358", "chats": []}));
+    assert_eq!(said(Some("2.1.300"))["claude"], "old");
+    assert_eq!(said(None)["claude"], "unknown");
+    // A chat with its own settings file: it runs as the person asked, and is told of.
+    #[cfg(target_os = "macos")]
+    {
+        let own = args(&["--settings", "/tmp/mine.json"]);
+        let kept = Launch::noted(&hub, "p", with_hook(&own, "/h", "/s").is_none() && own_settings(&own));
+        assert_eq!(said(Some("2.1.358"))["chats"], json!(["ownSettings"]));
+        drop(kept);
+        assert_eq!(said(Some("2.1.358"))["chats"], json!([]), "gone with the session");
+    }
+    // Not a chat somebody sits at: nothing to say.
+    assert!(!own_settings(&args(&["-p", "x", "--settings", "/tmp/mine.json"])));
+    assert!(!own_settings(&args(&["--continue"])));
+    // Off: nothing is expected of it.
+    on.store(false, Ordering::SeqCst);
+    assert_eq!(said(Some("2.1.300")), json!({"claude": null, "version": "2.1.300", "needs": "2.1.358", "chats": []}));
+}
+
 #[cfg(target_os = "macos")]
 mod mac {
     use super::*;
@@ -281,8 +323,9 @@ mod mac {
 
     fn put(socket: &std::path::Path) -> UnixStream {
         let mut s = UnixStream::connect(socket).unwrap();
-        s.set_read_timeout(Some(LONG)).unwrap();
-        s.write_all(format!("{}\n", asked()).as_bytes()).unwrap();
+        // A caller refused already finds its socket closed: both may fail.
+        let _ = s.set_read_timeout(Some(LONG));
+        let _ = s.write_all(format!("{}\n", asked()).as_bytes());
         s
     }
 
@@ -336,6 +379,9 @@ mod mac {
         far.read_to_end(&mut got).ok();
         assert!(got.is_empty() && hub.list().is_empty());
         assert_eq!(channel::parent_of(std::process::id()), Some(std::os::unix::process::parent_id()));
+        // Plyloft's own helper, but Claude was started through another
+        // program: refused as any caller, and the setting can say why.
+        assert_eq!(serde_json::to_value(hub.without_effect(Some("2.1.358"))).unwrap()["chats"], json!(["launcher"]));
         hub.end("p1");
     }
 }

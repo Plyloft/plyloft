@@ -2322,6 +2322,7 @@ pub fn run() {
             inbox_questions::inbox_questions_list,
             inbox_questions::inbox_question_answer,
             inbox_questions::inbox_question_release,
+            inbox_questions::inbox_questions_without_effect,
             connect::facts::connect_team_facts,
             connect::proposals::connect_cards_create,
             compare::compare_prepare_paste,

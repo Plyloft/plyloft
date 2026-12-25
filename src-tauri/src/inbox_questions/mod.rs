@@ -212,6 +212,27 @@ fn reply(input: &Value, questions: &[Question], said: &[String]) -> String {
     .to_string()
 }
 
+/// Why a chat open now still asks in the chat, with the setting on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Why {
+    /// It was started with Claude settings of its own.
+    OwnSettings,
+    /// Claude runs under another program, so its hook can't be told apart.
+    Launcher,
+}
+
+/// What keeps the setting from working, for the line beside it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WithoutEffect {
+    /// `old` or `unknown`: the installed Claude can't be used for it.
+    claude: Option<&'static str>,
+    version: Option<String>,
+    needs: String,
+    chats: Vec<Why>,
+}
+
 enum Turn {
     Answer(String, SyncSender<bool>),
     Release,
@@ -229,6 +250,8 @@ struct State {
     held: Vec<Held>,
     /// Each session's channel, removed with it.
     dirs: HashMap<String, tempfile::TempDir>,
+    /// The sessions that ask in the chat all the same, until they end.
+    without: HashMap<String, Why>,
     closed: bool,
 }
 
@@ -294,6 +317,9 @@ impl Hub {
         let (held, said) = {
             let mut state = self.0.state.lock();
             let at = state.held.iter().position(|h| h.waiting.id == id && h.waiting.pty_id == pty).ok_or(GONE)?;
+            if state.held[at].waiting.expires_at <= chrono::Utc::now().timestamp_millis() {
+                return Err(GONE.into());
+            }
             let said = words(&state.held[at].waiting.questions, answers)?;
             (state.held.remove(at), said)
         };
@@ -317,8 +343,28 @@ impl Hub {
         let mut state = self.0.state.lock();
         state.held.retain(|h| h.waiting.pty_id != pty);
         state.dirs.remove(pty);
+        state.without.remove(pty);
         drop(state);
         self.changed();
+    }
+
+    fn note(&self, pty: &str, why: Why) {
+        self.0.state.lock().without.insert(pty.to_owned(), why);
+    }
+
+    fn without_effect(&self, version: Option<&str>) -> WithoutEffect {
+        let on = self.on();
+        let mut chats: Vec<Why> = if on { self.0.state.lock().without.values().copied().collect() } else { Vec::new() };
+        chats.sort_unstable_by_key(|w| *w as u8);
+        chats.dedup();
+        let claude = match version.and_then(crate::shell_env::parse_semver) {
+            _ if !on => None,
+            None => Some("unknown"),
+            Some(v) if v < MIN_CLAUDE => Some("old"),
+            Some(_) => None,
+        };
+        let (a, b, c) = MIN_CLAUDE;
+        WithoutEffect { claude, version: version.map(str::to_owned), needs: format!("{a}.{b}.{c}"), chats }
     }
 
     /// Plyloft quits: nothing waits here any more and no channel is left.
@@ -365,11 +411,19 @@ impl Hub {
                 Ok(Turn::Release) | Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => {}
             }
+            // The time shown to the person, on the wall's clock: `Instant`
+            // stands still while the computer sleeps.
+            let over = || {
+                began.elapsed() >= wait
+                    || self.0.state.lock().held.iter().any(|h| {
+                        h.waiting.id == id && h.waiting.expires_at <= chrono::Utc::now().timestamp_millis()
+                    })
+            };
             let unseen = || {
                 began.elapsed() >= to_show
                     && self.0.state.lock().held.iter().any(|h| h.waiting.id == id && !h.shown)
             };
-            if (line.gone() || began.elapsed() >= wait || !self.on() || unseen()) && self.take(&id).is_some() {
+            if (line.gone() || over() || !self.on() || unseen()) && self.take(&id).is_some() {
                 break;
             }
             // Taken already: an answer pressed just now is on its way here.
@@ -412,6 +466,11 @@ fn with_hook(args: &[String], helper: &str, socket: &str) -> Option<Vec<String>>
     Some(out)
 }
 
+/// A chat the person sits at, started with Claude settings of its own.
+fn own_settings(args: &[String]) -> bool {
+    !args.iter().any(|a| a == "-p" || a == "--print") && args.iter().any(|a| a == "--settings" || a.starts_with("--settings="))
+}
+
 fn supported(version: Option<&str>) -> bool {
     version.and_then(crate::shell_env::parse_semver).is_some_and(|v| v >= MIN_CLAUDE)
 }
@@ -447,15 +506,28 @@ impl Launch {
         {
             let helper = crate::mcp_launch::resolve_and_validate_sidecar().ok()?.canonicalize().ok()?;
             let (endpoint, dir) = channel::Endpoint::open(helper)?;
-            *args = with_hook(args, endpoint.helper()?, endpoint.socket()?)?;
+            let Some(hooked) = with_hook(args, endpoint.helper()?, endpoint.socket()?) else {
+                return Self::noted(hub, pty, own_settings(args));
+            };
+            *args = hooked;
             hub.0.state.lock().dirs.insert(pty.to_owned(), dir);
             Some(Self { hub: hub.clone(), pty: pty.to_owned(), endpoint: Some(endpoint) })
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = (pty, args, with_hook as fn(&[String], &str, &str) -> Option<Vec<String>>);
+            let _ = (pty, args, with_hook as fn(&[String], &str, &str) -> Option<Vec<String>>, own_settings as fn(&[String]) -> bool);
+            let _ = Hub::note as fn(&Hub, &str, Why);
             None
         }
+    }
+
+    /// No channel for this session; what keeps it out is said while it runs.
+    #[cfg(target_os = "macos")]
+    fn noted(hub: &Hub, pty: &str, own_settings: bool) -> Option<Self> {
+        own_settings.then(|| {
+            hub.note(pty, Why::OwnSettings);
+            Self { hub: hub.clone(), pty: pty.to_owned(), endpoint: None }
+        })
     }
 
     /// Claude runs as `pid`: only its own hook is listened to.
@@ -496,4 +568,10 @@ pub async fn inbox_question_answer(
 #[tauri::command]
 pub fn inbox_question_release(registry: tauri::State<'_, crate::pty::PtyRegistry>, id: String) {
     registry.inbox_questions.release(&id);
+}
+
+/// What keeps the setting from working now, if anything.
+#[tauri::command]
+pub fn inbox_questions_without_effect(registry: tauri::State<'_, crate::pty::PtyRegistry>) -> WithoutEffect {
+    registry.inbox_questions.without_effect(crate::shell_env::get().claude_version.as_deref())
 }

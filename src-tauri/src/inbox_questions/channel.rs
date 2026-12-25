@@ -10,9 +10,8 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 
-use super::{Hub, Line, TO_CONFIRM, TO_SHOW, WAIT};
+use super::{Hub, Line, Why, TO_CONFIRM, TO_SHOW, WAIT};
 
 const MAX_QUESTION: u64 = 512 * 1024;
 /// Claude asks one thing at a time; a few at once is already odd.
@@ -45,7 +44,16 @@ impl Endpoint {
 
     pub(super) fn start(self, hub: Hub, pty: String, claude: u32) {
         let helper = self.helper.clone();
-        self.serve(hub, pty, move |stream| is_its_hook(stream, claude, &helper));
+        let (noted, of) = (hub.clone(), pty.clone());
+        self.serve(hub, pty, move |stream| {
+            let its = is_its_hook(stream, claude, &helper);
+            // Our own helper, from under another program: the person's own
+            // launcher. Refused all the same.
+            if !its && is_helper(stream, &helper) {
+                noted.note(&of, Why::Launcher);
+            }
+            its
+        });
     }
 
     pub(super) fn serve(self, hub: Hub, pty: String, allowed: impl Fn(&UnixStream) -> bool + Send + 'static) {
@@ -120,6 +128,10 @@ fn is_its_hook(stream: &UnixStream, claude: u32, helper: &Path) -> bool {
     claude > 1
         && parent_of(pid) == Some(claude)
         && crate::connect::process_path(pid).as_deref() == Some(helper)
+}
+
+fn is_helper(stream: &UnixStream, helper: &Path) -> bool {
+    crate::connect::peer_pid(stream).is_some_and(|pid| crate::connect::process_path(pid).as_deref() == Some(helper))
 }
 
 pub(super) fn parent_of(pid: u32) -> Option<u32> {
