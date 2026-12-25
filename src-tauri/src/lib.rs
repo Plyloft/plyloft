@@ -100,6 +100,7 @@ mod kept_copy;
 mod later_requests;
 mod line_comments;
 mod knowledge_migrate;
+mod issue_attempt;
 mod issue_edit;
 mod issue_text;
 mod fix_round;
@@ -477,6 +478,12 @@ fn run_exit_cleanup(app_handle: &tauri::AppHandle, why: &str) {
     let releases = ship::finish_releases_before_exit();
     if releases > 0 {
         log::warn!("exit: {releases} release(s) still in their local half after the wait");
+    }
+    // A card's issue being made or edited gets a moment to land, and no
+    // other goes; one that is cut below is looked for by the next Sync.
+    let cards = card_github_line::finish_before_exit();
+    if cards > 0 {
+        log::warn!("exit: {cards} card(s) still on their way to GitHub after the wait");
     }
     // Card starts / Sync run `git fetch origin` in its own process
     // group (so a timeout can kill ssh/upload-pack too); nothing else

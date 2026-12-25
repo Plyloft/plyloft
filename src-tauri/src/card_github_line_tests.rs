@@ -426,6 +426,49 @@ echo "end $1 $2" >> calls
         assert_eq!(card.gh_last_read.unwrap().title.as_deref(), Some("One"));
     }
 
+    /// Plyloft ended (a quit, a crash) once GitHub had made the issue and
+    /// before its number was on the card.
+    fn ended_while_making_it() -> Board {
+        let board = Board::new("0");
+        board.write("dies", "");
+        board.make();
+        board.settled();
+        std::fs::remove_file(board.dir.path().join("dies")).unwrap();
+        assert_eq!((board.creates(), board.card().gh_issue_number), (1, None));
+        board
+    }
+
+    #[test]
+    fn an_issue_made_as_plyloft_ended_is_found_not_made_again() {
+        let board = ended_while_making_it();
+        let store = board.relaunched();
+        board.sync(&store);
+        let cards = store.load(&board.ws).unwrap();
+        assert_eq!(cards.iter().map(|c| (c.id.as_str(), c.gh_issue_number, c.sync_pending)).collect::<Vec<_>>(), [("c", Some(7), false)]);
+        assert_eq!(board.creates(), 1, "one card, one issue");
+    }
+
+    /// The Board's own read comes first at a launch, and the card was edited
+    /// in between: still that card's issue, and the edit goes to it.
+    #[test]
+    fn it_is_found_by_a_read_too_and_after_an_edit() {
+        let board = ended_while_making_it();
+        let store = board.relaunched();
+        store
+            .with_card(&board.ws, "c", |c| {
+                c.title = "Two".into();
+                Ok(())
+            })
+            .unwrap();
+        board.refresh(&store);
+        let cards = store.load(&board.ws).unwrap();
+        assert_eq!(cards.iter().map(|c| (c.id.as_str(), c.gh_issue_number, c.title.as_str())).collect::<Vec<_>>(), [("c", Some(7), "Two")]);
+        board.sync(&store);
+        let card = store.get_card(&board.ws, "c").unwrap();
+        assert!(!card.sync_pending && card.edit_conflicts.is_empty(), "{:?}", card.edit_conflicts);
+        assert_eq!((board.creates(), board.lines("title.7")), (1, vec!["Two".to_string()]));
+    }
+
     #[test]
     fn a_sync_between_two_edits_asks_nothing_and_loses_nothing() {
         let board = Board::new("0.3").with_issue();

@@ -1543,6 +1543,10 @@ pub struct KanbanCard {
     /// The pull still applies to the card. `false` on every legacy card.
     #[serde(default)]
     pub gh_labels_pending: bool,
+    /// 1.186.0: the card's issue was being made (`issue_attempt`): GitHub may
+    /// have it though the card has no number. `None` on every card before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gh_create_attempt: Option<crate::issue_attempt::CreateAttempt>,
     /// 1.175.0 (B3): the association with the repository of who opened the
     /// card's issue, as GitHub names it (`OWNER`, `MEMBER`, `COLLABORATOR`,
     /// `CONTRIBUTOR`, `NONE`, …), from the last read that said it. Anything
@@ -1969,6 +1973,7 @@ impl KanbanCard {
             gh_claim_here: false,
             gh_claim_lost_to: None,
             gh_labels_pending: false,
+            gh_create_attempt: None,
             gh_last_read: None,
             edit_conflicts: Vec::new(),
             unassign_pending: false,
@@ -6100,6 +6105,7 @@ mod tests {
             gh_claim_here: false,
             gh_claim_lost_to: None,
             gh_labels_pending: false,
+            gh_create_attempt: None,
             gh_last_read: None,
             edit_conflicts: Vec::new(),
             unassign_pending: false,

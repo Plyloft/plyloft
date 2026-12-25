@@ -3661,7 +3661,7 @@ pub(crate) fn gh_sync_card_create(
     );
     // GH #204 review 2: a timed-out create is left to Sync (`sync_pending`),
     // which looks for the issue before creating again.
-    match crate::github::issue_create_without_waiting(repo, &card.id, &card.title, &body) {
+    match crate::issue_attempt::create(store, repo, workspace_id, &card, &body, crate::github::LookFor::OnSync) {
         // An edit made while it was created stays pending.
         Ok(number) => crate::github_sync::settle_pushed(store, repo, workspace_id, &card, number).then_some(card),
         Err(e) => {

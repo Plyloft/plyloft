@@ -1900,26 +1900,29 @@ pub fn protection_refuses_push(json: &str) -> bool {
 }
 
 /// Create an issue for card `card_id`; returns its number, parsed from the
-/// URL `gh` prints. For a Sync worker: see [`issue_create_with`].
+/// URL `gh` prints. For a Sync worker: see [`issue_create_once`].
+/// The app's own creates go through `issue_attempt::create`.
+#[cfg(test)]
 pub fn issue_create(repo: &str, card_id: &str, title: &str, body: &str) -> Result<u64, String> {
-    issue_create_with(repo, card_id, title, body, LookFor::Now)
+    issue_create_once(repo, card_id, title, body, LookFor::Now, None, &|| Ok(())).map(|(number, _)| number)
 }
 
 /// [`issue_create`] without the look-up after a timeout (GH #204 review 2: a card just
 /// created on the board): the create is the only wait. A timeout is
 /// remembered and left to Sync, which looks for the issue before retrying.
+#[cfg(test)]
 pub fn issue_create_without_waiting(
     repo: &str,
     card_id: &str,
     title: &str,
     body: &str,
 ) -> Result<u64, String> {
-    issue_create_with(repo, card_id, title, body, LookFor::OnSync)
+    issue_create_once(repo, card_id, title, body, LookFor::OnSync, None, &|| Ok(())).map(|(number, _)| number)
 }
 
 /// When a timed-out create is looked for on GitHub.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum LookFor {
+pub(crate) enum LookFor {
     /// Here, before reporting the timeout or creating again.
     Now,
     /// Not on this thread: the attempt is remembered for Sync.
@@ -1935,27 +1938,34 @@ enum LookFor {
 /// Found, it is the answer; GitHub says it isn't there, the windows are
 /// cleared and the create goes ahead; GitHub can't be asked, nothing is
 /// created. The memory lasts for this session.
-fn issue_create_with(
+///
+/// 1.186.0: `earlier` is an attempt the card has saved, whose end Plyloft
+/// didn't see (`issue_attempt`): looked for like those, by the text it sent.
+/// `begin` is called right before the create, which doesn't go ahead when it
+/// fails. The answer says whether the issue was found rather than made.
+pub(crate) fn issue_create_once(
     repo: &str,
     card_id: &str,
     title: &str,
     body: &str,
     look_for: LookFor,
-) -> Result<u64, String> {
+    attempt: Option<&crate::issue_attempt::CreateAttempt>,
+    begin: &dyn Fn() -> Result<(), String>,
+) -> Result<(u64, bool), String> {
     issue_writes_held(repo)?;
     let key = (repo.to_string(), card_id.to_string());
     let earlier = unconfirmed_windows(&key);
-    if !earlier.is_empty() {
+    if !earlier.is_empty() || attempt.is_some() {
         if look_for == LookFor::OnSync {
             return Err(
                 "an earlier create of this issue timed out; Sync checks for it before creating again"
                     .to_string(),
             );
         }
-        match find_created_issue(repo, title, body, &earlier) {
+        match find_created_issue(repo, title, body, &earlier, attempt) {
             Ok(Some(number)) => {
                 forget_unconfirmed(&key);
-                return Ok(number);
+                return Ok((number, true));
             }
             Ok(None) => forget_unconfirmed(&key),
             Err(e) => {
@@ -1965,16 +1975,18 @@ fn issue_create_with(
             }
         }
     }
+    begin()?;
     let window = CreateWindow::starting_now();
     // 1.175.0 D4 (TM-9): the body on stdin, never an argument — Windows caps
     // a command line at 32,767 characters, and a brief can be longer.
     match run_gh_with_input(&["issue", "create", "--repo", repo, "--title", title, "--body-file", "-"], body) {
         Ok(url) => issue_number_from_url(&url)
+            .map(|number| (number, false))
             .ok_or_else(|| format!("gh issue create: couldn't parse issue number from `{url}`")),
         Err(e) if is_gh_timeout(&e) => {
             if look_for == LookFor::Now {
-                if let Ok(Some(number)) = find_created_issue(repo, title, body, &[window]) {
-                    return Ok(number);
+                if let Ok(Some(number)) = find_created_issue(repo, title, body, &[window], None) {
+                    return Ok((number, false));
                 }
             }
             // Not found yet (GitHub may still be finishing it), not looked
@@ -1988,7 +2000,7 @@ fn issue_create_with(
 
 /// When a timed-out create's issue can have been created.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct CreateWindow {
+pub(crate) struct CreateWindow {
     from: chrono::DateTime<chrono::Utc>,
     to: chrono::DateTime<chrono::Utc>,
 }
@@ -1996,10 +2008,18 @@ struct CreateWindow {
 impl CreateWindow {
     /// Two minutes either side for GitHub's clock against this Mac's.
     fn starting_now() -> Self {
+        Self::starting(chrono::Utc::now())
+    }
+
+    fn starting(at: chrono::DateTime<chrono::Utc>) -> Self {
         let slack = chrono::Duration::minutes(2);
-        let now = chrono::Utc::now();
         let bound = chrono::Duration::from_std(GH_CREATE_TIMEOUT).unwrap_or(slack);
-        Self { from: now - slack, to: now + bound + slack }
+        Self { from: at - slack, to: at + bound + slack }
+    }
+
+    /// A create that started at `at_ms` (Unix ms).
+    pub(crate) fn begun_at(at_ms: i64) -> Self {
+        Self::starting(chrono::DateTime::from_timestamp_millis(at_ms).unwrap_or_default())
     }
 
     /// R2: from `since_ms` (Unix ms) to now, with the same room either side.
@@ -2010,7 +2030,7 @@ impl CreateWindow {
         Self { from: from - slack, to: now + slack }
     }
 
-    fn holds(&self, at: chrono::DateTime<chrono::Utc>) -> bool {
+    pub(crate) fn holds(&self, at: chrono::DateTime<chrono::Utc>) -> bool {
         self.from <= at && at <= self.to
     }
 }
@@ -2061,7 +2081,7 @@ fn forget_unconfirmed(key: &CreateKey) {
 
 /// An issue body as compared here: line endings and outer whitespace
 /// normalised (GitHub may hand back `\r\n`).
-fn normalised_body(body: &str) -> String {
+pub(crate) fn normalised_body(body: &str) -> String {
     body.replace("\r\n", "\n").trim().to_string()
 }
 
@@ -2076,13 +2096,15 @@ struct CreatedIssue {
 }
 
 /// The newest issue on `repo` by this account with exactly this title and
-/// body, created inside one of `windows` — the one a timed-out create made.
+/// body, created inside one of `windows` — the one a timed-out create made —
+/// or the one `attempt` made.
 /// One page, so the API bound (not the board pull's).
 fn find_created_issue(
     repo: &str,
     title: &str,
     body: &str,
     windows: &[CreateWindow],
+    attempt: Option<&crate::issue_attempt::CreateAttempt>,
 ) -> Result<Option<u64>, String> {
     let json = run_gh_within(
         &[
@@ -2096,11 +2118,11 @@ fn find_created_issue(
     let body = normalised_body(body);
     Ok(issues
         .into_iter()
-        .filter(|i| i.title == title && normalised_body(&i.body) == body)
         .filter(|i| {
             chrono::DateTime::parse_from_rfc3339(&i.created_at).is_ok_and(|at| {
                 let at = at.with_timezone(&chrono::Utc);
-                windows.iter().any(|w| w.holds(at))
+                let this = i.title == title && normalised_body(&i.body) == body && windows.iter().any(|w| w.holds(at));
+                this || attempt.is_some_and(|a| a.made(&i.title, &i.body, at))
             })
         })
         .map(|i| i.number)
