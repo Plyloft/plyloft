@@ -11475,6 +11475,8 @@ export type ChatMessage = {
   done: boolean;
   /** On a user message: it was not sent. On a notice: a warning. */
   isError: boolean;
+  /** With `isError` on a user message: it may still arrive. */
+  late?: boolean;
   tool?: ChatTool | null;
   pastedImages?: number;
   at: number;

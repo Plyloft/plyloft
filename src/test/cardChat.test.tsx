@@ -173,6 +173,7 @@ describe("the card's Chat tab", () => {
           msg("i1", "interrupted", ""),
           msg("n1", "notice", "The conversation starts afresh.", { isError: true }),
           msg("u2", "user", "lost", { isError: true }),
+          msg("u3", "user", "due", { isError: true, late: true }),
         ],
       }),
     });
@@ -184,7 +185,9 @@ describe("the card's Chat tab", () => {
     expect(within(log).getByText("ls -la")).toBeTruthy();
     expect(within(log).getByText("You stopped this answer.")).toBeTruthy();
     expect(within(log).getByText("The conversation starts afresh.")).toBeTruthy();
-    expect(within(log).getByText(/Not sent\./)).toBeTruthy();
+    // One thing per message: not sent, or it may still arrive.
+    expect(within(log).getAllByText(/Not sent\./)).toHaveLength(1);
+    expect(within(log).getByText(/It may still arrive/).closest("li")?.textContent).toContain("due");
     await waitFor(() => expect(log.querySelector("[data-ply-markdown] strong")?.textContent).toBe("one"));
     const tokens = screen.getByText(/Tokens in this conversation/).textContent ?? "";
     expect(tokens).toContain("1,200 in");

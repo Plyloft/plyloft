@@ -1803,11 +1803,16 @@ impl Driver {
             self.candidate = None;
             return Step::Again;
         }
-        if message.as_ref().is_some_and(|m| m.is_error) {
+        if let Some(lost) = message.as_ref().filter(|m| m.is_error) {
+            let name = view.vendor.label();
             return self.pause(
                 inner,
                 PauseKind::Failed,
-                format!("{} didn't take the message.", view.vendor.label()),
+                if lost.late {
+                    format!("{name} hasn't taken the message so far. It may still arrive: look at {name}'s terminal before you press Retry this turn.")
+                } else {
+                    format!("{name} didn't take the message.")
+                },
                 Some(TurnOutcome::Failed),
             );
         }

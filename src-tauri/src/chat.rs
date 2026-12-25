@@ -2600,6 +2600,17 @@ impl Inner {
                     self.emit_messages(slot, vendor, finished);
                 }
             }
+            // What hadn't arrived ends with its session: not sent.
+            if slot.file(&config).ok().and_then(|file| file.conversation(vendor)).is_some_and(|c| c.messages.iter().any(|m| m.late)) {
+                if let Some(conversation) = slot.conversation(&config, vendor) {
+                    let mut gone = Vec::new();
+                    for message in conversation.messages.iter_mut().filter(|m| m.late) {
+                        message.late = false;
+                        gone.push(message.clone());
+                    }
+                    self.emit_messages(slot, vendor, gone);
+                }
+            }
         }
         slot.generation += 1;
         let before = slot.status;
@@ -2744,21 +2755,24 @@ impl Inner {
                 if let Some(conversation) = slot.conversation(&config, ChatVendor::Claude) {
                     for id in &lost {
                         if let Some(message) = conversation.message_mut(id) {
+                            // Said on the message itself, so the words
+                            // go when it arrives (`ChatThread.tsx`).
                             message.is_error = true;
+                            message.late = true;
                             changed.push(message.clone());
                         }
                     }
                 }
-                let note = notice(
-                    "Claude hasn't taken this message so far. It may still arrive: look at Claude's screen before you send it again.",
-                    true,
-                );
-                self.push_note(&mut slot, ChatVendor::Claude, note, &mut changed);
             }
             let before = (slot.status, slot.attention.clone(), slot.reason.clone());
             let mut ended = None;
             let closed = unread.then(|| {
-                "Claude stopped reading, so Plyloft closed its session before all of this message went in. It won't arrive: send it again.".to_string()
+                let next = match key.lane {
+                    Lane::Chat => ": send it again.",
+                    Lane::Plan { .. } => ": press Retry this turn.",
+                    Lane::Improve { .. } => ".",
+                };
+                format!("Claude stopped reading, so Plyloft closed its session before all of this message went in. It won't arrive{next}")
             });
             if let Some(reason) = read.stop.clone().or(closed).or_else(|| {
                 read.exited.map(|code| {
@@ -3257,6 +3271,29 @@ impl Inner {
     }
 }
 
+/// The message given up waiting for ([`ChatMessage::late`]) that `words` is:
+/// by its own words, unless the oldest still waiting has the same. In a plan,
+/// whose prompts differ from what is stored, the oldest late one when none
+/// waits (nobody types in its terminal).
+fn late_arrival<'a>(
+    conversation: &'a mut chat_store::Conversation,
+    words: &str,
+    pending: &VecDeque<Pending>,
+) -> Option<&'a mut ChatMessage> {
+    let says = |m: &ChatMessage| {
+        let own = m.text.trim();
+        words == own || (!m.attachment_ids.is_empty() && words.starts_with(own))
+    };
+    let next = pending.front().map(|p| p.id.as_str());
+    if conversation.messages.iter().any(|m| Some(m.id.as_str()) == next && says(m)) {
+        return None;
+    }
+    conversation
+        .messages
+        .iter_mut()
+        .find(|m| m.late && (says(m) || (next.is_none() && m.turn.is_some())))
+}
+
 /// Merges what a Claude transcript poll added or changed into Plyloft's copy;
 /// returns the messages added or changed. A transcript prompt is the
 /// member's oldest message still waiting for its echo (`pending`); one with
@@ -3276,6 +3313,15 @@ fn merge_claude(
                 if conversation.by_source_mut(&id).is_some() {
                     continue;
                 }
+                let words = clean_text(text.trim());
+                if let Some(message) = late_arrival(conversation, &words, pending) {
+                    message.source_id = Some(id);
+                    message.is_error = false;
+                    message.late = false;
+                    message.pasted_images = *pasted_images;
+                    changed.push(message.clone());
+                    continue;
+                }
                 if let Some(own) = pending.pop_front() {
                     if let Some(message) = conversation.message_mut(&own.id) {
                         message.source_id = Some(id);
@@ -3284,7 +3330,6 @@ fn merge_claude(
                         continue;
                     }
                 }
-                let words = clean_text(text.trim());
                 if let Some(message) = conversation
                     .messages
                     .iter_mut()

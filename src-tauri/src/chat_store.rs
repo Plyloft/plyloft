@@ -124,6 +124,11 @@ pub(crate) struct ChatMessage {
     pub done: bool,
     #[serde(default)]
     pub is_error: bool,
+    /// With `is_error`, on a user message: Claude hasn't taken it so far, and
+    /// its session still could. Never read back: that session ended with
+    /// Plyloft, so what `chat.json` holds is a message not sent.
+    #[serde(default, skip_deserializing, skip_serializing_if = "std::ops::Not::not")]
+    pub late: bool,
     #[serde(default)]
     pub tool: Option<ChatTool>,
     /// Images pasted into Claude's own composer (counted, never copied).
@@ -150,6 +155,7 @@ impl ChatMessage {
             attachment_ids: Vec::new(),
             done: true,
             is_error: false,
+            late: false,
             tool: None,
             pasted_images: 0,
             at,

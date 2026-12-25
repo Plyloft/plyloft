@@ -276,6 +276,57 @@ fn a_transcript_prompt_takes_the_oldest_waiting_message_and_a_re_read_changes_no
     assert_eq!(conversation.messages.len(), 4);
 }
 
+/// Given up waiting for, then read after all: its words go, whatever was sent
+/// meanwhile.
+#[test]
+fn a_late_message_that_arrives_is_a_message_like_any_other() {
+    use crate::chat_transcript::fixtures::*;
+    let read = |conversation: &mut chat_store::Conversation, words: &[&str], pending: &mut VecDeque<Pending>| {
+        let entries: Vec<_> = words.iter().enumerate().map(|(n, w)| prompt(&format!("u{n}"), None, serde_json::json!(w))).collect();
+        let mut fold = ClaudeFold::default();
+        fold.push_bytes(lines(&entries).as_bytes());
+        merge_claude(conversation, &fold.take_dirty(), pending);
+    };
+    let late = |text: &str| ChatMessage { is_error: true, late: true, ..ChatMessage::new("user", text, 0) };
+    let settled = |m: &ChatMessage, source: &str| !m.late && !m.is_error && m.source_id.as_deref() == Some(source);
+
+    let mut conversation = chat_store::Conversation::new(ChatVendor::Claude, 0);
+    conversation.push(ChatMessage { attachment_ids: vec!["a".into()], ..late("due") });
+    let next = ChatMessage::new("user", "tre", 0);
+    conversation.push(next.clone());
+    let mut pending = VecDeque::from([Pending { id: next.id, pasted_at: None }]);
+    read(&mut conversation, &[" due\n\nThe member attached these files.", " tre"], &mut pending);
+    assert_eq!(conversation.messages.len(), 2);
+    assert!(settled(&conversation.messages[0], "u0") && settled(&conversation.messages[1], "u1"));
+
+    // Never taken, then sent once more: the echo is the one that waits.
+    let mut conversation = chat_store::Conversation::new(ChatVendor::Claude, 0);
+    conversation.push(late("due"));
+    let again = ChatMessage::new("user", "due", 0);
+    conversation.push(again.clone());
+    let mut pending = VecDeque::from([Pending { id: again.id, pasted_at: None }]);
+    read(&mut conversation, &[" due"], &mut pending);
+    assert!(conversation.messages[0].late && settled(&conversation.messages[1], "u0"));
+
+    // A chat's terminal takes typing: other words are not the late message.
+    read(&mut conversation, &[" typed"], &mut VecDeque::new());
+    assert!(conversation.messages[0].late);
+
+    // A plan stores other words than it sends.
+    let mut conversation = chat_store::Conversation::new(ChatVendor::Claude, 0);
+    conversation.push(ChatMessage { turn: Some(1), ..late("the critique") });
+    read(&mut conversation, &[" Codex's critique: the critique"], &mut VecDeque::new());
+    assert_eq!(conversation.messages.len(), 1);
+    assert!(settled(&conversation.messages[0], "u0"));
+
+    // After a restart its session is gone: not sent, never "may still arrive".
+    let saved = serde_json::to_string(&late("due")).unwrap();
+    assert!(saved.contains("\"late\":true"), "the window is told");
+    let read: ChatMessage = serde_json::from_str(&saved).unwrap();
+    assert!(read.is_error && !read.late);
+    assert!(!serde_json::to_string(&read).unwrap().contains("late"));
+}
+
 /// `(file, fn)` for each non-test function under `src` that calls a
 /// worktree-removing function (`prune_worktree_at`, `remove_card_worktree_at`,
 /// `worktrees::prune_merged_card_worktrees`, `worktrees::prune_pr_merged_card`)
@@ -830,7 +881,7 @@ done
         assert!(snapshot(&rig, "card-1").messages.last().unwrap().done);
         let dropped = send(&rig, "card-1", "DROP this", &[]).unwrap();
         wait_for("the echo timeout", || {
-            snapshot(&rig, "card-1").messages.iter().any(|m| m.role == "notice" && m.text.contains("hasn't taken"))
+            snapshot(&rig, "card-1").messages.iter().any(|m| m.id == dropped.id && m.late)
         });
         wait_ready(&rig, "card-1");
         assert!(snapshot(&rig, "card-1").messages.iter().any(|m| m.id == dropped.id && m.is_error));
@@ -896,16 +947,58 @@ done
         assert!(messages.iter().any(|m| m.role == "user" && m.is_error && m.text.contains("xxx")));
         let notes: Vec<&str> = messages.iter().filter(|m| m.role == "notice").map(|m| m.text.as_str()).collect();
         assert!(notes.last().unwrap().contains("closed its session"), "{notes:?}");
-        assert!(!notes.iter().any(|note| note.contains("may still arrive")), "{notes:?}");
+        assert!(!messages.iter().any(|m| m.late), "it can't arrive any more");
+    }
+
+    /// A plan has no Send: its words name its own button. A Next improvement
+    /// round has neither.
+    #[test]
+    fn a_plan_whose_claude_stopped_reading_says_what_to_press() {
+        let rig = deaf_rig(Duration::from_secs(3), ":");
+        for (key, ending) in [
+            (ChatKey::plan("ws", "card-1", "ex-1", PlanRole::Proposer), "It won't arrive: press Retry this turn."),
+            (
+                ChatKey {
+                    workspace_id: "ws".into(),
+                    card_id: String::new(),
+                    lane: Lane::Improve { area: "a".into(), round: "r-1".into(), role: PlanRole::Proposer },
+                },
+                "It won't arrive.",
+            ),
+        ] {
+            let spec = PlanLaneSpec { vendor: ChatVendor::Claude, instructions: "x".into(), add_dirs: vec![], sink: Arc::new(|_: &chat_store::Conversation| {}) };
+            rig.registry.plan_lane_open(&key, spec, chat_store::Conversation::new(ChatVendor::Claude, 0)).unwrap();
+            let say = |text: &str| PlanSend { stored: text.into(), claude: text.into(), codex: Value::Null, attachment_ids: vec![], turn: 0, relay_of: None, reseed: None };
+            rig.registry.plan_send(rig.app.handle(), &rig.pty, &key, say("DEAF")).unwrap();
+            let slot = rig.registry.inner.slot_for(&key).unwrap();
+            // Pasted at its composer; it goes deaf on it: taken as answered.
+            wait_for("the first message", || slot.lock().pending.iter().all(|p| p.pasted_at.is_some()));
+            std::thread::sleep(Duration::from_millis(800));
+            wait_for("the composer", || slot.lock().composer_idle);
+            {
+                let mut slot = slot.lock();
+                slot.pending.clear();
+                slot.status = ChatStatus::Ready;
+            }
+            rig.registry.plan_send(rig.app.handle(), &rig.pty, &key, say(&"x".repeat(16_384))).unwrap();
+            wait_for("its end", || rig.registry.lane_view(&key).unwrap().status == ChatStatus::Stopped);
+            let reason = rig.registry.lane_view(&key).unwrap().reason.unwrap();
+            assert!(reason.ends_with(ending), "{reason}");
+            rig.registry.plan_end(&key);
+        }
     }
 
     /// The system has all of it: nobody can say whether Claude will read it.
     #[test]
     fn a_short_message_past_its_deadline_may_still_arrive() {
         let rig = stuck_chat_with(Duration::from_secs(3), 200);
-        wait_for("the note", || snapshot(&rig, "card-1").messages.iter().any(|m| m.role == "notice" && m.text.contains("may still arrive")));
+        let own = |rig: &Rig| snapshot(rig, "card-1").messages.into_iter().find(|m| m.role == "user" && m.text.contains("xxx")).unwrap();
+        wait_for("the words on the message", || own(&rig).late);
         assert_ne!(rig.registry.status_of("ws", "card-1").0, ChatStatus::Stopped);
-        rig.registry.kill_all();
+        assert!(!snapshot(&rig, "card-1").messages.iter().any(|m| m.role == "notice"), "nothing that would stay after it arrives");
+        // Its session ends: now it is not sent.
+        rig.registry.close("ws", "card-1").unwrap();
+        assert!(own(&rig).is_error && !own(&rig).late);
     }
 
     #[test]
