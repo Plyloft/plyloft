@@ -179,6 +179,14 @@ hasnt "$VERSION is not released"
 run_pre; [[ "$RC" == 0 ]] || fail "$OUT"; has "No stale changelog draft"
 draft_env worddraft; sed -i '' 's/A thing/My thing/' "$SITE/src/data/releases.ts"; grep -Fq "My thing" "$SITE/src/data/releases.ts" || fail "the fixture was not edited"; before="$(cat "$SITE/src/data/releases.ts")"; run_pre; kept_draft "an edited word"
 draft_env datedraft; sed -i '' "s/$TODAY/2020-01-02/" "$SITE/src/data/releases.ts"; before="$(cat "$SITE/src/data/releases.ts")"; run_pre; kept_draft "an edited date"
+# Released just before midnight: the draft carries the day after the tag's. No other day.
+day_after() { node -e 'const d = new Date(process.argv[1] + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + Number(process.argv[2])); console.log(d.toISOString().slice(0, 10))' "$TODAY" "$1"; }
+draft_env midnight; sed -i '' "s/$TODAY/$(day_after 1)/" "$SITE/src/data/releases.ts"; run_pre
+[[ "$RC" == 0 ]] || fail "a draft of the day after the tag stopped the preflight: $OUT"; has "Put aside the automatic changelog draft of 9.8.6"
+for n in 2 -1; do
+  draft_env "day$n"; sed -i '' "s/$TODAY/$(day_after "$n")/" "$SITE/src/data/releases.ts"; before="$(cat "$SITE/src/data/releases.ts")"; run_pre; kept_draft "a date $n days from the tag"
+done
+draft_env midnightword; sed -i '' "s/$TODAY/$(day_after 1)/; s/A thing/My thing/" "$SITE/src/data/releases.ts"; before="$(cat "$SITE/src/data/releases.ts")"; run_pre; kept_draft "the day after with an edited word"
 draft_env stageddraft; git -C "$SITE" add -A; before="$(cat "$SITE/src/data/releases.ts")"; run_pre; kept_draft "a staged draft"
 draft_env untagged; git -C "$APP" tag -d v9.8.6 >/dev/null; before="$(cat "$SITE/src/data/releases.ts")"; run_pre; kept_draft "a draft of an unknown version"
 pass "the untouched draft is put aside with its copy; an edited, staged or unknown one stays and stops; STATUS.md's stale state is a reminder"

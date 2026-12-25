@@ -303,6 +303,10 @@ changelog that isn't published yet is a `⚠`, and so is a `docs/STATUS.md`
 that still calls the version unreleased: it prints the line to write there.
 The next preflight repeats that reminder.
 
+The app inside the update archive (`Plyloft.app.tar.gz`) carries no notarisation
+ticket of its own: Tauri packs it before `release.sh` attaches the ticket, so
+macOS asks Apple online. The DMG carries its ticket.
+
 The detailed sections
 below are the reference for what these scripts do. The shared checks live in
 `scripts/lib/release-checks.sh`, sourced by `release.sh` and the preflight; the
