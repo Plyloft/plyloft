@@ -409,40 +409,6 @@ describe("a review-requested pull request's row", () => {
   });
 });
 
-// 1.169.0 (C3): the sessions open when Plyloft quit are offered in
-// Terminals; the Inbox points there.
-describe("the Inbox's pointer to the sessions open at quit", () => {
-  it("says how many, opens Terminals, and goes with the offer", async () => {
-    const { useReopen } = await import("../store/reopenStore");
-    const { useDoctor } = await import("../store/doctorStore");
-    seedWorkspace();
-    act(() => {
-      useDoctor.setState({ env: { path: "/usr/bin", shell: "/bin/zsh", claudePath: "/usr/local/bin/claude", claudeVersion: "2.1.232", codexPath: "/usr/local/bin/codex", codexVersion: "0.163.0", codexHealthy: true, gitPath: "/usr/bin/git", gitVersion: "2.50.1", ghPath: null, ghVersion: null, supportsStreamJson: true, probeError: null } } as never);
-      useReopen.setState({
-        byWorkspace: {
-          l: [
-            { id: "r1", kind: "claude", cwd: lyra.cwd, cliSessionId: "c-1", startedAt: 1, endedAt: 9, title: "Dark mode", titleSource: "cli", openAtQuit: 9, live: false },
-            { id: "r2", kind: "codex", cwd: lyra.cwd, cliSessionId: "x-1", startedAt: 2, endedAt: 9, title: "Cache tests", titleSource: "user", openAtQuit: 9, live: false },
-          ],
-        },
-      });
-    });
-    const r = renderUi(<InboxPanel />, { fixtures: { inbox_feed: feedOf([]) } });
-    const pointer = await screen.findByRole("button", { name: /2 sessions were open when Plyloft quit · Reopen them in Terminals/ });
-    expect(pointer.getAttribute("title")).toBe("Claude: Dark mode\nCodex: Cache tests");
-    await r.user.click(pointer);
-    expect(useUi.getState().centerMode.l).toBe("terminals");
-    // F3 (1.172.1): a session opened in that workspace puts the offer away,
-    // and the pointer with it.
-    const { useTiles } = await import("../store/tileStore");
-    r.tauri.allowUnhandled();
-    act(() => useReopen.setState({ since: Date.now() }));
-    act(() => void useTiles.getState().addShellTile("l", lyra.cwd));
-    expect(useReopen.getState().byWorkspace).toEqual({});
-    expect(screen.queryByRole("button", { name: /were open when Plyloft quit/ })).toBeNull();
-  });
-});
-
 // 1.169.1 (R1, walk R3 step A4): a pull request ready to merge asks for you
 // — its row's Merge is the card's own Merge (`card_pr_merge`), with the same
 // refusals, said in a toast.

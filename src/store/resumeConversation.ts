@@ -52,13 +52,14 @@ export type ResumeOutcome =
 export async function resumeConversation(
   t: ResumeTarget,
   env: ShellEnvInfo | null | undefined,
-  how: { anyway?: boolean } = {},
+  /** 1.186.0: `show: false` opens it where it is, the page as it was. */
+  how: { anyway?: boolean; show?: boolean } = {},
 ): Promise<ResumeOutcome> {
   const show = (ptyId: string | null | undefined): ResumeOutcome | null => {
     const live = ptyId ? useTiles.getState().getTileByPtyId(ptyId) : null;
     if (!live) return null;
     // QoL 1.168 (A1): Show it lands with the keyboard in the tile.
-    showTile(live.workspaceId, live.id);
+    if (how.show !== false) showTile(live.workspaceId, live.id);
     return { kind: "shown", tileId: live.id };
   };
   const shown = show(t.livePtyId);
@@ -94,6 +95,6 @@ export async function resumeConversation(
       ? useTiles.getState().addClaudeTile(t.workspaceId, t.cwd, opts)
       : openCodexTile(t.workspaceId, t.cwd, env, "codex", opts);
   if (!tile) return { kind: "failed", message: "Codex can't start on this computer right now. Settings › Setup and account › Diagnostics says why." };
-  showNewTile(tile);
+  if (how.show !== false) showNewTile(tile);
   return { kind: "opened", tileId: tile.id };
 }

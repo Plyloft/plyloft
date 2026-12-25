@@ -67,9 +67,7 @@ import {
 } from "../lib/inboxView";
 import { ModeHeader } from "./ModeHeader";
 import { CBtn, Callout, Group, Icon, MoreMenu, Page, PChip, Row, Section } from "./ux";
-import { useReopenOffer } from "./ReopenSessionsOffer";
-import { reopenList, reopenPointerWords } from "../lib/terminalConversations";
-import { useDoctor } from "../store/doctorStore";
+import { ReopenAllOffer } from "./ReopenAllOffer";
 import { RecentMessagesSheet } from "./RecentMessagesSheet";
 import { linkDidNotOpen } from "../lib/linkToast";
 import { MERGE_STILL_RUNNING, pressOnce, prMergePressKey, sayStillRunning } from "../lib/pressOnce";
@@ -783,7 +781,7 @@ export function InboxPanel() {
             actions={<ReadAgainButton pressKey="inbox-read" label={READ_IT_AGAIN} run={readItAgain} busy={loading} />}
           />
         )}
-        {activeId && <ReopenPointer workspaceId={activeId} />}
+        <ReopenAllOffer />
         {INBOX_GROUPS.map(({ key, label }) => (
           <InboxGroupSection
             key={key}
@@ -820,29 +818,6 @@ export function InboxPanel() {
       </Page>
       {recentOpen && <RecentMessagesSheet onClose={() => setRecentOpen(false)} />}
     </div>
-  );
-}
-
-/** 1.169.0 (C3): the sessions open when Plyloft quit are offered in
- *  Terminals (`ReopenSessionsOffer`); the Inbox points there, so the offer
- *  is seen wherever Plyloft opens. Gone with the offer (reopened, Not now,
- *  each back in a tile, or — F3 — a session opened in the workspace). */
-function ReopenPointer({ workspaceId }: { workspaceId: string }) {
-  const env = useDoctor((s) => s.env);
-  const { offered } = useReopenOffer(workspaceId, env);
-  if (offered.length === 0) return null;
-  return (
-    <CBtn
-      tone="quiet"
-      className="ux-inbox-history"
-      title={reopenList(offered)}
-      onClick={() => openCenterMode(workspaceId, "terminals")}
-    >
-      <Icon name="terminals" />
-      <span className="ux-inbox-history-text">{offered.some(r => !r.cliSessionId)
-        ? "Choose Codex conversations in Terminals" : reopenPointerWords(offered.length)}</span>
-      <Icon name="opens" />
-    </CBtn>
   );
 }
 

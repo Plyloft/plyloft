@@ -147,6 +147,7 @@ import { startDoctorSubscriptions, useDoctor } from "./store/doctorStore";
 import { startCodexUpdateSubscription } from "./lib/codexUpdate";
 import { startCliSeenSubscription } from "./lib/cliSeen";
 import { attentionCounts } from "./lib/needsYou";
+import { useWarmAsk } from "./store/reopenAll";
 import { needsYouNow } from "./store/needsYouNow";
 import { goToNextWaiting } from "./store/nextWaiting";
 import { listenForSweptIntakes, pollEndedIntakes } from "./store/intakeEnded";
@@ -447,9 +448,8 @@ function App() {
   // v1.17.0 (Cycle E.5): also tracks LRU timestamps and evicts the least-
   // recently-active warmed workspace when warming would push the set past
   // WARMED_CAP.
-  useEffect(() => {
-    if (!activeId) return;
-    lastActiveAtRef.current[activeId] = Date.now();
+  const warmRef = useRef((id: string) => {
+    lastActiveAtRef.current[id] = Date.now();
     // v1.31.0: warming a not-yet-warmed workspace mounts its entire
     // per-workspace subtree (a fresh TileGrid + card host + CodeMirror
     // host + xterm instances) in one React commit — a single large
@@ -463,7 +463,7 @@ function App() {
     // `warmed`). LRU eviction stays inside the same updater.
     startTransition(() => {
       setWarmed((s) => {
-        if (s.has(activeId)) return s;
+        if (s.has(id)) return s;
         const next = new Set(s);
         // Never a workspace with a live session: evicting unmounts its
         // hosts, which kills its PTYs. All live → none leaves and the set
@@ -472,10 +472,11 @@ function App() {
         const builders = useBuilder.getState().byCard;
         const evict = workspacesToEvict({
           warmed: next,
-          activating: activeId,
+          activating: id,
           cap: WARMED_CAP,
           lastActiveAt: lastActiveAtRef.current,
-          isLive: (id) => workspaceHasLiveSession(id, tiles, builders),
+          // 1.186.0: nor the one on screen, when another warms behind it.
+          isLive: (x) => x === useWorkspaces.getState().activeId || workspaceHasLiveSession(x, tiles, builders),
         });
         for (const lruId of evict) {
           next.delete(lruId);
@@ -487,12 +488,24 @@ function App() {
           forgetFolderChanges(lruId);
           delete lastActiveAtRef.current[lruId];
         }
-        next.add(activeId);
+        next.add(id);
         return next;
       });
     });
+  });
+  // 1.186.0: also a project whose sessions the Inbox reopens in the
+  // background (`warmAsk`): its terminals need their hosts to start in.
+  const warmAsk = useWarmAsk((s) => s.ids);
+  useEffect(() => {
+    const id = warmAsk[0];
+    if (!id) return;
+    useWarmAsk.setState((s) => ({ ids: s.ids.filter((x) => x !== id) }));
+    if (useWorkspaces.getState().workspaces.some((w) => w.id === id)) warmRef.current(id);
+  }, [warmAsk]);
+  useEffect(() => {
+    if (!activeId) return;
+    warmRef.current(activeId);
   }, [activeId]);
-
   // Start a file-watcher for each newly-warmed workspace
   useEffect(() => {
     for (const id of warmed) {

@@ -7,9 +7,9 @@ import {
   reopenLine,
   reopenList,
   reopenOutcome,
-  resumableKinds,
 } from "../lib/terminalConversations";
 import { machineWords } from "../lib/platform";
+import { stillOffered, useReopenAll } from "../store/reopenAll";
 import { resumeConversation } from "../store/resumeConversation";
 import { dismissReopen, restoreReopenPosition, useReopen } from "../store/reopenStore";
 import { pushToast } from "../store/toastStore";
@@ -33,8 +33,6 @@ const NONE: TerminalSession[] = [];
 export function useReopenOffer(workspaceId: string, env: ShellEnvInfo | null | undefined) {
   const rows = useReopen((s) => s.byWorkspace[workspaceId] ?? NONE);
   const [busy, setBusy] = useState(false);
-  const kinds = useMemo(() => resumableKinds(env), [env]);
-
   // One already back in a tile (Resume… by hand) is not offered again.
   const running = useTiles(
     useCallback(
@@ -46,13 +44,13 @@ export function useReopenOffer(workspaceId: string, env: ShellEnvInfo | null | u
       [workspaceId],
     ),
   );
-  const waiting = useMemo(() => {
-    const open = new Set(running.split("\n"));
-    return rows.filter((r) => {
-      if (!kinds.includes(r.kind)) return false;
-      return r.cliSessionId ? !open.has(`${r.kind}:${r.cliSessionId}`) : r.kind === "codex";
-    });
-  }, [rows, running, kinds]);
+  // 1.186.0: nothing to press here while the Inbox reopens them.
+  const inLine = useReopenAll((s) => s.run?.queue.includes(workspaceId) === true);
+  const waiting = useMemo(
+    () => (inLine ? NONE : stillOffered(rows, env, useTiles.getState().byWorkspace[workspaceId]?.tiles ?? [])),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `running` is what the tiles say
+    [rows, running, env, inLine, workspaceId],
+  );
   // 1.174.0 E7 round 1: while Reopen runs, the offer keeps what it is
   // reopening, so its row stays ("Reopening…") until the tiles are there —
   // the record is put away first, and the page had nothing to show between.
@@ -83,7 +81,9 @@ export function useReopenOffer(workspaceId: string, env: ShellEnvInfo | null | u
     setBusy(true);
     const todo = offered.filter((r): r is TerminalSession & { cliSessionId: string } => !!r.cliSessionId);
     const missing = offered.filter(r => !r.cliSessionId);
-    const plan = { rows: offered, tileIds: new Map<string, string>() };
+    // 1.186.0: the Inbox may have brought some of them back already.
+    const before = useReopen.getState().layoutIn?.[workspaceId];
+    const plan = { rows: before?.rows ?? offered, tileIds: new Map(before?.tileIds) };
     layout.current = plan;
     setPending(offered);
     // Put away first: a page drawn again meanwhile offers nothing twice.
@@ -109,6 +109,7 @@ export function useReopenOffer(workspaceId: string, env: ShellEnvInfo | null | u
       else {
         opened += 1;
         plan.tileIds.set(r.id, out.tileId);
+        if (before) restoreReopenPosition(workspaceId, plan.rows.map((row) => plan.tileIds.get(row.id)), out.tileId);
       }
     }
     busyRef.current = false;
