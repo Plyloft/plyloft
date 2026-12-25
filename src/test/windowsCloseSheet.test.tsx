@@ -56,7 +56,7 @@ describe("the Windows close sheet", () => {
     const sheet = await openSheet();
     expect(sheet.className).toContain("ux-sheet--confirm");
     expect(tauri().callsOf("window_close_ack")[0].args).toEqual({ generation: 1 });
-    expect(within(sheet).getByText("If you quit, 2 sessions and 1 build will stop.")).toBeTruthy();
+    expect(within(sheet).getByText("If you quit, 2 sessions and 1 card check will stop.")).toBeTruthy();
     expect(
       within(sheet).getByText(
         "Sessions, tiles and builds keep going only while Plyloft is open. It can keep running in the notification area, or quit completely.",

@@ -68,6 +68,7 @@ import { dismissToast, pushToast } from "./store/toastStore";
 import { sayProjectListNotice } from "./lib/unreadableNotices";
 import { releasedByPollerWords } from "./lib/shipDone";
 import { installHeldAfter, useChecksConsent } from "./store/checksConsentStore";
+import { useVerify } from "./store/verifyStore";
 import { InstallConsentSheet } from "./components/InstallConsentSheet";
 import {
   watchWorkspace,
@@ -802,6 +803,12 @@ function App() {
   // step is re-read whenever it can have changed.
   useEffect(() => {
     void useChecksConsent.getState().bootstrapListeners();
+  }, []);
+
+  // Which cards' checks wait or run, for every page: a card saves only that
+  // its checks were asked for.
+  useEffect(() => {
+    void useVerify.getState().bootstrapListeners();
   }, []);
 
   // G8 fixes (1.170.0, m2): a release through a pull request the poller

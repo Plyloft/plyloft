@@ -8,6 +8,8 @@ import {
   type VerifyJobStatus,
   type VerifyRequestPayload,
 } from "../ipc";
+import { onCheckQueueChanged } from "../lib/checkQueueIpc";
+import { liveChecksOf, type LiveChecks } from "../lib/liveChecks";
 import { useKanban } from "./kanbanStore";
 import { useShip } from "./shipStore";
 
@@ -17,8 +19,8 @@ import { useShip } from "./shipStore";
  * two in one checkout; this store caches the most recent status per (workspace, card) so the
  * Verifying column + VerifyPanel render without polling per-cell.
  *
- * The store subscribes to `verify://progress` + `verify://done` events
- * once and re-pulls fresh status on every notification.
+ * The store subscribes once to `verify://progress`, `verify://done` and
+ * the line's own changes, and re-pulls fresh status on every notification.
  */
 interface VerifyStoreShape {
   /** Keyed by `${workspaceId}::${cardId}`. */
@@ -34,9 +36,20 @@ interface VerifyStoreShape {
 }
 
 let listenersBootstrapped = false;
+let asked = 0;
+/** The request each card's status came from: a slower, older answer never
+ *  takes the place of a newer one. */
+const answered = new Map<string, number>();
+let inflightAnswered = 0;
 
 function key(workspaceId: string, cardId: string): string {
   return `${workspaceId}::${cardId}`;
+}
+
+function newer(k: string, request: number): boolean {
+  if ((answered.get(k) ?? 0) > request) return false;
+  answered.set(k, request);
+  return true;
 }
 
 export const useVerify = create<VerifyStoreShape>((set, get) => ({
@@ -52,21 +65,29 @@ export const useVerify = create<VerifyStoreShape>((set, get) => ({
   },
 
   refresh: async (workspaceId, cardId) => {
+    const request = ++asked;
     try {
       const status = await verifyStatus(workspaceId, cardId);
-      if (!status) return;
-      set((s) => ({
-        byKey: { ...s.byKey, [key(workspaceId, cardId)]: status },
-      }));
+      const k = key(workspaceId, cardId);
+      if (!status || !newer(k, request)) return;
+      set((s) => ({ byKey: { ...s.byKey, [k]: status } }));
     } catch (e) {
       console.error("verify status fetch failed", e);
     }
   },
 
   refreshInflight: async () => {
+    const request = ++asked;
     try {
       const list = await verifyListInflight();
-      set({ inflight: list });
+      if (inflightAnswered > request) return;
+      inflightAnswered = request;
+      // A finished one still listed is read once its card is (`verify://done`).
+      const jobs = list
+        .filter((job) => liveChecksOf(job) !== null)
+        .map((job) => [key(job.workspaceId, job.cardId), job] as const)
+        .filter(([k]) => newer(k, request));
+      set((s) => ({ inflight: list, byKey: jobs.length ? { ...s.byKey, ...Object.fromEntries(jobs) } : s.byKey }));
     } catch (e) {
       console.error("verify inflight fetch failed", e);
     }
@@ -75,35 +96,28 @@ export const useVerify = create<VerifyStoreShape>((set, get) => ({
   bootstrapListeners: async () => {
     if (listenersBootstrapped) return;
     listenersBootstrapped = true;
-    // We don't yet correlate runIds back to (workspace, card) on the
-    // frontend — the simplest cure is to refresh the inflight list +
-    // active job status on every event. Cheap and idempotent.
-    await onVerifyProgress(async () => {
-      await get().refreshInflight();
-      const inflight = get().inflight;
-      for (const job of inflight) {
-        if (job.state.kind === "running" || job.state.kind === "queued") {
-          await get().refresh(job.workspaceId, job.cardId);
-        }
-      }
-    });
+    const inflight = () => get().refreshInflight();
+    await onVerifyProgress(inflight);
+    // Someone got in line, got a place or left it.
+    await onCheckQueueChanged(inflight);
     await onVerifyDone(async () => {
-      await get().refreshInflight();
-      // After done, re-pull every job we have cached so terminal
-      // states (passed / failed / timedOut) land in `byKey`.
+      await inflight();
       const cached = Object.values(get().byKey);
-      for (const job of cached) {
-        await get().refresh(job.workspaceId, job.cardId);
-      }
       // v1.9.1 (Bug B): force-reload the kanban for every workspace
       // touched by the verify queue so card.verifyStatus / .verifyHistory
       // reflect what the backend just persisted. Without this, the FE
       // cache stays at the pre-verify state and a subsequent
       // updateCard() (e.g., after Ship now) would clobber the verify
-      // update on disk.
+      // update on disk. Before the jobs: a finished job over a card still
+      // saved as `queued` would read as checks that never ran.
       const wsIds = new Set(cached.map((j) => j.workspaceId));
       for (const wsId of wsIds) {
         await useKanban.getState().loadFromDisk(wsId, true);
+      }
+      // Re-pull every job we have cached so terminal states (passed /
+      // failed / timedOut) land in `byKey`.
+      for (const job of cached) {
+        await get().refresh(job.workspaceId, job.cardId);
       }
       // A passing verify flips a card to `verifyStatus: passed`, which is
       // the gate for `Ship batch (N)` toolbar visibility. Refresh the
@@ -112,5 +126,17 @@ export const useVerify = create<VerifyStoreShape>((set, get) => ({
       await useShip.getState().refreshPendingCount();
       await useShip.getState().refreshUnverifiedCount();
     });
+    await inflight();
   },
 }));
+
+/** One card's checks as they are now. */
+export function useLiveChecks(card: { workspaceId: string; id: string }): LiveChecks {
+  return useVerify((s) => liveChecksOf(s.byKey[key(card.workspaceId, card.id)]));
+}
+
+export function resetVerifyForTests() {
+  listenersBootstrapped = false;
+  answered.clear();
+  useVerify.setState({ byKey: {}, inflight: [] });
+}

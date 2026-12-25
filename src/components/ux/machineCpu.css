@@ -30,12 +30,11 @@
   line-height: var(--type-caption-lh);
   color: var(--muted);
 }
+/* On two lines when narrow: the workspace's name is what tells them apart. */
 .ux-card-checks-running {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .ux-card-checks-waiting {
   white-space: nowrap;

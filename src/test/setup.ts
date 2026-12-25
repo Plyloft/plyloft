@@ -31,6 +31,7 @@ import { setNotificationAccessCache } from "../store/notificationAccessCache";
 import { resetToastsForTests } from "../store/toastStore";
 import { resetBuilderAtDoneForTests } from "../store/builderAtDone";
 import { resetChecksConsentForTests } from "../store/checksConsentStore";
+import { resetVerifyForTests } from "../store/verifyStore";
 
 // ── The platform ─────────────────────────────────────────────────────────
 // Ply is a Mac app: CodeMirror reads `navigator.platform` once, when
@@ -291,6 +292,7 @@ beforeEach(() => {
     // gives some.
     machine_cpu_percent: null,
     check_queue_status: { running: [], waiting: 0 },
+    verify_list_inflight: [],
     watchdog_status: { startedAt: 0, episodes: [], lines: [], previousRun: null },
     // 1.179.0 (C1): AI and models' Claude accounts — Main alone unless a
     // test gives more.
@@ -323,6 +325,7 @@ afterEach(() => {
   resetNotifyGateForTests();
   resetBuilderAtDoneForTests();
   resetChecksConsentForTests();
+  resetVerifyForTests();
   resetCopiesListenerForTests();
   resetAreaListenersForTests();
   stopRestoredReadsForTests();

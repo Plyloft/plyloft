@@ -2,6 +2,7 @@ import { pushErrorToast } from "../lib/errorToast";
 import { useEffect, useState } from "react";
 import { isChecksHold } from "../lib/checksConsent";
 import { useVerify } from "../store/verifyStore";
+import { CHECKS_UNFINISHED_SENTENCE, CHECKS_UNFINISHED_WORD, RUN_CHECKS_LABEL, RUN_CHECKS_TITLE, liveChecksOf, withLiveChecks } from "../lib/liveChecks";
 import { useWorkspaces } from "../store/workspaceStore";
 import { queuedWords } from "../lib/checkQueue";
 import {
@@ -74,7 +75,8 @@ export function VerifyPanel({ card, offerFix = true }: Props) {
     void refresh(card.workspaceId, card.id);
   }, [card.workspaceId, card.id, bootstrapListeners, refresh]);
 
-  const verifyStatus = card.verifyStatus ?? "none";
+  const shown = withLiveChecks(card, liveChecksOf(status));
+  const verifyStatus = shown.verifyStatus ?? "none";
   const liveState = status?.state.kind ?? null;
   const isInFlight = liveState === "running" || liveState === "queued";
 
@@ -132,7 +134,9 @@ export function VerifyPanel({ card, offerFix = true }: Props) {
     (status?.state.kind === "passed" ? status.steps.length === 0 : cardHasNoChecks(card));
   const word = noChecks
     ? { word: NO_CHECKS_WORD, dot: "empty" as const }
-    : (STATUS_WORD[verifyStatus] ?? { word: verifyStatus, dot: "empty" as const });
+    : shown.checksUnfinished
+      ? { word: CHECKS_UNFINISHED_WORD, dot: "aborted" as const }
+      : (STATUS_WORD[verifyStatus] ?? { word: verifyStatus, dot: "empty" as const });
   // GH #260: on the one scale — a subheading with the checks' state in a
   // word and one quiet action; the steps as state words.
   return (
@@ -149,10 +153,10 @@ export function VerifyPanel({ card, offerFix = true }: Props) {
             tone="quiet"
             onClick={onVerify}
             disabled={!canStart}
-            title="Run the project's checks against this card's working tree"
+            title={RUN_CHECKS_TITLE}
             reason={card.shipStatus === "shipped" ? "This card shipped; its checks are done." : null}
           >
-            {verifyStatus === "failed" ? "Run the checks again" : "Run the checks"}
+            {verifyStatus === "failed" ? "Run the checks again" : RUN_CHECKS_LABEL}
           </CBtn>
         )}
         {offerFix && showFailure && card.builder && !card.archived && !card.prReview && card.shipStatus !== "shipped" && (
@@ -183,6 +187,8 @@ export function VerifyPanel({ card, offerFix = true }: Props) {
           {note}
         </StatusLine>
       ))}
+
+      {shown.checksUnfinished && !status && <StatusLine state="aborted">{CHECKS_UNFINISHED_SENTENCE}</StatusLine>}
 
       {status && (status.state.kind === "queued" || status.state.kind === "running") && (
         <StatusLine state="running">
@@ -243,7 +249,7 @@ export function VerifyPanel({ card, offerFix = true }: Props) {
         <p className="ux-card-muted">
           {entryHasNoChecks(lastEntry)
             ? "No checks are set up for this project, so none ran."
-            : `Last run: ${lastEntry.summary ?? lastEntry.status}`}
+            : `${shown.checksUnfinished ? "The run before" : "Last run"}: ${lastEntry.summary ?? lastEntry.status}`}
         </p>
       )}
 

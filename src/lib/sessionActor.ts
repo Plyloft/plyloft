@@ -14,6 +14,7 @@ import { liveBuilderSessionState } from "./cardLifecycle.ts";
 import { shortDuration } from "./boardSemantics.ts";
 import { laneOf, laneStage, laneStageWords, laneVendorName, type LaneStage } from "./buildBoth.ts";
 import { SESSION_WORDS } from "./deliveryWords.ts";
+import { CHECKS_WAITING_LABEL } from "./liveChecks.ts";
 
 export type Vendor = "claude" | "codex";
 
@@ -225,6 +226,7 @@ export type ActorCard = Pick<KanbanCard, "lastRunStatus"> &
  *   saved" once Finish and check saved its work and nothing was sent since.
  */
 export function cardActor(input: {
+  /** With its checks as they are now (`withLiveChecks`). */
   card: ActorCard;
   /** The runtime attached to the card's `builder.ptyId`; null when none. */
   live: LiveSession | null;
@@ -242,7 +244,7 @@ export function cardActor(input: {
   if (review?.status === "running") {
     return said([NAME[review.provider], "reviewing"], "running", clock(now - review.at));
   }
-  if (card.verifyStatus === "queued") return said(["Checks waiting"], "running");
+  if (card.verifyStatus === "queued") return said([CHECKS_WAITING_LABEL], "running");
   if (card.verifyStatus === "running") return said(["Running checks"], "running");
   if (!builder?.ptyId) return null;
   const live = input.live && input.live.ptyId === builder.ptyId ? input.live : null;

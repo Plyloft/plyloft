@@ -472,9 +472,10 @@ A card is one task. Its life:
    that reviews the change; it can't edit — reviews it. (The **?** beside
    **Reviewer** on the card's facts line says the same.) Meanwhile the
    card says what is happening and for how long (**Claude is re-reading its
-   work · 1m 20s**, then **Running checks**, **Reviewing**); you can leave
-   it, and Plyloft tells you when it's done. If the work isn't finished, tell
-   the agent what's missing instead. An AI session is always in one of five
+   work · 1m 20s**, then **Running checks**, or **Checks waiting** until
+   it's their turn, and **Reviewing**); you can leave it, and Plyloft tells
+   you when it's done. If the work isn't finished, tell the agent what's
+   missing instead. An AI session is always in one of five
    states, the same on the card, the Board, the Inbox and Terminals:
    **Working**, **Asks you something**, **Your turn** (it says it's done:
    check it, or tell it what's missing — the card moves to Needs you),

@@ -1146,6 +1146,15 @@ pub(crate) fn held_card(card: &mut crate::kanban::KanbanCard, at: i64, before: O
     card.checks_hold = Some(crate::checks_consent::ChecksHold { at });
 }
 
+/// The saved status with nobody behind it: a card stays `Queued` when Plyloft
+/// quit during its checks, and those never finished.
+pub(crate) fn settled_status(saved: VerifyStatus, in_flight: bool) -> VerifyStatus {
+    match saved {
+        VerifyStatus::Queued | VerifyStatus::Running if !in_flight => VerifyStatus::None,
+        status => status,
+    }
+}
+
 /// A run of the card's checks is starting: it no longer waits for the OK.
 fn clear_checks_hold(kanban: &KanbanStore, job: &VerifyJob) {
     if crate::build_both::parse_lane_key(&job.card_id).is_some() {
@@ -2510,6 +2519,13 @@ mod tests {
             .expect("single-agent writer queue must wake");
         assert!(clear < swarm_queue);
         assert!(clear < writer_queue);
+    }
+
+    #[test]
+    fn a_saved_queue_with_no_run_counts_as_not_checked() {
+        assert_eq!(settled_status(VerifyStatus::Queued, false), VerifyStatus::None);
+        assert_eq!(settled_status(VerifyStatus::Queued, true), VerifyStatus::Queued);
+        assert_eq!(settled_status(VerifyStatus::Failed, false), VerifyStatus::Failed);
     }
 
     #[test]

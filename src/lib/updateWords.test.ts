@@ -26,7 +26,7 @@ assert.equal(
 // flight is named apart.
 assert.equal(
   updateConfirmBody(c({ sessions: 1, builds: 1 }), c({ sessions: 3, terminals: 2, builds: 1 })),
-  "Installing quits Plyloft and opens the new version. Right now 1 session and 1 build are working: that work stops halfway, and a turn in progress is lost. 3 open sessions and 2 terminals close. Claude and Codex keep their conversations, and each card offers Resume.",
+  "Installing quits Plyloft and opens the new version. Right now 1 session and 1 card check are working: that work stops halfway, and a turn in progress is lost. 3 open sessions and 2 terminals close. Claude and Codex keep their conversations, and each card offers Resume.",
 );
 assert.equal(
   updateConfirmBody(NOTHING_RUNNING, c({ sessions: 1 })),
@@ -88,7 +88,7 @@ assert.equal(updateWaitLine(NOTHING_RUNNING), null);
 assert.equal(updateWaitLine(c({ waiting: 1 })), "Waiting: 1 session asks you something.");
 assert.equal(updateWaitLine(c({ waiting: 2 })), "Waiting: 2 sessions ask you something.");
 assert.equal(updateWaitLine(c({ sessions: 1 })), "Waiting: 1 session is working.");
-assert.equal(updateWaitLine(c({ sessions: 2, builds: 1 })), "Waiting: 2 sessions and 1 build are working.");
+assert.equal(updateWaitLine(c({ sessions: 2, builds: 1 })), "Waiting: 2 sessions and 1 card check are working.");
 assert.equal(updateWaitLine(c({ shipping: true })), "Waiting: a card is shipping.");
 assert.equal(
   updateWaitLine(c({ sessions: 1, waiting: 1 })),

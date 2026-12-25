@@ -90,7 +90,7 @@ export function workSavedToastWords(
   return {
     title: "Work saved",
     body: reviewWaiting
-      ? `Your checks are running. ${waiting} The results go back to the Builder.`
-      : "Your checks are running. The result goes back to the Builder.",
+      ? `Your checks run now, or when it's their turn. ${waiting} The results go back to the Builder.`
+      : "Your checks run now, or when it's their turn. The result goes back to the Builder.",
   };
 }

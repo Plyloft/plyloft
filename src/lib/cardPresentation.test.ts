@@ -59,6 +59,7 @@ const EXPECTED: ReadonlyArray<[string, string, string, string | null, string, st
   ["Finish and check pressed, its Builder re-reads its work", "finishing", "Re-reading its work", "working", "finish-and-check", "running"],
   ["Plyloft quit during the self-check", "check-stopped", "Finish and check stopped", "needs-you", "finish-and-check", "needs_you"],
   ["the checks wait for this Mac's OK", "checks-ok", "The checks need your OK", "needs-you", "allow-checks", "needs_you"],
+  ["Plyloft quit during the checks", "checks-unfinished", "The checks didn't finish", "needs-you", "run-checks", "needs_you"],
   ["changes sent, its Builder works on them", "builder-fixing", "Codex is working on your changes", "working", "inspect-run", "running"],
   ["built by both, a build waits", "both", "Building with both", "needs-you", "inspect-run", "needs_you"],
   ["built by both, both working", "both", "Building with both", "working", "inspect-run", "running"],

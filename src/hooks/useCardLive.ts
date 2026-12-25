@@ -3,6 +3,7 @@ import type { KanbanCard, SwarmStatus } from "../ipc";
 import { useKanban } from "../store/kanbanStore";
 import { useSwarms } from "../store/swarmStore";
 import { useVerify } from "../store/verifyStore";
+import { liveChecksOf, type LiveChecks } from "../lib/liveChecks";
 import { useBuilder } from "../store/builderStore";
 import { useIntake } from "../store/intakeStore";
 import { usePlanExchange } from "../store/planExchangeStore";
@@ -76,9 +77,9 @@ export type CardLiveSources = {
    *  its mailbox change on every message it writes, and every surface would
    *  redraw on each (Challenger, P-A). */
   swarmStatus: ReadonlyMap<string, SwarmStatus>;
-  /** `ws::card` of the verifications queued or running (not every step's
+  /** `ws::card` → its checks, in line or running (not every step's
    *  progress: a card re-renders when its checks start or end). */
-  verifying: ReadonlySet<string>;
+  verifying: ReadonlyMap<string, LiveChecks>;
   /** The Builder facts that change rarely. A session's output and keys
    *  (`byCard`, `sentAt`, `submittedAt`) are read when a card is presented
    *  (`useBuilder.getState()`), never subscribed to here: every Board card
@@ -192,14 +193,23 @@ export function builderSessionsMap(key: string): ReadonlyMap<string, BuilderSess
   return out;
 }
 
-/** The verifications queued or running, as one stable string (a selector
- *  that changes only when one starts or ends). */
+/** The checks in line or running, as one stable string (a selector that
+ *  changes only when one gets in line, starts or ends). */
 function verifyingKeys(byKey: ReturnType<typeof useVerify.getState>["byKey"]): string {
   return Object.entries(byKey)
-    .filter(([, job]) => job?.state.kind === "queued" || job?.state.kind === "running")
-    .map(([key]) => key)
+    .filter(([, job]) => liveChecksOf(job) !== null)
+    .map(([key, job]) => `${key}\t${liveChecksOf(job)}`)
     .sort()
     .join("\n");
+}
+
+function verifyingMap(key: string): ReadonlyMap<string, LiveChecks> {
+  return new Map(
+    key
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => line.split("\t") as [string, LiveChecks]),
+  );
 }
 
 /** The swarms' statuses, as one stable string (a selector that changes only
@@ -270,7 +280,7 @@ export function cardLiveFrom(
   return cardLive({
     linkedSwarmStatus: card.linkedSwarmId ? (src.swarmStatus.get(`${ws}::${card.linkedSwarmId}`) ?? null) : null,
     writerQueued: src.writerQueue[card.id] != null,
-    verificationActive: src.verifying.has(`${ws}::${card.id}`),
+    checks: src.verifying.get(`${ws}::${card.id}`) ?? null,
     reviewTip,
     planner: intakeVendorFor(effectiveBuilderVendor(src.builder.vendorPref[card.id], card, src.builderDefault), src.readiness),
     // 1.171.0 C1 (Challenger 3): the AI Start build launches.
@@ -376,7 +386,7 @@ export function cardLiveSourcesNow(): CardLiveSources {
     kanban: kanban.byWorkspace,
     writerQueue: kanban.writerQueueByCard,
     swarmStatus: swarmStatusMap(swarmStatusKey(useSwarms.getState().byWorkspace)),
-    verifying: new Set(verifyingKeys(useVerify.getState().byKey).split("\n").filter(Boolean)),
+    verifying: verifyingMap(verifyingKeys(useVerify.getState().byKey)),
     builder,
     intakeStops: useIntake.getState().stoppedByCard,
     plans: usePlanExchange.getState().open,
@@ -436,7 +446,7 @@ export function useCardLiveSources(): CardLiveSources {
       kanban,
       writerQueue,
       swarmStatus: swarmStatusMap(swarmKey),
-      verifying: new Set(verifyingKey.split("\n").filter(Boolean)),
+      verifying: verifyingMap(verifyingKey),
       builder: {
         trustAsking,
         sessionBlocks,

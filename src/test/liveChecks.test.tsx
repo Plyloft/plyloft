@@ -1,0 +1,187 @@
+// A card saves `queued` when its checks are asked for and keeps it until
+// their result: whether they wait or run comes from the live job alone, and
+// every surface says the same.
+import { afterEach, describe, expect, it } from "vitest";
+import { CardDetailPanel } from "../components/CardDetailPanel";
+import { KanbanBoard } from "../components/KanbanBoard";
+import { VerifyPanel } from "../components/VerifyPanel";
+import { cardLiveFrom, cardLiveSourcesNow } from "../hooks/useCardLive";
+import type { KanbanCard, VerifyStateOut } from "../ipc";
+import { boardListRow } from "../lib/boardList";
+import { withLiveChecks } from "../lib/liveChecks";
+import { presentCard } from "../lib/cardPresentation";
+import { sessionRows } from "../lib/sessionRows";
+import { useKanban } from "../store/kanbanStore";
+import { useUi } from "../store/uiStore";
+import { useVerify } from "../store/verifyStore";
+import { BOARD_WS, boardCard, seedBoard } from "./boardFixtures";
+import { act, renderUi, screen, waitFor, within } from "./render";
+import { tauri } from "./tauri";
+
+const saved = () =>
+  boardCard("c1", {
+    title: "Tidy the header",
+    notes: "x",
+    columnId: "in_progress",
+    lastRunStatus: "success",
+    verifyStatus: "queued",
+    builder: {
+      vendor: "claude",
+      ptyId: "pty-1",
+      bypass: false,
+      sessionLost: false,
+      startedAt: Date.now() - 60_000,
+      snapshots: [{ n: 1, sha: "aaaaaaaa1", at: Date.now() - 500 }],
+    },
+  });
+
+const WAITING: VerifyStateOut = { kind: "queued", position: 1 };
+const RUNNING: VerifyStateOut = { kind: "running", step: "script", startedAt: 1 };
+
+/** What the backend's registry holds for the card. */
+function job(state: VerifyStateOut | null) {
+  const status = state && { verifyRunId: "v1", workspaceId: BOARD_WS, cardId: "c1", state, steps: [] };
+  tauri().fixture("verify_status", () => status);
+  tauri().fixture("verify_list_inflight", () => (status && status.state.kind !== "passed" ? [status] : []));
+}
+
+function words(card: KanbanCard) {
+  const p = presentCard(card, cardLiveFrom(cardLiveSourcesNow(), card));
+  const session = sessionRows([], [card], Date.now(), { byKey: {}, presentOf: () => p })[0].state;
+  return { title: p.headline, sentence: p.sentence, list: boardListRow(card, p).checks, session };
+}
+
+const listen = () => act(() => useVerify.getState().bootstrapListeners());
+const emit = (event: string) => act(async () => tauri().emit(event, "v1"));
+
+afterEach(() => useUi.setState({ selectedCardId: {} }));
+
+describe("a card's checks, as they are now", () => {
+  it("wait, then run, with the card saved as queued all along", async () => {
+    const card = saved();
+    seedBoard([card]);
+    job(WAITING);
+    await listen();
+    const waiting = words(card);
+    expect(waiting).toMatchObject({ title: "Checks waiting", list: "Queued", session: "Checks waiting" });
+    expect(waiting.sentence).toMatch(/^They start when it's their turn\. /);
+
+    job(RUNNING);
+    await emit("verify://progress");
+    const running = words(card);
+    expect(running).toMatchObject({ title: "Running checks", list: "Running", session: "Running checks" });
+    expect(running.sentence).toMatch(/^Plyloft is running the checks\. /);
+  });
+
+  it("say so on the Board and the card page, and change by themselves", async () => {
+    seedBoard([saved()]);
+    job(WAITING);
+    await listen();
+    const board = renderUi(<KanbanBoard workspaceId={BOARD_WS} />);
+    board.tauri.allowUnhandled();
+    job(WAITING);
+    const onBoard = () => document.querySelector('[data-ply-board-card-id="c1"]')!.textContent;
+    expect(onBoard()).toContain("Checks waiting");
+    job(RUNNING);
+    await emit("check-queue://changed");
+    await waitFor(() => expect(onBoard()).toContain("Running checks"));
+    board.unmount();
+
+    useUi.setState({ selectedCardId: { [BOARD_WS]: "c1" }, centerMode: { [BOARD_WS]: "board" } });
+    const page = renderUi(<CardDetailPanel workspaceId={BOARD_WS} />, { withToasts: true });
+    page.tauri.allowUnhandled();
+    const now = () => screen.getByRole("region", { name: "Now" }).textContent;
+    job(WAITING);
+    await emit("verify://progress");
+    await waitFor(() => expect(now()).toContain("Checks waiting"));
+    expect(now()).toContain("They start when it's their turn.");
+    job(RUNNING);
+    await emit("verify://progress");
+    await waitFor(() => expect(now()).toContain("Running checks"));
+    expect(now()).toContain("Plyloft is running the checks.");
+  });
+
+  it("neither wait nor run after a restart in the middle of them, and can run again", async () => {
+    const card = saved();
+    seedBoard([card]);
+    job(null);
+    await listen();
+    const after = words(card);
+    expect(after).toMatchObject({ title: "The checks didn't finish", list: "Didn't finish" });
+    expect(after.sentence).toBe("They stopped before a result, so this work isn't checked yet.");
+    expect(after.session).toBe("Claude · session open");
+
+    const view = renderUi(<VerifyPanel card={card} />);
+    view.tauri.allowUnhandled();
+    job(null);
+    const panel = within(screen.getByRole("region", { name: "Checks" }));
+    expect(panel.getByText("Didn't finish")).toBeTruthy();
+    expect(panel.queryByText(/Queued|Running/)).toBeNull();
+    expect(panel.getByRole<HTMLButtonElement>("button", { name: "Run the checks" }).disabled).toBe(false);
+  });
+
+  it("the card's own press runs them again after that restart", async () => {
+    seedBoard([saved()]);
+    useUi.setState({ selectedCardId: { [BOARD_WS]: "c1" }, centerMode: { [BOARD_WS]: "board" } });
+    const page = renderUi(<CardDetailPanel workspaceId={BOARD_WS} />, { withToasts: true });
+    page.tauri.allowUnhandled();
+    job(null);
+    const now = () => within(screen.getByRole("region", { name: "Now" }));
+    page.tauri.fixture("verify_start", () => (job(WAITING), "v1"));
+    await page.user.click(now().getByRole("button", { name: "Run the checks" }));
+    await waitFor(() => expect(now().getAllByText(/^Checks waiting/).length).toBeGreaterThan(0));
+    expect(page.tauri.callsOf("verify_start")).toHaveLength(1);
+  });
+
+  it("a real result is never taken for an unfinished one", async () => {
+    for (const verifyStatus of ["passed", "failed", "skipped", "none"] as const) {
+      const card = { ...saved(), verifyStatus };
+      expect(withLiveChecks(card, null)).toBe(card);
+    }
+  });
+
+  it("over an earlier pass, new checks that wait or run are what is said", async () => {
+    const card = { ...saved(), verifyStatus: "passed" as const };
+    seedBoard([card]);
+    job(WAITING);
+    await listen();
+    expect(words(card)).toMatchObject({ title: "Checks waiting", list: "Queued" });
+    const view = renderUi(<VerifyPanel card={card} />);
+    view.tauri.allowUnhandled();
+    job(RUNNING);
+    await emit("verify://progress");
+    const head = () => document.querySelector(".ux-card-challenge-head")!.textContent;
+    await waitFor(() => expect(head()).toContain("Running"));
+    expect(head()).not.toMatch(/Queued|Passed/);
+  });
+
+  it("a finished job is read after its card, so no moment says they never ran", async () => {
+    const card = saved();
+    seedBoard([card]);
+    job(RUNNING);
+    await listen();
+    const seen: string[] = [];
+    const look = () => seen.push(words(useKanban.getState().byWorkspace[BOARD_WS]!.cards[0]).list);
+    const stop = [useVerify.subscribe(look), useKanban.subscribe(look)];
+    tauri().allowUnhandled();
+    tauri().fixture("kanban_load", () => [{ ...card, verifyStatus: "passed", verifyHistory: [{ verifyRunId: "v1", status: "passed", steps: [{ kind: "script", passed: true }], endedAt: 2 }] }]);
+    job({ kind: "passed" });
+    await emit("verify://done");
+    await waitFor(() => expect(seen).toContain("Passed"));
+    stop.forEach((s) => s());
+    expect(new Set(seen)).toEqual(new Set(["Running", "Passed"]));
+  });
+
+  it("an older answer never takes the place of a newer one", async () => {
+    let late!: (list: unknown[]) => void;
+    const of = (state: VerifyStateOut) => ({ verifyRunId: "v1", workspaceId: BOARD_WS, cardId: "c1", state, steps: [] });
+    tauri().fixture("verify_list_inflight", () => new Promise((done) => (late = done)));
+    const first = useVerify.getState().refreshInflight();
+    await waitFor(() => expect(late).toBeTruthy());
+    tauri().fixture("verify_list_inflight", () => [of(RUNNING)]);
+    await useVerify.getState().refreshInflight();
+    late([of(WAITING)]);
+    await first;
+    expect(useVerify.getState().byKey[`${BOARD_WS}::c1`].state.kind).toBe("running");
+  });
+});

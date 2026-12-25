@@ -1511,8 +1511,15 @@ pub fn ship_card<R: tauri::Runtime>(
     // `Skipped` (this same skip_verify flag was used previously) or the
     // current request opts into `skip_verify` (decision 20). Queued /
     // Running always block (a verify is mid-flight).
+    let verify_status = {
+        use tauri::Manager;
+        let in_flight = app
+            .try_state::<crate::verify::VerifyRegistry>()
+            .is_some_and(|verify| verify.is_inflight(&req.workspace_id, &req.card_id));
+        crate::verify::settled_status(cards[card_idx].verify_status, in_flight)
+    };
     if !req.skip_verify {
-        match cards[card_idx].verify_status {
+        match verify_status {
             VerifyStatus::Passed | VerifyStatus::Legacy | VerifyStatus::Skipped => {}
             VerifyStatus::None => {
                 return Err(
@@ -1530,7 +1537,7 @@ pub fn ship_card<R: tauri::Runtime>(
                 );
             }
         }
-    } else if matches!(cards[card_idx].verify_status, VerifyStatus::Queued | VerifyStatus::Running)
+    } else if matches!(verify_status, VerifyStatus::Queued | VerifyStatus::Running)
     {
         // Even with skip_verify, refuse if a verify is actively running —
         // the card's working tree is in flux.

@@ -54,6 +54,7 @@ import { UnattendedAsksNote } from "./UnattendedAsksNote";
 import { useTeamAllowed } from "../store/accountStore";
 import { openPlanSettings } from "../store/planPrompts";
 import { useVerify } from "../store/verifyStore";
+import { CHECKS_WAITING_SENTENCE, withLiveChecks } from "../lib/liveChecks";
 import {
   EMPTY_COORDINATION_STATUS,
   useCoordination,
@@ -1579,6 +1580,7 @@ function CardDetailEditor({
   // the findings (The result), never with a P1 open.
   const followUpHelper =
     presentationState === "changes-requested" ? shipWithFollowUpHelper(card.builder) : null;
+  const checksNow = live.checks === "queued" ? CHECKS_WAITING_SENTENCE : checksRunningWords(checkSteps.length);
   const baseHelper = askingTrust || presentation.rule === "builder-waiting" || presentation.rule === "finishing"
     ? statePresentation.helper
     : bothNow
@@ -1589,8 +1591,8 @@ function CardDetailEditor({
         ? checksFailedWords(checkSteps)
         : presentationState === "checking" && presentation.rule === "base"
           ? reviewSkippedThisRound(card)
-            ? checksRunningWithoutReviewSentence(checksRunningWords(checkSteps.length))
-            : `${checksRunningWords(checkSteps.length)} ${LEAVE_LINE}`
+            ? checksRunningWithoutReviewSentence(checksNow)
+            : `${checksNow} ${LEAVE_LINE}`
           : statePresentation.helper === basePresentation.helper
             ? // GH #253: the facts the card records, where it has them.
               nowFacts(presentationState, card, {
@@ -1867,6 +1869,13 @@ function CardDetailEditor({
         case "allow-checks":
           // 1.175.0 B2: the OK for the checks Now shows, then they run.
           await allowChecksAndRun(card);
+          return;
+        case "run-checks":
+          try {
+            await useVerify.getState().start({ workspaceId: card.workspaceId, cardId: card.id });
+          } catch (e) {
+            pushErrorToast("The checks didn't start", e);
+          }
           return;
         case "see-queue": {
           const sourcesNow = cardLiveSourcesNow();
@@ -2335,7 +2344,7 @@ function CardDetailEditor({
     !held &&
     statePresentation.label === basePresentation.label
       ? cardActor({
-          card,
+          card: withLiveChecks(card, live.checks),
           live: builderRt ?? null,
           sentAt: builderSentAt,
           submittedAt: builderSubmittedAt,
@@ -3219,7 +3228,7 @@ function CardDetailEditor({
     settlingSetup ||
     (statePresentation.actionId === "finish-and-check" && finishBusy) ||
     // 1.171.0 C2 (CF22): no press while the result is being read.
-    (presentationState === "result-ready" && outcomePresentation.loading);
+    (presentationState === "result-ready" && outcomePresentation.loading && statePresentation.actionId !== "run-checks");
   // ── 1.175.0 F8 (UX-12, owner I10): one error in Now ─────────────────
   // What is open on the card goes through `cardErrorNow`: the first in
   // §6b's order leads Now, with its one action; the others wait at the top
@@ -3354,7 +3363,7 @@ function CardDetailEditor({
     )
   ) : undefined;
 
-  const checks = checksFact(card, presentationState);
+  const checks = checksFact(withLiveChecks(card, live.checks), presentationState);
   // SL-0 app tester, Ship pilot: a card ready to ship had no visible way to
   // "The result" (its checks, its files, its pull request) but "Not right".
   const resultReachable =

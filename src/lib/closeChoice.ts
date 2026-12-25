@@ -38,8 +38,10 @@ export interface RunningCounts {
   reviews: number;
   /** Swarms running. */
   swarms: number;
-  /** Verify jobs running or queued. */
+  /** Cards whose checks run or wait. */
   builds: number;
+  /** How many of `builds` wait for their turn. Only `workingNow` counts them. */
+  checksWaiting?: number;
   /** A ship is in flight. */
   shipping: boolean;
 }
@@ -116,7 +118,7 @@ export function stopSentence(c: RunningCounts): string {
     counted(c.runs, "agent run", "agent runs"),
     counted(c.reviews, "review", "reviews"),
     counted(c.swarms, "multi-AI run", "multi-AI runs"),
-    counted(c.builds, "build", "builds"),
+    counted(c.builds, "card check", "card checks"),
     c.shipping ? "the ship in progress" : null,
   ].filter((p): p is string => p !== null);
   if (parts.length === 0) return "If you quit, anything Plyloft is still running stops.";

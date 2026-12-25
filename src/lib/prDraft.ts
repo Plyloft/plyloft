@@ -18,6 +18,7 @@
  */
 
 import type { PrDraftAsk, PrDraftRead } from "./prDraftIpc";
+import { checksBesideReview, type LiveChecks } from "./liveChecks.ts";
 
 /** The longest wait for the draft (owner, 2026-10-26: 90 s; the Rust copy is
  *  `pr_draft.rs::DRAFT_WAIT_SECS`). */
@@ -242,6 +243,6 @@ export function draftSheetSentence(ai: string): string {
 }
 
 /** Now's sentence during the review, with the draft being written. */
-export function reviewWithDraftSentence(reviewer: string, builder: string, checksToo: boolean): string {
-  return `${reviewer} is reviewing ${builder}'s work without changing it${checksToo ? ", and your checks are running" : ""}. Meanwhile ${builder} writes the pull request's title and description. You can leave this; Plyloft tells you when it's done.`;
+export function reviewWithDraftSentence(reviewer: string, builder: string, checks: LiveChecks): string {
+  return `${reviewer} is reviewing ${builder}'s work without changing it${checksBesideReview(checks)}. Meanwhile ${builder} writes the pull request's title and description. You can leave this; Plyloft tells you when it's done.`;
 }
