@@ -1,8 +1,8 @@
 import { pushErrorToast } from "../lib/errorToast";
 import { useEffect, useState } from "react";
 import { isChecksHold } from "../lib/checksConsent";
-import { useVerify } from "../store/verifyStore";
-import { CHECKS_UNFINISHED_SENTENCE, CHECKS_UNFINISHED_WORD, RUN_CHECKS_LABEL, RUN_CHECKS_TITLE, liveChecksOf, withLiveChecks } from "../lib/liveChecks";
+import { useLiveChecks, useVerify } from "../store/verifyStore";
+import { CHECKS_UNFINISHED_SENTENCE, CHECKS_UNFINISHED_WORD, RUN_CHECKS_LABEL, RUN_CHECKS_TITLE, withLiveChecks } from "../lib/liveChecks";
 import { useWorkspaces } from "../store/workspaceStore";
 import { queuedWords } from "../lib/checkQueue";
 import {
@@ -75,7 +75,7 @@ export function VerifyPanel({ card, offerFix = true }: Props) {
     void refresh(card.workspaceId, card.id);
   }, [card.workspaceId, card.id, bootstrapListeners, refresh]);
 
-  const shown = withLiveChecks(card, liveChecksOf(status));
+  const shown = withLiveChecks(card, useLiveChecks(card));
   const verifyStatus = shown.verifyStatus ?? "none";
   const liveState = status?.state.kind ?? null;
   const isInFlight = liveState === "running" || liveState === "queued";

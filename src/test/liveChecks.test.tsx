@@ -1,13 +1,14 @@
 // A card saves `queued` when its checks are asked for and keeps it until
 // their result: whether they wait or run comes from the live job alone, and
 // every surface says the same.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CardDetailPanel } from "../components/CardDetailPanel";
 import { KanbanBoard } from "../components/KanbanBoard";
 import { VerifyPanel } from "../components/VerifyPanel";
-import { cardLiveFrom, cardLiveSourcesNow } from "../hooks/useCardLive";
+import { cardLiveFrom, cardLiveSourcesNow, liveInboxCards } from "../hooks/useCardLive";
 import type { KanbanCard, VerifyStateOut } from "../ipc";
 import { boardListRow } from "../lib/boardList";
+import { reconcileFeed } from "../lib/inboxReconcile";
 import { withLiveChecks } from "../lib/liveChecks";
 import { presentCard } from "../lib/cardPresentation";
 import { sessionRows } from "../lib/sessionRows";
@@ -126,6 +127,8 @@ describe("a card's checks, as they are now", () => {
     const page = renderUi(<CardDetailPanel workspaceId={BOARD_WS} />, { withToasts: true });
     page.tauri.allowUnhandled();
     job(null);
+    tauri().fixture("kanban_load", () => [saved()]);
+    await listen();
     const now = () => within(screen.getByRole("region", { name: "Now" }));
     page.tauri.fixture("verify_start", () => (job(WAITING), "v1"));
     await page.user.click(now().getByRole("button", { name: "Run the checks" }));
@@ -170,6 +173,156 @@ describe("a card's checks, as they are now", () => {
     await waitFor(() => expect(seen).toContain("Passed"));
     stop.forEach((s) => s());
     expect(new Set(seen)).toEqual(new Set(["Running", "Passed"]));
+  });
+
+  it("before the jobs are read, a card saved as asked for says neither that they ended nor offers them again", async () => {
+    const card = saved();
+    seedBoard([card]);
+    let answer!: (list: unknown[]) => void;
+    tauri().fixture("verify_status", () => new Promise(() => {}));
+    tauri().fixture("verify_list_inflight", () => new Promise((done) => (answer = done)));
+    const read = useVerify.getState().bootstrapListeners();
+    await waitFor(() => expect(answer).toBeTruthy());
+    expect(words(card).title).not.toBe("The checks didn't finish");
+    const view = renderUi(<VerifyPanel card={card} />);
+    view.tauri.allowUnhandled();
+    const panel = within(screen.getByRole("region", { name: "Checks" }));
+    expect(panel.queryByText("Didn't finish")).toBeNull();
+    expect(panel.queryByRole<HTMLButtonElement>("button", { name: "Run the checks" })?.disabled ?? true).toBe(true);
+    tauri().fixture("kanban_load", () => [card]);
+    tauri().fixture("verify_status", () => null);
+    await act(async () => {
+      answer([]);
+      await read;
+    });
+    await waitFor(() => expect(panel.getByText("Didn't finish")).toBeTruthy());
+    expect(words(card).title).toBe("The checks didn't finish");
+  });
+
+  it("a first read that fails is made again, and a listener that fails doesn't stop it", async () => {
+    vi.useFakeTimers();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, ...rest: unknown[]) => unknown } }).__TAURI_INTERNALS__;
+    const invoke = internals.invoke;
+    try {
+      let broken = true;
+      let progress = 0;
+      internals.invoke = (cmd, ...rest) => {
+        const event = (rest[0] as { event?: string } | undefined)?.event;
+        if (cmd === "plugin:event|listen" && event === "verify://progress" && progress++ === 0) return Promise.reject(new Error("no"));
+        if (cmd === "verify_list_inflight" && broken) return Promise.reject(new Error("no"));
+        return invoke(cmd, ...rest);
+      };
+      const card = saved();
+      seedBoard([card]);
+      job(RUNNING);
+      await listen();
+      expect(useVerify.getState().known).toBe(false);
+      expect(words(card).title).not.toBe("The checks didn't finish");
+      broken = false;
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(progress).toBe(2);
+      expect(words(card).title).toBe("Running checks");
+      job(WAITING);
+      tauri().emit("verify://progress", "v1");
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(words(card).title).toBe("Checks waiting");
+    } finally {
+      internals.invoke = invoke;
+      errors.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  /** Every word the card had, from here on. */
+  function watched() {
+    const seen: string[] = [];
+    const look = () => seen.push(words(useKanban.getState().byWorkspace[BOARD_WS]!.cards[0]).list);
+    const stops = [useVerify.subscribe(look), useKanban.subscribe(look)];
+    return { seen, stop: () => stops.forEach((s) => s()) };
+  }
+
+  const passed = () => ({
+    ...saved(),
+    verifyStatus: "passed",
+    verifyHistory: [{ verifyRunId: "v1", status: "passed", steps: [{ kind: "script", passed: true }], endedAt: 2 }],
+  });
+
+  it("just asked for, with the board here before the jobs, they never read as unfinished", async () => {
+    seedBoard([{ ...saved(), verifyStatus: "none" }]);
+    job(null);
+    await listen();
+    expect(useVerify.getState().known).toBe(true);
+    const { seen, stop } = watched();
+    job(WAITING);
+    tauri().fixture("kanban_load", () => [saved()]);
+    await act(() => useKanban.getState().loadFromDisk(BOARD_WS, true));
+    await waitFor(() => expect(words(saved()).title).toBe("Checks waiting"));
+    stop();
+    expect(seen).not.toContain("Didn't finish");
+  });
+
+  it("checks that ended before they were seen give their result, never unfinished", async () => {
+    seedBoard([{ ...saved(), verifyStatus: "none" }]);
+    job(null);
+    await listen();
+    const { seen, stop } = watched();
+    // Saved as asked for at the first look, passed at the next.
+    let reads = 0;
+    tauri().fixture("kanban_load", () => [reads++ === 0 ? saved() : passed()]);
+    await act(() => useKanban.getState().loadFromDisk(BOARD_WS, true));
+    await waitFor(() => expect(seen).toContain("Passed"));
+    stop();
+    expect(seen).not.toContain("Didn't finish");
+  });
+
+  it("checks that vanished without a result are let go of", async () => {
+    const card = saved();
+    seedBoard([card]);
+    job(RUNNING);
+    await listen();
+    expect(words(card).title).toBe("Running checks");
+    tauri().fixture("kanban_load", () => [card]);
+    job(null);
+    await emit("check-queue://changed");
+    await waitFor(() => expect(words(card).title).toBe("The checks didn't finish"));
+    expect(useVerify.getState().byKey).toEqual({});
+  });
+
+  it("a card with checks running and more in line runs", async () => {
+    const card = saved();
+    seedBoard([card]);
+    const of = (state: VerifyStateOut) => ({ verifyRunId: state.kind, workspaceId: BOARD_WS, cardId: "c1", state, steps: [] });
+    tauri().fixture("verify_list_inflight", () => [of(RUNNING), of(WAITING)]);
+    await listen();
+    expect(words(card).title).toBe("Running checks");
+  });
+
+  it("a refused second press shows the checks already there", async () => {
+    const card = { ...saved(), verifyStatus: "none" as const };
+    seedBoard([card]);
+    job(RUNNING);
+    tauri().fixture("verify_start", () => Promise.reject("The checks are already waiting or running for this card."));
+    await expect(useVerify.getState().start({ workspaceId: BOARD_WS, cardId: "c1" })).rejects.toMatch(/already/);
+    expect(words(card).title).toBe("Running checks");
+  });
+
+  it("unfinished, the card is in the Inbox as on the Board, whatever its record says", async () => {
+    for (const extra of [{}, { lastRunStatus: "running" }, { lastRunStatus: null }, { reviewStatus: "changes_requested" }] as Partial<KanbanCard>[]) {
+      const card: KanbanCard = { ...saved(), ...extra };
+      seedBoard([card]);
+      job(null);
+      tauri().fixture("kanban_load", () => [card]);
+      await listen();
+      await act(() => useVerify.getState().refreshInflight());
+      const src = cardLiveSourcesNow();
+      const board = presentCard(card, cardLiveFrom(src, card));
+      const loaded = liveInboxCards(src);
+      const feed = reconcileFeed({ feed: { events: [], cardSeen: {} } as never, loaded, waitingCards: new Set() })!;
+      const row = feed.events.find((e) => e.cardId === "c1" && e.group === "needs_you");
+      expect([JSON.stringify(extra), row !== undefined]).toEqual([JSON.stringify(extra), board.column === "needs-you"]);
+      if (board.rule === "checks-unfinished") expect(row).toMatchObject({ presented: { detail: "The checks didn't finish" } });
+    }
   });
 
   it("an older answer never takes the place of a newer one", async () => {

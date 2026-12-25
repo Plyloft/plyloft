@@ -127,9 +127,9 @@ export function stopSentence(c: RunningCounts): string {
 
 export const CLOSE_SHEET = {
   title: "Close Plyloft?",
-  lede: "Sessions, tiles and builds keep going only while Plyloft is open. It can keep running in the notification area, or quit completely.",
+  lede: "Sessions, tiles and card checks keep going only while Plyloft is open. It can keep running in the notification area, or quit completely.",
   /** Without a notification-area icon, keeping it running minimizes it. */
-  ledeMinimized: "Sessions, tiles and builds keep going only while Plyloft is open. It can keep running minimized, or quit completely.",
+  ledeMinimized: "Sessions, tiles and card checks keep going only while Plyloft is open. It can keep running minimized, or quit completely.",
   keep: "Keep running in the notification area",
   /** Without a notification-area icon the window is minimized instead. */
   keepMinimized: "Keep running, minimized",

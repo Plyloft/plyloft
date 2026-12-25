@@ -3,7 +3,7 @@ import type { KanbanCard, SwarmStatus } from "../ipc";
 import { useKanban } from "../store/kanbanStore";
 import { useSwarms } from "../store/swarmStore";
 import { useVerify } from "../store/verifyStore";
-import { liveChecksOf, type LiveChecks } from "../lib/liveChecks";
+import { liveChecksOf, withLiveChecks, type LiveChecks } from "../lib/liveChecks";
 import { useBuilder } from "../store/builderStore";
 import { useIntake } from "../store/intakeStore";
 import { usePlanExchange } from "../store/planExchangeStore";
@@ -79,7 +79,9 @@ export type CardLiveSources = {
   swarmStatus: ReadonlyMap<string, SwarmStatus>;
   /** `ws::card` → its checks, in line or running (not every step's
    *  progress: a card re-renders when its checks start or end). */
-  verifying: ReadonlyMap<string, LiveChecks>;
+  verifying: ReadonlyMap<string, LiveChecks | undefined>;
+  /** False until the checks' jobs were read once. Absent in tests' sources. */
+  checksKnown?: boolean;
   /** The Builder facts that change rarely. A session's output and keys
    *  (`byCard`, `sentAt`, `submittedAt`) are read when a card is presented
    *  (`useBuilder.getState()`), never subscribed to here: every Board card
@@ -195,21 +197,29 @@ export function builderSessionsMap(key: string): ReadonlyMap<string, BuilderSess
 
 /** The checks in line or running, as one stable string (a selector that
  *  changes only when one gets in line, starts or ends). */
-function verifyingKeys(byKey: ReturnType<typeof useVerify.getState>["byKey"]): string {
-  return Object.entries(byKey)
-    .filter(([, job]) => liveChecksOf(job) !== null)
-    .map(([key, job]) => `${key}\t${liveChecksOf(job)}`)
+function verifyingKeys(s: ReturnType<typeof useVerify.getState>): string {
+  return [...new Set([...Object.keys(s.byKey), ...Object.keys(s.unsure)])]
+    .map((key) => [key, liveChecksOf(s.byKey[key]) ?? (key in s.unsure ? "unsure" : null)])
+    .filter(([, checks]) => checks !== null)
+    .map((entry) => entry.join("\t"))
     .sort()
     .join("\n");
 }
 
-function verifyingMap(key: string): ReadonlyMap<string, LiveChecks> {
+function verifyingMap(key: string): ReadonlyMap<string, LiveChecks | undefined> {
   return new Map(
     key
       .split("\n")
       .filter(Boolean)
-      .map((line) => line.split("\t") as [string, LiveChecks]),
+      .map((line) => line.split("\t"))
+      .map(([card, checks]) => [card, checks === "unsure" ? undefined : (checks as LiveChecks)]),
   );
+}
+
+/** One card's checks; `undefined`: not known yet (`verifyStore.ts`). */
+function checksIn(src: CardLiveSources, key: string): LiveChecks | undefined {
+  if (src.verifying.has(key)) return src.verifying.get(key);
+  return src.checksKnown === false ? undefined : null;
 }
 
 /** The swarms' statuses, as one stable string (a selector that changes only
@@ -280,7 +290,7 @@ export function cardLiveFrom(
   return cardLive({
     linkedSwarmStatus: card.linkedSwarmId ? (src.swarmStatus.get(`${ws}::${card.linkedSwarmId}`) ?? null) : null,
     writerQueued: src.writerQueue[card.id] != null,
-    checks: src.verifying.get(`${ws}::${card.id}`) ?? null,
+    checks: checksIn(src, `${ws}::${card.id}`),
     reviewTip,
     planner: intakeVendorFor(effectiveBuilderVendor(src.builder.vendorPref[card.id], card, src.builderDefault), src.readiness),
     // 1.171.0 C1 (Challenger 3): the AI Start build launches.
@@ -386,7 +396,8 @@ export function cardLiveSourcesNow(): CardLiveSources {
     kanban: kanban.byWorkspace,
     writerQueue: kanban.writerQueueByCard,
     swarmStatus: swarmStatusMap(swarmStatusKey(useSwarms.getState().byWorkspace)),
-    verifying: verifyingMap(verifyingKeys(useVerify.getState().byKey)),
+    verifying: verifyingMap(verifyingKeys(useVerify.getState())),
+    checksKnown: useVerify.getState().known,
     builder,
     intakeStops: useIntake.getState().stoppedByCard,
     plans: usePlanExchange.getState().open,
@@ -413,7 +424,8 @@ export function useCardLiveSources(): CardLiveSources {
   const kanban = useKanban((s) => s.byWorkspace);
   const writerQueue = useKanban((s) => s.writerQueueByCard);
   const swarmKey = useSwarms((s) => swarmStatusKey(s.byWorkspace));
-  const verifyingKey = useVerify((s) => verifyingKeys(s.byKey));
+  const verifyingKey = useVerify(verifyingKeys);
+  const checksKnown = useVerify((s) => s.known);
   const trustAsking = useBuilder((s) => s.trustAsking);
   const sessionBlocks = useBuilder((s) => s.sessionBlocks);
   const handedOverDelivery = useBuilder((s) => s.handedOverDelivery);
@@ -447,6 +459,7 @@ export function useCardLiveSources(): CardLiveSources {
       writerQueue,
       swarmStatus: swarmStatusMap(swarmKey),
       verifying: verifyingMap(verifyingKey),
+      checksKnown,
       builder: {
         trustAsking,
         sessionBlocks,
@@ -478,6 +491,7 @@ export function useCardLiveSources(): CardLiveSources {
       writerQueue,
       swarmKey,
       verifyingKey,
+      checksKnown,
       trustAsking,
       sessionBlocks,
       handedOverDelivery,
@@ -540,7 +554,9 @@ export function liveInboxCards(
       if (card.archived) continue;
       // A card with a Rust row may sit in a column that moves it (Working
       // is Running); one without needs a live fact to get one.
-      if (!candidates.has(card.id) && recordInboxGroup(card) === null) continue;
+      // Checks that never finished are such a fact: only this window knows.
+      const unfinished = withLiveChecks(card, checksIn(src, `${ws}::${card.id}`)).checksUnfinished === true;
+      if (!candidates.has(card.id) && !unfinished && recordInboxGroup(card) === null) continue;
       // UX P-A Mac walk 2: with the card's last live tip, as its Board card
       // reads it, so an open Builder session that can ship says so here.
       const tip = src.reviewTips?.get(`${ws}::${card.id}`) ?? null;

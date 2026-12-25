@@ -59,7 +59,7 @@ describe("the Windows close sheet", () => {
     expect(within(sheet).getByText("If you quit, 2 sessions and 1 card check will stop.")).toBeTruthy();
     expect(
       within(sheet).getByText(
-        "Sessions, tiles and builds keep going only while Plyloft is open. It can keep running in the notification area, or quit completely.",
+        "Sessions, tiles and card checks keep going only while Plyloft is open. It can keep running in the notification area, or quit completely.",
       ),
     ).toBeTruthy();
     // The safe choice is the primary one and takes focus.
@@ -181,7 +181,7 @@ describe("the Windows close sheet", () => {
     expect(sheet.textContent).not.toMatch(/notification area/);
     expect(
       within(sheet).getByText(
-        "Sessions, tiles and builds keep going only while Plyloft is open. It can keep running minimized, or quit completely.",
+        "Sessions, tiles and card checks keep going only while Plyloft is open. It can keep running minimized, or quit completely.",
       ),
     ).toBeTruthy();
     await user.click(within(sheet).getByRole("checkbox", { name: "Don't ask again" }));

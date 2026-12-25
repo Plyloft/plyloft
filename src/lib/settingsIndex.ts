@@ -484,7 +484,7 @@ const ROW_ENTRIES: RowEntry[] = [
     // Windows (W4): the Mac's close always hides, so only Windows draws it.
     page: "appearance",
     label: "When I close the window",
-    hint: "Plyloft can keep running in the notification area, so sessions and builds go on, or quit completely.",
+    hint: "Plyloft can keep running in the notification area, so sessions and card checks go on, or quit completely.",
     synonyms: ["close", "quit", "exit", "tray", "notification area", "background", "alt+f4"],
     fields: ["behavior.windowsCloseAction"],
     when: ["isWindows"],

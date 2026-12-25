@@ -9714,6 +9714,9 @@ export interface VerifyJobStatus {
 export interface VerifyRequestPayload {
   workspaceId: string;
   cardId: string;
+  /** For work just saved on the card: checks already running looked at the
+   *  work before it, so these wait behind them instead of being refused. */
+  newWork?: boolean;
 }
 
 export function verifyStart(request: VerifyRequestPayload) {

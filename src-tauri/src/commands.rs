@@ -13302,7 +13302,7 @@ pub async fn pr_review_merge_head(
                         &app.state::<WorkspaceStore>(),
                         &app.state::<AgentRegistry>(),
                         &app.state::<SwarmRegistry>(),
-                        VerifyRequest { workspace_id: workspace_id.clone(), card_id: card_id.clone(), post_outcome_issue: false },
+                        VerifyRequest { workspace_id: workspace_id.clone(), card_id: card_id.clone(), post_outcome_issue: false, new_work: true },
                     ) {
                         log::warn!("pr_review: {card_id}: merged and built; Verify didn't start: {e}");
                     }
@@ -14517,6 +14517,7 @@ fn ship_tree_gate(
                         workspace_id: card.workspace_id.clone(),
                         card_id: card.id.clone(),
                         post_outcome_issue: false,
+                        new_work: true,
                     },
                 )
             })?;

@@ -112,7 +112,13 @@ pub struct VerifyRequest {
     /// this `false` (serde default) so a re-verify doesn't spam the issue.
     #[serde(default)]
     pub post_outcome_issue: bool,
+    /// The card has work that checks already running didn't see. Without it
+    /// a card in line or running is refused ([`VerifyRegistry::admit`]).
+    #[serde(default)]
+    pub new_work: bool,
 }
+
+const ALREADY_CHECKING: &str = "The checks are already waiting or running for this card.";
 
 #[derive(Debug, Clone)]
 struct VerifyJob {
@@ -479,6 +485,24 @@ impl VerifyRegistry {
             .any(|job| job.workspace_id == workspace_id && job.card_id == card_id)
     }
 
+    /// Whether checks asked for now join the line. `Some(run)`: the ones in
+    /// line will look at this very work, they are these. Call it under the
+    /// card's gate, with nothing between it and [`Self::enqueue_deferred`].
+    pub(crate) fn admit(&self, req: &VerifyRequest) -> Result<Option<String>, String> {
+        if !req.new_work {
+            return if self.is_inflight(&req.workspace_id, &req.card_id) { Err(ALREADY_CHECKING.into()) } else { Ok(None) };
+        }
+        let mut inner = self.inner.lock();
+        let waiting = inner
+            .queue
+            .iter_mut()
+            .find(|queued| queued.job.workspace_id == req.workspace_id && queued.job.card_id == req.card_id);
+        Ok(waiting.map(|queued| {
+            queued.job.post_outcome_issue |= req.post_outcome_issue;
+            queued.job.verify_run_id.clone()
+        }))
+    }
+
     pub(crate) fn defer_auto_verify(&self, workspace_id: &str, card_id: &str) {
         self.inner
             .lock()
@@ -663,7 +687,7 @@ fn run_pipeline(
                 // one it is about to execute.
                 if !crate::checks_consent::checks_allowed_for(&project_config_state, &job.workspace_id, pipeline) {
                     hold_for_consent(&app, &inner, &kanban_state, &job);
-                    let _ = app.emit("verify://done", &job.verify_run_id);
+                    emit_done(&app, &job);
                     finish_and_wake(&app, &job, completion);
                     return;
                 }
@@ -686,7 +710,7 @@ fn run_pipeline(
                 set_running(&inner, &job, "no-verify");
                 let _ = app.emit("verify://progress", &job.verify_run_id);
                 finalize_pass(&app, &inner, &kanban_state, &job);
-                let _ = app.emit("verify://done", &job.verify_run_id);
+                emit_done(&app, &job);
                 finish_and_wake(&app, &job, completion);
                 return;
             }
@@ -719,7 +743,7 @@ fn run_pipeline(
             .and_then(detect_capacity_stall)
         {
             finalize_capacity_stall(&inner, &job, detail);
-            let _ = app.emit("verify://done", &job.verify_run_id);
+            emit_done(&app, &job);
             finish_and_wake(&app, &job, completion);
             return;
         }
@@ -730,7 +754,7 @@ fn run_pipeline(
             &job,
             cargo_result.reason.clone().unwrap_or_default(),
         );
-        let _ = app.emit("verify://done", &job.verify_run_id);
+        emit_done(&app, &job);
         finish_and_wake(&app, &job, completion);
         return;
     }
@@ -749,7 +773,7 @@ fn run_pipeline(
             .and_then(detect_capacity_stall)
         {
             finalize_capacity_stall(&inner, &job, detail);
-            let _ = app.emit("verify://done", &job.verify_run_id);
+            emit_done(&app, &job);
             finish_and_wake(&app, &job, completion);
             return;
         }
@@ -760,13 +784,13 @@ fn run_pipeline(
             &job,
             ppvp_result.reason.clone().unwrap_or_default(),
         );
-        let _ = app.emit("verify://done", &job.verify_run_id);
+        emit_done(&app, &job);
         finish_and_wake(&app, &job, completion);
         return;
     }
 
     finalize_pass(&app, &inner, &kanban_state, &job);
-    let _ = app.emit("verify://done", &job.verify_run_id);
+    emit_done(&app, &job);
     finish_and_wake(&app, &job, completion);
 }
 
@@ -833,7 +857,7 @@ fn run_config_pipeline(
         if !result.passed {
             if let Some(detail) = capacity {
                 finalize_capacity_stall(inner, job, detail);
-                let _ = app.emit("verify://done", &job.verify_run_id);
+                emit_done(app, job);
                 finish_and_wake(app, job, completion);
                 return;
             }
@@ -844,14 +868,14 @@ fn run_config_pipeline(
                 job,
                 result.reason.clone().unwrap_or_default(),
             );
-            let _ = app.emit("verify://done", &job.verify_run_id);
+            emit_done(app, job);
             finish_and_wake(app, job, completion);
             return;
         }
     }
 
     finalize_pass(app, inner, kanban, job);
-    let _ = app.emit("verify://done", &job.verify_run_id);
+    emit_done(app, job);
     finish_and_wake(app, job, completion);
 }
 
@@ -1096,6 +1120,13 @@ fn post_outcome_if_requested(app: &AppHandle, job: &VerifyJob, passed: bool, ste
 /// why nothing ran. One of two builds of a card says it on its lane instead
 /// (`build_both::after_lane_verify` reads the registry's state).
 pub(crate) const CHECKS_NEED_OK: &str = "The checks need your OK";
+
+/// A run ended with what it had to save saved: the board first, so a window
+/// that never saw the run (a project with no checks) still reads its result.
+fn emit_done(app: &AppHandle, job: &VerifyJob) {
+    crate::kanban::emit_kanban_changed(app, &job.workspace_id);
+    let _ = app.emit("verify://done", &job.verify_run_id);
+}
 
 fn hold_for_consent(app: &AppHandle, inner: &Arc<Mutex<VerifyInner>>, kanban: &KanbanStore, job: &VerifyJob) {
     let state = VerifyStateOut::Failed { reason: CHECKS_NEED_OK.to_string() };
@@ -2423,6 +2454,7 @@ mod tests {
             workspace_id: workspace.id.clone(),
             card_id: crate::build_both::lane_key("card-1", lane),
             post_outcome_issue: false,
+            new_work: false,
         };
         let err = registry.enqueue_deferred(&kanban, &workspaces, request("b")).err().unwrap();
         assert!(err.contains("copy of the repository is gone"), "{err}");
@@ -2467,6 +2499,7 @@ mod tests {
                     workspace_id: workspace.id.clone(),
                     card_id: "card-1".into(),
                     post_outcome_issue: false,
+                    new_work: false,
                 },
             )
             .unwrap();
@@ -2485,6 +2518,41 @@ mod tests {
         );
         drop(deferred);
         assert!(!registry.is_inflight(&workspace.id, "card-1"));
+    }
+
+    /// *Run the checks* never doubles them; work saved on the card since is
+    /// checked once more, however many times it is asked.
+    #[test]
+    fn a_card_in_line_or_running_is_refused_and_new_work_joins_once() {
+        let press = |card: &str| -> VerifyRequest {
+            serde_json::from_value(serde_json::json!({"workspaceId": "ws", "cardId": card})).unwrap()
+        };
+        let new_work = |card: &str| VerifyRequest { new_work: true, ..press(card) };
+        let registry = VerifyRegistry::default();
+        assert_eq!(registry.admit(&press("a")), Ok(None));
+        registry.set_inflight_for_test("ws", "line", true);
+        registry.set_inflight_for_test("ws", "runs", false);
+        for card in ["line", "runs"] {
+            assert_eq!(registry.admit(&press(card)), Err(ALREADY_CHECKING.to_string()));
+        }
+        assert_eq!(registry.admit(&press("other")), Ok(None));
+
+        assert_eq!(registry.admit(&new_work("runs")), Ok(None), "those running saw the work before");
+        let waiting = Some("verify-test-ws-line-true".to_string());
+        let auto = VerifyRequest { post_outcome_issue: true, ..new_work("line") };
+        assert_eq!(registry.admit(&auto), Ok(waiting.clone()));
+        assert_eq!(registry.admit(&new_work("line")), Ok(waiting));
+        let inner = registry.inner.lock();
+        assert_eq!(inner.queue.len(), 1);
+        assert!(inner.queue[0].job.post_outcome_issue, "the outcome asked for is still posted");
+    }
+
+    #[test]
+    fn every_end_tells_the_board_before_the_checks() {
+        let source = include_str!("verify.rs").split("mod tests").next().unwrap();
+        assert_eq!(source.matches("app.emit(\"verify://done\"").count(), 1);
+        let body = source.split("fn emit_done(").nth(1).unwrap();
+        assert!(body.find("emit_kanban_changed(").unwrap() < body.find("verify://done").unwrap());
     }
 
     #[test]
@@ -2663,7 +2731,7 @@ mod tests {
         let runs = Runs::new();
         for (card, folder) in [("root", repo.path().into()), ("web", repo.path().join("web")), ("far", elsewhere.path().into())] {
             let ws = workspaces.create(card.into(), folder.to_string_lossy().into_owned()).unwrap();
-            let request = VerifyRequest { workspace_id: ws.id, card_id: card.into(), post_outcome_issue: false };
+            let request = VerifyRequest { workspace_id: ws.id, card_id: card.into(), post_outcome_issue: false, new_work: false };
             let mut deferred = registry.enqueue_deferred(&kanban, &workspaces, request).unwrap();
             deferred.disarm();
             let job = registry.inner.lock().queue.back().unwrap().job.clone();

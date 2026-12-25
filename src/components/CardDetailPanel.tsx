@@ -1580,7 +1580,7 @@ function CardDetailEditor({
   // the findings (The result), never with a P1 open.
   const followUpHelper =
     presentationState === "changes-requested" ? shipWithFollowUpHelper(card.builder) : null;
-  const checksNow = live.checks === "queued" ? CHECKS_WAITING_SENTENCE : checksRunningWords(checkSteps.length);
+  const checksNow = (live.checks ?? card.verifyStatus) === "queued" ? CHECKS_WAITING_SENTENCE : checksRunningWords(checkSteps.length);
   const baseHelper = askingTrust || presentation.rule === "builder-waiting" || presentation.rule === "finishing"
     ? statePresentation.helper
     : bothNow

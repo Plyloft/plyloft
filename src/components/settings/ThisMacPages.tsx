@@ -140,7 +140,7 @@ export function AppearancePage({ scope, hiddenNote }: PageProps) {
               mac={mac}
               field={field("behavior.windowsCloseAction")}
               label="When I close the window"
-              hint="Plyloft can keep running in the notification area, so sessions and builds go on, or quit completely."
+              hint="Plyloft can keep running in the notification area, so sessions and card checks go on, or quit completely."
               options={[
                 { value: "ask", label: "Ask every time" },
                 { value: "tray", label: "Keep running in the notification area" },
