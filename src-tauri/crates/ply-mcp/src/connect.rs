@@ -2,11 +2,11 @@
 //! to the coordinator. This process has one transport and no access to the
 //! Knowledge reader, workspace state, terminal input or command execution.
 
+use ply_channel::Stream;
 use ply_mcp::{DEFAULT_PROTOCOL_VERSION, SERVER_VERSION};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -393,7 +393,7 @@ struct Pending {
 // retry and no possibility of mistaking a late response for a new call.
 fn handle_input(
     incoming: Incoming,
-    backend: &mut UnixStream,
+    backend: &mut Stream,
     output: &mut impl Write,
     pending: &mut Option<Pending>,
     slot: &AtomicBool,
@@ -474,7 +474,7 @@ fn handle_input(
 }
 
 fn serve(
-    mut backend: UnixStream,
+    mut backend: Stream,
     input: Receiver<Input>,
     mut output: impl Write,
     slot: &AtomicBool,
@@ -589,7 +589,7 @@ fn serve(
 
 pub fn run(socket: &Path) -> Result<(), String> {
     let backend =
-        UnixStream::connect(socket).map_err(|_| "Could not connect to the Connect coordinator")?;
+        ply_channel::connect(socket).map_err(|_| "Could not connect to the Connect coordinator")?;
     let (sender, receiver) = mpsc::sync_channel(8);
     let slot = Arc::new(AtomicBool::new(false));
     let input_slot = Arc::clone(&slot);
@@ -613,7 +613,6 @@ pub fn run(socket: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
     use std::io::Cursor;
-    use std::net::Shutdown;
     use std::thread::{self, JoinHandle};
 
     fn call(id: i64, name: &str, args: Value, meta: Value) -> Value {
@@ -629,18 +628,18 @@ mod tests {
     }
 
     struct Harness {
-        stdin: UnixStream,
-        stdout: BufReader<UnixStream>,
-        coordinator: BufReader<UnixStream>,
+        stdin: Stream,
+        stdout: BufReader<Stream>,
+        coordinator: BufReader<Stream>,
         server: JoinHandle<Result<(), String>>,
         input: JoinHandle<()>,
     }
 
     impl Harness {
         fn new(progress_interval: Duration, max_wait: Duration) -> Self {
-            let (stdin, input) = UnixStream::pair().unwrap();
-            let (output, stdout) = UnixStream::pair().unwrap();
-            let (backend, coordinator) = UnixStream::pair().unwrap();
+            let (stdin, input) = ply_channel::pair().unwrap();
+            let (output, stdout) = ply_channel::pair().unwrap();
+            let (backend, coordinator) = ply_channel::pair().unwrap();
             stdout
                 .set_read_timeout(Some(Duration::from_secs(3)))
                 .unwrap();
@@ -686,9 +685,7 @@ mod tests {
         }
 
         fn finish(self) -> Result<(), String> {
-            if let Err(error) = self.stdin.shutdown(Shutdown::Write) {
-                assert_eq!(error.kind(), io::ErrorKind::NotConnected);
-            }
+            drop(self.stdin);
             self.input.join().unwrap();
             self.server.join().unwrap()
         }
@@ -887,7 +884,7 @@ mod tests {
             }
         }
 
-        let (backend, coordinator) = UnixStream::pair().unwrap();
+        let (backend, coordinator) = ply_channel::pair().unwrap();
         coordinator
             .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();
@@ -990,7 +987,7 @@ mod tests {
             if cancel {
                 h.send(json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}));
             } else {
-                h.stdin.shutdown(Shutdown::Write).unwrap();
+                h.stdin = ply_channel::pair().unwrap().0;
             }
             let mut tail = String::new();
             assert_eq!(h.coordinator.read_line(&mut tail).unwrap(), 0);
@@ -1006,7 +1003,7 @@ mod tests {
             h.send(call(1, "receive", json!({}), Value::Null));
             assert_eq!(read_json(&mut h.coordinator)["tool"], "receive");
             if disconnect {
-                h.coordinator.get_mut().shutdown(Shutdown::Both).unwrap();
+                h.coordinator = BufReader::new(ply_channel::pair().unwrap().0);
             }
             let reply = read_json(&mut h.stdout);
             assert_eq!(reply["id"], 1);

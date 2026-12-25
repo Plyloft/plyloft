@@ -107,7 +107,7 @@ fn inbox(target: &Peer) -> Option<UnixStream> {
     socket.set_nonblocking(true).ok()?;
     socket.connect(&SockAddr::unix(path).ok()?).ok()?;
     let stream: UnixStream = socket.into();
-    if transport::peer_pid(&stream) != Some(pid) {
+    if ply_channel::peer_pid(&stream) != Some(pid) {
         return None;
     }
     Some(stream)
