@@ -83,28 +83,7 @@ export const useVerify = create<VerifyStoreShape>((set, get) => ({
     }
   },
 
-  refresh: async (workspaceId, cardId) => {
-    const request = ++asked;
-    const k = key(workspaceId, cardId);
-    try {
-      const status = (await verifyStatus(workspaceId, cardId)) ?? null;
-      if (liveChecksOf(status) === null && (liveChecksOf(get().byKey[k]) !== null || k in get().unsure)) {
-        // They ended (or are gone): the card's own result first. Without it
-        // a card still read as `queued` would say they never finished.
-        await useKanban.getState().loadFromDisk(workspaceId, true);
-      }
-      if (!newer(k, request)) return;
-      set((s) => {
-        const { [k]: before, ...byKey } = s.byKey;
-        // Nothing known of it: checks that were live died without a result.
-        const now = status ?? (liveChecksOf(before) === null ? before : undefined);
-        return { byKey: now ? { ...byKey, [k]: now } : byKey, unsure: sureOf(s.unsure, k, request) };
-      });
-    } catch (e) {
-      console.error("verify status fetch failed", e);
-      readAgainLater();
-    }
-  },
+  refresh: (workspaceId, cardId) => readCards(workspaceId, [cardId]),
 
   refreshInflight: async () => {
     const request = ++asked;
@@ -139,11 +118,14 @@ export const useVerify = create<VerifyStoreShape>((set, get) => ({
       ...Object.keys(byKey).filter((k) => liveChecksOf(byKey[k]) !== null),
       ...Object.keys(unsure).filter((k) => unsure[k] < request),
     ]);
+    const byWs = new Map<string, string[]>();
     for (const k of gone) {
       if (live.has(k) || (answered.get(k) ?? 0) > request) continue;
       const at = k.indexOf("::");
-      await get().refresh(k.slice(0, at), k.slice(at + 2));
+      const ws = k.slice(0, at);
+      byWs.set(ws, [...(byWs.get(ws) ?? []), k.slice(at + 2)]);
     }
+    for (const [ws, cards] of byWs) await readCards(ws, cards);
     if (!readAgain) retries = 0;
   },
 
@@ -166,6 +148,45 @@ export const useVerify = create<VerifyStoreShape>((set, get) => ({
     await inflight();
   },
 }));
+
+/** The checks of some of a workspace's cards, its board read at most once. */
+async function readCards(workspaceId: string, cardIds: string[]): Promise<void> {
+  const request = ++asked;
+  const get = useVerify.getState;
+  const read = await Promise.all(
+    cardIds.map(async (cardId) => {
+      const k = key(workspaceId, cardId);
+      try {
+        return [{ k, status: (await verifyStatus(workspaceId, cardId)) ?? null }];
+      } catch (e) {
+        console.error("verify status fetch failed", e);
+        readAgainLater();
+        return [];
+      }
+    }),
+  );
+  const answers = read.flat();
+  const ended = ({ k, status }: (typeof answers)[number]) =>
+    liveChecksOf(status) === null && (liveChecksOf(get().byKey[k]) !== null || k in get().unsure);
+  if (answers.some(ended)) {
+    // They ended (or are gone): the card's own result first. Without it a
+    // card still read as `queued` would say they never finished.
+    await useKanban.getState().loadFromDisk(workspaceId, true);
+  }
+  const fresh = answers.filter(({ k }) => newer(k, request));
+  if (fresh.length === 0) return;
+  useVerify.setState((s) => {
+    const byKey = { ...s.byKey };
+    let unsure = s.unsure;
+    for (const { k, status } of fresh) {
+      // Nothing known of it: checks that were live died without a result.
+      if (status) byKey[k] = status;
+      else if (liveChecksOf(byKey[k]) !== null) delete byKey[k];
+      unsure = sureOf(unsure, k, request);
+    }
+    return { byKey, unsure };
+  });
+}
 
 async function onDone() {
   const get = useVerify.getState;

@@ -14,7 +14,7 @@ import { presentCard } from "../lib/cardPresentation";
 import { sessionRows } from "../lib/sessionRows";
 import { useKanban } from "../store/kanbanStore";
 import { useUi } from "../store/uiStore";
-import { useVerify } from "../store/verifyStore";
+import { resetVerifyForTests, useVerify } from "../store/verifyStore";
 import { BOARD_WS, boardCard, seedBoard } from "./boardFixtures";
 import { act, renderUi, screen, waitFor, within } from "./render";
 import { tauri } from "./tauri";
@@ -287,6 +287,38 @@ describe("a card's checks, as they are now", () => {
     await emit("check-queue://changed");
     await waitFor(() => expect(words(card).title).toBe("The checks didn't finish"));
     expect(useVerify.getState().byKey).toEqual({});
+  });
+
+  it("the first of two runs ends: the card waits for the second, and is unfinished if Plyloft quits there", async () => {
+    // As saved then: the first's result in the history, the status the second's.
+    for (const status of ["passed", "failed"] as const) {
+      const card: KanbanCard = {
+        ...saved(),
+        verifyHistory: [{ verifyRunId: "v0", status, steps: [{ kind: "script", passed: status === "passed", elapsedMs: 1 }], endedAt: Date.now() }],
+      };
+      seedBoard([card]);
+      job(WAITING);
+      await listen();
+      await act(() => useVerify.getState().refreshInflight());
+      expect(words(card)).toMatchObject({ title: "Checks waiting", list: "Queued" });
+      resetVerifyForTests();
+      job(null);
+      tauri().fixture("kanban_load", () => [card]);
+      await listen();
+      expect(words(card)).toMatchObject({ title: "The checks didn't finish", list: "Didn't finish" });
+      expect(presentCard(card, cardLiveFrom(cardLiveSourcesNow(), card)).readyToShip).toBe(false);
+      resetVerifyForTests();
+    }
+  });
+
+  it("stranded cards read their board once per workspace, not once each", async () => {
+    const cards = ["c1", "c2", "c3"].map((id) => ({ ...saved(), id }));
+    seedBoard(cards);
+    job(null);
+    tauri().fixture("kanban_load", () => cards);
+    await listen();
+    for (const card of cards) expect(words(card).title).toBe("The checks didn't finish");
+    expect(tauri().callsOf("kanban_load")).toHaveLength(1);
   });
 
   it("a card with checks running and more in line runs", async () => {

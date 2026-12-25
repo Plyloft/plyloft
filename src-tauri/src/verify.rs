@@ -1033,9 +1033,9 @@ fn finalize_pass(
 
     let summary = pass_summary(steps.len());
     let _ = persist_outcome(
+        inner,
         kanban,
-        &job.workspace_id,
-        &job.card_id,
+        job,
         VerifyStatus::Passed,
         VerifyEntry {
             verify_run_id: job.verify_run_id.clone(),
@@ -1177,11 +1177,14 @@ pub(crate) fn held_card(card: &mut crate::kanban::KanbanCard, at: i64, before: O
     card.checks_hold = Some(crate::checks_consent::ChecksHold { at });
 }
 
-/// The saved status with nobody behind it: a card stays `Queued` when Plyloft
-/// quit during its checks, and those never finished.
+/// The status Ship goes by. A card stays `Queued` when Plyloft quit during
+/// its checks: those never finished. While checks wait or run, no saved
+/// result covers the card's work.
 pub(crate) fn settled_status(saved: VerifyStatus, in_flight: bool) -> VerifyStatus {
     match saved {
         VerifyStatus::Queued | VerifyStatus::Running if !in_flight => VerifyStatus::None,
+        VerifyStatus::Queued => VerifyStatus::Queued,
+        _ if in_flight => VerifyStatus::Running,
         status => status,
     }
 }
@@ -1253,9 +1256,9 @@ fn finalize_fail(
 
     let summary = format!("verify failed: {}", short_tail(&reason, 200));
     let _ = persist_outcome(
+        inner,
         kanban,
-        &job.workspace_id,
-        &job.card_id,
+        job,
         VerifyStatus::Failed,
         VerifyEntry {
             verify_run_id: job.verify_run_id.clone(),
@@ -1281,22 +1284,45 @@ fn finalize_fail(
     );
 }
 
+/// Whether the card has a run asked for after this one, in line or running:
+/// that one looks at newer work, and the card's status is its to say.
+fn newer_run(inner: &Mutex<VerifyInner>, job: &VerifyJob) -> bool {
+    let inner = inner.lock();
+    inner
+        .queue
+        .iter()
+        .map(|queued| &queued.job)
+        .chain(inner.active.iter().map(|active| &active.job))
+        .any(|other| {
+            other.verify_run_id != job.verify_run_id
+                && other.workspace_id == job.workspace_id
+                && other.card_id == job.card_id
+        })
+}
+
 fn persist_outcome(
+    inner: &Mutex<VerifyInner>,
     kanban: &KanbanStore,
-    workspace_id: &str,
-    card_id: &str,
+    job: &VerifyJob,
     status: VerifyStatus,
     entry: VerifyEntry,
 ) -> Result<(), String> {
+    // The registry's lock and the board's are never held together. A run that
+    // got in line between the look and the write is found by the look after
+    // it, one that comes later writes `Queued` itself; and none of the card
+    // can end meanwhile, this run still holds the checkout.
+    let newer = newer_run(inner, job);
     // v1.33.0: atomic single-card RMW. Was `load()` + whole-board `save()`.
-    match kanban.with_card(workspace_id, card_id, |card| {
-        card.verify_status = status;
+    let saved = kanban.with_card(&job.workspace_id, &job.card_id, |card| {
+        card.verify_status = if newer { VerifyStatus::Queued } else { status };
         card.verify_history.push(entry);
         while card.verify_history.len() > MAX_VERIFY_HISTORY {
             card.verify_history.remove(0);
         }
         Ok(())
-    }) {
+    });
+    match saved {
+        Ok(()) if !newer && newer_run(inner, job) => mark_card_queued(kanban, &job.workspace_id, &job.card_id),
         Ok(()) => Ok(()),
         Err(e) if e.contains("not found") => Ok(()),
         Err(e) => Err(e),
@@ -2555,6 +2581,59 @@ mod tests {
         assert!(body.find("emit_kanban_changed(").unwrap() < body.find("verify://done").unwrap());
     }
 
+    /// The first run's result, with the card's second in line (or just
+    /// started), is history: the card still waits for the second.
+    #[test]
+    fn a_result_never_speaks_for_the_newer_run() {
+        for (status, second_in_line) in
+            [(VerifyStatus::Passed, true), (VerifyStatus::Failed, true), (VerifyStatus::Passed, false)]
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let kanban = KanbanStore::new(dir.path().to_path_buf()).unwrap();
+            let mut card = crate::kanban::KanbanCard::new(
+                "c".into(),
+                "ws".into(),
+                "test".into(),
+                None,
+                crate::kanban::KanbanColumnId::InProgress,
+            );
+            card.verify_status = VerifyStatus::Queued;
+            kanban.save("ws", vec![card]).unwrap();
+            let registry = VerifyRegistry::default();
+            registry.set_inflight_for_test("ws", "c", false);
+            let mut first = registry.inner.lock().active[0].job.clone();
+            first.verify_run_id = "first".into();
+            registry.inner.lock().active[0].job.verify_run_id = "first".into();
+            registry.set_inflight_for_test("ws", "c", second_in_line);
+            registry.set_inflight_for_test("ws", "another", true);
+            let end = |run: &VerifyJob, status: VerifyStatus| {
+                let entry = VerifyEntry {
+                    verify_run_id: run.verify_run_id.clone(),
+                    status,
+                    ended_at: 1,
+                    summary: None,
+                    steps: Vec::new(),
+                    tree_sha: None,
+                };
+                persist_outcome(&registry.inner, &kanban, run, status, entry).unwrap();
+                kanban.get_card("ws", "c").unwrap()
+            };
+            let saved = end(&first, status);
+            assert_eq!(saved.verify_status, VerifyStatus::Queued);
+            assert_eq!(saved.verify_history.last().unwrap().status, status);
+            assert_eq!(settled_status(saved.verify_status, false), VerifyStatus::None, "after a quit here");
+
+            // The first is gone; the second's own result stands.
+            let second = {
+                let mut inner = registry.inner.lock();
+                inner.active.retain(|a| a.job.verify_run_id != "first");
+                let queued = inner.queue.iter().find(|q| q.job.card_id == "c").map(|q| q.job.clone());
+                queued.unwrap_or_else(|| inner.active[0].job.clone())
+            };
+            assert_eq!(end(&second, status).verify_status, status);
+        }
+    }
+
     #[test]
     fn deferred_auto_verify_is_bounded_and_take_is_exact() {
         let registry = VerifyRegistry::default();
@@ -2592,6 +2671,10 @@ mod tests {
     #[test]
     fn a_saved_queue_with_no_run_counts_as_not_checked() {
         assert_eq!(settled_status(VerifyStatus::Queued, false), VerifyStatus::None);
+        for saved in [VerifyStatus::Passed, VerifyStatus::Failed, VerifyStatus::Skipped, VerifyStatus::None] {
+            assert_eq!(settled_status(saved, true), VerifyStatus::Running);
+            assert_eq!(settled_status(saved, false), saved);
+        }
         assert_eq!(settled_status(VerifyStatus::Queued, true), VerifyStatus::Queued);
         assert_eq!(settled_status(VerifyStatus::Failed, false), VerifyStatus::Failed);
     }

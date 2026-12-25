@@ -255,6 +255,15 @@ const reviewing = { ...passed, builder: { ...passed.builder!, review: { snapshot
 assert.deepEqual(next({ phase: checking, card: reviewing }), { do: "wait" });
 const approved = { ...passed, builder: { ...passed.builder!, review: { snapshotN: 2, status: "done", verdict: "approve" } as never } };
 assert.deepEqual(next({ phase: checking, card: approved }), { do: "push" });
+// The run before ended after the save, and the fix's own is still in line:
+// its result is waited for, whatever the older one said.
+for (const older of ["passed", "failed"] as const) {
+  const entry = { verifyRunId: "v0", status: older, endedAt: NOW - 100 };
+  const inLine = { ...approved, verifyStatus: "queued" as const, verifyHistory: [entry] };
+  assert.deepEqual(next({ phase: checking, card: inLine }), { do: "wait" });
+  const own = { ...approved, verifyHistory: [entry, { verifyRunId: "v1", status: "passed" as const, endedAt: NOW - 50 }] };
+  assert.deepEqual(next({ phase: checking, card: own }), { do: "push" });
+}
 // An older passing run (before the save) is not this snapshot's.
 const stale = { ...saved, verifyStatus: "passed" as const, verifyHistory: [{ verifyRunId: "v", status: "passed" as const, endedAt: 1 }] };
 assert.deepEqual(next({ phase: checking, card: stale }), { do: "wait" });

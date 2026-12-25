@@ -1325,6 +1325,49 @@ pub fn ship_audit_for(
     })
 }
 
+/// The card's checks as a ship reads them: the saved status, unless checks
+/// wait or run now — then no saved result covers its work.
+fn checks_status_now<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    card: &KanbanCard,
+) -> VerifyStatus {
+    use tauri::Manager;
+    let in_flight = app
+        .try_state::<crate::verify::VerifyRegistry>()
+        .is_some_and(|verify| verify.is_inflight(&card.workspace_id, &card.id));
+    crate::verify::settled_status(card.verify_status, in_flight)
+}
+
+fn ship_checks_refusal(status: VerifyStatus, skip_verify: bool) -> Option<&'static str> {
+    match status {
+        // Even with skip_verify, refuse if a verify is actively running —
+        // the card's working tree is in flux.
+        VerifyStatus::Queued | VerifyStatus::Running if skip_verify => {
+            Some("ship blocked: a verify is in progress; wait for it to finish before skip-verify ship")
+        }
+        _ if skip_verify => None,
+        VerifyStatus::Passed | VerifyStatus::Legacy | VerifyStatus::Skipped => None,
+        VerifyStatus::None => Some(
+            "ship blocked: card has not been verified yet. Wait for verify to complete or use Skip verify.",
+        ),
+        VerifyStatus::Queued | VerifyStatus::Running => {
+            Some("ship blocked: verify is currently running for this card")
+        }
+        VerifyStatus::Failed => Some(
+            "ship blocked: most recent verify failed. Re-run verify, fix the failure, or use Skip verify.",
+        ),
+    }
+}
+
+fn batch_checks_refusal(title: &str, status: VerifyStatus) -> Option<String> {
+    match status {
+        VerifyStatus::Passed | VerifyStatus::Legacy | VerifyStatus::Skipped => None,
+        other => Some(format!(
+            "ship_batch blocked: card `{title}` has verify_status `{other:?}` (must be Passed/Legacy/Skipped)"
+        )),
+    }
+}
+
 /// Phase A ship: per-card commit + tag + detached install.
 ///
 /// Ordering is important — kanban must be updated BEFORE invoking
@@ -1511,39 +1554,9 @@ pub fn ship_card<R: tauri::Runtime>(
     // `Skipped` (this same skip_verify flag was used previously) or the
     // current request opts into `skip_verify` (decision 20). Queued /
     // Running always block (a verify is mid-flight).
-    let verify_status = {
-        use tauri::Manager;
-        let in_flight = app
-            .try_state::<crate::verify::VerifyRegistry>()
-            .is_some_and(|verify| verify.is_inflight(&req.workspace_id, &req.card_id));
-        crate::verify::settled_status(cards[card_idx].verify_status, in_flight)
-    };
-    if !req.skip_verify {
-        match verify_status {
-            VerifyStatus::Passed | VerifyStatus::Legacy | VerifyStatus::Skipped => {}
-            VerifyStatus::None => {
-                return Err(
-                    "ship blocked: card has not been verified yet. Wait for verify to complete or use Skip verify."
-                        .to_string().into()
-                );
-            }
-            VerifyStatus::Queued | VerifyStatus::Running => {
-                return Err("ship blocked: verify is currently running for this card".to_string().into());
-            }
-            VerifyStatus::Failed => {
-                return Err(
-                    "ship blocked: most recent verify failed. Re-run verify, fix the failure, or use Skip verify."
-                        .to_string().into()
-                );
-            }
-        }
-    } else if matches!(verify_status, VerifyStatus::Queued | VerifyStatus::Running)
-    {
-        // Even with skip_verify, refuse if a verify is actively running —
-        // the card's working tree is in flux.
-        return Err(
-            "ship blocked: a verify is in progress; wait for it to finish before skip-verify ship".to_string().into()
-        );
+    let verify_status = checks_status_now(app, &cards[card_idx]);
+    if let Some(why) = ship_checks_refusal(verify_status, req.skip_verify) {
+        return Err(why.to_string().into());
     }
 
     // v1.13.x (Phase E): skip_verify ⇒ tag with `-unverified` suffix.
@@ -3897,14 +3910,8 @@ fn release_cards<R: tauri::Runtime>(
             .iter()
             .find(|c| c.id == *card_id)
             .ok_or_else(|| format!("card not found: {card_id}"))?;
-        match card.verify_status {
-            VerifyStatus::Passed | VerifyStatus::Legacy | VerifyStatus::Skipped => {}
-            other => {
-                return Err(format!(
-                    "ship_batch blocked: card `{}` has verify_status `{:?}` (must be Passed/Legacy/Skipped)",
-                    card.title, other
-                ).into());
-            }
+        if let Some(why) = batch_checks_refusal(&card.title, checks_status_now(app, card)) {
+            return Err(why.into());
         }
         if matches!(card.ship_status, ShipStatus::Shipped) {
             return Err(format!(
@@ -5867,6 +5874,25 @@ fn pending_ship_cards_with(
 mod tests {
     /// N16: Ship leaves either worktree root out of what it commits, and
     /// nothing that merely starts with a root's name.
+    #[test]
+    fn no_saved_result_ships_a_card_whose_checks_wait_or_run() {
+        use crate::verify::settled_status;
+        for saved in [VerifyStatus::Passed, VerifyStatus::Skipped, VerifyStatus::Legacy] {
+            let now = settled_status(saved, true);
+            assert_eq!(ship_checks_refusal(now, false), Some("ship blocked: verify is currently running for this card"));
+            assert!(ship_checks_refusal(now, true).is_some());
+            assert!(batch_checks_refusal("Tidy", now).unwrap().contains("`Running`"));
+            let idle = settled_status(saved, false);
+            assert_eq!((ship_checks_refusal(idle, false), batch_checks_refusal("Tidy", idle)), (None, None));
+        }
+        // Plyloft quit with the second run in line.
+        let after = settled_status(VerifyStatus::Queued, false);
+        assert!(ship_checks_refusal(after, false).unwrap().contains("not been verified"));
+        assert!(batch_checks_refusal("Tidy", after).is_some());
+        let source = include_str!("ship.rs").split("mod tests").next().unwrap();
+        assert_eq!(source.matches("checks_status_now(app, ").count(), 2, "Ship and Ship batch");
+    }
+
     #[test]
     fn untracked_paths_leave_out_both_worktree_roots() {
         for p in [".plyloft-worktrees/", ".plyloft-worktrees/card1/", ".atelier-worktrees/x/"] {
