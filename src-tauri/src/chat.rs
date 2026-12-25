@@ -176,12 +176,6 @@ fn takes_paste(screen: &crate::chat_screen::ChatScreen) -> bool {
     crate::chat_screen::composer_idle(&rows) && crate::typed_box::claude_box_shown(&rows, cfg!(windows))
 }
 
-/// In place of a plan's session id once Plyloft closed that session on a
-/// message it never took: the next one starts a new conversation. Claude may
-/// have read the message just before its end, and resumed it would have it
-/// twice. No transcript has this id, so an older Plyloft starts anew too.
-const GIVEN_UP: &str = "00000000-0000-0000-0000-000000000000";
-
 const NOT_AT_PROMPT: &str = "Claude isn't at its prompt right now (its screen shows something else); nothing was sent. Look at Claude's screen, or try again in a moment.";
 
 /// The bytes that put `message` into a ready Claude composer and submit it:
@@ -1967,6 +1961,18 @@ impl ChatRegistry {
                 .and_then(|dir| crate::claude_session::find_transcript(&dir, id)),
             _ => None,
         };
+        // A plan's Retry sends its message again. The last one never read back
+        // from Claude (its session ended on it: the deadline, a quit, a crash)
+        // may have reached it just before: resumed, Claude would have it twice.
+        let unsure = key.is_plan()
+            && conversation
+                .messages
+                .iter()
+                .rev()
+                .find(|m| m.role == "user" && m.id != message_id)
+                .is_some_and(|m| m.source_id.is_none());
+        let left_behind = unsure && transcript.is_some();
+        let transcript = transcript.filter(|_| !unsure);
         let resumable = transcript.is_some();
         let account = match resumed_on {
             Some(account) if resumable => account,
@@ -1985,8 +1991,8 @@ impl ChatRegistry {
             let note = notice(
                 if improve_lane {
                     "Claude no longer has this session's earlier messages, so it starts a new session."
-                } else if plan_lane && previous.as_deref() == Some(GIVEN_UP) {
-                    "Claude starts a new session, because the one before didn't take the message; Plyloft sends it the plan so far."
+                } else if left_behind {
+                    "Claude starts a new session, because the one before may not have taken the last message; Plyloft sends it the plan so far."
                 } else if plan_lane {
                     "Claude no longer has this session's earlier messages (its own record of them is gone), so it starts a new session; Plyloft sends it the plan so far."
                 } else {
@@ -2829,11 +2835,6 @@ impl Inner {
                 // Ended outside the lock — after its own exit too: what it
                 // started may still hold its group.
                 ended = self.take_proc(&mut slot, ChatStatus::Stopped, Some(reason.clone()));
-                if given_up {
-                    if let Some(conversation) = slot.conversation(&config, ChatVendor::Claude) {
-                        conversation.session_id = Some(GIVEN_UP.into());
-                    }
-                }
                 self.push_note(&mut slot, ChatVendor::Claude, notice(&reason, true), &mut changed);
             } else {
                 slot.attention = read.attention;

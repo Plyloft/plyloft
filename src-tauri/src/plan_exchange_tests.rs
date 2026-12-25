@@ -414,6 +414,8 @@ mod live {
         config: PathBuf,
         claude_config: PathBuf,
         log: PathBuf,
+        /// The fake `claude` and `codex`.
+        programs: (PathBuf, PathBuf),
         chats: chat::ChatRegistry,
         plans: PlanExchanges,
         env: Arc<TestEnv>,
@@ -505,26 +507,43 @@ mod live {
         let log = root.path().join("cli.log");
         let claude = install_fake(root.path(), &log, "fake-claude", FAKE_CLAUDE);
         let codex = install_fake(root.path(), &log, "fake-codex", FAKE_CODEX);
+        let programs = (claude, codex);
+        let app = tauri::test::mock_builder().build(tauri::test::mock_context(tauri::test::noop_assets())).unwrap();
+        let (chats, plans, env, kanban) = registries(root.path(), &programs, app.handle().clone(), chat_limits, ready, plan_limits);
+        Rig { root, config, claude_config, log, programs, chats, plans, env, kanban, _app: app, _env: guard }
+    }
+
+    type Registries = (chat::ChatRegistry, PlanExchanges, Arc<TestEnv>, Arc<crate::kanban::KanbanStore>);
+
+    /// Plyloft's state over what `root` holds on disk, as a launch reads it.
+    fn registries(
+        root: &Path,
+        (claude, codex): &(PathBuf, PathBuf),
+        app: tauri::AppHandle<tauri::test::MockRuntime>,
+        chat_limits: chat::ChatLimits,
+        ready: (bool, bool),
+        plan_limits: PlanLimits,
+    ) -> Registries {
+        let config = root.join("config");
         let chats = chat::ChatRegistry::with(
-            config.clone(),
+            config.to_path_buf(),
             chat_limits,
             chat::ChatOverrides {
                 claude: Some(claude.to_string_lossy().into_owned()),
                 codex: Some(codex.to_string_lossy().into_owned()),
-                claude_config: Some(claude_config.clone()),
-                codex_home: Some(codex_home),
+                claude_config: Some(root.join("claude-config")),
+                codex_home: Some(root.join("codex-home")),
                 ..chat::ChatOverrides::default()
             },
         );
         let events: Events = Arc::default();
         let sink = events.clone();
         chats.set_emitter(Arc::new(move |event: &str, payload: serde_json::Value| sink.lock().push((event.to_string(), payload))));
-        let app = tauri::test::mock_builder().build(tauri::test::mock_context(tauri::test::noop_assets())).unwrap();
-        let kanban = Arc::new(crate::kanban::KanbanStore::new(config.clone()).unwrap());
-        let project = root.path().join("project");
+        let kanban = Arc::new(crate::kanban::KanbanStore::new(config.to_path_buf()).unwrap());
+        let project = root.join("project");
         std::fs::create_dir_all(&project).unwrap();
         let env = Arc::new(TestEnv {
-            app: app.handle().clone(),
+            app,
             kanban: kanban.clone(),
             chats: chats.clone(),
             pty: crate::pty::PtyRegistry::default(),
@@ -534,7 +553,18 @@ mod live {
             refuse_send: Mutex::new(None),
         });
         let plans = PlanExchanges::with(chats.clone(), env.clone(), plan_limits);
-        Rig { root, config, claude_config, log, chats, plans, env, kanban, _app: app, _env: guard }
+        (chats, plans, env, kanban)
+    }
+
+    /// Quits, as the app does, and starts again on the same files.
+    #[cfg(unix)]
+    fn restart(rig: &mut Rig, chat_limits: chat::ChatLimits, ready: (bool, bool)) {
+        rig.plans.interrupt_active();
+        rig.chats.kill_all();
+        rig.env.pty.kill_all();
+        let app = rig._app.handle().clone();
+        let limits = PlanLimits { poll: Duration::from_millis(40), prompt_retry: Duration::from_millis(200), ..PlanLimits::default() };
+        (rig.chats, rig.plans, rig.env, rig.kanban) = registries(rig.root.path(), &rig.programs, app, chat_limits, ready, limits);
     }
 
     fn limits() -> chat::ChatLimits {
@@ -1070,6 +1100,34 @@ mod live {
         let notices: Vec<&str> = conversation.messages.iter().filter(|m| m.role == "notice").map(|m| m.text.as_str()).collect();
         assert!(!notices.iter().any(|n| n.contains("its own record of them is gone")), "{notices:?}");
         assert!(notices.iter().any(|n| n.contains("Claude started a new session")), "{notices:?}");
+    }
+
+    /// Quit before the deadline: whether Claude read the message just before
+    /// its end isn't known, so Retry after the restart doesn't resume it.
+    #[cfg(unix)]
+    #[test]
+    fn a_quit_before_the_deadline_never_sends_the_message_twice() {
+        let mut rig = rig((true, true));
+        card(&rig, "c1");
+        std::fs::write(rig.root.path().join("codex-delay"), "").unwrap();
+        rig.plans.start("ws", "c1", ChatVendor::Claude, "Mind the CSV.", &[]).unwrap();
+        wait_for("the critique under way", || rig.plans.latest("ws", "c1").is_some_and(|e| e.turns.len() == 2 && e.turns[1].sent_message_id.is_some()));
+        let deaf = pids(&rig, "claude")[0];
+        // SAFETY: the fake this test started.
+        unsafe { libc::kill(deaf, libc::SIGSTOP) };
+        wait_for("the revision sent", || rig.plans.latest("ws", "c1").is_some_and(|e| e.turns.len() == 3 && e.turns[2].sent_message_id.is_some()));
+        restart(&mut rig, limits(), (true, true));
+        assert!(gone(deaf));
+        let paused = rig.plans.latest("ws", "c1").unwrap();
+        assert_eq!(paused.pause.as_ref().map(|p| p.kind), Some(PauseKind::Quit));
+        let old = paused.proposer_conversation.as_ref().unwrap().session_id.clone().unwrap();
+        assert!(crate::claude_session::find_transcript(&rig.claude_config, &old).is_some(), "it could be resumed");
+
+        rig.plans.retry("ws", "c1").unwrap();
+        let done = wait_status(&rig, "c1", ExchangeStatus::AwaitingMember);
+        assert_eq!(done.turns[2].sent, SentKind::Reseed);
+        assert_ne!(done.proposer_conversation.as_ref().unwrap().session_id.as_deref(), Some(old.as_str()));
+        assert!(!log(&rig).contains("resume=1"), "never the old conversation");
     }
 
     /// The same for Codex: `thread/resume` fails into `thread/start`, and

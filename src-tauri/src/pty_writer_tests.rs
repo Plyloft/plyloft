@@ -189,8 +189,8 @@ mod unix {
     }
 
     /// Closed with 1 MiB on its way into a program that isn't reading yet and
-    /// outlives the hangup: when it reads, it finds what the system already
-    /// held and nothing more. The signals end it.
+    /// outlives the hangup: when it reads, there is nothing, not even what the
+    /// system already held. The signals end it.
     #[test]
     fn what_still_waits_at_the_close_never_arrives() {
         for quit in [false, true] {
@@ -214,9 +214,8 @@ mod unix {
                 registry.kill("tile").unwrap();
             }
             until("the process is gone", || gone(pid));
-            let read = std::fs::read(&got).unwrap();
-            assert!((1..=1022).contains(&read.len()), "quit: {quit}: {} bytes", read.len());
-            assert!(read.iter().all(|&b| b == b'x'), "quit: {quit}");
+            // `got` is there: it did come to read.
+            assert_eq!(std::fs::read(&got).unwrap().len(), 0, "quit: {quit}");
         }
     }
 

@@ -130,6 +130,13 @@ impl PtyWriter {
 
 impl Drop for PtyWriter {
     fn drop(&mut self) {
+        self.close();
+    }
+}
+
+impl PtyWriter {
+    /// Writes nothing more. What waits is let go, and whoever waits is told.
+    pub fn close(&self) {
         let mut queue = self.0.queue.lock();
         queue.closed = true;
         let mut told: Vec<Done> = queue.under_way.take().into_iter().collect();

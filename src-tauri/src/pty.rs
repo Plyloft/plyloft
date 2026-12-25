@@ -108,6 +108,16 @@ pub struct PtySession {
     pub reaped: Arc<std::sync::atomic::AtomicBool>,
 }
 
+impl PtySession {
+    /// Before a session is ended: nothing that waits for it, in Plyloft or in
+    /// its terminal, is read any more.
+    fn drop_input(&self) {
+        self.writer.close();
+        #[cfg(unix)]
+        self.master.read(|pty| pty.as_raw_fd().map(crate::pty_writer::drop_unread));
+    }
+}
+
 /// #47: true when `pid` is the terminal's foreground process group — for a
 /// shell tile, the shell sitting at its prompt rather than a command it is
 /// running (a `vim`, a `less`, a `sleep`). portable-pty's child calls
@@ -1887,6 +1897,7 @@ impl PtyRegistry {
             .lock()
             .remove(id)
             .ok_or_else(|| "pty not found".to_string())?;
+        session.drop_input();
         if let Some(registry) = self.coordination.get() {
             if let Err(error) = registry.mark_killed_by_pty(id) {
                 log::warn!("coordination PTY kill persistence failed: {error}");
@@ -1908,6 +1919,7 @@ impl PtyRegistry {
 
     /// Ends a session no longer (or never) in the registry, without waiting.
     fn end_whole(&self, #[cfg_attr(unix, allow(unused_mut))] mut session: PtySession) {
+        session.drop_input();
         // Unix: the session is ended whole (`end_sessions`, with
         // `CLOSE_GRACE`) on a thread of its own — the close never waits for
         // it — and listed in `ending` meanwhile, so a quit then waits for it.
@@ -2191,6 +2203,7 @@ impl PtyRegistry {
         // GH #124: under the same lock `register` checks, so a child is
         // either drained here or killed when it registers.
         self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+        guard.values().for_each(PtySession::drop_input);
         // TI-2: every Try session's running command (a dev server and its
         // children) first, all at once, bounded by the grace. On Windows the
         // killers below end each tile's Job Object, children included.
@@ -3322,6 +3335,7 @@ impl PtySessions {
     /// [`end_collected`] does. On Windows the session's killer ends its job.
     pub(crate) fn end(&self, id: &str, process_id: Option<u32>, reaped: &std::sync::atomic::AtomicBool) {
         if let Some(mut session) = self.0.lock().remove(id) {
+            session.drop_input();
             let _ = session.killer.kill();
         }
         let exited = |grace: Duration| {
@@ -3382,6 +3396,7 @@ fn end_collected(
     process_id: Option<u32>,
 ) {
     if let Some(mut session) = sessions.lock().remove(id) {
+        session.drop_input();
         let _ = session.killer.kill();
     }
     let exited = |child: &mut (dyn portable_pty::Child + Send + Sync), grace: Duration| {
