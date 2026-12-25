@@ -51,7 +51,7 @@ describe("the sheet of proposed cards", () => {
     await user.click(create());
     expect(sent()).toHaveLength(1);
     expect(sent()[0]).toEqual({
-      workspaceId: "w", proposal: "p" + last, repo: null,
+      workspaceId: "w", proposal: "p" + last, board: { mode: "local", repo: null },
       cards: [{ id: "c3", title: "Card 3", text: "Do 3", area: null }, { id: "c1", title: "Mine", text: "Do 1", area: null }],
     });
     await waitFor(() => expect(props.onClose).toHaveBeenCalled());
@@ -93,11 +93,37 @@ describe("the sheet of proposed cards", () => {
     useAccount.setState({ gates: { teamAllowed: true } as never });
     workspace({ kanbanSyncMode: "githubIssues", githubOwnerRepo: "o/r" });
     const { user, sent } = sheet(proposal(2), { created: ["c1"], failed: null });
-    expect(screen.getByText("Creates 2 issues in o/r")).toBeTruthy();
+    expect(screen.getByText("Creates 2 issues in o/r. Anyone who can read o/r can read them.")).toBeTruthy();
     await user.click(card(2).getByRole("checkbox"));
-    expect(screen.getByText("Creates 1 issue in o/r")).toBeTruthy();
+    expect(screen.getByText("Creates 1 issue in o/r. Anyone who can read o/r can read it.")).toBeTruthy();
     await user.click(create());
-    expect(sent()[0]).toMatchObject({ repo: "o/r" });
+    expect(sent()[0]).toMatchObject({ board: { mode: "githubIssues", repo: "o/r" } });
+  });
+
+  it("creates only on the board it was opened on", async () => {
+    useAccount.setState({ gates: { teamAllowed: true } as never });
+    const github = { kanbanSyncMode: "githubIssues", githubOwnerRepo: "o/r" } as const;
+    const changed = "This project’s board changed. Close this and open the proposal again.";
+    for (const [was, now] of [
+      [github, { ...github, githubOwnerRepo: "o/other" }],
+      [github, { ...github, kanbanSyncMode: "local" }],
+      [{ kanbanSyncMode: "local" }, github],
+      [{}, github],
+      [{ kanbanSyncMode: "local" }, { ...github, githubOwnerRepo: null }],
+    ] as [Partial<Workspace>, Partial<Workspace>][]) {
+      workspace(was);
+      const { unmount } = sheet(proposal(1));
+      expect(create().disabled).toBe(false);
+      expect(screen.queryByText(changed)).toBeNull();
+      act(() => workspace(now));
+      expect(create().disabled).toBe(true);
+      expect(screen.getByRole("alert").textContent).toBe(changed);
+      // What was said when it opened, until it is opened again.
+      expect(!!screen.queryByText(/in o\/r\./)).toBe(was === github);
+      act(() => workspace(was));
+      expect(create().disabled).toBe(false);
+      unmount();
+    }
   });
 
   it("can't create on a board the plan keeps read-only", () => {

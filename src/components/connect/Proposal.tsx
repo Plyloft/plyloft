@@ -1,12 +1,12 @@
 import { useId, useRef, useState } from "react";
-import { connectCardsCreate, type ConnectAction, type Proposal, type ProposedCard } from "../../lib/connectIpc";
+import { connectCardsCreate, type ConnectAction, type Proposal, type ProposalBoard, type ProposedCard } from "../../lib/connectIpc";
 import { pickerAreas } from "../../lib/areaPicker";
 import { areaChoiceLabel } from "../../lib/cardArea";
 import { githubCardWriteBlocked, TEAM_BOARD_READ_ONLY_MESSAGE } from "../../lib/teamGateCardWrites";
 import { useTeamAllowed } from "../../store/accountStore";
 import { currentAreaFor, useAreasView } from "../../store/areaStore";
 import { useKanban } from "../../store/kanbanStore";
-import { useWorkspaces } from "../../store/workspaceStore";
+import { useWorkspaces, type Workspace } from "../../store/workspaceStore";
 import { CBtn, CheckLine, Select, Sheet } from "../ux";
 import { GrowingText } from "./GrowingText";
 
@@ -33,6 +33,12 @@ function wrong(c: Edit): string | null {
   return null;
 }
 
+/** Where new cards of a project go. */
+function boardOf(ws: Workspace | undefined): ProposalBoard {
+  const mode = ws?.kanbanSyncMode ?? "local";
+  return { mode, repo: mode === "githubIssues" ? ws?.githubOwnerRepo ?? null : null };
+}
+
 /**
  * The cards an orchestrator proposes. Nothing exists until Create is pressed
  * here, and nothing starts then either. The text is shown as it is, in
@@ -56,7 +62,7 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
   const field = useId();
   const workspace = useWorkspaces((s) => s.workspaces.find((w) => w.id === ws));
   const allowed = useTeamAllowed();
-  const board = useKanban((s) => s.byWorkspace[ws]?.cards);
+  const existing = useKanban((s) => s.byWorkspace[ws]?.cards);
   const areas = pickerAreas(useAreasView(ws));
 
   const proposed = new Map(first.cards.map((c) => [c.id, c]));
@@ -81,8 +87,12 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
     return areas.find((a) => same(a.id, asked) || same(a.name, asked))?.id ?? "";
   };
 
-  const github = workspace?.kanbanSyncMode === "githubIssues";
-  const repo = github ? workspace?.githubOwnerRepo ?? null : null;
+  // The board the person read about when this opened. Nothing goes anywhere
+  // else: on another one the sheet is opened again.
+  const now = boardOf(workspace);
+  const [board] = useState(now);
+  const { repo } = board;
+  const elsewhere = now.mode !== board.mode || now.repo !== repo;
   const readOnly = !!workspace && githubCardWriteBlocked(workspace.kanbanSyncMode ?? "local", allowed, true);
   const left = edits.filter((c) => !isMade(c.id));
   const chosen = left.filter((c) => c.on);
@@ -102,7 +112,7 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
     setFailure("");
     setSending(send.map((c) => c.id));
     try {
-      const result = await connectCardsCreate(ws, first.id, send, repo);
+      const result = await connectCardsCreate(ws, first.id, send, board);
       setMade(result.created);
       if (!result.failed) return close(true);
       const title = send.find((c) => c.id === result.failed!.id)?.title ?? "";
@@ -115,7 +125,7 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
     }
   };
 
-  const blocked = creating || gone || readOnly || !chosen.length || chosen.some(wrong);
+  const blocked = creating || gone || elsewhere || readOnly || !chosen.length || chosen.some(wrong);
   return (
     <Sheet
       asIs
@@ -123,7 +133,7 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
       lede="Written by a chat. Read them: each text becomes the instructions of whoever builds that card."
       onClose={() => close(false)}
       canDismiss={!creating}
-      footNote={repo ? `Creates ${chosen.length} ${chosen.length === 1 ? "issue" : "issues"} in ${repo}` : "They go to the Board. Nothing starts."}
+      footNote={repo ? `Creates ${chosen.length} ${chosen.length === 1 ? "issue" : "issues"} in ${repo}. Anyone who can read ${repo} can read ${chosen.length === 1 ? "it" : "them"}.` : "They go to the Board. Nothing starts."}
       leadAction={!gone && (
         <CBtn disabled={creating} onClick={async () => { if (await act({ op: "dismissProposal", id: first.id })) close(true); }}>Dismiss</CBtn>
       )}
@@ -143,6 +153,7 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
           {done ? `${cards(done)} created, the others weren’t.` : "Nothing was created."} You can still copy the text.
         </p>
       )}
+      {elsewhere && !gone && !creating && <p role="alert">This project’s board changed. Close this and open the proposal again.</p>}
       {failure && <p role="alert">{failure}</p>}
       {readOnly && <p>{TEAM_BOARD_READ_ONLY_MESSAGE}</p>}
       {first.cleaned && <p>Hidden characters were removed from the text.</p>}
@@ -179,7 +190,7 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
                 </span>
               )}
               {areas.length > 0 && !area && asked && c.area === undefined && <small>The chat wrote “{asked}”, which isn’t an area here.</small>}
-              {board?.some((b) => !b.archived && same(b.title, c.title)) && <small>The Board already has a card with this title.</small>}
+              {existing?.some((b) => !b.archived && same(b.title, c.title)) && <small>The Board already has a card with this title.</small>}
               {problem && <small>{problem}</small>}
             </li>
           );

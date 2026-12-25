@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::kanban::KanbanCard;
+use crate::workspace::KanbanSyncMode;
 use serde_json::{json, Value};
 
 const MAX_CARDS: usize = 10;
@@ -71,6 +72,15 @@ pub(crate) struct Pick {
     pub(super) title: String,
     pub(super) text: String,
     pub(super) area: Option<String>,
+}
+
+/// The board the sheet was opened on, and what it said about GitHub.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Board {
+    pub(super) mode: KanbanSyncMode,
+    /// Whose issues it creates.
+    pub(super) repo: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, PartialEq)]
@@ -442,15 +452,14 @@ impl Hub {
 
 /// One card, the way *New card* makes one: the plan's rule for the board, the
 /// area, the author's stamp and, on a GitHub Issues board, its issue. Never
-/// started. `repo` is what the sheet said about GitHub before the press.
-pub(super) fn make_card<R: tauri::Runtime>(app: &tauri::AppHandle<R>, ws: &str, repo: Option<&str>, pick: &Pick) -> Result<()> {
+/// started. Every card is checked against the board the sheet was opened on.
+pub(super) fn make_card<R: tauri::Runtime>(app: &tauri::AppHandle<R>, ws: &str, board: &Board, pick: &Pick) -> Result<()> {
     use crate::{commands, kanban, license, settings, workspace};
     use tauri::Manager;
     let workspaces = app.state::<workspace::WorkspaceStore>();
-    if !workspaces.snapshot().workspaces.iter().any(|w| w.id == ws) {
-        return Err("This project is no longer in Plyloft.".into());
-    }
-    if commands::workspace_github_target(&workspaces, ws).as_deref() != repo {
+    let mode = workspaces.snapshot().workspaces.iter().find(|w| w.id == ws).map(|w| w.kanban_sync_mode);
+    let mode = mode.ok_or("This project is no longer in Plyloft.")?;
+    if mode != board.mode || commands::workspace_github_target(&workspaces, ws) != board.repo {
         return Err("This project’s board changed. Close this and open the proposal again.".into());
     }
     let store = app.state::<kanban::KanbanStore>();
@@ -496,11 +505,11 @@ pub(crate) async fn connect_cards_create(
     workspace_id: String,
     proposal: String,
     cards: Vec<Pick>,
-    repo: Option<String>,
+    board: Board,
 ) -> std::result::Result<Outcome, String> {
     let hub = registry.connect.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        hub.create_cards(&workspace_id, &proposal, cards, |pick| make_card(&app, &workspace_id, repo.as_deref(), pick))
+        hub.create_cards(&workspace_id, &proposal, cards, |pick| make_card(&app, &workspace_id, &board, pick))
     })
     .await
     .map_err(|_| "Creating stopped. Check the Board, then open the proposal again.".to_string())?

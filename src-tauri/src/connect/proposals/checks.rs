@@ -1,6 +1,7 @@
 use super::super::tests::fixture;
 use super::*;
 use crate::kanban::{KanbanColumnId, KanbanStore};
+use crate::workspace::KanbanSyncMode;
 use tauri::Manager;
 
 /// `a` leads `d`; `b` leads nobody.
@@ -512,6 +513,13 @@ fn app_on(mode: &str, plan: crate::license::PlanCase) -> (tempfile::TempDir, App
         .unwrap();
     (dir, app)
 }
+/// The boards a sheet can be opened on.
+fn here() -> Board {
+    Board { mode: KanbanSyncMode::Local, repo: None }
+}
+fn on(repo: &str) -> Board {
+    Board { mode: KanbanSyncMode::GitHubIssues, repo: Some(repo.into()) }
+}
 fn pick(id: &str, area: Option<&str>) -> Pick {
     Pick { id: id.into(), title: "T".into(), text: "Brief".into(), area: area.map(str::to_owned) }
 }
@@ -520,8 +528,8 @@ fn pick(id: &str, area: Option<&str>) -> Pick {
 fn a_card_lands_as_any_new_one_and_nothing_starts() {
     let (_dir, app) = app("local");
     let app = app.handle();
-    make_card(app, "w", None, &pick("c1", None)).unwrap();
-    make_card(app, "w", None, &Pick { text: String::new(), ..pick("c2", None) }).unwrap();
+    make_card(app, "w", &here(), &pick("c1", None)).unwrap();
+    make_card(app, "w", &here(), &Pick { text: String::new(), ..pick("c2", None) }).unwrap();
     let store = app.state::<KanbanStore>();
     let board = store.load("w").unwrap();
     assert_eq!(board.len(), 2);
@@ -532,7 +540,7 @@ fn a_card_lands_as_any_new_one_and_nothing_starts() {
         assert!(c.builder.is_none() && c.worktree_path.is_none());
     }
     // Made by a press whose answer was lost: found, not made again.
-    make_card(app, "w", None, &pick("c1", None)).unwrap();
+    make_card(app, "w", &here(), &pick("c1", None)).unwrap();
     assert_eq!(store.load("w").unwrap().len(), 2);
     // What the orchestrator may follow: these, and one that was deleted.
     let read = read_board(app);
@@ -545,19 +553,19 @@ fn a_board_that_changed_since_the_sheet_makes_nothing() {
     crate::github::take_test_gh_invocations();
     let (_dir, app) = app("local");
     let app = app.handle();
-    assert!(make_card(app, "w", None, &pick("c", Some("gone"))).unwrap_err().contains("gone"));
-    assert!(make_card(app, "removed", None, &pick("c", None)).unwrap_err().contains("project"));
+    assert!(make_card(app, "w", &here(), &pick("c", Some("gone"))).unwrap_err().contains("gone"));
+    assert!(make_card(app, "removed", &here(), &pick("c", None)).unwrap_err().contains("project"));
     // The sheet named a repository, and now the board is only here.
-    assert!(make_card(app, "w", Some("o/r"), &pick("c", None)).unwrap_err().contains("board changed"));
+    assert!(make_card(app, "w", &on("o/r"), &pick("c", None)).unwrap_err().contains("board changed"));
     assert!(app.state::<KanbanStore>().load("w").unwrap().is_empty());
     let (_dir, app) = self::app("githubIssues");
     let app = app.handle();
     // The sheet didn't say that issues are created, or named another place.
-    for said in [None, Some("o/other")] {
-        assert!(make_card(app, "w", said, &pick("c", None)).unwrap_err().contains("board changed"));
+    for said in [here(), on("o/other"), Board { repo: None, ..on("") }, Board { repo: Some("o/r".into()), ..here() }] {
+        assert!(make_card(app, "w", &said, &pick("c", None)).unwrap_err().contains("board changed"));
     }
     // The plan's rule for a board on GitHub Issues.
-    assert!(make_card(app, "w", Some("o/r"), &pick("c", None)).unwrap_err().contains("Team"));
+    assert!(make_card(app, "w", &on("o/r"), &pick("c", None)).unwrap_err().contains("Team"));
     assert!(app.state::<KanbanStore>().load("w").unwrap().is_empty());
     assert!(crate::github::take_test_gh_invocations().is_empty());
 }
@@ -571,7 +579,7 @@ fn on_a_github_board_each_card_gets_its_issue_and_no_more() {
     crate::github::take_test_gh_invocations();
     crate::github::set_test_gh_responses((41..=42).map(|n| Ok(format!("https://github.com/o/r/issues/{n}"))).collect());
     for id in ["c1", "c2"] {
-        make_card(app, "w", Some("o/r"), &pick(id, None)).unwrap();
+        make_card(app, "w", &on("o/r"), &pick(id, None)).unwrap();
     }
     let calls = crate::github::take_test_gh_invocations();
     crate::github::clear_test_gh_responses();

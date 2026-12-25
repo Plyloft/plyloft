@@ -166,6 +166,8 @@ export interface Proposal {
 }
 
 export type ProposedCard = { id: string; title: string; text: string; area: string | null };
+/** The board the sheet was opened on. The backend creates on no other. */
+export type ProposalBoard = { mode: "local" | "githubIssues"; repo: string | null };
 export type ProposalOutcome = { created: string[]; failed: { id: string; reason: string } | null };
 
 export type StateBeat = { op: "states"; states: Record<string, ChatState> };
@@ -216,8 +218,8 @@ export function connectControl(workspaceId: string, action: ConnectAction | Stat
 export const connectTeamFacts = (workspaceId: string) => invoke<TeamFacts>("connect_team_facts", { workspaceId });
 
 /** The person's press. `repo`: the one whose issues the sheet said it creates. */
-export const connectCardsCreate = (workspaceId: string, proposal: string, cards: ProposedCard[], repo: string | null) =>
-  invoke<ProposalOutcome>("connect_cards_create", { workspaceId, proposal, cards, repo });
+export const connectCardsCreate = (workspaceId: string, proposal: string, cards: ProposedCard[], board: ProposalBoard) =>
+  invoke<ProposalOutcome>("connect_cards_create", { workspaceId, proposal, cards, board });
 
 export function linkPaused(state: ConnectState, edge: Edge) {
   return state.paused || edge.paused ||
