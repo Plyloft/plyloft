@@ -4,7 +4,7 @@ import { hiddenBuilderState, runtimeAs, shownBuilderState } from "./sessionState
 import { deriveTileAttention } from "./attention.ts";
 
 const NOW = 1_000_000;
-const live = { vendor: "claude" as const, startedAt: NOW - 100_000, lastOutputAt: NOW - 60_000 };
+const live = { ptyId: "p", vendor: "claude" as const, startedAt: NOW - 100_000, lastOutputAt: NOW - 60_000 };
 const over = { ...live, promptBoxIdle: true, turnIdle: true, turnIdleSettled: true, turnIdleAt: NOW - 59_000, lastSettledScanAt: NOW - 59_000 };
 
 // On screen.
