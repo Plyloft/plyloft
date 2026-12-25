@@ -2227,14 +2227,18 @@ follow the project you're in, not your first card's.
   also end the window. An item already handed off cannot be recalled.
 - **The orchestrator** (Mac only) is a chat you choose to give tasks to
   the others and follow them. Select its card and open **Make this the
-  orchestrator**. Tick the chats to link and, for each, whether it **Takes
-  tasks**. **Make orchestrator** creates the missing two-way links in one
-  go. Links you already have stay as they are. Nothing is ticked for you
-  and no decision is delegated. The card then says **Orchestrator**.
-  Copy two messages and send each once, at a free prompt: **Copy
-  orchestrator message** in the orchestrator’s details, and **Copy tasks
-  message** in the details of each chat that takes tasks. The second one is
-  your permission for that chat to take tasks. The chat then waits for them
+  orchestrator**. Tick the chats that take tasks. **Make orchestrator**
+  creates the two-way links they don’t have yet in one go. Links you already
+  have stay as they are. Nothing is ticked for you and no decision is
+  delegated. The card then says **Orchestrator**.
+  Its details then hold both messages, and you send each one yourself at a
+  free prompt. **Copy tasks message** is the same for every chat that takes
+  tasks: copy it once and send it once in each. It is your permission for
+  that chat to take tasks. The list beside it says which chats are
+  listening. **Open chat** opens one, and **Open all** opens the ones that
+  don’t listen yet side by side, up to three at a time, with the messages in
+  the bar above them. Then send **Copy orchestrator message** in the
+  orchestrator. A chat that takes tasks waits for them
   in an open turn, which uses your plan. After 35 minutes with nothing new it
   stops listening and says so. That is a normal end: send the same message
   again to restart it, in the orchestrator too. Its own permission prompts
@@ -2251,6 +2255,19 @@ follow the project you're in, not your first card's.
   details to add it. One orchestrator is usually enough. You can make
   another with **Make this another orchestrator**. **Stop being the
   orchestrator…** keeps the links and cancels its open tasks.
+- **Team**, beside **Messages**, is there while a chat is the orchestrator.
+  **Waits for you** comes first: a question in a terminal, a decision, a
+  report you haven’t opened, and a chat that has a task but isn’t listening.
+  Below, each chat shows its task, the state, since when, and what Plyloft
+  reads by itself with git in the folder the chat was opened in: branch,
+  commit, files not committed, and files changed since the chat got the task.
+  A chat that says it is done while **No change seen in its folder** is worth
+  a look. A task that asked only for an answer changes nothing either.
+  This speaks of the folder, not of the chat. With **Same folder as …**,
+  or if you edit there yourself, the changes can be anybody’s. Work in
+  another folder and files that git ignores aren’t seen. **Not known** means
+  that Plyloft couldn’t read it. The orchestrator can read the same facts,
+  without the folder’s path. They don’t prove that the work is right.
 - **Messages** lists each task with its state: queued, received, working on
   it, reported completed or blocked, or declined. States and reports are the
   chat’s own word, so check the work that matters. **Cancel task** closes a
@@ -2298,8 +2315,10 @@ follow the project you're in, not your first card's.
   setup in Claude. On the canvas, review the sessions, directions and
   topics and any GitHub prerequisites under **Restore previous links?**. Choose **Restore links** or
   **Dismiss**. Restored links have manual decisions and wake notices off.
-  The orchestrator role and who takes tasks don’t follow. Connect says so
-  after the switch, not before it: choose them again in the chat’s details.
+  If the chat was the orchestrator, had a role or a part in tasks, choose
+  **Restore links, role and tasks** to bring those back too, or **Links
+  only**. Nothing comes back without that press. Earlier tasks and
+  delegations stay closed. Then send the chat its message again.
   If verification is pending, ask the resumed Claude to list its Connect
   peers. Expired and unavailable links need to be created again.
   If a switch fails, return to the grid and check which account is active.
@@ -2314,6 +2333,8 @@ follow the project you're in, not your first card's.
   **Awaiting review** means the recipient received it and owes a reply.
 - The **Inbox** and sidebar count each request once when it needs your
   decision, or after ten minutes if it still awaits a reply, check or delivery.
+  A task reported completed or blocked, or declined, is there at once and
+  stays until you open it or choose **Mark reports as read** in **Team**.
   Choose **Open in Connect** to see that exchange. With session notifications
   enabled, Plyloft also sends a reminder at ten minutes if you are away from
   that workspace. It leaves out names and message text.

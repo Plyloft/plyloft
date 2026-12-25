@@ -146,6 +146,23 @@ out doesn't name anybody.
 Task routes can't form a circle. The note made from a report carries
 `report` (`taskReport` for the agent), which only the backend sets. A reply is
 at most 48 KB, so the 64 KB socket holds it whole; longer opinions are cut.
+`connect/facts.rs` reads what stands beside a report. Right before a task is
+handed over it keeps the state of the folder that chat was opened in (`git
+status` and a stamp of size and times for each changed file), and at the
+report `completed` or `blocked` it compares: no change, changed with a count,
+or not known. The result is frozen on the task (`Item.facts`) and on the note
+to the orchestrator. Git runs outside the room lock and off the main thread,
+only with commands that read (`GIT_OPTIONAL_LOCKS=0`), 3 seconds for one
+folder and 5 for a team, with an 8 second cache for the views. The window asks
+with `connect_team_facts`, only while the Team view is on screen. The folders
+other sessions use come from `CoordinationRegistry`, including those that
+ended while the task ran. `tasks` and the note carry them as `plyloftFacts`,
+apart from `untrustedReport`: the folder's name, never its path. They say what
+changed in a folder, never which chat changed it.
+A Continue on offer (`connect/restore.rs`) also remembers the mark, the role
+and who takes tasks. `restoreLinks` applies them only with `team: true`, after
+the same checks as a new choice (both ends capable, the giver still marked, no
+circle), all before the first change.
 `connect/topology.rs` keeps the topology alone in `connect-teams.json`: the
 conversation IDs, the name the member typed for a chat (never an automatic
 title), mark, roles and links with direction, topic, who takes
