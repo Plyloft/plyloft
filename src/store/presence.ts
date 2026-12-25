@@ -22,7 +22,7 @@ import {
   type AwayRow,
   type AwaySession,
 } from "../lib/whileAway";
-import { useUnsent } from "./unsentStore";
+import { mayTellBuilder, useUnsent } from "./unsentStore";
 import { useKanban } from "./kanbanStore";
 import { sessionStatesNow } from "./sessionStates";
 import { useBuilder } from "./builderStore";
@@ -133,7 +133,7 @@ async function summarize(a: Absence, sessions: Map<string, AwayEvent>): Promise<
     for (const m of unsent) {
       if (m.workspaceId !== w.id || m.at <= a.since || m.at > a.back) continue;
       const card = cards.find((c) => c.id === cardIdOfSessionKey(m.sessionKey));
-      if (card) events.push({ workspaceId: w.id, target: { kind: "card", cardId: card.id }, title: card.title, what: m.tried ? "unsentMaybe" : "unsent", at: m.at });
+      if (card && mayTellBuilder(card)) events.push({ workspaceId: w.id, target: { kind: "card", cardId: card.id }, title: card.title, what: m.tried === true || m.why === "failed" ? "unsentMaybe" : "unsent", at: m.at });
     }
   }
   if (current !== a) return;

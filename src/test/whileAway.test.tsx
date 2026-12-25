@@ -6,6 +6,7 @@ import { LAST_USE_KEY, personHere, resetPresenceForTests, startPresence, useWhil
 import { useKanban } from "../store/kanbanStore";
 import { useTiles } from "../store/tileStore";
 import { useUi } from "../store/uiStore";
+import { useUnsent } from "../store/unsentStore";
 import { useWorkspaces } from "../store/workspaceStore";
 import { boardCard, boardWorkspace } from "./boardFixtures";
 import { act, renderUi, screen, waitFor } from "./render";
@@ -53,6 +54,20 @@ describe("While you were away", () => {
     expect(useUi.getState().selectedCardId.b).toBe("c1");
     await r.user.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(document.body.textContent).not.toContain("While you were away");
+  });
+
+  it("a message nobody took is told of, with its doubt and without its words", async () => {
+    const held = (id: string, over: object) => ({ id, workspaceId: "b", sessionKey: id, ptyId: "p", text: "PROMPT WORDS", origin: "fix", at: T0 + MIN, ...over });
+    act(() => useUnsent.setState({ list: [held("c1", {}), held("c2", { tried: true }), held("c3", { at: T0 - 1 })] as never }));
+    const card = (id: string) => ({ ...boardCard(id, { title: `Card ${id}` }), workspaceId: "b", builder: { vendor: "claude" } });
+    show([], { b: ["c1", "c2", "c3"].map(card) });
+    act(() => personHere(T0));
+    act(() => personHere(T0 + 30 * MIN));
+    await waitFor(() => expect(document.body.textContent).toContain("A message wasn't sent"));
+    expect(document.body.textContent).toContain("A message may not have arrived");
+    expect(document.body.textContent).not.toContain("Card c3");
+    expect(document.body.textContent).not.toContain("PROMPT WORDS");
+    act(() => useUnsent.setState({ list: [] }));
   });
 
   it("shows nothing when nothing happened, nor after a short pause", async () => {
