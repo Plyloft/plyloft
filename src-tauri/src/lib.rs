@@ -18,6 +18,8 @@ mod card_claim;
 // 1.173.0 (D1): where a project goes live (Railway, GitHub checks), read only.
 mod deploy_map;
 mod card_execution;
+mod card_github_line;
+mod check_memory;
 mod check_queue;
 mod checks_consent;
 mod skill_asks;
@@ -98,6 +100,7 @@ mod kept_copy;
 mod later_requests;
 mod line_comments;
 mod knowledge_migrate;
+mod issue_attempt;
 mod issue_edit;
 mod issue_text;
 mod fix_round;
@@ -475,6 +478,12 @@ fn run_exit_cleanup(app_handle: &tauri::AppHandle, why: &str) {
     let releases = ship::finish_releases_before_exit();
     if releases > 0 {
         log::warn!("exit: {releases} release(s) still in their local half after the wait");
+    }
+    // A card's issue being made or edited gets a moment to land, and no
+    // other goes; one that is cut below is looked for by the next Sync.
+    let cards = card_github_line::finish_before_exit();
+    if cards > 0 {
+        log::warn!("exit: {cards} card(s) still on their way to GitHub after the wait");
     }
     // Card starts / Sync run `git fetch origin` in its own process
     // group (so a timeout can kill ssh/upload-pack too); nothing else
@@ -1903,7 +1912,8 @@ pub fn run() {
 
             // Card checks: the line they wait in, and each card's recent
             // results.
-            let checks = check_queue::CheckQueue::new(initial_settings.card_checks_at_once());
+            let checks =
+                check_queue::CheckQueue::watching(initial_settings.card_checks_at_once(), check_memory::Watch::system());
             checks.tell_window(app.handle().clone());
             app.manage(verify::VerifyRegistry::on(checks.clone()));
             app.manage(checks);
@@ -2399,6 +2409,7 @@ pub fn run() {
             watchdog::watchdog_status,
             watchdog::machine_cpu_percent,
             check_queue::check_queue_status,
+            check_queue::check_start_anyway,
             program_folders::program_folders_check,
             setting_check::setting_check,
             commands::files_order_get,

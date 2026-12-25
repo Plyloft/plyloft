@@ -29,7 +29,6 @@ const SPAWNS: &[&str] = &[
     "crate::worktrees::card_diff_base(",
     "gh_sync_card_create(",
     "gh_sync_card_edit(",
-    "adopt_gh_remainder(",
     "local_target_matches_origin(",
     "detect_from_filesystem(",
     "list_shared(",
@@ -50,13 +49,9 @@ const WORKER: &[&str] = &["spawn_blocking(", "thread::spawn(", "async_runtime::s
 /// `worktree_list`, `inbox_mark_all_seen`, `project_config_detect`,
 /// `knowledge_list_project`, `builder_done`, `builder_accept_pushback` and
 /// `builder_review_again` async.
-const GH_204: &str = "GH #204: bounded create on the main thread, timeout handed to Sync";
-const BASELINE: &[(&str, &str)] = &[
-    ("kanban_card_create", GH_204),
-    ("kanban_card_follow_up", GH_204),
-    ("kanban_card_patch", GH_204),
-    ("kanban_card_use_issue_remainder", GH_204),
-];
+/// 1.186.0: the last four (a card made, edited, followed up, its issue's text
+/// used) save here and hand GitHub's half to `card_github_line`.
+const BASELINE: &[(&str, &str)] = &[];
 
 #[derive(Debug)]
 struct Command {

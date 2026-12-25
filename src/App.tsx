@@ -1,3 +1,4 @@
+import { startCardGithubWaiting } from "./lib/cardGithubWaiting";
 import { currentConnectRows, useConnectAttention } from "./store/connectAttention";
 // App root: warms workspaces, wires global IPC/shortcuts, and renders the workspace shell.
 import { useCompare } from "./store/compareStore";
@@ -369,6 +370,7 @@ function App() {
     startFixRound();
     startPrDraftEarly();
     startSentToGitHub();
+    void startCardGithubWaiting().catch((e) => console.error("startCardGithubWaiting failed:", e));
     // Skills hub H2: the team library's "Updated …" record, and the toast a
     // background pull raises when someone else changed a skill.
     startSkillsHubSubscriptions();

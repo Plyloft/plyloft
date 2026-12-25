@@ -548,7 +548,9 @@ fn every_write_of_an_issues_text_goes_through_the_rule() {
     let patch = &patch[..patch.find("\n}\n").unwrap()];
     let before = patch.find("let before = store.get_card(&workspace_id, &card_id)?;").expect("the card as it was");
     assert!(before < patch.find("store.patch_card(").unwrap());
-    assert!(patch.contains("gh_sync_card_edit(&store, &repo, &workspace_id, Some(&before), &updated, touched_body, touched_column);"));
+    assert!(patch.contains("card_github_line::edited(&app, &store, before, &updated, touched_body, touched_column);"));
+    let line = include_str!("card_github_line.rs");
+    assert!(line.contains("gh_sync_card_edit(&store, &repo, workspace_id, Some(&before), &card, text, owed.column);"));
     // Title and body together are sent only when an issue is made.
     for file in ["commands.rs", "github_sync.rs", "issue_edit.rs", "device_claim.rs", "card_claim.rs"] {
         let source = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(file)).unwrap();
@@ -626,5 +628,5 @@ fn use_as_brief_is_judged_as_an_edit_of_the_brief() {
     let code = &commands[commands.find("pub fn kanban_card_use_issue_remainder<").unwrap()..];
     let code = &code[..code.find("\n}\n").unwrap()];
     assert!(code.contains("let (before, updated) = (store.get_card(&workspace_id, &card_id)?, store.adopt_gh_remainder(&workspace_id, &card_id, email)?);"));
-    assert!(code.contains("gh_sync_card_edit(&store, &repo, &workspace_id, Some(&before), &updated, true, false);"));
+    assert!(code.contains("card_github_line::edited(&app, &store, before, &updated, true, false);"));
 }

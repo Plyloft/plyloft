@@ -19,6 +19,25 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - **One command** (`scripts/rehearsal/run.mjs`) repeats those walks on a Mac in about 10 minutes, with a pretend Claude and Codex: no AI, no GitHub, no plan used. It says what held and what didn't, with the evidence ([design](app-tester/DESIGN.md), "The rehearsal").
 
 **Known limits.** Mac only. It doesn't prove that the real Claude and Codex still draw the screens the pretend ones draw.
+## Unreleased — New card checks wait when memory is short
+
+**State.** In preparation, not released.
+
+**Why.** A Mac with 16 GB froze twice with several agents and builds running together: its memory was full. And on a project whose cards are GitHub issues, the window stopped while GitHub answered after every change to a card.
+
+**What.**
+- **New card checks wait** when the computer is short of memory. The card, the Board and the line under *Computer CPU* say so. Checks that already run are never stopped or slowed.
+- **They start by themselves** when there is room again, or after about 10 minutes, always one after the other. With no other card check running, the first starts after 2 minutes.
+- **The checks of a release** don't wait: you asked for the release, and *Stop the release* ends them.
+- **Start anyway** on the card runs that card's checks at once.
+- **A few low seconds don't count.** On a Mac, Plyloft goes first by what macOS itself says about memory; disk space used as memory is no alarm by itself.
+- **Making or changing a card** on a GitHub Issues board no longer stops the window while GitHub answers. The change is saved here at once and reaches the issue in order, one line for each card. If you quit before it got there, the next Sync sends it. Deleting, archiving or claiming a card first waits for its own changes to arrive, and says so when that takes a while.
+- **One card, one issue.** When Plyloft closed while GitHub was making a card's issue, the next Sync made a second one. Quitting now waits up to 4 seconds for it, and after a crash the card finds the issue it already has.
+- **A Sync while a change is on its way** no longer asks which version of your own title to keep.
+
+**Known limits.** Only the checks Plyloft runs on a card wait: what you or an AI start in a terminal doesn't. A check that starts with enough memory can still fill it. For a few seconds a new card has no issue number yet. If somebody changes a new issue's title or text on GitHub before the card finds it again after a crash, the card doesn't know it, and a second issue can still be made.
+
+**Verification.** Automated checks, with a pretend memory reader and a pretend GitHub that answers slowly. Not walked in the app yet, nor on Windows.
 
 ## Unreleased — One stuck terminal no longer stops the others
 

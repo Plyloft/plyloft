@@ -7,25 +7,31 @@ import { machineWords } from "../lib/platform";
 import { autoFixOffered } from "../lib/prAutoFixOffer";
 import { putOnGithubNote } from "../lib/putOnGithub";
 import { usePutOnGithub } from "../store/putOnGithubStore";
+import { useWaitsForMemory } from "../store/verifyStore";
 import { useWorkspaces } from "../store/workspaceStore";
+import { CheckStartAnyway } from "./CheckStartAnyway";
 import { AutoFixOffer, useTurnedOnShown } from "./AutoFixOffer";
 import { CardShipNote } from "./PutOnGithubSheet";
 
 export function CardNowNote({
   card,
   actionId,
+  checking,
   noPullRequestWords,
   onlyHere,
 }: {
   card: KanbanCard;
   /** Now's primary (`statePresentation.actionId`). */
   actionId: string | null | undefined;
+  /** Now speaks of the card's checks, in line or running. */
+  checking?: boolean;
   /** R10: Ready to ship where pull requests can't open says why. */
   noPullRequestWords: string | null | undefined;
   /** F3: the project has no remote at all (`OutcomePresentationSummary.onlyHere`). */
   onlyHere: boolean | null | undefined;
 }) {
   const ws = useWorkspaces((s) => s.workspaces.find((w) => w.id === card.workspaceId));
+  const forMemory = useWaitsForMemory(card);
   const turnedOn = useTurnedOnShown(card);
   const justPut = usePutOnGithub((s) => s.justPut[card.workspaceId] ?? null);
   const ship = actionId === "ship";
@@ -38,6 +44,7 @@ export function CardNowNote({
     // Undo whatever the primary becomes (walk 7), until the try ends.
     autoFixOffer: turnedOn || (actionId === "pr-fix" && autoFixOffered(card, ws)),
   });
+  if (checking && forMemory) return <CheckStartAnyway card={card} />;
   switch (id) {
     case "putOnGithub":
       return <CardShipNote workspaceId={card.workspaceId} project={ws?.name ?? ""} words={null} noRemote={onlyHere === true} />;

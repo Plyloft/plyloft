@@ -69,6 +69,9 @@ pub enum VerifyStateOut {
         /// they use the same checkout (`CheckQueue::waits_for`).
         #[serde(skip_serializing_if = "Option::is_none")]
         workspace: Option<String>,
+        /// It is its turn, and it waits for memory (`CheckQueue::is_held`).
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        memory: bool,
     },
     Running { step: String, started_at: i64 },
     Passed,
@@ -442,7 +445,7 @@ impl VerifyRegistry {
                 let job = inner.queue.remove(at).expect("the position just found").job;
                 inner.active.push(ActiveJob {
                     job: job.clone(),
-                    state: VerifyStateOut::Queued { position: 0, workspace: None },
+                    state: VerifyStateOut::Queued { position: 0, workspace: None, memory: false },
                     steps: Vec::new(),
                     started_at: now_millis(),
                 });
@@ -468,9 +471,21 @@ impl VerifyRegistry {
             state: VerifyStateOut::Queued {
                 position: queued.turn.map_or(0, |turn| self.line.position(turn)),
                 workspace: queued.turn.and_then(|turn| self.line.waits_for(turn)),
+                memory: queued.turn.is_some_and(|turn| self.line.is_held(turn)),
             },
             steps: Vec::new(),
         }
+    }
+
+    /// *Start anyway* on a card whose checks wait for memory. False when they
+    /// don't (they started meanwhile, or wait for something else).
+    pub(crate) fn start_anyway(&self, workspace_id: &str, card_id: &str) -> bool {
+        let turn = {
+            let inner = self.inner.lock();
+            let mine = |queued: &&QueuedJob| queued.job.workspace_id == workspace_id && queued.job.card_id == card_id;
+            inner.queue.iter().find(mine).and_then(|queued| queued.turn)
+        };
+        turn.is_some_and(|turn| self.line.start_anyway(turn))
     }
 
     /// Authoritative active/queued query. The persisted card field is only a
@@ -588,7 +603,7 @@ impl VerifyRegistry {
         } else {
             inner.active.push(ActiveJob {
                 job,
-                state: VerifyStateOut::Queued { position: 0, workspace: None },
+                state: VerifyStateOut::Queued { position: 0, workspace: None, memory: false },
                 steps: Vec::new(),
                 started_at: now_millis(),
             });
@@ -2752,8 +2767,8 @@ mod tests {
         let (first, end) = runs.next();
         assert_eq!(first, "a");
         assert!(matches!(registry.status("ws", "a").unwrap().state, VerifyStateOut::Running { ref step, .. } if step == "a"));
-        assert!(matches!(registry.status("other", "b").unwrap().state, VerifyStateOut::Queued { position: 1, workspace: None }));
-        assert!(matches!(registry.status("ws", "c").unwrap().state, VerifyStateOut::Queued { position: 2, workspace: None }));
+        assert!(matches!(registry.status("other", "b").unwrap().state, VerifyStateOut::Queued { position: 1, workspace: None, .. }));
+        assert!(matches!(registry.status("ws", "c").unwrap().state, VerifyStateOut::Queued { position: 2, workspace: None, .. }));
         assert_eq!(registry.count_inflight(), 3);
         assert!(runs.nothing());
         end.send(true).unwrap();

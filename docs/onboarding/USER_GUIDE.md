@@ -2109,6 +2109,9 @@ follow the project you're in, not your first card's.
   repository folder, always go one at a time. While checks run, a line under
   **Computer CPU** says where, and how many cards wait. Only these checks are
   counted: what you or an AI start in a terminal never waits.
+  When the computer is short of memory, new checks wait until there is room
+  again, or for about 10 minutes: the card says **Checks waiting for memory**, and
+  **Start anyway** runs them at once. Checks already running go on.
 - **Connect** opens a canvas over the grid. On Windows it works by copy and
   paste: you copy each message and paste it in the other chat. Automatic
   exchange is only available on Mac.
