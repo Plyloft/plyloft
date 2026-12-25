@@ -883,6 +883,7 @@ walks' reports, or to `--report <folder>`.
 - **The smallest window.** `narrow-window` sizes the window to the app's own
   minimum (`app.resize`, dev-only) and asks of each control that it is whole,
   inside the window and not covered (`ui.locate`).
+  There the sidebar is out of sight: `Ui.openSidebar()` opens it over the page.
 - **What isn't its own.** `open --env` adds to the environment macOS gives any
   app, it doesn't clear it: a variable set with `launchctl setenv` gets in,
   unless it is one of the run's own. The page's storage (`localStorage`, in

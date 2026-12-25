@@ -19,7 +19,7 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 **Known limits.** Findings of a review that ends in this run, and those kept for a Builder that never started, still go by themselves at its empty prompt. That Apple gives the app its ticket at this point of the release is seen only in the first real one.
 
-**Verification.** Automated checks. The Name test failed 3 times in 150 on a busy Mac before the fix and never after; the quit tests pass 20 of 20 on one. The update's repacking was tried with a throwaway key on a copy of the test app: signature, contents and code signature hold. The three new rehearsal scenarios are tested in parts, not run in the app yet. The findings after a restart haven't been walked, nor has a quit in the middle of a Send. The wait for Apple's ticket is tested with a pretend `stapler`.
+**Verification.** Automated checks. The Name test failed 3 times in 150 on a busy Mac before the fix and never after; the quit tests pass 20 of 20 on one. The update's repacking was tried with a throwaway key on a copy of the test app: signature, contents and code signature hold. The three new rehearsal scenarios pass in the app, and the GitHub one fails on a build from before the 1.186.0 fix it is for. The findings after a restart haven't been walked, nor has a quit in the middle of a Send. The wait for Apple's ticket is tested with a pretend `stapler`.
 
 ## v1.186.0 — Always know what is going on, and nothing gets lost
 
