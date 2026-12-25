@@ -9,9 +9,24 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
-## Unreleased — The Inbox takes you to what waits, and says what happened while you were away
+## v1.186.0 — Always know what is going on, and nothing gets lost
 
-**State.** In preparation, not released. For Mac and Windows.
+**State.** Merged on 2026-12-25 (pull request 43). Not released yet.
+
+**What.**
+- **Inbox.** It shows what each session asks, in its own words. **Next one waiting for you** (**⌘⇧D**, **Ctrl+Shift+D** on Windows) takes you to the session that has waited longest, in any project.
+- **Card closed.** The Builder still says what it is doing, and still gets the result of its checks.
+- **Messages** that couldn't go in are kept, also after a restart, until you send or discard them.
+- **Coming back.** The Inbox says what happened while you were away, and **Reopen all** brings back the sessions of every project, one at a time.
+- **Memory.** New card checks wait when the computer is short of it, and start by themselves when there is room.
+- **Team.** On Mac, a team of chats starts in one place in Connect. You see each task and the files that changed, and the orchestrator can propose cards that only you create.
+- **Terminals.** One program that stops reading no longer holds the others, the window or quitting.
+
+**Known limits.** Not tried yet: card changes on a real GitHub Issues board (only a pretend GitHub), a computer that really sleeps, and a very narrow window.
+
+### The Inbox takes you to what waits, and says what happened while you were away
+
+**Where.** For Mac and Windows.
 
 **Why.** With many projects open, finding which session waits meant opening each one, and coming back after an hour meant looking around for what had changed.
 
@@ -26,9 +41,9 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 **Verification.** Automated checks; a walk on a Mac with a pretend Claude and Codex, and one on Windows with the real ones (2026-12-25). Reopen all is part of the rehearsal. Not tried: a computer that really sleeps, a very narrow window, and the last page of a real Claude question with several parts.
 
-## Unreleased — What each session is doing, true with its card closed too
+### What each session is doing, true with its card closed too
 
-**State.** In preparation, not released. For Mac and Windows.
+**Where.** For Mac and Windows.
 
 **Why.** Plyloft followed a Builder through its card's page. With the card closed, the sidebar kept its last word, a question wasn't told, and the result of the checks could never reach the Builder. A quit dropped the messages that were waiting, and one value Plyloft couldn't read in its settings reset all of them.
 
@@ -48,9 +63,9 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 **Verification.** Automated checks; a walk on a Mac with a pretend Claude and Codex, and two on Windows with the real ones (2026-12-25). What they found (the quit sheet that stayed closed with only messages waiting, a still Builder called working from another project) is fixed and walked again on Windows. Not tried: the command that **Sign in** runs for Codex on Windows, since Codex was signed in already.
 
-## Unreleased — A rehearsal of the riskiest moments, before every release
+### A rehearsal of the riskiest moments, before every release
 
-**State.** In preparation, not released. Nothing changes in the app itself.
+**Where.** Nothing changes in the app itself.
 
 **Why.** Walks by hand with a pretend Claude and Codex found defects that the automated tests missed: words typed into a question, messages out of order, a result that never arrived.
 
@@ -59,9 +74,7 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 **Known limits.** Mac only. It doesn't prove that the real Claude and Codex still draw the screens the pretend ones draw.
 
-## Unreleased — New card checks wait when memory is short
-
-**State.** In preparation, not released.
+### New card checks wait when memory is short
 
 **Why.** A Mac with 16 GB froze twice with several agents and builds running together: its memory was full. And on a project whose cards are GitHub issues, the window stopped while GitHub answered after every change to a card.
 
@@ -82,9 +95,9 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 **Verification.** Automated checks, with a pretend memory reader and a pretend GitHub that answers slowly, and a walk on a Mac with a pretended shortage of memory (2026-12-25). Not walked with a real GitHub board, nor on Windows.
 
-## Unreleased — Releases need less checking by hand
+### Releases need less checking by hand
 
-**State.** In preparation, not released. Only the release scripts change, not the app.
+**Where.** Only the release scripts change, not the app.
 
 **What.**
 - **The leftover draft.** The changelog draft that `release.sh` leaves in the site no longer stops the next release: when nobody edited it, the preflight puts it aside and says where the copy is. An edited one still stops the release.
@@ -92,9 +105,10 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - **This page.** The check after a release gives the line to write here, and the next preflight names a version that is out and still says it isn't.
 
 **Known limits.** The Mac app inside the automatic update carries no notarisation ticket of its own, because the update is packed before the ticket is attached: macOS asks Apple online. The installer carries it.
-## Unreleased — A team that starts in one place and shows its work
 
-**State.** In preparation, not released. Mac only, like the orchestrator.
+### A team that starts in one place and shows its work
+
+**Where.** Mac only, like the orchestrator.
 
 **What.**
 - **Start.** One tick for each chat that takes tasks. The orchestrator's details then hold both messages, the same tasks message for every chat, and say who is listening. Plyloft can open the chats that aren't listening yet side by side. You still send every message.
@@ -108,9 +122,7 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 **Verification.** Automated checks, and a walk on the Mac with real Claude and Codex (2026-12-25). The small fixes made after it have automated checks only.
 
-## Unreleased — One stuck terminal no longer stops the others
-
-**State.** In preparation, not released.
+### One stuck terminal no longer stops the others
 
 **Why.** When a program in a terminal stopped reading what you typed, the whole window could stop with it: the other terminals, closing a tile and Cmd-Q.
 
