@@ -181,7 +181,7 @@ export function unhandled(outcome: never): string {
  *  answers, Plyloft only watches Claude's own state and closes it. */
 function trustLine(phase: SetupPhase, outcome: SetupOutcome | null): string {
   if (phase === "running" || phase === "waiting-long") {
-    return "Choose “Yes, I trust this folder” below. Plyloft notices and closes Claude.";
+    return "Choose “Yes, I trust…” below. Plyloft notices and closes Claude.";
   }
   if (phase === "checking") return "Checking whether Claude trusts the folder…";
   switch (outcome) {

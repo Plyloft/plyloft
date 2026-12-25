@@ -1566,10 +1566,10 @@ impl PtyRegistry {
         // Drop slave so child sees EOF when master closes
         drop(pair.slave);
 
-        let writer = match pair.master.take_writer() {
+        let writer = match crate::pty_writer::writer(pair.master.as_ref()) {
             Ok(writer) => writer,
             Err(error) => {
-                let error = format!("take_writer: {error}");
+                let error = format!("session writer: {error}");
                 let _ = killer.kill();
                 Self::fail_coordination(&mut reservation, &error);
                 return Err(error);
@@ -2233,7 +2233,7 @@ impl PtyRegistry {
     }
 
     /// Record a spawned child, or — after `kill_all` — kill it.
-    fn register(&self, id: String, mut session: PtySession) -> Result<(), String> {
+    pub(crate) fn register(&self, id: String, mut session: PtySession) -> Result<(), String> {
         let mut guard = self.sessions.lock();
         if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
             let _ = session.killer.kill();
@@ -2339,10 +2339,10 @@ impl PtyRegistry {
         let mut killer = session_killer(child.as_ref());
         drop(pair.slave);
 
-        let writer = match pair.master.take_writer() {
+        let writer = match crate::pty_writer::writer(pair.master.as_ref()) {
             Ok(writer) => writer,
             Err(error) => {
-                let error = format!("take_writer: {error}");
+                let error = format!("session writer: {error}");
                 let _ = killer.kill();
                 Self::fail_coordination(&mut reservation, &error);
                 return Err(error);
@@ -2539,11 +2539,11 @@ impl PtyRegistry {
         let mut killer = session_killer(child.as_ref());
         drop(pair.slave);
 
-        let writer = match pair.master.take_writer() {
+        let writer = match crate::pty_writer::writer(pair.master.as_ref()) {
             Ok(writer) => writer,
             Err(error) => {
                 let _ = killer.kill();
-                return Err(format!("take_writer: {error}"));
+                return Err(format!("session writer: {error}"));
             }
         };
         let reader = match pair.master.try_clone_reader() {
@@ -2665,10 +2665,10 @@ impl PtyRegistry {
         let process_id = child.process_id();
         let mut killer = session_killer(child.as_ref());
         drop(pair.slave);
-        let writer = match pair.master.take_writer() {
+        let writer = match crate::pty_writer::writer(pair.master.as_ref()) {
             Ok(writer) => writer,
             Err(error) => {
-                let error = format!("take_writer: {error}");
+                let error = format!("session writer: {error}");
                 let _ = killer.kill();
                 Self::fail_coordination(&mut reservation, &error);
                 return Err(error);
@@ -2864,10 +2864,10 @@ impl PtyRegistry {
         let mut killer = session_killer(child.as_ref());
         drop(pair.slave);
 
-        let writer = match pair.master.take_writer() {
+        let writer = match crate::pty_writer::writer(pair.master.as_ref()) {
             Ok(writer) => writer,
             Err(error) => {
-                let error = format!("take_writer: {error}");
+                let error = format!("session writer: {error}");
                 let _ = killer.kill();
                 Self::fail_coordination(&mut reservation, &error);
                 return Err(error);
@@ -3555,7 +3555,7 @@ mod tests {
             while matches!(reader.read(&mut buf), Ok(n) if n > 0) {}
         });
         let session = PtySession {
-            writer: pair.master.take_writer().unwrap(),
+            writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap(),
             master: pair.master,
             killer,
             activity: None,
@@ -3724,7 +3724,7 @@ mod tests {
             let child = pair.slave.spawn_command(command).unwrap();
             let session = PtySession {
                 killer: child.clone_killer(),
-                writer: pair.master.take_writer().unwrap(),
+                writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap(),
                 master: pair.master,
                 activity: None,
                 process_id: child.process_id(),
@@ -3760,7 +3760,7 @@ mod tests {
         let pid = child.process_id().unwrap() as i32;
         let session = PtySession {
             killer: child.clone_killer(),
-            writer: pair.master.take_writer().unwrap(),
+            writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap(),
             master: pair.master,
             activity: None,
             process_id: child.process_id(),
@@ -3884,7 +3884,7 @@ mod tests {
         let reaped: Arc<std::sync::atomic::AtomicBool> = Default::default();
         let session = PtySession {
             killer: child.clone_killer(),
-            writer: pair.master.take_writer().unwrap(),
+            writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap(),
             master: pair.master,
             activity: None,
             process_id: child.process_id(),
@@ -3973,7 +3973,7 @@ mod tests {
         let reaped: Arc<std::sync::atomic::AtomicBool> = Default::default();
         let session = PtySession {
             killer: session_killer(child.as_ref()),
-            writer: pair.master.take_writer().unwrap(),
+            writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap(),
             master: pair.master,
             activity: None,
             process_id: Some(pid),
@@ -4025,7 +4025,7 @@ mod tests {
         let _ = child.wait();
         let session = PtySession {
             killer: session_killer(child.as_ref()),
-            writer: pair.master.take_writer().unwrap(),
+            writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap(),
             master: pair.master,
             activity: None,
             process_id: Some(pid),
@@ -4065,7 +4065,7 @@ mod tests {
         let child = pair.slave.spawn_command(command).unwrap();
         let session = PtySession {
             killer: session_killer(child.as_ref()),
-            writer: pair.master.take_writer().unwrap(),
+            writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap(),
             master: pair.master,
             activity: None,
             process_id: child.process_id(),
@@ -4100,7 +4100,7 @@ mod tests {
             let _ = gone.wait();
             PtySession {
                 killer: gone.clone_killer(),
-                writer: pair.master.take_writer().unwrap(),
+                writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap(),
                 master: pair.master,
                 activity: None,
                 process_id: Some(other_sid as u32),
@@ -5013,7 +5013,7 @@ mod tests {
             let mut buf = [0u8; 4096];
             while matches!(reader.read(&mut buf), Ok(n) if n > 0) {}
         });
-        let mut writer = pair.master.take_writer().expect("writer");
+        let mut writer = crate::pty_writer::writer(pair.master.as_ref()).expect("writer");
         let wait_for = |want: bool, what: &str| {
             let deadline = Instant::now() + Duration::from_secs(10);
             while Instant::now() < deadline {
@@ -5116,7 +5116,7 @@ mod tests {
             let mut buf = [0u8; 4096];
             while matches!(reader.read(&mut buf), Ok(n) if n > 0) {}
         });
-        let mut writer = pair.master.take_writer().expect("writer");
+        let mut writer = crate::pty_writer::writer(pair.master.as_ref()).expect("writer");
         let wait_ready = |want: Option<ShellPromptState>, what: &str| {
             let deadline = Instant::now() + Duration::from_secs(10);
             while Instant::now() < deadline {

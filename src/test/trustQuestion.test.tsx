@@ -31,7 +31,7 @@ vi.mock("../components/OutcomeScreen", () => ({
   OutcomeScreen: () => <div data-testid="outcome" />,
 }));
 
-const HELPER = "Claude asks this once for this project: the folder is your project's copy for this card. Choose “Yes, I trust this folder” in the session.";
+const HELPER = "Claude asks this once for this project: the folder is your project's copy for this card. Choose “Yes, I trust…” in the session.";
 
 function building(id = "c1"): KanbanCard {
   return boardCard(id, {

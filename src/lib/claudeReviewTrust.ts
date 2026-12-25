@@ -82,7 +82,7 @@ export const PROPOSAL_AFTER_TRUST =
 
 export const OPEN_CLAUDE_THERE = "Open Claude there";
 export const CHECK_AGAIN = "Look again";
-export const TRUST_HINT = "Choose “Yes, I trust this folder”, then close the tile.";
+export const TRUST_HINT = "Choose “Yes, I trust…”, then close the tile.";
 
 /** The trust step in the error shape. `stillUntrusted`: Look again found
  *  Claude still asking. `noWorkspace`: a Claude tile belongs to a
@@ -110,7 +110,7 @@ export function trustStepError(
           ? "Your message wasn't sent, and nothing in your projects changed. Send it again once Claude trusts the folder."
           : "No review ran, and nothing in your projects changed.",
     todo: noWorkspace
-      ? `${yet}Open a workspace to open Claude there from Plyloft, or run claude in the folder under Details from any terminal. Choose “Yes, I trust this folder”, then come back and Look again.`
+      ? `${yet}Open a workspace to open Claude there from Plyloft, or run claude in the folder under Details from any terminal. Choose “Yes, I trust…”, then come back and Look again.`
       : `${yet}Open Claude there. ${TRUST_HINT}`,
     actions: noWorkspace
       ? [{ id: "check", label: CHECK_AGAIN, primary: true }]

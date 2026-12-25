@@ -52,7 +52,7 @@ describe("Claude's review folder trust step", () => {
       fixtures: { claude_review_trust_status: { folder: FOLDER, trusted: false } },
     });
     expect(await screen.findByText(TITLE)).toBeTruthy();
-    expect(screen.getByText(/Yes, I trust this folder/)).toBeTruthy();
+    expect(screen.getByText(/Yes, I trust…/)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Open Claude there" }));
     const tiles = useTiles.getState().byWorkspace[WS]?.tiles ?? [];
     expect(tiles).toHaveLength(1);

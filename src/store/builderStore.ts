@@ -1600,7 +1600,8 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
       return held;
     };
     const delivery: Promise<void> =
-      rt.promptBoxIdle === true && !draftInTheWay(cardId, rt) && !writeUnderWay(rt.ptyId)
+      // Behind what waits already: the messages go in in the order they were sent.
+      rt.promptBoxIdle === true && rt.pending.length === 0 && !draftInTheWay(cardId, rt) && !writeUnderWay(rt.ptyId)
         ? writePaste(rt.ptyId, text).catch((e) => {
             // 1.184.2: not at its prompt after all, nothing typed.
             if (!isBoxNotFree(e)) throw e;
@@ -1639,7 +1640,7 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
     setDraftQuestion(cardId, false); // U25: anything sent makes it a new turn.
     const rt = get().byCard[cardId];
     if (!rt) return;
-    if (rt.promptBoxIdle === true && !draftInTheWay(cardId, rt) && !writeUnderWay(rt.ptyId)) {
+    if (rt.promptBoxIdle === true && rt.pending.length === 0 && !draftInTheWay(cardId, rt) && !writeUnderWay(rt.ptyId)) {
       void writePaste(rt.ptyId, text).catch((e) => {
         if (isBoxNotFree(e) && holdAgain(cardId, rt.ptyId, [text])) return;
         console.warn("builder: injection failed", e);
@@ -2505,18 +2506,23 @@ async function sendHandedOverOnce(
       ? // 1.171.0 C2 (CF10): no snapshot or round numbers on screen.
         `The open findings (${owed.findingIds.join(", ")})`
       : "The changes the review asked for";
+  let tried = false;
   const outcome = await deliverHandedOver(owed.message, owed.handedOverAt, {
     session: () => {
       const rt = useBuilder.getState().byCard[cardId];
-      return rt ? { ptyId: rt.ptyId, idle: rt.promptBoxIdle === true && !draftInTheWay(cardId, rt) } : null;
+      return rt ? { ptyId: rt.ptyId, idle: rt.promptBoxIdle === true && rt.pending.length === 0 && !draftInTheWay(cardId, rt) } : null;
     },
-    write: (ptyId, text) => writePaste(ptyId, text),
+    write: (ptyId, text) => {
+      tried = true;
+      return writePaste(ptyId, text);
+    },
     queue: (text) => {
       const waited = heldWaiters.wait(cardId, text);
       useBuilder.setState((s) => {
         const cur = s.byCard[cardId];
         if (!cur) return s;
-        return { byCard: { ...s.byCard, [cardId]: { ...cur, pending: [...cur.pending, text] } } };
+        // Not taken at its write: what was held meanwhile came after it.
+        return { byCard: { ...s.byCard, [cardId]: { ...cur, pending: tried ? [text, ...cur.pending] : [...cur.pending, text] } } };
       });
       if (!useBuilder.getState().byCard[cardId]) heldWaiters.take(cardId)(new Error(SESSION_ENDED_ERROR));
       // As `deliverWhenIdle`: the valve watches what is held.

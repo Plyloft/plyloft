@@ -1451,6 +1451,11 @@ not the box, however long it has been still.
 - The card's chat (`chat.rs`): `composer_idle` and `typed_box::
   claude_box_shown`.
 - Tiles: Compare's `deliveryGate`, and `cliRename.ts` for `/rename`.
+- Closing a session types nothing: its writer comes from `pty_writer::writer`,
+  never from portable-pty's `take_writer`, whose unix writer sends a newline
+  and an end-of-file when dropped (a test scans the sources for it).
+- What waits keeps its order: a new message is written at once only when
+  nothing is in `pending`; one its own write refused goes back in front.
 
 A box not proven is not an answer to give up on in silence: the message stays
 and, after two minutes with nothing asked and no turn running, the card shows

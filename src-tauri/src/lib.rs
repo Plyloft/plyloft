@@ -173,6 +173,7 @@ mod proposals;
 mod prompts;
 mod pty;
 mod pty_tile_id;
+mod pty_writer;
 mod publish_filter;
 mod pinned_read;
 mod project_folder;

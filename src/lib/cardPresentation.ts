@@ -1319,10 +1319,25 @@ export function presentCard(card: KanbanCard, live: CardLive): CardPresentation 
   // Permissions warning or its usage limit. Plyloft never answers any of
   // them, and never types "continue" by itself.
   const block = live.session?.block ?? null;
-  const sessionBlocked = block != null && STATE_ATTENTION_COLUMN[boardState] === "working";
+  // 1.184.2: a question still open when the checks end comes before "Ready to
+  // ship" and the review's words, as rule 9's does; a usage limit holds only a
+  // card at work.
+  const asksOverShip =
+    block != null &&
+    block.kind !== "usageLimit" &&
+    STATE_ATTENTION_COLUMN[boardState] !== "working" &&
+    !card.archived &&
+    !isUndecided(card) &&
+    state !== "shipped" &&
+    card.pr?.state !== "merged";
+  const sessionBlocked = block != null && (STATE_ATTENTION_COLUMN[boardState] === "working" || asksOverShip);
   if (sessionBlocked && live.session && block.kind === "trust") {
     rule = "session-block";
     p = { ...p, label: TRUST_HEADLINE, helper: trustHelper(live.session.vendor), tone: "accent" };
+    if (asksOverShip) {
+      readyToShip = false;
+      p = { ...p, actionId: "inspect-run", actionLabel: "Open the Builder", actionTitle: "Show the session, where it asks.", shipMode: undefined };
+    }
   } else if (sessionBlocked && live.session && block.kind !== "trust") {
     rule = "session-block";
     readyToShip = false;

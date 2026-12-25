@@ -74,7 +74,7 @@ export function cardTrustQuestion(cardId: string, asking: TrustAsking): Vendor |
  *  config: the person chooses, in the session. */
 export function trustHelper(vendor: Vendor): string {
   return vendor === "claude"
-    ? "Claude asks this once for this project: the folder is your project's copy for this card. Choose “Yes, I trust this folder” in the session."
+    ? "Claude asks this once for this project: the folder is your project's copy for this card. Choose “Yes, I trust…” in the session."
     : `${NAME[vendor]} asks whether to trust this folder. Answer it in the session.`;
 }
 
@@ -90,7 +90,7 @@ export function intakeTrustQuestion(cardId: string, asking: TrustAsking): Vendor
  *  conversation is not on screen. */
 export function intakeTrustHelper(vendor: Vendor): string {
   return vendor === "claude"
-    ? "Claude asks this once for this project: the folder is your project. Choose “Yes, I trust this folder” in the terminal."
+    ? "Claude asks this once for this project: the folder is your project. Choose “Yes, I trust…” in the terminal."
     : `${NAME[vendor]} asks whether to trust this folder. Answer it in the terminal.`;
 }
 

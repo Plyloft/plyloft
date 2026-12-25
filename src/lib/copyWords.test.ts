@@ -143,7 +143,7 @@ assert.doesNotMatch(newCopyOpeningHint(false), /GitHub/);
 // 1.174.0 E2 (P19, D12 a): the trust question, in the tile and the sheet.
 assert.equal(
   copyTrustTileLine("claude"),
-  "Claude asks this for every new copy: the folder is the copy Plyloft just made of your project. Choose “Yes, I trust this folder” in the terminal.",
+  "Claude asks this for every new copy: the folder is the copy Plyloft just made of your project. Choose “Yes, I trust…” in the terminal.",
 );
 assert.equal(
   copyTrustTileLine("codex"),
@@ -151,7 +151,7 @@ assert.equal(
 );
 assert.equal(copyTrustRefusedLine("claude"), "Claude needs the copy's folder trusted to work in it. Start fresh asks again.");
 assert.equal(copyTrustRefusedLine("codex"), "Codex needs the copy's folder trusted to work in it. Start fresh asks again.");
-assert.equal(copyTrustSheetHint("claude", false), "Claude will ask once to trust the copy's folder: choose “Yes, I trust this folder”.");
+assert.equal(copyTrustSheetHint("claude", false), "Claude will ask once to trust the copy's folder: choose “Yes, I trust…”.");
 // Walk G3b: Claude keeps its trust on the project folder; a copy inside a
 // trusted one isn't asked about, and an unknown answer promises nothing.
 assert.equal(copyTrustSheetHint("claude", true), null);

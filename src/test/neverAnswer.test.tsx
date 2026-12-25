@@ -212,6 +212,31 @@ describe("a message the screen didn't take", () => {
     }
   });
 
+  // Walk 2026-12-25: a line comment held first, then "Not right" — the second,
+  // refused at its own write, went in front of the first.
+  it("goes in after the ones that already waited, whoever sends it", async () => {
+    const later: Record<string, () => unknown> = {
+      deliverWhenIdle: () => useBuilder.getState().deliverWhenIdle("c1", "second", undefined, "not-right"),
+      inject: () => useBuilder.getState().inject("c1", "second"),
+      sendHandedOver: () => useBuilder.getState().sendHandedOver("c1", { message: "second", handedOverAt: 1, findingIds: [] } as never),
+    };
+    for (const [name, send] of Object.entries(later)) {
+      const before = typed().length;
+      attach();
+      tauri().fixture("builder_box_read", boxOf("claude", trust));
+      useBuilder.getState().markPromptBox("c1", true);
+      void useBuilder.getState().deliverWhenIdle("c1", "first", undefined, "comments");
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(rt().pending, name).toEqual(["first"]);
+      void send();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(rt().pending, name).toEqual(["first", "second"]);
+      tauri().fixture("builder_box_read", boxOf("claude"));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(typed().slice(before), name).toEqual(["\x1b[200~first\n\nsecond\x1b[201~\r"]);
+    }
+  });
+
   it("goes back in front of one that came while it was refused", async () => {
     attach();
     let release: (() => void) | undefined;

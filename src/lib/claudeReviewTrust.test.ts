@@ -53,7 +53,7 @@ assert.deepEqual(
     ["Look again", false],
   ],
 );
-assert.match(error.todo, /Choose “Yes, I trust this folder”, then close the tile\./);
+assert.match(error.todo, /Choose “Yes, I trust…”, then close the tile\./);
 assert.doesNotMatch(error.todo, /yet/);
 assert.match(trustStepError("/cfg", true).todo, /^Claude doesn't trust it yet\./);
 assert.equal(error.details, "/cfg");
@@ -64,7 +64,7 @@ assert.equal(error.details, "/cfg");
   assert.deepEqual(alone.actions.map((a) => [a.label, a.primary === true]), [["Look again", true]]);
   assert.match(alone.todo, /Open a workspace/);
   assert.match(alone.todo, /run claude in the folder under Details from any terminal/);
-  assert.match(alone.todo, /Yes, I trust this folder/);
+  assert.match(alone.todo, /Yes, I trust…/);
 }
 
 // A card's improvement proposal stopped at the question: that card only, no

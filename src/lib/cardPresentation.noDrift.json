@@ -202,7 +202,7 @@
   "its intake asks to trust the folder": {
     "page": {
       "headline": "Needs you",
-      "sentence": "Claude asks this once for this project: the folder is your project. Choose “Yes, I trust this folder” in the terminal.",
+      "sentence": "Claude asks this once for this project: the folder is your project. Choose “Yes, I trust…” in the terminal.",
       "action": "open-conversation",
       "column": null,
       "dot": "running"
@@ -222,7 +222,7 @@
   "its Builder asks to trust the folder": {
     "page": {
       "headline": "Needs you",
-      "sentence": "Claude asks this once for this project: the folder is your project's copy for this card. Choose “Yes, I trust this folder” in the session.",
+      "sentence": "Claude asks this once for this project: the folder is your project's copy for this card. Choose “Yes, I trust…” in the session.",
       "action": "inspect-run",
       "column": null,
       "dot": "running"
