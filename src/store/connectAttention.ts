@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { exchangeWaits, summarizeWaits } from "../lib/connectActivity";
 import type { Item, LostProposal, Proposal } from "../lib/connectIpc";
-import { openProposals, proposes } from "../lib/connectTeam";
+import { CLOSED_CHAT, openProposals, proposes } from "../lib/connectTeam";
 import type { WaitingSession } from "../lib/needsYou";
 import { reported, reportedAt, unreadReports } from "./connectReports";
 
@@ -14,8 +14,6 @@ const REPORTS: Partial<Record<Item["status"], string>> = {
   blocked: "Reported blocked",
   declined: "Task declined",
 };
-
-const GONE = "A chat closed since";
 
 // One row per exchange, even when several reviewers owe an answer.
 // Keep message bodies, revisions, reviews and account details out of the store.
@@ -45,7 +43,7 @@ export function connectRows(ws: string, items: Item[], peers: Map<string, PeerLa
       where: chat.label,
       since: p.at,
       target: { kind: "tile", tileId: chat.tileId },
-      connect: { request: p.id, label: proposes(p), deadline: Number.MAX_SAFE_INTEGER },
+      connect: { request: p.id, label: proposes(p), review: true, deadline: Number.MAX_SAFE_INTEGER },
     });
   }
   const unread = new Set(unreadReports(items, [...peers.keys()].map((id) => ({ id })), seen).map((i) => i.id));
@@ -61,7 +59,7 @@ export function connectRows(ws: string, items: Item[], peers: Map<string, PeerLa
         id: "connect:" + item.id,
         workspaceId: ws,
         agent: shown.provider === "Claude" ? "Claude" : "Codex",
-        where: (worker?.label ?? GONE) + " → " + (sender?.label ?? GONE),
+        where: (worker?.label ?? CLOSED_CHAT) + " → " + (sender?.label ?? CLOSED_CHAT),
         since: reportedAt(item),
         target: { kind: "tile", tileId: shown.tileId },
         connect: { request: item.id, label: REPORTS[item.status]!, deadline: Number.MAX_SAFE_INTEGER },

@@ -38,6 +38,12 @@ pub struct Found {
     pub cli: Option<String>,
     /// The first message the member typed.
     pub first_message: Option<String>,
+    /// The first message with words of the member's own: `first_message`
+    /// without the one Plyloft wrote for them ([`PLYLOFT_MESSAGES`]).
+    pub own_message: Option<String>,
+    /// It opened with one of those and nothing else: what Claude called it
+    /// after that message isn't about the member's work.
+    pub opened_by_plyloft: bool,
     /// Claude: the folder the conversation ran in (its first lines' `cwd`),
     /// so Resume… lists a project's own only.
     pub cwd: Option<String>,
@@ -56,14 +62,68 @@ impl Found {
         if let Some(t) = &self.renamed {
             return Some((t.clone(), TitleSource::User));
         }
-        if let Some(t) = &self.cli {
+        if let Some(t) = self.cli.as_ref().filter(|_| !self.opened_by_plyloft) {
             return Some((t.clone(), TitleSource::Cli));
         }
-        self.first_message
+        self.own_message
             .as_deref()
             .and_then(from_first_message)
             .map(|t| (t, TitleSource::FirstMessage))
     }
+
+    /// The same for a list, where a conversation needs some name to be found
+    /// by: one with only Plyloft's message goes by Claude's title, or by it.
+    pub fn listed(&self) -> Option<(String, TitleSource)> {
+        self.best()
+            .or_else(|| self.cli.clone().map(|t| (t, TitleSource::Cli)))
+            .or_else(|| self.first_message.as_deref().and_then(from_first_message).map(|t| (t, TitleSource::FirstMessage)))
+    }
+
+    /// One more message the member sent.
+    fn said(&mut self, text: &str) {
+        let first = self.first_message.is_none() && !self.opened_by_plyloft;
+        if self.first_message.is_none() {
+            self.first_message = typed(text);
+        }
+        match after_plyloft_message(text) {
+            Some(rest) => {
+                self.own_message = typed(&rest);
+                self.opened_by_plyloft |= first && self.own_message.is_none() && rest.is_empty();
+            }
+            None => self.own_message = typed(text),
+        }
+    }
+}
+
+/// How each message the member copies from Connect opens and ends
+/// (`connectTeam.ts`, `Panel.tsx`). Theirs to send, but not their words: a
+/// chat isn't named after one.
+pub const PLYLOFT_MESSAGES: &[(&str, &str)] = &[
+    ("I allow this chat to take tasks from my orchestrator in Plyloft.", "or a task was withdrawn, stop and tell me."),
+    ("You are the orchestrator of my chats in Plyloft.", "If something is unclear, ask me here."),
+    ("Use ply_connect peers once. If it returns standby.ticket", "No new permissions."),
+    ("Use ply_connect peers once to check Connect availability.", "or take any other action."),
+];
+
+/// What the member wrote after one of those messages, on one line (often
+/// nothing); `None` when the text isn't one. Claude Code 2.1.358 wraps a
+/// paste in `<pasted_content id="…">`.
+fn after_plyloft_message(text: &str) -> Option<String> {
+    let one: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (body, pasted) = match one.strip_prefix("<pasted_content").and_then(|t| t.split_once('>')) {
+        Some((_, body)) => (body.trim_start(), true),
+        None => (one.as_str(), false),
+    };
+    let rest = PLYLOFT_MESSAGES.iter().find_map(|(opens, ends)| {
+        let after = body.strip_prefix(opens)?;
+        Some(&after[after.find(ends)? + ends.len()..])
+    })?;
+    let rest = rest.trim_start();
+    let rest = match rest.strip_prefix("</pasted_content").filter(|_| pasted).and_then(|t| t.split_once('>')) {
+        Some((_, after)) => after,
+        None => rest,
+    };
+    Some(rest.trim().to_string())
 }
 
 /// The first and the last [`SCAN_BYTES`] of a file, as lines (a cut line at
@@ -153,7 +213,7 @@ pub fn read_claude(path: &Path) -> Found {
                     found.renamed = Some(t);
                 }
             }
-            Some("user") if take_first && found.first_message.is_none() => {
+            Some("user") if take_first && found.own_message.is_none() => {
                 if v.get("isMeta").and_then(Value::as_bool) == Some(true)
                     || v.get("isSidechain").and_then(Value::as_bool) == Some(true)
                 {
@@ -181,14 +241,14 @@ pub fn read_claude(path: &Path) -> Found {
                 // (this arm runs only until one is found): a copy that goes
                 // on with an earlier conversation.
                 if v.get("isCompactSummary").and_then(Value::as_bool) == Some(true) {
-                    found.continued = true;
+                    found.continued |= found.first_message.is_none();
                     return;
                 }
                 if v.get("isVisibleInTranscriptOnly").and_then(Value::as_bool) == Some(true) {
                     return;
                 }
-                if let Some(t) = v.pointer("/message/content").and_then(content_text).and_then(|t| typed(&t)) {
-                    found.first_message = Some(t);
+                if let Some(t) = v.pointer("/message/content").and_then(content_text) {
+                    found.said(&t);
                 }
             }
             _ => {}
@@ -210,7 +270,7 @@ pub fn read_codex(rollout: &Path, index: Option<&Path>, id: &str) -> Found {
     let mut head = std::fs::File::open(rollout).map(|f| BufReader::new(f.take(CODEX_HEAD_BYTES))).ok();
     let mut buf = Vec::new();
     while let Some(reader) = head.as_mut() {
-        if found.first_message.is_some() {
+        if found.own_message.is_some() {
             break;
         }
         buf.clear();
@@ -231,8 +291,8 @@ pub fn read_codex(rollout: &Path, index: Option<&Path>, id: &str) -> Found {
         } else {
             None
         };
-        if let Some(t) = text.and_then(|t| typed(&t)) {
-            found.first_message = Some(t);
+        if let Some(t) = text {
+            found.said(&t);
         }
     }
     if let Some(index) = index {

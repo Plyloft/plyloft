@@ -412,6 +412,9 @@ describe("in Terminals", () => {
           sent.push(action);
           if (action.op === "states") return null;
           if (action.op === "enable") state = { ...state, enabled: action.enabled, version: state.version + 1 };
+          if (action.op === "orchestrate") state = { ...state, version: state.version + 1,
+            nodes: state.nodes.map((p) => (p.id === action.id ? { ...p, orchestrator: true } : p)),
+            edges: action.links.map((l) => edge(action.id, l.id, { tasksTo: l.tasks ? l.id : null })) };
           return state;
         },
       },
@@ -461,6 +464,25 @@ describe("in Terminals", () => {
     expect(states).toEqual({ op: "states", states: { a: "unknown" } });
   });
 
+  it("keeps the new orchestrator open, with its message to copy", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    for (const [label, pty] of [["Lead", "pty-a"], ["Tests", "pty-d"]]) {
+      const tile = useTiles.getState().addClaudeTile(ws.id, ws.cwd, { label, cliSessionId: pty, account: "main" });
+      useTiles.getState().setPtyId(tile.id, pty);
+    }
+    const r = mount(room({ nodes: [peer("a"), peer("d")] }));
+    r.tauri.allowUnhandled();
+    await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
+    await pass(1500);
+    // Nobody pressed a chat: with no link yet the first one is shown.
+    await r.user.click(screen.getByText("Make this the orchestrator"));
+    await r.user.click(within(screen.getByRole("list", { name: "Chats that take tasks" })).getByRole("checkbox", { name: /Tests/ }));
+    await r.user.click(screen.getByRole("button", { name: "Make orchestrator and create 1 link" }));
+    await pass(1500);
+    expect(within(screen.getByRole("region", { name: "Orchestrator" })).getByRole("button", { name: "Copy orchestrator message" })).toBeTruthy();
+  });
+
   it("opens a report left by a team that has no orchestrator any more", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -475,7 +497,7 @@ describe("in Terminals", () => {
     await pass(1500);
     await r.user.click(screen.getByRole("button", { name: "Back to grid" }));
     expect(button().textContent).toContain("1 report");
-    expect((useConnectAttention.getState().byWorkspace[ws.id] ?? []).map((x) => x.where)).toEqual(["Tests → A chat closed since"]);
+    expect((useConnectAttention.getState().byWorkspace[ws.id] ?? []).map((x) => x.where)).toEqual(["Tests → Closed chat"]);
     await r.user.click(button());
     await pass(0);
     expect(screen.queryByRole("button", { name: /^Team/ })).toBeNull();

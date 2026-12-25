@@ -36,7 +36,8 @@ import { inboxLimitWords } from "./claudeAccountNames.ts";
 
 /** A live session waiting for an answer. */
 export type WaitingSession = {
-  connect?: { request: string; label: string; deadline: number };
+  /** `review`: proposed cards, which open for reading. */
+  connect?: { request: string; label: string; deadline: number; review?: boolean };
   /** Stable while the session waits: `tile:<id>` or `builder:<cardId>`. */
   id: string;
   workspaceId: string;

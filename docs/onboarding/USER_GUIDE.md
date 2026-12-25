@@ -2388,7 +2388,8 @@ follow the project you're in, not your first card's.
   decision, or after ten minutes if it still awaits a reply, check or delivery.
   A task reported completed or blocked, or declined, is there at once and
   stays until you open it or choose **Mark reports as read** in **Team**.
-  Choose **Open in Connect** to see that exchange. With session notifications
+  Choose **Open in Connect** to see that exchange, or **Review** to read
+  proposed cards. With session notifications
   enabled, Plyloft also sends a reminder at ten minutes if you are away from
   that workspace. It leaves out names and message text.
 - **Pause all** cancels pending exchanges and revokes delegations and wake notices.

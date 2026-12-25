@@ -1830,7 +1830,7 @@ fn mtime_ms(path: &Path) -> Option<i64> {
 
 /// The title a found transcript gives a list row, unless it is a card's
 /// intake, holds nothing the member typed, or ran somewhere else.
-fn listable(found: &crate::session_titles::Found) -> Option<(String, TitleSource)> {
+pub(crate) fn listable(found: &crate::session_titles::Found) -> Option<(String, TitleSource)> {
     if found.first_message.as_deref().is_some_and(crate::intake::opens_an_intake) {
         return None;
     }
@@ -1838,7 +1838,7 @@ fn listable(found: &crate::session_titles::Found) -> Option<(String, TitleSource
         // No message the member typed: an empty session (or only a command).
         return None;
     }
-    let (title, source) = found.best()?;
+    let (title, source) = found.listed()?;
     Some((clean_title(&title)?, source))
 }
 

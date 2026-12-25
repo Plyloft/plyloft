@@ -174,7 +174,7 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
       lede="Written by a chat. Read them: each text becomes the instructions of whoever builds that card."
       onClose={() => close(false)}
       canDismiss={!creating}
-      footNote={over ? undefined : repo ? `Creates ${chosen.length} ${chosen.length === 1 ? "issue" : "issues"} in ${repo}. Anyone who can read ${repo} can read ${chosen.length === 1 ? "it" : "them"}.` : "They go to the Board. Nothing starts."}
+      footNote={over ? undefined : <span className="ux-connect-proposal-foot">{repo ? `Creates ${chosen.length} ${chosen.length === 1 ? "issue" : "issues"} in ${repo}. Anyone who can read ${repo} can read ${chosen.length === 1 ? "it" : "them"}.` : "They go to the Board. Nothing starts."}</span>}
       leadAction={!gone && !over && (
         <CBtn disabled={creating} onClick={async () => { if (await act({ op: "dismissProposal", id: first.id })) close(true); }}>Dismiss</CBtn>
       )}

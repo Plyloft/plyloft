@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProposalSheet } from "../components/connect/Proposal";
+import { InboxPanel } from "../components/InboxPanel";
 import { ConnectPanel } from "../components/connect/Panel";
 import type { ConnectState, Item, Proposal } from "../lib/connectIpc";
 import { waitingWords } from "../lib/needsYou";
-import { connectRows } from "../store/connectAttention";
+import { connectRows, useConnectAttention } from "../store/connectAttention";
 import { useAccount } from "../store/accountStore";
 import { useAreas } from "../store/areaStore";
 import { useKanban } from "../store/kanbanStore";
@@ -38,6 +40,15 @@ afterEach(() => {
 });
 
 describe("the sheet of proposed cards", () => {
+  it("says where they go in the app's own font", () => {
+    sheet(proposal(1));
+    const note = screen.getByText("They go to the Board. Nothing starts.");
+    expect(note.parentElement!.className).toBe("ux-sheet-note");
+    const css = readFileSync("src/components/ux/ux.css", "utf8");
+    const rule = css.match(new RegExp(`\\.ux-sheet-note [^{]*\\.${note.className}[^{]*\\{([^}]*)\\}`));
+    expect(rule?.[1]).toContain("var(--font-ui)");
+  });
+
   it("creates on the press only, in the order and with the words the person left", async () => {
     const { sent, user, props } = sheet(proposal(3), { created: ["c3", "c1"], failed: null, following: 0, waiting: 0 });
     expect(screen.getAllByRole<HTMLInputElement>("checkbox").every((c) => c.checked)).toBe(true);
@@ -365,5 +376,15 @@ describe("where a proposal waits", () => {
     expect(waitingWords(rows[0])).toMatchObject({ title: "Connect · Proposes 3 cards", detail: "Lead" });
     expect(rows[0]).toMatchObject({ since: 1000, connect: { request: "p" }, target: { tileId: "t-a" } });
     expect(JSON.stringify(rows)).not.toMatch(/Card 1|Do 1/);
+  });
+  it("is opened from the Inbox with Review, like in Team", async () => {
+    const peers = new Map([["a", { tileId: "t-a", label: "Lead", provider: "Codex" }]]);
+    act(() => useConnectAttention.getState().publish("w", connectRows("w", [] as Item[], peers, 2000, new Set(), state.proposals)));
+    const r = renderUi(<InboxPanel />, { fixtures: { inbox_feed: { generatedAt: 1, windowDays: 28, events: [], costRollup: [], eligibilityProof: {} } } });
+    r.tauri.allowUnhandled();
+    const row = (await screen.findByText("Connect · Proposes 3 cards")).closest<HTMLElement>(".ux-row")!;
+    expect(within(row).getByText("Review")).toBeTruthy();
+    expect(within(row).queryByText("Open in Connect")).toBeNull();
+    act(() => useConnectAttention.setState({ byWorkspace: {} }));
   });
 });
