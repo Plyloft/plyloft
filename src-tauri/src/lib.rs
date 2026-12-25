@@ -18,6 +18,7 @@ mod card_claim;
 // 1.173.0 (D1): where a project goes live (Railway, GitHub checks), read only.
 mod deploy_map;
 mod card_execution;
+mod check_memory;
 mod check_queue;
 mod checks_consent;
 mod skill_asks;
@@ -1903,7 +1904,8 @@ pub fn run() {
 
             // Card checks: the line they wait in, and each card's recent
             // results.
-            let checks = check_queue::CheckQueue::new(initial_settings.card_checks_at_once());
+            let checks =
+                check_queue::CheckQueue::watching(initial_settings.card_checks_at_once(), check_memory::Watch::system());
             checks.tell_window(app.handle().clone());
             app.manage(verify::VerifyRegistry::on(checks.clone()));
             app.manage(checks);
@@ -2399,6 +2401,7 @@ pub fn run() {
             watchdog::watchdog_status,
             watchdog::machine_cpu_percent,
             check_queue::check_queue_status,
+            check_queue::check_start_anyway,
             program_folders::program_folders_check,
             setting_check::setting_check,
             commands::files_order_get,

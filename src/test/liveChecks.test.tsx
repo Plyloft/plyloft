@@ -105,6 +105,35 @@ describe("a card's checks, as they are now", () => {
     expect(now()).toContain("Plyloft is running the checks.");
   });
 
+  it("say on the Board and the card that memory is what they wait for, and can start anyway", async () => {
+    const memory: VerifyStateOut = { kind: "queued", position: 1, memory: true };
+    seedBoard([saved()]);
+    job(memory);
+    await listen();
+    expect(words(saved())).toMatchObject({ title: "Checks waiting for memory", list: "Queued" });
+    const board = renderUi(<KanbanBoard workspaceId={BOARD_WS} />);
+    board.tauri.allowUnhandled();
+    job(memory);
+    const onBoard = () => document.querySelector('[data-ply-board-card-id="c1"]')!.textContent;
+    expect(onBoard()).toContain("Checks waiting for memory");
+    board.unmount();
+
+    useUi.setState({ selectedCardId: { [BOARD_WS]: "c1" }, centerMode: { [BOARD_WS]: "board" } });
+    const page = renderUi(<CardDetailPanel workspaceId={BOARD_WS} />, { withToasts: true });
+    page.tauri.allowUnhandled();
+    job(memory);
+    await emit("check-queue://changed");
+    const now = () => screen.getByRole("region", { name: "Now" }).textContent;
+    await waitFor(() => expect(now()).toContain("This computer is short of memory."));
+    const press = await screen.findByRole("button", { name: "Start anyway" });
+    page.tauri.fixture("check_start_anyway", () => (job(RUNNING), true));
+    await page.user.click(press);
+    expect(page.tauri.callsOf("check_start_anyway").map((c) => c.args)).toEqual([{ workspaceId: BOARD_WS, cardId: "c1" }]);
+    await emit("check-queue://changed");
+    await waitFor(() => expect(now()).toContain("Running checks"));
+    expect(screen.queryByRole("button", { name: "Start anyway" })).toBeNull();
+  });
+
   it("neither wait nor run after a restart in the middle of them, and can run again", async () => {
     const card = saved();
     seedBoard([card]);

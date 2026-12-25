@@ -32,6 +32,15 @@ describe("card checks at once", () => {
     expect(queuedWords({ position: 0 }, names)).toBe("");
   });
 
+  it("says when memory is what they wait for", () => {
+    expect(queuedWords({ position: 1, memory: true }, names)).toBe(" · waiting for memory");
+    const line = cardChecksLine({ running: ["w1"], waiting: 2, held: 1 }, names);
+    expect(line?.waiting).toBe("2 waiting for memory");
+    expect(line?.title).toBe(
+      "Running now: Atelier. This computer is short of memory, so new checks wait. Settings › Cards › AI and models sets how many run at once.",
+    );
+  });
+
   it("follows the line in the sidebar", async () => {
     const { tauri, container } = renderUi(<CardChecksLine />, {
       fixtures: { check_queue_status: { running: ["gone"], waiting: 2 } },

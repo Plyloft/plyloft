@@ -4,7 +4,8 @@ import { isChecksHold } from "../lib/checksConsent";
 import { useLiveChecks, useVerify } from "../store/verifyStore";
 import { CHECKS_UNFINISHED_SENTENCE, CHECKS_UNFINISHED_WORD, RUN_CHECKS_LABEL, RUN_CHECKS_TITLE, withLiveChecks } from "../lib/liveChecks";
 import { useWorkspaces } from "../store/workspaceStore";
-import { queuedWords } from "../lib/checkQueue";
+import { MEMORY_WAIT_SENTENCE, queuedWords } from "../lib/checkQueue";
+import { CheckStartAnyway } from "./CheckStartAnyway";
 import {
   verifyRevealLog,
   type KanbanCard,
@@ -201,6 +202,12 @@ export function VerifyPanel({ card, offerFix = true }: Props) {
             ? queuedWords(status.state, (id) => workspaces.find((w) => w.id === id)?.name)
             : null}
         </StatusLine>
+      )}
+      {status?.state.kind === "queued" && status.state.memory && (
+        <div className="ux-checks-memory">
+          <p className="ux-card-muted">{MEMORY_WAIT_SENTENCE}</p>
+          <CheckStartAnyway card={card} />
+        </div>
       )}
 
       {/* GH #102 review 1: a timeout has its own words. The per-step reason box
