@@ -132,6 +132,12 @@ function keep(ptyId: string, data: Uint8Array) {
   for (const reader of readers) if (reader.ptyId === ptyId) reader.write(data);
 }
 
+/** The run's own output; while one is starting its id isn't known yet: any. */
+function wantsData(id: string): boolean {
+  const run = useSetupRun.getState().run;
+  return run ? id === run.ptyId : starting;
+}
+
 function onData(id: string, data: Uint8Array) {
   const run = useSetupRun.getState().run;
   if (run) {
@@ -148,7 +154,7 @@ function ensureListeners(): Promise<UnlistenFn[]> {
   if (!listeners) {
     listeners = Promise.all([
       onSetupProgress((event) => useSetupRun.getState().receive(event)),
-      onPtyData(onData),
+      onPtyData(onData, wantsData),
     ]);
   }
   return listeners;

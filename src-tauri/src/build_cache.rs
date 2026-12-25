@@ -13,7 +13,7 @@
 //! with the last build, and records those sources relative to the package
 //! root, so two worktrees of one repo look like the same crate: a worktree
 //! whose files are older than another card's last build reuses that card's
-//! compiled code. Verify runs one at a time, so cleaning the workspace's
+//! compiled code. Two Verifies never share a target (`check_queue`), so cleaning the workspace's
 //! own packages from the shared target first makes them rebuild from this
 //! card while every dependency stays compiled. Builder sessions run cargo
 //! whenever they like, with nothing in between to reset, so they keep
@@ -214,19 +214,46 @@ pub const OPT_IN_MARKER: &str = ".atelier/shared-cargo-target";
 /// Held by a Verify for its whole run on the shared target, and briefly by
 /// [`clear_shared_target`] while it moves the directory aside. Verify is the
 /// only thing Ply points at the shared target, so this is the exclusion.
-static SHARED_TARGET_USE: Mutex<()> = parking_lot::const_mutex(());
+/// One per target, by its real path: two workspaces can verify at once, each
+/// on its own. Two on the same one never do (`check_queue`), so a Verify
+/// waits here only for a Clear.
+static SHARED_TARGETS_IN_USE: Mutex<Vec<PathBuf>> = parking_lot::const_mutex(Vec::new());
+static SHARED_TARGET_FREED: parking_lot::Condvar = parking_lot::Condvar::new();
 
-/// Wait for any Clear's move-aside to finish, then keep the shared target
-/// from being cleared until the guard drops.
-pub fn hold_shared_target() -> parking_lot::MutexGuard<'static, ()> {
-    SHARED_TARGET_USE.lock()
+/// Keeps one workspace's shared target from being cleared until it drops.
+pub struct SharedTargetHold(PathBuf);
+
+impl Drop for SharedTargetHold {
+    fn drop(&mut self) {
+        SHARED_TARGETS_IN_USE.lock().retain(|held| *held != self.0);
+        SHARED_TARGET_FREED.notify_all();
+    }
+}
+
+fn try_hold_shared_target(target: &Path) -> Option<SharedTargetHold> {
+    let mut held = SHARED_TARGETS_IN_USE.lock();
+    (!held.iter().any(|h| h == target)).then(|| {
+        held.push(target.to_path_buf());
+        SharedTargetHold(target.to_path_buf())
+    })
+}
+
+/// Wait for a Clear's move-aside of this target to finish, then hold it.
+/// `target` is the `CARGO_TARGET_DIR` that [`verify_env`] answered.
+pub fn hold_shared_target(target: &Path) -> SharedTargetHold {
+    let mut held = SHARED_TARGETS_IN_USE.lock();
+    while held.iter().any(|h| h == target) {
+        SHARED_TARGET_FREED.wait(&mut held);
+    }
+    held.push(target.to_path_buf());
+    SharedTargetHold(target.to_path_buf())
 }
 
 /// The Doctor's Clear: refused while a Verify uses the shared target. The
 /// directory is renamed aside under the guard, then deleted without it, so
 /// a Verify starting meanwhile gets a fresh target.
 pub fn clear_shared_target(workspace_cwd: &Path) -> Result<u64, String> {
-    let Some(guard) = SHARED_TARGET_USE.try_lock() else {
+    let Some(guard) = try_hold_shared_target(&crate::worktrees::shared_target_at(workspace_cwd)) else {
         return Err(
             "a Verify is using the shared build cache; clear it when the Verify finishes"
                 .to_string(),
@@ -851,7 +878,11 @@ mod tests {
         std::fs::create_dir_all(target.join("debug/deps")).unwrap();
         std::fs::write(target.join("debug/deps/libx.rlib"), vec![1u8; 8192]).unwrap();
 
-        let verify = hold_shared_target();
+        let verify = hold_shared_target(&crate::worktrees::shared_target_at(ws));
+        // Another workspace's is its own.
+        let other = tempfile::tempdir().unwrap();
+        drop(hold_shared_target(&crate::worktrees::shared_target_at(other.path())));
+        assert_eq!(clear_shared_target(other.path()).unwrap(), 0);
         assert!(clear_shared_target(ws).unwrap_err().contains("a Verify is using"));
         assert!(target.join("debug/deps/libx.rlib").exists());
         drop(verify);
@@ -859,7 +890,7 @@ mod tests {
         assert!(clear_shared_target(ws).unwrap() >= 8192);
         assert!(!target.exists());
         // Free again for the next Verify.
-        drop(hold_shared_target());
+        drop(hold_shared_target(&crate::worktrees::shared_target_at(ws)));
     }
 
     #[test]

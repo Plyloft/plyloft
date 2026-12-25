@@ -4433,6 +4433,7 @@ fn maybe_autostart_verify(app: &tauri::AppHandle, workspace_id: &str, card_id: &
         // finishes, post the card-outcome comment to the issue with the test
         // result. (Manual verify runs leave this false → no issue spam.)
         post_outcome_issue: true,
+        new_work: true,
     };
     if let Err(e) = card_execution.enqueue_verify(
         app.clone(),

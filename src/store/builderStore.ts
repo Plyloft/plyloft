@@ -1903,7 +1903,7 @@ async function finishDone(
         (noChecks && skipReview ? "." : " — please do not edit files until the results arrive here."),
     );
     await useKanban.getState().loadFromDisk(workspaceId, true);
-    await useVerify.getState().start({ workspaceId, cardId });
+    await useVerify.getState().start({ workspaceId, cardId, newWork: true });
     buildDoneToast(result, noChecks);
     return result;
   } catch (e) {

@@ -38,8 +38,10 @@ export interface RunningCounts {
   reviews: number;
   /** Swarms running. */
   swarms: number;
-  /** Verify jobs running or queued. */
+  /** Cards whose checks run or wait. */
   builds: number;
+  /** How many of `builds` wait for their turn. Only `workingNow` counts them. */
+  checksWaiting?: number;
   /** A ship is in flight. */
   shipping: boolean;
 }
@@ -116,7 +118,7 @@ export function stopSentence(c: RunningCounts): string {
     counted(c.runs, "agent run", "agent runs"),
     counted(c.reviews, "review", "reviews"),
     counted(c.swarms, "multi-AI run", "multi-AI runs"),
-    counted(c.builds, "build", "builds"),
+    counted(c.builds, "card check", "card checks"),
     c.shipping ? "the ship in progress" : null,
   ].filter((p): p is string => p !== null);
   if (parts.length === 0) return "If you quit, anything Plyloft is still running stops.";
@@ -125,9 +127,9 @@ export function stopSentence(c: RunningCounts): string {
 
 export const CLOSE_SHEET = {
   title: "Close Plyloft?",
-  lede: "Sessions, tiles and builds keep going only while Plyloft is open. It can keep running in the notification area, or quit completely.",
+  lede: "Sessions, tiles and card checks keep going only while Plyloft is open. It can keep running in the notification area, or quit completely.",
   /** Without a notification-area icon, keeping it running minimizes it. */
-  ledeMinimized: "Sessions, tiles and builds keep going only while Plyloft is open. It can keep running minimized, or quit completely.",
+  ledeMinimized: "Sessions, tiles and card checks keep going only while Plyloft is open. It can keep running minimized, or quit completely.",
   keep: "Keep running in the notification area",
   /** Without a notification-area icon the window is minimized instead. */
   keepMinimized: "Keep running, minimized",

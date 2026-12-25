@@ -288,6 +288,8 @@ export interface Settings {
      * stay mounted regardless. Default true.
      */
     autoCloseFinishedRunTiles: boolean;
+    /** How many cards run their checks at once on this computer. */
+    cardChecksAtOnce: number;
     /**
      * v1.35.0 (memory): when true, the dispatch-time memory injection
      * (Increment 2, v1.36.0) ALSO pulls from the user-global memory pool.
@@ -490,6 +492,7 @@ export const DEFAULT_SETTINGS: Settings = {
     commandBlocksEnabled: false,
     autoResumeSuspended: false,
     autoCloseFinishedRunTiles: true,
+    cardChecksAtOnce: 1,
     injectGlobalMemories: false,
     openOn: "inbox",
     discussionSynthesizer: "claude",

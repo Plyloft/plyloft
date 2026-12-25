@@ -52,7 +52,7 @@ describe("Work saved says what runs (1.168.1 B3)", () => {
 
   it("checks set up: says they are running", async () => {
     const body = await finishAndCheck([{ name: "test", command: "npm test" }]);
-    expect(body).toBe("Your checks are running. The result goes back to the Builder.");
+    expect(body).toBe("Your checks run now, or when it's their turn. The result goes back to the Builder.");
     expect(told).toMatch(/Verification is running on that snapshot now/);
   });
 });

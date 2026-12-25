@@ -8,6 +8,7 @@
 import { emit } from "@tauri-apps/api/event";
 import { buildTree, clean, elementForRef, flatten, renderTree, resolve, type Node, type Query } from "./tree";
 import { domClick, domKey, domType, hitMark, hitsSince, installHits, parseChord, terminalSequence } from "./input";
+import { perf } from "./perf";
 import { linesOf, termAt, termWithin } from "./terminals";
 
 type Request = { id: number; method: string; params: Record<string, unknown> };
@@ -246,6 +247,8 @@ export async function dispatch(method: string, params: Params): Promise<unknown>
       return hits(params);
     case "ui.mark":
       return { mark: hitMark() };
+    case "ui.perf":
+      return perf(params);
     case "ui.toasts":
       return toasts();
     default:

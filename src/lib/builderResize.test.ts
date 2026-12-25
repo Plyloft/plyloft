@@ -54,4 +54,22 @@ import { gridSender } from "./builderResize.ts";
   await a;
   assert.deepEqual(send.sent(), { cols: 100, rows: 30 });
 }
+{
+  // Wider and back before the first was taken: the way back is sent too, and
+  // the size on its way isn't sent twice.
+  const calls: string[] = [];
+  const releases: Array<() => void> = [];
+  const send = gridSender((c, r) => {
+    calls.push(`${c}x${r}`);
+    return new Promise<void>((done) => releases.push(done));
+  }, { cols: 80, rows: 24 });
+  assert.equal(await send(80, 24), false); // the size it was spawned with
+  const wider = send(81, 24);
+  assert.equal(await send(81, 24), false);
+  const back = send(80, 24);
+  assert.deepEqual(calls, ["81x24", "80x24"]);
+  releases.forEach((done) => done());
+  await Promise.all([wider, back]);
+  assert.deepEqual(send.sent(), { cols: 80, rows: 24 });
+}
 console.log("builderResize.test.ts — all passed");

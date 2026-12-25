@@ -666,6 +666,10 @@ pub async fn checks_allow_and_run(
                 crate::kanban::emit_kanban_changed(&app, &workspace_id);
                 continue;
             }
+            // Asked for already: they run with this OK.
+            if app.state::<crate::verify::VerifyRegistry>().is_inflight(&workspace_id, &id) {
+                continue;
+            }
             let started = app.state::<crate::card_execution::CardExecutionGate>().enqueue_verify(
                 app.clone(),
                 &app.state::<crate::verify::VerifyRegistry>(),
@@ -673,7 +677,7 @@ pub async fn checks_allow_and_run(
                 &app.state::<crate::workspace::WorkspaceStore>(),
                 &app.state::<crate::agents::AgentRegistry>(),
                 &app.state::<crate::swarms::SwarmRegistry>(),
-                crate::verify::VerifyRequest { workspace_id: workspace_id.clone(), card_id: id.clone(), post_outcome_issue: false },
+                crate::verify::VerifyRequest { workspace_id: workspace_id.clone(), card_id: id.clone(), post_outcome_issue: false, new_work: false },
             );
             match started {
                 Ok(_) => {}

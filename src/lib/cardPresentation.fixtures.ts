@@ -280,6 +280,12 @@ export const PRESENTATION_FIXTURES: readonly PresentationFixture[] = [
     { now: NOW },
   ),
   fx(
+    "Plyloft quit during the checks",
+    "checks-unfinished",
+    fixtureCard("checks-unfinished", { ...shippable, verifyStatus: "queued" }),
+    { checks: null, now: NOW },
+  ),
+  fx(
     "changes sent, its Builder works on them",
     "builder-fixing",
     fixtureCard("changes-sent-working", { ...shippable, columnId: "in_progress", builder: builder({ vendor: "codex", ptyId: "pty-5", snapshots: SNAP }) }),

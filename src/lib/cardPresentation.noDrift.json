@@ -899,6 +899,26 @@
       "stage": "in-review"
     }
   },
+  "Plyloft quit during the checks": {
+    "page": {
+      "headline": "Running checks",
+      "sentence": "Plyloft is running the checks.",
+      "action": "inspect-checks",
+      "column": null,
+      "dot": "running"
+    },
+    "board": {
+      "headline": "Running checks",
+      "column": "working",
+      "dot": "running",
+      "fact": null
+    },
+    "list": {
+      "status": "Running checks",
+      "dot": "running",
+      "stage": "in-review"
+    }
+  },
   "running checks": {
     "page": {
       "headline": "Running checks",

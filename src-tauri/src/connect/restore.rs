@@ -7,6 +7,9 @@ pub(super) struct RestoreOffer {
     id: String,
     source: String,
     links: Vec<PreviousLink>,
+    /// The source was an orchestrator or a link carried tasks. Neither is
+    /// restored, so the window says so.
+    team: bool,
     #[serde(skip)]
     source_epoch: u64,
     #[serde(skip)]
@@ -103,6 +106,10 @@ impl Room {
             id: id(),
             source: source_id.clone(),
             links,
+            team: source.orchestrator
+                || self.edges.iter().any(|e| {
+                    e.tasks_to.is_some() && (e.from == source_id || e.to == source_id)
+                }),
             source_epoch: source.epoch,
             source_thread,
             cwd: source.cwd.clone(),
@@ -266,6 +273,7 @@ impl Room {
                 until: 0,
                 wake: 0,
                 wake_until: 0,
+                tasks_to: None,
             });
         }
         self.restores.retain(|r| r.id != offer_id);

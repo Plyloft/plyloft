@@ -107,7 +107,7 @@ test("a Reviewer review names the reviewer and outranks the Builder", () => {
 
 test("Plyloft's checks have no vendor actor", () => {
   assert.deepEqual(cardActor({ card: card({}, { verifyStatus: "running" }), live: busy, now: NOW }), { words: "Running checks", spoken: "Running checks", dot: "running" });
-  assert.equal(cardActor({ card: card({}, { verifyStatus: "queued" }), live: atPrompt, now: NOW })?.words, "Running checks");
+  assert.equal(cardActor({ card: card({}, { verifyStatus: "queued" }), live: atPrompt, now: NOW })?.words, "Checks waiting");
 });
 
 test("no session, or one this window has not attached: nothing is claimed", () => {

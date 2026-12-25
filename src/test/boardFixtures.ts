@@ -3,6 +3,7 @@
 import type { KanbanCard } from "../ipc";
 import { useKanban } from "../store/kanbanStore";
 import { useWorkspaces, type Workspace } from "../store/workspaceStore";
+import { useVerify } from "../store/verifyStore";
 import { tauri } from "./tauri";
 
 export const BOARD_WS = "ws-1";
@@ -32,6 +33,14 @@ export function boardCard(id: string, patch: Partial<KanbanCard> = {}): KanbanCa
     updatedAt: Date.now(),
     ...patch,
   };
+}
+
+/** The card's checks are running, as the backend's live job says it. */
+export function seedRunningChecks(cardId: string): void {
+  const state = { kind: "running" as const, step: "script", startedAt: 1 };
+  useVerify.setState({
+    byKey: { [`${BOARD_WS}::${cardId}`]: { verifyRunId: "v1", workspaceId: BOARD_WS, cardId, state, steps: [] } },
+  });
 }
 
 export function seedBoard(

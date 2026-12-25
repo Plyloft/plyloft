@@ -1765,15 +1765,7 @@ export function ptyKill(id: string) {
   return invoke<void>("pty_kill", { id });
 }
 
-export function onPtyData(
-  handler: (id: string, data: Uint8Array, offset?: number) => void,
-): Promise<UnlistenFn> {
-  return listen<{ id: string; data: number[]; offset?: number }>("pty://data", (e) => {
-    // `offset`: where this batch's first byte sits in the session's output
-    // (`lib/builderAttach.ts` lines a replayed capture up with it).
-    handler(e.payload.id, new Uint8Array(e.payload.data), e.payload.offset);
-  });
-}
+export { onPtyData } from "./lib/ptyDataIpc";
 
 export function onPtyExit(
   handler: (id: string, code: number | null) => void,
@@ -9694,7 +9686,7 @@ export function shipUnverifiedCount() {
 // ── Verify pipeline (v1.10.x Phase B) ──────────────────
 
 export type VerifyStateOut =
-  | { kind: "queued"; position: number }
+  | { kind: "queued"; position: number; workspace?: string }
   | { kind: "running"; step: string; startedAt: number }
   | { kind: "passed" }
   | { kind: "failed"; reason: string }
@@ -9714,6 +9706,9 @@ export interface VerifyJobStatus {
 export interface VerifyRequestPayload {
   workspaceId: string;
   cardId: string;
+  /** For work just saved on the card: checks already running looked at the
+   *  work before it, so these wait behind them instead of being refused. */
+  newWork?: boolean;
 }
 
 export function verifyStart(request: VerifyRequestPayload) {

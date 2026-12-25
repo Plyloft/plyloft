@@ -343,7 +343,7 @@ function feedItem(
   const cardId = ev.cardId;
   return {
     id: ev.id,
-    dot: dotOf(ev),
+    dot: ev.presented?.dot ?? dotOf(ev),
     failure: ev.group === "needs_you" && isFailureRow(ev),
     workspaceName: inboxChipName(ev),
     title: ev.title,
