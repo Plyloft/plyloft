@@ -275,6 +275,59 @@ fn codex_s_first_message_is_the_one_after_its_own_context_and_a_rename_wins() {
     assert_eq!(read_codex(&r, Some(&index), "c1").best(), Some(("Cache tests".into(), TitleSource::User)));
 }
 
+/// Walk of 2026-12-25: a chat that got Plyloft's message for Connect was
+/// named after it ("I allow this chat to take tasks from my or…").
+const TASKS_MESSAGE: &str = "I allow this chat to take tasks from my orchestrator in Plyloft. Use ply_connect peers once. \
+    If a call fails in any other way or is interrupted, or a task was withdrawn, stop and tell me.";
+
+#[test]
+fn a_message_plyloft_wrote_names_no_codex_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = dir.path().join("rollout.jsonl");
+    let said = |text: &str| json!({"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}});
+    write(&r, &[said("<environment_context>…</environment_context>"), said(TASKS_MESSAGE)]);
+    let f = read_codex(&r, None, "c1");
+    assert_eq!(f.best(), None, "the tile keeps the name it has");
+    // Still a conversation: Resume lists it, under its first words.
+    assert_eq!(listable(&f).map(|t| t.1), Some(TitleSource::FirstMessage));
+    write(&r, &[said(TASKS_MESSAGE), said("write tests for the cache")]);
+    assert_eq!(read_codex(&r, None, "c1").best(), Some(("Write tests for the cache".into(), TitleSource::FirstMessage)));
+    // The person's own words after it, in the same message.
+    write(&r, &[said(&format!("{TASKS_MESSAGE} Start with the footer."))]);
+    assert_eq!(read_codex(&r, None, "c1").best(), Some(("Start with the footer".into(), TitleSource::FirstMessage)));
+    // Words about it are the person's.
+    write(&r, &[said("I allow this chat to take tasks from my orchestrator in Plyloft. Is that right?")]);
+    assert!(read_codex(&r, None, "c1").best().is_some());
+}
+
+/// Claude Code 2.1.358 wraps a paste, and titles the chat after it by itself.
+#[test]
+fn a_message_plyloft_wrote_names_no_claude_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let t = dir.path().join("t.jsonl");
+    let said = |text: String| json!({"type": "user", "message": {"role": "user", "content": text}});
+    let pasted = format!("\n\n<pasted_content id=\"5e36\">\n{TASKS_MESSAGE}\n</pasted_content id=\"5e36\">\n");
+    let title = json!({"type": "ai-title", "sessionId": "s", "aiTitle": "Listening for tasks"});
+    write(&t, &[said(pasted.clone()), title.clone()]);
+    assert_eq!(read_claude(&t).best(), None);
+    write(&t, &[said(pasted.clone()), title.clone(), said("fix the footer".into())]);
+    assert_eq!(read_claude(&t).best(), Some(("Fix the footer".into(), TitleSource::FirstMessage)));
+    // With the person's request in it, Claude's title is about that too.
+    write(&t, &[said(format!("{pasted} Then fix the footer.")), title.clone()]);
+    assert_eq!(read_claude(&t).best(), Some(("Listening for tasks".into(), TitleSource::Cli)));
+    // Any other paste is the person's.
+    write(&t, &[said("<pasted_content id=\"1\">\nan error log\n</pasted_content id=\"1\">".into()), title]);
+    assert_eq!(read_claude(&t).best(), Some(("Listening for tasks".into(), TitleSource::Cli)));
+}
+
+#[test]
+fn the_messages_plyloft_wrote_are_the_ones_connect_copies() {
+    let app = concat!(include_str!("../../src/lib/connectTeam.ts"), include_str!("../../src/components/connect/Panel.tsx"));
+    for (opens, ends) in crate::session_titles::PLYLOFT_MESSAGES {
+        assert!(app.contains(opens) && app.contains(ends), "{opens}");
+    }
+}
+
 #[test]
 fn a_live_claude_tile_takes_its_title_and_follows_a_clear_to_the_new_conversation() {
     let _serial = serial();
