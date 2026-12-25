@@ -65,6 +65,7 @@ import { closeTabAction, saveKeyAction } from "./lib/editorKeys";
 import { useColorScheme } from "./hooks/useColorScheme";
 import { usePageVisible } from "./hooks/usePageVisible";
 import { dismissToast, pushToast } from "./store/toastStore";
+import { sayRecoveredSettings } from "./lib/settingsRecovered";
 import { sayProjectListNotice } from "./lib/unreadableNotices";
 import { releasedByPollerWords } from "./lib/shipDone";
 import { installHeldAfter, useChecksConsent } from "./store/checksConsentStore";
@@ -341,6 +342,8 @@ function App() {
     // 1.175.0 (R3): a project list that couldn't be read no longer stops
     // the launch; Plyloft starts with no projects and says so once.
     void sayProjectListNotice();
+    // 1.186.0: and the settings that couldn't be read.
+    void sayRecoveredSettings();
     // Round 4 (T1): and every board whose file couldn't be read, also the
     // board of a project that isn't opened this session.
     void sayUnreadableBoardsAtLaunch();

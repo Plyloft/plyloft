@@ -1,4 +1,5 @@
 use parking_lot::Mutex;
+use crate::settings_recovery::SettingsRecovery;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -1958,21 +1959,33 @@ pub fn model_for_card_id<R: tauri::Runtime>(
 pub struct SettingsStore {
     config_dir: PathBuf,
     state: Mutex<Settings>,
+    /// 1.186.0: what this launch couldn't read and reset, until it is said.
+    recovery: Mutex<Option<SettingsRecovery>>,
 }
 
 impl SettingsStore {
     pub fn new(config_dir: PathBuf) -> Result<Self, String> {
         fs::create_dir_all(&config_dir).map_err(|e| format!("create_dir_all: {e}"))?;
         let path = config_dir.join(SETTINGS_FILE);
-        let state = Self::load(&path).unwrap_or_else(|e| {
-            log::error!("settings: load failed ({e}); falling back to defaults");
-            Self::move_aside_corrupt(&path);
-            Settings::default()
-        });
-        Ok(Self {
+        let (state, recovery) = match Self::load(&path) {
+            Ok(state) => (state, None),
+            Err(e) => {
+                let (state, recovery) = Self::load_what_reads(&path, &e);
+                (state, Some(recovery))
+            }
+        };
+        let store = Self {
             config_dir,
             state: Mutex::new(state),
-        })
+            recovery: Mutex::new(recovery),
+        };
+        // Written over only once the file as it was is kept.
+        if store.recovery.lock().as_ref().is_some_and(|r| !r.all && r.kept_as.is_some()) {
+            if let Err(e) = store.save_atomic(&store.snapshot()) {
+                log::error!("settings: the recovered settings weren't saved: {e}");
+            }
+        }
+        Ok(store)
     }
 
     /// Read the existing settings without creating, repairing, renaming, or
@@ -1991,7 +2004,37 @@ impl SettingsStore {
         Ok(Self {
             config_dir,
             state: Mutex::new(state),
+            recovery: Mutex::new(None),
         })
+    }
+
+    /// 1.186.0: a file the whole of which can't be read: every value that
+    /// does read, and the defaults for the rest (`settings_recovery.rs`).
+    fn load_what_reads(path: &Path, error: &str) -> (Settings, SettingsRecovery) {
+        let recovered = fs::read(path)
+            .ok()
+            .and_then(|bytes| crate::settings_recovery::recover(&bytes))
+            .and_then(|(value, fields)| Some((Self::parse(&serde_json::to_vec(&value).ok()?).ok()?, fields)));
+        let Some((state, fields)) = recovered else {
+            log::error!("settings: load failed ({error}); falling back to defaults");
+            let kept_as = Self::move_aside_corrupt(path).map(|p| p.display().to_string());
+            return (Settings::default(), SettingsRecovery { all: true, fields: Vec::new(), kept_as });
+        };
+        log::warn!("settings: these couldn't be read and went back to their defaults: {}", fields.join(", "));
+        let backup = Self::aside(path);
+        let kept_as = match fs::copy(path, &backup) {
+            Ok(_) => Some(backup.display().to_string()),
+            Err(e) => {
+                log::error!("settings: could not keep a copy of the file: {e}");
+                None
+            }
+        };
+        (state, SettingsRecovery { all: false, fields, kept_as })
+    }
+
+    /// What this launch reset, once.
+    pub fn take_recovery(&self) -> Option<SettingsRecovery> {
+        self.recovery.lock().take()
     }
 
     fn load(path: &Path) -> Result<Settings, String> {
@@ -2017,22 +2060,28 @@ impl SettingsStore {
         Ok(s)
     }
 
-    fn move_aside_corrupt(path: &Path) {
-        if !path.exists() {
-            return;
-        }
+    /// `<file>.broken-<seconds>`, the name a file kept aside gets.
+    fn aside(path: &Path) -> PathBuf {
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
         let mut backup = path.as_os_str().to_owned();
         backup.push(format!(".broken-{ts}"));
-        let backup: PathBuf = backup.into();
+        backup.into()
+    }
+
+    fn move_aside_corrupt(path: &Path) -> Option<PathBuf> {
+        if !path.exists() {
+            return None;
+        }
+        let backup = Self::aside(path);
         if let Err(e) = fs::rename(path, &backup) {
             log::error!("settings: could not move corrupt file aside: {e}");
-        } else {
-            log::warn!("settings: corrupt file moved to {}", backup.display());
+            return None;
         }
+        log::warn!("settings: corrupt file moved to {}", backup.display());
+        Some(backup)
     }
 
     fn save_atomic(&self, settings: &Settings) -> Result<(), String> {

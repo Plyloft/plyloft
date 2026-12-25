@@ -250,6 +250,7 @@ mod swarms;
 mod templates;
 mod trash;
 mod try_session;
+mod settings_recovery;
 mod unreadable_notices;
 #[cfg(test)]
 mod team_gate_allowed_ipc_tests;
@@ -2770,6 +2771,7 @@ pub fn run() {
             commands::builder_review_again,
             commands::builder_review_retry,
             commands::builder_verdict_delivered,
+            settings_recovery::settings_recovered,
             commands::builder_close,
             commands::builder_session_ended,
             commands::session_skill_drift,
