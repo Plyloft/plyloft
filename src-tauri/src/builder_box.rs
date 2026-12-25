@@ -27,9 +27,11 @@ pub struct BoxRead {
     pub rows: Vec<String>,
     /// When its PTY last printed (ms).
     pub last_output_at: Option<i64>,
-    /// The person typed text the screen doesn't show yet (`pty_typed.rs`):
-    /// its box isn't known, however empty it looks.
+    /// The person typed text the screen doesn't show yet, or may not
+    /// (`pty_typed.rs`): its box isn't known, however empty it looks.
     pub typed_unseen: bool,
+    /// The text in the box is the person's.
+    pub typed: bool,
     /// Its program hasn't read something yet, a key or Plyloft's own words:
     /// not known either. Never true on Windows, which can't say.
     pub unread: bool,
@@ -63,7 +65,7 @@ fn same_screen(vendor: &str, a: &[String], b: &[String]) -> bool {
 
 /// Runs `write` only while `source`'s screen is the one `judged` shows.
 /// False: nothing was written.
-fn write_if_same(
+pub(crate) fn write_if_same(
     grids: &ScreenGrids,
     source: &ScreenSource,
     size: Option<(u16, u16)>,
@@ -97,15 +99,19 @@ fn live_source(app: &AppHandle, pty_id: &str) -> Option<ScreenSource> {
 pub async fn builder_box_read(app: AppHandle, pty_id: String) -> Result<Option<BoxRead>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let source = live_source(&app, &pty_id)?;
-        let (typed_unseen, unread) = app.state::<PtyRegistry>().box_unknown(&pty_id);
-        let size = app.state::<PtyRegistry>().screen_size(&pty_id);
-        let rows = app.state::<BuilderRegistry>().screens.box_rows(&source, size, now_ms());
+        let pty = app.state::<PtyRegistry>();
+        let (rows, look) = pty.look(&pty_id, || {
+            let rows = app.state::<BuilderRegistry>().screens.box_rows(&source, pty.screen_size(&pty_id), now_ms());
+            let text = crate::typed_box::box_text(&source.vendor, &rows, cfg!(windows));
+            (rows, text)
+        });
         Some(BoxRead {
             vendor: source.vendor,
             rows,
             last_output_at: (source.last_output_at > 0).then_some(source.last_output_at),
-            typed_unseen,
-            unread,
+            typed_unseen: look.unseen,
+            typed: look.typed,
+            unread: look.unread,
         })
     })
     .await

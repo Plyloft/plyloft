@@ -15,6 +15,8 @@
 //   screen-<pid>    the same for one session; it wins
 //   turn-ms         how long a message keeps Claude or Codex "working" (300)
 //   codex-ms        how long `codex app-server` takes to answer (300)
+//   draw-ms         how long after reading keys the box shows them (0): until
+//                   then it draws the screen as it was, as a status line does
 //   log.jsonl       what happened: one JSON object a line, `event` one of
 //                   started, screen, received, submitted, enterAtQuestion,
 //                   ended, appServer, notASession
@@ -84,11 +86,13 @@ export function rowsFor(vendor, screen, { said = [], box = "", done = false, cwd
   return [...head, "", ...state, "", shown ? `› ${shown}` : "› Ask Codex to do anything", "", `  pretend high · ${basename(cwd)}`, "  ? for shortcuts"];
 }
 
-/** What a free prompt does with input: bracketed paste, Enter, Backspace, Ctrl+U. */
+/** What a free prompt does with input: bracketed paste, Enter, Backspace,
+ *  Ctrl+U, Up (the message sent before) and Down. Other keys put nothing in it. */
 export function makeBox() {
   let box = "";
   let pasting = false;
   let held = "";
+  let before = "";
   return {
     get text() { return box; },
     /** Returns the messages this input sent. */
@@ -99,15 +103,17 @@ export function makeBox() {
       // A paste mark cut in two by the read: wait for the rest.
       const cut = /\x1b(\[(2(0[01]?)?)?)?$/.exec(text);
       if (cut && cut[0] !== "\x1b") { held = cut[0]; text = text.slice(0, -cut[0].length); }
-      text = text.replace(/\x1b\[[IO]|\x1b\[\d+;\d+R/g, "");
-      for (const part of text.split(/(\x1b\[200~|\x1b\[201~|\r|\x7f|\x15)/)) {
+      for (const part of text.split(/(\x1b\[[0-9;?<]*[@-~]|\x1bO.|\r|\x7f|\x15|\t)/)) {
         if (part === "\x1b[200~") pasting = true;
         else if (part === "\x1b[201~") pasting = false;
         else if (part === "\r" && !pasting) {
-          if (box) sent.push(box);
+          if (box) { sent.push(box); before = box; }
           box = "";
         } else if (part === "\x7f") box = [...box].slice(0, -1).join("");
         else if (part === "\x15") box = "";
+        else if (/^\x1b[[O]A$/.test(part)) box = before || box;
+        else if (/^\x1b[[O]B$/.test(part)) box = "";
+        else if (!pasting && /^(\x1b[[O]|\t)/.test(part)) continue;
         else box += part.replace(/\r/g, "\n");
       }
       return sent;
@@ -221,9 +227,10 @@ function session({ vendor, args, log, read, ms, env, root }) {
   let until = 0;
   let answered = 0;
   const current = () => (Date.now() < until ? "working" : wanted());
+  let shown = "";
   const draw = () => {
     const width = Math.max(20, process.stdout.columns || 80);
-    const rows = rowsFor(vendor, last, { said, box: box.text, done: said.length > 0, cwd: process.cwd(), width });
+    const rows = rowsFor(vendor, last, { said, box: shown, done: said.length > 0, cwd: process.cwd(), width });
     process.stdout.write(`\x1b[2J\x1b[H${rows.map((r) => (r.includes("\x1b") ? r : r.slice(0, width - 1))).join("\r\n")}`);
   };
   const look = () => {
@@ -234,6 +241,7 @@ function session({ vendor, args, log, read, ms, env, root }) {
     }
     const screen = current();
     if (screen === last) return;
+    if (screen === "working") shown = box.text;
     last = screen;
     log("screen", { screen });
     draw();
@@ -268,6 +276,9 @@ function session({ vendor, args, log, read, ms, env, root }) {
     for (const message of box.take(text)) submit(message);
     look();
     draw();
+    const after = ms("draw-ms", 0);
+    const show = () => { shown = box.text; draw(); };
+    if (after) setTimeout(show, after); else show();
     return undefined;
   });
   process.stdin.on("end", end);

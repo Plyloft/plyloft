@@ -1717,7 +1717,8 @@ pub fn start_intake(
             log::warn!("intake: IntakeRegistry state unavailable for priming wait");
             return;
         };
-        let screen = crate::typed_box::TypedScreen::new(&pty_id_for_priming, "claude", transcript_for_priming);
+        let screen = crate::typed_box::TypedScreen::new(&pty_id_for_priming, "claude", transcript_for_priming)
+            .of(app_for_priming.try_state::<PtyRegistry>().map(|reg| reg.sessions_handle()));
         let size = || app_for_priming.try_state::<PtyRegistry>().and_then(|reg| reg.screen_size(&pty_id_for_priming));
         let alive = || {
             !exited_for_priming.load(Ordering::Relaxed)
@@ -1814,7 +1815,8 @@ pub fn send_conclude_sentinel(
         .get(card_id)
         .ok_or_else(|| format!("no active intake for card {card_id}"))?;
     let pty_id = session.pty_id.clone();
-    let screen = crate::typed_box::TypedScreen::new(&pty_id, &session.vendor, session.transcript_buf.clone());
+    let screen = crate::typed_box::TypedScreen::new(&pty_id, &session.vendor, session.transcript_buf.clone())
+        .of(Some(pty_registry.sessions_handle()));
     write_conclude_submission(
         || screen.box_text(pty_registry.screen_size(&pty_id)),
         || !session.exited.load(Ordering::Relaxed),

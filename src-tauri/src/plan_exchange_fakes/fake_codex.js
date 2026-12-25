@@ -2,7 +2,7 @@
 // the Mac and on Windows): a thread per process (`thr-<pid>`, known for
 // resumes while `threads/<id>` exists), a critique for a message with a plan
 // in it, a plan otherwise. With `codex-slow` there a turn waits for
-// `turn/interrupt`; with `codex-delay` a turn starts 1.5 s late.
+// `turn/interrupt`; with `codex-one-id` every thread has the same id; with `codex-delay` a turn starts 1.5 s late.
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -31,8 +31,9 @@ async function handle(line) {
       send({ id, result: { userAgent: "fake" } });
       break;
     case "thread/start":
-      fs.writeFileSync(path.join(root, "threads", `thr-${pid}`), "");
-      send({ id, result: { thread: { id: `thr-${pid}` } } });
+      const own = has("codex-one-id") ? "thr-1" : `thr-${pid}`;
+      fs.writeFileSync(path.join(root, "threads", own), "");
+      send({ id, result: { thread: { id: own } } });
       break;
     case "thread/resume": {
       const th = params.threadId;

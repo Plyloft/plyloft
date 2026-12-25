@@ -174,6 +174,11 @@ test("the box: a paste, its own Enter, a split mark, Backspace and Ctrl+U", () =
   assert.deepEqual(box.take("\x7f\r"), []);
   box.take("abc\x15");
   assert.equal(box.text, "");
+  // Up brings back the message sent before, Down lets it go.
+  box.take("\x1b[A");
+  assert.equal(box.text, "abcone\ntwo");
+  box.take("\x1b[B\t\x1b[I\x1b[D");
+  assert.equal(box.text, "");
 });
 
 test("Claude's arguments: the session, resumed or not, and the first message", () => {

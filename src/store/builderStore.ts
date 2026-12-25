@@ -749,7 +749,7 @@ export function writeBuilderInput(ptyId: string, data: string, onWritten?: () =>
     if (typedInto) {
       useBuilder.getState().noteSent(typedInto);
       typedSinceComposerSeen.add(typedInto);
-      typedSinceEmpty.add(ptyId);
+      typedSinceEmpty.set(ptyId, ++keysTyped);
       typedAtByCard.set(typedInto, Date.now());
       // CL-7: an Enter submits; the keys before it only type. Round 3: only
       // at the prompt with its turn over — an Enter answering a question
@@ -885,7 +885,7 @@ function cardOfPty(ptyId: string): string | null {
 function freeBoxDeps(cardId: string, ptyId: string): FreeBoxDeps {
   return {
     read: async () => {
-      const seen = await builderBoxRead(ptyId);
+      const seen = await readBox(ptyId);
       noteLook(cardId, ptyId, seen);
       return seen;
     },
@@ -917,7 +917,8 @@ function freeBoxDeps(cardId: string, ptyId: string): FreeBoxDeps {
 function noDraft(cardId: string, ptyId: string): (seen: BuilderBoxRead, shown: string | null) => boolean {
   return (seen, shown) => {
     if (!boxFree(seen, shown, Date.now())) return false;
-    if (pasteChains.has(ptyId) || !typedSinceEmpty.has(ptyId) || !boxHoldsText(seen.vendor, seen.rows)) return true;
+    const typed = seen.typed || typedSinceEmpty.has(ptyId);
+    if (pasteChains.has(ptyId) || !typed || !boxHoldsText(seen.vendor, seen.rows)) return true;
     useBuilder.setState((s) => {
       const cur = s.byCard[cardId];
       return cur?.ptyId === ptyId ? { byCard: { ...s.byCard, [cardId]: { ...cur, composerDraft: true } } } : s;
@@ -1192,7 +1193,19 @@ const typedSinceComposerSeen = new Set<string>();
  *  since it last read empty, by PTY so a remount keeps it. Without keys, text
  *  in that row isn't a draft, however it's drawn: a false reading would hold
  *  every message for good. */
-const typedSinceEmpty = new Set<string>();
+const typedSinceEmpty = new Map<string, number>();
+let keysTyped = 0;
+
+/** The session's screen now. An empty box ends `typedSinceEmpty` only here:
+ *  the backend knows whether what was typed was read and drawn. The card's
+ *  terminal doesn't: it shows an empty box to a program that is stopped. */
+async function readBox(ptyId: string): Promise<BuilderBoxRead | null> {
+  const keys = typedSinceEmpty.get(ptyId);
+  const seen = await builderBoxRead(ptyId);
+  if (!seen || seen.typedUnseen || seen.unread || typedSinceEmpty.get(ptyId) !== keys) return seen;
+  if (promptBoxState(seen.vendor, seen.rows) === "free" && !boxHoldsText(seen.vendor, seen.rows)) typedSinceEmpty.delete(ptyId);
+  return seen;
+}
 
 /** 1.174.5 (walk 2026-11-05): a paste now would go out joined to what the person
  *  typed: the last scan saw it, or keys went in that no scan has read yet. */
@@ -1491,12 +1504,13 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
     if (draft !== null) {
       const cur = get().byCard[cardId];
       if (cur) {
-        if (!draft) typedSinceEmpty.delete(cur.ptyId);
+        // What was typed and shows, or no longer does: the backend looks too.
+        if (typedSinceEmpty.has(cur.ptyId) && !(draft && cur.composerDraft)) void readBox(cur.ptyId).catch(() => {});
         const unsent = unsentPastes.get(cur.ptyId);
         const ownPaste =
           pasteChains.has(cur.ptyId) ||
           (unsent !== undefined && composerHoldsPasteNow(cardId, plainForKeys(unsent)) === true);
-        const typed = draft && typedSinceEmpty.has(cur.ptyId) && !ownPaste;
+        const typed = draft && (typedSinceEmpty.has(cur.ptyId) || cur.composerDraft === true) && !ownPaste;
         if ((cur.composerDraft ?? false) !== typed) {
           set((s) => {
             const c = s.byCard[cardId];
