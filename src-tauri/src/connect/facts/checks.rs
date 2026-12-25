@@ -307,3 +307,16 @@ fn the_home_folder_gives_no_name_of_the_user() {
     assert_eq!(last_part(&home), "home folder");
     assert_eq!(last_part(&home.join("shop")), "shop");
 }
+
+#[test]
+fn a_report_says_whether_the_commit_holds_all_of_it() {
+    let dir = repo();
+    let at = dir.path();
+    let end = || task_facts(at, None, &read(at, until()), Shared::default(), until()).uncommitted;
+    assert_eq!(end(), Some(0));
+    std::fs::write(at.join("b.txt"), "two").unwrap();
+    std::fs::write(at.join("new.txt"), "x").unwrap();
+    assert_eq!(end(), Some(2));
+    let none = tempfile::tempdir().unwrap();
+    assert_eq!(task_facts(none.path(), None, &Reading::Unknown, Shared::default(), until()).uncommitted, None);
+}

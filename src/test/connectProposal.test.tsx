@@ -345,7 +345,7 @@ describe("the sheet of proposed cards", () => {
 
   it("says what a restart does, and Dismiss creates nothing", async () => {
     const { user, props, sent } = sheet(proposal(2));
-    expect(screen.getByText(/After Plyloft restarts the cards stay, but the orchestrator no longer follows them/)).toBeTruthy();
+    expect(screen.getByText(/After a restart it sees them again once the same conversation is open and is the orchestrator/)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(props.act).toHaveBeenCalledWith({ op: "dismissProposal", id: "p" + last });
     await waitFor(() => expect(props.onClose).toHaveBeenCalled());

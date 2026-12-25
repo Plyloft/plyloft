@@ -40,6 +40,19 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 **Known limits.** Figures are averages over 20 seconds, a minute while the computer is busy. On Mac, a server whose starter is gone before Plyloft sees it (as `pg_ctl` does) has no session: it is under **Started in Plyloft, session not known**, or in **Everything else** when macOS doesn't say it started here, as when Plyloft itself was opened from a terminal. What a detached program did after the last look before it ended isn't counted. That row relies on two things Apple doesn't document: without them Plyloft says less, never that a session isn't the cause. Programs of another user (`sudo`, `top`) count when they end, all at once, less one core for the time they were seen running, and their memory doesn't. On Windows, an app opened from a session counts for it, and a computer with more than 64 logical processors has no figure for the whole computer.
 
 **Verification.** Focused automated checks, some with real processes on a Mac. A look at 1,580 processes takes 4.4 ms, 0.09% of a core at the fastest pace (development build). A pretend server started as `pg_ctl` does used about 45 s of processor time in 45 s: 44.8 are under **Started in Plyloft, session not known**. Work with `ps` and `top` always beside it: 92.3 s told of 92.2. The Windows part compiles and hasn't run yet. Not walked yet.
+## Unreleased — A team of chats that doesn't lose its work
+
+**What.**
+- **After a restart** (Mac) Connect still has the team's tasks, their reports and the cards the orchestrator proposed. A task that was open reads **To resume**, and only your press gives it again. The orchestrator follows its cards again.
+- **Listening** no longer ends in silence. Connect and the Inbox say it five minutes before and after, and one press starts the whole team again.
+- **Wake stopped chats**, off until you allow it: when a task or a report waits, Plyloft types one fixed sentence in the chat that stopped. You choose how many times and for how long.
+- **From a report to the next step.** Ask for a review with the request already filled in, or run the checks of the card the chat works in.
+
+**Persisted file.** `connect-work.json`, in Plyloft's app data on this Mac: tasks, reports and proposals with conversation IDs, for 30 days and up to 1 MiB. **Forget them** deletes them, also with Connect off, and so does removing the project. A copy of a file that couldn't be read is kept 30 days. Consents, delegations and the permission to wake aren't in it. A file that can't be read is set aside and Connect says so. Migration test: `a_file_from_1_187_0_still_opens`.
+
+**Known limits.** Mac only. Keep listening depends on the chat calling Connect again when Plyloft asks. A Codex chat where something was sent since it last used Connect isn't woken: Plyloft can't tell which conversation it is in. After an Enter while it works or asks (an answered permission too), it isn't woken until you send it a message at its free prompt. A file saved by a newer Plyloft is left as it is, also by Forget them. An open question in a chat of the team holds every wake, without ending the permission. Checks run only for a card: a chat in another folder is asked for a review, not checked.
+
+**Verification.** Focused automated checks, with no real Claude or Codex: restart with tasks in each state, a damaged, too large and newer file, a wake refused with a question open, text in the box or an unknown state, two chats that wake each other stopping at the number set, a changed conversation, a chat that isn't free beside one that is, a failed read, texts and copies past 30 days, a disk that doesn't answer. Not walked yet.
 
 ## v1.186.0 — Always know what is going on, and nothing gets lost
 

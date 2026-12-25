@@ -251,7 +251,7 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
         })}
       </ol>
       {!over && <p className="ux-connect-panel-hint">
-        {who} can then see how these cards are going, and nothing else on the Board. After Plyloft restarts the cards stay, but the orchestrator no longer follows them.
+        {who} can then see how these cards are going, and nothing else on the Board. After a restart it sees them again once the same conversation is open and is the orchestrator.
       </p>}
     </Sheet>
   );

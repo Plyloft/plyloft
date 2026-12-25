@@ -1,4 +1,6 @@
-//! Workspace-local coordination. No PTY writer, command runner or persisted transcript.
+//! Workspace-local coordination. No command runner. Messages are never saved;
+//! tasks and proposals are (`work`). The only words written to a terminal are
+//! the constants of `wake` and `waking`.
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -7,6 +9,7 @@ use uuid::Uuid;
 #[cfg(target_os = "macos")]
 pub(crate) mod compatibility;
 mod launch;
+mod listening;
 mod progress;
 use progress::Progress;
 mod evidence;
@@ -16,6 +19,8 @@ mod restore;
 mod standby;
 mod team;
 mod topology;
+pub(crate) mod waking;
+mod work;
 use evidence::{Evidence, Requirement};
 use restore::RestoreOffer;
 use team::{ChatState, Member, TaskReport};
@@ -57,6 +62,7 @@ pub(crate) struct Hub(
     Arc<topology::Store>,
     Arc<std::sync::OnceLock<crate::coordination::CoordinationRegistry>>,
     Arc<std::sync::OnceLock<proposals::ReadCards>>,
+    Arc<work::Store>,
 );
 #[derive(Default, Serialize, Clone)]
 pub(crate) struct Room {
@@ -70,6 +76,20 @@ pub(crate) struct Room {
     restores: Vec<RestoreOffer>,
     // IDs only. A verified receive is waiting, not a delivery receipt.
     listening: HashSet<String>,
+    waits: HashMap<String, listening::Wait>,
+    #[serde(skip)]
+    renew: HashSet<String>,
+    // By orchestrator. In memory only: a restart gives none back.
+    waking: HashMap<String, waking::Waking>,
+    // When each chat was last woken.
+    #[serde(skip)]
+    woke: HashMap<String, i64>,
+    // Codex chats with an Enter that no Connect call has followed yet. True:
+    // it may still wait behind a turn.
+    #[serde(skip)]
+    typed: HashMap<String, bool>,
+    #[serde(skip)]
+    enters: HashMap<String, i64>,
     standby: HashMap<String, standby::Standby>,
     // The saved team still to be decided on, as the window may show it.
     team: Option<topology::Offer>,
@@ -87,6 +107,19 @@ pub(crate) struct Room {
     // When each chat proposed, for the hourly limit.
     #[serde(skip)]
     proposed: Vec<(String, i64)>,
+    // Tasks of last time, and those of a chat that ended by itself.
+    #[serde(skip)]
+    kept: Vec<work::Task>,
+    // The first ones, as the window may show them.
+    before: Vec<work::Kept>,
+    /// The person put the line about it away.
+    hushed: bool,
+    // Whose a finished task was, once its chat is gone.
+    #[serde(skip)]
+    gone: HashMap<String, work::Who>,
+    trouble: Option<work::Trouble>,
+    #[serde(skip)]
+    bell: Option<work::Bell>,
 }
 #[derive(Serialize, Clone)]
 struct Peer {
@@ -203,8 +236,47 @@ struct Item {
     #[serde(skip)]
     #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
     by_person: bool,
+    // The person queued it again after a restart: the chat may have begun.
+    resumed: bool,
+    // It started its chat again once, and never does twice.
+    #[serde(skip)]
+    woken: bool,
 }
 impl Item {
+    fn task(id: String, from: String, to: String, text: String) -> Self {
+        let created = now();
+        Self {
+            topic: None,
+            reason: None,
+            evidence: vec![],
+            progress: vec![],
+            report: None,
+            start: None,
+            facts: None,
+            received_at: None,
+            reportable: false,
+            id,
+            from,
+            to: vec![to],
+            text,
+            revision: String::new(),
+            kind: "task",
+            status: "sent",
+            reviews: vec![],
+            received: vec![],
+            notices: HashMap::new(),
+            claimed: HashSet::new(),
+            created,
+            delegated: false,
+            origin: "agent",
+            held: false,
+            relayable: false,
+            deadline: created + TTL,
+            by_person: false,
+            resumed: false,
+            woken: false,
+        }
+    }
     fn open(&self) -> bool {
         matches!(self.status, "waiting" | "manual" | "sent")
             || (self.held && self.status == "approved")
@@ -278,6 +350,15 @@ pub(crate) enum Action {
         id: String,
         enabled: bool,
     },
+    /// Start a stopped chat of this orchestrator's team again.
+    AllowWaking {
+        id: String,
+        wakes: u8,
+        hours: u8,
+    },
+    StopWaking {
+        id: String,
+    },
     Orchestrate {
         id: String,
         topic: String,
@@ -289,8 +370,25 @@ pub(crate) enum Action {
     States {
         states: HashMap<String, ChatState>,
     },
+    /// For the chats that wait in `receive` now: the wait begins again.
+    KeepListening {
+        ids: Vec<String>,
+    },
     RestoreTeam,
     DismissTeam,
+    /// One task of last time, queued again.
+    ResumeTask {
+        id: String,
+    },
+    /// Off that list. `*`: every finished one.
+    DropTask {
+        id: String,
+    },
+    DismissTrouble,
+    /// Every task and proposal of last time, and the copies of their file.
+    ForgetWork,
+    /// Not said again above the terminals until there is something new.
+    HushWork,
     CheckRelay {
         id: String,
     },
@@ -355,7 +453,11 @@ impl Room {
             }
         }
         self.prune_proposals();
+        self.prune_waking();
         self.version += 1;
+        if let Some(bell) = &self.bell {
+            bell.ring();
+        }
     }
     #[cfg(any(test, target_os = "macos"))]
     fn acknowledge_decision(&mut self, key: &str) {
@@ -367,6 +469,7 @@ impl Room {
     }
     fn expire(&mut self, t: i64) {
         let mut changed = self.prune_restores(t);
+        changed |= self.expire_waking(t);
         let before = self.standby.len();
         self.standby
             .retain(|_, s| t >= s.until - TTL && t < s.until);
@@ -417,6 +520,10 @@ impl Room {
                 p.epoch += 1;
             }
         }
+        for key in self.waits.keys().filter(|k| id == "*" || *k == id).cloned().collect::<Vec<_>>() {
+            self.forget_wait(&key);
+        }
+        self.stop_waking(id, "paused");
         for item in &mut self.items {
             if id == "*" || item.involves(id) {
                 item.withdraw("cancelled");
@@ -467,6 +574,7 @@ impl Room {
         self.nodes[i].pending_resume = false;
         if let Some(old) = old {
             self.follow_copy(&old, session);
+            self.follow_work(&old, session);
         }
         self.changed();
         true
@@ -474,6 +582,10 @@ impl Room {
 
     fn remove(&mut self, id: &str) {
         self.finish_restore_source(id);
+        self.note_gone(id);
+        self.typed.remove(id);
+        self.enters.remove(id);
+        self.woke.remove(id);
         self.lose_proposal(id, false);
         self.invalidate(id);
         self.nodes.retain(|p| p.id != id);
@@ -660,6 +772,8 @@ impl Room {
                 origin: if agent { "agent" } else { "member" },
                 deadline,
                 by_person: false,
+                resumed: false,
+                woken: false,
                 delegated: grant.is_some(),
                 held,
                 relayable: false,
@@ -722,7 +836,7 @@ impl Room {
         done
     }
     fn perform(&mut self, action: Action) -> Result<()> {
-        if !self.enabled && !matches!(action, Action::Enable { .. } | Action::View | Action::DismissTeam) {
+        if !self.enabled && !matches!(action, Action::Enable { .. } | Action::View | Action::DismissTeam | Action::DismissTrouble | Action::ForgetWork | Action::HushWork) {
             return Err("Enable Connect first.".into());
         }
         match action {
@@ -785,14 +899,22 @@ impl Room {
                 self.forget_chat(&pty);
                 return Ok(());
             }
+            Action::AllowWaking { id, wakes, hours } => self.allow_waking(&id, wakes, hours)?,
+            Action::StopWaking { id } => self.stop_waking(&id, "person"),
             Action::Orchestrate { id, topic, links } => self.orchestrate(&id, &topic, links)?,
             Action::StopOrchestrating { id } => self.stop_orchestrating(&id)?,
             Action::States { states } => {
                 self.set_states(states);
                 return Ok(());
             }
+            Action::KeepListening { ids } => self.keep_listening(ids)?,
             Action::RestoreTeam => self.restore_team()?,
             Action::DismissTeam => self.dismiss_team(),
+            Action::ResumeTask { id } => self.resume_task(&id)?,
+            Action::DropTask { id } => self.drop_task(&id)?,
+            Action::DismissTrouble => self.trouble = None,
+            Action::ForgetWork => self.forget_work(),
+            Action::HushWork => self.hushed = true,
             Action::RememberLinks { pty, to } => return self.remember_links(&pty, to),
             Action::RestoreLinks { id, target, team } => return self.restore_links(&id, &target, team),
             Action::DismissRestore { id } => return self.dismiss_restore(&id),
@@ -844,6 +966,7 @@ impl Room {
                 return Ok(());
             }
             Action::Enable { enabled } => {
+                self.hushed = false;
                 if !enabled {
                     self.invalidate("*");
                     self.trials.clear();
@@ -851,10 +974,13 @@ impl Room {
                     self.saved = None;
                     self.ended.clear();
                     self.states.clear();
+                    self.waking.clear();
                     self.edges.clear();
                     self.items.clear();
                     self.proposals.clear();
                     self.lost.clear();
+                    self.kept.clear();
+                    self.gone.clear();
                     self.paused = false;
                     for p in &mut self.nodes {
                         p.paused = false;
@@ -1071,21 +1197,49 @@ impl Hub {
         // the room lock: `remember` takes the two in this order.
         let first = !self.0.lock().get(ws).is_some_and(|r| r.loaded);
         let saved = if first { self.1.team(ws) } else { None };
+        let work = if first { self.4.work(ws) } else { None };
+        let forget = matches!(action, Action::ForgetWork);
+        let dismiss = matches!(action, Action::DismissTrouble);
+        let (trouble, bell) = (self.4.trouble(), self.4.bell());
         let mut rooms = self.0.lock();
         let room = rooms.entry(ws.clone()).or_default();
         if !room.loaded {
             room.loaded = true;
             room.saved = saved;
+            room.trouble = trouble;
+            room.bell = bell;
+            if let Some(work) = work {
+                room.load_work(work);
+            }
         }
         room.expire(now());
         if !matches!(action, Action::View | Action::States { .. }) && Some(room.version) != version {
             return Err("Connect changed. Check the latest state before trying again.".into());
         }
+        // The file it names goes too.
+        let heard = dismiss || (forget && room.trouble.as_ref().is_some_and(|t| t.names_a_file()));
         room.control(action)?;
+        if heard {
+            room.trouble = None;
+        }
         room.expire(now());
         room.settle_team();
+        room.settle_work();
         let view = room.clone();
+        if heard {
+            // One file for all of them: said once.
+            for other in rooms.values_mut().filter(|r| r.trouble.is_some()) {
+                other.trouble = None;
+                other.changed();
+            }
+        }
         drop(rooms);
+        if heard {
+            self.4.dismiss_trouble();
+        }
+        if forget {
+            self.4.forget(ws);
+        }
         if remember {
             self.remember(ws);
         }
@@ -1149,6 +1303,10 @@ impl Hub {
             let Some(peer) = room.nodes.iter().find(|p| p.pty == pty) else {
                 continue;
             };
+            let peer = peer.clone();
+            if peer.provider == "Codex" {
+                room.entered(&peer.id, now());
+            }
             let mut changed = false;
             if room.standby.get(&peer.id).is_some_and(|s| s.started) {
                 room.standby.remove(&peer.id);
@@ -1171,6 +1329,27 @@ impl Hub {
             }
         }
         true
+    }
+
+    /// Whether this Claude chat is still in the conversation known here. Its
+    /// file can be half written, so a failed read is tried again, and then
+    /// refuses without a word on the chat: only another ID takes it out.
+    #[cfg(any(test, target_os = "macos"))]
+    fn still_in(&self, peer: &Peer, current: impl Fn() -> Option<String>) -> Result<()> {
+        let again = |n| {
+            if n > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(if cfg!(test) { 1 } else { 100 }));
+            }
+            current()
+        };
+        let Some(now_in) = (0..3).find_map(again) else {
+            return Err("Plyloft couldn’t read which conversation it is in, so it left it alone.".into());
+        };
+        if peer.thread.as_ref() != Some(&now_in) {
+            self.followed(&peer.pty, peer.account.as_deref(), Some(&now_in));
+            return Err("It went on to another conversation.".into());
+        }
+        Ok(())
     }
 
     pub(crate) fn followed(&self, pty: &str, account: Option<&str>, session: Option<&str>) {
@@ -1224,8 +1403,9 @@ impl Hub {
             self.remember(&ws);
         }
     }
-    /// Chats end with Plyloft from here on. The saved teams stay as they are.
+    /// Chats end with Plyloft from here on. What is saved stays as it is.
     pub(crate) fn quitting(&self) {
+        self.4.close(&self.0);
         self.1.close();
     }
     pub(crate) fn shutdown(&self) {

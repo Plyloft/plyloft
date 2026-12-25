@@ -34,3 +34,20 @@
 .ux-connect-restore-note {
   color: var(--muted);
 }
+/* Resume and Remove one above the other, as wide as each other. */
+.ux-connect-earlier-actions {
+  display: grid;
+  gap: var(--space-xs);
+}
+.ux-connect-earlier-actions > button {
+  width: 100%;
+  justify-content: center;
+}
+.ux-connect-earlier .ux-connect-team-task {
+  -webkit-line-clamp: 4;
+}
+.ux-connect-waking {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}

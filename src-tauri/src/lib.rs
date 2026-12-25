@@ -2329,6 +2329,8 @@ pub fn run() {
             inbox_questions::inbox_question_release,
             inbox_questions::inbox_questions_without_effect,
             connect::facts::connect_team_facts,
+            connect::waking::connect_wake_next,
+            connect::waking::connect_wake,
             connect::proposals::connect_cards_create,
             compare::compare_prepare_paste,
             plan_exchange::plan_exchange_start,
