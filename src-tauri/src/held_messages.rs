@@ -155,16 +155,53 @@ pub async fn held_messages_load(app: tauri::AppHandle) -> Result<Vec<HeldMessage
 }
 
 /// The projects whose cards hold something a Builder never heard: a message
-/// here, or the checks' result on a card. The Inbox names them at launch
+/// here, the checks' result or a review on a card. The Inbox names them at launch
 /// before the project is opened, so the window reads those boards then. The
 /// boards are only looked at: reading one settles it, which is its load's job.
 fn projects(dir: &Path, ids: &[String]) -> Vec<String> {
     let held = load(dir).unwrap_or_default();
     let owes = |id: &str| {
         std::fs::read(crate::kanban::boards_dir(dir).join(format!("{id}.json")))
-            .is_ok_and(|board| holds(&board, b"\"undeliveredChecks\""))
+            .is_ok_and(|board| holds(&board, b"\"undeliveredChecks\"") || owes_a_review(&board))
     };
     ids.iter().filter(|id| held.iter().any(|m| &m.workspace_id == *id) || owes(id)).cloned().collect()
+}
+
+/// 1.187.0: whether a card's Builder is still owed a review nobody sent, by
+/// the window's rule (`leftOverVerdicts.ts`). A Builder owed nothing has a
+/// `null` there, so the word alone says nothing.
+fn owes_a_review(board: &[u8]) -> bool {
+    use crate::kanban::{ShipStatus, UndeliveredVerdict};
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Board {
+        cards: Vec<Card>,
+    }
+    #[derive(Default, Deserialize)]
+    #[serde(default, rename_all = "camelCase")]
+    struct Card {
+        archived: bool,
+        ship_status: ShipStatus,
+        builder: Option<Builder>,
+    }
+    #[derive(Default, Deserialize)]
+    #[serde(default, rename_all = "camelCase")]
+    struct Builder {
+        pty_id: Option<String>,
+        started_at: i64,
+        undelivered_verdict: Option<UndeliveredVerdict>,
+        copied_verdict: Option<i64>,
+        discarded_verdict: Option<i64>,
+    }
+    if !holds(board, b"\"undeliveredVerdict\"") {
+        return false;
+    }
+    let cards = serde_json::from_slice::<Board>(board).unwrap_or_default().cards;
+    cards.iter().filter(|c| !c.archived && c.ship_status != ShipStatus::Shipped).filter_map(|c| c.builder.as_ref()).any(|b| {
+        let started = b.started_at > 0 || b.pty_id.is_some();
+        let at = b.undelivered_verdict.as_ref().map(|v| v.at);
+        started && at.is_some() && at != b.copied_verdict && at != b.discarded_verdict
+    })
 }
 
 fn holds(text: &[u8], word: &[u8]) -> bool {
@@ -270,8 +307,35 @@ mod tests {
         std::fs::write(boards.join("checks.json"), r#"{"cards":[{"builder":{"undeliveredChecks":{"at":1}}}]}"#).unwrap();
         std::fs::write(boards.join("quiet.json"), r#"{"cards":[]}"#).unwrap();
         save(dir.path(), vec![message("a")]).unwrap();
-        let ids = ["ws", "checks", "quiet", "never opened"].map(String::from);
-        assert_eq!(projects(dir.path(), &ids), ["ws", "checks"]);
+        // The Reviewer's findings (1.187.0), on boards as Plyloft writes them:
+        // a Builder that is owed nothing has a `null` there.
+        let review = |name: &str, change: fn(&mut crate::kanban::KanbanCard)| {
+            let mut card = crate::kanban::KanbanCard::new("c".into(), name.into(), "t".into(), None, crate::kanban::KanbanColumnId::InProgress);
+            let mut b: crate::kanban::BuilderState = serde_json::from_str(r#"{"vendor":"claude","ptyId":"p","startedAt":5,"snapshots":[]}"#).unwrap();
+            b.undelivered_verdict = Some(crate::kanban::UndeliveredVerdict { snapshot_n: 1, at: 9, ..Default::default() });
+            card.builder = Some(b);
+            change(&mut card);
+            crate::atomic::write_atomic_json(&boards.join(format!("{name}.json")), &serde_json::json!({ "cards": [card] })).unwrap();
+        };
+        review("findings", |_| {});
+        review("closed session", |c| c.builder.as_mut().unwrap().pty_id = None);
+        review("copied an earlier one", |c| c.builder.as_mut().unwrap().copied_verdict = Some(8));
+        review("delivered", |c| c.builder.as_mut().unwrap().undelivered_verdict = None);
+        review("copied", |c| c.builder.as_mut().unwrap().copied_verdict = Some(9));
+        review("discarded", |c| c.builder.as_mut().unwrap().discarded_verdict = Some(9));
+        review("shipped", |c| c.ship_status = crate::kanban::ShipStatus::Shipped);
+        review("archived", |c| c.archived = true);
+        review("never started", |c| {
+            let b = c.builder.as_mut().unwrap();
+            (b.pty_id, b.started_at) = (None, 0);
+        });
+        assert!(std::fs::read_to_string(boards.join("delivered.json")).unwrap().contains("\"undeliveredVerdict\": null"));
+        let ids = [
+            "ws", "checks", "quiet", "never opened", "findings", "closed session", "copied an earlier one",
+            "delivered", "copied", "discarded", "shipped", "archived", "never started",
+        ]
+        .map(String::from);
+        assert_eq!(projects(dir.path(), &ids), ["ws", "checks", "findings", "closed session", "copied an earlier one"]);
     }
 
     #[test]
