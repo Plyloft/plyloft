@@ -476,7 +476,8 @@ export function UpdatePromptView() {
         else void confirmQuit("update", { messagesSaid }).then((ok) => (ok ? flow.confirmInstall() : undefined));
       }}
       onWhenDone={() => {
-        if (state.kind === "confirming") messagesSaid = messagesNow().messages;
+        // Also after a Cancel: this press has seen what waits now.
+        messagesSaid = messagesNow().messages;
         flow.installWhenIdle();
       }}
       onRetry={() => void flow.retry()}
