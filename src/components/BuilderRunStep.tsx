@@ -2,7 +2,8 @@ import { useEffect, useId, useState } from "react";
 import { reviewerWords } from "../lib/words";
 import type { BuildLaneId, KanbanCard, WorktreeSetupRecord } from "../ipc";
 import { shipTargetOf } from "../lib/deliveryStage";
-import { takeWaitingMessage, useBuilder, waitingMessageOf } from "../store/builderStore";
+import { useBuilder, waitingMessageOf } from "../store/builderStore";
+import { takeDueMessage, useDueMessages } from "../store/dueMessages";
 import { useWorkspaces } from "../store/workspaceStore";
 import { CARD_TRUST_TILE_LINE, isCardFolder } from "../lib/copyWords";
 import { useSettings } from "../store/settingsStore";
@@ -232,6 +233,7 @@ export function BuilderRunStep({
   const sendVerdict = useBuilder((s) => s.sendVerdict);
   const ackVerdict = useBuilder((s) => s.ackVerdict);
   const owedVerdict = verdictOwed(builder, useBuilder((s) => s.verdictDelivery[card.id]), Boolean(card.prReview));
+  const due = useDueMessages(card);
   // The session this card has, attached here — the only one a verdict is
   // written into (`live` below is the same fact, after the early return).
   const liveSession = Boolean(builder?.ptyId) && rt?.ptyId === builder?.ptyId;
@@ -357,7 +359,8 @@ export function BuilderRunStep({
   // Mac walk 4: no Build done while the session asks a question — the
   // folder-trust question, or one in view — there is nothing to save yet.
   const asking = Boolean(cardWords?.asks) || liveState?.id === "question";
-  const waitingMessage = live ? waitingMessageOf(rt, owedVerdict && verdictNeedsSending(owedVerdict) && owedVerdict.delivery !== "copied" ? owedVerdict.message : null) : null;
+  const waitingMessage = live ? waitingMessageOf(rt, due.length > 0 ? due[0].text : owedVerdict && verdictNeedsSending(owedVerdict) && owedVerdict.delivery !== "copied" ? owedVerdict.message : null) : null;
+  const messagesWaiting = (rt?.pending.length ?? 0) + (live ? due.length : 0);
   const who = builder.vendor === "claude" ? "Claude" : "Codex";
   // Walk 2026-10-23: "builds on gpt-6-astra with high effort".
   const sessionModel = modelSentenceWords(builder.model);
@@ -434,9 +437,9 @@ export function BuilderRunStep({
         {!builder.bypass && builder.permissionMode === GUIDED_PERMISSION_MODE && (
           <span title={guidedSessionTitle(builder.vendor, false, shipTargetOf(card))}>{GUIDED_SESSION_WORDS}</span>
         )}
-        {rt && rt.pending.length > 0 && (
+        {messagesWaiting > 0 && (
           <span title="Delivered when the Builder is back at its prompt">
-            {rt.pending.length} message{rt.pending.length === 1 ? "" : "s"} waiting for its prompt
+            {messagesWaiting} message{messagesWaiting === 1 ? "" : "s"} waiting for its prompt
           </span>
         )}
       </p>
@@ -452,7 +455,7 @@ export function BuilderRunStep({
           {review && <ReviewAgainButton card={card} review={review} />}
         </p>
       )}
-      {waitingMessage && <WaitingMessage text={waitingMessage} take={() => takeWaitingMessage(ws, card.id, waitingMessage)} />}
+      {waitingMessage && <WaitingMessage text={waitingMessage} take={() => takeDueMessage(card, waitingMessage)} />}
       <OverlapWarnings workspaceId={ws} cardId={card.id} />
       <UnsentChecks card={card} />
       <UnsentMessages card={card} />

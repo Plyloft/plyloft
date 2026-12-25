@@ -16,6 +16,7 @@ import { builderChecksDelivered, builderChecksTyping } from "../lib/undeliveredI
 import { isBoxNotFree } from "../lib/writeAtFreeBox";
 import {
   ensureBuilderRuntime,
+  lookForWaiting,
   sessionForMessage,
   sessionTakesMessage,
   useBuilder,
@@ -25,7 +26,9 @@ import { useKanban } from "./kanbanStore";
 import { pushToast } from "./toastStore";
 import { checksOwedNow, checksSpokenFor, dropUnsent, lookForLeftOverChecks, resetLeftOverForTests, useUnsent } from "./unsentStore";
 
-type Sent = { runId: string; state: "sending" | "sent" | "failed"; tries: number; triedAt: number };
+/** `waits`: found that it can't go in yet; kept while it is tried again, so
+ *  what the card says of it doesn't come and go. */
+type Sent = { runId: string; state: "waiting" | "sending" | "sent" | "failed"; waits?: boolean; tries: number; triedAt: number };
 
 /** What happened to each card's owed result here, by card id. In memory. */
 export const useChecksDelivery = create<{ byCard: Record<string, Sent | undefined> }>(() => ({ byCard: {} }));
@@ -58,35 +61,52 @@ async function record(card: KanbanCard, runId: string, tries: number): Promise<v
   await useKanban.getState().loadFromDisk(card.workspaceId, true);
 }
 
+/** Each card's send under way. */
+const sending = new Map<string, Promise<boolean>>();
 /** Type it in, if the session takes it now. True once it is in. */
 async function send(card: KanbanCard, owed: ChecksOwed): Promise<boolean> {
-  const session = sessionForMessage(card.workspaceId, card.id);
-  if (!session?.idle) return false;
+  const under = sendOnce(card, owed);
+  sending.set(card.id, under);
+  try {
+    return await under;
+  } finally {
+    if (sending.get(card.id) === under) sending.delete(card.id);
+  }
+}
+
+async function sendOnce(card: KanbanCard, owed: ChecksOwed): Promise<boolean> {
   // In doubt from an earlier try: stays so, whatever this one does.
   const was = useChecksDelivery.getState().byCard[card.id];
   const failed = was?.runId === owed.runId && was.state === "failed" ? was : undefined;
   const doubt = owed.tried || failed !== undefined;
+  // Not now. One the person must send is on the card already.
+  const refused = () => {
+    const waits = !owed.ask && !failed && owedNow(card)?.runId === owed.runId;
+    const said = useChecksDelivery.getState().byCard[card.id];
+    if (waits && said?.state === "waiting" && said.runId === owed.runId) return false;
+    note(card.id, waits ? { runId: owed.runId, state: "waiting", waits, tries: 0, triedAt: Date.now() } : failed);
+    return false;
+  };
+  const session = sessionForMessage(card.workspaceId, card.id);
+  if (!session?.idle) return refused();
   let marking: Promise<void> = Promise.resolve();
   // On the card before the first key, as every other message.
   const typing = (on: boolean) =>
     doubt ? Promise.resolve() : (marking = marking.catch(() => {}).then(() => builderChecksTyping(card.workspaceId, card.id, owed.runId, on)));
   // Taken before the first wait: one at a time for each card.
-  note(card.id, { runId: owed.runId, state: "sending", tries: 0, triedAt: Date.now() });
+  note(card.id, { runId: owed.runId, state: "sending", waits: was?.runId === owed.runId && was.waits, tries: 0, triedAt: Date.now() });
   try {
     const takes = await sessionTakesMessage(card.id, session.ptyId);
     // The look took a moment: newer checks, newer work or a ship drop it.
     if (!takes || owedNow(card)?.runId !== owed.runId || sessionForMessage(card.workspaceId, card.id)?.ptyId !== session.ptyId) {
-      note(card.id, failed);
-      return false;
+      return refused();
     }
     await writePaste(session.ptyId, owed.message, typing);
   } catch (e) {
-    if (isBoxNotFree(e)) note(card.id, failed);
-    else {
-      // It may be there in part: never typed again by itself.
-      console.warn("builder: the checks result didn't go in", e);
-      note(card.id, { runId: owed.runId, state: "failed", tries: 0, triedAt: Date.now() });
-    }
+    if (isBoxNotFree(e)) return refused();
+    // It may be there in part: never typed again by itself.
+    console.warn("builder: the checks result didn't go in", e);
+    note(card.id, { runId: owed.runId, state: "failed", tries: 0, triedAt: Date.now() });
     return false;
   }
   dropUnsent((m) => m.sessionKey === card.id && m.origin === "checks-fix");
@@ -101,7 +121,7 @@ export async function stepChecksDelivery(card: KanbanCard, now = Date.now()): Pr
   // The person's own "send the failing checks" waits on the card for them.
   if (!owed || replaced.has(card.id) || checksSpokenFor(useUnsent.getState().list, card)) return;
   const was = useChecksDelivery.getState().byCard[card.id];
-  if (was?.runId === owed.runId) {
+  if (was?.runId === owed.runId && was.state !== "waiting") {
     if (was.state === "sent" && was.tries < RECORD_TRIES && now - was.triedAt >= TICK_MS) await record(card, owed.runId, was.tries);
     return;
   }
@@ -114,7 +134,7 @@ export async function stepChecksDelivery(card: KanbanCard, now = Date.now()): Pr
 export async function sendChecksResult(card: KanbanCard): Promise<void> {
   const owed = owedNow(card);
   const state = useChecksDelivery.getState().byCard[card.id];
-  if (!owed || (state?.runId === owed.runId && state.state !== "failed")) return;
+  if (!owed || (state?.runId === owed.runId && (state.state === "sending" || state.state === "sent"))) return;
   ensureBuilderRuntime(card);
   if (await send(card, owed)) return;
   if (useChecksDelivery.getState().byCard[card.id]?.state === "failed") {
@@ -162,9 +182,42 @@ export async function insteadOfChecksResult<T extends string>(card: KanbanCard, 
   }
 }
 
+/** This run's result was found not to go in yet, and waits for the prompt. */
+export function checksResultWaits(cardId: string, runId: string): boolean {
+  const sent = useChecksDelivery.getState().byCard[cardId];
+  return sent?.runId === runId && sent.waits === true && !replaced.has(cardId);
+}
+
+/** The person copied `text` to send it themselves. False: it isn't the result
+ *  that waits. */
+export async function takeChecksResult(card: KanbanCard, text: string): Promise<boolean> {
+  while (sending.has(card.id)) await sending.get(card.id);
+  const owed = owedNow(card);
+  if (!owed || owed.message !== text || !checksResultWaits(card.id, owed.runId)) return false;
+  // Not typed too while the card is told.
+  note(card.id, { runId: owed.runId, state: "failed", tries: 0, triedAt: Date.now() });
+  await discardChecksResult(card, owed.runId);
+  return true;
+}
+
+/** When each card's session was last looked at for what waits there. */
+const lookedAt = new Map<string, number>();
+
+/** One card: what it owes goes in, or the look at its session finds why not. */
+export async function stepCard(card: KanbanCard): Promise<void> {
+  if (card.builder?.undeliveredChecks) await stepChecksDelivery(card);
+  const c = cardNow(card.workspaceId, card.id);
+  if (!c?.builder?.ptyId || !(c.builder.undeliveredChecks || c.builder.undeliveredVerdict)) return;
+  // A free prompt is looked at by the send itself.
+  const session = sessionForMessage(c.workspaceId, c.id);
+  if (!session || session.idle || Date.now() - (lookedAt.get(c.id) ?? 0) < TICK_MS) return;
+  lookedAt.set(c.id, Date.now());
+  await lookForWaiting(c.id, session.ptyId);
+}
+
 function stepAll(): void {
   for (const board of Object.values(useKanban.getState().byWorkspace)) {
-    for (const card of board?.cards ?? []) if (card.builder?.undeliveredChecks) void stepChecksDelivery(card);
+    for (const card of board?.cards ?? []) if (card.builder?.undeliveredChecks || card.builder?.undeliveredVerdict) void stepCard(card);
   }
 }
 
@@ -194,6 +247,7 @@ export function startChecksDelivery(): void {
 /** Tests only. */
 export function resetChecksDeliveryForTests(): void {
   replaced.clear();
+  lookedAt.clear();
   resetLeftOverForTests();
   useChecksDelivery.setState({ byCard: {} });
 }

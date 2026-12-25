@@ -19,7 +19,7 @@ import {
   isBuilderObserved,
   useBuilder,
 } from "./builderStore";
-import { messagesNow } from "./unsentStore";
+import { messagesNow } from "./dueMessages";
 import { useAgents } from "./agentStore";
 import { useKanban } from "./kanbanStore";
 import { useSwarms } from "./swarmStore";
