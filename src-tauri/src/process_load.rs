@@ -11,13 +11,17 @@
 //! their session on proof only: seen under it before and still the same
 //! process, or in a process group or terminal session where such a one still
 //! runs. The system gives no new process the number of a group that has
-//! members, so the number can't mean another one.
+//! members, so the number can't mean another one. Or started by one seen
+//! under it, which the system remembers after that one ended
+//! (`Processes::origin`).
 //!
-//! **What escapes:** a process that detached into a group of its own before
-//! the first look at it, what an ended detached one used since the last look,
-//! and programs run as another user, until they end.
+//! **What escapes:** a server whose starter came and went between two looks
+//! (`pg_ctl`). When the system says it started in Plyloft it is counted apart
+//! ([`Strays`]), never as another program and never as a session's. What an
+//! ended detached one used since the last look is lost, and programs run as
+//! another user count when they end.
 
-use crate::process_table::{Listed, Processes, Usage};
+use crate::process_table::{Listed, Processes, Usage, THE_SYSTEM};
 use std::collections::{HashMap, HashSet};
 
 /// The processes at one look.
@@ -51,6 +55,19 @@ impl Table {
 struct Seen {
     usage: Usage,
     ppid: u32,
+    /// `Origin::id`; 0 when not known.
+    id: u64,
+}
+
+/// One of another user: its time can't be read.
+#[derive(Debug, Clone, Copy)]
+struct Unread {
+    ppid: u32,
+    /// How long it ran up to the last look, all of it uncounted: what comes
+    /// back when it ends is older than this look by one core of that at most.
+    /// None for one born since the look before it was first seen: nothing
+    /// comes back that is old.
+    ran: u64,
 }
 
 /// One program of a session: all the processes with its name.
@@ -76,8 +93,11 @@ pub struct Tree {
     root: Option<(u32, u64)>,
     seen: HashMap<u32, Seen>,
     /// Those of another user, with their parent: their time can't be read.
-    unread: HashMap<u32, u32>,
+    unread: HashMap<u32, Unread>,
     job: Option<u64>,
+    /// Counted by parents while the Job Object couldn't be read: the job
+    /// holds it too.
+    without_job: u64,
 }
 
 /// Why a process belongs to the session.
@@ -89,6 +109,8 @@ enum Joins {
     Known,
     /// Its parent does, or its group.
     Under,
+    /// Plyloft's own process, for Plyloft's own part.
+    Plyloft,
 }
 
 /// What the look is taken with.
@@ -103,6 +125,14 @@ pub struct Around<'a, S: Processes> {
     pub own_groups: &'a [u32],
     /// Plyloft itself.
     pub own_pid: u32,
+    /// Nanoseconds since the last look; 0 when not known.
+    pub since: u64,
+}
+
+impl<S: Processes> Around<'_, S> {
+    fn is_new(&self, pid: u32) -> bool {
+        self.before.is_some_and(|before| !before.contains(&pid))
+    }
 }
 
 impl Tree {
@@ -114,7 +144,7 @@ impl Tree {
         }
         let job = around.system.job(root);
         let mut now: HashMap<u32, Seen> = HashMap::new();
-        let mut unread: HashMap<u32, u32> = HashMap::new();
+        let mut unread: HashMap<u32, Unread> = HashMap::new();
         match &job {
             Some((pids, _)) => {
                 for &pid in pids {
@@ -124,8 +154,40 @@ impl Tree {
             None => self.gather(root, around, claimed, &mut now, &mut unread),
         }
         claimed.extend(now.keys());
+        let mut look = self.count(now, unread, around);
+        match job {
+            Some((_, total)) => {
+                look.work = match self.job {
+                    Some(last) => total.saturating_sub(last).saturating_sub(self.without_job),
+                    None if around.is_new(root) => total,
+                    None => 0,
+                };
+                self.job = Some(total);
+                self.without_job = 0;
+            }
+            None => self.without_job = self.without_job.saturating_add(look.work),
+        }
+        Some(look)
+    }
 
-        let is_new = |pid: u32| around.before.is_some_and(|before| !before.contains(&pid));
+    /// `tops` and all under them, whoever they belong to, without what a
+    /// session has.
+    fn look_under<S: Processes>(&mut self, tops: &[(u32, Joins)], around: &Around<S>, claimed: &HashSet<u32>) -> Look {
+        let mut now = HashMap::new();
+        let mut unread = HashMap::new();
+        for &(pid, how) in tops {
+            if self.add(pid, how, around, &mut now, &mut unread) {
+                self.below(pid, around, claimed, &mut now, &mut unread);
+            }
+        }
+        // The time of ended sessions, which had their own figures.
+        if let Some(plyloft) = now.get_mut(&around.own_pid) {
+            plyloft.usage.reaped = 0;
+        }
+        self.count(now, unread, around)
+    }
+
+    fn count<S: Processes>(&mut self, now: HashMap<u32, Seen>, unread: HashMap<u32, Unread>, around: &Around<S>) -> Look {
         let mut owed = self.already_counted(&now, &unread);
         let mut programs: HashMap<String, Program> = HashMap::new();
         let mut look = Look::default();
@@ -136,7 +198,7 @@ impl Tree {
                     seen.usage.reaped.saturating_sub(last.usage.reaped),
                 ),
                 Some(_) => (seen.usage.own, seen.usage.reaped),
-                None if is_new(pid) => (seen.usage.own, seen.usage.reaped),
+                None if around.is_new(pid) => (seen.usage.own, seen.usage.reaped),
                 None => (0, 0),
             };
             let work = own + reaped.saturating_sub(owed.remove(&pid).unwrap_or(0));
@@ -148,18 +210,10 @@ impl Tree {
                 program.memory += seen.usage.memory;
             }
         }
-        if let Some((_, total)) = job {
-            look.work = match self.job {
-                Some(last) => total.saturating_sub(last),
-                None if is_new(root) => total,
-                None => 0,
-            };
-            self.job = Some(total);
-        }
         look.programs = programs.into_values().collect();
         self.seen = now;
         self.unread = unread;
-        Some(look)
+        look
     }
 
     fn add<S: Processes>(
@@ -168,15 +222,21 @@ impl Tree {
         how: Joins,
         around: &Around<S>,
         now: &mut HashMap<u32, Seen>,
-        unread: &mut HashMap<u32, u32>,
+        unread: &mut HashMap<u32, Unread>,
     ) -> bool {
         let Some(listed) = around.table.get(pid) else { return false };
-        if pid == around.own_pid || now.contains_key(&pid) || unread.contains_key(&pid) {
+        if (pid == around.own_pid && how != Joins::Plyloft) || now.contains_key(&pid) || unread.contains_key(&pid) {
             return false;
         }
         let Some(usage) = around.system.usage(pid) else {
             if how != Joins::Known {
-                unread.insert(pid, listed.ppid);
+                let ran = match self.unread.get(&pid) {
+                    Some(last) => last.ran.saturating_add(around.since),
+                    None if around.is_new(pid) => 0,
+                    // Older than the first look: nobody knows.
+                    None => u64::MAX,
+                };
+                unread.insert(pid, Unread { ppid: listed.ppid, ran });
             }
             return how != Joins::Known;
         };
@@ -187,7 +247,9 @@ impl Tree {
         if how != Joins::Job && now.get(&listed.ppid).is_some_and(|parent| parent.usage.born > usage.born) {
             return false;
         }
-        now.insert(pid, Seen { usage, ppid: listed.ppid });
+        let id = self.seen.get(&pid).filter(|last| last.usage.born == usage.born).map(|last| last.id);
+        let id = id.unwrap_or_else(|| around.system.origin(pid).map_or(0, |origin| origin.id));
+        now.insert(pid, Seen { usage, ppid: listed.ppid, id });
         true
     }
 
@@ -197,14 +259,14 @@ impl Tree {
         around: &Around<S>,
         claimed: &HashSet<u32>,
         now: &mut HashMap<u32, Seen>,
-        unread: &mut HashMap<u32, u32>,
+        unread: &mut HashMap<u32, Unread>,
     ) {
         self.add(root, Joins::Under, around, now, unread);
-        self.below(root, around, now, unread);
+        self.below(root, around, claimed, now, unread);
         let known: Vec<u32> = self.seen.keys().copied().filter(|pid| !claimed.contains(pid)).collect();
         for pid in known {
             if self.add(pid, Joins::Known, around, now, unread) {
-                self.below(pid, around, now, unread);
+                self.below(pid, around, claimed, now, unread);
             }
         }
         let proof = |group: u32| group != 0 && !around.own_groups.contains(&group);
@@ -214,17 +276,20 @@ impl Tree {
             groups.extend(around.table.get(*pid).map(|p| p.group).filter(|g| proof(*g)));
             sessions.extend(Some(around.system.session(*pid)).filter(|s| proof(*s)));
         }
-        if groups.is_empty() && sessions.is_empty() {
-            return;
-        }
+        // Of the last look too: a parent that ended since was running then,
+        // or its child would have been seen under it.
+        let ids: HashSet<u64> = self.seen.values().chain(now.values()).map(|p| p.id).filter(|id| *id > THE_SYSTEM).collect();
+        let started_by_one = |pid: u32| {
+            around.is_new(pid) && around.system.origin(pid).is_some_and(|origin| ids.contains(&origin.parent))
+        };
         for p in around.table.all.iter().filter(|p| p.ppid == 1 && p.mine) {
             if now.contains_key(&p.pid) || claimed.contains(&p.pid) {
                 continue;
             }
-            if (groups.contains(&p.group) || sessions.contains(&around.system.session(p.pid)))
+            if (groups.contains(&p.group) || sessions.contains(&around.system.session(p.pid)) || started_by_one(p.pid))
                 && self.add(p.pid, Joins::Under, around, now, unread)
             {
-                self.below(p.pid, around, now, unread);
+                self.below(p.pid, around, claimed, now, unread);
             }
         }
     }
@@ -233,13 +298,14 @@ impl Tree {
         &self,
         top: u32,
         around: &Around<S>,
+        claimed: &HashSet<u32>,
         now: &mut HashMap<u32, Seen>,
-        unread: &mut HashMap<u32, u32>,
+        unread: &mut HashMap<u32, Unread>,
     ) {
         let mut next = vec![top];
         while let Some(pid) = next.pop() {
             for &child in around.table.children.get(&pid).into_iter().flatten() {
-                if self.add(child, Joins::Under, around, now, unread) {
+                if !claimed.contains(&child) && self.add(child, Joins::Under, around, now, unread) {
                     next.push(child);
                 }
             }
@@ -248,8 +314,8 @@ impl Tree {
 
     /// Ended since the last look: what each used up to then was counted, and
     /// comes back in the time of the nearest one above it that still runs.
-    /// Of an unread one nothing is known, so what comes back isn't counted.
-    fn already_counted(&self, now: &HashMap<u32, Seen>, unread: &HashMap<u32, u32>) -> HashMap<u32, u64> {
+    /// Of an unread one what may be old is taken off ([`Unread::ran`]).
+    fn already_counted(&self, now: &HashMap<u32, Seen>, unread: &HashMap<u32, Unread>) -> HashMap<u32, u64> {
         let runs = |pid: u32| match (now.get(&pid), self.seen.get(&pid)) {
             (Some(now), Some(last)) => now.usage.born == last.usage.born,
             _ => false,
@@ -259,7 +325,7 @@ impl Tree {
                 if runs(ppid) {
                     return Some(ppid);
                 }
-                ppid = self.seen.get(&ppid).map(|p| p.ppid).or_else(|| self.unread.get(&ppid).copied())?;
+                ppid = self.seen.get(&ppid).map(|p| p.ppid).or_else(|| self.unread.get(&ppid).map(|p| p.ppid))?;
             }
             None
         };
@@ -272,14 +338,60 @@ impl Tree {
                 }
             }
         }
-        for (pid, ppid) in &self.unread {
+        for (pid, last) in &self.unread {
             if !unread.contains_key(pid) {
-                if let Some(heir) = above(*ppid) {
-                    owed.insert(heir, u64::MAX);
+                if let Some(heir) = above(last.ppid) {
+                    let sum = owed.entry(heir).or_default();
+                    *sum = sum.saturating_add(last.ran);
                 }
             }
         }
         owed
+    }
+}
+
+/// Who a process left with the system as its parent comes from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stray {
+    /// It started in Plyloft; from which session nobody knows any more.
+    Unplaced,
+    /// A helper the system runs for Plyloft: its window's, on a Mac.
+    Helper,
+    Stranger,
+}
+
+/// What no session has: Plyloft's own part, and what started in it without a
+/// session that can be named.
+#[derive(Default)]
+pub struct Strays {
+    /// Asked once for each process: it never changes.
+    known: HashMap<u32, Stray>,
+    unplaced: Tree,
+    plyloft: Tree,
+}
+
+impl Strays {
+    /// After every session's look: (Plyloft's own, not known whose).
+    pub fn look<S: Processes>(&mut self, around: &Around<S>, claimed: &HashSet<u32>) -> (Look, Look) {
+        self.known.retain(|pid, _| around.table.get(*pid).is_some_and(|p| p.ppid == 1));
+        let mut unplaced = Vec::new();
+        let mut plyloft = vec![(around.own_pid, Joins::Plyloft)];
+        for p in around.table.all.iter().filter(|p| p.ppid == 1 && p.mine && p.pid != around.own_pid) {
+            let stray = *self.known.entry(p.pid).or_insert_with(|| {
+                match (around.system.ours(p.pid), around.system.origin(p.pid)) {
+                    (Some(true), Some(origin)) if origin.parent == THE_SYSTEM => Stray::Helper,
+                    (Some(true), Some(_)) => Stray::Unplaced,
+                    _ => Stray::Stranger,
+                }
+            });
+            match stray {
+                _ if claimed.contains(&p.pid) => {}
+                Stray::Unplaced => unplaced.push((p.pid, Joins::Under)),
+                Stray::Helper => plyloft.push((p.pid, Joins::Under)),
+                Stray::Stranger => {}
+            }
+        }
+        (self.plyloft.look_under(&plyloft, around, claimed), self.unplaced.look_under(&unplaced, around, claimed))
     }
 }
 

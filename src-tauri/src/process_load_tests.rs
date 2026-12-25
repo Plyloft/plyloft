@@ -1,4 +1,5 @@
 use super::*;
+use crate::process_table::Origin;
 use std::cell::RefCell;
 
 const S: u64 = 1_000_000_000;
@@ -7,6 +8,10 @@ const S: u64 = 1_000_000_000;
 struct Fake {
     procs: RefCell<HashMap<u32, (Listed, Option<Usage>, u32, &'static str)>>,
     job: Option<(Vec<u32>, u64)>,
+    /// Who started each, by pid; the ids are the pids and 1 is the system.
+    from: HashMap<u32, u32>,
+    /// `None`: the system doesn't say who answers for a process.
+    ours: Option<HashSet<u32>>,
 }
 
 impl Processes for Fake {
@@ -25,18 +30,27 @@ impl Processes for Fake {
     fn job(&self, _root: u32) -> Option<(Vec<u32>, u64)> {
         self.job.clone()
     }
+    fn origin(&self, pid: u32) -> Option<Origin> {
+        Some(Origin { id: pid.into(), parent: (*self.from.get(&pid)?).into() })
+    }
+    fn ours(&self, pid: u32) -> Option<bool> {
+        self.ours.as_ref().map(|ours| ours.contains(&pid))
+    }
 }
 
 /// Plyloft is 10, its own group and session 10; the session's root 100.
 struct Scene {
     fake: Fake,
     tree: Tree,
+    strays: Strays,
+    /// Plyloft's own part and the unplaced one, at the last look.
+    apart: (Look, Look),
     before: Option<HashSet<u32>>,
 }
 
 impl Scene {
     fn new() -> Self {
-        let mut s = Self { fake: Fake::default(), tree: Tree::default(), before: None };
+        let mut s = Self { fake: Fake::default(), tree: Tree::default(), strays: Strays::default(), apart: Default::default(), before: None };
         s.put(10, 1, 10, 10, "plyloft", 1, 0, 0);
         s.put(100, 10, 100, 100, "claude", 5, S, 0);
         s
@@ -60,8 +74,10 @@ impl Scene {
     }
     fn look(&mut self) -> Option<Look> {
         let table = Table::of(self.fake.list());
-        let around = Around { system: &self.fake, table: &table, before: self.before.as_ref(), own_groups: &[0, 1, 10], own_pid: 10 };
-        let look = self.tree.look(100, &around, &mut HashSet::new());
+        let around = Around { system: &self.fake, table: &table, before: self.before.as_ref(), own_groups: &[0, 1, 10], own_pid: 10, since: 5 * S };
+        let mut claimed = HashSet::new();
+        let look = self.tree.look(100, &around, &mut claimed);
+        self.apart = self.strays.look(&around, &claimed);
         self.before = Some(table.pids());
         look
     }
@@ -112,8 +128,39 @@ fn a_seen_child_that_ends_is_not_counted_twice() {
     assert_eq!(s.look().unwrap().work, S);
 }
 
+/// `ps` and `top` run as another user: their own time can't be read.
+fn unreadable(s: &mut Scene, pid: u32, name: &'static str) {
+    s.put(pid, 100, 100, 100, name, 6, 0, 0);
+    s.fake.procs.borrow_mut().get_mut(&pid).unwrap().1 = None;
+}
+
 #[test]
-fn a_process_of_another_user_never_comes_back_as_a_peak() {
+fn a_ps_seen_by_one_look_takes_nothing_from_the_others() {
+    let mut s = Scene::new();
+    s.look();
+    unreadable(&mut s, 101, "ps");
+    s.look();
+    s.end(101);
+    // The tests that came and went beside it, and its own hundredths.
+    s.used(100, 0, 6 * S);
+    assert_eq!(s.look().unwrap().work, 6 * S);
+}
+
+#[test]
+fn one_that_ran_for_long_takes_what_it_may_have_used_and_no_more() {
+    let mut s = Scene::new();
+    s.look();
+    unreadable(&mut s, 101, "top");
+    s.look();
+    s.look();
+    s.look();
+    s.end(101);
+    s.used(100, 0, 24 * S);
+    assert_eq!(s.look().unwrap().work, 14 * S, "one core for the 10 s it was there before");
+}
+
+#[test]
+fn one_older_than_plyloft_never_comes_back_as_a_peak() {
     let mut s = Scene::new();
     s.put(101, 100, 101, 101, "sudo", 6, 0, 0);
     s.fake.procs.borrow_mut().get_mut(&101).unwrap().1 = None;
@@ -124,6 +171,24 @@ fn a_process_of_another_user_never_comes_back_as_a_peak() {
     s.end(101);
     s.used(100, S, 600 * S);
     assert_eq!(s.look().unwrap().work, S);
+}
+
+/// Windows: the Job Object can't be read once, and can at the next look.
+#[test]
+fn a_job_that_failed_once_counts_no_interval_twice() {
+    let mut s = Scene::new();
+    s.put(101, 100, 0, 0, "node", 6, 0, 0);
+    s.fake.job = Some((vec![100, 101], 40 * S));
+    s.look();
+    s.fake.job = None;
+    s.used(101, 5 * S, 0);
+    assert_eq!(s.look().unwrap().work, 5 * S);
+    // 5 s each, and 1 s of children nobody saw.
+    s.fake.job = Some((vec![100, 101], 51 * S));
+    s.used(101, 5 * S, 0);
+    assert_eq!(s.look().unwrap().work, 6 * S);
+    s.fake.job = Some((vec![100, 101], 53 * S));
+    assert_eq!(s.look().unwrap().work, 2 * S);
 }
 
 #[test]
@@ -152,6 +217,57 @@ fn a_detached_one_stays_only_on_proof() {
     s.put(105, 1, 105, 101, "later", 9, S, 0);
     assert_eq!(s.look().unwrap().work, 0);
     assert!(!s.has(105));
+}
+
+#[test]
+fn a_server_whose_starter_was_seen_is_the_sessions() {
+    let mut s = Scene::new();
+    s.fake.ours = Some(HashSet::from([300]));
+    s.fake.from = HashMap::from([(100, 10), (101, 100), (300, 101)]);
+    s.put(101, 100, 101, 101, "pytest", 6, 0, 0);
+    s.look();
+    // Between two looks it started a server and ended.
+    s.end(101);
+    s.put(300, 1, 300, 300, "postgres", 8, 4 * S, 0);
+    assert_eq!(s.look().unwrap().work, 4 * S);
+    assert!(s.has(300));
+    assert_eq!(s.apart.1, Look::default());
+}
+
+/// `pg_ctl`: a double fork, a session of its own, the starter gone unseen.
+#[test]
+fn a_server_whose_starter_nobody_saw_is_counted_apart() {
+    let mut s = Scene::new();
+    s.fake.ours = Some(HashSet::from([300, 400]));
+    // 299 came and went. 400 is the window's helper, 500 another app's.
+    s.fake.from = HashMap::from([(100, 10), (300, 299), (301, 300), (400, 1), (500, 1)]);
+    s.put(400, 1, 400, 400, "com.apple.WebKit.WebContent", 2, 0, 0);
+    s.put(500, 1, 500, 500, "firefox", 2, 0, 0);
+    s.look();
+    s.put(300, 1, 300, 300, "postgres", 8, 4 * S, 0);
+    s.put(301, 300, 301, 301, "psql", 8, S, 0);
+    s.used(400, 2 * S, 0);
+    s.used(500, 3 * S, 0);
+    // Ended sessions come back in Plyloft's own children's time.
+    s.used(10, S, 60 * S);
+    assert_eq!(s.look().unwrap().work, 0);
+    assert_eq!((s.apart.0.work, s.apart.1.work), (3 * S, 5 * S));
+    s.used(300, S, 3 * S);
+    s.look();
+    assert_eq!((s.apart.0.work, s.apart.1.work), (0, 4 * S), "with what it waited for");
+}
+
+#[test]
+fn without_the_systems_word_a_stranger_stays_one() {
+    for ours in [None, Some(HashSet::new())] {
+        let mut s = Scene::new();
+        s.fake.ours = ours;
+        s.fake.from = HashMap::from([(100, 10), (300, 299)]);
+        s.look();
+        s.put(300, 1, 300, 300, "postgres", 8, 4 * S, 0);
+        s.look();
+        assert_eq!(s.apart.1, Look::default());
+    }
 }
 
 #[test]
@@ -213,7 +329,7 @@ fn real_short_lived_and_detached_processes_are_counted() {
     let mut tree = Tree::default();
     let mut look = |before: Option<&HashSet<u32>>, tree: &mut Tree| {
         let table = Table::of(system.list());
-        let around = Around { system: &system, table: &table, before, own_groups: &own, own_pid: std::process::id() };
+        let around = Around { system: &system, table: &table, before, own_groups: &own, own_pid: std::process::id(), since: 0 };
         let look = tree.look(root, &around, &mut HashSet::new());
         (look, table.pids())
     };

@@ -7,12 +7,18 @@
 //   node scripts/perf/load.mjs steady   [--cores 3] [--seconds 120]
 //   node scripts/perf/load.mjs short    [--cores 2] [--seconds 120]
 //   node scripts/perf/load.mjs detached [--seconds 120]
+//   node scripts/perf/load.mjs server   [--seconds 120]
+//   node scripts/perf/load.mjs servers  [--seconds 120]
+//   node scripts/perf/load.mjs beside-ps [--seconds 120]
 //   node scripts/perf/load.mjs memory   [--mb 1500] [--seconds 120]
 //
 // steady: that many processes, each one core. short: processes that live
 // about a tenth of a second, that many at a time: a look every few seconds
 // sees almost none of them. detached: one busy process in a session of its
-// own, whose parent ends after 20 seconds. memory: one that holds it, idle.
+// own, whose parent ends after 20 seconds. server: as `pg_ctl` starts one, so
+// its parent is gone in 0.3 seconds and no look sees it. servers: one of those
+// every 4 seconds, each busy for 4. beside-ps: short work with `ps` and `top`,
+// which run as another user, always beside it. memory: one that holds it, idle.
 //
 // The walk (Plyloft Test, three shell tiles; figures from `app_perf` with
 // action `load`, and on screen):
@@ -30,7 +36,13 @@
 //      run step 1: after a minute the line "The computer is busy" is under
 //      Computer CPU with A's name; a press opens A. Write 80: it stays. Write
 //      20: it goes in about half a minute. Write 100 with nothing running:
-//      the line says other programs, and can't be pressed.
+//      the line says "Your sessions, as far as Plyloft can see", and can't be
+//      pressed. Run step 1 again and close A: the line goes at once, and for a
+//      minute nothing takes its place.
+//      Then `server` in B: the line and the list say "Started in Plyloft,
+//      session not known", about 1 core, node. Start the app with `open`, not
+//      from a terminal: macOS holds the terminal answerable otherwise, and the
+//      row isn't there.
 //   6. Quit with a load running: nothing of steady or short is left.
 //   7. app_perf load, `cost`: averagePercentOfACore under 0.5.
 import { spawn } from "node:child_process";
@@ -45,9 +57,9 @@ const option = (name, fallback) => {
 const cores = option("cores", kind === "short" ? 2 : 3);
 const seconds = option("seconds", 120);
 const mb = option("mb", 1500);
-const known = ["steady", "short", "detached", "memory", "burn", "leave", "detached-kept"].includes(kind);
+const known = ["steady", "short", "detached", "memory", "burn", "leave", "detached-kept", "server", "servers", "starter", "beside-ps"].includes(kind);
 if (!known || !(cores >= 1 && cores <= 32) || !(seconds > 0 && seconds <= 900) || !(mb >= 1 && mb <= 8000)) {
-  console.error("usage: load.mjs steady|short|detached|memory [--cores 1-32] [--seconds 1-900] [--mb 1-8000]");
+  console.error("usage: load.mjs steady|short|detached|server|servers|beside-ps|memory [--cores 1-32] [--seconds 1-900] [--mb 1-8000]");
   process.exit(2);
 }
 const until = Date.now() + seconds * 1000;
@@ -69,6 +81,27 @@ if (kind === "burn") {
   // For the Rust test: as `detached` in a tile, whose shell stays.
   again("leave", seconds);
   setTimeout(() => {}, seconds * 1000);
+} else if (kind === "starter") {
+  again("burn", seconds, { detached: true }).unref();
+  setTimeout(() => process.exit(0), 300);
+} else if (kind === "server") {
+  again("starter", seconds);
+  setTimeout(() => {}, seconds * 1000);
+} else if (kind === "servers") {
+  const next = () => {
+    if (Date.now() >= until) return;
+    again("starter", 4);
+    setTimeout(next, 4000);
+  };
+  next();
+} else if (kind === "beside-ps") {
+  const loop = (start) => {
+    const next = () => Date.now() < until && start().on("exit", next);
+    next();
+  };
+  loop(() => again("burn", 0.3));
+  loop(() => spawn("/bin/ps", ["-axo", "pid,args"], { stdio: "ignore" }));
+  loop(() => spawn("/usr/bin/top", ["-l", "2", "-s", "2", "-n", "0"], { stdio: "ignore" }));
 } else if (kind === "leave") {
   again("burn", seconds, { detached: true }).unref();
   setTimeout(() => process.exit(0), 20_000);

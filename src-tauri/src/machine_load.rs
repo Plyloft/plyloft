@@ -12,7 +12,7 @@
 //! never logged, never written to disk.
 
 use crate::machine_cpu::{percent, Ticks};
-use crate::process_load::{Around, Program, Table, Tree};
+use crate::process_load::{Around, Look, Program, Strays, Table, Tree};
 use crate::process_table::{self, Processes};
 use crate::watchdog::os_clock;
 use parking_lot::Mutex;
@@ -52,6 +52,14 @@ const STILL_OURS: f64 = 0.10;
 /// Another session takes the first one's place when it uses half as much
 /// again, so two alike don't change places at every look.
 const CLEARLY_MORE: f64 = 1.5;
+/// A session is named only from one core and a tenth of the computer: under
+/// that, ending it would free nothing the person would notice. One already
+/// named stays down to three quarters of it.
+const WORTH_NAMING: f64 = 1.0;
+const WORTH_NAMING_OF_ALL: f64 = 0.10;
+const STILL_WORTH: f64 = 0.75;
+/// Older figures say nothing of now. The slowest pace is half of it.
+const TOO_OLD: u64 = 60_000;
 
 /// A process Plyloft started for a session, a card's checks or its own work.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -78,6 +86,30 @@ pub struct SessionLoad {
     pub programs: Vec<String>,
 }
 
+/// What a busy computer is said to be busy with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Says {
+    /// `heaviest`.
+    Session,
+    /// The sessions, none of which stands out.
+    Together,
+    /// What started in Plyloft, from a session nobody can name.
+    Unplaced,
+    /// Little of it is seen in the sessions. Never "not your sessions": a
+    /// server that left its session can be hidden in the rest.
+    Others,
+}
+
+/// A part of the load that is no session's.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Part {
+    pub cores: Option<f64>,
+    pub memory_bytes: u64,
+    pub programs: Vec<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MachineLoad {
@@ -87,11 +119,17 @@ pub struct MachineLoad {
     pub busy_cores: Option<f64>,
     /// It has been for a minute.
     pub busy: bool,
-    /// While it is busy, the session that weighs most; `None` when the load
-    /// isn't from Plyloft's sessions.
+    /// While it is.
+    pub says: Option<Says>,
+    /// With [`Says::Session`], which.
     pub heaviest: Option<String>,
+    /// Sessions run, and there is no figure of now yet.
+    pub reading: bool,
     /// The heaviest first.
     pub sessions: Vec<SessionLoad>,
+    /// Plyloft's own window and work.
+    pub plyloft: Option<Part>,
+    pub unplaced: Option<Part>,
 }
 
 /// A figure that only grows, at each look.
@@ -117,13 +155,37 @@ impl<T: Copy> Track<T> {
     }
 }
 
-struct Session {
-    root: Root,
-    tree: Tree,
+/// What a session, or a part that is none's, uses.
+struct Use {
     work: Track<u64>,
     total: u64,
     memory: u64,
     programs: Vec<String>,
+}
+
+impl Use {
+    fn new() -> Self {
+        Self { work: Track::new(), total: 0, memory: 0, programs: Vec::new() }
+    }
+
+    /// `most`: what the whole computer can do in `over` ns.
+    fn add(&mut self, look: Look, awake: u64, previous: Option<u64>, over: u64, most: u64) {
+        // New since the last look: its time starts there.
+        if let (true, Some(previous)) = (self.work.0.is_empty() && look.work > 0, previous) {
+            self.work.push(previous, self.total);
+        }
+        // More than the computer can do is a counter's mistake.
+        self.total += look.work.min(most);
+        self.work.push(awake, self.total);
+        self.memory = look.memory;
+        self.programs = heaviest(look.programs, over);
+    }
+}
+
+struct Session {
+    root: Root,
+    tree: Tree,
+    uses: Use,
 }
 
 /// The three names worth saying: what computes, then what fills memory.
@@ -145,8 +207,12 @@ pub struct Watch<S: Processes> {
     logical: usize,
     own_groups: Vec<u32>,
     sessions: HashMap<String, Session>,
+    strays: Strays,
+    /// Plyloft's own part and the unplaced one, while a session runs.
+    parts: Option<(Use, Use)>,
     machine: Track<Ticks>,
     busy: bool,
+    says: Option<Says>,
     heaviest: Option<String>,
     before: Option<HashSet<u32>>,
     /// The two clocks at the last look (`watchdog::os_clock`): neither
@@ -163,8 +229,11 @@ impl<S: Processes> Watch<S> {
             logical,
             own_groups,
             sessions: HashMap::new(),
+            strays: Strays::default(),
+            parts: None,
             machine: Track::new(),
             busy: false,
+            says: None,
             heaviest: None,
             before: None,
             last: None,
@@ -178,20 +247,39 @@ impl<S: Processes> Watch<S> {
         // The computer slept: what was measured across it says nothing.
         let slept = last.is_some_and(|(a, t)| total.saturating_sub(t).abs_diff(awake.saturating_sub(a)) > 250);
         if slept {
-            self.machine = Track::new();
-            self.busy = false;
-            self.heaviest = None;
-            for session in self.sessions.values_mut() {
-                session.work = Track::new();
+            self.start_again();
+            let parts = self.parts.iter_mut().flat_map(|(a, b)| [a, b]);
+            for uses in self.sessions.values_mut().map(|s| &mut s.uses).chain(parts) {
+                uses.work = Track::new();
             }
+        }
+        let heavy: Vec<String> =
+            self.sessions.iter().filter(|(id, s)| self.weighs(id, self.cores_of(&s.uses))).map(|(id, _)| id.clone()).collect();
+        self.look_at_sessions(awake, last.map(|(a, _)| a).filter(|_| !slept), roots);
+        // What it did is still in the computer's last minute, and would be
+        // said of something else.
+        if heavy.iter().any(|id| !self.sessions.contains_key(id)) {
+            self.start_again();
         }
         match ticks {
             Some(ticks) => self.machine.push(awake, ticks),
             None => self.machine = Track::new(),
         }
-        self.look_at_sessions(awake, last.map(|(a, _)| a).filter(|_| !slept), roots);
         self.judge();
         self.told()
+    }
+
+    /// Nothing is known of the computer until it was measured again.
+    fn start_again(&mut self) {
+        self.machine = Track::new();
+        self.busy = false;
+        self.says = None;
+        self.heaviest = None;
+    }
+
+    /// Whether what `id` used shows in the computer's figure.
+    fn weighs(&self, id: &str, cores: Option<f64>) -> bool {
+        self.heaviest.as_deref() == Some(id) || cores.is_some_and(|cores| cores >= WORTH_NAMING * STILL_WORTH)
     }
 
     fn look_at_sessions(&mut self, awake: u64, previous: Option<u64>, roots: Vec<Root>) {
@@ -199,43 +287,40 @@ impl<S: Processes> Watch<S> {
         self.sessions.retain(|id, _| ids.contains(id.as_str()));
         if roots.is_empty() {
             self.before = None;
+            self.strays = Strays::default();
+            self.parts = None;
             self.listed = 0;
             return;
         }
         let table = Table::of(self.system.list());
         self.listed = table.len();
+        let over = previous.map_or(0, |p| awake.saturating_sub(p)).saturating_mul(1_000_000);
+        let most = over.saturating_mul(self.logical as u64);
         let around = Around {
             system: &self.system,
             table: &table,
             before: self.before.as_ref(),
             own_groups: &self.own_groups,
             own_pid: std::process::id(),
+            since: over,
         };
-        let over = previous.map_or(0, |p| awake.saturating_sub(p)).saturating_mul(1_000_000);
         let mut claimed = HashSet::new();
         for root in roots {
             let mut session = self.sessions.remove(&root.id).unwrap_or_else(|| Session {
                 root: root.clone(),
                 tree: Tree::default(),
-                work: Track::new(),
-                total: 0,
-                memory: 0,
-                programs: Vec::new(),
+                uses: Use::new(),
             });
             // Its own process is over: so is the session.
             let Some(look) = session.tree.look(root.pid, &around, &mut claimed) else { continue };
-            // New since the last look: its time starts there.
-            if let (true, Some(previous)) = (session.work.0.is_empty() && look.work > 0, previous) {
-                session.work.push(previous, session.total);
-            }
-            // More than the computer can do is a counter's mistake.
-            session.total += look.work.min(over.saturating_mul(self.logical as u64));
-            session.work.push(awake, session.total);
-            session.memory = look.memory;
-            session.programs = heaviest(look.programs, over);
+            session.uses.add(look, awake, previous, over, most);
             session.root = root;
             self.sessions.insert(session.root.id.clone(), session);
         }
+        let (plyloft, unplaced) = self.strays.look(&around, &claimed);
+        let parts = self.parts.get_or_insert_with(|| (Use::new(), Use::new()));
+        parts.0.add(plyloft, awake, previous, over, most);
+        parts.1.add(unplaced, awake, previous, over, most);
         self.before = Some(table.pids());
     }
 
@@ -249,8 +334,8 @@ impl<S: Processes> Watch<S> {
         Some((span, percent(first, last)?))
     }
 
-    fn cores_of(&self, session: &Session) -> Option<f64> {
-        let (span, first, last) = session.work.over(self.window())?;
+    fn cores_of(&self, uses: &Use) -> Option<f64> {
+        let (span, first, last) = uses.work.over(self.window())?;
         let places = last.saturating_sub(first) as f64 / (span as f64 * 1e6);
         Some(places * self.cores as f64 / self.logical as f64)
     }
@@ -268,26 +353,36 @@ impl<S: Processes> Watch<S> {
             // Just woken, or the system stopped saying.
             None => self.busy = false,
         }
-        let named = self.busy.then(|| self.who_weighs_most()).flatten();
-        self.heaviest = named;
+        (self.says, self.heaviest) = match self.busy.then(|| self.what_weighs()).flatten() {
+            Some((says, heaviest)) => (Some(says), heaviest),
+            None => (None, None),
+        };
     }
 
-    fn who_weighs_most(&self) -> Option<String> {
+    fn what_weighs(&self) -> Option<(Says, Option<String>)> {
         let all = self.used(MINUTE)?.1 as f64 / 100.0 * self.cores as f64;
         let mut each: Vec<(&str, f64)> =
-            self.sessions.iter().filter_map(|(id, s)| Some((id.as_str(), self.cores_of(s)?))).collect();
-        let ours: f64 = each.iter().map(|(_, cores)| cores).sum();
-        let bar = if self.heaviest.is_some() { STILL_OURS } else { OURS };
-        if ours < all * bar {
-            return None;
-        }
+            self.sessions.iter().filter_map(|(id, s)| Some((id.as_str(), self.cores_of(&s.uses)?))).collect();
         each.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-        let &(first, most) = each.first()?;
-        let named = self.heaviest.as_deref().and_then(|id| each.iter().find(|(other, _)| *other == id));
-        match named {
-            Some(&(id, cores)) if most < cores * CLEARLY_MORE => Some(id.to_string()),
-            _ => Some(first.to_string()),
+        let (first, most) = each.first().copied().unwrap_or_default();
+        let floor = WORTH_NAMING.max(self.cores as f64 * WORTH_NAMING_OF_ALL);
+        let unplaced = self.parts.as_ref().and_then(|(_, unplaced)| self.cores_of(unplaced)).unwrap_or_default();
+        if unplaced >= floor && unplaced > most {
+            return Some((Says::Unplaced, None));
         }
+        let ours: f64 = each.iter().map(|(_, cores)| cores).sum();
+        let bar = if matches!(self.says, Some(Says::Session | Says::Together)) { STILL_OURS } else { OURS };
+        if ours < all * bar {
+            return Some((Says::Others, None));
+        }
+        let named = self.heaviest.as_deref().and_then(|id| each.iter().find(|(other, _)| *other == id));
+        Some(match named {
+            Some(&(id, cores)) if cores >= floor * STILL_WORTH && most < cores * CLEARLY_MORE => {
+                (Says::Session, Some(id.to_string()))
+            }
+            _ if most >= floor => (Says::Session, Some(first.to_string())),
+            _ => (Says::Together, None),
+        })
     }
 
     fn told(&self) -> MachineLoad {
@@ -300,21 +395,31 @@ impl<S: Processes> Watch<S> {
                 kind: s.root.kind.clone(),
                 workspace_id: s.root.workspace_id.clone(),
                 card_id: s.root.card_id.clone(),
-                cores: self.cores_of(s).map(round),
-                memory_bytes: s.memory,
-                programs: s.programs.clone(),
+                cores: self.cores_of(&s.uses).map(round),
+                memory_bytes: s.uses.memory,
+                programs: s.uses.programs.clone(),
             })
             .collect();
         sessions.sort_by(|a, b| {
             let cores = |s: &SessionLoad| s.cores.unwrap_or(0.0);
             cores(b).total_cmp(&cores(a)).then(b.memory_bytes.cmp(&a.memory_bytes)).then_with(|| a.id.cmp(&b.id))
         });
+        let part = |uses: &Use| Part {
+            cores: self.cores_of(uses).map(round),
+            memory_bytes: uses.memory,
+            programs: uses.programs.clone(),
+        };
         MachineLoad {
             cores: self.cores,
             busy_cores: self.used(self.window()).map(|(_, used)| round(f64::from(used) / 100.0 * self.cores as f64)),
             busy: self.busy,
+            says: self.says,
             heaviest: self.heaviest.clone(),
+            reading: false,
             sessions,
+            plyloft: self.parts.as_ref().map(|(plyloft, _)| part(plyloft)),
+            // Nothing there is nothing to say.
+            unplaced: self.parts.as_ref().map(|(_, unplaced)| part(unplaced)).filter(|part| part.memory_bytes > 0),
         }
     }
 }
@@ -422,6 +527,8 @@ struct Shared {
     asked: AtomicU64,
     watched: AtomicU64,
     looked: AtomicU64,
+    /// The last look on the clock that goes on while the computer sleeps.
+    looked_total: AtomicU64,
     stop: AtomicBool,
     thread: Mutex<Option<JoinHandle<()>>>,
     cost: Mutex<Cost>,
@@ -500,6 +607,7 @@ fn run(shared: &'static Shared, app: &AppHandle) {
         let load = watch.look(now, os_clock::total_ms(), ticks, roots(app));
         *shared.load.lock() = load;
         shared.looked.store(now, Ordering::Relaxed);
+        shared.looked_total.store(os_clock::total_ms(), Ordering::Relaxed);
         let after = process_table::thread_ns();
         let mut cost = shared.cost.lock();
         cost.looks += 1;
@@ -560,12 +668,28 @@ pub fn machine_load(app: AppHandle, watching: bool) -> MachineLoad {
         }
     }
     let running: HashSet<String> = roots(&app).into_iter().map(|root| root.id).collect();
-    still_running(shared.load.lock().clone(), &running)
+    let age = os_clock::total_ms().saturating_sub(shared.looked_total.load(Ordering::Relaxed));
+    let load = shared.load.lock().clone();
+    of_now(load, age, &running)
+}
+
+fn of_now(load: MachineLoad, age: u64, running: &HashSet<String>) -> MachineLoad {
+    // A look that hangs, or a computer that slept: not known, so not busy.
+    let load = if age > TOO_OLD { MachineLoad { cores: load.cores, ..MachineLoad::default() } } else { load };
+    let mut load = still_running(load, running);
+    load.reading = load.sessions.is_empty() && !running.is_empty();
+    load
 }
 
 fn still_running(mut load: MachineLoad, running: &HashSet<String>) -> MachineLoad {
+    let weighed = |s: &SessionLoad| {
+        load.heaviest.as_ref() == Some(&s.id) || s.cores.is_some_and(|cores| cores >= WORTH_NAMING * STILL_WORTH)
+    };
+    // As `Watch::start_again`, which comes with the next look.
+    if load.sessions.iter().any(|s| !running.contains(&s.id) && weighed(s)) {
+        (load.busy, load.says, load.heaviest, load.busy_cores) = (false, None, None, None);
+    }
     load.sessions.retain(|session| running.contains(&session.id));
-    load.heaviest = load.heaviest.filter(|id| running.contains(id));
     load
 }
 

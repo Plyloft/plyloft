@@ -6,11 +6,11 @@ const MB: u64 = 1024 * 1024;
 
 /// Sessions of one process each, on 10 cores.
 #[derive(Default)]
-struct Fake(HashMap<u32, (u64, u64)>);
+struct Fake(HashMap<u32, (u64, u64)>, HashSet<u32>);
 
 impl Processes for Fake {
     fn list(&mut self) -> Vec<Listed> {
-        self.0.keys().map(|&pid| Listed { pid, ppid: 2, group: pid, mine: true }).collect()
+        self.0.keys().map(|&pid| Listed { pid, ppid: if self.1.contains(&pid) { 1 } else { 2 }, group: pid, mine: true }).collect()
     }
     fn usage(&self, pid: u32) -> Option<Usage> {
         self.0.get(&pid).map(|&(born, own)| Usage { born, own, reaped: 0, memory: 300 * MB })
@@ -23,6 +23,13 @@ impl Processes for Fake {
     }
     fn job(&self, _root: u32) -> Option<(Vec<u32>, u64)> {
         None
+    }
+    /// Those left behind, by one nobody saw.
+    fn origin(&self, pid: u32) -> Option<process_table::Origin> {
+        Some(process_table::Origin { id: pid.into(), parent: 77 })
+    }
+    fn ours(&self, pid: u32) -> Option<bool> {
+        Some(self.1.contains(&pid))
     }
 }
 
@@ -38,7 +45,7 @@ impl Scene {
     fn new(sessions: &[(&str, u32)]) -> Self {
         let roots: Vec<Root> =
             sessions.iter().map(|&(id, pid)| Root { id: id.into(), pid, kind: "provider-tile".into(), ..Root::default() }).collect();
-        let fake = Fake(sessions.iter().map(|&(_, pid)| (pid, (1, 500 * S))).collect());
+        let fake = Fake(sessions.iter().map(|&(_, pid)| (pid, (1, 500 * S))).collect(), HashSet::new());
         let watch = Watch::new(fake, (10, 10), vec![0, 1]);
         let mut s = Self { watch, awake: 1_000, asleep: 0, ticks: [0; 4], roots };
         s.look(None);
@@ -111,7 +118,7 @@ fn a_load_around_the_bar_does_not_come_and_go() {
 fn a_load_from_elsewhere_names_no_session() {
     let mut s = Scene::new(&[("a", 100)]);
     let load = s.pass_for(65, 100, &[(100, 1.0)]);
-    assert_eq!((load.busy, load.heaviest), (true, None));
+    assert_eq!((load.busy, load.says, load.heaviest), (true, Some(Says::Others), None));
     // The MacBook this was made for: two chats, 2.6 of 10 cores.
     let mut s = Scene::new(&[("a", 100), ("b", 200)]);
     let load = s.pass_for(65, 99, &[(100, 1.2), (200, 1.4)]);
@@ -164,6 +171,68 @@ fn a_session_that_ends_is_gone_and_a_new_one_is_told_at_its_first_look() {
     // Its process ended and nobody said so yet.
     s.watch.system.0.remove(&300);
     assert!(!s.pass(5, 100, &[]).sessions.iter().any(|s| s.id == "c"));
+}
+
+/// The line would say "other programs" of a load that was the session's.
+#[test]
+fn after_the_heavy_session_ends_nothing_is_said_until_a_minute_without_it() {
+    let mut s = Scene::new(&[("a", 100), ("b", 200)]);
+    let load = s.pass_for(65, 100, &[(100, 8.0), (200, 0.5)]);
+    assert!(load.busy);
+    assert!(!still_running(load, &HashSet::from(["b".to_string()])).busy, "before the next look too");
+    s.roots.remove(0);
+    assert!(!s.pass_for(50, 100, &[(200, 0.5)]).busy);
+    let still = s.pass_for(15, 100, &[(200, 0.5)]);
+    assert_eq!((still.says, still.heaviest), (Some(Says::Others), None), "a minute measured without it");
+}
+
+#[test]
+fn a_light_session_that_ends_takes_no_line_away() {
+    let mut s = Scene::new(&[("a", 100), ("b", 200)]);
+    s.pass_for(65, 100, &[(100, 8.0), (200, 0.2)]);
+    s.roots.remove(1);
+    assert_eq!(s.pass(5, 100, &[(100, 8.0)]).heaviest.as_deref(), Some("a"));
+}
+
+#[test]
+fn a_session_that_hardly_weighs_is_not_named() {
+    let ids = ["a", "b", "c", "d", "e"];
+    let all: Vec<(&str, u32)> = ids.iter().enumerate().map(|(i, id)| (*id, 100 + i as u32)).collect();
+    let each: Vec<(u32, f64)> = all.iter().map(|&(_, pid)| (pid, 0.5)).collect();
+    let mut s = Scene::new(&all);
+    let load = s.pass_for(65, 100, &each);
+    assert_eq!((load.says, load.heaviest), (Some(Says::Together), None), "2.5 cores in five sessions");
+    // On a bigger computer a core is little: it takes a tenth.
+    let mut s = Scene::new(&[("a", 100), ("b", 200), ("c", 300), ("d", 400)]);
+    (s.watch.cores, s.watch.logical) = (24, 24);
+    let load = s.pass_for(65, 100, &[(100, 1.5), (200, 1.5), (300, 1.5), (400, 1.5)]);
+    assert_eq!(load.says, Some(Says::Together));
+}
+
+#[test]
+fn a_server_no_session_can_be_named_for_is_said_as_that() {
+    let mut s = Scene::new(&[("a", 100)]);
+    s.watch.system.0.insert(900, (9, 0));
+    s.watch.system.1.insert(900);
+    let load = s.pass_for(65, 100, &[(100, 0.1), (900, 6.0)]);
+    assert_eq!((load.says, load.heaviest.clone()), (Some(Says::Unplaced), None));
+    let part = load.unplaced.clone().unwrap();
+    assert_eq!((part.cores, part.programs), (Some(6.0), vec!["program 900".to_string()]));
+    assert_eq!(cores_of(&load, "a"), Some(0.1));
+}
+
+#[test]
+fn old_figures_are_not_known_and_nothing_is_busy() {
+    let mut s = Scene::new(&[("a", 100)]);
+    let load = s.pass_for(65, 100, &[(100, 8.0)]);
+    let running = HashSet::from(["a".to_string()]);
+    let now = of_now(load.clone(), 30_000, &running);
+    assert!(now.busy && !now.reading, "the slowest pace");
+    let old = of_now(load.clone(), 61_000, &running);
+    assert_eq!((old.busy, old.busy_cores, old.reading, old.sessions.len()), (false, None, true, 0));
+    // Reading is not "no session".
+    assert!(of_now(MachineLoad::default(), 0, &running).reading);
+    assert!(!of_now(MachineLoad::default(), 0, &HashSet::new()).reading);
 }
 
 #[test]
@@ -230,12 +299,13 @@ fn no_name_is_logged_or_written() {
 #[ignore = "starts 1,000 processes"]
 fn a_look_is_cheap_with_a_thousand_processes() {
     use std::os::unix::process::CommandExt;
-    let crowd = |n: usize| {
+    let crowd = |n: usize, then: &str| {
         let mut cmd = crate::platform::new_command("/bin/sh");
-        cmd.args(["-c", &format!("i=0; while [ $i -lt {n} ]; do sleep 120 & i=$((i+1)); done; wait")]);
+        cmd.args(["-c", &format!("i=0; while [ $i -lt {n} ]; do sleep 120 & i=$((i+1)); done; {then}")]);
         cmd.process_group(0).spawn().unwrap()
     };
-    let mut crowds = [crowd(300), crowd(700)];
+    // The 700 are left to the system, as other apps' are.
+    let mut crowds = [crowd(300, "wait"), crowd(700, "exit")];
     std::thread::sleep(Duration::from_secs(8));
     let mut watch = Watch::new(process_table::System::new(), process_table::cores(), process_table::own_groups());
     let root = Root { id: "a".into(), pid: crowds[0].id(), ..Root::default() };
@@ -305,4 +375,50 @@ fn the_pretend_loads_read_true() {
     assert!(cores("memory") < 0.1, "{last:?}");
     let held = last.sessions.iter().find(|s| s.id == "memory").unwrap().memory_bytes / MB;
     assert!((200..400).contains(&held), "{held} MB");
+}
+
+/// Servers left behind as `pg_ctl` leaves them, and work with `ps` always
+/// beside it: what is told against what the system says was used.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "uses three cores for a minute"]
+fn the_hard_loads_are_told() {
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/perf/load.mjs");
+    let node = std::env::var("NODE").unwrap_or_else(|_| "node".into());
+    let start = |kind: &str| {
+        let mut cmd = crate::platform::new_command(&node);
+        crate::platform::own_group(cmd.arg(&script).args([kind, "--seconds", "50"]));
+        cmd.spawn().expect("node (its path can be in NODE)")
+    };
+    for kind in ["server", "servers", "beside-ps"] {
+        let system = process_table::System::of_the_app_that_runs_this();
+        let mut watch = Watch::new(system, process_table::cores(), process_table::own_groups());
+        let idle = start("memory");
+        let mut roots = vec![Root { id: "idle".into(), pid: idle.id(), ..Root::default() }];
+        let mut look = |roots: &[Root]| {
+            let load = watch.look(os_clock::awake_ms(), os_clock::total_ms(), crate::machine_cpu::counters(), roots.to_vec());
+            let session = watch.sessions.get("it").map_or(0, |s| s.uses.total) as f64 / 1e9;
+            (load, session, watch.parts.as_ref().map_or(0, |p| p.1.total) as f64 / 1e9)
+        };
+        look(&roots);
+        let it = start(kind);
+        roots.push(Root { id: "it".into(), pid: it.id(), ..Root::default() });
+        let mut told = Default::default();
+        for _ in 0..9 {
+            std::thread::sleep(Duration::from_secs(5));
+            told = look(&roots);
+        }
+        let waited = process_table::System::new().usage(it.id()).map_or(0.0, |u| (u.own + u.reaped) as f64 / 1e9);
+        for mut child in [idle, it] {
+            crate::platform::kill_group(child.id() as crate::platform::Pgid);
+            let _ = child.wait();
+        }
+        let (load, session, unplaced) = told;
+        println!("{kind}: in 45 s the session {session:.1} CPU-s (the system says {waited:.1} of what it waited for), not known whose {unplaced:.1}; {:?}", load.unplaced);
+        match kind {
+            "server" => assert!(unplaced > 15.0, "one busy server for 45 s"),
+            "servers" => assert!(unplaced > 5.0, "each lives less than a look"),
+            _ => assert!(session > waited * 0.8, "{session} of {waited}"),
+        }
+    }
 }

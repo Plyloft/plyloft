@@ -28,6 +28,18 @@ pub struct Usage {
     pub memory: u64,
 }
 
+/// Numbers the system gives once and never again, so they need no other proof
+/// (macOS).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Origin {
+    pub id: u64,
+    /// The one that started it, also when that one ended and `ppid` says 1.
+    pub parent: u64,
+}
+
+/// `Origin::parent` of what the system itself started.
+pub const THE_SYSTEM: u64 = 1;
+
 pub trait Processes {
     /// Every process; empty when the system wouldn't say.
     fn list(&mut self) -> Vec<Listed>;
@@ -39,6 +51,14 @@ pub trait Processes {
     /// Windows, `root`'s Job Object: every process in it, and the processor
     /// time of all it ever held, the ended ones included.
     fn job(&self, root: u32) -> Option<(Vec<u32>, u64)>;
+    fn origin(&self, _pid: u32) -> Option<Origin> {
+        None
+    }
+    /// Whether the system holds Plyloft answerable for it: Plyloft, or what
+    /// it started, started it. `None` when the system doesn't say.
+    fn ours(&self, _pid: u32) -> Option<bool> {
+        None
+    }
 }
 
 /// A program's short name as people know it: no `.exe`, nothing invisible.
@@ -65,8 +85,53 @@ fn named_by_folder(path: &str) -> Option<String> {
 
 #[cfg(target_os = "macos")]
 mod os {
-    use super::{is_version, named_by_folder, tidy, Listed, Processes, Usage};
+    use super::{is_version, named_by_folder, tidy, Listed, Origin, Processes, Usage};
     use std::mem::{size_of, MaybeUninit};
+
+    /// The two reads Apple doesn't document, kept together. Each can go with
+    /// any macOS: what they would say is then not known, and no answer is
+    /// ever built on their absence.
+    mod undocumented {
+        use super::{size_of, MaybeUninit, Origin};
+        use std::sync::OnceLock;
+
+        /// `struct proc_uniqidentifierinfo` (xnu, `proc_info_private.h`).
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct UniqueId {
+            uuid: [u8; 16],
+            id: u64,
+            parent: u64,
+            reserved: [u64; 3],
+        }
+        const PROC_PIDUNIQIDENTIFIERINFO: i32 = 17;
+
+        pub fn origin(pid: u32) -> Option<Origin> {
+            let mut info = MaybeUninit::<UniqueId>::zeroed();
+            let size = size_of::<UniqueId>() as i32;
+            // SAFETY: writes at most `size` bytes.
+            let wrote = unsafe { libc::proc_pidinfo(pid as i32, PROC_PIDUNIQIDENTIFIERINFO, 0, info.as_mut_ptr().cast(), size) };
+            // SAFETY: plain integers, zeroed before the call.
+            let info = unsafe { info.assume_init() };
+            (wrote == size && info.id != 0).then_some(Origin { id: info.id, parent: info.parent })
+        }
+
+        /// The app the system holds answerable for `pid` (whose name a
+        /// permission request would show). It passes from parent to child
+        /// and outlives the parent. `libsystem` has it, no header does.
+        pub fn responsible(pid: u32) -> Option<u32> {
+            type Asks = unsafe extern "C" fn(libc::pid_t) -> libc::pid_t;
+            static ASKS: OnceLock<Option<Asks>> = OnceLock::new();
+            let asks = (*ASKS.get_or_init(|| {
+                // SAFETY: looks a name up among the libraries already loaded.
+                let found = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"responsibility_get_pid_responsible_for_pid".as_ptr()) };
+                // SAFETY: when there, it takes a pid and answers one.
+                (!found.is_null()).then(|| unsafe { std::mem::transmute::<*mut libc::c_void, Asks>(found) })
+            }))?;
+            // SAFETY: reads only; -1 when it can't say.
+            u32::try_from(unsafe { asks(pid as i32) }).ok().filter(|pid| *pid > 0)
+        }
+    }
 
     /// `struct proc_bsdshortinfo` (`sys/proc_info.h`): the one read that also
     /// answers for processes of other users, as `sudo`'s.
@@ -89,9 +154,19 @@ mod os {
         uid: u32,
         /// Ticks to nanoseconds.
         scale: (u64, u64),
+        /// The app to be answerable: Plyloft, when the system says it is so
+        /// for itself. Started from a terminal the terminal is, with all it
+        /// ever started, and that says nothing.
+        app: Option<u32>,
     }
 
     impl System {
+        /// For a test, whose app is whatever runs it.
+        #[cfg(test)]
+        pub fn of_the_app_that_runs_this() -> Self {
+            Self { app: undocumented::responsible(std::process::id()), ..Self::new() }
+        }
+
         #[allow(deprecated)] // `mach2` for one call isn't worth it.
         pub fn new() -> Self {
             let mut base = libc::mach_timebase_info { numer: 0, denom: 0 };
@@ -100,7 +175,9 @@ mod os {
                 libc::mach_timebase_info(&mut base);
                 libc::getuid()
             };
-            Self { uid, scale: (u64::from(base.numer.max(1)), u64::from(base.denom.max(1))) }
+            let me = std::process::id();
+            let app = undocumented::responsible(me).filter(|app| *app == me);
+            Self { uid, scale: (u64::from(base.numer.max(1)), u64::from(base.denom.max(1))), app }
         }
 
         fn ns(&self, ticks: u64) -> u64 {
@@ -173,6 +250,14 @@ mod os {
 
         fn job(&self, _root: u32) -> Option<(Vec<u32>, u64)> {
             None
+        }
+
+        fn origin(&self, pid: u32) -> Option<Origin> {
+            undocumented::origin(pid)
+        }
+
+        fn ours(&self, pid: u32) -> Option<bool> {
+            Some(undocumented::responsible(pid)? == self.app?)
         }
     }
 
