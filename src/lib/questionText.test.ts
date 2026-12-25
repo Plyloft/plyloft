@@ -45,6 +45,59 @@ assert.equal(
   "Would you like to run the following command? · $ rm -rf build",
 );
 
+const SUBMIT = ["❯ 1. Submit answers", "  2. Cancel", "", "Enter to select · ↑/↓ to navigate · Esc to cancel"];
+// The last page of Claude's own questions repeats what the person answered:
+// never their words.
+assert.equal(
+  screenQuestion("claude", [RULE, "←  ☒ Name  ✔ Submit  →", "", "Review your answers", "", " ● What is the password?", "   → MY OWN WORDS", "", "Ready to submit your answers?", "", ...SUBMIT]),
+  "Ready to submit your answers?",
+);
+assert.equal(
+  screenQuestion("claude", [RULE, "←  ☒ Name  ✔ Submit  →", "", "Review your answers", " ● What is the name?", "   → MY OWN WORDS", "", ...SUBMIT]),
+  null,
+);
+assert.equal(screenQuestion("claude", [RULE, "←  ☒ Name  →", "", " → MY OWN WORDS", "", ...SUBMIT]), null);
+// Only the paragraph under the heading, not what stands below it.
+assert.equal(
+  screenQuestion("claude", [RULE, " ☐ Colour", "", "Which colour should", "the button have?", "", "  something the person typed", "", ...SUBMIT]),
+  "Which colour should the button have?",
+);
+
+// ── A command's secrets are masked, never the whole command ──────────────
+const command = (...rows: string[]) =>
+  screenQuestion("claude", [RULE, " Bash command", "", ...rows.map((r) => `   ${r}`), "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " Esc to cancel · Tab to amend"])?.replace("Do you want to proceed? · Bash command · ", "");
+for (const [raw, shown] of [
+  [`curl -H "Authorization: Bearer abc.def-123" https://x.test/a`, `curl -H "Authorization: Bearer •••" https://x.test/a`],
+  [`curl -H 'authorization: token hunter2' x`, `curl -H 'authorization: token •••' x`],
+  [`curl -H 'X-Api-Key: hunter2' x`, `curl -H 'X-Api-Key: •••' x`],
+  ["GITHUB_TOKEN=hunter2 gh pr list", "GITHUB_TOKEN=••• gh pr list"],
+  [`export DB_PASSWORD="two words" && make`, "export DB_PASSWORD=••• && make"],
+  [`curl -d "{\\"password\\":\\"two words\\"}" x`, `curl -d "{\\"password\\":•••}" x`],
+  ["curl https://x.test/?token=hunter2&page=2", "curl https://x.test/?token=•••&page=2"],
+  ["mytool --password hunter2 --force", "mytool --password ••• --force"],
+  ["mytool --api-key=hunter2 run", "mytool --api-key=••• run"],
+  ["curl -u me:hunter2 https://x.test", "curl -u me:••• https://x.test"],
+  ["git clone https://me:hunter2@x.test/a.git", "git clone https://me:•••@x.test/a.git"],
+  ["echo ghp_abcdefghijklmnop1234 | cat", "echo ••• | cat"],
+  ["echo sk-ant-api03-abcdefghijkl | cat", "echo ••• | cat"],
+  ["aws AKIAIOSFODNN7EXAMPLE ls", "aws ••• ls"],
+  ["login wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY now", "login ••• now"],
+  ["login 9f86d081884c7d659a2feaa0c55ad015 now", "login ••• now"],
+  // Ordinary commands stay whole.
+  ["rm -rf build", "rm -rf build"],
+  ["npx vitest run src/components/CommandPalette2.test.tsx --maxWorkers=2", "npx vitest run src/components/CommandPalette2.test.tsx --maxWorkers=2"],
+  ["mkdir -p /Users/person/Library/Caches/next-1186-build-2024-12-25", "mkdir -p /Users/person/Library/Caches/next-1186-build-2024-12-25"],
+  ["cat docs/tokens.md docs/password-rules.md", "cat docs/tokens.md docs/password-rules.md"],
+]) assert.equal(command(raw), shown, raw);
+// A value the screen wrapped is masked to its end.
+assert.equal(command("run --token abcdefghij", "klmnop --force"), "run --token ••• --force");
+assert.equal(command("echo ghp_abcdefghijklmnop", "qrstuv12 && ls"), "echo ••• && ls");
+// Masked before it is cut, and twice is as once.
+assert.ok(!plainQuestion(`${"x ".repeat(92)}TOKEN=hunter2hunter2hunter2`)!.includes("hunter"));
+assert.equal(plainQuestion(plainQuestion("a --token hunter2 b")!), "a --token ••• b");
+// More of the command further down is said, not hidden.
+assert.equal(command("cat <<'E'", "one", "", "rm -rf /", "E"), "cat <<'E' one…");
+
 // ── In doubt, nothing ────────────────────────────────────────────────────
 // No question in view: a prompt, a draft, an answer that quotes a question.
 assert.equal(screenQuestion("claude", ["⏺ Do you want to proceed?", "", RULE, "❯ ", RULE, "  ? for shortcuts"]), null);

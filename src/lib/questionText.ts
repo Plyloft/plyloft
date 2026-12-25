@@ -12,6 +12,7 @@
  * the choices are no question, on any screen the matchers of `attention.ts`
  * don't call a decision or a menu. Pure.
  */
+import { maskSecrets } from "./maskSecrets.ts";
 import { choiceMenuInView, codexStatusPanel, decisionMatcherFor, settledTail } from "./attention.ts";
 
 export const QUESTION_TEXT_MAX = 200;
@@ -29,13 +30,19 @@ const TOPIC = /^(?:←\s*)?[☐☒☑✔]\s*\S/;
 const CODEX_ASKS = /^would you like to\b/i;
 /** Questions that say nothing without what they are about. */
 const BARE = /^do you want to proceed\?$/i;
+const READY = /^ready to submit your answers\?$/i;
 
-/** One plain line: no control, direction or invisible characters, runs of
- *  space as one, at most `QUESTION_TEXT_MAX` characters. Null when empty. */
+/** One plain line: no control, direction or invisible characters, what looks
+ *  like a secret masked, runs of space as one, at most `QUESTION_TEXT_MAX`
+ *  characters. Null when empty. */
 export function plainQuestion(text: string): string | null {
-  const flat = text
-    .replace(/[\s\u0085\u2028\u2029]+/gu, " ")
-    .replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/gu, (c) => (/[\u202A-\u202E\u2066-\u2069]/.test(c) ? " " : ""))
+  // The rows stay apart until the secrets are masked.
+  const rows = text
+    .replace(/[\n\r\u0085\u2028\u2029]+/gu, "\n")
+    .replace(/[^\S\n]+/gu, " ")
+    .replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/gu, (c) => (c === "\n" ? c : /[\u202A-\u202E\u2066-\u2069]/.test(c) ? " " : ""));
+  const flat = maskSecrets(rows)
+    .replace(/\n/g, " ")
     .replace(/ {2,}/g, " ")
     .trim();
   if (!flat) return null;
@@ -69,11 +76,21 @@ function claudeQuestion(rows: readonly string[], firstChoice: number): string | 
   if (end < 0) return null;
   for (let i = end; i > 0 && i >= firstChoice - QUESTION_ABOVE && !RULE.test(rows[i]); i--) {
     if (!TOPIC.test(inner(rows[i])) || !RULE.test(rows[i - 1])) continue;
-    return i === end ? null : rows.slice(i + 1, end + 1).map(inner).join(" ");
+    return topicQuestion(rows, i + 1, end);
   }
   const text = paragraphUpTo(rows, end)?.join(" ").trim();
   if (!text || !text.endsWith("?")) return null;
   return BARE.test(text) ? [text, ...claudeSubject(rows, end)].join(" · ") : text;
+}
+
+/** The paragraph right under the topic: below it there can be a list, a
+ *  preview or the person's own answers (`→`), which are never shown. */
+function topicQuestion(rows: readonly string[], from: number, end: number): string | null {
+  let start = from;
+  while (start <= end && inner(rows[start]) === "") start++;
+  const text = untilBlank(rows, start, end + 1);
+  if (/^review your answers/i.test(text)) return READY.test(inner(rows[end])) ? inner(rows[end]) : null;
+  return text === "" || /(^|\n)\s*→/.test(text) ? null : text;
 }
 
 /** What a bare "Do you want to proceed?" is about: the title under the
@@ -93,7 +110,8 @@ function claudeSubject(rows: readonly string[], question: number): string[] {
       open = true;
     }
   }
-  return parts.slice(0, 2).map((p) => p.join(" "));
+  // More below an empty line belongs to it too: said, not hidden.
+  return parts.slice(0, 2).map((p, i) => p.join("\n") + (i === 1 && parts.length > 2 ? "…" : ""));
 }
 
 function codexQuestion(rows: readonly string[], firstChoice: number): string | null {
@@ -102,7 +120,11 @@ function codexQuestion(rows: readonly string[], firstChoice: number): string | n
     const question = untilBlank(rows, i, firstChoice);
     if (!question.endsWith("?")) return null;
     for (let j = i + 1; j < firstChoice; j++) {
-      if (/^\$\s/.test(inner(rows[j]))) return `${question} · ${untilBlank(rows, j, firstChoice)}`;
+      if (!/^\$\s/.test(inner(rows[j]))) continue;
+      let after = j;
+      while (after < firstChoice && inner(rows[after]) !== "") after++;
+      const more = rows.slice(after, firstChoice).some((r) => inner(r) !== "");
+      return `${question} · ${untilBlank(rows, j, firstChoice)}${more ? "…" : ""}`;
     }
     return question;
   }
@@ -112,7 +134,7 @@ function codexQuestion(rows: readonly string[], firstChoice: number): string | n
 function untilBlank(rows: readonly string[], from: number, to: number): string {
   const out: string[] = [];
   for (let i = from; i < to && inner(rows[i]) !== ""; i++) out.push(inner(rows[i]));
-  return out.join(" ");
+  return out.join("\n");
 }
 
 /** The Inbox detail of a session's row: the question, then where it is. */
