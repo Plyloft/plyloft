@@ -9,9 +9,20 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
-## Unreleased — Plyloft never answers a question of Claude or Codex
+## v1.185.0 — An orchestrator for your chats, and card checks that wait their turn
 
-**State.** In preparation, not released.
+**State.** In preparation, not released. For Mac and Windows.
+
+**What.**
+- **Orchestrator.** On Mac, choose one chat in Connect that gives tasks to the others and collects their reports.
+- **Links after a restart.** On Mac, Connect can recreate the links between the chats you reopen, with one press.
+- **Card checks** wait their turn, one card at a time to start with.
+- **Questions.** Plyloft types a message into a chat only at an empty prompt, and closing a chat types nothing into it.
+- **Many terminals** open at once slow Plyloft down less.
+
+**Known limits.** On Windows, the end of a long PowerShell prompt can disappear when its tile gets narrower, until the next prompt; the command runs as typed. A Claude chat just opened can say Working for a while with nothing asked. With a card closed when its checks end, the Builder may not get the result; the card shows it.
+
+### Plyloft never answers a question of Claude or Codex
 
 **Why.** Plyloft sends messages into a card's session by itself, such as the result of the checks or the Reviewer's requests, and each one ends with Enter. If Claude or Codex was asking something at that moment, Plyloft could take the question for an empty prompt, and that Enter chose the highlighted answer. On Claude's "Trust this repository?" with "No, exit" highlighted, the session closed. With a "Yes" highlighted, as in most permission requests, plan approvals and Codex's own trust question, it could have been accepted for you. Up to 1.184.1, on Mac and Windows.
 
@@ -27,11 +38,9 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 **Known limits.** A message no longer goes in while Codex is working: it waits for the end of the turn. Finish planning waits up to 10 seconds for the conversation to be at its prompt, then says that nothing was typed. A question that appears after the text is in the box, before its Enter, leaves the text there unsent. A status line of your own in Claude is fine, but if it hides Claude's mode line or looks like a menu, messages wait: a prompt sign in it is taken for a status line only when that is its one row. After you copy the Reviewer's findings, Plyloft remembers it until you quit; after a restart the card may send them itself; and as soon as the session works again the card says the findings are being fixed, even if what you wrote there was something else. With Codex on Windows, what you type while a message goes in is held until the message is on screen, up to 10 seconds longer than before: if a question Plyloft doesn't recognise comes up right then, your answer reaches it late. (These last two are read from the code, not seen.) A message in the card's chat relies on Claude's box being drawn and on the questions Plyloft knows. If a card is closed when its checks end, the Builder may not get the result: the card shows it. What Claude or Codex draws in the instant between the last look and the keys can't be seen.
 
-**Verification.** Automated checks on recorded Mac and Windows screens and on the question that closed a session in a walkthrough on 2026-12-25. A walkthrough on a Mac the same day, with a stand-in for Claude and Codex, typed nothing into any question while the session was open. What it found (closing a session, the order of two waiting messages, the card's words) is fixed and still to be walked again. Real sessions at a question and Windows are still to be walked.
+**Verification.** Automated checks on recorded Mac and Windows screens and on the question that closed a session in a walkthrough on 2026-12-25. A walkthrough on a Mac the same day, with a stand-in for Claude and Codex, typed nothing into any question. Closing a tile, *Close session* and Cmd-Q in front of a question were then walked again: not one byte sent, no process left. On Windows, closing and quitting sent nothing to a program that records its input. Not walked: a message of Plyloft's to a real Builder session, and closing in front of a real question of Claude or Codex.
 
-## Unreleased — An orchestrator for your linked chats
-
-**State.** In preparation, not released.
+### An orchestrator for your linked chats
 
 **Why.** With several linked chats, you had to pass on each task and collect each reply yourself. After a restart, every Connect link had to be drawn again. See [Connect](plans/CONNECT.md).
 
@@ -47,9 +56,7 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 **Verification.** Automated checks, and two walkthroughs on 2026-12-25 with real Claude chats and a real Codex chat: a task given, received and reported, a task cancelled, roles, the offer after a restart, and quitting with no process left. Not walked: a chat stopped on a permission prompt while it holds a task, and the 35 minutes with nothing new.
 
-## Unreleased — Many terminals at once cost less
-
-**State.** In preparation, not released.
+### Many terminals at once cost less
 
 **Why.** With many terminals open, every piece of output went through every tile, and tiles nobody was looking at were still drawn.
 
@@ -60,13 +67,11 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - **Large deletions** in a project folder keep Plyloft less busy: removing 20,000 files went from about 2.5–3 s to about 0.5 s of processor time.
 - **Working** in a tile's header no longer starts over when Compare is switched on or off during a turn.
 
-**Known limits.** Coming back to a workspace, or zooming the window, can still leave pieces of an earlier screen in Claude's scrollback, as before; the visible part is right. *Working* can still start over when Compare is switched off just before you send to Codex. Overall processor use with a full Mac was not compared. Not walked on Windows.
+**Known limits.** Coming back to a workspace, or zooming the window, can still leave pieces of an earlier screen in Claude's scrollback, as before; the visible part is right. *Working* can still start over when Compare is switched off just before you send to Codex. Overall processor use with a full Mac was not compared. On Windows, six terminals of 3,000 lines each were walked.
 
 **Verification.** Automated checks, and walkthroughs on a Mac on 2026-12-25 with 15 terminals of 19,000 lines each and with real Claude and Codex chats.
 
-## Unreleased — Card checks wait their turn
-
-**State.** In preparation, not released.
+### Card checks wait their turn
 
 **Why.** Several cards could run their checks at the same moment and slow the whole computer down.
 
