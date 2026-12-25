@@ -9,6 +9,23 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
+## Unreleased — New card checks wait when memory is short
+
+**State.** In preparation, not released.
+
+**Why.** A Mac with 16 GB froze twice with several agents and builds running together: its memory was full. And on a project whose cards are GitHub issues, the window stopped while GitHub answered after every change to a card.
+
+**What.**
+- **New card checks wait** when the computer is short of memory. The card, the Board and the line under *Computer CPU* say so. Checks that already run are never stopped or slowed.
+- **They start by themselves** when there is room again, one after the other. None waits longer than 10 minutes for memory, and with no other card check running, 2 minutes.
+- **Start anyway** on the card runs that card's checks at once.
+- **A few low seconds don't count.** On a Mac, Plyloft goes first by what macOS itself says about memory; disk space used as memory is no alarm by itself.
+- **Making or changing a card** on a GitHub Issues board no longer stops the window while GitHub answers. The change is saved here at once and reaches the issue in order, one line for each card. If you quit before it got there, the next Sync sends it.
+
+**Known limits.** Only the checks Plyloft runs on a card wait: what you or an AI start in a terminal doesn't. A check that starts with enough memory can still fill it. For a few seconds a new card has no issue number yet.
+
+**Verification.** Automated checks, with a pretend memory reader and a pretend GitHub that answers slowly. Not walked in the app yet, nor on Windows.
+
 ## Unreleased — One stuck terminal no longer stops the others
 
 **State.** In preparation, not released.

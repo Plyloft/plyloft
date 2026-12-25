@@ -18,6 +18,7 @@ mod card_claim;
 // 1.173.0 (D1): where a project goes live (Railway, GitHub checks), read only.
 mod deploy_map;
 mod card_execution;
+mod card_github_line;
 mod check_memory;
 mod check_queue;
 mod checks_consent;

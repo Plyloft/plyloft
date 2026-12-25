@@ -325,7 +325,7 @@ fn touched_by(before: &KanbanCard, card: &KanbanCard) -> Touched {
 /// issue; `labels` swaps the status label for the card's column. A card with
 /// no issue number yet is flagged `sync_pending` so reconcile creates it.
 /// Best-effort; a failed write flags `sync_pending`, failed labels alone
-/// `gh_labels_pending`.
+/// `gh_labels_pending`. False when the text didn't land.
 ///
 /// 1.175.0 (D3): `body` — the card's text changed. With `before` (the card
 /// as it was before the member's edit: `kanban_card_patch`, *Use as brief*
@@ -343,16 +343,17 @@ pub(crate) fn gh_sync_card_edit(
     card: &KanbanCard,
     body: bool,
     labels: bool,
-) {
+) -> bool {
     // Challenger on a pull request: the card stays local — no issue, no
     // label, nothing on GitHub.
     if card.pr_review.is_some() {
-        return;
+        return true;
     }
     let Some(number) = card.gh_issue_number else {
         let _ = store.set_github_sync(workspace_id, &card.id, None, Some(true), None);
-        return;
+        return false;
     };
+    let mut landed = true;
     if body {
         let wrote = match before {
             Some(before) => {
@@ -368,6 +369,7 @@ pub(crate) fn gh_sync_card_edit(
         if let Err(e) = wrote {
             log::warn!("github_sync: the edit of card '{}' didn't reach #{number} ({e}); Sync retries", card.id);
             let _ = store.set_github_sync(workspace_id, &card.id, None, Some(true), None);
+            landed = false;
         }
     }
     if labels {
@@ -379,17 +381,44 @@ pub(crate) fn gh_sync_card_edit(
         // another computer's stays.
         crate::device_claim::release_on_move(store, repo, workspace_id, &card.id);
     }
+    landed
 }
 
-/// Keep the baselines of `touched` on the card until its write lands.
-fn remember(store: &KanbanStore, workspace_id: &str, card: &KanbanCard, touched: &Touched) {
+/// The edit that turned `before` into `after` is saved, and its issue
+/// doesn't have it yet (`card_github_line`): the card says so, with what a
+/// Sync needs to judge the edit by, in one write.
+pub(crate) fn owe(store: &KanbanStore, before: &KanbanCard, after: &KanbanCard, text: bool, column: bool) {
+    let owed = store.with_card_unstamped(&after.workspace_id, &after.id, |c| {
+        if text {
+            c.sync_pending = true;
+            // One with no issue is sent whole when it gets one. By the card
+            // as it is here: the edit before this one may have just landed.
+            if c.gh_issue_number.is_some() {
+                c.gh_last_read = baselines(c, &touched_by(before, c));
+            }
+        }
+        c.gh_labels_pending |= column && c.gh_issue_number.is_some();
+        Ok(())
+    });
+    if let Err(e) = owed {
+        log::warn!("issue edit: marking card '{}' as owed failed: {e}", after.id);
+    }
+}
+
+/// `touched` as the card keeps it until its write lands.
+fn baselines(card: &KanbanCard, touched: &Touched) -> Option<GhLastRead> {
     let last = GhLastRead {
         title: touched.title.clone(),
         brief: touched.brief.clone(),
         knowledge: Some(String::new()).filter(|_| touched.knowledge),
         updated_at: card.gh_last_read.as_ref().and_then(|l| l.updated_at.clone()),
     };
-    let last = Some(last).filter(|l| !l.is_empty());
+    Some(last).filter(|l| !l.is_empty())
+}
+
+/// Keep the baselines of `touched` on the card until its write lands.
+fn remember(store: &KanbanStore, workspace_id: &str, card: &KanbanCard, touched: &Touched) {
+    let last = baselines(card, touched);
     if card.gh_last_read == last {
         return;
     }
@@ -593,6 +622,7 @@ pub async fn card_edit_conflict_resolve(
         crate::commands::team_gate_github_card_write(&workspaces, &app.state::<crate::license::LicenseStore>(), &workspace_id, true)?;
         let repo = crate::commands::workspace_github_target(&workspaces, &workspace_id)
             .ok_or_else(|| "This project's cards aren't GitHub issues.".to_string())?;
+        crate::card_github_line::settle(&workspace_id, &card_id);
         let _github = crate::github_account::enter_for_workspace(&workspaces, &workspace_id);
         let out = resolve(&app.state::<KanbanStore>(), &repo, &workspace_id, &card_id, part, keep, &shown);
         crate::kanban::emit_kanban_changed(&app, &workspace_id);
