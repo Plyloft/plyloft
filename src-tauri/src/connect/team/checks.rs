@@ -154,8 +154,16 @@ fn every_withdrawal_stops_a_queued_and_a_running_task() {
             }
             let expected = if event == "expiry" { "expired" } else { "cancelled" };
             assert_eq!(status(&r, &key), expected, "{event}");
-            assert!(r.report_task("d", &key, "completed", "done").is_err(), "{event}");
+            let told = r.report_task("d", &key, "completed", "done").unwrap_err();
             assert_eq!(status(&r, &key), expected, "{event}");
+            // Who stopped it, only where Plyloft knows: a chat that ended may
+            // have crashed, and time ran out by itself. A muted worker is
+            // refused before that.
+            let person = ["unlink", "relink", "pause", "mute orchestrator", "untick", "stop", "cancel"].contains(&event);
+            assert_eq!(told.contains("The user cancelled this task"), person, "{event}: {told}");
+            if person {
+                assert!(r.tasks_view("a").map_or(["stop", "mute orchestrator"].contains(&event), |v| v["tasks"][0]["cancelledBy"] == "user"), "{event}");
+            }
         }
     }
 }

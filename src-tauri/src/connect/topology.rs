@@ -1,6 +1,7 @@
 //! Which chats were linked, kept across a restart in Plyloft's app data.
-//! Conversation IDs, the orchestrator mark, roles and links only. Never a
-//! message, task, review, delegation or notice, and never in a repository.
+//! Conversation IDs, the orchestrator mark, roles, links and the name the
+//! person gave a chat. Never a title made from what was said in it, a message,
+//! task, review, delegation or notice, and never in a repository.
 //! Reading it opens no route: the person recreates the links or dismisses it.
 use super::*;
 use std::collections::BTreeMap;
@@ -30,6 +31,9 @@ struct Chat {
     orchestrator: bool,
     #[serde(default)]
     role: Option<String>,
+    /// Typed by the person with the pencil. Shown, never matched on.
+    #[serde(default)]
+    name: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -76,7 +80,11 @@ impl Team {
         if self.chats.len() > MAX_CHATS || self.links.len() > MAX_LINKS {
             return None;
         }
-        let line = |s: &str| clean(s, 180).is_ok_and(|c| c == s) && !s.chars().any(char::is_control);
+        let short = |s: &str, max| clean(s, max).is_ok_and(|c| c == s) && !s.chars().any(char::is_control);
+        let line = |s: &str| short(s, 180);
+        for chat in &mut self.chats {
+            chat.name = chat.name.take().filter(|n| short(n, 256));
+        }
         let all = self.chats.clone();
         self.chats.retain(|c| {
             Uuid::parse_str(&c.conversation).is_ok()
@@ -304,10 +312,23 @@ impl Hub {
 }
 
 impl Action {
+    /// A cancelled task is this choice's doing.
+    pub(super) fn ends_tasks(&self) -> bool {
+        matches!(
+            self,
+            Action::Cancel { .. }
+                | Action::Link { .. }
+                | Action::Unlink { .. }
+                | Action::Pause { .. }
+                | Action::Orchestrate { .. }
+                | Action::StopOrchestrating { .. }
+        )
+    }
     pub(super) fn shapes_team(&self) -> bool {
         matches!(
             self,
             Action::Role { .. }
+                | Action::Names { .. }
                 | Action::Link { .. }
                 | Action::Unlink { .. }
                 | Action::Pause { .. }
@@ -346,6 +367,7 @@ struct OfferLink {
 struct OfferChat {
     id: Option<String>,
     provider: String,
+    name: Option<String>,
     role: Option<String>,
     orchestrator: bool,
     state: &'static str,
@@ -568,6 +590,7 @@ impl Room {
                     OfferChat {
                         id: peer.map(|p| p.id.clone()),
                         provider: c.provider.clone(),
+                        name: c.name.clone(),
                         role: c.role.clone(),
                         orchestrator: c.orchestrator,
                         state,
@@ -602,7 +625,7 @@ impl Room {
             Some((at[from].clone(), at[to].clone()))
         }));
         if team::circle(gives) {
-            return Err("With the links drawn since, chats would give tasks in a circle. Dismiss the saved links and create the ones you want.".into());
+            return Err("Chats would give tasks in a circle with these links. Dismiss them and create the ones you want.".into());
         }
         for link in now_open {
             let mut edge = Edge::plain(
@@ -633,19 +656,25 @@ impl Room {
 
     /// The links as they are, plus what is saved and still undecided.
     fn team_now(&self) -> Option<Team> {
-        let mut chats: Vec<Chat> = self
-            .nodes
-            .iter()
-            .filter(|p| !p.pending_resume)
-            .filter_map(|p| {
-                Some(Chat {
-                    conversation: p.thread.clone()?,
+        // One conversation can be open in two tiles. It is one chat here, as
+        // the linked tile has it.
+        let linked = |p: &Peer| self.edges.iter().any(|e| e.from == p.id || e.to == p.id);
+        let mut peers: Vec<&Peer> = self.nodes.iter().filter(|p| !p.pending_resume).collect();
+        peers.sort_by_key(|p| !linked(p));
+        let mut chats: Vec<Chat> = vec![];
+        for p in peers {
+            let Some(conversation) = p.thread.clone() else { continue };
+            match chats.iter_mut().find(|c| c.conversation == conversation) {
+                Some(known) => known.orchestrator |= p.orchestrator && linked(p),
+                None => chats.push(Chat {
+                    conversation,
                     provider: p.provider.clone(),
                     orchestrator: p.orchestrator,
                     role: p.role.clone(),
-                })
-            })
-            .collect();
+                    name: p.name.clone(),
+                }),
+            }
+        }
         let thread = |key: &str| {
             let p = self.nodes.iter().find(|p| p.id == key && !p.pending_resume)?;
             p.thread.clone()
@@ -688,6 +717,9 @@ impl Room {
                         if live.role.is_none() {
                             live.role.clone_from(&chat.role);
                         }
+                        if live.name.is_none() {
+                            live.name.clone_from(&chat.name);
+                        }
                     }
                     None => chats.push(Chat {
                         conversation: id,
@@ -709,6 +741,17 @@ impl Room {
             }
         }
         links.sort_by_key(|l| !l.usable());
+        let mut pairs: Vec<Link> = vec![];
+        for link in links {
+            match pairs.iter_mut().find(|l| l.pair(&link.from, &link.to)) {
+                // Two tiles of one conversation, both linked to this chat.
+                Some(known) if known.tasks_to.is_none() && link.tasks_to.is_some() && link.usable() => *known = link,
+                Some(_) => {}
+                None if link.from != link.to => pairs.push(link),
+                None => {}
+            }
+        }
+        let mut links = pairs;
         links.truncate(MAX_LINKS);
         let mut keep: Vec<Chat> = vec![];
         links.retain(|l| {

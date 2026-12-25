@@ -176,6 +176,11 @@ struct Item {
     // Preserve the historical verdict when withdrawing a manual relay.
     relayable: bool,
     deadline: i64,
+    // A task closed by the person's own choice in the window. False when a
+    // chat ended or time ran out: Plyloft can't say who or what did that.
+    #[serde(skip)]
+    #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+    by_person: bool,
 }
 impl Item {
     fn open(&self) -> bool {
@@ -622,6 +627,7 @@ impl Room {
                 created,
                 origin: if agent { "agent" } else { "member" },
                 deadline,
+                by_person: false,
                 delegated: grant.is_some(),
                 held,
                 relayable: false,
@@ -672,6 +678,18 @@ impl Room {
         Ok(())
     }
     fn control(&mut self, action: Action) -> Result<()> {
+        let open: Vec<String> = if action.ends_tasks() {
+            self.items.iter().filter(|x| x.kind == "task" && x.open()).map(|x| x.id.clone()).collect()
+        } else {
+            vec![]
+        };
+        let done = self.perform(action);
+        for item in self.items.iter_mut().filter(|x| x.status == "cancelled") {
+            item.by_person |= open.contains(&item.id);
+        }
+        done
+    }
+    fn perform(&mut self, action: Action) -> Result<()> {
         if !self.enabled && !matches!(action, Action::Enable { .. } | Action::View | Action::DismissTeam) {
             return Err("Enable Connect first.".into());
         }

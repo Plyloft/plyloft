@@ -299,6 +299,7 @@ impl Room {
                     held: false,
                     relayable: false,
                     deadline: created + TTL,
+                    by_person: false,
                 },
             );
             queued.push((key, target));
@@ -318,6 +319,9 @@ impl Room {
             .position(|x| x.kind == "task" && x.id == key && x.to.iter().any(|p| p == by))
             .ok_or("No task with this ID for this conversation.")?;
         let status = match (self.items[i].status, stage) {
+            ("cancelled", _) if self.items[i].by_person => {
+                return Err("The user cancelled this task in Plyloft. The orchestrator didn't withdraw it. Stop working on it and tell the user.".into())
+            }
             ("cancelled" | "expired" | "uncertain", _) => {
                 return Err("This task was withdrawn. Stop working on it and tell the user.".into())
             }
@@ -386,7 +390,13 @@ impl Room {
         listed.extend(mine().filter(|x| !x.open()).take(10));
         let mut tasks: Vec<Value> = listed
             .iter()
-            .map(|x| json!({"task":x.id,"to":x.to[0],"state":x.status}))
+            .map(|x| {
+                let mut entry = json!({"task":x.id,"to":x.to[0],"state":x.status});
+                if x.by_person {
+                    entry["cancelledBy"] = json!("user");
+                }
+                entry
+            })
             .collect();
         let excerpt = |s: &str, n: usize| s.chars().take(n).collect::<String>();
         let mut room = 6000usize.saturating_sub(Value::from(tasks.clone()).to_string().len());

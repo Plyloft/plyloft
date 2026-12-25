@@ -37,9 +37,10 @@ fn before_quit(dir: &TempDir) -> Room {
         let mut rooms = hub.0.lock();
         let r = rooms.get_mut(WS).unwrap();
         r.assign("a", vec!["d".into()], "Secret task text").unwrap();
-        r.nodes[0].name = Some("Secret title".into());
         r.clone()
     };
+    // The pencil's name: the only one a window ever sends (`connectName`).
+    act(&hub, Action::Names { names: [("a".to_string(), Some("Release lead".to_string()))].into() }).unwrap();
     act(&hub, Action::Role { id: "b".into(), role: None }).unwrap();
     hub.shutdown();
     last
@@ -761,4 +762,55 @@ fn the_offer_follows_a_resumed_claude_to_its_new_id() {
     let rooms = hub.0.lock();
     let saved = rooms[WS].saved.as_ref().unwrap();
     assert!(saved.chats.iter().any(|c| c.conversation == source));
+}
+
+/// A chat not open yet is offered under the name the person gave it.
+#[test]
+fn the_persons_own_name_for_a_chat_comes_back_with_the_offer() {
+    let dir = TempDir::new().unwrap();
+    let old = before_quit(&dir);
+    let names = |hub: &Hub| {
+        let offer = serde_json::to_value(view(hub).team.unwrap()).unwrap();
+        let mut names: Vec<_> = offer["chats"].as_array().unwrap().iter()
+            .filter_map(|c| c["name"].as_str().map(str::to_owned)).collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(&hub(&dir, None)), ["Release lead"]);
+    // A name given while the rest still waits replaces it.
+    let next = hub(&dir, Some(reopened(&old, &["a", "d"])));
+    act(&next, Action::RestoreTeam).unwrap();
+    act(&next, Action::Names { names: [("new-a".to_string(), Some("Lead 2".to_string()))].into() }).unwrap();
+    next.shutdown();
+    assert_eq!(names(&hub(&dir, None)), ["Lead 2"]);
+    // A damaged name costs the name, not the chat or its links.
+    let path = dir.path().join(FILE);
+    std::fs::write(&path, file(&dir).replace("Lead 2", "Lead\\n2")).unwrap();
+    let hub = hub(&dir, None);
+    assert_eq!(view(&hub).team.unwrap().count("waiting"), 2);
+    assert!(names(&hub).is_empty());
+}
+
+/// The same conversation in two tiles is one chat in the file: the linked one.
+#[test]
+fn a_conversation_open_twice_keeps_its_links() {
+    for twin_first in [false, true] {
+        let dir = TempDir::new().unwrap();
+        let mut room = fixture();
+        let mut twin = room.nodes[0].clone();
+        twin.id = "twin".into();
+        twin.pty = "pty-twin".into();
+        twin.ready = false;
+        room.nodes.insert(if twin_first { 0 } else { 4 }, twin);
+        let first = hub(&dir, Some(room));
+        let old = act(&first, lead(true)).unwrap();
+        // The twin has a link of its own to the same chat.
+        link(first.0.lock().get_mut(WS).unwrap(), "twin", "d", None);
+        first.remember(WS);
+        first.shutdown();
+        let saved = view(&hub(&dir, Some(reopened(&old, &["a", "b", "d"])))).team.unwrap();
+        assert_eq!(saved.count("ready"), 2, "{twin_first}");
+        assert!(saved.links.iter().all(|l| l.tasks_to.is_some()), "{twin_first}");
+        assert_eq!(saved.chats.iter().filter(|c| c.orchestrator).count(), 1);
+    }
 }
