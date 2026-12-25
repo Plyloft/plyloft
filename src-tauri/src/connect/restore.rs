@@ -470,6 +470,7 @@ mod tests {
     }
 
     /// `a` leads and gives `d` a task. `f` leads `a`.
+    #[cfg(target_os = "macos")] // an orchestrator needs Connect tools
     fn led() -> (Room, String) {
         let mut room = super::super::tests::fixture();
         let lead = |room: &mut Room, id: &str, to: &str| {
@@ -496,6 +497,7 @@ mod tests {
         room.prune_restores(now());
     }
 
+    #[cfg(target_os = "macos")] // an orchestrator needs Connect tools
     #[test]
     fn one_press_brings_back_the_role_and_who_takes_tasks_but_no_task() {
         let (mut room, offer) = led();
@@ -511,6 +513,7 @@ mod tests {
         assert_eq!(room.items[0].status, "cancelled");
     }
 
+    #[cfg(target_os = "macos")] // an orchestrator needs Connect tools
     #[test]
     fn the_links_alone_bring_no_role_and_no_tasks() {
         let (mut room, offer) = led();
@@ -522,6 +525,7 @@ mod tests {
         assert!(!new.orchestrator && new.role.is_none());
     }
 
+    #[cfg(target_os = "macos")] // an orchestrator needs Connect tools
     #[test]
     fn what_was_taken_back_meanwhile_is_not_offered() {
         // Before the switch.
@@ -536,6 +540,7 @@ mod tests {
         assert!(room.restores[0].links.iter().all(|l| l.tasks.is_none()));
     }
 
+    #[cfg(target_os = "macos")] // an orchestrator needs Connect tools
     #[test]
     fn a_circle_made_meanwhile_is_refused_whole() {
         let (mut room, offer) = led();
@@ -554,6 +559,7 @@ mod tests {
         room.control(Action::RestoreLinks { id: offer, target: "new".into(), team: false }).unwrap();
     }
 
+    #[cfg(target_os = "macos")] // an orchestrator needs Connect tools
     #[test]
     fn a_chat_not_identified_yet_takes_no_tasks_back() {
         let (mut room, offer) = led();
