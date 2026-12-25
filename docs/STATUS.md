@@ -81,9 +81,9 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - **Cards for the Board.** The orchestrator can propose up to 10 cards. You read them, change them, and only your press on Create makes them. Nothing starts. It can then read how those cards are going, and no others. On a GitHub board the sheet names the repository and who can read the issues, and creates nothing if the board changed since it opened. If the chat goes before you decide, the Inbox and Connect say so.
 - **Continue on.** One press brings back the links, the role and who takes tasks. Earlier tasks and delegations stay closed.
 
-**Known limits.** Plyloft reads only the folder the chat was opened in, without the files git ignores. It can't say who changed a file, and it doesn't see that you edited one yourself. Which reports you opened is forgotten when Plyloft quits, like the reports. A proposal of cards, and which cards came from it, are forgotten too: the cards stay.
+**Known limits.** Plyloft reads only the folder the chat was opened in, without the files git ignores. It can't say who changed a file, and it doesn't see that you edited one yourself. Which reports you opened is forgotten when Plyloft quits, like the reports. A proposal of cards, and which cards came from it, are forgotten too: the cards stay. A chat that opened with one of Plyloft's messages keeps its first name, such as codex 1, until your own first message there. In a Claude chat that message has to come early in the conversation (its first 64 KB): later than that, the chat keeps its name until you rename it.
 
-**Verification.** Automated checks only. Not walked yet.
+**Verification.** Automated checks, and a walk on the Mac with real Claude and Codex (2026-12-25). The small fixes made after it have automated checks only.
 
 ## Unreleased — One stuck terminal no longer stops the others
 

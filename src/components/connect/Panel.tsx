@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { OrchestratorSection } from "./Orchestrator";
 import { TaskFactLines, TeamView } from "./Team";
-import { openProposals, teamShown } from "../../lib/connectTeam";
+import { CLOSED_CHAT, openProposals, teamShown } from "../../lib/connectTeam";
 import { reported, unreadReports, useConnectReports } from "../../store/connectReports";
 import { RuleEditor, WorkDetails, describeRule, validRules } from "./Prerequisites";
 import { Icon } from "../ux/Icon";
@@ -42,7 +42,7 @@ type Props = {
 
 function name(nodes: GraphNode[], id: string) {
   const node = nodes.find(n => n.id === id);
-  if (!node) return "Former session";
+  if (!node) return CLOSED_CHAT;
   return node.sessionNumber != null && nodes.some(n => n.id !== id && n.name === node.name)
     ? `#${node.sessionNumber} · ${node.name}` : node.name;
 }

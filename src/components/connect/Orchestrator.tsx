@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ConnectAction, ConnectState } from "../../lib/connectIpc";
-import { approvalLimits, between, canJoinTeam, orchestrators, taskInstructions, tasksFrom } from "../../lib/connectTeam";
+import { CLOSED_CHAT, approvalLimits, between, canJoinTeam, orchestrators, taskInstructions, tasksFrom } from "../../lib/connectTeam";
 import { isWindows } from "../../lib/platform";
 import { CopyButton } from "../CopyButton";
 import { CBtn, CheckLine, TextField } from "../ux";
@@ -23,14 +23,14 @@ type Choice = boolean;
 const LIMIT = 16;
 const chatName = (nodes: GraphNode[], id: string) => {
   const node = nodes.find((n) => n.id === id);
-  if (!node) return "Former session";
+  if (!node) return CLOSED_CHAT;
   return node.sessionNumber == null ? node.name : `#${node.sessionNumber} ${node.name}`;
 };
 const list = (names: string[]) => names.join(", ");
 
 /** The one step that names an orchestrator, and later changes its chats.
  *  Nothing is ticked for the person, and links that exist are kept. */
-function TeamStep({ peer, state, nodes, busy, act, done }: Omit<Props, "onSelect" | "onFocus"> & { done: () => void }) {
+function TeamStep({ peer, state, nodes, busy, act, onSelect, done }: Omit<Props, "onFocus"> & { done: () => void }) {
   const field = useId();
   const [topic, setTopic] = useState("Team work");
   const [topicOpen, setTopicOpen] = useState(false);
@@ -62,6 +62,9 @@ function TeamStep({ peer, state, nodes, busy, act, done }: Omit<Props, "onSelect
     <form ref={form} className="ux-connect-team" onSubmit={async (e) => {
       e.preventDefault();
       if (busy || !topic.trim() || tooLong || chosen.length > LIMIT) return;
+      // It may be shown only because nothing is linked yet. Its links must not
+      // take it, and the message to copy, off the panel.
+      onSelect(peer.id);
       if (await act({
         op: "orchestrate", id: peer.id, topic: topic.trim(),
         links: chosen.map((r) => ({ id: r.p.id, tasks: r.tasks })),
@@ -133,7 +136,7 @@ export function OrchestratorSection({ peer, state, nodes, busy, act, onSelect, o
   if (isWindows() || state.paused || !canJoinTeam(peer)) return null;
   const limits = approvalLimits(state, peer.id, Date.now());
   const done = () => { giveBack.current = true; setEditing(false); };
-  const step = <TeamStep peer={peer} state={state} nodes={nodes} busy={busy} act={act} done={done} />;
+  const step = <TeamStep peer={peer} state={state} nodes={nodes} busy={busy} act={act} onSelect={onSelect} done={done} />;
   const givers = tasksFrom(state, peer.id);
   // An orchestrator can take tasks from another one. Each part has its message.
   const taking = givers.length > 0 && (

@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { ConnectState, Item, TeamFacts } from "../../lib/connectIpc";
 import { chatFactWords, sharedWords, taskFactWords, taskPlaceWords, useTeamFacts } from "../../lib/connectFacts";
 import { requestAge } from "../../lib/connectActivity";
-import { isListening, openProposals, openTasksOf, orchestrators, proposes, takersOf, taskOpen, tasksFrom, teamOf } from "../../lib/connectTeam";
+import { CLOSED_CHAT, isListening, openProposals, openTasksOf, orchestrators, proposes, takersOf, taskOpen, tasksFrom, teamOf } from "../../lib/connectTeam";
 import { reported, reportedAt, unreadReports, useConnectReports } from "../../store/connectReports";
 import { CBtn } from "../ux";
 import type { GraphNode } from "./Graph";
@@ -99,7 +99,7 @@ function Member({ peer, state, nodes, facts, now, onFocus }: Omit<Props, "ws" | 
 
 const nodeName = (nodes: GraphNode[], id: string) => {
   const node = nodes.find((n) => n.id === id);
-  if (!node) return "Former session";
+  if (!node) return CLOSED_CHAT;
   return node.sessionNumber == null ? node.name : `#${node.sessionNumber} ${node.name}`;
 };
 

@@ -13,7 +13,7 @@ import { tileQuestionWords } from "../../lib/tileStatusLine";
 import { useConnectRestores } from "../../store/connectRestore";
 import { useContinueOn } from "../../store/continueOnActions";
 import { ConnectRestore, LostProposals, TeamRestore } from "./Restore";
-import { chatState, openProposals, teamShown } from "../../lib/connectTeam";
+import { CLOSED_CHAT, chatState, openProposals, teamShown } from "../../lib/connectTeam";
 import { reported, unreadReports, useConnectReports } from "../../store/connectReports";
 import { FocusMessages } from "./StartTeam";
 import { ProposalSheet } from "./Proposal";
@@ -207,7 +207,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
   const waitsFor = (id: string) => waits.filter((w) =>
     w.from === id || (w.to === id && (w.phase === "pickup" || w.phase === "review" || w.phase === "message" || w.phase === "task" || w.phase === "work")),
   );
-  const peerName = (id: string) => live.get(peers.find((p) => p.id === id)?.pty ?? "")?.label ?? "Former session";
+  const peerName = (id: string) => live.get(peers.find((p) => p.id === id)?.pty ?? "")?.label ?? CLOSED_CHAT;
   const now = useConnectClock(enabled && (liveEdges.some((e) => e.delegate) || Object.keys(state.standby ?? {}).length > 0 ||
     items.some(isOutstanding)));
   const seen = useConnectReports((s) => s.seen);

@@ -86,6 +86,11 @@ export function approvalLimits(state: ConnectState, id: string, now: number): st
   return `It can’t give permissions. You already delegated review decisions on ${held === 1 ? "one of its links" : `${held} of its links`}, and those stay as you set them. End them in the link’s details.`;
 }
 
+/** Any chat that is no longer here, wherever Connect names one. */
+export const CLOSED_CHAT = "Closed chat";
+
+// Each opening and ending is also in `session_titles.rs`: a chat isn't named
+// after a message Plyloft wrote.
 export const orchestratorInstructions =
   "You are the orchestrator of my chats in Plyloft. Use ply_connect peers once. Peers with takesTasks true can take a task from you with ply_connect assign. " +
   "Assign only work I ask you to have done. Make each task small, say what to do and how to check it, and never assign the same work twice. " +

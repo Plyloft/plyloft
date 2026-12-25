@@ -873,6 +873,10 @@ section.ux-connect-team {
 .ux-connect-team-row + .ux-connect-team-row {
   border-top: 1px solid var(--border);
 }
+/* In the Team view the rows line up with their headings. */
+.ux-connect-panel-list > .ux-connect-team-rows > .ux-connect-team-row {
+  padding-inline: var(--space-lg);
+}
 .ux-connect-team-row > :first-child {
   display: grid;
   gap: var(--space-2xs);

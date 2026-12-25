@@ -251,9 +251,9 @@ describe("reports in the Inbox", () => {
     expect(waitingWords(row).title).toBe("Connect · Reported blocked");
     expect(row).toMatchObject({ where: "D → A", since: 1000, target: { tileId: "t-d" } });
     expect(JSON.stringify(row)).not.toMatch(/Report 1|Task 1|shop/);
-    expect(rows([ended("1", "gone", "completed", 1000)])[0]).toMatchObject({ where: "A chat closed since → A", target: { tileId: "t-a" } });
+    expect(rows([ended("1", "gone", "completed", 1000)])[0]).toMatchObject({ where: "Closed chat → A", target: { tileId: "t-a" } });
     // The orchestrator has gone: the row leads to the chat that reported.
-    expect(rows([ended("1", "d", "completed", 1000, { from: "gone" })])[0]).toMatchObject({ where: "D → A chat closed since", target: { tileId: "t-d" } });
+    expect(rows([ended("1", "d", "completed", 1000, { from: "gone" })])[0]).toMatchObject({ where: "D → Closed chat", target: { tileId: "t-d" } });
     // Both have: no row, and the count follows the same rule.
     const lost = ended("1", "gone", "completed", 1000, { from: "gone too" });
     expect(rows([lost])).toEqual([]);

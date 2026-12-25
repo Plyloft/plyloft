@@ -1,5 +1,5 @@
 import type { ConnectState } from "../../lib/connectIpc";
-import { isListening, openTasksOf, orchestratorInstructions, takersOf, taskInstructions } from "../../lib/connectTeam";
+import { CLOSED_CHAT, isListening, openTasksOf, orchestratorInstructions, takersOf, taskInstructions } from "../../lib/connectTeam";
 import { CopyButton } from "../CopyButton";
 import { CBtn } from "../ux";
 import type { GraphNode } from "./Graph";
@@ -30,7 +30,7 @@ export function StartTeam({ peer, state, nodes, onFocus }: Props) {
   const nodeOf = (id: string) => nodes.find((n) => n.id === id);
   const named = (id: string) => {
     const node = nodeOf(id);
-    return node ? (node.sessionNumber == null ? node.name : `#${node.sessionNumber} ${node.name}`) : "Former session";
+    return node ? (node.sessionNumber == null ? node.name : `#${node.sessionNumber} ${node.name}`) : CLOSED_CHAT;
   };
   const row = (id: string) => (
     <li key={id} className="ux-connect-team-row">

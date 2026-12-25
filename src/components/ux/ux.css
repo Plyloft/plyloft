@@ -3366,7 +3366,7 @@
 
 /* ── 1.174.0 (DR3): the Release sheet (mockups/release.html 2–5) ──── */
 /* Walk fix (DR3 early walk): the foot's line is words, not code. */
-.ux-sheet-note .ux-release-foot {
+.ux-sheet-note :is(.ux-release-foot, .ux-connect-proposal-foot) {
   font-family: var(--font-ui);
   font-size: var(--type-small);
 }
