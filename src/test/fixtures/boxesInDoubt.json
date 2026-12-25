@@ -254,6 +254,99 @@
    ]
   },
   {
+   "name": "claude: a menu without numbers under the box",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  ❯ Yes",
+    "    No",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ]
+  },
+  {
+   "name": "claude: a menu of names under the box",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  ❯ main",
+    "    reviewer",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ]
+  },
+  {
+   "name": "claude: a menu without numbers, its second choice selected",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "    Yes",
+    "  ❯ No",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ]
+  },
+  {
+   "name": "claude: a question that doesn't end on its mark",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  Continue? (runs rm)",
+    "  ❯ Yes",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ]
+  },
+  {
+   "name": "claude: a prompt sign among other rows of a status line",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  app  main",
+    "  ❯ node 24",
+    "  42% context",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ]
+  },
+  {
+   "name": "claude: a tall question without a sign",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Worked for 3s · done 9:20 AM",
+    "",
+    "────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────",
+    "  Continue? (runs rm)",
+    "  Yes",
+    "  No",
+    "  Later",
+    "  ⏵⏵ auto mode on (shift+tab to cycle)"
+   ]
+  },
+  {
    "name": "claude: a prompt sign with nothing that proves the box",
    "vendor": "claude",
    "state": "held",
@@ -384,6 +477,164 @@
     "  ↑↓ choose · enter",
     "select · esc dism",
     "iss · type to continue",
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ]
+  },
+  {
+   "name": "codex: its Recap with a dot moving under the keys",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    ">_ OpenAI Codex (v0.180.0)",
+    "     ~/code/app",
+    "",
+    "  Local  ^x b cycle",
+    "",
+    "  Your 2026 Codex Recap",
+    "",
+    "› Watch now",
+    "  Don’t ask again for 2026",
+    "",
+    "  ↑↓ choose · enter select · esc dismiss · type to continue",
+    "      ⠂",
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ]
+  },
+  {
+   "name": "codex: its Recap with a dot at the end of the keys",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    ">_ OpenAI Codex (v0.180.0)",
+    "     ~/code/app",
+    "",
+    "  Local  ^x b cycle",
+    "",
+    "  Your 2026 Codex Recap",
+    "",
+    "› Watch now",
+    "  Don’t ask again for 2026",
+    "",
+    "  ↑↓ choose · enter select · esc dismiss · type to continue  ⠐",
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ]
+  },
+  {
+   "name": "codex: its Recap with a dot before the keys",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    ">_ OpenAI Codex (v0.180.0)",
+    "     ~/code/app",
+    "",
+    "  Local  ^x b cycle",
+    "",
+    "  Your 2026 Codex Recap",
+    "",
+    "› Watch now",
+    "  Don’t ask again for 2026",
+    "",
+    "⠈↑↓ choose · enter select · esc dismiss · type to continue",
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ]
+  },
+  {
+   "name": "codex: its Recap, the keys cut",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    ">_ OpenAI Codex (v0.180.0)",
+    "     ~/code/app",
+    "",
+    "  Local  ^x b cycle",
+    "",
+    "  Your 2026 Codex Recap",
+    "",
+    "› Watch now",
+    "  Don’t ask again for 2026",
+    "",
+    "  ↑↓ choose · enter select · esc dis…",
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ]
+  },
+  {
+   "name": "codex: its Recap, the keys cut early",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    ">_ OpenAI Codex (v0.180.0)",
+    "     ~/code/app",
+    "",
+    "  Local  ^x b cycle",
+    "",
+    "  Your 2026 Codex Recap",
+    "",
+    "› Watch now",
+    "  Don’t ask again for 2026",
+    "",
+    "  ↑↓ choose · ent…",
+    "",
+    "› Ask Codex to do anything",
+    "",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ]
+  },
+  {
+   "name": "codex: its Recap in a narrow terminal, a dot in the middle",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    ">_ OpenAI Codex (v0.180.0)",
+    "     ~/code/app",
+    "",
+    "  Local  ^x b cycle",
+    "",
+    "  Your 2026 Codex Recap",
+    "",
+    "› Watch now",
+    "  Don’t ask again for 2026",
+    "",
+    "  ↑↓ choose · enter  ·",
+    "select · esc dism",
+    "iss · type to continue",
+    "   ⠄",
+    "› Ask Codex to do anything",
+    "",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ]
+  },
+  {
+   "name": "codex: the Recap's keys left above a finished answer",
+   "vendor": "codex",
+   "state": "free",
+   "rows": [
+    ">_ OpenAI Codex (v0.180.0)",
+    "     ~/code/app",
+    "",
+    "  Local  ^x b cycle",
+    "",
+    "  Your 2026 Codex Recap",
+    "",
+    "› Watch now",
+    "  Don’t ask again for 2026",
+    "",
+    "  ↑↓ choose · enter select · esc dismiss · type to continue",
+    "• Completed",
     "",
     "› Ask Codex to do anything",
     "",

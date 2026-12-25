@@ -10,6 +10,7 @@
  * (`reviewChanges.test.ts`).
  */
 import type { KanbanCard } from "../ipc.ts";
+import { isCopiedByHand } from "./handedOverDelivery.ts";
 import { sanitizeForPaste } from "./lineComments.ts";
 
 export type ChangesRoute = "swarm" | "builder" | "none";
@@ -67,7 +68,8 @@ export const NOWHERE_FOR_CHANGES =
 export const CHANGES_NEXT =
   "When they're addressed, say so in one line and stop; the person presses Finish and check so they are checked and reviewed again.";
 
-export type ChangesOutcome = "sent" | "failed";
+/** `copied`: the person took it to send themselves (`CopiedByHand`). */
+export type ChangesOutcome = "sent" | "copied" | "failed";
 
 export interface ChangesDeps {
   /** `card_review_followup_message`: the changes, in the follow-up's words. */
@@ -139,6 +141,7 @@ export async function sendChangesToBuilder(deps: ChangesDeps): Promise<ChangesOu
   try {
     await written;
   } catch (e) {
+    if (isCopiedByHand(e)) return "copied";
     deps.notify("error", "The changes didn't reach the Builder", "Send them again.", reason(e));
     return "failed";
   }

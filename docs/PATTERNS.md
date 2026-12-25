@@ -1454,7 +1454,10 @@ not the box, however long it has been still.
 
 A box not proven is not an answer to give up on in silence: the message stays
 and, after two minutes with nothing asked and no turn running, the card shows
-its text to copy (`WaitingMessage.tsx`). Copying takes it off the queue.
+its text to copy (`WaitingMessage.tsx`). Copying takes it off the queue
+(`takeWaitingMessage`, after any attempt under way ends) and rejects whoever
+waits on it with `CopiedByHand`: neither sent nor failed, so a sender returns
+`"copied"`, marks nothing as sent and says nothing.
 
 The two judgements, `promptBoxState.ts` and `typed_box.rs`, are the same rules
 twice: change both. Their tests read the same screens in `src/test/fixtures/`:

@@ -41,7 +41,7 @@ import {
 import { FINISH_LABEL, noNewSnapshotToast } from "../lib/cardLifecycle";
 import { codexComposerHoldsPaste, codexOverlayOpen, outputRestartsSilence } from "../lib/attention";
 import { builderBoxRead, builderBoxWrite, type BuilderBoxRead } from "../lib/builderBoxIpc";
-import { boxHoldsText, mayEnterAfterPaste } from "../lib/promptBoxState";
+import { boxHoldsText, mayEnterAfterPaste, promptBoxState } from "../lib/promptBoxState";
 import { BOX_NOT_FREE_ERROR, boxFree, boxUnproven, isBoxNotFree, writeWhen, type FreeBoxDeps } from "../lib/writeAtFreeBox";
 import {
   codexScreenHelp,
@@ -88,10 +88,12 @@ import {
 } from "../lib/verdictDelivery";
 import { clearedSkipReview, consumeSkipReview, skipReviewFor } from "../lib/skipReview";
 import {
+  CopiedByHand,
   deliverHandedOver,
   HeldMessageWaiters,
   SESSION_ENDED_ERROR,
   type HandedOverDelivery,
+  type HandedOverDeliveryState,
 } from "../lib/handedOverDelivery";
 import { useKanban } from "./kanbanStore";
 import { useVerify } from "./verifyStore";
@@ -376,7 +378,7 @@ interface BuilderStore {
    *  the delivery went: queued, sent once written into the PTY, or failed
    *  (a failed write, or the session ended first) — then it can be sent
    *  again. Resolves null when no session is open to receive it. */
-  sendHandedOver: (cardId: string, owed: HandedOverOwed) => Promise<"queued" | "sent" | "failed" | null>;
+  sendHandedOver: (cardId: string, owed: HandedOverOwed) => Promise<HandedOverDeliveryState | null>;
   /** GH #135: send the settled verdict the Builder has not received.
    *  `auto` is Ply, once the card is open with a session at its prompt;
    *  `press` is the human, who is answered either way. Once per session
@@ -554,7 +556,7 @@ function flushHeld(cardId: string, idle: boolean | null): void {
   const since = heldSince.get(cardId);
   if (flush) stopHeldValve(cardId);
   if (toFlush.length > 0) {
-    void writePaste(rt.ptyId, toFlush.join("\n\n")).then(
+    const attempt = writePaste(rt.ptyId, toFlush.join("\n\n")).then(
       () => flushed?.(),
       (e) => {
         // 1.184.2: the screen read at the write isn't the empty prompt:
@@ -567,8 +569,16 @@ function flushHeld(cardId: string, idle: boolean | null): void {
         flushed?.(isBoxNotFree(e) ? new Error(SESSION_ENDED_ERROR) : e);
       },
     );
+    flushing.set(cardId, attempt);
+    void attempt.finally(() => {
+      if (flushing.get(cardId) === attempt) flushing.delete(cardId);
+    });
   }
 }
+
+/** 1.184.2: each card's held messages on their way into the session now, out of
+ *  `pending` meanwhile. */
+const flushing = new Map<string, Promise<void>>();
 
 /** 1.184.2: messages the session's screen didn't take go back in front of
  *  what is held for its prompt. False when that session is gone. */
@@ -655,18 +665,28 @@ export function waitingMessageOf(
 }
 
 /** 1.184.2: the person copied that message to send it themselves: Plyloft
- *  won't type it. False: it is no longer waiting. */
-export function takeWaitingMessage(workspaceId: string, cardId: string, text: string): boolean {
+ *  won't type it, and who sent it hears neither "sent" nor "failed"
+ *  (`CopiedByHand`). An attempt under way ends first: if it lands, the message
+ *  is Plyloft's. False: it is no longer waiting. */
+export async function takeWaitingMessage(workspaceId: string, cardId: string, text: string): Promise<boolean> {
+  while (flushing.has(cardId)) await flushing.get(cardId);
   const rt = useBuilder.getState().byCard[cardId];
   if (!rt) return false;
-  if (rt.pending.length === 0) return verdictTakenByHand(cardId, rt.ptyId, text, verdictDeps(workspaceId, cardId));
-  if (rt.pending.join("\n\n") !== text) return false;
+  // What the card showed, wherever it is: others may have joined the queue.
+  const { pending } = rt;
+  let from = 0;
+  let to = 0;
+  for (let i = 0; i < pending.length && to === 0; i++) {
+    for (let j = i + 1; j <= pending.length; j++) if (pending.slice(i, j).join("\n\n") === text) [from, to] = [i, j];
+  }
+  if (to === 0) return verdictTakenByHand(cardId, rt.ptyId, text, verdictDeps(workspaceId, cardId));
+  const rest = [...pending.slice(0, from), ...pending.slice(to)];
   useBuilder.setState((s) => {
     const cur = s.byCard[cardId];
-    return cur ? { byCard: { ...s.byCard, [cardId]: { ...cur, pending: [], boxUnread: false } } } : s;
+    return cur ? { byCard: { ...s.byCard, [cardId]: { ...cur, pending: rest, boxUnread: rest.length > 0 && cur.boxUnread } } } : s;
   });
-  stopHeldValve(cardId);
-  heldWaiters.take(cardId)();
+  if (rest.length === 0) stopHeldValve(cardId);
+  heldWaiters.take(cardId, pending.slice(from, to))(new CopiedByHand());
   return true;
 }
 
@@ -688,6 +708,9 @@ const unsentPastes = new Map<string, string>();
 /** Windows' Codex Builder: each PTY's pastes in order, so a second message
  *  never lands between a paste and its Enter. */
 const pasteChains = new Map<string, Promise<unknown>>();
+/** How long that Enter waits for the box to show the paste, and between looks. */
+const ENTER_WAIT_MS = 10_000;
+const ENTER_LOOK_MS = 200;
 /** What the human typed into a Builder terminal while one of Ply's pastes
  *  waited for its Enter, per PTY, in order. Written once the Enter is. */
 const heldInput = new Map<string, string[]>();
@@ -966,11 +989,21 @@ export async function writePaste(ptyId: string, text: string): Promise<void> {
       writePasteThenSubmit(text, {
         write: intoFreeBox,
         enter: () =>
-          afterEarlierWrites(ptyId, () =>
-            writeWhen({ ...deps, held: () => false }, new TextEncoder().encode(SUBMIT), (seen) =>
-              mayEnterAfterPaste(seen.rows, plainForKeys(text)),
-            ),
-          ),
+          afterEarlierWrites(ptyId, async () => {
+            // A slow console may not have drawn the paste yet: a little longer,
+            // unless something is asked there.
+            const until = Date.now() + ENTER_WAIT_MS;
+            for (;;) {
+              let asked = true;
+              const ok = (seen: BuilderBoxRead) => {
+                asked = promptBoxState("codex", seen.rows) === "asking";
+                return mayEnterAfterPaste(seen.rows, plainForKeys(text));
+              };
+              if (await writeWhen({ ...deps, held: () => false }, new TextEncoder().encode(SUBMIT), ok)) return true;
+              if (asked || Date.now() >= until) return false;
+              await new Promise((resolve) => setTimeout(resolve, ENTER_LOOK_MS));
+            }
+          }),
         lastOutputAt: () => builderLastOutputAt(cardId),
         // E2: the composer is compared with what was typed in — the text
         // as plain keys (`pasteBodyBytes`).
@@ -1006,7 +1039,9 @@ export async function writePaste(ptyId: string, text: string): Promise<void> {
 /** F1: each card's live Builder screen readers (`BuilderSession`) — the
  *  settled tail of its visible screen. Several hosts of one card can
  *  overlap (as `observedHosts`); the newest is read. */
-const screenReaders = new Map<string, Array<() => string>>();
+const screenReaders = new Map<string, Array<ScreenReader>>();
+/** `box`: 1.184.2: without the CLI's own faint suggestion (`inputRow::shownBox`). */
+type ScreenReader = (box?: boolean) => string;
 
 /** 1.172.0 B3: each card's live Builder hosts' rescans (`BuilderSession`'s
  *  prompt scan), newest last, as `screenReaders`. */
@@ -1015,7 +1050,7 @@ const screenRescans = new Map<string, Array<() => void>>();
 /** F1: the card's terminal can be read for its screen until the returned
  *  function is called. 1.172.0 B3: `rescan` — its prompt scan, run again
  *  after a write of Ply's that may draw nothing (`rescanBuilderScreen`). */
-export function registerBuilderScreen(cardId: string, read: () => string, rescan?: () => void): () => void {
+export function registerBuilderScreen(cardId: string, read: ScreenReader, rescan?: () => void): () => void {
   const list = [...(screenReaders.get(cardId) ?? []), read];
   screenReaders.set(cardId, list);
   if (rescan) screenRescans.set(cardId, [...(screenRescans.get(cardId) ?? []), rescan]);
@@ -1050,7 +1085,7 @@ function shownScreenNow(cardId: string): string | null {
   const readers = screenReaders.get(cardId);
   if (!readers || readers.length === 0 || !isBuilderObserved(cardId)) return null;
   try {
-    return readers[readers.length - 1]();
+    return readers[readers.length - 1](true);
   } catch {
     return null;
   }
@@ -1553,7 +1588,7 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
     const hold = (front = false) => {
       // As `Back to the Builder` holds its message: the flush of the held
       // messages settles this wait, and a session that ends first rejects it.
-      const held = heldWaiters.wait(cardId);
+      const held = heldWaiters.wait(cardId, text);
       set((s) => {
         const cur = s.byCard[cardId];
         if (!cur) return s;
@@ -2464,7 +2499,7 @@ const verdictAckTimers: VerdictAckTimers = {
 async function sendHandedOverOnce(
   cardId: string,
   owed: HandedOverOwed,
-): Promise<"queued" | "sent" | "failed" | null> {
+): Promise<HandedOverDeliveryState | null> {
   const what =
     owed.findingIds.length > 0
       ? // 1.171.0 C2 (CF10): no snapshot or round numbers on screen.
@@ -2477,7 +2512,7 @@ async function sendHandedOverOnce(
     },
     write: (ptyId, text) => writePaste(ptyId, text),
     queue: (text) => {
-      const waited = heldWaiters.wait(cardId);
+      const waited = heldWaiters.wait(cardId, text);
       useBuilder.setState((s) => {
         const cur = s.byCard[cardId];
         if (!cur) return s;
@@ -2498,7 +2533,7 @@ async function sendHandedOverOnce(
         });
       } else if (delivery.state === "sent") {
         pushToast({ kind: "info", title: "Sent to the Builder", body: `${what}.` });
-      } else {
+      } else if (delivery.state === "failed") {
         pushToast({
           kind: "error",
           title: "The findings did not reach the Builder",

@@ -167,9 +167,10 @@ fn without_status_rows(rows: &[String]) -> Vec<String> {
     let status = &rows[bottom + 1..rows.len() - 1];
     let choices = status.iter().filter(|row| is_choice(row)).count();
     let odd = choices > 0 || status.len() >= FOOTER_MAX || status.iter().any(|row| is_bottom_rule(row));
-    let question = status.iter().any(|row| row.trim_end().ends_with(['?', ':']));
+    let question = status.iter().any(|row| row.trim_end().ends_with(':') || row.split_whitespace().any(|word| word.ends_with('?')));
     let words = joined(&rows[bottom + 1..]);
-    if !odd || choices > 1 || question || asks(&words) || words.contains(['↑', '↓']) || footer_busy(&rows[bottom + 1..]) {
+    // A sign among other rows may be a menu's: only alone is it a status line's.
+    if !odd || (choices > 0 && status.len() > 1) || question || asks(&words) || words.contains(['↑', '↓']) || footer_busy(&rows[bottom + 1..]) {
         return whole();
     }
     rows[..=bottom].iter().chain([last]).cloned().collect()
@@ -273,12 +274,22 @@ fn is_moving_glyph(c: char) -> bool {
 }
 
 /// Codex 0.179's Recap picker, drawn over a box that looks free: its key line
-/// (wrapped or not) right above the box. `attention.ts::codexMenuAboveComposer`.
+/// (wrapped or not) right above the box, its moving dots in or under it, or
+/// cut with `…`. `attention.ts::codexMenuAboveComposer`, the same.
 fn codex_menu_above(rows: &[String], at: usize) -> bool {
-    let above = rows[at.saturating_sub(6)..at].join("\n");
+    const KEYS: &str = "↑↓chooseenterselect";
+    let above: String = rows[at.saturating_sub(6)..at].join("\n").chars().filter(|c| !is_moving_glyph(*c)).collect();
     let Some(start) = above.rfind("↑↓") else { return false };
+    if above[..start].chars().next_back().is_some_and(|c| !c.is_whitespace()) {
+        return false;
+    }
     let line: String = above[start..].chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect();
-    line == "↑↓choose·enterselect·escdismiss·typetocontinue"
+    if line.split_once('…').is_some_and(|(stub, _)| KEYS.starts_with(stub)) {
+        return true;
+    }
+    // The whole line with other words after it is one left in the transcript.
+    let after = line.strip_prefix("↑↓chooseenterselectescdismisstypetocontinue");
+    line.starts_with(KEYS) && after.is_none_or(str::is_empty)
 }
 
 /// Codex's box: the last `›` row and what is under it.

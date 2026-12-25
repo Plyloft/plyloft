@@ -22,6 +22,7 @@ import { boxOf } from "./freeBox";
 import drawn from "./fixtures/drawnBoxes.json";
 import { act, renderUi, screen, waitFor } from "./render";
 import { TypedPromptNotice, WaitingMessage } from "../components/WaitingMessage";
+import { isCopiedByHand } from "../lib/handedOverDelivery";
 import { useToasts } from "../store/toastStore";
 
 const typed = () =>
@@ -131,12 +132,47 @@ describe("a message the screen didn't take", () => {
     expect(draftHoldNotice(rt())).toBe("A Plyloft message is waiting: Plyloft can't see an empty prompt in this session.");
     // With its text, to send by hand: then Plyloft doesn't type it too.
     expect(waitingMessageOf(rt())).toBe("hello");
-    expect(takeWaitingMessage("ws", "c1", "something else")).toBe(false);
-    expect(takeWaitingMessage("ws", "c1", "hello")).toBe(true);
+    expect(await takeWaitingMessage("ws", "c1", "something else")).toBe(false);
+    expect(await takeWaitingMessage("ws", "c1", "hello")).toBe(true);
     expect(waitingMessageOf(rt())).toBeNull();
     tauri().fixture("builder_box_read", boxOf("claude"));
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(typed()).toEqual([]);
+  });
+
+  it("copied by the person, it isn't sent for whoever waited on it", async () => {
+    attach();
+    tauri().fixture("builder_box_read", boxOf("claude", trust));
+    const outcome = useBuilder.getState().deliverWhenIdle("c1", "the fix")!.then(() => "sent", (e) => (isCopiedByHand(e) ? "copied" : "failed"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await takeWaitingMessage("ws", "c1", "the fix")).toBe(true);
+    expect(await outcome).toBe("copied");
+    expect(rt().pending).toEqual([]);
+  });
+
+  it("copied while Plyloft tries it again: one of the two has it, never both, never none", async () => {
+    for (const lands of [false, true]) {
+      attach();
+      tauri().fixture("builder_box_read", boxOf("claude", trust));
+      const outcome = useBuilder.getState().deliverWhenIdle("c1", "the fix")!.then(() => "sent", (e) => (isCopiedByHand(e) ? "copied" : "failed"));
+      await vi.advanceTimersByTimeAsync(0);
+      let answer: (seen: ReturnType<typeof boxOf>) => void = () => {};
+      tauri().fixture("builder_box_read", () => new Promise((resolve) => (answer = resolve)));
+      useBuilder.getState().markPromptBox("c1", true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rt().pending).toEqual([]);
+      const taken = takeWaitingMessage("ws", "c1", "the fix");
+      const seen = lands ? boxOf("claude") : boxOf("claude", trust);
+      tauri().fixture("builder_box_read", seen);
+      answer(seen);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await taken).toBe(!lands);
+      expect(await outcome).toBe(lands ? "sent" : "copied");
+      tauri().fixture("builder_box_read", boxOf("claude"));
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(typed().length).toBe(lands ? 1 : 0);
+      expect(rt().pending).toEqual([]);
+    }
   });
 
   it("isn't shown as stuck while a turn runs or a question is up, and the notice goes with the prompt back", async () => {

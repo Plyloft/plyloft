@@ -348,6 +348,19 @@ for (const state of CARD_STATES) assert.ok(reached.has(state), `a fixture in sta
   assert.equal(fxWorking.inbox.group, "running");
   assert.equal(fxWorking.inbox.detail, "Claude is fixing the findings");
   assert.deepEqual(fxWorking.dot, { state: "running", live: true });
+  // 1.184.2: findings the person copied: theirs to send until a message goes in.
+  const review = requested.card.builder!.review!;
+  const owing = { ...requested.card, builder: { ...requested.card.builder!, undeliveredVerdict: { snapshotN: review.snapshotN, at: review.at } } };
+  const copied = (since: number) =>
+    presentCard(owing, {
+      ...requested.live,
+      now: NOW,
+      delivery: { ...requested.live.delivery, verdict: { at: review.at, ptyId: owing.builder.ptyId ?? "p", state: "copied", copiedAt: NOW - 1000 } },
+      session: { vendor: "claude", state: "working", block: null, since },
+    });
+  assert.equal(copied(NOW - 2000).headline, "You copied the findings");
+  assert.equal(copied(NOW - 2000).action.id, "send-handed-over");
+  assert.equal(copied(NOW - 500).rule, "builder-fixing");
   // Finish and check pressed: 1.171.0 C2 (CF3) — the wait's word, Working,
   // its press busy.
   const fxFinishing = presentCard(requested.card, {

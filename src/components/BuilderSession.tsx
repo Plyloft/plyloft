@@ -2,7 +2,7 @@ import { terminalFailureLines } from "../lib/plainError";
 import { Icon } from "./ux";
 import { useEffect, useRef, useState } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
-import { inputRowCells } from "../lib/inputRow";
+import { inputRowCells, shownBox } from "../lib/inputRow";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import type { UnlistenFn } from "@tauri-apps/api/event";
@@ -198,7 +198,10 @@ export function BuilderSession({ workspaceId, cardId, ptyId, vendor }: Props) {
     // keystrokes held behind one) asks this terminal to scan again.
     const unregisterScreen = registerBuilderScreen(
       cardId,
-      () => scanTail(term.buffer.active, term.rows, term.rows),
+      (box) =>
+        box && (vendor === "claude" || vendor === "codex")
+          ? shownBox(term, vendor)
+          : scanTail(term.buffer.active, term.rows, term.rows),
       () => {
         if (!cancelled) schedulePromptBoxScan();
       },

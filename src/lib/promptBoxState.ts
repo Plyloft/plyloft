@@ -40,8 +40,8 @@ const CLAUDE_EMPTY = /^[\s│|]*[>❯]\s*(?:Try ".*)?[\s│|]*$/;
 
 const STATUS_MAX = 12;
 const CLAUDE_IDLE_HINT = /\(shift\+tab to cycle\)|\? for shortcuts/i;
-const RULE_ROW = /^\s*╰?[─━]{8,}╯?\s*$/;
-const TOP_RULE_ROW = /^\s*╭?[─━]{8,}(?:.*[─━])?╮?\s*$/;
+export const RULE_ROW = /^\s*╰?[─━]{8,}╯?\s*$/;
+export const TOP_RULE_ROW = /^\s*╭?[─━]{8,}(?:.*[─━])?╮?\s*$/;
 const CHOICE_ROW = /^[\s│|]*(?:[❯›>]|\d+\.\s)/;
 /** Without the rows of the person's own status line (Claude's `statusLine`)
  *  that could be anything: a prompt sign, a number, a rule, or more rows than
@@ -57,8 +57,9 @@ function withoutStatusRows(rows: readonly string[]): readonly string[] {
     const words = rows.slice(at + 1).join(" ").replace(/\s+/g, " ");
     const choices = status.filter((r) => CHOICE_ROW.test(r)).length;
     const odd = choices > 0 || status.length >= 4 || status.some((r) => RULE_ROW.test(r));
-    const question = status.some((r) => /[?:]\s*$/.test(r));
-    if (!odd || choices > 1 || question || ASK_FOOTER.test(words) || /\benter to\b|[↑↓]/i.test(words) || claudeFooterBusy(rows.slice(at + 1))) return rows;
+    const question = status.some((r) => /\?(?:\s|$)|:\s*$/.test(r));
+    // A sign among other rows may be a menu's: only alone is it a status line's.
+    if (!odd || (choices > 0 && status.length > 1) || question || ASK_FOOTER.test(words) || /\benter to\b|[↑↓]/i.test(words) || claudeFooterBusy(rows.slice(at + 1))) return rows;
     return [...rows.slice(0, at + 1), rows[last]];
   }
   return rows;
@@ -130,12 +131,18 @@ export function boxHoldsText(vendor: string, screen: readonly string[]): boolean
 }
 
 /** Codex on Windows takes the Enter apart from the paste: whether the screen,
- *  read right now, is still Codex's box with that text in it, so the Enter
- *  sends the text and answers nothing. */
+ *  read right now, is still Codex's box and shows that text in it (its first
+ *  words, its end, or the `[Pasted …]` block), so the Enter sends the text and
+ *  answers nothing. */
 export function mayEnterAfterPaste(screen: readonly string[], text: string): boolean {
   const rows = settledTail(screen, screen.length);
   if (promptBoxState("codex", rows) === "asking") return false;
-  return codexComposerHoldsPaste(rows.join("\n"), text) || boxProof("codex", rows).drawn;
+  if (codexComposerHoldsPaste(rows.join("\n"), text)) return true;
+  const compact = (words: string) => words.replace(CODEX_GLYPHS, "").replace(/[\s│|]+/g, "");
+  let at = rows.length - 1;
+  while (at >= 0 && !rows[at].startsWith("›")) at--;
+  const start = compact(text).slice(0, 24);
+  return at >= 0 && start !== "" && compact(rows.slice(at).join(" ")).startsWith(`›${start}`);
 }
 
 /** Whether a command Plyloft typed is still in the CLI's input row, on a

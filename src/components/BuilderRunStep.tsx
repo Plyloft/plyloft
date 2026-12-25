@@ -396,7 +396,7 @@ export function BuilderRunStep({
   // Mac walk 4: no Build done while the session asks a question — the
   // folder-trust question, or one in view — there is nothing to save yet.
   const asking = Boolean(cardWords?.asks) || liveState?.id === "question";
-  const waitingMessage = live ? waitingMessageOf(rt, owedVerdict && verdictNeedsSending(owedVerdict) ? owedVerdict.message : null) : null;
+  const waitingMessage = live ? waitingMessageOf(rt, owedVerdict && verdictNeedsSending(owedVerdict) && owedVerdict.delivery !== "copied" ? owedVerdict.message : null) : null;
   const who = builder.vendor === "claude" ? "Claude" : "Codex";
   // Walk 2026-10-23: "builds on gpt-6-astra with high effort".
   const sessionModel = modelSentenceWords(builder.model);
@@ -524,7 +524,7 @@ export function BuilderRunStep({
         <div className="ux-card-session-note" role="status" data-ply-handed-over={owed.snapshotN}>
           <StateWord state="aborted">{owed.line}</StateWord>
           <span className="ux-card-muted-inline" data-ply-handed-over-delivery={owed.delivery}>{owed.status}</span>
-          {(owed.delivery === "unsent" || owed.delivery === "failed") && (
+          {(owed.delivery === "unsent" || owed.delivery === "copied" || owed.delivery === "failed") && (
             <CBtn
               tone="quiet"
               disabled={!live}

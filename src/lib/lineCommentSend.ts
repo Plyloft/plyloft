@@ -8,6 +8,7 @@
  * first, leaves them unsent, to send again. The rules are here, the
  * wiring in `CardReviewPanel`, so they are tested without Tauri.
  */
+import { isCopiedByHand } from "./handedOverDelivery.ts";
 import {
   composeLineCommentsMessage,
   MESSAGE_MAX_CHARS,
@@ -47,7 +48,8 @@ export interface LineCommentSendDeps {
   notify(kind: "info" | "warn" | "error", title: string, body: string, details?: string): void;
 }
 
-export type LineCommentSendOutcome = "sent" | "nothing" | "no-builder" | "busy" | "too-long" | "failed";
+/** `copied`: the person took them to send themselves; they stay unsent. */
+export type LineCommentSendOutcome = "sent" | "copied" | "nothing" | "no-builder" | "busy" | "too-long" | "failed";
 
 function count(n: number): string {
   return `${n} comment${n === 1 ? "" : "s"}`;
@@ -127,6 +129,7 @@ async function sendClaimed(deps: LineCommentSendDeps): Promise<LineCommentSendOu
   try {
     await written;
   } catch (e) {
+    if (isCopiedByHand(e)) return "copied";
     deps.notify(
       "error",
       "The comments did not reach the Builder",

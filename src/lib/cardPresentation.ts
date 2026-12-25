@@ -1010,10 +1010,13 @@ export function presentCard(card: KanbanCard, live: CardLive): CardPresentation 
   // Now's press is Finish and check again — the session's own press — and
   // the card asks for the person (Needs you, rule 9's stopped). A question
   // or its silence is rule 9's, below; a closed session keeps the words.
+  // 1.184.2: or the person copied them, and a message went in since.
+  const copiedAt = live.delivery.verdict?.state === "copied" ? (live.delivery.verdict.copiedAt ?? null) : null;
+  const toldByHand = owedVerdict?.delivery === "copied" && copiedAt != null && (live.session?.since ?? 0) > copiedAt;
   const fixRound: number | "changes" | null =
     !card.builder || card.archived || card.prReview || isUndecided(card)
       ? null
-      : state === "changes-requested" && !verdictNeedsSending(owedVerdict)
+      : state === "changes-requested" && (toldByHand || !verdictNeedsSending(owedVerdict))
         ? findingsToFixCount(lastReview)
         : rule === "changes-sent" && !conflictMergeStarted(card)
           ? "changes"

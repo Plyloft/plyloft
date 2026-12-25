@@ -5,7 +5,7 @@
 // never submitted with Ply's message.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tauri } from "./tauri";
-import { FREE_BOX } from "./freeBox";
+import { boxOf, codexHolding, FREE_BOX } from "./freeBox";
 import { setPlatformForTests } from "../lib/platform";
 import { useToasts } from "../store/toastStore";
 import {
@@ -41,8 +41,18 @@ afterEach(() => {
 
 const msg = "[Plyloft] self-check\nline two";
 
-/** What the card's terminal shows: Codex's free box until the paste is in. */
-const oncePasted = (screen: () => string) => () => (writes().length === 0 ? FREE_BOX.codex.join("\n") : screen());
+/** What the card's terminal shows: Codex's free box until the paste is in. The
+ *  backend draws the same session: the paste in the box, then after the first
+ *  Enter that screen too. */
+const oncePasted = (screen: () => string) => {
+  tauri().fixture("builder_box_read", () => {
+    const [paste, ...after] = writes();
+    if (paste === undefined) return boxOf("codex");
+    // eslint-disable-next-line no-control-regex
+    return boxOf("codex", after.length === 0 ? codexHolding(paste.replace(/\x1b\[20[01]~/g, "")) : screen().split("\n"));
+  });
+  return () => (writes().length === 0 ? FREE_BOX.codex.join("\n") : screen());
+};
 
 describe("writePaste", () => {
   it("chains the paste and a separate Enter for Codex on Windows", async () => {
@@ -69,6 +79,26 @@ describe("writePaste", () => {
       `${PASTE_START}two${PASTE_END}`,
       "\r",
     ]);
+  });
+
+  // 1.184.2: the Enter sends the pasted text, so the box has to show it.
+  it("waits with the Enter until the pasted text is on screen, and never sends it without", async () => {
+    setPlatformForTests("windows");
+    for (const shows of [true, false]) {
+      tauri().fixture("pty_write", null);
+      attach("codex");
+      const before = writes().length;
+      const drawnAt = Date.now() + 4_000;
+      tauri().fixture("builder_box_read", () =>
+        boxOf("codex", shows && writes().length === before + 1 && Date.now() >= drawnAt ? codexHolding(msg) : FREE_BOX.codex),
+      );
+      const done = writePaste("pty1", msg).then(() => "sent", (e: Error) => e.message);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(writes().length).toBe(before + 1);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(await done).toBe(shows ? "sent" : PASTE_STILL_UNSENT);
+      expect(writes().slice(before + 1)).toEqual(shows ? ["\r"] : []);
+    }
   });
 
   // 1.170.0 F1 (Windows walk 2026-10-26): the live screen still shows the

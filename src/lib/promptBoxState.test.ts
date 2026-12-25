@@ -42,6 +42,21 @@ assert.deepEqual(wrong, []);
 assert.equal(boxHoldsText("codex", ["─ Worked for 3s • 11:22", "", "› my own words", "", "  ? for shortcuts"]), true);
 assert.equal(boxHoldsText("codex", ["─ Worked for 3s • 11:22", "", "› ·", "", "  ? for shortcuts"]), false);
 
+// Codex on Windows: the Enter goes only once the pasted text is seen in the box.
+const codexBox = (...input: string[]) => ["─ Worked for 3s • 11:22", "", ...input, "", "  gpt-6 high · ~/repo", "  ? for shortcuts"];
+for (const [text, input, may] of [
+  ["Checks passed", ["›"], false],
+  ["Checks passed", ["› Ask Codex to do anything"], false],
+  ["Checks passed", ["› my own words"], false],
+  ["Checks passed", ["› Checks passed"], true],
+  ["ok", ["› ok"], true],
+  ["ok", ["› Summarize recent commits"], false],
+  ["a longer message that wraps in a narrow box", ["› a longer message", "  that wraps in a", "  narrow box"], true],
+  ["line one\nline two", ["› [Pasted Content 3210 chars]"], true],
+] as Array<[string, string[], boolean]>) {
+  assert.equal(mayEnterAfterPaste(codexBox(...input), text), may, `${text} in ${input[0]}`);
+}
+
 const RULE = "─".repeat(40);
 const claude = (input: string, footer: string, above: string[] = []) => promptBoxState("claude", [...above, RULE, input, RULE, footer]);
 // An answer that quotes a running turn's or a question's words holds nothing.
