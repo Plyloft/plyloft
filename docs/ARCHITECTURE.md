@@ -164,6 +164,18 @@ other sessions use come from `CoordinationRegistry`, including those that
 ended while the task ran; other programs and the person aren't counted. `tasks` and the note carry them as `plyloftFacts`,
 apart from `untrustedReport`: the folder's name, never its path. They say what
 changed in a folder, never which chat changed it.
+`connect/proposals.rs` holds the cards an orchestrator proposes
+(`propose_cards`: 1–10 cards, a title of 120 characters, a text of 4,000
+bytes, 32 KB in all, one waiting per orchestrator, 5 an hour; refused whole,
+never cut). Hidden and direction-changing characters are removed and Plyloft's
+own issue marks made plain text. A proposal lives in the room, in memory, and
+goes when its chat closes, stops being an orchestrator, or Connect is turned
+off. Only the window's `connect_cards_create` makes cards: off the main
+thread, one press at a time, one card after the other through
+`kanban_card_create` (the plan's rule, the area, the issue on a GitHub board),
+stopping at the first failure. Each card has its ID from the proposal on, so
+another press makes only the rest. `cards` gives the orchestrator fixed words
+about those cards, with the title it gave, read from this computer's board.
 A Continue on offer (`connect/restore.rs`) also remembers the mark, the role
 and who takes tasks. `restoreLinks` applies them only with `team: true`, after
 the same checks as a new choice (both ends capable, the giver still marked, no

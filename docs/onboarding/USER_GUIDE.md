@@ -2270,6 +2270,16 @@ follow the project you're in, not your first card's.
   opened in Plyloft are counted as sharing a folder. **Not known** means
   that Plyloft couldn’t read it. The orchestrator can read the same facts,
   without the folder’s path. They don’t prove that the work is right.
+- **Cards for the Board.** Ask the orchestrator to split work into cards. It
+  proposes up to 10 at a time, and nothing is created yet: **Waits for you**
+  and the Inbox say **Proposes 3 cards**. Choose **Review**, read each text,
+  change it, reorder the cards or untick the ones you don’t want, then
+  **Create**. Each text becomes the instructions of whoever builds that card.
+  On a GitHub Issues board the sheet says how many issues it creates and
+  where. The new cards wait in Not started like any other: nothing starts by
+  itself. **Dismiss** creates nothing. The orchestrator can then read how
+  these cards are going, and no others on the Board. After Plyloft restarts
+  the cards stay, but the orchestrator no longer follows them.
 - **Messages** lists each task with its state: queued, received, working on
   it, reported completed or blocked, or declined. States and reports are the
   chat’s own word, so check the work that matters. **Cancel task** closes a
