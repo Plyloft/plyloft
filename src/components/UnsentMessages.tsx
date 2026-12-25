@@ -8,7 +8,8 @@ import { useBuilder } from "../store/builderStore";
 import { cardIdOfSessionKey } from "../lib/buildBoth";
 import { liveSessionPty } from "../lib/needsYou";
 import { unsentLine } from "../lib/heldOrigins";
-import { checksSpokenFor, discardUnsent, sendUnsent, useUnsent } from "../store/heldMessages";
+import { discardUnsent, sendUnsent } from "../store/heldMessages";
+import { checksSpokenFor, useUnsent } from "../store/unsentStore";
 import { pushToast } from "../store/toastStore";
 
 /** 1.186.0: a message of Plyloft's the Builder never got: its text, and what
@@ -87,7 +88,8 @@ export function UnsentChecks({ card }: { card: KanbanCard }) {
   );
 }
 
-/** 1.186.0: the messages another run of Plyloft left unsent on this card. */
+/** 1.186.0: the messages another run of Plyloft, or a session that ended,
+ *  left unsent on this card. */
 export function UnsentMessages({ card }: { card: KanbanCard }) {
   const list = useUnsent((s) => s.list);
   const live = useBuilder((s) => s.byCard);

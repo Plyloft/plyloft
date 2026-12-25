@@ -8,9 +8,10 @@ import { renderUi } from "./render";
 import { tauri } from "./tauri";
 import { UnsentChecks, UnsentMessages } from "../components/UnsentMessages";
 import type { HeldMessage } from "../lib/heldMessagesIpc";
+import { unsentLine } from "../lib/heldOrigins";
 import { waitingWords } from "../lib/needsYou";
 import { setBuilderObserved, useBuilder } from "../store/builderStore";
-import { GONE_MS, reloadHeldMessagesForTests, startHeldMessages, syncHeldMessages, unsentRows, useUnsent } from "../store/heldMessages";
+import { reloadHeldMessagesForTests, startHeldMessages, syncHeldMessages, unsentRows, useUnsent } from "../store/heldMessages";
 import { useKanban } from "../store/kanbanStore";
 
 const card = { id: "c1", workspaceId: "ws", title: "T", columnId: "in_progress", builder: { vendor: "claude", ptyId: "pty1", startedAt: 5, snapshots: [] } } as unknown as KanbanCard;
@@ -19,8 +20,8 @@ const texts = () => disk.map((m) => m.text);
 const writes = () => tauri().callsOf("pty_write");
 const board = (c: KanbanCard[]) => useKanban.setState({ byWorkspace: { ws: { cards: c, loaded: true } } } as never);
 
-function busySession() {
-  useBuilder.getState().attach("c1", "ws", "pty1", "claude");
+function busySession(pty = "pty1") {
+  useBuilder.getState().attach("c1", "ws", pty, "claude");
   setBuilderObserved("c1", true);
   useBuilder.getState().markPromptBox("c1", false);
 }
@@ -35,10 +36,13 @@ beforeEach(async () => {
     disk = messages as HeldMessage[];
     return null;
   });
-  disk = [];
-  useBuilder.setState({ byCard: {} });
-  board([card]);
   await startHeldMessages();
+  // The test before this one is over: nothing of it ends or waits here.
+  disk = [];
+  await reloadHeldMessagesForTests();
+  useBuilder.setState({ byCard: {}, changesSent: {} });
+  board([card]);
+  disk = [];
   await reloadHeldMessagesForTests();
 });
 afterEach(() => setBuilderObserved("c1", false));
@@ -62,23 +66,133 @@ it("stays on disk until its write is done", async () => {
   await vi.waitFor(() => expect(texts()).toHaveLength(1));
   useBuilder.getState().markPromptBox("c1", true, true, false, true);
   await vi.waitFor(() => expect(writes()).toHaveLength(1));
-  syncHeldMessages(Date.now() + GONE_MS + 1);
+  syncHeldMessages();
   expect(texts()).toHaveLength(1);
+  expect(useUnsent.getState().list).toEqual([]);
   done();
   await vi.waitFor(() => expect(disk).toEqual([]));
 });
 
-it("a session that ends as Plyloft quits leaves it on disk", async () => {
+const waitingOne = async (text = "[Plyloft] one", pty = "pty1") => {
+  busySession(pty);
+  useBuilder.getState().inject("c1", text);
+  await vi.waitFor(() => expect(texts()).toContain(text));
+};
+
+it("a session that ends leaves its messages on the card, and nothing sends them by itself", async () => {
+  await waitingOne();
+  useBuilder.getState().detach("c1", "pty1");
+  await vi.waitFor(() => expect(disk[0].why).toBe("ended"));
+  expect(useUnsent.getState().list).toHaveLength(1);
+  // The next session at its empty prompt: only the person's press.
+  useBuilder.getState().attach("c1", "ws", "pty1", "claude");
+  setBuilderObserved("c1", true);
+  useBuilder.getState().markPromptBox("c1", true, true, false, true);
+  syncHeldMessages();
+  await new Promise((r) => setTimeout(r, 20));
+  expect(writes()).toHaveLength(0);
+  const { user } = renderUi(<UnsentMessages card={card} />);
+  expect(screen.getByText("The session ended before this message reached the Builder.")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  await vi.waitFor(() => expect(disk).toEqual([]));
+  expect(writes()).toHaveLength(1);
+});
+
+it("a session replaced by another (Continue on, Start fresh) leaves them too, once each", async () => {
+  await waitingOne();
+  useBuilder.getState().attach("c1", "ws", "pty2", "claude");
+  useBuilder.getState().markPromptBox("c1", true, true, false, true);
+  syncHeldMessages();
+  syncHeldMessages();
+  await vi.waitFor(() => expect(disk.map((m) => m.why)).toEqual(["ended"]));
+  expect(useUnsent.getState().list).toHaveLength(1);
+  expect(writes()).toHaveLength(0);
+});
+
+it("sent again from where it came, the one left on the card goes", async () => {
   busySession();
-  useBuilder.getState().inject("c1", "[Plyloft] one");
+  const send = (text: string) => useBuilder.getState().deliverWhenIdle("c1", text, undefined, "pr-fix")!;
+  const first = send("[Plyloft] fix, as it was").catch(() => "ended");
   await vi.waitFor(() => expect(texts()).toHaveLength(1));
   useBuilder.getState().detach("c1", "pty1");
-  syncHeldMessages();
-  await Promise.resolve();
-  expect(texts()).toHaveLength(1);
-  // Still running later: that session's messages are over, as before.
-  syncHeldMessages(Date.now() + GONE_MS + 1);
+  expect(await first).toBe("ended");
+  busySession();
+  useBuilder.getState().markPromptBox("c1", true, true, false, true);
+  await send("[Plyloft] fix, as it is now");
   await vi.waitFor(() => expect(disk).toEqual([]));
+  expect(useUnsent.getState().list).toEqual([]);
+});
+
+it("two different requests of the person's never replace each other", async () => {
+  await relaunchedWith({ origin: "review-changes", text: "[Plyloft] make it blue" });
+  busySession();
+  useBuilder.getState().markPromptBox("c1", true, true, false, true);
+  await useBuilder.getState().deliverWhenIdle("c1", "[Plyloft] make it big", undefined, "review-changes");
+  expect(useUnsent.getState().list).toHaveLength(1);
+});
+
+it("is marked on disk before the first key, and says so after a crash there", async () => {
+  // Its write never ends: a session of its own.
+  await waitingOne("[Plyloft] one", "ptyCrash");
+  let onDiskAtWrite: boolean | undefined;
+  tauri().fixture("pty_write", () => {
+    onDiskAtWrite = disk[0]?.tried;
+    return new Promise<null>(() => {});
+  });
+  useBuilder.getState().markPromptBox("c1", true, true, false, true);
+  await vi.waitFor(() => expect(writes()).toHaveLength(1));
+  expect(onDiskAtWrite).toBe(true);
+  // Plyloft is killed here, and opened again.
+  await reloadHeldMessagesForTests();
+  renderUi(<UnsentMessages card={card} />);
+  expect(
+    screen.getByText("Plyloft closed while this message was going in. It may have arrived already: look at the session before you send it again."),
+  ).toBeTruthy();
+  const [row] = unsentRows(useUnsent.getState().list, useKanban.getState().byWorkspace);
+  expect(waitingWords(row).title).toBe("A message to the Builder may not have arrived");
+});
+
+it("isn't marked when the box wasn't free: nothing was typed", async () => {
+  await waitingOne();
+  tauri().fixture("builder_box_read", boxOf("claude", ["Do you want to proceed?", "❯ 1. Yes", "  2. No", "", ...FREE_BOX.claude.slice(-1)]));
+  useBuilder.getState().markPromptBox("c1", true, true, false, true);
+  await new Promise((r) => setTimeout(r, 200));
+  expect(writes()).toHaveLength(0);
+  expect(disk[0].tried ?? false).toBe(false);
+});
+
+it("a write that failed leaves it on the card with the doubt said", async () => {
+  await waitingOne();
+  tauri().fixture("pty_write", () => Promise.reject(new Error("broken pipe")));
+  useBuilder.getState().markPromptBox("c1", true, true, false, true);
+  await vi.waitFor(() => expect(disk[0]?.why).toBe("failed"));
+  expect(unsentLine(disk[0])).toMatch(/^Plyloft couldn't finish typing this message into the session\. It may have arrived already/);
+});
+
+it("Send does what the first send would have done: the request is the card's, the comments are sent", async () => {
+  await relaunchedWith({
+    text: "[Plyloft] Comment: rename it",
+    follow: { requests: [{ text: "make it blue", source: "notRight" }], comments: ["k1", "k2"], changesSent: true, round: "", pr: "" },
+  });
+  const withComments = {
+    ...card,
+    builder: { ...card.builder, snapshots: [{ n: 3 }] },
+    lineComments: [
+      { id: "k1", body: "rename it" },
+      { id: "k2", body: "changed since" },
+    ],
+  } as unknown as KanbanCard;
+  board([withComments]);
+  tauri().fixture("kanban_card_add_later_request", { ...withComments, laterRequests: [{ id: "r", text: "make it blue" }] });
+  tauri().fixture("card_line_comments_mark_sent", withComments);
+  busySession();
+  useBuilder.getState().markPromptBox("c1", true, true, false, true);
+  const { user } = renderUi(<UnsentMessages card={withComments} />);
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  await vi.waitFor(() => expect(tauri().callsOf("kanban_card_add_later_request")).toHaveLength(1));
+  await vi.waitFor(() => expect(tauri().callsOf("card_line_comments_mark_sent")).toHaveLength(1));
+  expect(JSON.stringify(tauri().callsOf("card_line_comments_mark_sent")[0])).not.toContain("k2");
+  expect(useBuilder.getState().changesSent.c1).toBe(3);
 });
 
 it("what the card records itself isn't kept twice", async () => {
@@ -100,7 +214,7 @@ it("after a restart it is shown and asked, and goes only on Send", async () => {
   await relaunchedWith();
   busySession();
   useBuilder.getState().markPromptBox("c1", true, true, false, true);
-  syncHeldMessages(Date.now() + GONE_MS + 1);
+  syncHeldMessages();
   await new Promise((r) => setTimeout(r, 20));
   expect(writes()).toHaveLength(0);
   const [row] = unsentRows(useUnsent.getState().list, useKanban.getState().byWorkspace);

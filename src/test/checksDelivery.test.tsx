@@ -13,6 +13,7 @@ import { verdictOwed } from "../lib/challengerReview";
 import { refreshBuilderScreens, setBuilderObserved, useBuilder } from "../store/builderStore";
 import { insteadOfChecksResult, resetChecksDeliveryForTests, stepChecksDelivery, useChecksDelivery } from "../store/checksDelivery";
 import { useKanban } from "../store/kanbanStore";
+import { useUnsent } from "../store/unsentStore";
 
 const RUNNING = ["✻ Working… (esc to interrupt)", ...FREE_BOX.claude.slice(1)];
 
@@ -137,4 +138,25 @@ it("findings the person copied stay theirs to send after a restart", () => {
   expect(verdictOwed(builder as never)?.delivery).toBe("unsent");
   expect(verdictOwed({ ...builder, copiedVerdict: 9 } as never)?.delivery).toBe("copied");
   expect(verdictOwed({ ...builder, copiedVerdict: 8 } as never)?.delivery).toBe("unsent");
+});
+
+describe("the failing checks the person sent, left unsent by a session that ended", () => {
+  const kept = (at: number) =>
+    useUnsent.setState({ list: [{ id: "m", workspaceId: "ws", sessionKey: "c1", ptyId: "old", text: "[Plyloft] fix", origin: "checks-fix", at, why: "ended" }] });
+  it("speak for that run: the result doesn't go in beside them", async () => {
+    const at = APP_STARTED_AT + 5;
+    await given(card(at));
+    kept(at + 1);
+    await stepChecksDelivery(now());
+    expect(writes()).toEqual([]);
+    useUnsent.setState({ list: [] });
+  });
+  it("not for a later run: its result goes in, and they go", async () => {
+    const at = APP_STARTED_AT + 5;
+    await given(card(at));
+    kept(at - 1);
+    await stepChecksDelivery(now());
+    expect(writes()).toHaveLength(1);
+    expect(useUnsent.getState().list).toEqual([]);
+  });
 });

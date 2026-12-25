@@ -31,6 +31,35 @@ pub struct HeldMessage {
     /// What it is about (`heldOrigins.ts`).
     pub origin: String,
     pub at: i64,
+    /// Why nobody took it: `ended` (its session), `failed` (typing it);
+    /// empty: it was waiting when Plyloft closed.
+    pub why: String,
+    /// Plyloft had started to type it: it may have arrived. Written before
+    /// the first key.
+    pub tried: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follow: Option<HeldFollow>,
+}
+
+/// What else is true of the card once the message is in (`followSent`).
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HeldFollow {
+    /// The person's own words, for the Reviewer.
+    pub requests: Vec<HeldRequest>,
+    /// The line comments it carries.
+    pub comments: Vec<String>,
+    pub changes_sent: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub round: Option<String>,
+    pub pr: String,
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HeldRequest {
+    pub text: String,
+    pub source: String,
 }
 
 /// Never the text, whoever prints it.
@@ -114,6 +143,13 @@ mod tests {
             text: "[Plyloft] a secret".into(),
             origin: "notice".into(),
             at: 5,
+            why: "ended".into(),
+            tried: true,
+            follow: Some(HeldFollow {
+                requests: vec![HeldRequest { text: "a secret wish".into(), source: "chat".into() }],
+                round: Some(String::new()),
+                ..HeldFollow::default()
+            }),
         }
     }
 
@@ -138,7 +174,8 @@ mod tests {
     fn an_older_or_newer_file_still_reads_and_a_broken_one_is_kept_aside() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(FILE), r#"{"messages":[{"id":"a","text":"t","later":1}],"later":2}"#).unwrap();
-        assert_eq!(load(dir.path()).unwrap()[0].text, "t");
+        let old = load(dir.path()).unwrap().remove(0);
+        assert_eq!((old.text.as_str(), old.why.as_str(), old.tried, old.follow.is_none()), ("t", "", false, true));
         std::fs::write(dir.path().join(FILE), "{\"mess").unwrap();
         assert!(load(dir.path()).unwrap().is_empty());
         assert_eq!(std::fs::read_to_string(dir.path().join(format!("{FILE}.unreadable"))).unwrap(), "{\"mess");

@@ -117,7 +117,7 @@ export function useNeedsYou(now: number): NeedsYou {
   // N14 walk F14: an intake that ended while its card still plans.
   const intakeStops = useIntake((s) => s.stoppedByCard);
   const plannerOf = usePlannerOf();
-  // 1.186.0: messages another run left unsent.
+  // 1.186.0: messages no session took.
   const unsent = useUnsent((s) => s.list);
   // N18: the card-branch cleanup's asks are Needs you rows too.
   const cleanup = useBranchCleanup((s) => s.pending);

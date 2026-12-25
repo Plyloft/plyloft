@@ -67,7 +67,9 @@ import { showPlanRefusal } from "./planPrompts";
 import { effectiveBuilderVendor, resumeFoundNothing } from "../lib/cardPage";
 import { missingBranchOf } from "../lib/projectSetup";
 import { resumedWithoutTurn } from "../lib/sessionActor";
+import { sanitizeForPaste } from "../lib/lineComments";
 import { noteOrigin } from "../lib/heldOrigins";
+import type { MessageFollow } from "../lib/heldMessagesIpc";
 import { boundedStartApplies } from "../lib/firstCardGuide";
 import { effectiveBuilderPermissions, type BuilderPermissions } from "../lib/builderPermissions";
 import { startRefusal, vendorReadiness, VENDOR_NAME } from "../lib/vendorReadiness";
@@ -342,7 +344,8 @@ interface BuilderStore {
     text: string,
     onQueued?: () => void,
     key?: string,
-    opts?: { noHold?: boolean },
+    /** `follow`: what else is true once it is in, should the card send it later. */
+    opts?: { noHold?: boolean; follow?: MessageFollow },
   ) => Promise<void> | null;
   /** SL-5: where each card's Send to Builder stands — sending (resuming,
    *  writing) or queued (held for the prompt). Absent = none under way.
@@ -514,6 +517,38 @@ async function keepLaterRequests(workspaceId: string, cardId: string, requests: 
   }
 }
 
+/** 1.186.0: what the message that just went in means for its card, whether
+ *  its first sender or the card's Send got it there. `text`: only on a later
+ *  Send, for the line comments it still holds as they read now. */
+export async function followSent(workspaceId: string, cardId: string, follow: MessageFollow, text?: string): Promise<void> {
+  const card = cardInWorkspace(useKanban.getState().byWorkspace, workspaceId, cardId);
+  const { pr } = follow;
+  if (pr) useBuilder.setState((s) => ({ fixSent: { ...s.fixSent, [cardId]: pr } }));
+  if (follow.changesSent) {
+    const at = latestSnapshotN(card ?? {});
+    useBuilder.setState((s) => ({ changesSent: { ...s.changesSent, [cardId]: at } }));
+  }
+  if (follow.round !== undefined) noteFixRoundSent(cardId, follow.round || null);
+  if (text !== undefined) {
+    const ids = (card?.lineComments ?? [])
+      .filter((c) => c.sentAt == null && follow.comments?.includes(c.id) && text.includes(sanitizeForPaste(c.body).trim()))
+      .map((c) => c.id);
+    if (ids.length > 0) {
+      try {
+        await useKanban.getState().markLineCommentsSent(workspaceId, cardId, ids);
+      } catch (e) {
+        pushToast({
+          kind: "warn",
+          title: "Sent to the Builder, but not marked sent",
+          body: "The Builder has them. They still show as not sent; remove them rather than send them twice.",
+          details: String(e),
+        });
+      }
+    }
+  }
+  if (follow.requests?.length) await keepLaterRequests(workspaceId, cardId, follow.requests);
+}
+
 /** 1.171.0 (K7): the Builder chosen on a card is the one a card made next
  *  takes as its own pick (`kanban_card_create` stamps it); cards made
  *  before keep theirs. Unchanged sends nothing; a refused save
@@ -544,7 +579,7 @@ function flushHeld(cardId: string, idle: boolean | null): void {
   let toFlush: string[] = [];
   let flushed: ReturnType<HeldMessageWaiters["take"]> | null = null;
   // Known as on their way before they leave the queue.
-  if (flush && rt.pending.length > 0) flushingTexts.set(cardId, rt.pending);
+  if (flush && rt.pending.length > 0) flushingTexts.set(cardId, { ptyId: rt.ptyId, texts: rt.pending });
   useBuilder.setState((s) => {
     const cur = s.byCard[cardId];
     if (!cur) return s;
@@ -565,9 +600,9 @@ function flushHeld(cardId: string, idle: boolean | null): void {
   const since = heldSince.get(cardId);
   if (flush) stopHeldValve(cardId);
   if (toFlush.length > 0) {
-    const attempt = writePaste(rt.ptyId, toFlush.join("\n\n")).then(
+    const attempt = writePaste(rt.ptyId, toFlush.join("\n\n"), (on) => heldMessages.typing(cardId, toFlush, on)).then(
       () => {
-        messagesTaken(cardId, toFlush);
+        heldMessages.taken(cardId, toFlush);
         flushed?.();
       },
       (e) => {
@@ -579,6 +614,7 @@ function flushHeld(cardId: string, idle: boolean | null): void {
           return;
         }
         console.warn("builder: pending injection failed", e);
+        heldMessages.left();
         flushed?.(isBoxNotFree(e) ? new Error(SESSION_ENDED_ERROR) : e);
       },
     );
@@ -594,17 +630,25 @@ function flushHeld(cardId: string, idle: boolean | null): void {
 /** 1.184.2: each card's held messages on their way into the session now, out of
  *  `pending` meanwhile. */
 const flushing = new Map<string, Promise<void>>();
-const flushingTexts = new Map<string, string[]>();
+const flushingTexts = new Map<string, { ptyId: string; texts: string[] }>();
 
 /** 1.186.0: Plyloft's messages a session hasn't taken yet: held for its
  *  prompt, or on their way. */
 export function untakenMessages(cardId: string): string[] {
-  return [...(flushingTexts.get(cardId) ?? []), ...(useBuilder.getState().byCard[cardId]?.pending ?? [])];
+  const rt = useBuilder.getState().byCard[cardId];
+  const going = flushingTexts.get(cardId);
+  return [...(going && going.ptyId === rt?.ptyId ? going.texts : []), ...(rt?.pending ?? [])];
 }
-let messagesTaken: (cardId: string, texts: readonly string[]) => void = () => {};
-/** `heldMessages.ts`: messages that went in, or that the person took. */
-export function onMessagesTaken(told: typeof messagesTaken): void {
-  messagesTaken = told;
+/** `heldMessages.ts`, told of the messages that went in or that the person
+ *  took (`origin`: one never held), and of the first key of a write. */
+let heldMessages: {
+  taken: (cardId: string, texts: readonly string[], origin?: string) => void;
+  typing: (cardId: string, texts: readonly string[], on: boolean) => Promise<void>;
+  /** A write failed: its messages are in no queue any more. */
+  left: () => void;
+} = { taken: () => {}, typing: async () => {}, left: () => {} };
+export function onHeldMessages(told: typeof heldMessages): void {
+  heldMessages = told;
 }
 export function heldMessageCount(): number {
   return Object.keys(useBuilder.getState().byCard).reduce((n, key) => n + untakenMessages(key).length, 0);
@@ -724,7 +768,7 @@ export async function takeWaitingMessage(workspaceId: string, cardId: string, te
     return cur ? { byCard: { ...s.byCard, [cardId]: { ...cur, pending: rest, boxUnread: rest.length > 0 && cur.boxUnread } } } : s;
   });
   if (rest.length === 0) stopHeldValve(cardId);
-  messagesTaken(cardId, pending.slice(from, to));
+  heldMessages.taken(cardId, pending.slice(from, to));
   heldWaiters.take(cardId, pending.slice(from, to))(new CopiedByHand());
   return true;
 }
@@ -994,17 +1038,37 @@ function boxWasNotFree(cardId: string): void {
 const boxRescans = new Map<string, ReturnType<typeof setTimeout>>();
 const BOX_RESCAN_MS = 3_000;
 
+/** A slow or failing disk never keeps a message from going in. */
+const MARK_WAIT_MS = 1_000;
+async function inTime(mark: Promise<void>): Promise<void> {
+  await Promise.race([mark.catch(() => {}), new Promise<void>((resolve) => setTimeout(resolve, MARK_WAIT_MS))]);
+}
+
 /** Ply's message into a Builder PTY: the paste and its Enter in one write,
  *  or — Codex on Windows — the paste, then the Enter once it has settled.
  *  1.184.2: only into the session's free prompt box, read right then;
  *  anywhere else it rejects with `BOX_NOT_FREE_ERROR` and nothing is typed.
  *  Exported for its tests. */
-export async function writePaste(ptyId: string, text: string): Promise<void> {
+export async function writePaste(ptyId: string, text: string, typing: (on: boolean) => Promise<void> = async () => {}): Promise<void> {
   const entry = Object.entries(useBuilder.getState().byCard).find(([, rt]) => rt.ptyId === ptyId);
   if (!entry) throw new Error(BOX_NOT_FREE_ERROR);
   const deps = freeBoxDeps(entry[0], ptyId);
+  let told = false;
+  // Said before the first key, and taken back when the screen refused it.
+  const marked: FreeBoxDeps = {
+    ...deps,
+    write: async (rows, data) => {
+      if (!told) {
+        told = true;
+        await inTime(typing(true));
+        if (deps.held()) return false;
+      }
+      return deps.write(rows, data);
+    },
+  };
   const intoFreeBox = async (bytes: Uint8Array) => {
-    if (!(await afterEarlierWrites(ptyId, () => writeWhen(deps, bytes, noDraft(entry[0], ptyId))))) {
+    if (!(await afterEarlierWrites(ptyId, () => writeWhen(marked, bytes, noDraft(entry[0], ptyId))))) {
+      if (told) await inTime(typing(false));
       boxWasNotFree(entry[0]);
       throw new Error(BOX_NOT_FREE_ERROR);
     }
@@ -1627,7 +1691,7 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
     const hold = (front = false) => {
       // As `Back to the Builder` holds its message: the flush of the held
       // messages settles this wait, and a session that ends first rejects it.
-      noteOrigin(cardId, text, key ?? "notice");
+      noteOrigin(cardId, text, key ?? "notice", opts?.follow);
       const held = heldWaiters.wait(cardId, text);
       set((s) => {
         const cur = s.byCard[cardId];
@@ -1642,7 +1706,7 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
     const delivery: Promise<void> =
       // Behind what waits already: the messages go in in the order they were sent.
       rt.promptBoxIdle === true && rt.pending.length === 0 && !draftInTheWay(cardId, rt) && !writeUnderWay(rt.ptyId)
-        ? writePaste(rt.ptyId, text).catch((e) => {
+        ? writePaste(rt.ptyId, text, (on) => heldMessages.typing(cardId, [text], on)).then(() => heldMessages.taken(cardId, [text], key ?? "notice")).catch((e) => {
             // 1.184.2: not at its prompt after all, nothing typed.
             if (!isBoxNotFree(e)) throw e;
             if (opts?.noHold) throw new Error(NOT_AT_PROMPT_ERROR);
@@ -1681,7 +1745,7 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
     const rt = get().byCard[cardId];
     if (!rt) return;
     if (rt.promptBoxIdle === true && rt.pending.length === 0 && !draftInTheWay(cardId, rt) && !writeUnderWay(rt.ptyId)) {
-      void writePaste(rt.ptyId, text).catch((e) => {
+      void writePaste(rt.ptyId, text).then(() => heldMessages.taken(cardId, [text], "notice")).catch((e) => {
         if (isBoxNotFree(e) && holdAgain(cardId, rt.ptyId, [text])) return;
         console.warn("builder: injection failed", e);
       });
@@ -1949,6 +2013,8 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
     const pressedPr = cardNow()?.pr;
     // A brief change isn't GitHub's word: it never holds Fix back.
     const pressedKey = pressedPr && !brief ? prFixKey(pressedPr) : null;
+    // 1.175.0 F5: GitHub's fix is a round Plyloft sent; a brief change is the person's.
+    const follow: MessageFollow = { round: brief ? "" : "pr", ...(pressedKey ? { pr: pressedKey } : {}) };
     try {
       const outcome = await fixWithBuilder({
         ...(brief ? { what: BRIEF_FIX_WHAT } : {}),
@@ -1961,15 +2027,11 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
         reveal: () => openCardStep(workspaceId, cardId, "run"),
         waitForSession: () =>
           waitUntil(sessionOpen, FIX_SESSION_WAIT_MS, (ms) => new Promise((r) => setTimeout(r, ms))),
-        deliver: (text, onQueued) => get().deliverWhenIdle(cardId, text, onQueued, PR_FIX_KEY),
+        deliver: (text, onQueued) => get().deliverWhenIdle(cardId, text, onQueued, PR_FIX_KEY, { follow }),
         queued: () => setBusy("queued"),
         notify: (kind, title, body, details) => pushToast({ kind, title, body, details }),
       });
-      if (outcome === "sent" && pressedKey) {
-        set((s) => ({ fixSent: { ...s.fixSent, [cardId]: pressedKey } }));
-      }
-      // 1.175.0 F5: GitHub's fix is a round Plyloft sent; a brief change is the person's.
-      if (outcome === "sent") noteFixRoundSent(cardId, brief ? null : "pr");
+      if (outcome === "sent") await followSent(workspaceId, cardId, follow);
       return outcome;
     } finally {
       setBusy(null);
@@ -2053,6 +2115,12 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
       const rt = get().byCard[cardId];
       return Boolean(pty && rt && rt.ptyId === pty);
     };
+    const follow: MessageFollow = {
+      changesSent: options.markSent,
+      // 1.175.0 F5: this computer's failed checks are a round Plyloft sent.
+      round: options.key === "checks-fix" ? "checks" : "",
+      ...(options.laterRequest ? { requests: [options.laterRequest] } : {}),
+    };
     const outcome = await sendChangesToBuilder({
       gather: async () => text,
       sessionOpen,
@@ -2061,20 +2129,12 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
       reveal: () => openCardStep(workspaceId, cardId, "run"),
       waitForSession: () =>
         waitUntil(sessionOpen, FIX_SESSION_WAIT_MS, (ms) => new Promise((r) => setTimeout(r, ms))),
-      deliver: (message, queued) => get().deliverWhenIdle(cardId, message, queued, options.key),
+      deliver: (message, queued) => get().deliverWhenIdle(cardId, message, queued, options.key, { follow }),
       notify: (kind, title, body, details) => pushToast({ kind, title, body, details }),
       next: options.next,
       sentBody: options.sentBody,
     });
-    if (outcome === "sent" && options.markSent) {
-      const at = latestSnapshotN(cardNow() ?? {});
-      set((s) => ({ changesSent: { ...s.changesSent, [cardId]: at } }));
-    }
-    // 1.175.0 F5: this computer's failed checks are a round Plyloft sent.
-    if (outcome === "sent") noteFixRoundSent(cardId, options.key === "checks-fix" ? "checks" : null);
-    if (outcome === "sent" && options.laterRequest) {
-      await keepLaterRequests(workspaceId, cardId, [options.laterRequest]);
-    }
+    if (outcome === "sent") await followSent(workspaceId, cardId, follow);
     return outcome;
   },
 
@@ -2086,6 +2146,8 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
       const rt = get().byCard[cardId];
       return Boolean(pty && rt && rt.ptyId === pty);
     };
+    // 1.175.0 F5: the person's own changes never check by themselves.
+    const follow: MessageFollow = { changesSent: true, round: "", requests: laterRequestsOf(rejections) };
     const outcome = await sendChangesToBuilder({
       gather: () => cardReviewFollowupMessage(rejections),
       sessionOpen,
@@ -2103,16 +2165,11 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
             onQueued?.();
           },
           REVIEW_CHANGES_KEY,
+          { follow },
         ),
       notify: (kind, title, body, details) => pushToast({ kind, title, body, details }),
     });
-    if (outcome === "sent") {
-      const at = latestSnapshotN(cardNow() ?? {});
-      set((s) => ({ changesSent: { ...s.changesSent, [cardId]: at } }));
-      // 1.175.0 F5: the person's own changes never check by themselves.
-      noteFixRoundSent(cardId, null);
-      await keepLaterRequests(workspaceId, cardId, laterRequestsOf(rejections));
-    }
+    if (outcome === "sent") await followSent(workspaceId, cardId, follow);
     return outcome;
   },
 

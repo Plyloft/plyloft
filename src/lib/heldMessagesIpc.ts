@@ -10,6 +10,26 @@ export type HeldMessage = {
   text: string;
   origin: string;
   at: number;
+  /** Why nobody took it: its session `ended`, or typing it `failed`. Absent
+   *  or empty: it was waiting when Plyloft closed. */
+  why?: "" | "ended" | "failed";
+  /** Plyloft had started to type it: it may have arrived. */
+  tried?: boolean;
+  follow?: MessageFollow | null;
+};
+
+/** What else is true once the message is in, whoever sends it in the end. */
+export type MessageFollow = {
+  /** The person's own words, for the Reviewer (`laterRequests`). */
+  requests?: { text: string; source: "notRight" | "changes" | "chat" }[];
+  /** The line comments it carries. */
+  comments?: string[];
+  /** The changes are with the Builder: Ship waits for the next check. */
+  changesSent?: boolean;
+  /** The fix round it starts (`noteFixRoundSent`); empty: the person's own. */
+  round?: "" | "checks" | "pr";
+  /** The state of the pull request it answers (`prFixKey`). */
+  pr?: string;
 };
 
 export function heldMessagesLoad() {
