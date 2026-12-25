@@ -72,6 +72,12 @@ function truncateTitle(title: string, max = 100): string {
   return title.length <= max ? title : `${title.slice(0, max - 1)}…`;
 }
 
+/** The card as the Board has it now, not as it was when the sheet opened. */
+function hasIssueNow(card: KanbanCard): boolean {
+  const live = useKanban.getState().byWorkspace[card.workspaceId]?.cards.find((c) => c.id === card.id);
+  return (live ?? card).ghIssueNumber != null;
+}
+
 export type UseCardDelete = {
   /**
    * Open the delete-confirm dialog for `card`. No-op (shows an error
@@ -244,8 +250,11 @@ export function useCardDelete(): UseCardDelete {
       kind: "delete",
       title: "Card deleted",
       body: truncateTitle(d.card.title),
+      // 1.186.0: on a GitHub Issues board a new card gets its issue a few
+      // seconds after it is made, so one deleted at once may have a number by
+      // now. The plain delete is refused then: the issue closes with the card.
       commit: () =>
-        removeCard(d.card.id, {
+        (hasIssueNow(d.card) ? removeCardGithub : removeCard)(d.card.id, {
           alsoKillRun: d.killRun,
           alsoAbortSwarm: d.abortSwarm,
           worktree,

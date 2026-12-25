@@ -22,7 +22,11 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - **Team.** On Mac, a team of chats starts in one place in Connect. You see each task and the files that changed, and the orchestrator can propose cards that only you create.
 - **Terminals.** One program that stops reading no longer holds the others, the window or quitting.
 
-**Known limits.** Not tried yet: card changes on a real GitHub Issues board (only a pretend GitHub), a computer that really sleeps, and a very narrow window.
+- **A card deleted as soon as it is made**, on a GitHub Issues board, stays deleted and its issue closes with it. It came back when its issue got its number during Undo.
+
+**Known limits.** Not tried yet: a computer that really sleeps, and a very narrow window.
+
+**Verification.** A walk on a real GitHub Issues board on a Mac (2026-12-25): a card made just before a quit, two quick titles, cards proposed by a real Claude, each with one issue. It found the card that came back, fixed with a test.
 
 ### The Inbox takes you to what waits, and says what happened while you were away
 
