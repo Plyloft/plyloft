@@ -5,6 +5,29 @@
 # app. So release.sh makes both again once the app carries its notarisation
 # ticket: a Mac that updates needn't ask Apple online whether it may open it.
 
+# Attaches Apple's ticket to a file. Apple can hand it out a little after it
+# accepted the build: asked for again for up to 5 minutes, before a release
+# that took a build and a notarisation is given up.
+staple_ticket() { # what it is, its path
+  local pause="${PLY_RELEASE_TICKET_PAUSE_SECONDS:-20}" most="${PLY_RELEASE_TICKET_WAIT_SECONDS:-300}"
+  local until=$(( SECONDS + most )) try out
+  for (( try = 1; try <= 16; try++ )); do
+    if out="$(xcrun stapler staple "$2" 2>&1)"; then
+      echo "  ✓ The ticket is attached to $1"
+      return 0
+    fi
+    (( try < 16 && SECONDS + pause <= until )) || break
+    if (( try == 1 )); then
+      echo "  ▸ Waiting for Apple's ticket for $1: it can come a little after the approval. Asking again every ${pause}s, for up to $(( most / 60 )) minutes…"
+    fi
+    sleep "$pause"
+  done
+  echo "✗ Stopped: $1 could not be given its notarisation ticket: $2"
+  sed 's/^/    /' <<<"$out"
+  echo "  Nothing was published. Apple's servers can be slow with it: run the release again."
+  return 1
+}
+
 # The update beside its own signature, as the installed apps will check it.
 update_signature_matches() { # archive, signature
   node "$ROOT/scripts/lib/updater-signature.mjs" "$ROOT/src-tauri/tauri.conf.json" "$2" "$1" "${TARBALL##*/}" "$VERSION"

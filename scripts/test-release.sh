@@ -96,6 +96,11 @@ if [[ "$1 ${2:-}" == "notarytool history" && -n "${NOTARY_FAIL:-}" ]]; then
 fi
 if [[ "$1 ${2:-}" == "stapler validate" && "${STAPLE_INVALID:-0}" == 1 ]]; then exit 65; fi
 # As the real one: the ticket of an app is a file in it.
+# TICKET_LATE: "app 2": the app is refused its first 2 tries.
+if [[ "$1 ${2:-}" == "stapler staple" && "${3##*.}" == "${TICKET_LATE%% *}" ]]; then
+  tries="$(grep -c "stapler staple .*[.]${3##*.}\$" "$CALLS")"
+  (( tries > ${TICKET_LATE##* } )) || { echo "Could not find base64 encoded ticket"; exit 65; }
+fi
 if [[ "$1 ${2:-}" == "stapler staple" && "$3" == *.app ]]; then
   [[ "${APP_STAPLE_FAILS:-}" != 1 ]] || { echo "Could not find base64 encoded ticket"; exit 65; }
   echo ticket >"$3/Contents/CodeResources"
@@ -209,7 +214,7 @@ run_release() { # root, log, args…
   CALLS="$root/calls.log" GH_FAIL_COUNT="$root/gh-fails" \
     RELEASED="${GUIDED_FIXTURE_VERSION:-$VERSION}" BUNDLE="$root/src-tauri/target/$TARGET/release/bundle/macos" \
     PATH="$FAKE_BIN:$PATH" HOME="$root/home" \
-    PLY_RELEASE_UPLOAD_PAUSE_SECONDS=0 \
+    PLY_RELEASE_UPLOAD_PAUSE_SECONDS=0 PLY_RELEASE_TICKET_PAUSE_SECONDS="${TICKET_PAUSE:-0}" \
     "$root/scripts/release.sh" "$@" >"$log" 2>&1 <<<"${TEST_INPUT-updater-key-password}"
 }
 
@@ -358,6 +363,31 @@ for why in "APP_STAPLE_FAILS|could not be given its notarisation ticket" "SIGN_F
   grep -q '^gh release' "$root/calls.log" && fail "${why%%|*}: --publish-only reached gh release"
 done
 pass "a ticket or a signature that fails stops before publishing, and so does --publish-only after it"
+
+# 8c-bis. A ticket that Apple hands out late is waited for, a few minutes at
+#     most, for the installer and for the app; one that never comes publishes
+#     nothing.
+for late in "dmg" "app"; do
+  root="$(make_root "late-$late")"
+  mkdir -p "$root/home/.tauri" && echo key >"$root/home/.tauri/ply.key"
+  TICKET_LATE="$late 2" run_release "$root" "$root/out" || fail "a late ticket for the $late stopped the release: $(<"$root/out")"
+  [[ "$(grep -c "stapler staple .*[.]$late\$" "$root/calls.log")" == 3 ]] || fail "the $late's ticket was not asked for three times"
+  grep -Fq "Waiting for Apple's ticket for" "$root/out" || fail "the wait is not said: $(<"$root/out")"
+  grep -q '^gh release create' "$root/calls.log" || fail "not published after the $late's late ticket"
+  root="$(make_root "never-$late")"
+  mkdir -p "$root/home/.tauri" && echo key >"$root/home/.tauri/ply.key"
+  TICKET_LATE="$late 999" run_release "$root" "$root/out" && fail "published without the $late's ticket"
+  [[ "$(grep -c "stapler staple .*[.]$late\$" "$root/calls.log")" == 16 ]] || fail "the wait for the $late's ticket has another bound"
+  grep -Fq "Nothing was published." "$root/out" || fail "never-$late: doesn't say that nothing was published"
+  grep -q '^gh release' "$root/calls.log" && fail "never-$late: reached gh release"
+  no_origin_tag "$root" "never-$late"
+done
+# A clock bounds it too, whatever each try takes.
+root="$(make_root slow-ticket)"
+mkdir -p "$root/home/.tauri" && echo key >"$root/home/.tauri/ply.key"
+( export TICKET_LATE="app 999" TICKET_PAUSE=1 PLY_RELEASE_TICKET_WAIT_SECONDS=2; run_release "$root" "$root/out" ) && fail "slow-ticket: published anyway"
+(( $(grep -c 'stapler staple .*[.]app$' "$root/calls.log") <= 4 )) || fail "the clock did not end the wait"
+pass "a late ticket is waited for, within a bound, and one that never comes publishes nothing"
 
 # 8d. --publish-only: an update without a ticket, or beside another signature.
 root="$(make_root noappticket)"

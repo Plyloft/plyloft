@@ -389,7 +389,8 @@ It runs, in order: preflight → build and Developer-ID-sign the target-triple
 `createUpdaterArtifacts` true and sets the signing identity + entitlements) →
 verify the nested sidecar's executable bit, protocol marker, and exact signing
 identity in both `Plyloft.app` and the updater archive → `codesign --verify` →
-`notarytool submit --wait` → `stapler staple` (DMG and app) → pack and sign the
+`notarytool submit --wait` → `stapler staple` (DMG and app; a ticket Apple hands out late is asked for again
+for up to 5 minutes, then the release stops with nothing published) → pack and sign the
 update archive again, now with the ticket → check it → generate `latest.json` (Tauri v2
 format, the `.sig` contents inlined as the `signature`) → `gh release create
 v<X.Y.Z>` on `MatteoB-adv/ply-releases` with the `.dmg` + `Plyloft.app.tar.gz` +

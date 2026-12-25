@@ -428,13 +428,9 @@ if [[ "$PUBLISH_ONLY" == 0 ]]; then
 
   # --- Staple the ticket so it validates offline -----------------------------
   echo "── Stapling notarization ticket"
-  xcrun stapler staple "$DMG"
+  staple_ticket "the installer" "$DMG" || exit 1
   # The app too: Apple's answer for the .dmg covers the app in it, the same one.
-  if ! xcrun stapler staple "$APP"; then
-    echo "✗ The app could not be given its notarisation ticket: $APP"
-    echo "  Nothing was published. Apple's servers can be slow with it: run the release again."
-    exit 1
-  fi
+  staple_ticket "the app" "$APP" || exit 1
   codesign --verify --deep --strict "$APP"
 
   # --- Pack the update again, with the ticket in it ---------------------------
