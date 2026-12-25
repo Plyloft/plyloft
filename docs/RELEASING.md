@@ -297,8 +297,8 @@ exact command is printed at the end of `release.sh`.
 
 It only reads, downloads about 60 MB into a temporary folder and never opens
 the app. It checks the tag, the release, `latest.json`, the downloads, the
-update signatures against the app's public key, and Apple's signature and
-notarisation. Any `✗` exits 1. *Windows not out yet* isn't an error. A
+update signatures against the app's public key, that each file was signed as
+this version, and Apple's signature and notarisation. Any `✗` exits 1. *Windows not out yet* isn't an error. A
 changelog that isn't published yet is a `⚠`, and so is a `docs/STATUS.md`
 that still calls the version unreleased: it prints the line to write there.
 The next preflight repeats that reminder.

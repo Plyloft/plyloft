@@ -124,46 +124,81 @@ check_site_guide() {
   fi
 }
 
+# macOS has no `timeout`: the alarm outlives the exec and ends the command.
+bounded() { # seconds, command…
+  perl -e 'alarm shift; exec @ARGV or exit 127' "$@"
+}
+
 # The changelog draft release.sh left uncommitted in the site's releases.ts.
-# Puts it aside only when the file is, byte for byte, what the released version's
-# own script wrote: that tag's site-changelog.mjs, run again on that tag's
-# STATUS.md, on the site's committed file, for the day of the tag or the next one
-# (a release across midnight). Anything else
-# (an edited word, a staged change, no such tag) is a person's and stays as it is.
-# Sets DRAFT_VERSION and DRAFT_COPY. Returns 0: put aside; 1: left alone.
-# Arguments: the site repository, the file in it, a version to leave alone (optional).
-put_aside_site_draft() {
-  local site="$1" rel="$2" except="${3:-}" file tmp day written base done=1
-  file="$site/$rel"
-  DRAFT_VERSION=""
-  DRAFT_COPY=""
-  [[ -f "$file" && ! -L "$file" ]] || return 1
-  [[ "$(git -C "$site" status --porcelain -- "$rel")" == " M "* ]] || return 1
-  tmp="$(mktemp -d "${TMPDIR:-/tmp}/ply-site-draft.XXXXXX")" || return 1
-  if cp "$file" "$tmp/found.ts" &&
-    DRAFT_VERSION="$(sed -nE "s/^[[:space:]]*v: '([0-9]+\.[0-9]+\.[0-9]+)',.*/\1/p" "$tmp/found.ts" | sed -n 1p)" &&
-    [[ -n "$DRAFT_VERSION" && "$DRAFT_VERSION" != "$except" ]] &&
-    day="$(git for-each-ref --format='%(taggerdate:short)' "refs/tags/v$DRAFT_VERSION")" && [[ -n "$day" ]] &&
-    written="$(sed -nE "s/^[[:space:]]*v: '[^']*', date: '([0-9]{4}-[0-9]{2}-[0-9]{2})',.*/\1/p" "$tmp/found.ts" | sed -n 1p)" &&
-    node -e 'const [day, written] = process.argv.slice(1);
-      const next = new Date(day + "T12:00:00Z"); next.setUTCDate(next.getUTCDate() + 1);
-      process.exit(written === day || written === next.toISOString().slice(0, 10) ? 0 : 1)' "$day" "$written" &&
-    git show "v$DRAFT_VERSION:scripts/site-changelog.mjs" >"$tmp/site-changelog.mjs" 2>/dev/null &&
-    git show "v$DRAFT_VERSION:docs/STATUS.md" >"$tmp/STATUS.md" 2>/dev/null &&
+# It is the automatic one only when the file is, byte for byte, what the released
+# version's own script wrote: that tag's site-changelog.mjs, run again on that
+# tag's STATUS.md, on the site's committed file, for the day of the tag or the
+# next one (a release across midnight). Anything else (an edited word, a staged
+# change, no such tag) is a person's.
+# Prints "version checksum" of the automatic draft; fails for anything else.
+# A subshell, so its temporary folder goes away on Ctrl-C too.
+automatic_site_draft() ( # site, file in it, a version to leave alone (optional)
+  site="$1" rel="$2" except="${3:-}" file="$1/$2" tmp=""
+  trap '[[ -z "$tmp" ]] || rm -rf -- "${tmp:?}"' EXIT
+  trap 'exit 130' INT TERM HUP
+  [[ -f "$file" && ! -L "$file" ]] || exit 1
+  [[ "$(git -C "$site" status --porcelain -- "$rel")" == " M "* ]] || exit 1
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/ply-site-draft.XXXXXX")" || exit 1
+  cp "$file" "$tmp/found.ts" || exit 1
+  version="$(sed -nE "s/^[[:space:]]*v: '([0-9]+\.[0-9]+\.[0-9]+)',.*/\1/p" "$tmp/found.ts" | sed -n 1p)"
+  [[ -n "$version" && "$version" != "$except" ]] || exit 1
+  day="$(git for-each-ref --format='%(taggerdate:short)' "refs/tags/v$version")"
+  [[ -n "$day" ]] || exit 1
+  written="$(sed -nE "s/^[[:space:]]*v: '[^']*', date: '([0-9]{4}-[0-9]{2}-[0-9]{2})',.*/\1/p" "$tmp/found.ts" | sed -n 1p)"
+  node -e 'const [day, written] = process.argv.slice(1);
+    const next = new Date(day + "T12:00:00Z"); next.setUTCDate(next.getUTCDate() + 1);
+    process.exit(written === day || written === next.toISOString().slice(0, 10) ? 0 : 1)' "$day" "$written" || exit 1
+  git show "v$version:scripts/site-changelog.mjs" >"$tmp/site-changelog.mjs" 2>/dev/null &&
+    git show "v$version:docs/STATUS.md" >"$tmp/STATUS.md" 2>/dev/null &&
     git -C "$site" show "HEAD:$rel" >"$tmp/draft.ts" 2>/dev/null &&
     node "$tmp/site-changelog.mjs" --status "$tmp/STATUS.md" --releases "$tmp/draft.ts" \
-      --version "$DRAFT_VERSION" --date "$written" >/dev/null 2>&1 &&
-    cmp -s "$tmp/draft.ts" "$tmp/found.ts"; then
-    # A new name each time, and the copy compared with what was judged before
-    # the file goes back to the committed one.
-    base="$HOME/.plyloft-changelog-draft-$DRAFT_VERSION-$(date +%Y%m%d-%H%M%S)"
-    if DRAFT_COPY="$(mktemp "$base.XXXXXX")" && cp "$file" "$DRAFT_COPY" &&
-      cmp -s "$tmp/found.ts" "$DRAFT_COPY" && git -C "$site" checkout -q -- "$rel"; then
-      done=0
-    fi
+      --version "$version" --date "$written" >/dev/null 2>&1 &&
+    cmp -s "$tmp/draft.ts" "$tmp/found.ts" || exit 1
+  echo "$version $(shasum -a 256 <"$tmp/found.ts" | cut -d' ' -f1)"
+)
+
+# Moves the file out and compares it there, so what somebody saves meanwhile is
+# never overwritten: it goes back, or both files stay. Prints the copy's path.
+# Ctrl-C waits for these few steps. Exit 0: moved; 1: not that draft; 2: git is busy.
+move_site_draft() ( # site, file in it, version, checksum
+  trap '' INT TERM HUP
+  file="$1/$2"
+  cd "$1" || exit 1
+  [[ ! -e "$(git rev-parse --git-path index.lock)" ]] || exit 2
+  copy="$(mktemp "$HOME/.plyloft-changelog-draft-$3-$(date +%Y%m%d-%H%M%S).XXXXXX")" || exit 1
+  if ! mv -f "$file" "$copy"; then
+    [[ ! -e "$file" ]] || rm -f -- "$copy"
+    exit 1
   fi
-  rm -rf -- "${tmp:?}"
-  return "$done"
+  why=1
+  if [[ "$(shasum -a 256 <"$copy" | cut -d' ' -f1)" == "$4" ]]; then
+    # checkout-index, unlike checkout, never writes over a file that is there.
+    if git checkout-index -q -- "$2" 2>/dev/null && [[ -z "$(git status --porcelain -- "$2")" ]]; then
+      echo "$copy"
+      exit 0
+    fi
+    why=2
+  fi
+  if [[ ! -e "$file" ]]; then mv -n "$copy" "$file"; else why=1; fi
+  exit "$why"
+)
+
+# Puts the automatic draft aside. Sets DRAFT_VERSION and DRAFT_COPY.
+# Returns 0: put aside; 1: a person's, left as it is; 2: git is busy, left as it is.
+# Arguments: the site repository, the file in it, a version to leave alone (optional).
+put_aside_site_draft() {
+  local found code=0
+  DRAFT_VERSION=""
+  DRAFT_COPY=""
+  found="$(automatic_site_draft "$@")" || return 1
+  DRAFT_VERSION="${found% *}"
+  DRAFT_COPY="$(move_site_draft "$1" "$2" "$DRAFT_VERSION" "${found#* }")" || code=$?
+  return "$code"
 }
 
 # STATUS.md (on stdin) → "line version" for each version entry whose State

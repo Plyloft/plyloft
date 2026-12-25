@@ -188,11 +188,17 @@ else
   # The changelog draft release.sh leaves uncommitted after each release blocks a
   # pull that touches the file. The untouched draft is put aside (a copy is kept);
   # a file somebody edited is named, with the way out, and never discarded here.
-  if [[ -z "$(git -C "$SITE_REPO" status --porcelain -- "$SITE_DRAFT_REL")" ]]; then
+  draft_code=0
+  [[ -z "$(git -C "$SITE_REPO" status --porcelain -- "$SITE_DRAFT_REL")" ]] ||
+    put_aside_site_draft "$SITE_REPO" "$SITE_DRAFT_REL" || draft_code=$?
+  if [[ "$draft_code" == 0 && -z "${DRAFT_VERSION:-}" ]]; then
     ok "No stale changelog draft in $SITE_DRAFT_REL"
-  elif put_aside_site_draft "$SITE_REPO" "$SITE_DRAFT_REL"; then
+  elif [[ "$draft_code" == 0 ]]; then
     ok "Put aside the automatic changelog draft of $DRAFT_VERSION, which nobody had edited"
     note "Its copy: $DRAFT_COPY"
+  elif [[ "$draft_code" == 2 ]]; then
+    bad "The automatic changelog draft of $DRAFT_VERSION could not be put aside: git is busy in the site. The draft is still in its place." \
+      "Fix: wait for the other git command to end, then run this again. If none is running, a stopped one left $SITE_REPO/.git/index.lock behind."
   else
     bad "$SITE_DRAFT_REL has uncommitted changes that are not just the automatic draft: somebody may have edited it. It will block the pull." \
       "If you still need them, commit them in the site. If not, save them aside and discard them (two commands, run them one at a time):" \
@@ -237,10 +243,10 @@ else
 fi
 
 # --- docs/STATUS.md: a version that is out and still says "not released" ----------
-# Only a reminder. This release's own entry can't say it yet: release-verify.sh
+# Only a reminder, skipped when GitHub doesn't answer in time. This release's own entry can't say it yet: release-verify.sh
 # gives the line to write once it is out.
 if [[ -n "$SOURCE_COMMIT" ]] && git cat-file -e HEAD:docs/STATUS.md 2>/dev/null &&
-  released_tags="$(git ls-remote --tags "$SOURCE_REMOTE" 2>/dev/null)"; then
+  released_tags="$(bounded "${PLY_RELEASE_READ_SECONDS:-30}" git ls-remote --tags "$SOURCE_REMOTE" 2>/dev/null)"; then
   while read -r status_line status_version; do
     if [[ -n "$status_line" && "$status_version" != "$VERSION" ]] &&
       awk -v ref="refs/tags/v$status_version" '$2 == ref { found = 1 } END { exit !found }' <<<"$released_tags"; then

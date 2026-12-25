@@ -49,10 +49,6 @@ TMP="${TMPDIR:-/tmp}"
 WORK="$(mktemp -d "${TMP%/}/ply-verify.XXXXXX")"
 trap 'rm -rf -- "${WORK:?}"' EXIT
 
-# macOS has no `timeout`: the alarm outlives the exec and ends the command.
-bounded() { # seconds, command…
-  perl -e 'alarm shift; exec @ARGV or exit 127' "$@"
-}
 # Downloads to a file; prints the HTTP answer ("000" when there was none).
 fetch() { # url, file, seconds
   curl -q --proto '=https' --silent --location --retry 1 --connect-timeout 15 \
@@ -94,15 +90,29 @@ else
   echo "✗ $VERSION could not be checked."
   exit 1
 fi
-asset_size() { jq -r --arg n "$1" '[.assets[] | select(.name == $n) | .size][0] // empty' "$RELEASE"; }
+asset() { jq -r --arg n "$1" --arg f "$2" '[.assets[] | select(.name == $n) | .[$f]][0] // empty' "$RELEASE"; } # name, field
+# Is the file the one GitHub lists? Yes too when GitHub gives no checksum.
+listed_file() { # name, file
+  local digest
+  digest="$(asset "$1" digest)"
+  [[ "$digest" != sha256:* || "$digest" == "sha256:$(shasum -a 256 <"$2" | cut -d' ' -f1)" ]]
+}
+AGAIN="Try again in a few minutes: GitHub can serve an earlier copy for a while."
 
 # --- What the installed apps read ----------------------------------------------------
 echo "── Updates (latest.json)"
 MANIFEST="$WORK/latest.json"
 code="$(fetch "$DOWNLOADS/latest.json" "$MANIFEST" 60)"
-if [[ "$code" != 200 ]] || ! jq -e 'type == "object"' "$MANIFEST" >/dev/null 2>&1; then
+if [[ "$code" != 200 ]] || ! jq -e 'true' "$MANIFEST" >/dev/null 2>&1; then
   no "The release has no readable latest.json (answer $code)"
   echo '{}' >"$MANIFEST"
+elif ! jq -e 'type == "object" and (.version | type == "string") and (.platforms | type == "object") and
+  ([.platforms[] | type == "object" and (.url | type == "string") and (.signature | type == "string")] | all)' \
+  "$MANIFEST" >/dev/null 2>&1; then
+  no "latest.json isn't in the expected form (a version, and an address and a signature per platform)"
+  echo '{}' >"$MANIFEST"
+elif ! listed_file latest.json "$MANIFEST"; then
+  no "latest.json isn't the one GitHub lists for this release. $AGAIN"
 elif [[ "$(jq -r .version "$MANIFEST")" == "$VERSION" ]]; then
   yes "latest.json says $VERSION"
 else
@@ -112,18 +122,20 @@ code="$(fetch "$FEED" "$WORK/feed.json" 60)"
 feed="$(jq -r '.version // empty' "$WORK/feed.json" 2>/dev/null || true)"
 if [[ "$code" != 200 ]] || ! [[ "$feed" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   no "Could not read what the installed apps are offered (answer $code)"
+elif [[ "$feed" == "$VERSION" ]] && ! cmp -s "$WORK/feed.json" "$MANIFEST"; then
+  no "The installed apps still get an earlier latest.json of $VERSION. $AGAIN"
 elif [[ "$feed" == "$VERSION" ]]; then
   yes "The installed apps are offered $VERSION"
 elif newer "$feed" "$VERSION"; then
   note "The installed apps are offered $feed, a later version"
 else
-  no "The installed apps are still offered $feed"
+  no "The installed apps are still offered $feed. $AGAIN"
 fi
 
 # Windows comes later, from its own workflow: neither half there is "not yet",
 # one half without the other is an error.
 WINDOWS=1
-if [[ -z "$(asset_size "$WINDOWS_INSTALLER")" ]] &&
+if [[ -z "$(asset "$WINDOWS_INSTALLER" size)" ]] &&
   ! jq -e '.platforms["windows-x86_64"]' "$MANIFEST" >/dev/null 2>&1; then
   WINDOWS=0
 fi
@@ -146,12 +158,13 @@ if (( WINDOWS )); then check_platform Windows windows-x86_64 "$WINDOWS_INSTALLER
 echo "── Downloads"
 check_download() { # file
   local listed code size
-  listed="$(asset_size "$1")"
+  listed="$(asset "$1" size)"
   if [[ -z "$listed" ]]; then no "$1 is not in the release"; return 0; fi
   code="$(fetch "$DOWNLOADS/$1" "$WORK/$1.part" 300)"
   if [[ "$code" != 200 || ! -f "$WORK/$1.part" ]]; then no "$1 doesn't download (answer $code)"; return 0; fi
   size="$(wc -c <"$WORK/$1.part" | tr -d ' ')"
   if [[ "$size" != "$listed" ]]; then no "$1: $size bytes arrived, GitHub lists $listed"; return 0; fi
+  if ! listed_file "$1" "$WORK/$1.part"; then no "$1 isn't the file GitHub lists (another checksum). $AGAIN"; return 0; fi
   mv "$WORK/$1.part" "$WORK/$1"
   if (( size < MIN_BYTES )); then
     no "$1 is too small to be real: $size bytes"
@@ -169,7 +182,8 @@ check_signature() { # name, key in latest.json, file
   local why code=0
   if [[ ! -f "$WORK/$3" ]]; then note "$1: not checked, the file didn't download"; return 0; fi
   jq -r --arg k "$2" '.platforms[$k].signature // empty' "$MANIFEST" >"$WORK/signature"
-  why="$(bounded 60 node "$ROOT/scripts/lib/updater-signature.mjs" "$CONF" "$WORK/signature" "$WORK/$3" 2>/dev/null)" || code=$?
+  if ! grep -q '[^[:space:]]' "$WORK/signature"; then note "$1: not checked, latest.json has no signature"; return 0; fi
+  why="$(bounded 60 node "$ROOT/scripts/lib/updater-signature.mjs" "$CONF" "$WORK/signature" "$WORK/$3" "$3" "$VERSION" 2>/dev/null)" || code=$?
   case "$code" in
     0) yes "$1: the signature matches" ;;
     3) note "$1: not checked: $why" ;;
@@ -181,8 +195,12 @@ if (( WINDOWS )); then check_signature Windows windows-x86_64 "$WINDOWS_INSTALLE
 
 # --- The Mac app inside the update ----------------------------------------------------------
 echo "── The Mac app and its installer (looked at in a temporary folder, not opened)"
+IDENTITY="$(jq -r '.bundle.macOS.signingIdentity // empty' "$ROOT/src-tauri/tauri.release.conf.json")"
+by_developer_id() { # codesign's answer
+  [[ "$IDENTITY" == "Developer ID Application: "* ]] && grep -Fxq "Authority=$IDENTITY" <<<"$1"
+}
 check_mac_app() {
-  local app="$WORK/app/Plyloft.app" out identity found
+  local app="$WORK/app/Plyloft.app" out found program
   if [[ ! -f "$WORK/$MAC_UPDATE" ]]; then note "Not checked: the file didn't download"; return 0; fi
   if ! command -v codesign >/dev/null 2>&1; then note "Not checked: it needs a Mac"; return 0; fi
   mkdir "$WORK/app"
@@ -193,16 +211,24 @@ check_mac_app() {
   found="$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist" 2>/dev/null || true)"
   if [[ "$found" == "$VERSION" ]]; then yes "The app is $VERSION"; else no "The app is '${found:-unknown}', not $VERSION"; fi
 
-  identity="$(jq -r '.bundle.macOS.signingIdentity // empty' "$ROOT/src-tauri/tauri.release.conf.json")"
   if ! out="$(bounded 90 codesign --verify --deep --strict "$app" 2>&1)"; then
     no "The app's signature is broken:"
     indent <<<"$out"
   elif out="$(bounded 30 codesign -dv --verbose=4 "$app" 2>&1)" &&
-    [[ "$identity" == "Developer ID Application: "* ]] && grep -Fxq "Authority=$identity" <<<"$out"; then
+    by_developer_id "$out"; then
     yes "Signed with the Developer ID"
   else
     no "Not signed with the Developer ID of this project"
   fi
+  for program in atelier ply-mcp; do
+    if ! xcrun --find lipo >/dev/null 2>&1; then
+      note "$program: processor not checked, this Mac has no lipo (xcode-select --install)"
+    elif out="$(bounded 30 lipo -archs "$app/Contents/MacOS/$program" 2>/dev/null)" && grep -Fwq arm64 <<<"$out"; then
+      yes "$program is made for Apple Silicon"
+    else
+      no "$program isn't made for Apple Silicon (${out:-not readable})"
+    fi
+  done
   if out="$(bounded 90 spctl --assess --type execute --verbose=2 "$app" 2>&1)" &&
     grep -Fq "source=Notarized Developer ID" <<<"$out"; then
     yes "macOS accepts it as notarised"
@@ -225,8 +251,25 @@ check_mac_app() {
 }
 check_mac_app
 check_mac_installer() {
-  local file="$WORK/$MAC_INSTALLER" out
+  local file="$WORK/$MAC_INSTALLER" out name found
   if [[ ! -f "$file" ]]; then note "Installer: not checked, the file didn't download"; return 0; fi
+  if ! command -v codesign >/dev/null 2>&1; then note "Installer: not checked, it needs a Mac"; return 0; fi
+  # Its signature carries the name it was made with: an older one renamed is seen.
+  name="${MAC_INSTALLER%.dmg}"
+  if ! out="$(bounded 60 codesign --verify --strict "$file" 2>&1)"; then
+    no "The installer's signature is broken:"
+    indent <<<"$out"
+  else
+    out="$(bounded 30 codesign -dv --verbose=4 "$file" 2>&1)" || true
+    found="$(sed -n 's/^Identifier=//p' <<<"$out")"
+    if [[ "$found" != "$name" ]]; then
+      no "The installer is ${found:-unknown}, not $name"
+    elif ! by_developer_id "$out"; then
+      no "The installer isn't signed with the Developer ID of this project"
+    else
+      yes "The installer is $VERSION, signed with the Developer ID"
+    fi
+  fi
   if ! xcrun --find stapler >/dev/null 2>&1; then note "Installer: ticket not checked, no stapler here"; return 0; fi
   if out="$(bounded 90 xcrun stapler validate "$file" 2>&1)"; then
     yes "The installer carries its notarisation ticket"

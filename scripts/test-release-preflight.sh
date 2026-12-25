@@ -187,6 +187,51 @@ for n in 2 -1; do
   draft_env "day$n"; sed -i '' "s/$TODAY/$(day_after "$n")/" "$SITE/src/data/releases.ts"; before="$(cat "$SITE/src/data/releases.ts")"; run_pre; kept_draft "a date $n days from the tag"
 done
 draft_env midnightword; sed -i '' "s/$TODAY/$(day_after 1)/; s/A thing/My thing/" "$SITE/src/data/releases.ts"; before="$(cat "$SITE/src/data/releases.ts")"; run_pre; kept_draft "the day after with an edited word"
+# Somebody saves the file at the very moment it is moved: their words go back.
+no_leftovers() { # what
+  ls "$HOME_DIR"/.plyloft-changelog-draft-* >/dev/null 2>&1 && fail "$1: a copy was left" || true
+}
+draft_env saving
+cat >"$FAKE_BIN/mv" <<'STUB'
+#!/usr/bin/env bash
+for a in "$@"; do case "$a" in */src/data/releases.ts) [[ -e "$SAVED" ]] || { echo "// my words" >>"$a"; touch "$SAVED"; } ;; esac; done
+exec /bin/mv "$@"
+STUB
+chmod +x "$FAKE_BIN/mv"; export SAVED="$TEST_ROOT/saved"
+run_pre; rm "$FAKE_BIN/mv"
+expect_fail "saved while moving" "somebody may have edited it"
+tail -1 "$SITE/src/data/releases.ts" | grep -Fxq "// my words" || fail "the words saved meanwhile were lost"
+no_leftovers "saved while moving"
+# git at work in the site: said, nothing moved, no copy.
+draft_env gitbusy; before="$(cat "$SITE/src/data/releases.ts")"; touch "$SITE/.git/index.lock"; run_pre
+expect_fail "git busy" "git is busy in the site"; hasnt "somebody may have edited it"
+[[ "$(cat "$SITE/src/data/releases.ts")" == "$before" ]] || fail "git busy: the file was touched"
+no_leftovers "git busy"
+# git refuses to put the committed file back: the draft returns to its place.
+draft_env gitrefuses; before="$(cat "$SITE/src/data/releases.ts")"
+printf '#!/usr/bin/env bash\ncase " $* " in *" checkout-index "*) exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" >"$FAKE_BIN/git"; chmod +x "$FAKE_BIN/git"
+run_pre; rm "$FAKE_BIN/git"; expect_fail "git refuses" "git is busy in the site"
+[[ "$(cat "$SITE/src/data/releases.ts")" == "$before" ]] || fail "git refuses: the draft is not back"
+no_leftovers "git refuses"
+# Ctrl-C while the draft is being judged leaves no temporary folder.
+draft_env interrupted; mkdir "$TEST_ROOT/itmp"
+printf '#!/usr/bin/env bash\ncase "$1" in */ply-site-draft.*) touch "%s"; exec sleep 5 ;; esac\nexec "%s" "$@"\n' "$TEST_ROOT/judging" "$(command -v node)" >"$FAKE_BIN/node"; chmod +x "$FAKE_BIN/node"
+(cd "$APP" && PATH="$FAKE_BIN:$PATH" HOME="$HOME_DIR" PLY_SITE_REPO="$SITE" TMPDIR="$TEST_ROOT/itmp" \
+  exec perl -e 'setpgrp(0, 0); $SIG{INT} = "DEFAULT"; exec @ARGV' ./scripts/release-preflight.sh) >/dev/null 2>&1 &
+pid=$!
+for _ in $(seq 1 200); do [[ -e "$TEST_ROOT/judging" ]] && break; sleep 0.1; done
+[[ -e "$TEST_ROOT/judging" ]] || fail "the draft was never judged"
+[[ -n "$(ls -d "$TEST_ROOT"/itmp/ply-site-draft.* 2>/dev/null)" ]] || fail "no temporary folder to clean"
+kill -INT -- "-$pid"; wait "$pid" 2>/dev/null || true; sleep 0.3; rm "$FAKE_BIN/node"
+[[ -z "$(ls -d "$TEST_ROOT"/itmp/ply-site-draft.* 2>/dev/null)" ]] || fail "Ctrl-C left a temporary folder"
+[[ -s "$SITE/src/data/releases.ts" ]] || fail "Ctrl-C took the draft"
+# GitHub not answering about the tags: only the reminder is skipped.
+draft_env slowtags
+printf '#!/usr/bin/env bash\ncase " $* " in *" ls-remote --tags "*) exec sleep 20 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" >"$FAKE_BIN/git"; chmod +x "$FAKE_BIN/git"
+started=$SECONDS; PLY_RELEASE_READ_SECONDS=1 run_pre; rm "$FAKE_BIN/git"
+[[ "$RC" == 0 ]] && (( SECONDS - started < 15 )) || fail "a silent GitHub held the preflight ($((SECONDS - started)) s): $OUT"
+hasnt "its tag is out"
+pass "a draft saved while it moves, git busy or refusing, Ctrl-C, a silent GitHub: nothing lost, nothing left behind"
 draft_env stageddraft; git -C "$SITE" add -A; before="$(cat "$SITE/src/data/releases.ts")"; run_pre; kept_draft "a staged draft"
 draft_env untagged; git -C "$APP" tag -d v9.8.6 >/dev/null; before="$(cat "$SITE/src/data/releases.ts")"; run_pre; kept_draft "a draft of an unknown version"
 pass "the untouched draft is put aside with its copy; an edited, staged or unknown one stays and stops; STATUS.md's stale state is a reminder"

@@ -696,8 +696,12 @@ site_changelog() {
     return 0
   fi
   # An earlier version's draft that nobody edited doesn't pile up under this one.
-  if put_aside_site_draft "$SITE_REPO" src/data/releases.ts "$VERSION"; then
+  local aside=0
+  put_aside_site_draft "$SITE_REPO" src/data/releases.ts "$VERSION" || aside=$?
+  if [[ "$aside" == 0 ]]; then
     echo "  ▸ Put aside the automatic draft of $DRAFT_VERSION, which nobody had edited: $DRAFT_COPY"
+  elif [[ "$aside" == 2 ]]; then
+    echo "  ⚠ The draft of $DRAFT_VERSION stays under this one: git is busy in the site."
   fi
   status_file="$(mktemp "${TMPDIR:-/tmp}/ply-status.XXXXXX")" || return 1
   if ! git show "$SOURCE_COMMIT:docs/STATUS.md" >"$status_file" 2>/dev/null; then

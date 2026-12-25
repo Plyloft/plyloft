@@ -17,6 +17,7 @@ export GIT_AUTHOR_NAME="Verify Test" GIT_AUTHOR_EMAIL="verify@example.invalid"
 export GIT_COMMITTER_NAME="Verify Test" GIT_COMMITTER_EMAIL="verify@example.invalid"
 
 VERSION="9.8.7"
+shapes=0
 export IDENTITY="Developer ID Application: Test Owner (TEAMID1234)"
 MAC=Plyloft.app.tar.gz
 DMG="Plyloft_${VERSION}_aarch64.dmg"
@@ -50,7 +51,15 @@ cat >"$FAKE_BIN/codesign" <<'STUB'
 #!/usr/bin/env bash
 echo "codesign $*" >>"$CALLS"
 if [[ "$1" == --verify ]]; then [[ "${APPLE:-}" != broken ]] || { echo "a sealed resource is missing" >&2; exit 1; }; exit 0; fi
+for f in "$@"; do :; done
+# A pretend installer says on its first line what it was signed as.
+case "$f" in *.dmg) sed -n 1p "$f" >&2; [[ "${APPLE:-}" != foreigndmg ]] || exit 0 ;; esac
 if [[ "${APPLE:-}" == adhoc ]]; then echo "Signature=adhoc" >&2; else echo "Authority=$IDENTITY" >&2; fi
+STUB
+cat >"$FAKE_BIN/lipo" <<'STUB'
+#!/usr/bin/env bash
+echo "lipo $*" >>"$CALLS"
+if [[ "${APPLE:-}" == "intel-${2##*/}" ]]; then echo x86_64; else echo arm64; fi
 STUB
 cat >"$FAKE_BIN/spctl" <<'STUB'
 #!/usr/bin/env bash
@@ -77,7 +86,7 @@ chmod +x "$FAKE_BIN"/*
 cat >"$TEST_ROOT/sign.mjs" <<'JS'
 import { createHash, generateKeyPairSync, createPrivateKey, sign, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-const [mode, keyFile, file] = process.argv.slice(2);
+const [mode, keyFile, file, name, version] = process.argv.slice(2);
 const wrap = (lines) => Buffer.from(lines.join("\n") + "\n").toString("base64");
 if (!existsSync(keyFile)) {
   const k = generateKeyPairSync("ed25519");
@@ -92,12 +101,15 @@ if (mode === "pub") {
 } else {
   const priv = createPrivateKey({ key: Buffer.from(k.priv, "hex"), format: "der", type: "pkcs8" });
   const s = sign(null, createHash("blake2b512").update(readFileSync(file)).digest(), priv);
-  const comment = "timestamp:1\tfile:x";
+  const comment = `timestamp:1\tfile:${name}` + (version ? `\tversion:${version}` : "");
   process.stdout.write(wrap(["untrusted comment: sig", Buffer.concat([Buffer.from("ED"), id, s]).toString("base64"),
     "trusted comment: " + comment, sign(null, Buffer.concat([s, Buffer.from(comment)]), priv).toString("base64")]));
 }
 JS
-sign() { node "$TEST_ROOT/sign.mjs" sig "$1" "$2"; }
+sign() { node "$TEST_ROOT/sign.mjs" sig "$@"; } # key, file, name, version (optional)
+make_dmg() { # file, version
+  { echo "Identifier=Plyloft_$2_aarch64"; head -c 5100000 /dev/urandom; } >"$1"
+}
 
 # --- A repository and a complete release -------------------------------------------------
 APP="$TEST_ROOT/app"
@@ -122,11 +134,12 @@ PLIST
 printf '#!/usr/bin/env bash\ntouch "%s/opened"\n' "$TEST_ROOT" >"$TEST_ROOT/pack/Plyloft.app/Contents/MacOS/atelier"
 chmod +x "$TEST_ROOT/pack/Plyloft.app/Contents/MacOS/atelier"
 head -c 5100000 /dev/urandom >"$TEST_ROOT/pack/Plyloft.app/Contents/data"
+cp "$TEST_ROOT/pack/Plyloft.app/Contents/MacOS/atelier" "$TEST_ROOT/pack/Plyloft.app/Contents/MacOS/ply-mcp"
 tar -czf "$GOOD/$MAC" -C "$TEST_ROOT/pack" Plyloft.app
-head -c 5100000 /dev/urandom >"$GOOD/$DMG"
+make_dmg "$GOOD/$DMG" "$VERSION"
 head -c 5100000 /dev/urandom >"$GOOD/$EXE"
-jq -n --arg v "$VERSION" --arg b "$BASE" --arg exe "$EXE" --arg ms "$(sign "$TEST_ROOT/key" "$GOOD/$MAC")" \
-  --arg ws "$(sign "$TEST_ROOT/key" "$GOOD/$EXE")" '{version:$v, platforms:{
+jq -n --arg v "$VERSION" --arg b "$BASE" --arg exe "$EXE" --arg ms "$(sign "$TEST_ROOT/key" "$GOOD/$MAC" "$MAC" "$VERSION")" \
+  --arg ws "$(sign "$TEST_ROOT/key" "$GOOD/$EXE" "$EXE" "$VERSION")" '{version:$v, platforms:{
     "darwin-aarch64":{signature:$ms, url:($b + "/Plyloft.app.tar.gz")},
     "windows-x86_64":{signature:$ws, url:($b + "/" + $exe)}}}' >"$GOOD/latest.json"
 cp "$GOOD/latest.json" "$GOOD/feed.json"
@@ -134,8 +147,9 @@ echo "<h2>$VERSION</h2>" >"$GOOD/changelog.html"
 
 list_assets() { # the release as GitHub lists it, from the files in $WEB
   local f
-  for f in "$WEB/$DMG" "$WEB/$MAC" "$WEB/$EXE"; do
-    [[ ! -f "$f" ]] || jq -n --arg n "${f##*/}" --argjson s "$(wc -c <"$f")" '{name:$n, size:$s}'
+  for f in "$WEB/$DMG" "$WEB/$MAC" "$WEB/$EXE" "$WEB/latest.json"; do
+    [[ ! -f "$f" ]] || jq -n --arg n "${f##*/}" --argjson s "$(wc -c <"$f")" --arg d "sha256:$(shasum -a 256 "$f" | cut -d' ' -f1)" \
+      '{name:$n, size:$s, digest:$d}'
   done | jq -s '{isDraft:false, publishedAt:"2026-01-02T10:00:00Z", assets:.}' >"$WEB/release.json"
 }
 make_web() { # name → WEB, complete
@@ -143,8 +157,13 @@ make_web() { # name → WEB, complete
   export CALLS="$WEB.calls"; : >"$CALLS"
   list_assets
 }
-edit_json() { # file, jq filter
+edit_json() { # file, jq filter (an edited latest.json is what GitHub lists, and what the apps get)
   jq "$2" "$WEB/$1" >"$WEB/tmp.json" && mv "$WEB/tmp.json" "$WEB/$1"
+  if [[ "$1" == latest.json ]]; then cp "$WEB/latest.json" "$WEB/feed.json"; list_assets; fi
+}
+sign_exe() { # file, name, version → its signature in latest.json
+  local s; s="$(sign "$TEST_ROOT/key" "$@")"
+  edit_json latest.json ".platforms[\"windows-x86_64\"].signature = \"$s\""
 }
 verify() { # args…
   RC=0
@@ -166,7 +185,7 @@ hasnt "✗"; hasnt "⚠"
 for t in "Tag v$VERSION is on GitHub" "The release is public" "latest.json says $VERSION" "The installed apps are offered $VERSION" \
   "$DMG downloads" "$MAC downloads" "$EXE downloads" "Mac: the signature matches" "Windows: the signature matches" \
   "The app is $VERSION" "Signed with the Developer ID" "accepts it as notarised" "carries no notarisation ticket of its own" \
-  "The installer carries its notarisation ticket" "changelog shows $VERSION" "✓ $VERSION is out for Mac and Windows."; do has "$t"; done
+  "The installer is $VERSION, signed with the Developer ID" "The installer carries its notarisation ticket" "made for Apple Silicon" "changelog shows $VERSION" "✓ $VERSION is out for Mac and Windows."; do has "$t"; done
 [[ ! -e "$TEST_ROOT/opened" ]] || fail "the app was run"
 grep '^curl' "$CALLS" | grep -v -- '--max-time' && fail "a download without a time limit"
 grep '^gh' "$CALLS" | grep -v '^gh release view' && fail "gh did more than read"
@@ -196,11 +215,19 @@ pass "no release, a draft, no tag: no. GitHub not answering is said as that"
 make_web otherversion; edit_json latest.json '.version = "9.8.6"'; verify; expect_no "latest.json says 9.8.6, not $VERSION"
 make_web nosig; edit_json latest.json '.platforms["windows-x86_64"].signature = " "'; verify; expect_no "Windows: the update's signature is empty"
 make_web otherurl; edit_json latest.json '.platforms["darwin-aarch64"].url = "https://example.com/x"'; verify; expect_no "Mac: the update points elsewhere"
-make_web oldfeed; edit_json feed.json '.version = "9.8.6"'; verify; expect_no "still offered 9.8.6"
+make_web oldfeed; edit_json feed.json '.version = "9.8.6"'; verify; expect_no "still offered 9.8.6"; has "Try again in a few minutes"
+make_web stalefeed; edit_json feed.json 'del(.platforms["windows-x86_64"])'; verify; expect_no "still get an earlier latest.json"; has "Try again in a few minutes"
+make_web stalemanifest; jq 'del(.platforms["windows-x86_64"])' "$GOOD/latest.json" >"$WEB/latest.json"; verify
+expect_no "latest.json isn't the one GitHub lists"; has "Try again in a few minutes"
+for shape in '.platforms = "none"' '.platforms = ["x"]' '.platforms["darwin-aarch64"] = "x"' '.platforms["darwin-aarch64"].url = 3' '.version = null' '[.]'; do
+  make_web "shape-$((++shapes))"; edit_json latest.json "$shape"; verify; expect_no "latest.json isn't in the expected form"; hasnt "jq:"
+done
 make_web newfeed; edit_json feed.json '.version = "9.10.0"'; verify; [[ "$RC" == 0 ]] || fail "a later release was an error: $OUT"; has "offered 9.10.0, a later version"
 pass "latest.json: version, signatures, addresses and what the installed apps are offered"
 
 # 5. Downloads: missing, cut short, too small.
+make_web altered; make_dmg "$WEB/$DMG" "$VERSION"; verify; expect_no "$DMG isn't the file GitHub lists"
+make_web nodigest; edit_json release.json 'del(.assets[].digest)'; verify; [[ "$RC" == 0 ]] || fail "no digest was an error: $OUT"
 make_web missing; mv "$WEB/$DMG" "$WEB/elsewhere"; verify; expect_no "$DMG doesn't download (answer 404)"
 make_web cut; head -c 1000 "$GOOD/$DMG" >"$WEB/$DMG"; verify; expect_no "$DMG: 1000 bytes arrived"
 make_web small; head -c 1000 "$GOOD/$DMG" >"$WEB/$DMG"; list_assets; verify; expect_no "$DMG is too small"
@@ -209,15 +236,23 @@ pass "a download that is missing, cut short or too small: no"
 # 6. The update signature: another file, another key, and no way to check.
 make_web swapped; head -c 5100000 /dev/urandom >"$WEB/$EXE"; list_assets; verify
 expect_no "Windows: the signature doesn't match: the file isn't the one that was signed"; has "Mac: the signature matches"
-make_web otherkey; jq --arg s "$(sign "$TEST_ROOT/key2" "$GOOD/$MAC")" '.platforms["darwin-aarch64"].signature = $s' "$GOOD/latest.json" >"$WEB/latest.json"; verify
+make_web otherkey; jq --arg s "$(sign "$TEST_ROOT/key2" "$GOOD/$MAC" "$MAC" "$VERSION")" '.platforms["darwin-aarch64"].signature = $s' "$GOOD/latest.json" >"$WEB/latest.json"; edit_json latest.json .; verify
 expect_no "Mac: the signature doesn't match: it was signed with another key"
 make_web nokey; cp "$APP/src-tauri/tauri.conf.json" "$TEST_ROOT/conf"; echo '{}' >"$APP/src-tauri/tauri.conf.json"; verify
 cp "$TEST_ROOT/conf" "$APP/src-tauri/tauri.conf.json"
 [[ "$RC" == 0 ]] || fail "a check that can't be made was an error: $OUT"; has "▸ Mac: not checked"
 pass "the update signature: a changed file or another key is no; unable to check says so"
 
+# 6b. Properly signed files of another version, under this one's names.
+make_web otherexe; sign_exe "$WEB/$EXE" Plyloft_9.8.6_x64-setup.exe 9.8.6; verify
+expect_no "Windows: the signature doesn't match: it was signed as Plyloft_9.8.6_x64-setup.exe"
+make_web otherexeversion; sign_exe "$WEB/$EXE" "$EXE" 9.8.6; verify; expect_no "Windows: the signature doesn't match: it was signed for version 9.8.6"
+make_web noversion; sign_exe "$WEB/$EXE" "$EXE"; verify; [[ "$RC" == 0 ]] || fail "an old signature without the version was refused: $OUT"
+make_web otherdmg; make_dmg "$WEB/$DMG" 9.8.6; list_assets; verify; expect_no "The installer is Plyloft_9.8.6_aarch64, not Plyloft_${VERSION}_aarch64"
+pass "a signed installer of another version, for Windows or Mac: no"
+
 # 7. Apple's side.
-for c in "broken|signature is broken" "adhoc|Not signed with the Developer ID" "rejected|doesn't accept it as notarised" \
+for c in "foreigndmg|The installer isn't signed with the Developer ID" "intel-atelier|atelier isn't made for Apple Silicon" "intel-ply-mcp|ply-mcp isn't made for Apple Silicon" "broken|signature is broken" "adhoc|Not signed with the Developer ID" "rejected|doesn't accept it as notarised" \
   "badticket|ticket isn't valid" "nodmgticket|The installer doesn't carry a valid"; do
   make_web "apple-${c%%|*}"; APPLE="${c%%|*}" verify; expect_no "${c#*|}"
 done

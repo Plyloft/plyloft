@@ -1,8 +1,10 @@
-// Is this update file signed with the key the app trusts? The check the
-// updater makes before installing (minisign, Ed25519), with Node's own crypto:
-// nothing to install, no private key involved. Used by release-verify.sh.
+// Is this update file signed with the key the app trusts, and as this file of
+// this version? The first is the check the updater makes before installing
+// (minisign, Ed25519), with Node's own crypto: nothing to install, no private
+// key involved. The second reads the signed comment, so an older installer under
+// a new name doesn't pass. Used by release-verify.sh.
 //
-//   node scripts/lib/updater-signature.mjs <tauri.conf.json> <signature> <file>
+//   node scripts/lib/updater-signature.mjs <tauri.conf.json> <signature> <file> <name> <version>
 //
 // <signature> holds a platform's `signature` from latest.json. Exit 0: it
 // matches. 1: it does not (why, on stdout). 3: this Node can't check it.
@@ -21,8 +23,8 @@ function stop(code, why) {
 // Tauri wraps minisign's text files in base64 once more.
 const linesOf = (b64) => Buffer.from(b64.trim(), "base64").toString("utf8").split(/\r?\n/);
 
-const [conf, sigPath, filePath] = process.argv.slice(2);
-if (!filePath) stop(3, "usage: updater-signature.mjs <tauri.conf.json> <signature> <file>");
+const [conf, sigPath, filePath, name, version] = process.argv.slice(2);
+if (!version) stop(3, "usage: updater-signature.mjs <tauri.conf.json> <signature> <file> <name> <version>");
 
 let pub;
 try {
@@ -48,3 +50,10 @@ if (!verify(null, signed, key, sig.subarray(10))) stop(1, "the file isn't the on
 if (!verify(null, Buffer.concat([sig.subarray(10), Buffer.from(comment.slice(COMMENT.length))]), key, global)) {
   stop(1, "the signature's comment was changed");
 }
+// "timestamp:…<tab>file:…<tab>version:…", covered by the signature just checked.
+const said = Object.fromEntries(
+  comment.slice(COMMENT.length).split("\t").map((part) => [part.split(":")[0], part.slice(part.indexOf(":") + 1)]),
+);
+if (said.file !== name) stop(1, `it was signed as ${said.file ?? "a file without a name"}`);
+// Older releases don't say the version: there the installer's name does.
+if (said.version !== undefined && said.version !== version) stop(1, `it was signed for version ${said.version}`);
