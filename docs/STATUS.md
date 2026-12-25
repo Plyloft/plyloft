@@ -19,12 +19,12 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - **The question, in the Inbox.** A session that asks shows its own words on its row, to read; you answer in the session. When Plyloft can't read them for certain, it says "Asks you something". Passwords and keys in a command show as "•••" there; the terminal shows it whole. The words are never saved or put in a notification.
 - **Next one waiting for you** (**⌘⇧D**, **Ctrl+Shift+D** on Windows, also in **⌘K** and in the Inbox) opens the session that has waited longest, in any project, then the cards, the oldest first.
 - **⌘K** finds open sessions by name, and the cards of your other projects.
-- **Reopen what was open.** After a restart the Inbox lists every project's sessions in one place: **Reopen all**, or one project. They open one at a time, **Stop** leaves the rest on offer, also after another quit, and nothing reopens by itself.
+- **Reopen what was open.** After a restart the Inbox lists every project's sessions in one place: **Reopen all**, or one project. They open one at a time, **Stop** leaves the rest on offer, also after another quit, until you open a session in that project (a shell counts), and nothing reopens by itself. **History › Sessions** and **Resume…** still have them.
 - **While you were away.** After 10 minutes without using Plyloft, or after the computer slept, the Inbox says what happened: checks passed or failed, reviews, pull requests merged, runs and sessions that finished or stopped, messages not sent. Each line opens its place. With nothing to say, it isn't there.
 
 **Known limits.** A password or key is known by its shape: one of no known shape stays readable in the Inbox, and a harmless value, or the first word after one at the end of a row, can be masked. While you were away shows a card's last checks, not how many there were. A session whose first words gave it its name reads "Claude session" there. A message you sent before you left and that never went in is under **Needs you** only. A session that was already over when Plyloft came back isn't told of. An external disk that is unplugged counts as a folder that is gone: a session in it isn't offered again after the next quit, and stays in **History**.
 
-**Verification.** Automated checks. The walkthrough in the app and on Windows is still to do.
+**Verification.** Automated checks; a walk on a Mac with a pretend Claude and Codex, and one on Windows with the real ones (2026-12-25). Reopen all is part of the rehearsal. Not tried: a computer that really sleeps, a very narrow window, and the last page of a real Claude question with several parts.
 
 ## Unreleased — What each session is doing, true with its card closed too
 
@@ -46,7 +46,7 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 **Known limits.** With a card closed, a turn that ends without Claude's or Codex's own closing line reads "session open". A message over 256 KB isn't kept across a quit: Plyloft says so while it waits. Checks stopped by a quit count as not run. When Plyloft closed just after it told a Builder the checks' result, the card can only say that the Builder may have been told. The welcome screen was tested on an imitation, not on a recording of Claude 2.1.358.
 
-**Verification.** Automated checks. The walkthrough in the app and on Windows is still to do.
+**Verification.** Automated checks; a walk on a Mac with a pretend Claude and Codex, and two on Windows with the real ones (2026-12-25). What they found (the quit sheet that stayed closed with only messages waiting, a still Builder called working from another project) is fixed and walked again on Windows. Not tried: the command that **Sign in** runs for Codex on Windows, since Codex was signed in already.
 
 ## Unreleased — A rehearsal of the riskiest moments, before every release
 
@@ -80,7 +80,7 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - *Keep mine* pressed for a question from the old repository is asked again, with the new repository's text.
 - After a repository is renamed on GitHub, an edit that was waiting keeps waiting under the old name.
 
-**Verification.** Automated checks, with a pretend memory reader and a pretend GitHub that answers slowly. Not walked in the app yet, nor on Windows.
+**Verification.** Automated checks, with a pretend memory reader and a pretend GitHub that answers slowly, and a walk on a Mac with a pretended shortage of memory (2026-12-25). Not walked with a real GitHub board, nor on Windows.
 
 ## Unreleased — Releases need less checking by hand
 

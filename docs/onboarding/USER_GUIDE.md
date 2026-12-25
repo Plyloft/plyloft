@@ -1431,7 +1431,8 @@ still have them, with **Resume**. Nothing reopens on its own.
 The **Inbox** lists them for every project, under **Open when Plyloft quit**:
 **Reopen all 7**, for example, or one project's **Reopen them**. They open one at a
 time while you stay where you are; **Stop** lets the one that is starting
-finish and leaves the others there, also after you quit, for a week. When you have closed every session, the page says so and points to
+finish and leaves the others there, also after you quit, for a week or until
+you open a session in their project. When you have closed every session, the page says so and points to
 Resume….
 
 **Work in a copy without a card.** To try something from a terminal
