@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GraphNode } from "../components/connect/Graph";
 import { ConnectPanel } from "../components/connect/Panel";
 import { FocusMessages, StartTeam } from "../components/connect/StartTeam";
+import { TeamView } from "../components/connect/Team";
 import { chatFactWords, sharedWords, taskFactWords } from "../lib/connectFacts";
 import type { ChatFacts, ConnectState, Edge, Item, Peer, TaskFacts, TeamFacts } from "../lib/connectIpc";
 import { taskInstructions } from "../lib/connectTeam";
@@ -139,6 +140,12 @@ describe("the Team view", () => {
     const { user } = await view(team({ listening: ["d", "f"], items: [ended("1", "d", "completed", 1), ended("2", "f", "blocked", 2)] }));
     await user.click(screen.getByRole("button", { name: "Mark reports as read" }));
     expect(screen.getByText("Nothing waits for you in this team.")).toBeTruthy();
+  });
+
+  it("reads nothing while the canvas is hidden, though the panel stays there", async () => {
+    const tauri = renderUi(<TeamView ws="w" shown={false} state={team()} nodes={nodes} now={HOUR} onFocus={vi.fn()} onOpen={vi.fn()} />).tauri;
+    await Promise.resolve();
+    expect(tauri.callsOf("connect_team_facts")).toEqual([]);
   });
 
   it("reads folders only while it is on screen", async () => {

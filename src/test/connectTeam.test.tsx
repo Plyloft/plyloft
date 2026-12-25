@@ -7,7 +7,9 @@ import { exchangeWaits, isOutstanding, nextStep, outstanding, summarizeWaits } f
 import type { ConnectAction, ConnectState, Edge, Item, Peer, StateBeat, TeamOffer } from "../lib/connectIpc";
 import { approvalLimits, chatState, orchestratorInstructions, taskInstructions } from "../lib/connectTeam";
 import { setPlatformForTests } from "../lib/platform";
-import { connectRows } from "../store/connectAttention";
+import { connectRows, useConnectAttention } from "../store/connectAttention";
+import { useConnectReports } from "../store/connectReports";
+import { openConnectRequest } from "../store/openWaitingSession";
 import { useConnectRestores } from "../store/connectRestore";
 import { resetCopiesListenerForTests } from "../store/copiesStore";
 import { useTiles } from "../store/tileStore";
@@ -445,5 +447,37 @@ describe("in Terminals", () => {
     const states = r.sent.find((a) => a.op === "states")!;
     expect(Object.keys(states).sort()).toEqual(["op", "states"]);
     expect(states).toEqual({ op: "states", states: { a: "unknown" } });
+  });
+
+  it("opens a report from the Inbox and stops counting it, and reads folders only with the canvas on screen", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    for (const [label, pty] of [["Lead", "pty-a"], ["Tests", "pty-d"]]) {
+      const tile = useTiles.getState().addClaudeTile(ws.id, ws.cwd, { label, cliSessionId: pty, account: "main" });
+      useTiles.getState().setPtyId(tile.id, pty);
+    }
+    const rows = () => useConnectAttention.getState().byWorkspace[ws.id] ?? [];
+    const done = task("completed", { id: "r1", received: ["d"], progress: [{ stage: "completed", text: "All green", at: 2, note: "n" }] });
+    const r = mount(team({ nodes: [peer("a", { orchestrator: true }), peer("d")], edges: [edge("a", "d", { tasksTo: "d" })], items: [done] }));
+    r.tauri.allowUnhandled();
+    await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
+    await pass(1500);
+    await r.user.click(screen.getByRole("button", { name: "Back to grid" }));
+    expect(rows().map((x) => x.connect.label)).toEqual(["Reported completed"]);
+    const reads = () => r.tauri.callsOf("connect_team_facts").length;
+    act(() => openConnectRequest(ws.id, "r1"));
+    await pass(0);
+    expect(screen.getByText("All green")).toBeTruthy();
+    expect(rows()).toEqual([]);
+    expect(reads()).toBe(0);
+    await r.user.click(screen.getByRole("button", { name: /^Team/ }));
+    await pass(0);
+    expect(reads()).toBe(1);
+    // Back in the grid the panel stays mounted, and coming back reads again:
+    // while it was away nothing did.
+    await r.user.click(screen.getByRole("button", { name: "Back to grid" }));
+    await pass(1500);
+    expect(reads()).toBe(1);
+    useConnectReports.setState({ seen: new Set() });
   });
 });
