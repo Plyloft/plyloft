@@ -1,4 +1,3 @@
-import { currentConnectRows, useConnectAttention } from "./store/connectAttention";
 // App root: warms workspaces, wires global IPC/shortcuts, and renders the workspace shell.
 import { useCompare } from "./store/compareStore";
 import { COMPARE_PASS_EVENT, type ComparePassDetail } from "./components/CompareBar";
@@ -100,9 +99,7 @@ import { startInboxSubscriptions, useInbox } from "./store/inboxStore";
 import { startSkillsHubSubscriptions } from "./store/skillsHubStore";
 import { startAllSkillsSubscriptions } from "./store/allSkillsStore";
 import { startBranchCleanupSubscriptions } from "./store/branchCleanupStore";
-import { startWorkModeSubscription, useWorkMode } from "./store/workModeStore";
-import { feedForMode } from "./lib/inboxView";
-import { foldWaitingIntoCardRows, reconcileFeed } from "./lib/inboxReconcile";
+import { startWorkModeSubscription } from "./store/workModeStore";
 import { cardRowsSeenOnScreen, tilesSeenOnScreen } from "./lib/seenOnScreen";
 import { onScreenNow } from "./store/onScreen";
 import { useTileSeen } from "./store/tileSeenStore";
@@ -112,13 +109,11 @@ import { startNotifyTargets } from "./store/notifyTargetOpen";
 import { startSignInReads } from "./store/signInReads";
 import { startPrAutoFix } from "./store/prAutoFixStore";
 import { startFixRound } from "./store/fixRoundStore";
-import { startHeldMessages, unsentRows, useUnsent } from "./store/heldMessages";
+import { startHeldMessages } from "./store/heldMessages";
 import { startChecksDelivery } from "./store/checksDelivery";
-import { seenBuildersNow, startSessionStates } from "./store/sessionStates";
+import { startSessionStates } from "./store/sessionStates";
 import { startPrDraftEarly } from "./store/prDraftEarlyStore";
 import { startSentToGitHub } from "./store/sentToGitHubStore";
-import { cardLiveSourcesNow, checksIn, liveInboxCards } from "./hooks/useCardLive";
-import { waitingCardKeys } from "./hooks/useNeedsYou";
 import { startSetupFinishSubscription } from "./store/setupFinishStore";
 import { startFirstCardGuideSubscription } from "./store/firstCardGuideStore";
 import { startFirstShipWatch } from "./store/firstShipWatch";
@@ -151,9 +146,10 @@ import { useLicense } from "./store/licenseStore";
 import { startDoctorSubscriptions, useDoctor } from "./store/doctorStore";
 import { startCodexUpdateSubscription } from "./lib/codexUpdate";
 import { startCliSeenSubscription } from "./lib/cliSeen";
-import { attentionCounts, waitingSessions } from "./lib/needsYou";
-import { finishingNow, useBuilderWaiting } from "./store/builderWaitingStore";
-import { listenForSweptIntakes, pollEndedIntakes, stoppedIntakesNow } from "./store/intakeEnded";
+import { attentionCounts } from "./lib/needsYou";
+import { needsYouNow } from "./store/needsYouNow";
+import { goToNextWaiting } from "./store/nextWaiting";
+import { listenForSweptIntakes, pollEndedIntakes } from "./store/intakeEnded";
 import { followPlanExchanges, usePlanExchange } from "./store/planExchangeStore";
 import { requestBoardNewTask } from "./lib/boardCommands";
 import {
@@ -1023,45 +1019,8 @@ function App() {
       // PR #347 walk: a closed or ended Builder session is not waiting —
       // its runtime goes even when its terminal never saw the exit.
       dropEndedBuilderSessions();
-      const cardsByWs = useKanban.getState().byWorkspace;
       const now = Date.now();
-      const waiting = waitingSessions({
-        tilesByWorkspace: useTiles.getState().byWorkspace,
-        builders: seenBuildersNow(),
-        cardTitle: (ws, id) => cardsByWs[ws]?.cards.find((c) => c.id === id)?.title ?? null,
-        now,
-        trustAsking: useBuilder.getState().trustAsking,
-        sessionBlocks: useBuilder.getState().sessionBlocks,
-        // Round 3 (M1): counted as the Inbox counts it.
-        card: (ws, id) => cardsByWs[ws]?.cards.find((c) => c.id === id) ?? null,
-        loaded: (ws) => cardsByWs[ws]?.loaded === true,
-        sentAt: useBuilder.getState().sentAt,
-        submittedAt: useBuilder.getState().submittedAt,
-        doneAt: useBuilder.getState().doneAt,
-        // (Challenger, P-B) a Builder at its prompt during its self-check or
-        // Finish and check is not waiting for the person.
-        finishing: finishingNow,
-        // N14 walk F14: an intake that ended while its card still plans.
-        intakesStopped: stoppedIntakesNow(),
-        // Plan with two AIs: a plan that waits for the person, or is paused.
-        plans: Object.values(usePlanExchange.getState().open),
-        tileSeen: useTileSeen.getState().seen,
-      });
-      // UX P1 point 4 (P-B): the Board, the card and the sidebar read the
-      // same waiting Builders, held 3 s so a card does not hop columns.
-      useBuilderWaiting.getState().update(waiting, now);
-      // The feed as the sidebar reads it (`useShownFeed`): solo mode leaves
-      // out the pull requests waiting for review there, and here too.
-      // P-A (UX P1 point 2): reconciled with what the loaded cards say, as
-      // the sidebar's count is (`lib/inboxReconcile.ts`).
-      const liveSources = cardLiveSourcesNow();
-      const loaded = liveInboxCards(liveSources, now);
-      const feed = reconcileFeed({
-        feed: feedForMode(useInbox.getState().feed, useWorkMode.getState().mode === "solo"),
-        loaded,
-        waitingCards: new Set(waitingCardKeys(waiting)),
-        checks: (key) => checksIn(liveSources, key),
-      });
+      const { waiting, feed, rows } = needsYouNow(now);
       // QoL 1.168 (F6, D7): what is on screen is seen — the open card's
       // rows, the turns of the tiles in front. Counted from the next tick.
       const onScreen = onScreenNow();
@@ -1077,12 +1036,7 @@ function App() {
       notifyCardsNeedingYou(feed, onScreen, now);
       // QoL 1.168 (Challenger 4): what a burst held, as one banner.
       flushNotifyGate(now, useWorkspaces.getState().activeId);
-      // UX P-B Mac walk 1: one card, one row, as the Inbox draws it.
-      const total = attentionCounts(feed, [
-        ...foldWaitingIntoCardRows(waiting, feed, loaded),
-        ...currentConnectRows(useConnectAttention.getState().byWorkspace, now),
-        ...unsentRows(useUnsent.getState().list, cardsByWs),
-      ]).total;
+      const total = attentionCounts(feed, rows).total;
       // v1.154.1 (walk G1), UX P-F: which Builders wait on their CLI's trust
       // question, Claude's bypass warning or its usage limit.
       void pollSessionBlocks(now);
@@ -1300,6 +1254,13 @@ function App() {
           openCenterMode(activeWs, "board");
           if (!useUi.getState().gridVisible) useUi.getState().setGridVisible(true);
           requestBoardNewTask(activeWs);
+          handled = true;
+        }
+      } else if (id === "nextWaiting") {
+        // 1.186.0: the next session or card that waits, in any project. A
+        // held key repeats: only the first press goes.
+        if (!visibleModalOpen()) {
+          if (!e.repeat) goToNextWaiting();
           handled = true;
         }
       } else if (id === "resume") {

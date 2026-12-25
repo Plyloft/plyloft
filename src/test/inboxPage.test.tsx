@@ -205,7 +205,7 @@ describe("the Inbox page", () => {
     await screen.findByText("2 things need you.");
     const head = screen.getByRole("heading", { level: 2, name: "Needs you" }).parentElement!;
     expect(head.className).toContain("ux-section-head--inline");
-    expect(head.textContent).toBe("Needs you2");
+    expect(head.textContent).toBe("Needs you2Next one waiting for you");
     const needs = screen.getByRole("group", { name: "Needs you" });
     const ship = within(needs).getByRole("button", { name: "Ship it" });
     expect(ship.className).not.toContain("cbtn--accent");

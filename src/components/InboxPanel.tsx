@@ -12,6 +12,8 @@ import { openCardStep, openCenterMode, useUi } from "../store/uiStore";
 import { SEE_THE_REVIEW_LABEL } from "../lib/reviewSection";
 import { OPEN_SESSION, OPEN_THE_BUILDER, openWaitingSession } from "../store/openWaitingSession";
 import { usePageVisible } from "../hooks/usePageVisible";
+import { goToNextWaiting, NEXT_WAITING } from "../store/nextWaiting";
+import { shortcutKeys } from "../lib/shortcuts";
 import { useNeedsYou, useNow } from "../hooks/useNeedsYou";
 import { SESSION_WORDS } from "../lib/deliveryWords";
 import { builderWaitingKey } from "../lib/builderWaiting";
@@ -790,7 +792,11 @@ export function InboxPanel() {
             count={inboxSectionCount(key, key === "on_hold" ? onHoldCards : groups[key].length, needs)}
             now={now}
             action={
-              key === "news" && newsIds.length > 0 ? (
+              key === "needs_you" && needs > 1 ? (
+                <CBtn tone="quiet" size="sm" title={`Opens what has waited longest (${shortcutKeys("nextWaiting")})`} onClick={() => goToNextWaiting()}>
+                  {NEXT_WAITING}
+                </CBtn>
+              ) : key === "news" && newsIds.length > 0 ? (
                 <CBtn tone="quiet" size="sm" title={CLEAR_THE_NEWS_TITLE} onClick={() => void markSeen(newsIds)}>
                   {CLEAR_THE_NEWS}
                 </CBtn>

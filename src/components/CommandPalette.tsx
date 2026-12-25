@@ -1,3 +1,4 @@
+import { goToNextWaiting, NEXT_WAITING } from "../store/nextWaiting";
 import { useCompare } from "../store/compareStore";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { checkForUpdates } from "./tutorial/HelpMenu";
@@ -240,6 +241,15 @@ export function CommandPalette({
         });
       }
     }
+
+    cmds.push({
+      id: "next-waiting",
+      label: NEXT_WAITING,
+      hint: shortcutKeys("nextWaiting"),
+      group: "View",
+      icon: "inbox",
+      run: () => goToNextWaiting(),
+    });
 
     // Workflow
     if (activeWorkspaceId) {
