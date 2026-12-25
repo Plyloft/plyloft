@@ -2139,6 +2139,7 @@ pub fn workspace_delete(
     chats: State<'_, crate::chat::ChatRegistry>,
     plans: State<'_, crate::plan_exchange::PlanExchanges>,
     rounds: State<'_, crate::next_improvement::round::Rounds>,
+    ptys: State<'_, crate::pty::PtyRegistry>,
     id: String,
 ) -> Result<(), String> {
     // GH #222 review 4: never while a release of it is committed here but
@@ -2152,6 +2153,8 @@ pub fn workspace_delete(
     plans.forget_workspace(&id);
     // Its Next improvement rounds (E2): stopped, nothing written again.
     rounds.forget_workspace(&id);
+    // Its Connect links kept for the next launch.
+    ptys.connect.forget_workspace(&id);
     // Its card chats: sessions ended, records, attachments and chat folders
     // removed (on a thread of their own; nothing is stored for it again).
     let _ = chats.forget_workspace(&id);

@@ -15,7 +15,12 @@ export interface Peer {
   pending_resume?: boolean;
   capable: boolean;
   paused: boolean;
+  /** The person's mark on this launch. */
+  orchestrator?: boolean;
 }
+
+/** The only words about a chat's screen that ever leave the window. */
+export type ChatState = "working" | "yourTurn" | "asksPerson" | "usageLimit" | "unknown";
 
 export interface Requirement {
   repo: string;
@@ -36,21 +41,26 @@ export interface Edge {
   remaining?: number;
   until?: number;
   wake?: number;
+  /** The end that takes tasks from the other one, an orchestrator. */
+  tasksTo?: string | null;
 }
 
 export interface Item {
   topic?: string | null;
   reason?: string | null;
   evidence?: { rule: Requirement; state: "pending" | "verified" | "failed" | "different" | "unknown"; checked: number }[];
-  progress?: { stage: "resumed" | "completed" | "blocked"; text: string; at: number; note: string }[];
+  progress?: { stage: "resumed" | "accepted" | "completed" | "blocked" | "declined"; text: string; at: number; note: string }[];
   id: string;
   from: string;
   to: string[];
   text: string;
   revision: string;
-  kind: "note" | "ask";
+  kind: "note" | "ask" | "task";
   status:
-    "waiting" | "manual" | "approved" | "rejected" | "cancelled" | "expired" | "uncertain" | "sent" | "read";
+    "waiting" | "manual" | "approved" | "rejected" | "cancelled" | "expired" | "uncertain" | "sent" | "read" |
+    "received" | "accepted" | "completed" | "blocked" | "declined";
+  /** Set by Plyloft on a report about a task, never by the text itself. */
+  report?: { task: string; state: "completed" | "blocked" | "declined" } | null;
   reviews: { by: string; origin?: "agent" | "member"; approve: boolean; text: string }[];
   received: string[];
   notices?: Record<string, "sent" | "unavailable">;
@@ -66,10 +76,23 @@ export interface RestoreOffer {
   target?: { id: string } | null;
   id: string;
   source: string;
+  /** The source was an orchestrator or a link carried tasks. Not restored. */
+  team?: boolean;
   links: { requirements?: Requirement[]; id: string; counterpart: string; outgoing: boolean; both: boolean; topic: string }[];
 }
 
+/** The links saved before the last quit, while the person decides. */
+export interface TeamOffer {
+  chats: { id: string | null; provider: string; name?: string | null; role: string | null; orchestrator: boolean;
+    state: "open" | "unverified" | "missing" | "twice" | "paused" }[];
+  /** Every link the press would make, and those it wouldn't. `from`, `to` and
+   *  `tasksTo` are places in `chats`. */
+  links: { from: number; to: number; both: boolean; topic: string; tasksTo: number | null;
+    state: "ready" | "waiting" | "checks" | "paused" }[];
+}
+
 export interface ConnectState {
+  team?: TeamOffer | null;
   restores?: RestoreOffer[];
   trials?: Record<string, string>;
   /** A verified receive call is open. An idle session with tools is not listening. */
@@ -89,6 +112,8 @@ export interface ConnectState {
   items: Item[];
 }
 
+export type StateBeat = { op: "states"; states: Record<string, ChatState> };
+
 export type ConnectAction =
   | { op: "view" }
   | { op: "names"; names: Record<string, string | null> }
@@ -99,6 +124,9 @@ export type ConnectAction =
   | { op: "dismissRestore"; id: string }
   | { op: "standby"; id: string; enabled: boolean }
   | { op: "wake"; id: string; enabled: boolean }
+  | { op: "orchestrate"; id: string; topic: string; links: { id: string; tasks: boolean }[] }
+  | { op: "stopOrchestrating"; id: string }
+  | { op: "restoreTeam" | "dismissTeam" }
   | { op: "enable"; enabled: boolean }
   | { op: "trial"; id: string; version: string }
   | { op: "link"; repeat?: boolean; requirements?: Requirement[]; from: string; to: string; both: boolean; topic: string; delegate: string | null }
@@ -113,12 +141,18 @@ export function connectControl(
   action: { op: "view" },
   version: number | null,
 ): Promise<ConnectState | null>;
+/** A state beat has no answer: the room it would return can be large. */
+export function connectControl(
+  workspaceId: string,
+  action: StateBeat,
+  version: null,
+): Promise<null>;
 export function connectControl(
   workspaceId: string,
   action: ConnectAction,
   version: number | null,
 ): Promise<ConnectState>;
-export function connectControl(workspaceId: string, action: ConnectAction, version: number | null) {
+export function connectControl(workspaceId: string, action: ConnectAction | StateBeat, version: number | null) {
   return invoke<ConnectState | null>("connect_control", { workspaceId, action, version });
 }
 

@@ -16,7 +16,7 @@ export function connectRows(ws: string, items: Item[], peers: Map<string, PeerLa
     const deadline = item.deadline ?? item.created + 35 * 60_000;
     if (!sender || now < item.created || now >= deadline || item.to.some((p) => !peers.has(p))) continue;
     if (item.status !== "manual" && now - item.created < CONNECT_DELAY) continue;
-    const waits = exchangeWaits(item);
+    const waits = exchangeWaits(item).filter((w) => w.phase !== "work");
     const summary = summarizeWaits(waits, now);
     if (!summary) continue;
     const recipients = waits.map((w) => peers.get(w.to)!.label);

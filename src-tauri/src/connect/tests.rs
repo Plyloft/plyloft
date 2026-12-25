@@ -24,6 +24,7 @@ pub(super) fn fixture() -> Room {
             },
             paused: false,
             ready: true,
+            orchestrator: false,
             capable: true,
             thread: Some(id()),
             pid: None,

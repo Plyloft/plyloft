@@ -1192,6 +1192,7 @@ export function Terminal({
       stopData?.();
       stopExit?.();
       if (resizeObserver) resizeObserver.disconnect();
+      // Also after its program ended: Connect forgets a chat's links here.
       if (ptyId) ptyKill(ptyId).catch(() => {});
       ptyIdRef.current = null;
       searchAddonRef.current = null;

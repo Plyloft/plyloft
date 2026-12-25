@@ -334,6 +334,11 @@ fn run_exit_cleanup(app_handle: &tauri::AppHandle, why: &str) {
     // `watchdog::stop()` still ends its thread last.
     watchdog::quitting();
     log::info!("exit: {why}; stopping every child process");
+    // Before any step below ends a chat: closing one drops its saved links,
+    // quitting must not.
+    if let Some(registry) = app_handle.try_state::<pty::PtyRegistry>() {
+        registry.connect.quitting();
+    }
     // QoL 1.168 (block 4, D11): before any PTY is killed, the Claude and
     // Codex tiles still running are recorded as open at this quit, so the
     // next launch can offer to reopen them; their exits then write nothing.
@@ -1307,6 +1312,8 @@ pub fn run() {
             // 1.179.0 (C1): where the Claude account folders are, so every
             // reader derives an account's folder as its commands made it.
             ai_accounts::init(&config_dir);
+            // Which chats Connect had linked, offered again, never applied.
+            app.state::<pty::PtyRegistry>().connect.open_teams(&config_dir);
             // A card's chat: its sessions, killed on quit (`run_exit_cleanup`)
             // and when their card is deleted; idle ones suspended.
             {

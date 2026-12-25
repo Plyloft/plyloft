@@ -164,6 +164,8 @@ beforeEach(() => {
   // 1.173.0 (A3): Terminals and Settings › Worktrees read the copies
   // without a card (`copy_list`): none unless a test gives some.
   installTauriStub({
+    // Terminals asks once whether Connect kept links from the last launch.
+    connect_control: null,
     terminal_grid_order: null,
     model_catalog_get: FALLBACK_CATALOG,
     team_models_get: { shared: false, readOnly: false, models: null },

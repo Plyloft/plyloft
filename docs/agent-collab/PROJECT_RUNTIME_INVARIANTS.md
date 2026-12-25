@@ -40,7 +40,11 @@ boundaries and verification requirements remain in that root.
   decisions, listening grants and delegations never transfer. Keep the
   notice to Claude separate from delivery. Only the addressed session can
   pick up the request. No PTY injection or answers to permission prompts.
-  GitHub prerequisites read evidence and never write. See
+  GitHub prerequisites read evidence and never write.
+  An orchestrator is a mark the member gives one launch. It never approves,
+  answers a prompt or creates a link. A task goes only over a two-way link
+  the member ticked, rechecked at the handoff. After a restart the saved
+  links are an offer: nothing is linked, sent or enabled without a press. See
   [architecture](../ARCHITECTURE.md) and [validation](../plans/CONNECT_VALIDATION.md).
 
 - **A Claude session runs on one account for its whole life (1.179.0, C1–C3).** A Claude spawn on an added account (a tile, a Builder, a card chat, Resume) gets `CLAUDE_CONFIG_DIR=<app-config>/ai-accounts/claude/<id>/` beside the cached PATH (`ai_accounts::spawn_env`); Main sets nothing, so Main's spawn is the one before 1.179.0. An account id that no longer names an account is refused, never run on Main. The account is read once, at the start, from the choice for new sessions (or the one New or Start fresh asked for) and recorded on the tile's row, the card's `BuilderState` and the chat conversation; a running session keeps it whatever is chosen later, and Resume runs on the recorded one (a removed account refuses a tile's or a Builder's Resume; a card chat on one starts afresh on the current account). *Start fresh on {name}* at a usage limit ends the card's session first and starts a new Builder in the same copy on that account, only on the member's press; the account for new sessions does not change. An account is not removed while a session runs on it (`sessions_running_on`), and Repair never touches the account folders (`protected_dirs`).
