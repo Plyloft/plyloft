@@ -6,15 +6,15 @@ import { isWindows } from "../../lib/platform";
 import { promptFree } from "../../store/connectSend";
 import { CBtn, Select } from "../ux";
 
-export type WakeHeld = { to: string; words: string };
+export type WakeHeld = { lead: string; to: string; words: string };
 const EVERY = 5000;
 
 /** While a permission is on, and only then: asks what waits, looks at that
  *  chat's screen, and lets the backend write. Any doubt leaves it alone until
- *  the next look. */
-export function useWaking(ws: string, state: ConnectState, now: () => ConnectState): WakeHeld | null {
+ *  the next look, and the next chat gets its turn. One wake a look. */
+export function useWaking(ws: string, state: ConnectState, now: () => ConnectState): WakeHeld[] {
   const on = !isWindows() && wakingOn(state);
-  const [held, setHeld] = useState<WakeHeld | null>(null);
+  const [held, setHeld] = useState<WakeHeld[]>([]);
   const read = useRef(now);
   read.current = now;
   useEffect(() => {
@@ -22,21 +22,32 @@ export function useWaking(ws: string, state: ConnectState, now: () => ConnectSta
     let gone = false;
     let running = false;
     const stopped = () => (gone || !wakingOn(read.current()) ? "Off" : null);
-    const look = async (): Promise<WakeHeld | null> => {
-      const next = await connectWakeNext(ws);
-      if (!next) return null;
-      if (next.held) return { to: next.to, words: HELD[next.held] };
-      const free = await promptFree(next.pty, stopped);
-      if (!free.ok) return { to: next.to, words: free.words };
-      await connectWake(ws, next.item, next.to);
-      return null;
+    const look = async (): Promise<WakeHeld[]> => {
+      const left: WakeHeld[] = [];
+      for (const { lead, to, item, pty, held } of await connectWakeNext(ws)) {
+        const words = held ? HELD[held] : await wake(item, to, pty);
+        if (!words || stopped()) break;
+        left.push({ lead, to, words });
+      }
+      return left;
+    };
+    // Null: it was woken.
+    const wake = async (item: string, to: string, pty: string) => {
+      const free = await promptFree(pty, stopped, true);
+      if (!free.ok) return free.words;
+      try {
+        await connectWake(ws, item, to);
+        return null;
+      } catch (e) {
+        return typeof e === "string" ? e : "Plyloft couldn’t reach it.";
+      }
     };
     const timer = setInterval(async () => {
       if (running) return;
       running = true;
       try {
-        const next = await look().catch(() => null);
-        if (!gone) setHeld((h) => (h?.to === next?.to && h?.words === next?.words ? h : next));
+        const next = await look().catch(() => []);
+        if (!gone) setHeld((h) => (JSON.stringify(h) === JSON.stringify(next) ? h : next));
       } finally {
         running = false;
       }
@@ -44,7 +55,7 @@ export function useWaking(ws: string, state: ConnectState, now: () => ConnectSta
     return () => {
       gone = true;
       clearInterval(timer);
-      setHeld(null);
+      setHeld([]);
     };
   }, [ws, on]);
   return held;
@@ -53,8 +64,8 @@ export function useWaking(ws: string, state: ConnectState, now: () => ConnectSta
 const options = (values: number[], word: string) => values.map((n) => ({ value: String(n), label: `${n} ${word}${n === 1 ? "" : "s"}` }));
 
 /** One orchestrator's permission. Off until the person's press. */
-export function WakingRow({ lead, who, waking, held, name, act, busy }: {
-  lead: string; who: string; waking?: NonNullable<ConnectState["waking"]>[string]; held?: WakeHeld | null;
+export function WakingRow({ lead, who, waking, held = [], name, act, busy }: {
+  lead: string; who: string; waking?: NonNullable<ConnectState["waking"]>[string]; held?: WakeHeld[];
   name: (id: string) => string; act: (action: ConnectAction) => Promise<boolean>; busy?: boolean;
 }) {
   const [wakes, setWakes] = useState("3");
@@ -67,7 +78,7 @@ export function WakingRow({ lead, who, waking, held, name, act, busy }: {
         {on ? (
           <>
             <small>On until {clock(waking.until)} · {waking.left} of {waking.of} {waking.of === 1 ? "wake" : "wakes"} left</small>
-            {held && <small>Something waits for {name(held.to)}. {held.words}</small>}
+            {held.filter((h) => h.lead === lead).map((h) => <small key={h.to}>Something waits for {name(h.to)}. {h.words}</small>)}
           </>
         ) : (
           <>

@@ -1,5 +1,6 @@
 import type { ConnectAction, ConnectState, KeptTask } from "../../lib/connectIpc";
 import { openProposals, proposer, proposes } from "../../lib/connectTeam";
+import { confirmSheet } from "../../store/confirmStore";
 import { CBtn } from "../ux";
 import type { GraphNode } from "./Graph";
 import { TaskFactLines } from "./Team";
@@ -16,11 +17,24 @@ const STATE: Record<KeptTask["state"], string> = {
   toResume: "To resume", completed: "Reported completed", blocked: "Reported blocked", declined: "Declined",
   expired: "Expired", uncertain: "Receipt uncertain",
 };
-const NEEDS: Record<NonNullable<KeptTask["needs"]>, string> = {
-  chats: "Open both chats again first",
+const NEEDS: Record<Exclude<KeptTask["needs"], "chats" | null>, string> = {
   links: "Recreate their link first",
   unknown: "Plyloft doesn’t know which conversation it was. Give the task again",
 };
+
+/** The texts of last time leave this computer, whether Connect is on or not. */
+export function ForgetWork({ onForget, busy }: { onForget: () => Promise<unknown>; busy: boolean }) {
+  return (
+    <CBtn size="sm" tone="quiet" disabled={busy} onClick={async () => {
+      if (await confirmSheet({
+        title: "Forget the tasks, reports and proposed cards of last time?",
+        body: "Their texts are deleted from this computer, and so are the copies Plyloft kept of a file it couldn’t read. Your links and the cards on the Board stay.",
+        confirmLabel: "Forget them",
+        destructive: true,
+      })) await onForget();
+    }}>Forget them</CBtn>
+  );
+}
 
 /** What is left of the last time Plyloft ran: tasks to resume or read, and
  *  proposals whose chat isn't here. Nothing in it moves without a press. */
@@ -63,7 +77,8 @@ export function Earlier({ state, nodes, act, busy, onReview }: Props & { onRevie
           <li key={t.id} className="ux-connect-team-row">
             <div>
               <b>{name(t.from)} → {name(t.to)}</b>
-              <small>{[STATE[t.state], t.state === "toResume" && t.needs && NEEDS[t.needs]].filter(Boolean).join(" · ")}</small>
+              <small>{[STATE[t.state], t.state === "toResume" && t.needs && (t.needs === "chats"
+                ? `Open ${[t.from, t.to].filter((end) => !end.id).map(name).join(" and ")} again first. Already open? Send it the setup message` : NEEDS[t.needs])].filter(Boolean).join(" · ")}</small>
               <p className="ux-connect-team-task" title={t.text}>{t.text}</p>
               {t.report && (
                 <details>
@@ -87,8 +102,8 @@ export function Earlier({ state, nodes, act, busy, onReview }: Props & { onRevie
 }
 
 const TROUBLE: Record<NonNullable<ConnectState["trouble"]>["why"], (file: string) => string> = {
-  damaged: (file) => `Plyloft couldn’t read the tasks and proposed cards of last time. The file is kept${file}. Your links, projects and cards aren’t affected.`,
-  partly: (file) => `Some tasks or proposed cards of last time couldn’t be read and are missing here. A copy of the whole file is kept${file}.`,
+  damaged: (file) => `Plyloft couldn’t read the tasks and proposed cards of last time. The file is kept${file} for 30 days. Your links, projects and cards aren’t affected.`,
+  partly: (file) => `Some tasks or proposed cards of last time couldn’t be read and are missing here. A copy of the whole file is kept${file} for 30 days.`,
   newer: () => "A newer Plyloft saved the tasks and proposed cards of last time. They are left as they are, and this version won’t find today’s again after a restart.",
   unread: () => "Plyloft couldn’t open the tasks and proposed cards of last time. They are left as they are, and today’s won’t be found again after a restart.",
 };

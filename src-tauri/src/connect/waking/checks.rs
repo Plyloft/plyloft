@@ -32,10 +32,10 @@ fn age(r: &mut Room, key: &str) {
     r.items.iter_mut().find(|x| x.id == key).unwrap().created -= T;
 }
 fn due(r: &Room) -> Option<(String, String)> {
-    r.wake_next(now()).filter(|n| n.held.is_none()).map(|n| (n.item, n.to))
+    r.wake_next(now()).into_iter().find(|n| n.held.is_none()).map(|n| (n.item, n.to))
 }
 fn why(r: &Room) -> Option<&'static str> {
-    r.wake_next(now()).and_then(|n| n.held)
+    r.wake_next(now()).into_iter().find_map(|n| n.held)
 }
 fn press(r: &mut Room, key: &str, to: &str) -> Result<u32> {
     let seen = r.peer(to)?.clone();
@@ -47,7 +47,7 @@ fn press(r: &mut Room, key: &str, to: &str) -> Result<u32> {
 fn it_is_off_until_the_person_allows_it_and_within_limits() {
     let mut r = team();
     let key = give(&mut r, "d", "Fix it");
-    assert!(r.waking.is_empty() && r.wake_next(now()).is_none());
+    assert!(r.waking.is_empty() && r.wake_next(now()).is_empty());
     assert!(press(&mut r, &key, "d").is_err());
     let ask = |id: &str, wakes, hours| Action::AllowWaking { id: id.into(), wakes, hours };
     for no in [ask("a", 0, 1), ask("a", 13, 1), ask("a", 3, 0), ask("a", 3, 9), ask("d", 3, 1), ask("f", 3, 1)] {
@@ -61,7 +61,7 @@ fn it_is_off_until_the_person_allows_it_and_within_limits() {
     free(&mut r);
     r.woke.clear();
     r.typed.clear();
-    assert!(r.wake_next(now()).is_none() && press(&mut r, &key, "d").is_err());
+    assert!(r.wake_next(now()).is_empty() && press(&mut r, &key, "d").is_err());
     assert!(r.items[0].received.is_empty());
 }
 
@@ -77,9 +77,9 @@ fn only_a_task_or_a_report_on_one_wakes_and_only_after_a_moment() {
     for key in [&note, &fake, &other] {
         age(&mut r, key);
     }
-    assert!(r.wake_next(now()).is_none());
+    assert!(r.wake_next(now()).is_empty());
     let new = r.assign("a", vec!["b".into()], "Just now").unwrap()[0].0.clone();
-    assert!(r.wake_next(now()).is_none());
+    assert!(r.wake_next(now()).is_empty());
     age(&mut r, &new);
     assert_eq!(due(&r), Some((new.clone(), "b".into())));
     // Its report wakes the orchestrator.
@@ -101,7 +101,7 @@ fn whatever_is_not_provably_free_is_refused() {
         ("busy", |r| beat(r, "d", ChatState::Unknown)),
         ("busy", |r| { r.states.remove("d"); }),
         ("busy", |r| { r.states.insert("d".into(), (ChatState::YourTurn, now() - 25_000)); }),
-        ("changed", |r| { r.typed.insert("d".into()); }),
+        ("changed", |r| { r.typed.insert("d".into(), false); }),
         ("unverified", |r| r.nodes.iter_mut().find(|p| p.id == "d").unwrap().ready = false),
         ("unverified", |r| r.nodes.iter_mut().find(|p| p.id == "d").unwrap().trial = true),
         ("", |r| { r.listening.insert("d".into()); }),
@@ -134,12 +134,17 @@ fn a_conversation_that_changed_is_never_woken() {
     seen.epoch += 1;
     assert!(r.wake_now(&key, &seen, |_| panic!("epoch")).is_err());
     hub.0.lock().insert("w".into(), r.clone());
-    assert_eq!(hub.wake_next("w").unwrap().item, key);
+    assert_eq!(hub.wake_next("w")[0].item, key);
     // `/clear`, `/resume`: Claude's own file names another one.
     assert!(hub.wake("w", &key, "b", |_| Some(id()), |_| panic!("changed")).is_err());
     assert!(hub.0.lock()["w"].peer("b").is_err(), "and its links are gone");
     hub.0.lock().insert("w".into(), r.clone());
-    assert!(hub.wake("w", &key, "b", |_| None, |_| panic!("not known")).is_err());
+    let words = hub.wake("w", &key, "b", |_| None, |_| panic!("not known")).unwrap_err();
+    assert!(!words.contains("another conversation"), "{words}");
+    let seen = hub.0.lock()["w"].clone();
+    assert!(seen.peer("b").is_ok() && seen.takes_tasks("a", "b"), "a failed read takes nobody out");
+    assert_eq!((seen.version, seen.waking["a"].left), (r.version, 3));
+    assert!(hub.wake_next("w").iter().any(|n| n.item == key && n.held.is_none()), "and it is tried again");
     // A change that lands between the look and the write.
     hub.0.lock().insert("w".into(), r.clone());
     let inner = hub.clone();
@@ -148,7 +153,7 @@ fn a_conversation_that_changed_is_never_woken() {
     assert!(hub.wake("w", &key, "b", race, |_| panic!("continued on")).is_err());
     hub.0.lock().insert("w".into(), r);
     let mut to = None;
-    hub.wake("w", &key, "b", |_| same, |pty| { to = Some(pty.to_owned()); Ok(()) }).unwrap();
+    hub.wake("w", &key, "b", |_| same.clone(), |pty| { to = Some(pty.to_owned()); Ok(()) }).unwrap();
     assert_eq!(to, Some(pty));
 }
 
@@ -160,10 +165,11 @@ fn an_enter_in_codex_counts_until_its_next_connect_call() {
     let hub = Hub::default();
     hub.0.lock().insert("w".into(), r);
     hub.submitted("pty-d");
-    assert_eq!(hub.wake_next("w").unwrap().held, Some("changed"));
-    hub.0.lock().get_mut("w").unwrap().typed.clear(); // what a checked call does
+    assert_eq!(hub.wake_next("w")[0].held, Some("changed"));
+    hub.0.lock().get_mut("w").unwrap().typed_checked("d"); // what a checked call does
+    free(hub.0.lock().get_mut("w").unwrap());
     hub.wake("w", &key, "d", |_| panic!("Codex has no such file"), |_| Ok(())).unwrap();
-    assert!(hub.0.lock()["w"].typed.contains("d"), "the wake is an Enter too");
+    assert!(hub.0.lock()["w"].typed.contains_key("d"), "the wake is an Enter too");
 }
 
 /// Every task is reported at once and every report brings the next task: two
@@ -202,7 +208,7 @@ fn two_chats_that_wake_each_other_stop_at_the_number_the_person_set() {
         // Nothing but the person's press gives more.
         r.changed();
         free(&mut r);
-        assert!(r.wake_next(now()).is_none());
+        assert!(r.wake_next(now()).is_empty());
         allow(&mut r, 2);
         assert_eq!(r.waking["a"].left, 2);
     }
@@ -230,7 +236,7 @@ fn it_stops_at_once_and_says_why() {
             let _ = r.control(Action::Pause { id: id.into(), paused: false });
         }
         free(&mut r);
-        assert!(r.wake_next(now()).is_none() && press(&mut r, &key, "d").is_err(), "{n}");
+        assert!(r.wake_next(now()).is_empty() && press(&mut r, &key, "d").is_err(), "{n}");
     }
     let gone: [fn(&mut Room); 3] = [
         |r| r.control(Action::StopOrchestrating { id: "a".into() }).unwrap(),
@@ -284,5 +290,113 @@ fn a_restart_brings_no_permission_back() {
     again.open_teams(dir.path());
     let seen = again.apply("w", Action::View, None).unwrap();
     assert_eq!((seen.before.len(), seen.waking.len()), (1, 0));
-    assert!(again.wake_next("w").is_none());
+    assert!(again.wake_next("w").is_empty());
+}
+
+#[test]
+fn a_chat_that_is_not_free_does_not_hold_the_others() {
+    let mut r = team();
+    allow(&mut r, 3);
+    let first = give(&mut r, "d", "One");
+    let same = give(&mut r, "d", "Two");
+    let other = give(&mut r, "b", "Three");
+    // Free for all Plyloft knows here: the window decides on the screen.
+    let all = r.wake_next(now());
+    assert_eq!(all.iter().map(|n| (n.item.clone(), n.to.as_str())).collect::<Vec<_>>(), [(first.clone(), "d"), (other.clone(), "b")]);
+    beat(&mut r, "d", ChatState::Working);
+    let all = r.wake_next(now());
+    assert_eq!(all.iter().map(|n| (n.lead.as_str(), n.to.as_str(), n.held)).collect::<Vec<_>>(), [("a", "d", Some("busy")), ("a", "b", None)]);
+    press(&mut r, &other, "b").unwrap();
+    assert_eq!(r.waking["a"].left, 2);
+    assert!(!r.wake_next(now()).iter().any(|n| n.item == other));
+    assert!(press(&mut r, &same, "d").is_err());
+}
+
+#[test]
+fn the_permission_goes_with_the_last_chat_that_takes_tasks() {
+    let mut r = team();
+    allow(&mut r, 3);
+    let links: Vec<String> = r.edges.iter().map(|e| e.id.clone()).collect();
+    r.control(Action::Unlink { id: links[0].clone() }).unwrap();
+    assert!(r.waking.contains_key("a"));
+    r.control(Action::Unlink { id: links[1].clone() }).unwrap();
+    assert!(r.waking.is_empty());
+}
+
+#[test]
+fn a_clock_set_back_gives_no_longer_hours() {
+    let mut r = team();
+    allow(&mut r, 3);
+    let key = give(&mut r, "b", "Fix it");
+    // An hour has passed, and the clock on the wall says it hasn't.
+    r.waking.get_mut("a").unwrap().ends = std::time::Instant::now();
+    r.expire(now());
+    assert_eq!(r.waking["a"].stopped, Some("time"));
+    assert!(press(&mut r, &key, "b").is_err());
+}
+
+/// `/new` typed while Codex works is run when the turn is over: the calls of
+/// that turn still name the old conversation.
+#[test]
+fn an_enter_that_may_be_waiting_in_codex_is_not_settled_by_the_turn_that_runs() {
+    let hub = Hub::default();
+    let mut r = team();
+    allow(&mut r, 3);
+    let key = give(&mut r, "d", "Fix it");
+    hub.0.lock().insert("w".into(), r);
+    let with = |f: &dyn Fn(&mut Room)| f(hub.0.lock().get_mut("w").unwrap());
+    let held = || hub.wake_next("w").into_iter().find(|n| n.to == "d").unwrap().held;
+    for state in [Some(ChatState::Working), Some(ChatState::AsksPerson), Some(ChatState::Unknown), None] {
+        with(&|r| match state {
+            Some(s) => beat(r, "d", s),
+            None => { r.states.remove("d"); }
+        });
+        hub.submitted("pty-d");
+        with(&|r| { r.typed_checked("d"); free(r) });
+        assert_eq!(held(), Some("changed"), "{state:?}");
+        // An Enter at a free prompt starts a turn, and its first call says
+        // where that went.
+        hub.submitted("pty-d");
+        assert_eq!(held(), Some("changed"), "no call has followed it yet");
+        with(&|r| { r.typed_checked("d"); free(r) });
+        assert_eq!(held(), None, "{state:?}");
+    }
+    // Two in a row: the second one came while the first was being answered.
+    hub.submitted("pty-d");
+    hub.submitted("pty-d");
+    with(&|r| { r.typed_checked("d"); free(r) });
+    assert_eq!(held(), Some("changed"));
+    assert!(hub.wake("w", &key, "d", |_| None, |_| panic!("not proven")).is_err());
+}
+
+#[test]
+fn a_your_turn_said_right_after_an_enter_in_codex_is_not_believed() {
+    let hub = Hub::default();
+    hub.0.lock().insert("w".into(), team());
+    hub.submitted("pty-d");
+    let mut rooms = hub.0.lock();
+    let r = rooms.get_mut("w").unwrap();
+    let states = || HashMap::from([("d".to_string(), ChatState::YourTurn), ("b".to_string(), ChatState::YourTurn)]);
+    r.set_states(states());
+    assert_eq!((r.state_of("d", now()), r.state_of("b", now())), (ChatState::Unknown, ChatState::YourTurn));
+    *r.enters.get_mut("d").unwrap() -= SETTLE;
+    r.set_states(states());
+    assert_eq!(r.state_of("d", now()), ChatState::YourTurn);
+}
+
+/// The same look stands before a message is handed over (`transport.rs`).
+#[test]
+fn only_another_conversation_takes_a_chat_out() {
+    let hub = Hub::default();
+    hub.0.lock().insert("w".into(), team());
+    let peer = hub.0.lock()["w"].peer("b").unwrap().clone();
+    let version = || hub.0.lock()["w"].version;
+    let was = version();
+    let tries = std::cell::Cell::new(0);
+    let late = || { tries.set(tries.get() + 1); (tries.get() == 3).then(|| peer.thread.clone().unwrap()) };
+    assert!(hub.still_in(&peer, late).is_ok(), "a half written file is read again");
+    assert!(hub.still_in(&peer, || None).is_err());
+    assert_eq!(version(), was);
+    assert!(hub.still_in(&peer, || Some(id())).is_err());
+    assert!(hub.0.lock()["w"].peer("b").is_err());
 }

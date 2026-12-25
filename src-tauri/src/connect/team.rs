@@ -11,7 +11,6 @@ const OPEN_PER_ORCHESTRATOR: usize = 20;
 /// A collected task may be worked on this long before it closes by itself.
 #[cfg(any(test, target_os = "macos"))]
 const WORK_MS: i64 = 4 * 60 * 60 * 1000;
-#[cfg(any(test, target_os = "macos"))]
 const STATE_MS: i64 = 20_000;
 
 /// What the window already shows about a chat. Never text from its screen.
@@ -185,6 +184,7 @@ impl Room {
     pub(super) fn set_states(&mut self, states: HashMap<String, ChatState>) {
         let at = now();
         let nodes = &self.nodes;
+        let states: HashMap<_, _> = states.into_iter().filter(|(id, state)| !self.too_soon(id, *state, at)).collect();
         self.states = if nodes.iter().any(|p| p.orchestrator) {
             states
                 .into_iter()
@@ -237,7 +237,6 @@ impl Room {
     }
 }
 
-#[cfg(any(test, target_os = "macos"))]
 impl Room {
     /// Unknown whenever the window has not confirmed it just now.
     pub(super) fn state_of(&self, id: &str, t: i64) -> ChatState {
@@ -246,7 +245,10 @@ impl Room {
             .filter(|(_, at)| t >= *at && t - at <= STATE_MS)
             .map_or(ChatState::Unknown, |(state, _)| *state)
     }
+}
 
+#[cfg(any(test, target_os = "macos"))]
+impl Room {
     /// One task per chat, each with its own ID and state. All or none.
     pub(super) fn assign(
         &mut self,

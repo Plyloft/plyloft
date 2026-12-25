@@ -13,7 +13,7 @@ import { tileQuestionWords } from "../../lib/tileStatusLine";
 import { useConnectRestores } from "../../store/connectRestore";
 import { useContinueOn } from "../../store/continueOnActions";
 import { ConnectRestore, LostProposals, TeamRestore } from "./Restore";
-import { Earlier, WorkTrouble } from "./Earlier";
+import { Earlier, ForgetWork, WorkTrouble } from "./Earlier";
 import { CLOSED_CHAT, chatState, openProposals, proposer, teamShown } from "../../lib/connectTeam";
 import { listeningOf, listeningWords, renewable, roleMessage } from "../../lib/connectListening";
 import { sendRoleMessage } from "../../store/connectSend";
@@ -102,13 +102,13 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     }
   };
   // Off, nothing polls: chats opened since then have moved the version on.
-  const turnOn = async () => {
+  const pressOff = async (action: ConnectAction) => {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
     try {
       const at = await connectControl(ws, { op: "view" }, null);
-      setState(await connectControl(ws, { op: "enable", enabled: true }, at?.version ?? null));
+      setState(await connectControl(ws, action, at?.version ?? null));
     } catch (e) {
       setError(typeof e === "string" ? e : "Connect could not confirm the change. Check the latest messages.");
       setMode("map");
@@ -118,7 +118,8 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     }
   };
   const visible = mode === "map";
-  const held = (state.before ?? []).filter((t) => t.state === "toResume").length + openProposals(state).length;
+  const held = (state.before ?? []).length + openProposals(state).length;
+  const keptLine = !!state.team || (held > 0 && !state.hushed);
   const enabled = state.enabled;
   const grid = useCallback(() => {
     setMode("grid");
@@ -738,8 +739,9 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
             <p className="ux-connect-intro-note">
               Agents follow your waiting instructions. A link never grants command permissions.
               Connect forgets messages when you turn it off or quit. Each assistant may keep its own history.
-              {!isWindows() && " After a restart it can offer the same links again, and tasks to resume."}
+              {!isWindows() && " After a restart it can offer the same links again, and tasks to resume. For that, the texts of tasks, reports and proposed cards stay on this computer for up to 30 days."}
             </p>
+            {(held > 0 || !!state.proposals?.length || !!state.trouble?.file) && <ForgetWork busy={busy} onForget={() => pressOff({ op: "forgetWork" })} />}
             <CBtn tone="accent" disabled={busy} onClick={() => void act({ op: "enable", enabled: true })}>
               Enable Connect here
             </CBtn>
@@ -809,16 +811,17 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     badges,
     selectTile,
     // Chats reopened before Connect is on come back without its tools.
-    teamLine: !visible && (state.trouble || (!enabled && !later && (state.team || held > 0))) ? (<>
+    teamLine: !visible && (state.trouble || (!enabled && !later && keptLine)) ? (<>
       <WorkTrouble state={state} act={act} busy={busy} />
-      {!enabled && !later && (state.team || held > 0) && <div className="ux-connect-restore" role="region" aria-label="Connect links from last time">
+      {!enabled && !later && keptLine && <div className="ux-connect-restore" role="region" aria-label="Connect links from last time">
         <div className="ux-connect-restore-head">
           <span>{state.team
             ? `Connect linked ${state.team.chats.length} chats here last time. Turn it on before you reopen them.`
             : `Connect kept ${held} ${held === 1 ? "task or proposal" : "tasks and proposals"} from last time. Turn it on before you reopen the chats.`}</span>
           <div className="ux-connect-restore-actions">
-            <CBtn size="sm" disabled={busy} onClick={() => void turnOn()}>Turn on Connect</CBtn>
-            <CBtn size="sm" tone="quiet" onClick={() => setLater(true)}>Not now</CBtn>
+            <CBtn size="sm" disabled={busy} onClick={() => void pressOff({ op: "enable", enabled: true })}>Turn on Connect</CBtn>
+            {!state.team && <ForgetWork busy={busy} onForget={() => pressOff({ op: "forgetWork" })} />}
+            <CBtn size="sm" tone="quiet" onClick={() => { setLater(true); if (held > 0 && !state.hushed) void pressOff({ op: "hushWork" }); }}>Not now</CBtn>
           </div>
         </div>
       </div>}

@@ -39,7 +39,7 @@ describe("what is left of the last time", () => {
     ] }));
     expect(p.act).not.toHaveBeenCalled();
     expect(row("Task ready").getByText("Lead → #2 Tests")).toBeTruthy();
-    expect(row("Task closed").getByText(/Open both chats again first/)).toBeTruthy();
+    expect(row("Task closed").getByText(/Open Lead again first\. Already open\? Send it the setup message/)).toBeTruthy();
     expect((row("Task closed").getByRole("button", { name: /^Resume/ }) as HTMLButtonElement).disabled).toBe(true);
     expect((row("Task unlinked").getByRole("button", { name: /^Resume/ }) as HTMLButtonElement).disabled).toBe(true);
     expect(row("Task lost").queryByRole("button", { name: /^Resume/ })).toBeNull();
@@ -72,7 +72,7 @@ describe("what is left of the last time", () => {
 
 describe("a file that couldn't be read", () => {
   it.each([
-    ["damaged", "x.unreadable-1", /The file is kept as x\.unreadable-1 in Plyloft’s app data\. Your links, projects and cards aren’t affected/],
+    ["damaged", "x.unreadable-1", /The file is kept as x\.unreadable-1 in Plyloft’s app data for 30 days/],
     ["partly", "x.unreadable-1", /A copy of the whole file is kept as x\.unreadable-1/],
     ["newer", null, /A newer Plyloft saved/],
     ["unread", null, /couldn’t open/],

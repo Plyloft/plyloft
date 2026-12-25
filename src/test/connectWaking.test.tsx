@@ -18,21 +18,21 @@ const idle = (extra: Partial<TileScreenNow> = {}): TileScreenNow => ({
   tail: "", blockTail: "", promptIdle: true, draft: false, working: false, decision: false, overlay: false, readyBox: true, boxDrawn: true,
   lastOutputAt: 0, lastInputAt: 0, holds: () => null, ...extra,
 });
-const due: WakeNext = { item: "task-1", to: "d", pty: "pty-d", held: null };
+const due: WakeNext = { lead: "a", item: "task-1", to: "d", pty: "pty-d", held: null };
 
 function Loop({ state }: { state: ConnectState }) {
   const held = useWaking("w", state, () => state);
-  return <p data-testid="held">{held ? `${held.to}: ${held.words}` : ""}</p>;
+  return <p data-testid="held">{held.map((h) => `${h.lead} ${h.to}: ${h.words}`).join("|")}</p>;
 }
 
 describe("the wake loop", () => {
   let look = idle();
-  let next: WakeNext | null = due;
+  let next: WakeNext[] = [due];
   let off = () => {};
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     look = idle();
-    next = due;
+    next = [due];
     useTiles.setState({ byWorkspace: { w: { tiles: [{
       id: "tile-d", ptyId: "pty-d", workspaceId: "w", kind: "claude", label: "Docs", cwd: "/p", status: "running", pendingClose: false, expanded: false,
       startedAt: 1, lastOutputAt: 1, promptBoxIdle: true, inputEmpty: true, inputDraft: false, question: null,
@@ -66,13 +66,34 @@ describe("the wake loop", () => {
     ["a question is open", () => { look = idle({ decision: true }); }],
     ["something is typed", () => { look = idle({ draft: true }); }],
     ["the screen can't say", () => { look = idle({ promptIdle: null, readyBox: null, draft: null }); }],
-    ["the backend holds it", () => { next = { ...due, held: "question" }; }],
+    ["the backend holds it", () => { next = [{ ...due, held: "question" }]; }],
   ])("wakes nothing when %s, and says why", async (_, change) => {
     change();
     const r = mount();
     await pass();
     expect(r.tauri.callsOf("connect_wake")).toEqual([]);
-    expect(screen.getByTestId("held").textContent).toMatch(/^d: ./);
+    expect(screen.getByTestId("held").textContent).toMatch(/^a d: ./);
+  });
+
+  it("goes on to the next chat when the first one isn't free", async () => {
+    look = idle({ draft: true });
+    const free = registerTileScreen("tile-b", () => idle());
+    useTiles.setState((s) => ({ byWorkspace: { w: { ...s.byWorkspace.w, tiles: [...s.byWorkspace.w.tiles,
+      { ...s.byWorkspace.w.tiles[0], id: "tile-b", ptyId: "pty-b" }] } } }));
+    next = [{ ...due, item: "task-0", to: "x", pty: "pty-x", held: "busy" }, due, { ...due, item: "task-2", to: "b", pty: "pty-b" }];
+    const r = mount();
+    await pass();
+    expect(r.tauri.callsOf("connect_wake").map((c) => c.args.item)).toEqual(["task-2"]);
+    expect(screen.getByTestId("held").textContent).toMatch(/^a x: .*\|a d: ./);
+    free();
+  });
+
+  it("says it when the backend refuses, and looks without a line in the log each time", async () => {
+    const r = mount();
+    r.tauri.fixture("connect_wake", () => { throw "Plyloft couldn’t read it."; });
+    await pass();
+    expect(screen.getByTestId("held").textContent).toBe("a d: Plyloft couldn’t read it.");
+    expect(r.tauri.callsOf("compare_tile_answer").map((c) => c.args)).toEqual([{ ptyId: "pty-d", quiet: true }]);
   });
 
   it("asks nothing without a permission that is on", async () => {
@@ -93,7 +114,7 @@ describe("the permission", () => {
   it("is off until the press, with a number of wakes and hours, and can be stopped", async () => {
     const send = vi.fn(async () => true);
     const row = (waking?: NonNullable<ConnectState["waking"]>[string]) =>
-      <ul><WakingRow lead="a" who="#1 Plan" waking={waking} name={(id) => "Chat " + id} held={{ to: "d", words: "It isn’t at a free prompt." }} act={send} /></ul>;
+      <ul><WakingRow lead="a" who="#1 Plan" waking={waking} name={(id) => "Chat " + id} held={[{ lead: "a", to: "d", words: "It isn’t at a free prompt." }, { lead: "z", to: "y", words: "Another team’s." }]} act={send} /></ul>;
     const r = renderUi(row());
     expect(screen.getByText("Off")).toBeTruthy();
     expect(send).not.toHaveBeenCalled();
@@ -103,6 +124,7 @@ describe("the permission", () => {
     r.rerender(row({ ...on, left: 2 }));
     expect(screen.getByText(/2 of 3 wakes left/)).toBeTruthy();
     expect(screen.getByText(/Something waits for Chat d/)).toBeTruthy();
+    expect(screen.queryByText(/Another team/)).toBeNull();
     await r.user.click(screen.getByRole("button", { name: "Stop waking: #1 Plan" }));
     expect(send).toHaveBeenLastCalledWith({ op: "stopWaking", id: "a" });
     r.rerender(row({ ...on, left: 0, stopped: "used" }));

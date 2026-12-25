@@ -72,6 +72,8 @@ pub(super) struct TaskFacts {
     pub(super) change: Change,
     /// How many files differ. None: not known.
     pub(super) files: Option<usize>,
+    /// How many aren't in that commit. None: not known.
+    pub(super) uncommitted: Option<usize>,
     #[serde(flatten)]
     pub(super) shared: Shared,
 }
@@ -341,6 +343,7 @@ fn task_facts(cwd: &Path, start: Option<&Start>, end: &Reading, shared: Shared, 
         commit: tree.and_then(|t| t.commit.clone()),
         change,
         files,
+        uncommitted: tree.map(|t| t.files.len()),
         shared,
     }
 }
@@ -491,6 +494,7 @@ pub(super) fn long_for_tests() -> TaskFacts {
         commit: Some("a".repeat(64)),
         change: Change::Seen,
         files: Some(MAX_FILES),
+        uncommitted: Some(MAX_FILES),
         shared: Shared::default(),
     }
 }

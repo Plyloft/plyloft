@@ -5,7 +5,9 @@
 //! for the person's press, which queues it once more between the same two
 //! conversations. No consent, delegation, decision or permission to wake a
 //! chat is written here, nor a message or a review request. The texts are the
-//! chats' own: data, never logged.
+//! chats' own: data, never logged. None stays longer than [`MAX_AGE`]: the
+//! file is written again without what is too old, and the copies Plyloft made
+//! of one it couldn't read end as well.
 use super::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -22,6 +24,8 @@ const MAX_DONE: usize = 20;
 const MAX_PROPOSALS: usize = 10;
 const MAX_TEXT: usize = 4000;
 const PAUSE: Duration = Duration::from_millis(if cfg!(test) { 5 } else { 250 });
+/// How often what got too old is looked for while nothing changes.
+const LOOK: Duration = Duration::from_secs(60 * 60);
 const RETRY: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 5000 });
 
 /// One end of a task. Without a conversation it can be read, never resumed.
@@ -55,6 +59,8 @@ struct Folder {
     change: facts::Change,
     #[serde(default)]
     files: Option<usize>,
+    #[serde(default)]
+    uncommitted: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -109,6 +115,8 @@ struct Card {
 #[serde(rename_all = "camelCase")]
 pub(super) struct Work {
     saved_at: i64,
+    /// The person put the line about it away.
+    hushed: bool,
     tasks: Vec<Task>,
     proposals: Vec<Plan>,
 }
@@ -126,6 +134,11 @@ pub(super) struct Trouble {
     pub(super) why: &'static str,
     /// The name of the file it was kept as, in Plyloft's app data.
     file: Option<String>,
+}
+impl Trouble {
+    pub(super) fn names_a_file(&self) -> bool {
+        self.file.is_some()
+    }
 }
 
 /// A task of last time as the window shows it. No conversation ID leaves here.
@@ -208,6 +221,7 @@ impl Task {
             commit: f.commit,
             change: f.change,
             files: f.files,
+            uncommitted: f.uncommitted,
             shared: facts::Shared::default(),
         })
     }
@@ -229,6 +243,12 @@ impl Plan {
 }
 
 impl Work {
+    fn len(&self) -> usize {
+        self.tasks.len() + self.proposals.len()
+    }
+    fn aged(&self, now: i64) -> bool {
+        self.tasks.iter().any(|t| now - t.at() >= MAX_AGE) || self.proposals.iter().any(|p| now - p.at >= MAX_AGE)
+    }
     fn bounded(mut self, now: i64) -> Option<Self> {
         self.tasks.retain(|t| now - t.at() < MAX_AGE);
         self.proposals.retain(|p| now - p.at < MAX_AGE);
@@ -258,6 +278,7 @@ impl Work {
         let mut odd = usize::from(!value.is_object());
         let mut work = Work {
             saved_at: value["savedAt"].as_i64().unwrap_or(0),
+            hushed: value["hushed"].as_bool().unwrap_or(false),
             tasks: each(&value["tasks"], Task::sane, &mut odd),
             proposals: each(&value["proposals"], Plan::sane, &mut odd),
         };
@@ -272,13 +293,15 @@ impl Work {
 
 type Works = BTreeMap<String, Work>;
 
-fn parse(bytes: &[u8], now: i64) -> std::result::Result<(Works, usize), &'static str> {
+/// With how many entries weren't ones Plyloft writes, and whether anything
+/// of the file isn't in what is returned.
+fn parse(bytes: &[u8], now: i64) -> std::result::Result<(Works, usize, bool), &'static str> {
     let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| "not JSON")?;
     if value["version"].as_u64().is_some_and(|v| v > VERSION) {
         return Err("newer");
     }
     let all = value["workspaces"].as_object().ok_or("no projects in it")?;
-    let mut odd = 0;
+    let (mut odd, mut less) = (0, false);
     let mut works: Vec<(String, Work)> = vec![];
     for (ws, work) in all {
         if !clean(ws, 256).is_ok_and(|w| w == *ws) {
@@ -287,11 +310,15 @@ fn parse(bytes: &[u8], now: i64) -> std::result::Result<(Works, usize), &'static
         }
         let (work, wrong) = Work::parse(work);
         odd += wrong;
-        works.extend(work.bounded(now).map(|w| (ws.clone(), w)));
+        let all = work.len();
+        let kept = work.bounded(now);
+        less |= kept.as_ref().map_or(0, Work::len) < all;
+        works.extend(kept.map(|w| (ws.clone(), w)));
     }
     works.sort_by_key(|(_, w)| std::cmp::Reverse(w.saved_at));
+    less |= odd > 0 || works.len() > MAX_WORKSPACES;
     works.truncate(MAX_WORKSPACES);
-    Ok((works.into_iter().collect(), odd))
+    Ok((works.into_iter().collect(), odd, less))
 }
 
 /// Rung at every change of a room, so nothing has to remember to save.
@@ -303,17 +330,25 @@ impl Bell {
     }
 }
 
-/// `path` is None in tests that don't need it, when the file has to be left
-/// alone and once Plyloft is quitting.
+/// The first lock is held for a moment, also by the window: never over a read
+/// or a write of the disk. The last one is held from the picture to the end of
+/// the write, so an older picture never lands over a newer one.
 #[derive(Default)]
-pub(super) struct Store(Mutex<Saved>, std::sync::OnceLock<Bell>);
+pub(super) struct Store(Mutex<Saved>, std::sync::OnceLock<Bell>, Mutex<()>);
 #[derive(Default)]
 struct Saved {
+    /// None in tests that don't need it, and once Plyloft is quitting.
     path: Option<PathBuf>,
+    /// The file couldn't be read, or is a newer Plyloft's: it is left as it is.
+    alone: bool,
     works: Works,
     trouble: Option<Trouble>,
-    /// The file doesn't hold `works` yet: the last write failed.
+    /// The file doesn't hold `works` yet.
     dirty: bool,
+    /// Projects whose copies are still to be deleted.
+    leaving: Vec<String>,
+    /// Said once, not at every try.
+    failing: bool,
 }
 type Rooms = Mutex<HashMap<String, Room>>;
 
@@ -321,65 +356,104 @@ fn name_of(path: Option<PathBuf>) -> Option<String> {
     Some(path?.file_name()?.to_string_lossy().into_owned())
 }
 
+/// The copies Plyloft made beside the file, with when. Nothing else has
+/// exactly such a name, and a link or a folder isn't one.
+fn copies(path: &Path) -> Vec<(PathBuf, i64)> {
+    let prefix = format!("{FILE}{}", crate::atomic::UNREADABLE_SUFFIX);
+    let all = path.parent().and_then(|dir| std::fs::read_dir(dir).ok()).into_iter().flatten().flatten();
+    all.filter_map(|entry| {
+        let name = entry.file_name().into_string().ok()?;
+        let at = name.strip_prefix(&prefix)?;
+        let at = at.bytes().all(|b| b.is_ascii_digit()).then(|| at.parse().ok())??;
+        entry.file_type().ok()?.is_file().then(|| (entry.path(), at))
+    })
+    .collect()
+}
+
+/// Whether a copy may hold something of one of these projects. One that can't
+/// be read as projects may hold anybody's.
+fn may_hold(copy: &Path, projects: &[String]) -> bool {
+    let small = std::fs::metadata(copy).is_ok_and(|m| m.len() <= 8 * MAX_BYTES as u64);
+    let value = small.then(|| std::fs::read(copy).ok()).flatten().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+    let all = value.as_ref().and_then(|v| v["workspaces"].as_object());
+    all.is_none_or(|all| projects.iter().any(|ws| all.contains_key(ws)))
+}
+
+/// What the file held, what to say, and whether it has to be written again.
+type Found = (Works, Option<Trouble>, bool);
+
 impl Store {
-    fn read(path: &Path) -> (Works, Option<Trouble>) {
-        let unread = || (Works::new(), Some(Trouble { why: "unread", file: None }));
+    fn read(path: &Path) -> Found {
+        let unread = || (Works::new(), Some(Trouble { why: "unread", file: None }), false);
         let aside = |why: &str| match crate::atomic::set_aside_unreadable(path, why) {
-            Ok(None) => (Works::new(), None),
-            Ok(kept) => (Works::new(), Some(Trouble { why: "damaged", file: name_of(kept) })),
+            Ok(None) => (Works::new(), None, false),
+            Ok(kept) => (Works::new(), Some(Trouble { why: "damaged", file: name_of(kept) }), false),
             Err(_) => unread(),
         };
         match std::fs::metadata(path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Works::new(), None),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Works::new(), None, false),
             Ok(meta) if meta.is_file() && meta.len() > MAX_BYTES as u64 => return aside("too large"),
             Ok(meta) if meta.is_file() => {}
             _ => return unread(),
         }
         let Ok(bytes) = std::fs::read(path) else { return unread() };
-        match parse(&bytes, now()) {
-            Ok((works, 0)) => (works, None),
+        let t = now();
+        // Made at an earlier start that ended before the file was written.
+        let copied = || {
+            let mut all = copies(path).into_iter().filter(|(_, at)| t - at < MAX_AGE);
+            all.find(|(copy, _)| std::fs::read(copy).is_ok_and(|b| b == bytes)).map(|(copy, _)| copy)
+        };
+        match parse(&bytes, t) {
+            Ok((works, 0, less)) => (works, None, less),
             // What is readable goes on, and the whole of it is kept as it was.
-            Ok((works, _)) => match crate::atomic::keep_unreadable_copy(path, &bytes) {
-                Ok(kept) => (works, Some(Trouble { why: "partly", file: name_of(Some(kept)) })),
+            Ok((works, ..)) => match copied().map_or_else(|| crate::atomic::keep_unreadable_copy(path, &bytes), Ok) {
+                Ok(kept) => (works, Some(Trouble { why: "partly", file: name_of(Some(kept)) }), true),
                 Err(_) => unread(),
             },
-            Err("newer") => (Works::new(), Some(Trouble { why: "newer", file: None })),
+            Err("newer") => (Works::new(), Some(Trouble { why: "newer", file: None }), false),
             Err(why) => aside(why),
         }
     }
 
     pub(super) fn open(self: &Arc<Self>, path: PathBuf, rooms: &Arc<Rooms>) {
         {
+            let found = Self::read(&path);
             let mut saved = self.0.lock();
-            (saved.works, saved.trouble) = Self::read(&path);
+            (saved.works, saved.trouble, saved.dirty) = found;
             // Leave alone what can't be read rather than write over it.
-            let alone = saved.trouble.as_ref().is_some_and(|t| matches!(t.why, "unread" | "newer"));
-            saved.path = (!alone).then_some(path);
+            saved.alone = saved.trouble.as_ref().is_some_and(|t| matches!(t.why, "unread" | "newer"));
+            saved.path = Some(path);
             if let Some(trouble) = &saved.trouble {
                 log::warn!("connect: the tasks of last time are not all here ({})", trouble.why);
             }
         }
         let (tx, rx) = channel();
-        if self.1.set(Bell(tx)).is_err() {
+        let bell = Bell(tx);
+        // What is too old leaves the disk now, not at the next change.
+        bell.ring();
+        if self.1.set(bell).is_err() {
             return;
         }
         let (store, rooms) = (Arc::downgrade(self), Arc::downgrade(rooms));
         let _ = std::thread::Builder::new().name("connect-work".into()).spawn(move || {
-            let mut dirty = false;
+            let mut again = false;
             loop {
-                if dirty {
-                    if rx.recv_timeout(RETRY) == Err(RecvTimeoutError::Disconnected) {
-                        return;
-                    }
-                } else if rx.recv().is_err() {
-                    return;
+                match rx.recv_timeout(if again { RETRY } else { LOOK }) {
+                    Err(RecvTimeoutError::Disconnected) => return,
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Ok(()) => std::thread::sleep(PAUSE),
                 }
-                std::thread::sleep(PAUSE);
                 while rx.try_recv().is_ok() {}
                 let (Some(store), Some(rooms)) = (store.upgrade(), rooms.upgrade()) else { return };
-                dirty = store.save(&rooms);
+                again = store.save(&rooms);
             }
         });
+    }
+
+    /// As a slow disk does.
+    #[cfg(test)]
+    fn writing(&self) -> impl Drop + '_ {
+        self.2.lock()
     }
 
     pub(super) fn bell(&self) -> Option<Bell> {
@@ -395,36 +469,67 @@ impl Store {
         self.0.lock().trouble = None;
     }
 
-    /// Held from the picture to the write, so an older picture never lands
-    /// over a newer one. True: it has to be tried again.
+    /// True: it has to be tried again. Never on the window's thread, but at
+    /// the quit.
     pub(super) fn save(&self, rooms: &Rooms) -> bool {
-        let mut saved = self.0.lock();
-        if saved.path.is_none() {
-            return false;
-        }
-        let t = now();
-        let pictures: Vec<(String, Option<Work>)> = {
-            let rooms = rooms.lock();
-            rooms.iter().filter(|(_, r)| r.loaded).map(|(ws, r)| (ws.clone(), r.work_now(t))).collect()
+        self.sweep(rooms, now())
+    }
+    fn sweep(&self, rooms: &Rooms, t: i64) -> bool {
+        let _writing = self.2.lock();
+        let (path, text, leaving) = {
+            let mut saved = self.0.lock();
+            let Some(path) = saved.path.clone() else { return false };
+            let pictures: Vec<(String, Option<Work>)> = {
+                let mut rooms = rooms.lock();
+                let loaded = rooms.iter_mut().filter(|(_, r)| r.loaded);
+                loaded.map(|(ws, r)| { r.forget_old(t); (ws.clone(), r.work_now(t)) }).collect()
+            };
+            for (ws, work) in pictures {
+                saved.put(ws, work);
+            }
+            saved.expire(t);
+            (path, saved.text(), std::mem::take(&mut saved.leaving))
         };
-        for (ws, work) in pictures {
-            saved.put(ws, work);
+        let written = text.map_or(Ok(()), |text| crate::atomic::write_atomic_text(&path, &text));
+        let (mut gone, mut stuck) = (vec![], false);
+        for (copy, at) in copies(&path) {
+            if t - at < MAX_AGE && (leaving.is_empty() || !may_hold(&copy, &leaving)) {
+                continue;
+            }
+            match std::fs::remove_file(&copy) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => stuck |= !leaving.is_empty(),
+                _ => gone.extend(name_of(Some(copy))),
+            }
         }
-        saved.flush();
-        saved.dirty
+        let mut saved = self.0.lock();
+        if let Err(error) = &written {
+            saved.dirty = true;
+            if !saved.failing {
+                log::warn!("connect: the tasks could not be saved yet: {error}");
+            }
+        }
+        saved.failing = written.is_err();
+        if stuck {
+            saved.leaving.extend(leaving);
+        }
+        if saved.trouble.as_ref().is_some_and(|t| t.file.as_ref().is_some_and(|f| gone.contains(f))) {
+            saved.trouble = None;
+        }
+        written.is_err() || stuck
     }
     pub(super) fn close(&self, rooms: &Rooms) {
         self.save(rooms);
         self.0.lock().path = None;
     }
+    /// The project's texts leave the file and its copies, by the thread that
+    /// writes.
     pub(super) fn forget(&self, ws: &str) {
         let mut saved = self.0.lock();
         saved.put(ws.into(), None);
-        saved.flush();
-        if saved.dirty {
-            if let Some(bell) = self.bell() {
-                bell.ring();
-            }
+        saved.leaving.push(ws.into());
+        drop(saved);
+        if let Some(bell) = self.bell() {
+            bell.ring();
         }
     }
 }
@@ -433,10 +538,10 @@ impl Saved {
     fn put(&mut self, ws: String, work: Option<Work>) {
         let same = match (&work, self.works.get(&ws)) {
             (None, None) => true,
-            (Some(a), Some(b)) => a.tasks == b.tasks && a.proposals == b.proposals,
+            (Some(a), Some(b)) => a.tasks == b.tasks && a.proposals == b.proposals && a.hushed == b.hushed,
             _ => false,
         };
-        if same || self.path.is_none() {
+        if same || self.path.is_none() || self.alone {
             return;
         }
         match work {
@@ -470,22 +575,32 @@ impl Saved {
         }
     }
 
-    fn flush(&mut self) {
-        let Some(path) = self.path.clone().filter(|_| self.dirty) else { return };
+    fn expire(&mut self, now: i64) {
+        let old: Vec<String> = self.works.iter().filter(|(_, w)| w.aged(now)).map(|(ws, _)| ws.clone()).collect();
+        for ws in old {
+            let kept = self.works.get(&ws).cloned().and_then(|w| w.bounded(now));
+            self.put(ws, kept);
+        }
+    }
+
+    /// What the file should hold, when it doesn't.
+    fn text(&mut self) -> Option<String> {
+        if self.alone || !std::mem::take(&mut self.dirty) {
+            return None;
+        }
         while self.works.len() > MAX_WORKSPACES {
             let oldest = self.works.iter().min_by_key(|(_, w)| w.saved_at).map(|(ws, _)| ws.clone());
             self.works.remove(&oldest.unwrap_or_default());
         }
-        let written = loop {
+        loop {
             match serde_json::to_string_pretty(&File { version: VERSION, workspaces: &self.works }) {
                 Ok(text) if text.len() > MAX_BYTES && !self.works.is_empty() => self.shrink(text.len() - MAX_BYTES),
-                Ok(text) => break crate::atomic::write_atomic_text(&path, &text),
-                Err(error) => break Err(error.to_string()),
+                Ok(text) => return Some(text),
+                Err(error) => {
+                    log::warn!("connect: the tasks could not be written: {error}");
+                    return None;
+                }
             }
-        };
-        self.dirty = written.is_err();
-        if let Err(error) = written {
-            log::warn!("connect: the tasks could not be saved yet: {error}");
         }
     }
 }
@@ -532,6 +647,7 @@ impl Room {
                 commit: f.commit.clone(),
                 change: f.change,
                 files: f.files,
+                uncommitted: f.uncommitted,
             }),
             held: false,
         }
@@ -566,12 +682,22 @@ impl Room {
             })
             .filter(|p| !p.from.provider.is_empty())
             .collect();
-        Work { saved_at: now, tasks, proposals }.bounded(now)
+        Work { saved_at: now, hushed: self.hushed, tasks, proposals }.bounded(now)
+    }
+
+    fn forget_old(&mut self, now: i64) {
+        let all = self.kept.len();
+        self.kept.retain(|k| now - k.at() < MAX_AGE);
+        if self.kept.len() != all {
+            self.settle_work();
+            self.changed();
+        }
     }
 
     /// Once, before anything can happen in the room.
     pub(super) fn load_work(&mut self, work: Work) {
         self.kept = work.tasks;
+        self.hushed = work.hushed;
         for plan in work.proposals {
             let stage = if plan.decided { proposals::Stage::Decided } else { proposals::Stage::Open };
             let cards = plan
@@ -703,6 +829,14 @@ impl Room {
             .collect();
         self.items.insert(0, item);
         Ok(())
+    }
+
+    /// The person's press: what is left of last time, also with Connect off.
+    /// What this run has in hand isn't that.
+    pub(super) fn forget_work(&mut self) {
+        self.kept.clear();
+        self.proposals.retain(|p| p.who.is_none());
+        self.hushed = false;
     }
 
     pub(super) fn drop_task(&mut self, key: &str) -> Result<()> {

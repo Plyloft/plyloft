@@ -29,7 +29,7 @@ type Props = {
   act?: (action: ConnectAction) => Promise<boolean>;
   busy?: boolean;
   /** Why a chat something waits for isn't woken now. */
-  wakeHeld?: WakeHeld | null;
+  wakeHeld?: WakeHeld[];
 };
 
 const STAGE: Partial<Record<Item["status"], string>> = {

@@ -6,12 +6,14 @@ export const WAKE_SENTENCE = "Plyloft woke this chat because something waits for
 
 /** A chat a task or a report waits for, and why it can't be woken now. */
 export interface WakeNext {
+  /** The orchestrator whose permission it is. */
+  lead: string;
   item: string;
   to: string;
   pty: string;
   held: "closed" | "unverified" | "question" | "review" | "changed" | "busy" | null;
 }
-export const connectWakeNext = (workspaceId: string) => invoke<WakeNext | null>("connect_wake_next", { workspaceId });
+export const connectWakeNext = (workspaceId: string) => invoke<WakeNext[]>("connect_wake_next", { workspaceId });
 /** No text goes from here. The backend checks everything again. */
 export const connectWake = (workspaceId: string, item: string, to: string) => invoke<void>("connect_wake", { workspaceId, item, to });
 

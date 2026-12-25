@@ -98,8 +98,8 @@ export type ComparePreparedPaste = {
 };
 
 /** The tile's conversation looked at again, then its last finished answer. */
-export function compareTileAnswer(ptyId: string): Promise<CompareAnswer> {
-  return invoke<CompareAnswer>("compare_tile_answer", { ptyId });
+export function compareTileAnswer(ptyId: string, /** No line in the log: asked over and over. */ quiet = false): Promise<CompareAnswer> {
+  return invoke<CompareAnswer>("compare_tile_answer", quiet ? { ptyId, quiet } : { ptyId });
 }
 
 /** One text, cleaned and capped at 16,000 characters, starting with a space

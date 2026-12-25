@@ -70,6 +70,8 @@ export interface TaskFacts extends SharedFolder {
   commit: string | null;
   change: "none" | "seen" | "unknown";
   files: number | null;
+  /** How many aren't in that commit. Null: not known. */
+  uncommitted?: number | null;
 }
 
 export interface TeamFacts {
@@ -158,6 +160,8 @@ export interface ConnectState {
   lost?: LostProposal[];
   /** Tasks from before the last quit. None of them runs. */
   before?: KeptTask[];
+  /** The line about it above the terminals was put away. */
+  hushed?: boolean;
   /** Why some of that isn't here. */
   trouble?: { why: "damaged" | "partly" | "newer" | "unread"; file: string | null } | null;
 }
@@ -230,6 +234,8 @@ export type ConnectAction =
   | { op: "keepListening"; ids: string[] }
   | { op: "allowWaking"; id: string; wakes: number; hours: number }
   | { op: "stopWaking"; id: string }
+  | { op: "forgetWork" }
+  | { op: "hushWork" }
   | { op: "enable"; enabled: boolean }
   | { op: "trial"; id: string; version: string }
   | { op: "link"; repeat?: boolean; requirements?: Requirement[]; from: string; to: string; both: boolean; topic: string; delegate: string | null }

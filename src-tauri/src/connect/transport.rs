@@ -537,17 +537,14 @@ impl Binding {
         };
         for peer in &peers {
             if peer.provider == "Claude" && peer.ready {
-                let current = sessions::claude_current_session(
+                let current = || sessions::claude_current_session(
                     &sessions::CliHomes::real(),
                     peer.account.as_deref(),
                     peer.pid,
                     Path::new(&peer.cwd),
                     sessions::spawned_at(&peer.pty),
                 );
-                if current.is_none() || current != peer.thread {
-                    self.hub.followed(&peer.pty, peer.account.as_deref(), current.as_deref());
-                    return None;
-                }
+                self.hub.still_in(peer, current).ok()?;
             }
         }
         if item.kind == "ask" && (item.delegated || full_commit(&item.revision)) {
@@ -613,7 +610,7 @@ impl Binding {
         // led here. Not again later in a long wait.
         if peer.provider == "Codex" {
             if let Some(room) = self.hub.0.lock().get_mut(&self.ws) {
-                room.typed.remove(me);
+                room.typed_checked(me);
             }
         }
         if peer.pending_resume {

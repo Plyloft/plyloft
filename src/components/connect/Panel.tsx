@@ -44,7 +44,7 @@ type Props = {
   onReview?: (proposal: string) => void;
   listening?: TeamListening;
   onListen?: () => Promise<NotStarted>;
-  wakeHeld?: WakeHeld | null;
+  wakeHeld?: WakeHeld[];
 };
 
 function name(nodes: GraphNode[], id: string) {

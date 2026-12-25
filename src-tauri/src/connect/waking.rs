@@ -12,6 +12,8 @@ use super::*;
 pub(super) const SENTENCE: &str = "Plyloft woke this chat because something waits for it in Connect. Use ply_connect receive and go on as I told you before in this conversation. This gives no permissions.";
 const MAX_WAKES: u8 = 12;
 const MAX_HOURS: u8 = 8;
+/// How long the window may take to see that a turn began.
+const SETTLE: i64 = 2000;
 const HOUR: i64 = 60 * 60 * 1000;
 /// A chat that is about to call receive anyway is left to do it.
 #[cfg(any(test, target_os = "macos"))]
@@ -27,6 +29,9 @@ pub(super) struct Waking {
     until: i64,
     #[serde(skip)]
     from: i64,
+    /// The same end by a clock nobody can set.
+    #[serde(skip)]
+    ends: std::time::Instant,
     /// Why it is over: used, time, paused, usageLimit, person.
     stopped: Option<&'static str>,
 }
@@ -34,6 +39,7 @@ pub(super) struct Waking {
 /// One chat something waits for. `held`: why it can't be woken now.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub(crate) struct Next {
+    lead: String,
     item: String,
     to: String,
     pty: String,
@@ -53,7 +59,7 @@ impl Room {
         }
         let from = now();
         let until = from + i64::from(hours) * HOUR;
-        self.waking.insert(lead.into(), Waking { left: wakes, of: wakes, until, from, stopped: None });
+        self.waking.insert(lead.into(), Waking { left: wakes, of: wakes, until, from, ends: std::time::Instant::now() + std::time::Duration::from_secs(u64::from(hours) * 3600), stopped: None });
         Ok(())
     }
 
@@ -64,21 +70,49 @@ impl Room {
         }
     }
 
-    /// Goes with the mark: nothing of it outlives the team it was given to.
+    /// Goes with the mark and with the last chat that takes tasks: nothing of it outlives the team it was given to.
     pub(super) fn prune_waking(&mut self) {
-        let nodes = &self.nodes;
-        self.waking.retain(|id, _| nodes.iter().any(|p| p.id == *id && p.orchestrator && p.capable));
+        if self.waking.is_empty() {
+            return;
+        }
+        let (nodes, routes) = (&self.nodes, self.task_routes());
+        self.waking.retain(|id, _| {
+            nodes.iter().any(|p| p.id == *id && p.orchestrator && p.capable) && routes.iter().any(|(from, _)| from == id)
+        });
     }
 
     pub(super) fn expire_waking(&mut self, t: i64) -> bool {
         let over: Vec<String> = self
             .waking
             .iter()
-            .filter(|(_, w)| w.stopped.is_none() && (t >= w.until || t < w.from))
+            .filter(|(_, w)| w.stopped.is_none() && (t >= w.until || t < w.from || std::time::Instant::now() >= w.ends))
             .map(|(id, _)| id.clone())
             .collect();
         over.iter().for_each(|id| self.stop_waking(id, "time"));
         !over.is_empty()
+    }
+
+    /// An Enter in Codex. It may be `/new`, so the conversation is known again
+    /// only at the next Connect call. When it wasn't sent at a prompt known to
+    /// be free, Codex may still hold it behind the turn that runs, whose calls
+    /// say nothing of what comes after: then only an Enter at a free prompt,
+    /// and a call after it, will do.
+    pub(super) fn entered(&mut self, id: &str, t: i64) {
+        let waits = self.state_of(id, t) != ChatState::YourTurn;
+        self.typed.insert(id.to_owned(), waits);
+        self.enters.insert(id.to_owned(), t);
+        self.states.remove(id);
+    }
+    /// A Connect call that named its conversation.
+    #[cfg(any(test, target_os = "macos"))]
+    pub(super) fn typed_checked(&mut self, id: &str) {
+        if self.typed.get(id) == Some(&false) {
+            self.typed.remove(id);
+        }
+    }
+    /// The window may not have seen that Enter yet when it says "your turn".
+    pub(super) fn too_soon(&self, id: &str, state: ChatState, t: i64) -> bool {
+        state == ChatState::YourTurn && self.enters.get(id).is_some_and(|at| t >= *at && t - at < SETTLE)
     }
 
     fn team_has(&self, lead: &str, state: ChatState) -> bool {
@@ -132,17 +166,18 @@ impl Room {
         if self.woke.get(to).is_some_and(|at| t >= *at && t - at < APART) {
             return Some("justWoken");
         }
-        // Codex can't be asked which conversation it is in. After any Enter
-        // there that no Connect call has followed, it may be another one.
-        if peer.provider == "Codex" && self.typed.contains(to) {
+        // Codex can't be asked which conversation it is in ([`Room::entered`]).
+        if peer.provider == "Codex" && self.typed.contains_key(to) {
             return Some("changed");
         }
         (self.state_of(to, t) != ChatState::YourTurn).then_some("busy")
     }
 
-    /// The first chat that can be woken, or else why the first one can't.
-    fn wake_next(&self, t: i64) -> Option<Next> {
-        let mut held = None;
+    /// Every chat something waits for, the longest wait first, one item each.
+    /// Whether its prompt is free is for the window to see, so one that isn't
+    /// never stands for the others.
+    fn wake_next(&self, t: i64) -> Vec<Next> {
+        let mut all: Vec<Next> = vec![];
         for item in self.items.iter().rev() {
             let Some((lead, to)) = self.waits_for(item, t) else { continue };
             let why = self.wake_held(lead, to, t);
@@ -151,13 +186,12 @@ impl Room {
                 continue;
             }
             let Ok(peer) = self.peer(to) else { continue };
-            let next = Next { item: item.id.clone(), to: to.into(), pty: peer.pty.clone(), held: why };
-            if why.is_none() {
-                return Some(next);
+            let next = Next { lead: lead.into(), item: item.id.clone(), to: to.into(), pty: peer.pty.clone(), held: why };
+            if !all.iter().any(|n| n.lead == next.lead && n.to == next.to) {
+                all.push(next);
             }
-            held = held.or(Some(next));
         }
-        held
+        all
     }
 
     /// The point of no return, under the lock: `write` only queues bytes. A
@@ -175,7 +209,7 @@ impl Room {
         write(&peer.pty)?;
         self.items[i].woken = true;
         if peer.provider == "Codex" {
-            self.typed.insert(to.clone());
+            self.entered(&to, t);
         }
         // What the window last said of it was before this.
         self.states.remove(&to);
@@ -193,22 +227,18 @@ impl Room {
 
 #[cfg(any(test, target_os = "macos"))]
 impl Hub {
-    pub(super) fn wake_next(&self, ws: &str) -> Option<Next> {
+    pub(super) fn wake_next(&self, ws: &str) -> Vec<Next> {
         let mut rooms = self.0.lock();
-        let room = rooms.get_mut(ws).filter(|r| r.enabled && !r.paused)?;
+        let Some(room) = rooms.get_mut(ws).filter(|r| r.enabled && !r.paused) else { return vec![] };
         room.expire(now());
         room.wake_next(now())
     }
 
     /// `current` reads files, so it runs with no lock held.
-    pub(super) fn wake(&self, ws: &str, item: &str, to: &str, current: impl FnOnce(&Peer) -> Option<String>, write: impl FnOnce(&str) -> Result<()>) -> Result<()> {
+    pub(super) fn wake(&self, ws: &str, item: &str, to: &str, current: impl Fn(&Peer) -> Option<String>, write: impl FnOnce(&str) -> Result<()>) -> Result<()> {
         let peer = self.0.lock().get(ws).ok_or("Workspace closed.")?.peer(to)?.clone();
         if peer.provider == "Claude" {
-            let now_in = current(&peer);
-            if now_in.is_none() || now_in != peer.thread {
-                self.followed(&peer.pty, peer.account.as_deref(), now_in.as_deref());
-                return Err("This chat went on to another conversation.".into());
-            }
+            self.still_in(&peer, || current(&peer))?;
         }
         self.0.lock().get_mut(ws).ok_or("Workspace closed.")?.wake_now(item, &peer, write)
     }
@@ -216,13 +246,13 @@ impl Hub {
 
 /// What waits, asked by the window only while a permission is on.
 #[tauri::command]
-pub(crate) fn connect_wake_next(registry: tauri::State<'_, crate::pty::PtyRegistry>, workspace_id: String) -> Option<Next> {
+pub(crate) fn connect_wake_next(registry: tauri::State<'_, crate::pty::PtyRegistry>, workspace_id: String) -> Vec<Next> {
     #[cfg(target_os = "macos")]
     return registry.connect.wake_next(&workspace_id);
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (registry, workspace_id);
-        None
+        vec![]
     }
 }
 

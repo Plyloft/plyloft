@@ -18,7 +18,7 @@ type Free = { ok: true; vendor: CompareVendor; /** Right before the write, in th
 
 /** Whether the chat in this terminal waits at an empty prompt with nothing
  *  asked, nothing typed and nothing running. */
-export async function promptFree(pty: string, still: () => string | null): Promise<Free> {
+export async function promptFree(pty: string, still: () => string | null, quiet = false): Promise<Free> {
   const tile = useTiles.getState().getTileByPtyId(pty);
   if (!tile || (tile.kind !== "claude" && tile.kind !== "codex")) return { ok: false, words: "This chat is no longer open." };
   const vendor = tile.kind;
@@ -27,7 +27,7 @@ export async function promptFree(pty: string, still: () => string | null): Promi
   try {
     // Which conversation it is in and whether a turn is open, by the CLI's
     // own file. The answer's text isn't looked at.
-    const answer = await compareTileAnswer(pty);
+    const answer = await compareTileAnswer(pty, quiet);
     const screen = tileScreenNow(tile.id);
     if (!screen) return { ok: false, words: targetUnknownWords(vendor) };
     if ((await tileScreenBlock(screen.blockTail)) !== null) return { ok: false, words: targetAsksWords(vendor) };

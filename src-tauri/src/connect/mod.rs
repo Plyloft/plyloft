@@ -82,9 +82,12 @@ pub(crate) struct Room {
     // When each chat was last woken.
     #[serde(skip)]
     woke: HashMap<String, i64>,
-    // Codex chats with an Enter that no Connect call has followed yet.
+    // Codex chats with an Enter that no Connect call has followed yet. True:
+    // it may still wait behind a turn.
     #[serde(skip)]
-    typed: HashSet<String>,
+    typed: HashMap<String, bool>,
+    #[serde(skip)]
+    enters: HashMap<String, i64>,
     standby: HashMap<String, standby::Standby>,
     // The saved team still to be decided on, as the window may show it.
     team: Option<topology::Offer>,
@@ -107,6 +110,8 @@ pub(crate) struct Room {
     kept: Vec<work::Task>,
     // The first ones, as the window may show them.
     before: Vec<work::Kept>,
+    /// The person put the line about it away.
+    hushed: bool,
     // Whose a finished task was, once its chat is gone.
     #[serde(skip)]
     gone: HashMap<String, work::Who>,
@@ -378,6 +383,10 @@ pub(crate) enum Action {
         id: String,
     },
     DismissTrouble,
+    /// Every task and proposal of last time, and the copies of their file.
+    ForgetWork,
+    /// Not said again above the terminals until there is something new.
+    HushWork,
     CheckRelay {
         id: String,
     },
@@ -573,6 +582,7 @@ impl Room {
         self.finish_restore_source(id);
         self.note_gone(id);
         self.typed.remove(id);
+        self.enters.remove(id);
         self.woke.remove(id);
         self.lose_proposal(id, false);
         self.invalidate(id);
@@ -824,7 +834,7 @@ impl Room {
         done
     }
     fn perform(&mut self, action: Action) -> Result<()> {
-        if !self.enabled && !matches!(action, Action::Enable { .. } | Action::View | Action::DismissTeam | Action::DismissTrouble) {
+        if !self.enabled && !matches!(action, Action::Enable { .. } | Action::View | Action::DismissTeam | Action::DismissTrouble | Action::ForgetWork | Action::HushWork) {
             return Err("Enable Connect first.".into());
         }
         match action {
@@ -901,6 +911,8 @@ impl Room {
             Action::ResumeTask { id } => self.resume_task(&id)?,
             Action::DropTask { id } => self.drop_task(&id)?,
             Action::DismissTrouble => self.trouble = None,
+            Action::ForgetWork => self.forget_work(),
+            Action::HushWork => self.hushed = true,
             Action::RememberLinks { pty, to } => return self.remember_links(&pty, to),
             Action::RestoreLinks { id, target, team } => return self.restore_links(&id, &target, team),
             Action::DismissRestore { id } => return self.dismiss_restore(&id),
@@ -952,6 +964,7 @@ impl Room {
                 return Ok(());
             }
             Action::Enable { enabled } => {
+                self.hushed = false;
                 if !enabled {
                     self.invalidate("*");
                     self.trials.clear();
@@ -1183,10 +1196,8 @@ impl Hub {
         let first = !self.0.lock().get(ws).is_some_and(|r| r.loaded);
         let saved = if first { self.1.team(ws) } else { None };
         let work = if first { self.4.work(ws) } else { None };
-        let heard = matches!(action, Action::DismissTrouble);
-        if heard {
-            self.4.dismiss_trouble();
-        }
+        let forget = matches!(action, Action::ForgetWork);
+        let dismiss = matches!(action, Action::DismissTrouble);
         let (trouble, bell) = (self.4.trouble(), self.4.bell());
         let mut rooms = self.0.lock();
         let room = rooms.entry(ws.clone()).or_default();
@@ -1203,7 +1214,12 @@ impl Hub {
         if !matches!(action, Action::View | Action::States { .. }) && Some(room.version) != version {
             return Err("Connect changed. Check the latest state before trying again.".into());
         }
+        // The file it names goes too.
+        let heard = dismiss || (forget && room.trouble.as_ref().is_some_and(|t| t.names_a_file()));
         room.control(action)?;
+        if heard {
+            room.trouble = None;
+        }
         room.expire(now());
         room.settle_team();
         room.settle_work();
@@ -1216,6 +1232,12 @@ impl Hub {
             }
         }
         drop(rooms);
+        if heard {
+            self.4.dismiss_trouble();
+        }
+        if forget {
+            self.4.forget(ws);
+        }
         if remember {
             self.remember(ws);
         }
@@ -1279,8 +1301,9 @@ impl Hub {
             let Some(peer) = room.nodes.iter().find(|p| p.pty == pty) else {
                 continue;
             };
+            let peer = peer.clone();
             if peer.provider == "Codex" {
-                room.typed.insert(peer.id.clone());
+                room.entered(&peer.id, now());
             }
             let mut changed = false;
             if room.standby.get(&peer.id).is_some_and(|s| s.started) {
@@ -1304,6 +1327,27 @@ impl Hub {
             }
         }
         true
+    }
+
+    /// Whether this Claude chat is still in the conversation known here. Its
+    /// file can be half written, so a failed read is tried again, and then
+    /// refuses without a word on the chat: only another ID takes it out.
+    #[cfg(any(test, target_os = "macos"))]
+    fn still_in(&self, peer: &Peer, current: impl Fn() -> Option<String>) -> Result<()> {
+        let again = |n| {
+            if n > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(if cfg!(test) { 1 } else { 100 }));
+            }
+            current()
+        };
+        let Some(now_in) = (0..3).find_map(again) else {
+            return Err("Plyloft couldn’t read which conversation it is in, so it left it alone.".into());
+        };
+        if peer.thread.as_ref() != Some(&now_in) {
+            self.followed(&peer.pty, peer.account.as_deref(), Some(&now_in));
+            return Err("It went on to another conversation.".into());
+        }
+        Ok(())
     }
 
     pub(crate) fn followed(&self, pty: &str, account: Option<&str>, session: Option<&str>) {
