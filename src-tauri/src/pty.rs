@@ -462,6 +462,7 @@ fn run_reader_loop(
     tx: std::sync::mpsc::SyncSender<Vec<u8>>,
     capture: Option<Arc<Mutex<Vec<u8>>>>,
     activity: Option<Arc<AtomicI64>>,
+    input: Option<crate::pty_io::PtyInput>,
 ) {
     let mut buf = [0u8; 4096];
     loop {
@@ -471,6 +472,10 @@ fn run_reader_loop(
                 stamp_activity(&activity);
                 if let Some(cap) = &capture {
                     cap.lock().extend_from_slice(&buf[..n]);
+                }
+                // After the capture: a screen drawn from it shows what this says.
+                if let Some(input) = &input {
+                    input.drawn();
                 }
                 if tx.send(buf[..n].to_vec()).is_err() {
                     break;
@@ -571,6 +576,7 @@ fn spawn_stream_threads<R: tauri::Runtime>(
     reader: Box<dyn Read + Send>,
     capture: Option<Arc<Mutex<Vec<u8>>>>,
     activity: Option<Arc<AtomicI64>>,
+    input: crate::pty_io::PtyInput,
     gate: Option<Arc<crate::app_nap::ActivityGate>>,
 ) -> std::sync::mpsc::Receiver<()> {
     let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(STREAM_CHANNEL_SLOTS);
@@ -582,7 +588,7 @@ fn spawn_stream_threads<R: tauri::Runtime>(
         if let Some(g) = &gate {
             g.on_stream_start();
         }
-        run_reader_loop(reader, tx, capture, activity);
+        run_reader_loop(reader, tx, capture, activity, Some(input));
         if let Some(g) = &gate {
             g.on_stream_end();
         }
@@ -1600,7 +1606,7 @@ impl PtyRegistry {
         drop(pair.slave);
 
         let writer = match crate::pty_writer::writer(pair.master.as_ref()) {
-            Ok(writer) => writer,
+            Ok(writer) => PtyWriter::from(writer),
             Err(error) => {
                 let error = format!("session writer: {error}");
                 let _ = killer.kill();
@@ -1626,13 +1632,14 @@ impl PtyRegistry {
             reader,
             None,
             None,
+            writer.input(),
             self.gate.get().cloned(),
         );
 
         let reaped = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let session = PtySession {
             master: pair.master.into(),
-            writer: writer.into(),
+            writer,
             killer,
             activity: None,
             process_id,
@@ -1708,8 +1715,16 @@ impl PtyRegistry {
         Ok(id)
     }
 
+    /// The person typed text into `id` that its program hasn't drawn yet
+    /// (`pty_typed.rs`): its screen doesn't say what its box holds. Asked
+    /// before the screen is read, never after.
+    pub(crate) fn typed_unseen(&self, id: &str) -> bool {
+        self.sessions_handle().typed_unseen(id)
+    }
+
     /// Plyloft's own bytes into `id`: refused ([`crate::pty_io::PTY_BUSY`],
-    /// nothing written) while anything else waits there; returns once they
+    /// nothing written) while anything else waits there, or was typed and
+    /// isn't drawn yet; returns once they
     /// were written, however long the program takes to read them.
     pub fn write(&self, id: &str, data: &[u8]) -> Result<(), String> {
         self.write_input(id, data, false)
@@ -1869,7 +1884,13 @@ impl PtyRegistry {
     /// being set, the last is set ([`PtyMaster::request_size`]).
     pub(crate) fn request_resize(&self, id: &str, cols: u16, rows: u16, done: Done) -> Result<(), String> {
         let (hooks, of) = (Arc::clone(&self.resize_hooks), id.to_string());
-        self.master_of(id)?.0.request_size(cols, rows, move |cols, rows| tell_resize(&hooks, &of, cols, rows), done);
+        let input = self.sessions.lock().get(id).ok_or(PTY_GONE)?.writer.input();
+        input.resized();
+        let set = move |cols, rows| {
+            input.resized();
+            tell_resize(&hooks, &of, cols, rows);
+        };
+        self.master_of(id)?.0.request_size(cols, rows, set, done);
         Ok(())
     }
 
@@ -2303,6 +2324,7 @@ impl PtyRegistry {
             self.end_whole(session);
             return Err(crate::pty_tile_id::PTY_ID_IN_USE.into());
         }
+        session.writer.goes_to(&session.master);
         guard.insert(id, session);
         Ok(())
     }
@@ -2398,7 +2420,7 @@ impl PtyRegistry {
         drop(pair.slave);
 
         let writer = match crate::pty_writer::writer(pair.master.as_ref()) {
-            Ok(writer) => writer,
+            Ok(writer) => PtyWriter::from(writer),
             Err(error) => {
                 let error = format!("session writer: {error}");
                 let _ = killer.kill();
@@ -2425,13 +2447,14 @@ impl PtyRegistry {
             reader,
             capture.clone(),
             activity.clone(),
+            writer.input(),
             self.gate.get().cloned(),
         );
 
         let reaped = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let session = PtySession {
             master: pair.master.into(),
-            writer: writer.into(),
+            writer,
             killer,
             activity,
             process_id,
@@ -2596,7 +2619,7 @@ impl PtyRegistry {
         drop(pair.slave);
 
         let writer = match crate::pty_writer::writer(pair.master.as_ref()) {
-            Ok(writer) => writer,
+            Ok(writer) => PtyWriter::from(writer),
             Err(error) => {
                 let _ = killer.kill();
                 return Err(format!("session writer: {error}"));
@@ -2615,9 +2638,10 @@ impl PtyRegistry {
             reader,
             Some(capture),
             None,
+            writer.input(),
             self.gate.get().cloned(),
         );
-        let session = PtySession { master: pair.master.into(), writer: writer.into(), killer, activity: None, process_id, reaped: Arc::clone(&reaped) };
+        let session = PtySession { master: pair.master.into(), writer, killer, activity: None, process_id, reaped: Arc::clone(&reaped) };
         self.register(id.clone(), session)?;
         drop(spawning);
         {
@@ -2725,7 +2749,7 @@ impl PtyRegistry {
         let mut killer = session_killer(child.as_ref());
         drop(pair.slave);
         let writer = match crate::pty_writer::writer(pair.master.as_ref()) {
-            Ok(writer) => writer,
+            Ok(writer) => PtyWriter::from(writer),
             Err(error) => {
                 let error = format!("session writer: {error}");
                 let _ = killer.kill();
@@ -2743,8 +2767,8 @@ impl PtyRegistry {
             }
         };
         let drained_rx =
-            spawn_stream_threads(app.clone(), id.clone(), reader, Some(capture), None, self.gate.get().cloned());
-        let session = PtySession { master: pair.master.into(), writer: writer.into(), killer, activity: None, process_id, reaped: Arc::clone(&reaped) };
+            spawn_stream_threads(app.clone(), id.clone(), reader, Some(capture), None, writer.input(), self.gate.get().cloned());
+        let session = PtySession { master: pair.master.into(), writer, killer, activity: None, process_id, reaped: Arc::clone(&reaped) };
         self.resize_hooks.lock().insert(id.clone(), on_resize);
         named(&id);
         if let Err(error) = self.register(id.clone(), session) {
@@ -2923,7 +2947,7 @@ impl PtyRegistry {
         drop(pair.slave);
 
         let writer = match crate::pty_writer::writer(pair.master.as_ref()) {
-            Ok(writer) => writer,
+            Ok(writer) => PtyWriter::from(writer),
             Err(error) => {
                 let error = format!("session writer: {error}");
                 let _ = killer.kill();
@@ -2940,10 +2964,11 @@ impl PtyRegistry {
                 return Err(error);
             }
         };
+        let input = writer.input();
         let reaped = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let session = PtySession {
             master: pair.master.into(),
-            writer: writer.into(),
+            writer,
             killer,
             activity: None,
             process_id,
@@ -2989,6 +3014,7 @@ impl PtyRegistry {
                     Ok(0) => break,
                     Ok(n) => {
                         push_capped(&mut buf_handle.lock(), &buf[..n], screen_cap);
+                        input.drawn();
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                     Err(_) => break,
@@ -3303,6 +3329,12 @@ impl PtySessions {
     /// Bytes for the session still wait to be read.
     pub(crate) fn busy(&self, id: &str) -> bool {
         self.0.lock().get(id).is_some_and(|session| session.writer.input().busy())
+    }
+
+    /// [`PtyRegistry::typed_unseen`].
+    pub(crate) fn typed_unseen(&self, id: &str) -> bool {
+        let input = self.0.lock().get(id).map(|session| session.writer.input());
+        input.is_some_and(|input| input.typed_unseen())
     }
 
     /// Plyloft's own `data`, handed over whole or refused, as
@@ -5316,6 +5348,7 @@ mod tests {
             tx,
             Some(capture.clone()),
             Some(beacon.clone()),
+            None,
         );
         // Channel content equals capture content equals input, in order.
         let streamed: Vec<u8> = rx.try_iter().flatten().collect();
@@ -5371,6 +5404,6 @@ mod tests {
         let input = vec![1u8; 64 * 1024];
         let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(1);
         drop(rx);
-        run_reader_loop(std::io::Cursor::new(input), tx, None, None); // must return
+        run_reader_loop(std::io::Cursor::new(input), tx, None, None, None); // must return
     }
 }

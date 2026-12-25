@@ -1108,10 +1108,71 @@ done
         wait_for("the resume", || log(&rig).contains("resume=1"));
         std::thread::sleep(Duration::from_millis(150));
         let pty_id = rig.registry.slot("ws", "card-1").unwrap().lock().pty_id().unwrap();
-        rig.pty.queue_input(&pty_id, vec![b'x'; 4096], crate::pty_io::InputKind::Typed, false, Box::new(|_| {})).unwrap();
+        // Emptied again with Ctrl-U: only its reading is waited for.
+        types(&rig, &pty_id, [vec![b'x'; 4096], vec![0x15]].concat());
         wait_for("the message", || log(&rig).contains("msg[ two]"));
         wait_ready(&rig, "card-1");
         assert!(!snapshot(&rig, "card-1").messages.iter().any(|m| m.is_error));
+    }
+
+    fn types(rig: &Rig, pty_id: &str, data: Vec<u8>) {
+        rig.pty.queue_input(pty_id, data, crate::pty_io::InputKind::Typed, false, Box::new(|_| {})).unwrap();
+    }
+
+    /// Typed and read, but never drawn: the empty box on the screen isn't
+    /// known to be empty, so nothing is pasted, and the chat says so.
+    #[test]
+    fn a_message_for_a_resumed_claude_never_joins_letters_not_drawn_yet() {
+        let rig = deaf_rig(Duration::from_secs(2), "/bin/sleep 1");
+        rig.registry.open("ws", "card-1", ChatVendor::Claude).unwrap();
+        send(&rig, "card-1", "one", &[]).unwrap();
+        wait_ready(&rig, "card-1");
+        rig.registry.close("ws", "card-1").unwrap();
+        send(&rig, "card-1", "two", &[]).unwrap();
+        wait_for("the resume", || log(&rig).contains("resume=1"));
+        let pty_id = rig.registry.slot("ws", "card-1").unwrap().lock().pty_id().unwrap();
+        types(&rig, &pty_id, b"abc".to_vec());
+        wait_for("the notice", || {
+            snapshot(&rig, "card-1").messages.iter().any(|m| m.role == "notice" && m.text.contains("didn't take this message"))
+        });
+        assert!(!log(&rig).contains("two"), "nothing was pasted");
+    }
+
+    #[test]
+    fn a_message_for_a_live_claude_never_joins_letters_not_drawn_yet() {
+        let rig = rig();
+        rig.registry.open("ws", "card-1", ChatVendor::Claude).unwrap();
+        send(&rig, "card-1", "one", &[]).unwrap();
+        wait_ready(&rig, "card-1");
+        let pid = rig.registry.claude_pid("ws", "card-1").unwrap() as libc::pid_t;
+        let pty_id = rig.registry.slot("ws", "card-1").unwrap().lock().pty_id().unwrap();
+        unsafe { libc::kill(pid, libc::SIGSTOP) };
+        types(&rig, &pty_id, b"abc".to_vec());
+        wait_for("the letters written", || rig.pty.typed_unseen(&pty_id));
+        assert_eq!(send(&rig, "card-1", "two", &[]).unwrap_err(), crate::pty_io::PTY_BUSY);
+        unsafe { libc::kill(pid, libc::SIGCONT) };
+        assert!(!log(&rig).contains("two"));
+    }
+
+    /// Two cards' chats at once, on one Claude folder: each session runs in a
+    /// folder of its own, which is where a move to another conversation is
+    /// looked for, so neither can take the other's.
+    #[test]
+    fn two_live_chats_never_follow_each_other() {
+        let rig = rig();
+        let key = |card: &str, lane: Lane| ChatKey { workspace_id: "ws".into(), card_id: card.into(), lane };
+        let plan = |role| Lane::Plan { exchange: "x1".into(), role };
+        let folders: std::collections::HashSet<PathBuf> = [
+            key("card-1", Lane::Chat), key("card-2", Lane::Chat), key("card-1", plan(PlanRole::Proposer)),
+            key("card-1", plan(PlanRole::Critic)), key("card-2", plan(PlanRole::Proposer)),
+        ]
+        .iter()
+        .map(|key| rig.registry.inner.lane_dir_for(key).unwrap())
+        .collect();
+        assert_eq!(folders.len(), 5, "{folders:?}");
+        // What Claude names a folder's transcripts by keeps them apart too.
+        let keys: std::collections::HashSet<String> = folders.iter().map(|f| crate::terminal_sessions::claude_project_key(&f.to_string_lossy())).collect();
+        assert_eq!(keys.len(), 5, "{keys:?}");
     }
 
     #[test]

@@ -16,16 +16,19 @@ fn started(registry: &PtyRegistry, id: &str, script: &str) -> (Child, std::sync:
     let child = pair.slave.spawn_command(command).unwrap();
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().unwrap();
+    let writer = PtyWriter::from(crate::pty_writer::writer(pair.master.as_ref()).unwrap());
+    let input = writer.input();
     let (tx, rx) = std::sync::mpsc::channel();
     thread::spawn(move || {
         let mut buf = [0u8; 4096];
         while let Ok(n @ 1..) = reader.read(&mut buf) {
+            input.drawn();
             let _ = tx.send(buf[..n].to_vec());
         }
     });
     let session = PtySession {
         killer: child.clone_killer(),
-        writer: crate::pty_writer::writer(pair.master.as_ref()).unwrap().into(),
+        writer,
         master: pair.master.into(),
         activity: None,
         process_id: child.process_id(),
@@ -240,4 +243,38 @@ fn measure_key_to_echo_among_busy_terminals() {
     for child in &mut children {
         let _ = child.wait();
     }
+}
+
+fn types(registry: &PtyRegistry, id: &str, data: &[u8]) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let done = Box::new(move |result| tx.send(result).unwrap());
+    registry.queue_input(id, data.to_vec(), crate::pty_io::InputKind::Typed, false, done).unwrap();
+    assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Ok(()));
+}
+
+/// The walk of 6717957: the letters were taken by the system, not by the
+/// stopped program, so nothing waited here and the screen showed an empty box:
+/// Plyloft's message went out joined to them.
+#[test]
+fn what_the_person_typed_and_nobody_has_drawn_holds_plyloft_s_words() {
+    let registry = PtyRegistry::default();
+    let (mut child, printed) = started(&registry, "tile", ECHOES);
+    let pid = child.process_id().unwrap() as libc::pid_t;
+    unsafe { libc::kill(pid, libc::SIGSTOP) };
+    types(&registry, "tile", b"abc");
+    assert_eq!(registry.write("tile", b"Review feedback\r"), Err(crate::pty_io::PTY_BUSY.into()));
+    assert!(registry.typed_unseen("tile"));
+    // Stopping a turn is no text: it isn't held.
+    assert_eq!(registry.write("tile", b"\x1b"), Ok(()));
+    unsafe { libc::kill(pid, libc::SIGCONT) };
+    until_printed(&printed, "abc");
+    // Drawn: from here the screen says what is in the box.
+    let until = Instant::now() + Duration::from_secs(5);
+    while registry.write("tile", b"later").is_err() {
+        assert!(Instant::now() < until, "held for ever");
+        thread::sleep(Duration::from_millis(20));
+    }
+    until_printed(&printed, "later");
+    registry.kill_all();
+    let _ = child.wait();
 }

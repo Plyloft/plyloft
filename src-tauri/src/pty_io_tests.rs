@@ -84,9 +84,10 @@ fn typed_bytes_keep_their_order_and_each_write_stays_whole() {
 #[test]
 fn a_write_of_plyloft_s_own_is_refused_while_anything_waits() {
     let rig = rig();
-    rig.push("typed", b"abcd", InputKind::Typed).unwrap();
+    // Emptied again, so nothing of it is left to be drawn (`pty_typed.rs`).
+    rig.push("typed", b"abc\x15", InputKind::Typed).unwrap();
     assert_eq!(rig.push("own", b"message\r", InputKind::Own), Err(PTY_BUSY.into()));
-    assert_eq!(rig.taken(4), b"abcd");
+    assert_eq!(rig.taken(4), b"abc\x15");
     rig.until_told(1);
     // Free again: it goes, and is heard once it was written.
     assert_eq!(rig.push("own", b"mess", InputKind::Own), Ok(()));

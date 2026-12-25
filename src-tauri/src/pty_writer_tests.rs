@@ -256,7 +256,9 @@ mod unix {
         std::thread::sleep(Duration::from_millis(200));
         let sent: Vec<u8> = (0..1024 * 1024).map(|n: usize| b'a' + (n / 7 % 26) as u8).collect();
         let since = Instant::now();
-        writer(master.as_ref()).unwrap().write_all(&sent).unwrap();
+        // Kept until it all arrived: dropped, it drops what is still unread.
+        let mut input = writer(master.as_ref()).unwrap();
+        input.write_all(&sent).unwrap();
         println!("MEASURE 1 MiB written in {:?}", since.elapsed());
         until("it all arrives", || std::fs::metadata(&got).is_ok_and(|m| m.len() as usize >= sent.len()));
         assert!(std::fs::read(&got).unwrap() == sent);

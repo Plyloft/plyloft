@@ -175,6 +175,7 @@ mod prompts;
 mod pty;
 mod pty_commands;
 mod pty_io;
+mod pty_typed;
 mod pty_tile_id;
 mod pty_writer;
 mod publish_filter;

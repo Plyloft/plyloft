@@ -2091,6 +2091,30 @@ fn claude_s_own_pid_is_the_pty_child_s_or_the_one_process_of_the_tile_that_is_cl
     let _ = other.wait();
 }
 
+/// Two Claude tiles at once in one folder share Claude's project folder too:
+/// each one's conversation is read by its own process, never by which file
+/// there was written last, so one's `/resume` or `/clear` is never the other's.
+#[test]
+fn two_claude_tiles_in_one_folder_each_keep_their_own_conversation() {
+    let claude = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let homes = CliHomes { claude: Some(claude.path().to_path_buf()), codex: None };
+    let spawn = chrono::Utc::now().timestamp_millis() - 60_000;
+    let cwd = folder.path().to_string_lossy().to_string();
+    let now_in = |pid: u32, id: &str| {
+        write(&claude.path().join(format!("sessions/{pid}.json")), &[json!({"pid": pid, "sessionId": id, "cwd": cwd, "startedAt": spawn + 500})]);
+        write(&claude.path().join("projects").join(claude_project_key(&cwd)).join(format!("{id}.jsonl")), &[json!({"type": "user"})]);
+    };
+    let current = |pid: u32| claude_current_session(&homes, None, Some(pid), folder.path(), Some(spawn));
+    let (one, two) = (u32::MAX - 5, u32::MAX - 6);
+    now_in(one, "first");
+    now_in(two, "second");
+    assert_eq!((current(one).as_deref(), current(two).as_deref()), (Some("first"), Some("second")));
+    // The second moves on: its file is the newest there, and still only its.
+    now_in(two, "third");
+    assert_eq!((current(one).as_deref(), current(two).as_deref()), (Some("first"), Some("third")));
+}
+
 /// Review S2-2 through the tile: a stale file under the PTY child's own pid
 /// is never read as the tile's conversation.
 #[test]

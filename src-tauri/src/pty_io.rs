@@ -9,18 +9,21 @@
 //!   what is already queued;
 //! - Plyloft's **own** (a Builder's message, a Compare pass, `/rename`…) goes
 //!   after a look at the screen, which would be stale by the time the queue
-//!   moved: with anything still waiting it is refused ([`PTY_BUSY`]).
+//!   moved: with anything still waiting, or typed and not drawn yet
+//!   (`pty_typed.rs`), it is refused ([`PTY_BUSY`]).
 
+use crate::pty_typed::Typed;
 use parking_lot::{Condvar, Mutex};
 use portable_pty::{MasterPty, PtySize};
 use std::collections::VecDeque;
 use std::io::Write;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 /// A session no longer in the registry (`src/lib/ptyGone.ts` reads it).
 pub const PTY_GONE: &str = "pty not found";
-/// Plyloft's own write found bytes still waiting: nothing was written.
+/// Plyloft's own write found bytes still waiting, or text typed that isn't on
+/// the screen yet: nothing was written.
 pub const PTY_BUSY: &str = "The session hasn't read what was typed before this, so nothing was written.";
 /// A typed write past [`MAX_WAITING`]: nothing of it was kept
 /// (`src/lib/ptyInputFull.ts` reads it).
@@ -75,6 +78,8 @@ impl LinePart {
 
 struct Job {
     data: Vec<u8>,
+    /// Text the screen doesn't show yet.
+    unseen: bool,
     written: Written,
     done: Option<Done>,
 }
@@ -106,6 +111,9 @@ impl Queue {
 struct Input {
     queue: Mutex<Queue>,
     changed: Condvar,
+    typed: Mutex<Typed>,
+    /// The terminal it goes to, to ask what its program hasn't read.
+    master: OnceLock<Weak<Master>>,
 }
 
 /// A session's writer. Dropped with it: what still waits is not written, and
@@ -118,13 +126,18 @@ pub struct PtyInput(Arc<Input>);
 
 impl From<Box<dyn Write + Send>> for PtyWriter {
     fn from(writer: Box<dyn Write + Send>) -> Self {
-        Self(Arc::new(Input { queue: Mutex::new(Queue { writer: Some(writer), ..Queue::default() }), changed: Condvar::new() }))
+        Self(Arc::new(Input { queue: Mutex::new(Queue { writer: Some(writer), ..Queue::default() }), ..Input::default() }))
     }
 }
 
 impl PtyWriter {
     pub fn input(&self) -> PtyInput {
         PtyInput(Arc::clone(&self.0))
+    }
+
+    /// The terminal these bytes go to.
+    pub fn goes_to(&self, master: &PtyMaster) {
+        let _ = self.0.master.set(Arc::downgrade(&master.0));
     }
 }
 
@@ -159,6 +172,27 @@ impl PtyInput {
         self.0.queue.lock().busy()
     }
 
+    /// The person typed something the terminal hasn't drawn yet.
+    pub fn typed_unseen(&self) -> bool {
+        let mut typed = self.0.typed.lock();
+        typed.pending() && typed.unseen(Instant::now(), self.0.unread())
+    }
+
+    /// The program printed something, already in the session's capture.
+    pub fn drawn(&self) {
+        let mut typed = self.0.typed.lock();
+        if typed.pending() {
+            typed.drawn(Instant::now(), self.0.unread());
+        }
+    }
+
+    /// The terminal is being resized. Only ConPTY prints for that itself.
+    pub fn resized(&self) {
+        if cfg!(windows) {
+            self.0.typed.lock().resized(Instant::now());
+        }
+    }
+
     /// Queues `data`, or refuses it whole. Never waits for the terminal.
     /// `done` hears when it was written; a typed write behind others hears
     /// at once that it was queued, so a stuck terminal leaves no pile of
@@ -169,7 +203,8 @@ impl PtyInput {
             return Err(PTY_GONE.into());
         }
         let busy = queue.busy();
-        if busy && kind == InputKind::Own {
+        // An Esc alone joins no text: a turn is stopped all the same.
+        if kind == InputKind::Own && (busy || (data != [27] && self.typed_unseen())) {
             return Err(PTY_BUSY.into());
         }
         if kind == InputKind::Typed {
@@ -205,9 +240,10 @@ impl PtyInput {
                 return Err(format!("write: {e}"));
             }
         }
+        let unseen = kind == InputKind::Typed && self.0.typed.lock().typed(&data, Instant::now(), self.0.unread());
         queue.bytes += data.len();
         let (kept, now) = if busy { (None, Some(done)) } else { (Some(done), None) };
-        queue.waiting.push_back(Job { data, written, done: kept });
+        queue.waiting.push_back(Job { data, unseen, written, done: kept });
         drop(queue);
         self.0.changed.notify_all();
         if let Some(done) = now {
@@ -218,6 +254,16 @@ impl PtyInput {
 }
 
 impl Input {
+    /// Bytes the program hasn't read; None where the system can't say, or
+    /// while the terminal is being resized. Never waits. A line
+    /// mode terminal counts whole lines only.
+    fn unread(&self) -> Option<usize> {
+        #[cfg(unix)]
+        return self.master.get()?.upgrade()?.pty.try_lock()?.as_raw_fd().and_then(crate::pty_writer::unread);
+        #[cfg(not(unix))]
+        None
+    }
+
     /// The writer thread, until the session is dropped.
     fn write_all_queued(&self, mut writer: Box<dyn Write + Send>) {
         loop {
@@ -235,6 +281,9 @@ impl Input {
                     self.changed.wait(&mut queue);
                 }
             };
+            if job.unseen {
+                self.typed.lock().writing();
+            }
             let mut rest = &job.data[..];
             let result = loop {
                 if rest.is_empty() {

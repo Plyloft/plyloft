@@ -198,6 +198,10 @@ export interface BuilderRuntime {
    *  Plyloft's messages wait until it is sent or cleared. Not `promptBoxIdle`:
    *  the turn is over all the same, and Now still says so. */
   composerDraft?: boolean;
+  /** The last look for a message found text the person typed that the session
+   *  hasn't drawn yet (`BuilderBoxRead.typedUnseen`). It waits as for a draft;
+   *  no scan of the screen can see this one, so none clears it. */
+  typedUnseen?: boolean;
   /** 1.184.2: a message is overdue and the session's screen, with no turn
    *  running and nothing asked, isn't one Plyloft knows as its empty prompt: it
    *  still waits, and the card shows it (`WaitingMessage`). */
@@ -215,14 +219,14 @@ export const BOX_UNREAD_NOTICE = "A Plyloft message is waiting: Plyloft can't se
 /** 2026-10-15: what the Builder's terminal shows while a message of
  *  Plyloft's waits on the member's `!` or `/` draft; null otherwise. */
 export function draftHoldNotice(
-  rt: Pick<BuilderRuntime, "composerEscaped" | "composerDraft" | "boxUnread" | "pending" | "questionInView"> | undefined,
+  rt: Pick<BuilderRuntime, "composerEscaped" | "composerDraft" | "typedUnseen" | "boxUnread" | "pending" | "questionInView"> | undefined,
   /** 1.174.5: a message waits that isn't among the held ones (the self-check, a verdict). */
   alsoWaiting = false,
 ): string | null {
   if (rt?.composerEscaped && rt.pending.length > 0) {
     return "A Plyloft message is waiting: clear the ! (or /) in the Builder's prompt.";
   }
-  if (rt?.composerDraft && !rt.questionInView && (rt.pending.length > 0 || alsoWaiting)) {
+  if ((rt?.composerDraft || rt?.typedUnseen) && !rt.questionInView && (rt.pending.length > 0 || alsoWaiting)) {
     return "A Plyloft message is waiting: send or clear what you typed in the Builder's prompt.";
   }
   if (rt?.boxUnread && !rt.questionInView && (rt.pending.length > 0 || alsoWaiting)) {
@@ -641,7 +645,15 @@ const LOOKS_APART_MS = 60_000;
  *  shown on the card once it waited `HELD_VALVE_MS` and the last looks, more
  *  than one, found no empty prompt. */
 function noteLook(cardId: string, ptyId: string, seen: BuilderBoxRead | null): void {
-  if (useBuilder.getState().byCard[cardId]?.ptyId !== ptyId) return;
+  const rt = useBuilder.getState().byCard[cardId];
+  if (rt?.ptyId !== ptyId) return;
+  const typedUnseen = seen?.typedUnseen === true;
+  if ((rt.typedUnseen ?? false) !== typedUnseen) {
+    useBuilder.setState((s) => {
+      const cur = s.byCard[cardId];
+      return cur?.ptyId === ptyId ? { byCard: { ...s.byCard, [cardId]: { ...cur, typedUnseen } } } : s;
+    });
+  }
   if (!seen || !boxUnproven(seen, shownScreenNow(cardId), Date.now())) {
     unprovenSince.delete(ptyId);
     markBoxUnread(cardId, false);

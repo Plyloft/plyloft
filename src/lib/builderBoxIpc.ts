@@ -13,6 +13,9 @@ export type BuilderBoxRead = {
   rows: string[];
   /** When its PTY last printed (ms); null if it never did. */
   lastOutputAt: number | null;
+  /** The person typed text the screen doesn't show yet (`pty_typed.rs`): the
+   *  box isn't known, however empty it looks. */
+  typedUnseen?: boolean;
 };
 
 /** Null when the session isn't a live Builder's. */

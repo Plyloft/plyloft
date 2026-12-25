@@ -1442,12 +1442,13 @@ impl ChatRegistry {
         let live_claude = match &slot.proc {
             Some(Proc::Claude(claude)) if claude.sessions.contains(&claude.pty_id) => {
                 self.inner.log_screen("send: may Plyloft paste?", &claude.screen.rows());
+                // Typed in its terminal and not read, or not drawn, yet: this
+                // would land behind it.
+                let unseen = claude.sessions.typed_unseen(&claude.pty_id);
                 if !takes_paste(&claude.screen) {
                     return Err(NOT_AT_PROMPT.into());
                 }
-                // Typed in its terminal and not read yet: this would land
-                // behind it.
-                if claude.sessions.busy(&claude.pty_id) {
+                if unseen || claude.sessions.busy(&claude.pty_id) {
                     return Err(crate::pty_io::PTY_BUSY.into());
                 }
                 Some((claude.sessions.clone(), claude.pty_id.clone(), claude.screen.clone()))
@@ -2744,7 +2745,9 @@ impl Inner {
             // nothing the chat asks the person to answer there: the message
             // counts as not taken, and the chat says so below.
             let waits = read.stop.is_none() && read.exited.is_none() && !read.turn_open;
-            let shown = read.composer_idle && read.box_shown;
+            // Nor is it known while something typed there isn't drawn.
+            let unseen = matches!(&slot.proc, Some(Proc::Claude(claude)) if claude.sessions.typed_unseen(&claude.pty_id));
+            let shown = read.composer_idle && read.box_shown && !unseen;
             if waits && !shown && read.attention.is_none() && read.quiet_for >= self.limits.echo_timeout {
                 if let Some((_, id)) = slot.held.take() {
                     for pending in slot.pending.iter_mut().filter(|p| p.id == id) {

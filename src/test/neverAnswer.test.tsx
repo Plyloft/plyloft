@@ -140,6 +140,28 @@ describe("a message the screen didn't take", () => {
     expect(typed()).toEqual([]);
   });
 
+  // Walk of 2026-12-25: a stopped Builder has drawn none of the letters typed
+  // into it, so its box looks empty; the message went out joined to them.
+  it("waits behind letters the session hasn't drawn, and the card says so", async () => {
+    attach();
+    let typedUnseen = true;
+    tauri().fixture("builder_box_read", () => ({ ...boxOf("claude"), typedUnseen }));
+    useBuilder.getState().markPromptBox("c1", true, true, false, true, false, false, false, false, false);
+    useBuilder.getState().inject("c1", "hello");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(draftHoldNotice(rt())).toBe("A Plyloft message is waiting: send or clear what you typed in the Builder's prompt.");
+    // A scan of that empty-looking screen changes nothing.
+    useBuilder.getState().markPromptBox("c1", true, true, false, true, false, false, false, false, false);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(typed()).toEqual([]);
+    expect(draftHoldNotice(rt())).toMatch(/send or clear what you typed/);
+    typedUnseen = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(typed()).toHaveLength(1);
+    expect(draftHoldNotice(rt())).toBeNull();
+    expect(rt().pending).toEqual([]);
+  });
+
   it("copied by the person, it isn't sent for whoever waited on it", async () => {
     attach();
     tauri().fixture("builder_box_read", boxOf("claude", trust));

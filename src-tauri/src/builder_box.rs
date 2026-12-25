@@ -27,6 +27,9 @@ pub struct BoxRead {
     pub rows: Vec<String>,
     /// When its PTY last printed (ms).
     pub last_output_at: Option<i64>,
+    /// The person typed text the screen doesn't show yet (`pty_typed.rs`):
+    /// its box isn't known, however empty it looks.
+    pub typed_unseen: bool,
 }
 
 /// Codex moves these around its composer while nothing happens (0.154's
@@ -69,7 +72,7 @@ fn write_if_same(
     }
     match write() {
         Ok(()) => Ok(true),
-        // Something typed there waits to be read: the box isn't free.
+        // Something typed there waits to be read or drawn: the box isn't free.
         Err(error) if error == crate::pty_io::PTY_BUSY => Ok(false),
         Err(error) => Err(error),
     }
@@ -91,9 +94,15 @@ fn live_source(app: &AppHandle, pty_id: &str) -> Option<ScreenSource> {
 pub async fn builder_box_read(app: AppHandle, pty_id: String) -> Result<Option<BoxRead>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let source = live_source(&app, &pty_id)?;
+        let typed_unseen = app.state::<PtyRegistry>().typed_unseen(&pty_id);
         let size = app.state::<PtyRegistry>().screen_size(&pty_id);
         let rows = app.state::<BuilderRegistry>().screens.box_rows(&source, size, now_ms());
-        Some(BoxRead { vendor: source.vendor, rows, last_output_at: (source.last_output_at > 0).then_some(source.last_output_at) })
+        Some(BoxRead {
+            vendor: source.vendor,
+            rows,
+            last_output_at: (source.last_output_at > 0).then_some(source.last_output_at),
+            typed_unseen,
+        })
     })
     .await
     .map_err(|e| format!("builder screen: {e}"))

@@ -58,24 +58,27 @@ impl Write for Input {
         use std::os::fd::AsRawFd;
         let fd = self.0.as_raw_fd();
         let mut room = libc::pollfd { fd, events: libc::POLLOUT, revents: 0 };
-        let mut unread: libc::c_int = 0;
-        // SAFETY: `fd` is ours and open; both calls only fill what they are given.
-        match unsafe { libc::poll(&mut room, 1, 50) } {
+        // SAFETY: `fd` is ours and open; the call only fills what it is given.
+        let unread = match unsafe { libc::poll(&mut room, 1, 50) } {
             0 => return Err(io::ErrorKind::Interrupted.into()),
             n if n < 0 => return Err(io::Error::last_os_error()),
-            _ => {
-                if unsafe { libc::ioctl(fd, libc::FIONREAD, &mut unread) } != 0 {
-                    return Err(io::Error::last_os_error());
-                }
-            }
-        }
-        let fits = HELD_UNREAD.saturating_sub(unread.max(0) as usize).max(1);
+            _ => unread(fd).ok_or_else(io::Error::last_os_error)?,
+        };
+        let fits = HELD_UNREAD.saturating_sub(unread).max(1);
         self.0.write(&buf[..buf.len().min(fits)])
     }
 
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
+}
+
+/// How many bytes the program in the terminal behind `fd` hasn't read.
+#[cfg(unix)]
+pub(crate) fn unread(fd: std::os::fd::RawFd) -> Option<usize> {
+    let mut unread: libc::c_int = 0;
+    // SAFETY: an open terminal of ours; the call only fills `unread`.
+    (unsafe { libc::ioctl(fd, libc::FIONREAD, &mut unread) } == 0).then_some(unread.max(0) as usize)
 }
 
 /// Drops what the terminal behind `fd` holds and its program hasn't read: a
