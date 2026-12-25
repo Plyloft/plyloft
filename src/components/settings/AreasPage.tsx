@@ -90,6 +90,7 @@ import {
 } from "../../lib/shippingPage";
 import type { ReleaseKind } from "../../ipc";
 import { useShipOffersPr } from "../../hooks/useDefaultReleaseKind";
+import { useFollowedText } from "../../hooks/useFollowedText";
 import { useUi } from "../../store/uiStore";
 import { useWorkspaces } from "../../store/workspaceStore";
 import { clearLeaveGuard, setLeaveGuard, type LeaveGuard } from "../../lib/leaveGuard";
@@ -866,13 +867,15 @@ function AreaRows({
       : null;
   // Version files are typed as text and read on blur, so a comma being
   // typed isn't a file yet.
-  const [versions, setVersions] = useState(versionFilesText(area.versionFiles));
-  useEffect(() => setVersions(versionFilesText(area.versionFiles)), [area.versionFiles]);
+  const [versions, setVersions] = useFollowedText(versionFilesText(area.versionFiles));
 
   // The areas setting's write for the Version files field, from what
   // was typed (Settings' undoable rule: an onCommit writes a setting).
-  const setVersionFilesFromText = (text: string) =>
-    commit(setField(list, index, { versionFiles: parseVersionFiles(text, area.versionFiles) }));
+  const setVersionFilesFromText = (text: string) => {
+    const versionFiles = parseVersionFiles(text, area.versionFiles);
+    setVersions(versionFilesText(versionFiles));
+    commit(setField(list, index, { versionFiles }));
+  };
   const said = (fields: string[]) => problemsFor(check, area.id, fields);
   const now = versionNowWords(release, area.versionFiles, publishedFiles);
   const field = (

@@ -4,6 +4,7 @@
 // up areas…* left, held, read-only and a repository that shares nothing.
 import { describe, expect, it } from "vitest";
 import { useState, type ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { FoundRow } from "../components/ux/Row";
 import { AreasPage } from "../components/settings/AreasPage";
 import { AdoptDirectionSheetHost } from "../components/settings/AdoptDirectionSheet";
@@ -451,6 +452,30 @@ describe("Settings › Areas", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove Site" }));
     await editArea("Docs");
     expect((await textbox("Docs: Version files")).value).toBe("docs/package.json");
+  });
+
+  // 1.187.0: the same defect as a project's Name (`useFollowedText`).
+  it("keeps the Version files being typed when the setup is read again", async () => {
+    const r = open([APP, SITE]);
+    await editArea("Site");
+    const files = await textbox("Site: Version files");
+    fireEvent.change(files, { target: { value: "lyrappc-astro/other.json" } });
+    const again = structuredClone(await invoke("workspace_definition_get", { workspaceId: WS }));
+    const reads = r.tauri.callsOf("workspace_definition_get").length;
+    r.tauri.fixture("workspace_definition_get", again);
+    act(() => r.tauri.emit("workspace-definition://edited", WS));
+    await waitFor(() => expect(r.tauri.callsOf("workspace_definition_get").length).toBeGreaterThan(reads));
+    await act(async () => void (await new Promise((done) => setTimeout(done, 20))));
+    expect((await textbox("Site: Version files")).value).toBe("lyrappc-astro/other.json");
+  });
+
+  it("writes the Version files as they are read once the field is left", async () => {
+    open([APP, SITE]);
+    await editArea("Site");
+    const files = await textbox("Site: Version files");
+    fireEvent.change(files, { target: { value: "lyrappc-astro/package.json,main.py ," } });
+    fireEvent.blur(files);
+    await waitFor(() => expect(files.value).toBe("lyrappc-astro/package.json, main.py"));
   });
 
   it("with nothing to suggest, says so", async () => {
