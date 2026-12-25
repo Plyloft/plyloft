@@ -172,8 +172,20 @@ impl PtyInput {
         self.0.queue.lock().busy()
     }
 
-    /// The person typed something the terminal hasn't drawn yet.
+    /// The box isn't known, whatever the screen shows: the program has yet to
+    /// read something, a key that may change it, or to draw what was typed.
     pub fn typed_unseen(&self) -> bool {
+        self.text_unseen() || self.has_unread()
+    }
+
+    /// The system still holds something the program hasn't read. Never on
+    /// Windows, which can't say.
+    pub fn has_unread(&self) -> bool {
+        self.0.unread().is_some_and(|n| n > 0)
+    }
+
+    /// The person typed text the terminal hasn't drawn yet.
+    pub fn text_unseen(&self) -> bool {
         let mut typed = self.0.typed.lock();
         typed.pending() && typed.unseen(Instant::now(), self.0.unread())
     }
@@ -182,7 +194,12 @@ impl PtyInput {
     pub fn drawn(&self) {
         let mut typed = self.0.typed.lock();
         if typed.pending() {
-            typed.drawn(Instant::now(), self.0.unread());
+            let unread = self.0.unread();
+            // Where the system can say what was read and doesn't now, this
+            // may have been drawn before.
+            if unread.is_some() || cfg!(not(unix)) {
+                typed.drawn(Instant::now(), unread);
+            }
         }
     }
 
