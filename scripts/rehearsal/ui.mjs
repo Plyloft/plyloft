@@ -55,6 +55,8 @@ export class Ui {
   }
 
   async page(name) {
+    // An app just started shows no project for a moment, and none of its pages.
+    await until(`${name} in the sidebar`, 15, () => this.shows(`button "${name}`));
     await this.click(name, "button", 0);
     await sleep(300);
   }
