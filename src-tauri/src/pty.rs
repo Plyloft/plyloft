@@ -1732,20 +1732,19 @@ impl PtyRegistry {
             let session = guard.get(id).ok_or(PTY_GONE)?;
             (session.writer.input(), session.activity.clone())
         };
-        // Refused before Connect hears of a submission that won't happen.
-        if kind == InputKind::Own && input.busy() {
-            return Err(if automatic_rename { "connect-rename-deferred" } else { PTY_BUSY }.into());
+        if automatic_rename && !self.connect.prepare_input(id, false, true) {
+            return Err("connect-rename-deferred".into());
         }
         let submit = data.contains(&b'\r') || data.contains(&b'\n') || data.contains(&3);
-        if automatic_rename {
-            if !self.connect.prepare_input(id, submit, true) {
-                return Err("connect-rename-deferred".into());
-            }
-        } else if submit {
+        input.push(data, kind, written_hook(id, activity), done).map_err(|e| match e.as_str() {
+            PTY_BUSY if automatic_rename => "connect-rename-deferred".into(),
+            _ => e,
+        })?;
+        // Only what was accepted is a submission.
+        if submit {
             self.connect.submitted(id);
         }
-        let written = written_hook(id, activity);
-        input.push(data, kind, written, done)
+        Ok(())
     }
 
     /// Terminals block P2: the PTY child's process id (a Claude tile's Claude,
@@ -3284,14 +3283,29 @@ impl CollectRun {
 pub(crate) struct PtySessions(Arc<Mutex<HashMap<String, PtySession>>>);
 
 impl PtySessions {
-    /// As [`PtyRegistry::write`].
-    pub(crate) fn write(&self, id: &str, data: &[u8]) -> Result<(), String> {
+    /// Bytes for the session still wait to be read.
+    pub(crate) fn busy(&self, id: &str) -> bool {
+        self.0.lock().get(id).is_some_and(|session| session.writer.input().busy())
+    }
+
+    /// Plyloft's own `data`, handed over whole or refused, as
+    /// [`PtyRegistry::write`] — but not waited for: `Ok` says its writer has
+    /// it with nothing before it, not that the program read it. For a caller
+    /// that holds a lock.
+    pub(crate) fn post(&self, id: &str, data: &[u8]) -> Result<(), String> {
         let (input, activity) = {
             let guard = self.0.lock();
             let session = guard.get(id).ok_or(PTY_GONE)?;
             (session.writer.input(), session.activity.clone())
         };
-        input.write_own(data, written_hook(id, activity))
+        let id = id.to_string();
+        let written = written_hook(&id, activity);
+        let done = Box::new(move |result| {
+            if let Err(e) = result {
+                log::warn!("pty {id}: Plyloft's message was not written: {e}");
+            }
+        });
+        input.push(data.to_vec(), InputKind::Own, written, done)
     }
 
     pub(crate) fn contains(&self, id: &str) -> bool {

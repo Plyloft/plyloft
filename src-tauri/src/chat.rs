@@ -487,6 +487,31 @@ struct ClaudeProc {
     stop: Arc<AtomicBool>,
     screen: Arc<crate::chat_screen::ChatScreen>,
     sessions: crate::pty::PtySessions,
+    /// A driven lane's: its terminal is view-only while this lives.
+    _view_only: Option<ViewOnly>,
+}
+
+/// The PTY ids of the driven lanes' hidden Claudes ([`ChatRegistry::is_plan_pty`]).
+/// A leaf lock, never held for longer than a look: every key of every
+/// terminal asks it on the main thread.
+type ViewOnlyIds = Arc<Mutex<HashSet<String>>>;
+
+struct ViewOnly {
+    ids: ViewOnlyIds,
+    pty_id: String,
+}
+
+impl ViewOnly {
+    fn new(ids: &ViewOnlyIds, pty_id: &str) -> Self {
+        ids.lock().insert(pty_id.to_string());
+        Self { ids: ids.clone(), pty_id: pty_id.to_string() }
+    }
+}
+
+impl Drop for ViewOnly {
+    fn drop(&mut self) {
+        self.ids.lock().remove(&self.pty_id);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -745,6 +770,7 @@ struct Inner {
     /// `release`) under the plan state's lock, so a slot's or the plan
     /// state's lock taken under this one would deadlock with it.
     slots: Mutex<Slots>,
+    view_only: ViewOnlyIds,
     closed: AtomicBool,
     emitter: OnceLock<Emitter>,
     listener: OnceLock<LaneListener>,
@@ -1111,6 +1137,7 @@ impl ChatRegistry {
             inner: Arc::new(Inner {
                 config_dir,
                 slots: Mutex::new(Slots::default()),
+                view_only: ViewOnlyIds::default(),
                 closed: AtomicBool::new(false),
                 emitter: OnceLock::new(),
                 listener: OnceLock::new(),
@@ -1411,6 +1438,11 @@ impl ChatRegistry {
                             .into(),
                     );
                 }
+                // Typed in its terminal and not read yet: this would land
+                // behind it.
+                if claude.sessions.busy(&claude.pty_id) {
+                    return Err(crate::pty_io::PTY_BUSY.into());
+                }
                 Some((claude.sessions.clone(), claude.pty_id.clone()))
             }
             _ => None,
@@ -1429,7 +1461,10 @@ impl ChatRegistry {
             ChatVendor::Claude => match live_claude {
                 Some((sessions, pty_id)) => {
                     slot.pending.push_back(Pending { id: message.id.clone(), pasted_at: Some(Instant::now()) });
-                    sessions.write(&pty_id, &paste_bytes(claude_prompt))
+                    // Not waited for: a Claude that stopped reading would
+                    // hold this lock, and Stop, close and the quit behind it.
+                    // A message it never takes is said so (`echo_timeout`).
+                    sessions.post(&pty_id, &paste_bytes(claude_prompt))
                 }
                 None => self.start_claude(app, pty, slot, &start, claude_prompt, &message.id),
             },
@@ -1512,8 +1547,9 @@ impl ChatRegistry {
                     return Ok(());
                 }
                 let (sessions, pty_id) = (claude.sessions.clone(), claude.pty_id.clone());
+                sessions.post(&pty_id, b"\x1b")?;
                 slot.last_esc = Some(Instant::now());
-                sessions.write(&pty_id, b"\x1b")
+                Ok(())
             }
             Some(Proc::Codex(codex)) => {
                 let (Some(thread), Some(turn)) = (codex.thread_id.clone(), codex.turn_id.clone()) else {
@@ -1715,13 +1751,9 @@ impl ChatRegistry {
     /// Whether `pty_id` is a plan lane's hidden Claude: its terminal is
     /// view-only (§6), so the IPC `pty_write`, `pty_resize` and `pty_kill`
     /// refuse it. The driver's own pastes and Esc go through
-    /// `PtySessions::write`, which never asks.
+    /// `PtySessions::post`, which never asks. Takes no lane's lock.
     pub(crate) fn is_plan_pty(&self, pty_id: &str) -> bool {
-        let slots: Vec<Arc<Mutex<Slot>>> = {
-            let slots = self.inner.slots.lock();
-            slots.map.iter().filter(|(key, _)| key.is_driven()).map(|(_, slot)| slot.clone()).collect()
-        };
-        slots.iter().any(|slot| slot.lock().pty_id().as_deref() == Some(pty_id))
+        self.inner.view_only.lock().contains(pty_id)
     }
 
     /// A plan lane's Claude screen, for its view-only "Show terminal".
@@ -2039,6 +2071,7 @@ impl ChatRegistry {
         slot.generation += 1;
         let stop = Arc::new(AtomicBool::new(false));
         slot.proc = Some(Proc::Claude(ClaudeProc {
+            _view_only: key.is_driven().then(|| ViewOnly::new(&self.inner.view_only, &pty_id)),
             pty_id,
             process_id,
             reaped,
@@ -2674,7 +2707,7 @@ impl Inner {
             if read.stop.is_none() && read.exited.is_none() && read.composer_idle && !read.turn_open {
                 if let Some((prompt, id)) = slot.held.take() {
                     let sent = match &slot.proc {
-                        Some(Proc::Claude(claude)) => claude.sessions.write(&claude.pty_id, &paste_bytes(&prompt)),
+                        Some(Proc::Claude(claude)) => claude.sessions.post(&claude.pty_id, &paste_bytes(&prompt)),
                         _ => Err("no session".into()),
                     };
                     match sent {
@@ -2683,6 +2716,8 @@ impl Inner {
                                 pending.pasted_at = Some(Instant::now());
                             }
                         }
+                        // Something typed there waits to be read: at a later poll.
+                        Err(error) if error == crate::pty_io::PTY_BUSY => slot.held = Some((prompt, id)),
                         Err(error) => log::warn!("chat {}/{}: paste: {error}", key.workspace_id, key.card_id),
                     }
                 }
@@ -3820,15 +3855,16 @@ pub fn chat_screen(
     registry.screen_snapshot(&workspace_id, &card_id)
 }
 
+/// On a worker: Codex's App Server is written to directly.
 #[tauri::command]
-pub fn chat_interrupt(
-    registry: tauri::State<'_, ChatRegistry>,
-    kanban: tauri::State<'_, crate::kanban::KanbanStore>,
-    workspace_id: String,
-    card_id: String,
-) -> Result<(), String> {
-    require_card(&kanban, &workspace_id, &card_id)?;
-    registry.interrupt(&workspace_id, &card_id)
+pub async fn chat_interrupt(app: tauri::AppHandle, workspace_id: String, card_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        require_card(&app.state::<crate::kanban::KanbanStore>(), &workspace_id, &card_id)?;
+        app.state::<ChatRegistry>().interrupt(&workspace_id, &card_id)
+    })
+    .await
+    .map_err(|e| format!("chat interrupt worker failed: {e}"))?
 }
 
 /// On a worker: ending a Claude session waits for its hangup.

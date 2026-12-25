@@ -56,6 +56,8 @@ struct Queue {
     /// Whom to tell about it.
     under_way: Option<Done>,
     closed: bool,
+    /// A typed write was refused, and nothing was typed after it.
+    refused: bool,
     /// The PTY's writer until its thread starts, at the first write.
     writer: Option<Box<dyn Write + Send>>,
 }
@@ -130,15 +132,31 @@ impl PtyInput {
         if busy && kind == InputKind::Own {
             return Err(PTY_BUSY.into());
         }
-        if busy && queue.bytes + data.len() > MAX_WAITING {
-            return Err(PTY_INPUT_FULL.into());
+        if kind == InputKind::Typed {
+            // What follows a refused paste is refused with it while the
+            // queue moves on, and its Enter also after: it would submit
+            // whatever stood before.
+            let enter = matches!(data.as_slice(), b"\r" | b"\n" | b"\r\n");
+            if busy && (queue.refused || queue.bytes + data.len() > MAX_WAITING) {
+                queue.refused = true;
+                return Err(PTY_INPUT_FULL.into());
+            }
+            if queue.refused {
+                // The terminal's own replies and the arrows aren't typing.
+                queue.refused = data.starts_with(b"\x1b") && !data.starts_with(b"\x1b[200~");
+                if enter {
+                    return Err(PTY_INPUT_FULL.into());
+                }
+            }
         }
         if let Some(writer) = queue.writer.take() {
             let input = Arc::clone(&self.0);
-            std::thread::Builder::new()
-                .name("pty-writer".into())
-                .spawn(move || input.write_all_queued(writer))
-                .map_err(|e| format!("write: {e}"))?;
+            let started = std::thread::Builder::new().name("pty-writer".into()).spawn(move || input.write_all_queued(writer));
+            if let Err(e) = started {
+                // Its writer went with it: nothing can be written here again.
+                queue.closed = true;
+                return Err(format!("write: {e}"));
+            }
         }
         queue.bytes += data.len();
         let (kept, now) = if busy { (None, Some(done)) } else { (Some(done), None) };
@@ -149,16 +167,6 @@ impl PtyInput {
             done(Ok(()));
         }
         Ok(())
-    }
-
-    /// [`Self::push`] of Plyloft's own `data`; returns once it was written.
-    pub fn write_own(&self, data: &[u8], written: Written) -> Result<(), String> {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let done = Box::new(move |result| {
-            let _ = tx.send(result);
-        });
-        self.push(data.to_vec(), InputKind::Own, written, done)?;
-        rx.recv().unwrap_or_else(|_| Err(PTY_GONE.into()))
     }
 }
 

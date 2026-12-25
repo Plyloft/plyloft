@@ -171,6 +171,8 @@ fn the_window_s_calls_never_wait_and_keep_their_order() {
     assert_eq!(wait("key"), Ok(()));
     call("own", "pty_write", json!({ "id": "stuck", "data": b"message\r", "own": true }));
     assert_eq!(wait("own"), Err(json!(crate::pty_io::PTY_BUSY)));
+    call("name", "pty_write", json!({ "id": "stuck", "data": b"/rename x", "automaticRename": true }));
+    assert_eq!(wait("name"), Err(json!("connect-rename-deferred")));
     call("size", "pty_resize", json!({ "id": "stuck", "cols": 90, "rows": 20 }));
     assert_eq!(wait("size"), Ok(()));
     assert_eq!(registry.screen_size("stuck"), Some((20, 90)));

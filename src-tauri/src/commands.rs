@@ -1974,7 +1974,7 @@ pub async fn stop_card_try_sessions(
 /// Plan with two AIs (§6): a plan lane's hidden Claude terminal is
 /// view-only — the member's keys never reach it (they could run `!`
 /// commands or `/clear` under the driver). Refused here, in the IPC only:
-/// the driver's own pastes and Esc go through `PtySessions::write`.
+/// the driver's own pastes and Esc go through `PtySessions::post`.
 pub(crate) fn refuse_plan_pty<R: tauri::Runtime>(app: &tauri::AppHandle<R>, id: &str) -> Result<(), String> {
     match app.try_state::<crate::chat::ChatRegistry>() {
         Some(chats) if chats.is_plan_pty(id) => Err(PLAN_PTY_VIEW_ONLY.into()),
@@ -19337,13 +19337,12 @@ pub fn intake_start(
 /// then polls `intake_read_draft` and finally calls `intake_apply` to
 /// commit the proposal.
 #[tauri::command]
-pub fn intake_conclude(
-    app: tauri::AppHandle,
-    intake_registry: State<'_, IntakeRegistry>,
-    pty_registry: State<'_, PtyRegistry>,
-    card_id: String,
-) -> Result<(), String> {
-    intake::send_conclude_sentinel(&app, &pty_registry, &intake_registry, &card_id)
+pub async fn intake_conclude(app: tauri::AppHandle, card_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        intake::send_conclude_sentinel(&app, &app.state::<PtyRegistry>(), &app.state::<IntakeRegistry>(), &card_id)
+    })
+    .await
+    .map_err(|e| format!("finish planning: {e}"))?
 }
 
 /// Kill the intake PTY for a card, delete the (possibly partial) draft,

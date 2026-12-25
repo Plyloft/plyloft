@@ -112,6 +112,29 @@ fn a_full_queue_refuses_a_write_whole_and_keeps_what_it_has() {
 }
 
 #[test]
+fn the_enter_after_a_refused_paste_does_not_go() {
+    let rig = rig();
+    rig.push("first", &vec![b'a'; MAX_WAITING], InputKind::Typed).unwrap();
+    let paste = b"\x1b[200~rm it\x1b[201~";
+    assert_eq!(rig.push("paste", paste, InputKind::Typed), Err(PTY_INPUT_FULL.into()));
+    let _ = rig.taken(MAX_WAITING - 64);
+    // Room again, with the queue still moving, and once it is empty.
+    assert_eq!(rig.push("enter", b"\r", InputKind::Typed), Err(PTY_INPUT_FULL.into()));
+    let _ = rig.taken(64);
+    rig.until_told(1);
+    rig.push("focus", b"\x1b[O", InputKind::Typed).unwrap();
+    assert_eq!(rig.taken(3), b"\x1b[O");
+    rig.until_told(2);
+    assert_eq!(rig.push("enter", b"\r", InputKind::Typed), Err(PTY_INPUT_FULL.into()));
+    // Typed again: as ever.
+    rig.push("text", b"ls", InputKind::Typed).unwrap();
+    assert_eq!(rig.taken(2), b"ls");
+    rig.until_told(3);
+    rig.push("enter", b"\r", InputKind::Typed).unwrap();
+    assert_eq!(rig.taken(1), b"\r");
+}
+
+#[test]
 fn closing_tells_everyone_who_waits_and_writes_nothing_more() {
     let Rig { writer, go, took, told } = rig();
     let input = writer.input();
@@ -138,7 +161,9 @@ fn a_write_that_fails_says_so_and_runs_no_hook() {
     let seen = Arc::clone(&hooked);
     drop(rig.go);
     let hook = Box::new(move |_: &[u8]| seen.store(true, std::sync::atomic::Ordering::SeqCst));
-    assert_eq!(rig.writer.input().write_own(b"abcd", hook), Err("write: gone".into()));
+    let (tx, heard) = channel();
+    rig.writer.input().push(b"abcd".to_vec(), InputKind::Own, hook, Box::new(move |r| tx.send(r).unwrap())).unwrap();
+    assert_eq!(heard.recv_timeout(Duration::from_secs(5)).unwrap(), Err("write: gone".into()));
     assert!(!hooked.load(std::sync::atomic::Ordering::SeqCst));
 }
 

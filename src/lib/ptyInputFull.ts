@@ -18,7 +18,7 @@ export function tellInputFull(ptyId: string, error: unknown): boolean {
     pushToast({
       kind: "error",
       title: "What you typed didn't reach this terminal",
-      body: "The program running there isn't reading its input. What you typed before is still waiting for it. Stop the program or close the terminal, then type it once more.",
+      body: "The program running there isn't reading its input, so this wasn't kept. What you typed before still waits for it. If it doesn't start reading again, close the terminal.",
     });
   }
   return true;
