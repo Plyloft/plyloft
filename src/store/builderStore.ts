@@ -118,7 +118,7 @@ import { builderSessionGone } from "../lib/needsYou";
 import { cardIdOfSessionKey, noChecksSetUp } from "../lib/buildBoth";
 import { builderSessionScreens, type BuilderSessionScreen } from "../lib/builderScreensIpc";
 import { readBuilderScreen } from "../lib/builderScreenState";
-import { builderVerdictCopied } from "../lib/undeliveredIpc";
+import { builderVerdictCopied, builderVerdictTyping } from "../lib/undeliveredIpc";
 import { workSavedToastWords } from "../lib/finishAndCheck";
 import type { ShipMode } from "../lib/shipVia";
 import {
@@ -2602,7 +2602,13 @@ function verdictDeps(workspaceId: string, cardId: string): VerdictDeliveryDeps {
     // write recorded against the other would look, once the card caught
     // up, like a session that already had a verdict it never got.
     session: () => sessionForMessage(workspaceId, cardId),
-    write: (ptyId, text) => writePaste(ptyId, text),
+    write: writePaste,
+    typing: async (at, on) => {
+      await builderVerdictTyping(workspaceId, cardId, at, on);
+      // The board isn't read again, unless it was read while the mark was on.
+      const shown = cardInWorkspace(useKanban.getState().byWorkspace, workspaceId, cardId)?.builder?.undeliveredVerdict;
+      if (!on && shown?.tried) await useKanban.getState().loadFromDisk(workspaceId, true);
+    },
     ready: (ptyId) => sessionTakesMessage(cardId, ptyId),
     unsent: () => {
       const copied = useBuilder.getState().verdictDelivery[cardId]?.state === "copied";

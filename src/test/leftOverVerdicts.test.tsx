@@ -67,6 +67,11 @@ beforeEach(() => {
     onDisk = { ...onDisk, builder: { ...onDisk.builder!, copiedVerdict: at as number } };
     return null;
   });
+  tauri().fixture("builder_verdict_typing", ({ at, on }: Record<string, unknown>) => {
+    const owes = onDisk.builder!.undeliveredVerdict;
+    if (owes && owes.at === at) onDisk = { ...onDisk, builder: { ...onDisk.builder!, undeliveredVerdict: { ...owes, tried: on as boolean } } };
+    return null;
+  });
   tauri().fixture("builder_verdict_delivered", () => {
     onDisk = { ...onDisk, builder: { ...onDisk.builder!, undeliveredVerdict: null } };
     return null;
@@ -179,6 +184,128 @@ describe("findings still to send when Plyloft closed", () => {
     const p = changesRequestedPresentation("changes-requested", {} as never, owed())!;
     expect(p.helper).toContain("then send them");
     expect(p.helper).not.toContain("the findings go to it");
+  });
+});
+
+/** The look at the session's box, which a Send waits for: held until let go. */
+function slowLook() {
+  let letGo = () => {};
+  const looked = new Promise<void>((resolve) => (letGo = resolve));
+  tauri().fixture("builder_box_read", () => looked.then(() => boxOf("claude")));
+  return () => act(async () => {
+    letGo();
+    await new Promise((r) => setTimeout(r, 50));
+  });
+}
+const toasts = () => useToasts.getState().toasts.map((t) => t.title);
+
+describe("the person's last word, while a Send still looks at the session", () => {
+  it("Discard wins, also while the card is still being written", async () => {
+    await restarted();
+    let written = () => {};
+    const writing = new Promise<void>((resolve) => (written = resolve));
+    tauri().fixture("builder_verdict_discarded", ({ at }: Record<string, unknown>) =>
+      writing.then(() => {
+        onDisk = { ...onDisk, builder: { ...onDisk.builder!, discardedVerdict: at as number } };
+        return null;
+      }));
+    const { user } = renderUi(<CardUnsent card={now()} />);
+    const letGo = slowLook();
+    await user.click(button("Send"));
+    await user.click(button("Discard"));
+    await letGo();
+    expect(writes()).toEqual([]);
+    written();
+    await vi.waitFor(() => expect(owed().delivery).toBe("discarded"));
+    expect(writes()).toEqual([]);
+  });
+
+  it("Copy wins", async () => {
+    await restarted();
+    const { user } = renderUi(<CardUnsent card={now()} />);
+    // The clipboard takes its time too.
+    let copied = () => {};
+    vi.spyOn(navigator.clipboard, "writeText").mockReturnValueOnce(new Promise<void>((resolve) => (copied = resolve)));
+    const letGo = slowLook();
+    await user.click(button("Send"));
+    await user.click(button("Copy"));
+    await letGo();
+    copied();
+    await vi.waitFor(() => expect(owed().delivery).toBe("copied"));
+    expect(writes()).toEqual([]);
+  });
+
+  it("a Discard that failed leaves Send as it was", async () => {
+    await restarted();
+    tauri().fixture("builder_verdict_discarded", () => {
+      throw new Error("disk full");
+    });
+    const { user } = renderUi(<CardUnsent card={now()} />);
+    await user.click(button("Discard"));
+    await vi.waitFor(() => expect(toasts()).toContain("The review wasn't discarded"));
+    await user.click(button("Send"));
+    await vi.waitFor(() => expect(writes()).toHaveLength(1));
+  });
+});
+
+describe("findings that were going in when Plyloft closed", () => {
+  const tried = { ...owing, undeliveredVerdict: { snapshotN: 1, at: 9, tried: true } };
+
+  it("may have arrived: the card and the Inbox say so", async () => {
+    await restarted(tried);
+    renderUi(<CardUnsent card={now()} />);
+    expect(
+      screen.getByText("Plyloft closed while the Reviewer's findings were going in. They may have arrived already: look at the session before you send them again."),
+    ).toBeTruthy();
+    expect(unsentRows([], useKanban.getState().byWorkspace)).toMatchObject([{ id: "unsent:ws:c1", unsentMaybe: true }]);
+    expect(owed().status).toContain("may have arrived");
+    expect(await auto()).toBe("not-owed");
+  });
+
+  it("are marked on the card before the first key, whoever sends them", async () => {
+    board({ ...owing, undeliveredVerdict: null });
+    lookForLeftOverVerdicts();
+    board(owing);
+    await session();
+    let atFirstKey: boolean | undefined;
+    tauri().fixture("pty_write", () => {
+      atFirstKey ??= onDisk.builder?.undeliveredVerdict?.tried;
+      return null;
+    });
+    expect(await auto()).toBe("sent");
+    expect(atFirstKey).toBe(true);
+  });
+
+  it("aren't when the screen refused them: nothing was typed", async () => {
+    await restarted();
+    tauri().fixture("builder_box_write", false);
+    await useBuilder.getState().sendVerdict("ws", "c1", owed(), "press");
+    expect(tauri().callsOf("builder_verdict_typing").map((c) => c.args.on)).toEqual([true, false]);
+    expect(onDisk.builder?.undeliveredVerdict?.tried).toBe(false);
+  });
+
+  it("stay in doubt whatever a later Send does", async () => {
+    await restarted(tried);
+    tauri().fixture("builder_box_write", false);
+    await useBuilder.getState().sendVerdict("ws", "c1", owed(), "press");
+    expect(tauri().callsOf("builder_verdict_typing")).toEqual([]);
+    expect(onDisk.builder?.undeliveredVerdict?.tried).toBe(true);
+  });
+});
+
+describe("a Send that arrived", () => {
+  it("is over: Start fresh gives them to the new session by itself, as ever", async () => {
+    await restarted();
+    expect(await useBuilder.getState().sendVerdict("ws", "c1", owed(), "press")).toBe("sent");
+    // Start fresh: the request for changes is owed to the new session.
+    board({ ...owing, ptyId: "pty2" });
+    lookForLeftOverVerdicts();
+    renderUi(<CardUnsent card={now()} />);
+    expect(screen.queryByText(/Plyloft closed/)).toBeNull();
+    await session();
+    expect(owed()).toMatchObject({ delivery: "unsent", leftOver: false });
+    expect(await auto()).toBe("sent");
+    expect(writes()).toHaveLength(2);
   });
 });
 

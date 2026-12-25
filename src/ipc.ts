@@ -3563,7 +3563,7 @@ export interface BuilderState {
 export interface UndeliveredVerdict {
   snapshotN: number;
   /** `BuilderReview.at` of that review — which verdict this is. */
-  at: number;
+  at: number; tried?: boolean;
 }
 
 /** GH #129: the request for changes a hand-over left unsent. */

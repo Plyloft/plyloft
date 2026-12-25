@@ -935,6 +935,9 @@ export interface VerdictOwed {
   /** 1.187.0: it was still to send when Plyloft closed: only a press of the
    *  person's sends it, in this session or another. */
   leftOver: boolean;
+  /** 1.187.0: Plyloft had started to type it into the session when it closed,
+   *  or a try of it broke: the Builder may have it. */
+  tried: boolean;
   /** Why the last send failed. */
   deliveryError: string | null;
   /** How many times Ply has tried to record a delivered verdict, and
@@ -963,12 +966,13 @@ function sentence(text: string): string {
  *  status that says it was sent is one of them lying. 1.171.0 C2 (CF10,
  *  CF11, K3): by the AI's name, never a round number; a request for
  *  changes is "the findings", anything else "the review". */
-function verdictWhat(review: BuilderReview, ai: string, had: "no" | "going" | "yes"): string {
+function verdictWhat(review: BuilderReview, ai: string, had: "no" | "maybe" | "going" | "yes"): string {
   const findings = review.status !== "failed" && review.verdict === "changes_requested";
   const what = findings ? "the findings" : "the review";
   // 1.172 A3 (Windows walk 2026-10-27-211141): while the write is under way
   // the line says it is going in — "has" beside "Going to the Builder now"
   // read as a line left over from before.
+  if (had === "maybe") return `${ai} may have ${what} already`;
   return had === "yes" ? `${ai} has ${what}` : had === "going" ? `${ai} is getting ${what}` : `${ai} doesn't have ${what} yet`;
 }
 
@@ -1071,7 +1075,9 @@ export function verdictOwed(
         : delivery === "discarded"
           ? `You discarded ${findings ? "them" : "it"}, so Plyloft won't send ${findings ? "them" : "it"} by itself.`
         : delivery === "left"
-          ? `${findings ? "They were" : "It was"} still to send when Plyloft closed. Send, Copy and Discard are on the card.`
+          ? owed.tried
+            ? `Plyloft closed while ${findings ? "they were" : "it was"} going in, so ${findings ? "they" : "it"} may have arrived already. Send, Copy and Discard are on the card.`
+            : `${findings ? "They were" : "It was"} still to send when Plyloft closed. Send, Copy and Discard are on the card.`
         : delivery === "failed"
           ? // 1.172.0 E2: Codex's transcript search or its message box kept
             // it — what to do there, in the session that is still open.
@@ -1087,7 +1093,7 @@ export function verdictOwed(
             : "The Builder has not received it. Resume the session and Plyloft sends it.";
   const ai = builder?.vendor === "codex" ? "Codex" : "Claude";
   return {
-    line: delivery === "copied" || delivery === "discarded" ? `You ${delivery} ${findings ? "the findings" : "the review"}` : sentenceCase(verdictWhat(review, ai, delivery === "sending" ? "going" : delivery === "sent" || delivery === "unrecorded" ? "yes" : "no")),
+    line: delivery === "copied" || delivery === "discarded" ? `You ${delivery} ${findings ? "the findings" : "the review"}` : sentenceCase(verdictWhat(review, ai, delivery === "sending" ? "going" : delivery === "sent" || delivery === "unrecorded" ? "yes" : delivery === "left" && owed.tried ? "maybe" : "no")),
     message,
     findings,
     // 1.171.0 C2 (CF11): only findings are ever sent by a press.
@@ -1099,6 +1105,7 @@ export function verdictOwed(
     deliveredPtyId: current?.ptyId ?? null,
     delivery,
     leftOver,
+    tried: owed.tried === true,
     deliveryError: delivery === "failed" ? current?.error ?? null : null,
     ackAttempts,
     ackAttemptAt: current?.ackAttemptAt ?? null,
@@ -1124,6 +1131,7 @@ export function changesRequestedResultLine(who: string, owed: VerdictOwed | null
   if (owed.delivery === "failed") return `${asks}; they did not reach the Builder session.`;
   if (owed.delivery === "copied") return `${asks}; you copied them to send them yourself.`;
   if (owed.delivery === "discarded") return `${asks}; you discarded them, so the Builder hasn't got them.`;
+  if (owed.delivery === "left" && owed.tried) return `${asks}; they may have reached the Builder already.`;
   return owed.sessionOpen
     ? `${asks}; they have not reached the Builder yet.`
     : `${asks}; they have not reached the Builder, and its session is closed.`;
@@ -1160,7 +1168,7 @@ export function changesRequestedPresentation(
       label: owed.line,
       actionLabel: owed.sendLabel,
       helper:
-        owed.delivery === "copied" || owed.delivery === "discarded"
+        owed.delivery === "copied" || owed.delivery === "discarded" || (owed.delivery === "left" && owed.tried)
           ? `${owed.status} ${NEXT_REVIEW_NOTE}`
           : owed.delivery === "failed"
           ? `${owed.status}. ${NEXT_REVIEW_NOTE}`

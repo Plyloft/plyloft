@@ -41,14 +41,20 @@ const WHAT: Record<string, string> = {
   review: "the Reviewer's answer",
 };
 
-const MAY_BE_THERE = "It may have arrived already: look at the session before you send it again.";
+/** Those said of more than one thing. */
+const PLURAL = new Set(["review-changes", "checks-fix", "line-comments", "findings"]);
+const mayBeThere = (many: boolean) =>
+  many
+    ? "They may have arrived already: look at the session before you send them again."
+    : "It may have arrived already: look at the session before you send it again.";
 
 /** `Plyloft closed before your line comments reached the Builder.` */
 export function unsentLine(m: Pick<HeldMessage, "origin" | "why" | "tried">): string {
   const what = WHAT[m.origin] ?? "this message";
-  if (m.why === "failed") return `Plyloft couldn't finish typing ${what} into the session. ${MAY_BE_THERE}`;
+  const many = PLURAL.has(m.origin);
+  if (m.why === "failed") return `Plyloft couldn't finish typing ${what} into the session. ${mayBeThere(many)}`;
   const who = m.why === "ended" ? "The session ended" : "Plyloft closed";
-  return m.tried ? `${who} while ${what} was going in. ${MAY_BE_THERE}` : `${who} before ${what} reached the Builder.`;
+  return m.tried ? `${who} while ${what} ${many ? "were" : "was"} going in. ${mayBeThere(many)}` : `${who} before ${what} reached the Builder.`;
 }
 
 /** Why a message can't be sent to a build the person didn't choose. */

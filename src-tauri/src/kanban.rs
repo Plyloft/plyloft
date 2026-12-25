@@ -963,6 +963,11 @@ pub struct UndeliveredVerdict {
     /// `BuilderReview.at` of that review — which verdict this is, so a
     /// delivery of an older one never clears a newer one.
     pub at: i64,
+    /// 1.187.0: Plyloft had started to type it into this session: the Builder
+    /// may have it. Written before the first key, as
+    /// `UndeliveredChecks::tried`. Left out of the file while false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub tried: bool,
 }
 
 /// GH #129: the request for changes a hand-over left unsent.

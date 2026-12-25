@@ -290,7 +290,7 @@ export function unsentRows(
   for (const board of Object.values(boards)) {
     for (const card of board?.cards ?? []) {
       const left = leftOverVerdict(card);
-      if (left) add(card, left.at, card.builder?.vendor, left.delivery === "failed");
+      if (left) add(card, left.at, card.builder?.vendor, left.tried || left.delivery === "failed");
       if (!card.builder?.undeliveredChecks || !mayTellBuilder(card) || checksSpokenFor(list, card)) continue;
       const owed = checksOwedNow(card);
       if (owed?.ask) add(card, card.builder.undeliveredChecks.at, card.builder.vendor, owed.tried);

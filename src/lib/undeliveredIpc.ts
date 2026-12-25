@@ -13,6 +13,12 @@ export function builderChecksTyping(workspaceId: string, cardId: string, verifyR
   return invoke<void>("builder_checks_typing", { workspaceId, cardId, verifyRunId, on });
 }
 
+/** The review settled at `at` starts to go in (`on`), or nothing of it was
+ *  typed (1.187.0). */
+export function builderVerdictTyping(workspaceId: string, cardId: string, at: number, on: boolean) {
+  return invoke<void>("builder_verdict_typing", { workspaceId, cardId, at, on });
+}
+
 /** The person copied the review settled at `at` to send it themselves, or
  *  (`copied: false`) pressed Send after all. */
 export function builderVerdictCopied(workspaceId: string, cardId: string, at: number, copied: boolean) {

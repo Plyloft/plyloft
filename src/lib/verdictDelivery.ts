@@ -36,8 +36,8 @@ export interface VerdictDelivery {
    *  1.187.0: `left` — it was still to send when Plyloft closed: the person
    *  sends it, copies it or discards it. */
   state: "sending" | "sent" | "copied" | "left" | "failed";
-  /** 1.187.0: it was `left`, whatever a press did since: another session
-   *  never gets it by itself either. */
+  /** 1.187.0: it was `left`, whatever a press did since, until one arrived:
+   *  another session never gets it by itself either. */
   leftOver?: boolean;
   /** When it was copied. */
   copiedAt?: number;
@@ -139,8 +139,12 @@ export interface VerdictDeliveryDeps {
   /** The card's live session and whether it is at its prompt, or null. */
   /** `draft`: 1.174.5: what the person typed is what it waits on. */
   session(): { ptyId: string; idle: boolean; draft?: boolean } | null;
-  /** Write into the PTY now. */
-  write(ptyId: string, text: string): Promise<void>;
+  /** Write into the PTY now. `typing` is told before the first key, and again
+   *  when the screen refused it and nothing was typed. */
+  write(ptyId: string, text: string, typing: (on: boolean) => Promise<void>): Promise<void>;
+  /** 1.187.0: keep on the card that this verdict starts to go in, or that
+   *  nothing of it was typed: a quit meanwhile doesn't read as "not sent". */
+  typing?(at: number, on: boolean): Promise<void>;
   /** 1.184.2: whether the session takes it, on its screen of this moment: asked
    *  before anything is recorded, so the card doesn't say "sending" at each try. */
   ready?(ptyId: string): Promise<boolean>;
@@ -177,6 +181,18 @@ const sending = new Map<string, Promise<unknown>>();
  *  renders, which come in bursts, and without this a single hiccup would
  *  spend every attempt in the same millisecond. */
 const acking = new Set<string>();
+
+/** 1.187.0: cards whose verdict the person is copying or discarding, and which
+ *  one. Their press wins over a Send that still looks at the session, though
+ *  the clipboard and the card take a moment. */
+const withdrawn = new Map<string, number>();
+/** Call it at the press; the answer ends it. */
+export function withdrawVerdict(cardId: string, at: number): () => void {
+  withdrawn.set(cardId, at);
+  return () => {
+    if (withdrawn.get(cardId) === at) withdrawn.delete(cardId);
+  };
+}
 
 const NO_SESSION_TITLE = "The Builder session is not open";
 
@@ -223,7 +239,9 @@ async function sendOnce(
   const owed = deps.owed();
   if (!owed || owed.at !== asked.at || !verdictNeedsSending(owed)) return "not-owed";
   if (reason === "auto" && verdictIsThePersons(owed)) return "not-owed";
-  // 1.187.0: these never wait for the prompt by themselves, after a press either.
+  if (withdrawn.get(cardId) === owed.at) return "not-owed";
+  // 1.187.0: left over from before a restart, or discarded: sent at the press or
+  // not at all. A press on any other waits for the prompt (`waits`).
   const onlyNow = owed.leftOver || owed.delivery === "discarded";
   const session = deps.session();
   if (!session) {
@@ -268,19 +286,30 @@ async function sendOnce(
   };
   if (!session.idle) return waits();
   if (deps.ready) {
-    if (!(await deps.ready(session.ptyId))) return waits();
+    const takes = await deps.ready(session.ptyId);
     // The look took a moment: what is owed, and to which session, once more.
     const still = deps.owed();
+    // Copied or discarded meanwhile: the person's last word.
+    if (withdrawn.get(cardId) === owed.at || (still?.at === owed.at && still.delivery !== owed.delivery)) return "not-owed";
+    if (!takes) return waits();
     if (!still || still.at !== owed.at || !verdictNeedsSending(still) || deps.session()?.ptyId !== session.ptyId) return "not-owed";
   }
-  const base = { at: owed.at, ptyId: session.ptyId, ...(owed.leftOver ? { leftOver: true } : {}) };
+  const landed = { at: owed.at, ptyId: session.ptyId };
+  // Left over until it arrived: then it is a delivery like any other, and a
+  // session started afresh hears of the review as ever.
+  const base = { ...landed, ...(owed.leftOver ? { leftOver: true } : {}) };
+  // In doubt from an earlier try: stays so, whatever this one does.
+  const doubt = owed.tried || owed.delivery === "failed";
+  let marking: Promise<void> = Promise.resolve();
+  const typing = (on: boolean) =>
+    doubt || !deps.typing ? Promise.resolve() : (marking = marking.catch(() => {}).then(() => deps.typing!(owed.at, on)));
   // 1.171.0 C2 (K3): from the first byte the Builder is getting it; the card
   // says so (never "doesn't have it yet") until the write lands or fails.
   deps.record({ ...base, state: "sending" });
   // (Challenger 6) A write that never settles must not leave `sending` for
   // good: after `VERDICT_WRITE_TIMEOUT_MS` it counts as failed. If it lands
   // after all, it is recorded then — never written a second time.
-  const writing = deps.write(session.ptyId, owed.message);
+  const writing = deps.write(session.ptyId, owed.message, typing);
   let timedOut = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
@@ -308,8 +337,8 @@ async function sendOnce(
         () => {
           const now = deps.owed();
           if (now && now.at === owed.at && now.delivery === "failed" && now.deliveredPtyId === base.ptyId) {
-            deps.record({ ...base, state: "sent", acked: false, ackAttempts: 0 });
-            void withAckGuard(cardId, () => recordDelivered(base, owed.snapshotN, 0, deps));
+            deps.record({ ...landed, state: "sent", acked: false, ackAttempts: 0 });
+            void withAckGuard(cardId, () => recordDelivered(landed, owed.snapshotN, 0, deps));
           }
         },
         () => undefined,
@@ -333,8 +362,8 @@ async function sendOnce(
   // counts as having had it, then tell the card — through the same guard
   // the retry uses, because recording it re-renders the card and its
   // effect would otherwise start a second attempt on top of this one.
-  deps.record({ ...base, state: "sent", acked: false, ackAttempts: 0 });
-  await withAckGuard(cardId, () => recordDelivered(base, owed.snapshotN, 0, deps));
+  deps.record({ ...landed, state: "sent", acked: false, ackAttempts: 0 });
+  await withAckGuard(cardId, () => recordDelivered(landed, owed.snapshotN, 0, deps));
   return "sent";
 }
 

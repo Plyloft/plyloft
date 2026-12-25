@@ -1731,7 +1731,7 @@ pub(crate) fn review_kept_for_new_session(
     let owed = kept
         .as_ref()
         .filter(|r| r.status == "done" && r.verdict.as_deref() == Some("changes_requested"))
-        .map(|r| UndeliveredVerdict { snapshot_n: r.snapshot_n, at: r.at });
+        .map(|r| UndeliveredVerdict { snapshot_n: r.snapshot_n, at: r.at, tried: false });
     (kept, owed)
 }
 
@@ -2578,6 +2578,7 @@ fn verdict_owed(review: &BuilderReview) -> Option<UndeliveredVerdict> {
     Some(UndeliveredVerdict {
         snapshot_n: review.snapshot_n,
         at: review.at,
+        tried: false,
     })
 }
 
@@ -4431,7 +4432,7 @@ pub fn apply_dismissal(
     review.ledger_note = Some(note);
     review.at = at;
     // GH #135: the Builder hears the new reading, in place of the request.
-    b.undelivered_verdict = Some(UndeliveredVerdict { snapshot_n: review.snapshot_n, at });
+    b.undelivered_verdict = Some(UndeliveredVerdict { snapshot_n: review.snapshot_n, at, tried: false });
     b.handed_over = None;
     if matches!(card.review_status, Some(ReviewStatus::ChangesRequested)) {
         card.review_status = crate::pr_status::cleared_review_status(card);
@@ -7647,7 +7648,7 @@ mod tests {
         assert!(review.ledger_note.as_deref().unwrap().contains("dismissed F1"));
         assert!(review.builder_handoff.is_none() && review.at == 60);
         assert!(review.ledger[0].dismissal.is_some(), "the card shows it dismissed");
-        assert_eq!(b.undelivered_verdict, Some(UndeliveredVerdict { snapshot_n: 2, at: 60 }));
+        assert_eq!(b.undelivered_verdict, Some(UndeliveredVerdict { snapshot_n: 2, at: 60, tried: false }));
         assert_eq!(card.review_status, None);
 
         // Another blocking finding is open: the request stands.
@@ -7853,7 +7854,7 @@ mod tests {
         assert_eq!(b.undelivered_verdict, None);
         assert_eq!(b.review.as_ref().unwrap().snapshot_n, 5, "the rest of the card still loads");
         // And the field round-trips once it exists.
-        let owing = UndeliveredVerdict { snapshot_n: 5, at: 7 };
+        let owing = UndeliveredVerdict { snapshot_n: 5, at: 7, tried: false };
         let mut written = builder_card(vec![]);
         written.builder.as_mut().unwrap().undelivered_verdict = Some(owing.clone());
         let json = serde_json::to_string(&written).unwrap();
@@ -7877,7 +7878,7 @@ mod tests {
         let card = kanban.get_card("ws", "c1").unwrap();
         assert_eq!(
             card.builder.as_ref().unwrap().undelivered_verdict,
-            Some(UndeliveredVerdict { snapshot_n: 5, at: 4242 }),
+            Some(UndeliveredVerdict { snapshot_n: 5, at: 4242, tried: false }),
             "the verdict is owed however the card was closed"
         );
 
@@ -7893,14 +7894,14 @@ mod tests {
         // A failed review owes its verdict too; a skipped one says nothing.
         let mut failed = settled_review(6, "failed", None);
         failed.at = 9;
-        assert_eq!(verdict_owed(&failed), Some(UndeliveredVerdict { snapshot_n: 6, at: 9 }));
+        assert_eq!(verdict_owed(&failed), Some(UndeliveredVerdict { snapshot_n: 6, at: 9, tried: false }));
         assert_eq!(verdict_owed(&settled_review(6, "skipped", None)), None);
         assert_eq!(verdict_owed(&settled_review(6, "running", None)), None);
 
         // A new review replaces the settled one: the old verdict is not sent.
         let mut replaced = builder_card(vec![]);
         let b = replaced.builder.as_mut().unwrap();
-        b.undelivered_verdict = Some(UndeliveredVerdict { snapshot_n: 5, at: 4242 });
+        b.undelivered_verdict = Some(UndeliveredVerdict { snapshot_n: 5, at: 4242, tried: false });
         set_running_review(b, running_review(6, "claude", ReviewKind::FollowUp, 1));
         assert_eq!(b.undelivered_verdict, None);
 
@@ -8402,7 +8403,7 @@ mod tests {
         assert!(plain.builder.as_ref().unwrap().undelivered_verdict.is_some());
         let asked = BuilderReview { verdict: Some("changes_requested".into()), at: 8, ..approved };
         record_settled_review(&mut pr, asked, None);
-        assert_eq!(pr.builder.as_ref().unwrap().undelivered_verdict, Some(UndeliveredVerdict { snapshot_n: 2, at: 8 }));
+        assert_eq!(pr.builder.as_ref().unwrap().undelivered_verdict, Some(UndeliveredVerdict { snapshot_n: 2, at: 8, tried: false }));
     }
 
     /// Challenger round on #378 (P2-1): approve → a new session (Start
@@ -8433,7 +8434,7 @@ mod tests {
         card.builder.as_mut().unwrap().review = Some(asked);
         let (kept, owed) = review_kept_for_new_session(card.builder.as_ref());
         assert!(kept.is_some());
-        assert_eq!(owed, Some(UndeliveredVerdict { snapshot_n: 2, at: 7 }));
+        assert_eq!(owed, Some(UndeliveredVerdict { snapshot_n: 2, at: 7, tried: false }));
 
         card.builder.as_mut().unwrap().review = Some(BuilderReview { snapshot_n: 1, ..approved });
         assert_eq!(review_kept_for_new_session(card.builder.as_ref()), (None, None));

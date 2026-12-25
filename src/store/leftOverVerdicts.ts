@@ -11,7 +11,7 @@
 import type { KanbanCard } from "../ipc";
 import { builderNeverStarted, verdictOwed, type VerdictOwed } from "../lib/challengerReview";
 import { builderVerdictCopied, builderVerdictDiscarded } from "../lib/undeliveredIpc";
-import type { VerdictDelivery } from "../lib/verdictDelivery";
+import { withdrawVerdict, type VerdictDelivery } from "../lib/verdictDelivery";
 import { useBuilder } from "./builderStore";
 import { useKanban } from "./kanbanStore";
 import { pushToast } from "./toastStore";
@@ -65,6 +65,7 @@ export function copiedLeftOverVerdict(card: KanbanCard, owed: VerdictOwed): void
 
 /** The card's Discard: remembered on the card, so the next start doesn't ask. */
 export async function discardLeftOverVerdict(card: KanbanCard, owed: VerdictOwed): Promise<void> {
+  const settled = withdrawVerdict(card.id, owed.at);
   try {
     await builderVerdictDiscarded(card.workspaceId, card.id, owed.at);
     await useKanban.getState().loadFromDisk(card.workspaceId, true);
@@ -76,6 +77,8 @@ export async function discardLeftOverVerdict(card: KanbanCard, owed: VerdictOwed
       details: String(e),
     });
     return;
+  } finally {
+    settled();
   }
   // Only now: until the card says it was discarded, it stays the person's.
   if (useBuilder.getState().verdictDelivery[card.id]?.at === owed.at) setDelivery(card.id, null);

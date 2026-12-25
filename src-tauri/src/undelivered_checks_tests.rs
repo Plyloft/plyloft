@@ -95,6 +95,27 @@ fn a_result_being_typed_is_marked_until_it_is_told_or_refused() {
     assert!(!old.undelivered_checks.unwrap().tried);
 }
 
+/// 1.187.0: a quit while the Reviewer's findings were going in.
+#[test]
+fn a_review_that_started_to_go_in_says_so_after_a_restart() {
+    // A card saved before the mark, as Plyloft 1.186 wrote it.
+    let old = r#"{"vendor":"claude","ptyId":"p","snapshots":[],"undeliveredVerdict":{"snapshotN":2,"at":9}}"#;
+    let mut b: BuilderState = serde_json::from_str(old).unwrap();
+    assert!(!b.undelivered_verdict.as_ref().unwrap().tried);
+    // Not written while unset, so an older Plyloft reads the card as before.
+    let before = serde_json::to_string(&b).unwrap();
+    assert!(before.contains(r#""undeliveredVerdict":{"snapshotN":2,"at":9}"#), "{before}");
+
+    assert!(!note_verdict_typing(&mut b, 8, true), "another review");
+    assert!(note_verdict_typing(&mut b, 9, true));
+    let mut back: BuilderState = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
+    assert!(back.undelivered_verdict.as_ref().unwrap().tried);
+    // Refused by the screen: nothing was typed.
+    assert!(note_verdict_typing(&mut back, 9, false));
+    assert!(!note_verdict_typing(&mut back, 9, false));
+    assert_eq!(serde_json::to_string(&back).unwrap(), before);
+}
+
 #[test]
 fn a_copied_review_is_remembered_until_the_person_sends_it() {
     let mut c = card(Some("p"));

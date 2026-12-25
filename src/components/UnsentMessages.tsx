@@ -5,6 +5,7 @@ import { checksOwedLine } from "../lib/checksDelivery";
 import { discardChecksResult, sendChecksResult, useChecksDelivery } from "../store/checksDelivery";
 import { useBuilder } from "../store/builderStore";
 import { verdictShownAsWork } from "../lib/challengerReview";
+import { withdrawVerdict } from "../lib/verdictDelivery";
 import { copiedLeftOverVerdict, discardLeftOverVerdict, leftOverVerdict } from "../store/leftOverVerdicts";
 import { cardIdOfSessionKey } from "../lib/buildBoth";
 import { liveSessionPty } from "../lib/needsYou";
@@ -20,6 +21,7 @@ export function UnsentMessage({
   text,
   sendReason,
   onSend,
+  onCopy,
   onCopied,
   onDiscard,
   children,
@@ -29,20 +31,25 @@ export function UnsentMessage({
   /** Why it can't be sent now; null when it can. */
   sendReason: string | null;
   onSend: () => void;
+  /** Copy was pressed; what it returns is called once it is done or failed. */
+  onCopy?: () => () => void;
   /** The text is in the clipboard. */
   onCopied?: () => void;
   onDiscard: () => void;
   children?: ReactNode;
 }) {
   async function copy() {
+    const done = onCopy?.();
     try {
       await navigator.clipboard.writeText(text);
+      onCopied?.();
     } catch {
       pushToast({ kind: "error", title: "The message couldn't be copied", body: "It's still here. Select its text and copy it." });
       return;
+    } finally {
+      done?.();
     }
     pushToast({ kind: "info", title: "Message copied", body: "Paste it into the session yourself. Plyloft won't send it." });
-    onCopied?.();
   }
   return (
     <div className="ux-waiting-message" data-ply-unsent-message="">
@@ -113,10 +120,11 @@ export function UnsentReview({ card }: { card: KanbanCard }) {
   const origin = owed.findings ? "findings" : "review";
   return (
     <UnsentMessage
-      line={unsentLine({ origin, why: owed.delivery === "failed" ? "failed" : undefined })}
+      line={unsentLine({ origin, why: owed.delivery === "failed" ? "failed" : undefined, tried: owed.tried })}
       text={owed.message}
       sendReason={open ? null : RESUME_FIRST}
       onSend={() => void useBuilder.getState().sendVerdict(card.workspaceId, card.id, owed, "press")}
+      onCopy={() => withdrawVerdict(card.id, owed.at)}
       onCopied={() => copiedLeftOverVerdict(card, owed)}
       onDiscard={() => void discardLeftOverVerdict(card, owed)}
     />
