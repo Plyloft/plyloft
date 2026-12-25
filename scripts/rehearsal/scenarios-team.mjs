@@ -105,10 +105,6 @@ export const TEAM_SCENARIOS = [
       ui.control("gh-hold", "");
       await ui.press("New card", "button", { index: 0 });
       await ui.waitText('textbox "New card title"');
-      // A title typed and sent in the very moment the field is drawn is lost
-      // (KanbanBoard.tsx empties it once more after the draw): no hand is so
-      // quick, and it isn't what this scenario is about.
-      await sleep(500);
       await ui.type("New card title", TITLE, "textbox", { submit: true });
       await until("its issue to be asked for", 20, () => ui.log().some((e) => e.event === "ghHeld"));
       await ui.openCard(TITLE);
