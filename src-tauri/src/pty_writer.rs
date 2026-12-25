@@ -11,6 +11,10 @@
 use portable_pty::MasterPty;
 use std::io::{self, Write};
 
+#[cfg(all(feature = "test-bridge", debug_assertions, any(target_os = "macos", windows)))]
+#[path = "pty_trace.rs"]
+pub(crate) mod trace;
+
 /// The writer of `master`'s session. Dropping it closes its handle and sends
 /// nothing.
 #[cfg(unix)]
@@ -65,7 +69,10 @@ impl Write for Input {
             _ => unread(fd).ok_or_else(io::Error::last_os_error)?,
         };
         let fits = HELD_UNREAD.saturating_sub(unread).max(1);
-        self.0.write(&buf[..buf.len().min(fits)])
+        let wrote = self.0.write(&buf[..buf.len().min(fits)])?;
+        #[cfg(all(feature = "test-bridge", debug_assertions, any(target_os = "macos", windows)))]
+        trace::wrote(fd, &buf[..wrote]);
+        Ok(wrote)
     }
 
     fn flush(&mut self) -> io::Result<()> {

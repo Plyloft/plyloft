@@ -145,6 +145,97 @@ expect_fail "stale draft" "src/data/releases.ts has uncommitted changes" "cp \"$
 grep -q draft "$SITE/src/data/releases.ts" || fail "the preflight discarded the draft itself"
 pass "a stale releases.ts draft: ✗ naming the file and the two commands, left in place, no release line"
 
+# 3b. The draft exactly as release.sh wrote it: put aside with its copy, whatever
+#     the draft script says today. Any touch by a person keeps it, and stops.
+draft_env() { # name → a released 9.8.6, tagged, whose draft is in the site
+  make_env "$1"
+  cp "$SCRIPT_DIR/site-changelog.mjs" "$APP/scripts/"
+  printf '# Status\n\n## v9.8.6 — it'"'"'s a release: more\n\n**State.** In preparation, not released.\n\n**What.**\n- **A thing.** It works.\n' >"$APP/docs/STATUS.md"
+  git -C "$APP" add -A; git -C "$APP" commit -q -m "9.8.6"; git -C "$APP" tag -a v9.8.6 -m "Plyloft 9.8.6"
+  cp "$APP/docs/STATUS.md" "$TEST_ROOT/$1/status.md"
+  # The app moves on: a later script and a later STATUS.
+  printf '\nconsole.log("a later version");\n' >>"$APP/scripts/site-changelog.mjs"
+  printf '# Status\n\n## v%s — next\n\n**State.** In preparation, not released.\n\n' "$VERSION" | cat - <(sed 1,2d "$TEST_ROOT/$1/status.md") >"$APP/docs/STATUS.md"
+  git -C "$APP" commit -q -am "$VERSION"; git -C "$APP" push -q origin main v9.8.6
+  printf "export const RELEASES: Release[] = [\n];\n\nexport const SINCE = { count: 7, from: 'x' };\n" >"$SITE/src/data/releases.ts"
+  git -C "$SITE" commit -q -am releases; git -C "$SITE" push -q origin main
+  node "$SCRIPT_DIR/site-changelog.mjs" --status "$TEST_ROOT/$1/status.md" --releases "$SITE/src/data/releases.ts" \
+    --version 9.8.6 --date "$TODAY" >/dev/null
+  grep -Fq "v: '9.8.6'" "$SITE/src/data/releases.ts" || fail "the fixture has no draft"
+}
+kept_draft() { # what
+  expect_fail "$1" "somebody may have edited it" "checkout -- src/data/releases.ts"
+  [[ "$(cat "$SITE/src/data/releases.ts")" == "$before" ]] || fail "$1: the file was touched"
+  ls "$HOME_DIR"/.plyloft-changelog-draft-* >/dev/null 2>&1 && fail "$1: a copy was made" || true
+}
+draft_env autodraft; before="$(cat "$SITE/src/data/releases.ts")"; run_pre
+[[ "$RC" == 0 ]] || fail "the untouched draft stopped the preflight: $OUT"
+has "Put aside the automatic changelog draft of 9.8.6"
+copy="$(sed -n 's/^ *▸ Its copy: //p' <<<"$OUT")"
+[[ "$copy" == "$HOME_DIR/.plyloft-changelog-draft-9.8.6-$(date +%Y)"* && "$(cat "$copy")" == "$before" ]] || fail "no good copy at '$copy'"
+[[ -z "$(git -C "$SITE" status --porcelain)" && "$(git -C "$SITE" rev-list --count HEAD)" == 2 ]] || fail "the site is not back as committed"
+has "still says that 9.8.6 is not released, and its tag is out"
+hasnt "$VERSION is not released"
+run_pre; [[ "$RC" == 0 ]] || fail "$OUT"; has "No stale changelog draft"
+draft_env worddraft; sed -i '' 's/A thing/My thing/' "$SITE/src/data/releases.ts"; grep -Fq "My thing" "$SITE/src/data/releases.ts" || fail "the fixture was not edited"; before="$(cat "$SITE/src/data/releases.ts")"; run_pre; kept_draft "an edited word"
+draft_env datedraft; sed -i '' "s/$TODAY/2020-01-02/" "$SITE/src/data/releases.ts"; before="$(cat "$SITE/src/data/releases.ts")"; run_pre; kept_draft "an edited date"
+# Released just before midnight: the draft carries the day after the tag's. No other day.
+day_after() { node -e 'const d = new Date(process.argv[1] + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + Number(process.argv[2])); console.log(d.toISOString().slice(0, 10))' "$TODAY" "$1"; }
+draft_env midnight; sed -i '' "s/$TODAY/$(day_after 1)/" "$SITE/src/data/releases.ts"; run_pre
+[[ "$RC" == 0 ]] || fail "a draft of the day after the tag stopped the preflight: $OUT"; has "Put aside the automatic changelog draft of 9.8.6"
+for n in 2 -1; do
+  draft_env "day$n"; sed -i '' "s/$TODAY/$(day_after "$n")/" "$SITE/src/data/releases.ts"; before="$(cat "$SITE/src/data/releases.ts")"; run_pre; kept_draft "a date $n days from the tag"
+done
+draft_env midnightword; sed -i '' "s/$TODAY/$(day_after 1)/; s/A thing/My thing/" "$SITE/src/data/releases.ts"; before="$(cat "$SITE/src/data/releases.ts")"; run_pre; kept_draft "the day after with an edited word"
+# Somebody saves the file at the very moment it is moved: their words go back.
+no_leftovers() { # what
+  ls "$HOME_DIR"/.plyloft-changelog-draft-* >/dev/null 2>&1 && fail "$1: a copy was left" || true
+}
+draft_env saving
+cat >"$FAKE_BIN/mv" <<'STUB'
+#!/usr/bin/env bash
+for a in "$@"; do case "$a" in */src/data/releases.ts) [[ -e "$SAVED" ]] || { echo "// my words" >>"$a"; touch "$SAVED"; } ;; esac; done
+exec /bin/mv "$@"
+STUB
+chmod +x "$FAKE_BIN/mv"; export SAVED="$TEST_ROOT/saved"
+run_pre; rm "$FAKE_BIN/mv"
+expect_fail "saved while moving" "somebody may have edited it"
+tail -1 "$SITE/src/data/releases.ts" | grep -Fxq "// my words" || fail "the words saved meanwhile were lost"
+no_leftovers "saved while moving"
+# git at work in the site: said, nothing moved, no copy.
+draft_env gitbusy; before="$(cat "$SITE/src/data/releases.ts")"; touch "$SITE/.git/index.lock"; run_pre
+expect_fail "git busy" "git is busy in the site"; hasnt "somebody may have edited it"
+[[ "$(cat "$SITE/src/data/releases.ts")" == "$before" ]] || fail "git busy: the file was touched"
+no_leftovers "git busy"
+# git refuses to put the committed file back: the draft returns to its place.
+draft_env gitrefuses; before="$(cat "$SITE/src/data/releases.ts")"
+printf '#!/usr/bin/env bash\ncase " $* " in *" checkout-index "*) exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" >"$FAKE_BIN/git"; chmod +x "$FAKE_BIN/git"
+run_pre; rm "$FAKE_BIN/git"; expect_fail "git refuses" "git is busy in the site"
+[[ "$(cat "$SITE/src/data/releases.ts")" == "$before" ]] || fail "git refuses: the draft is not back"
+no_leftovers "git refuses"
+# Ctrl-C while the draft is being judged leaves no temporary folder.
+draft_env interrupted; mkdir "$TEST_ROOT/itmp"
+printf '#!/usr/bin/env bash\ncase "$1" in */ply-site-draft.*) touch "%s"; exec sleep 5 ;; esac\nexec "%s" "$@"\n' "$TEST_ROOT/judging" "$(command -v node)" >"$FAKE_BIN/node"; chmod +x "$FAKE_BIN/node"
+(cd "$APP" && PATH="$FAKE_BIN:$PATH" HOME="$HOME_DIR" PLY_SITE_REPO="$SITE" TMPDIR="$TEST_ROOT/itmp" \
+  exec perl -e 'setpgrp(0, 0); $SIG{INT} = "DEFAULT"; exec @ARGV' ./scripts/release-preflight.sh) >/dev/null 2>&1 &
+pid=$!
+for _ in $(seq 1 200); do [[ -e "$TEST_ROOT/judging" ]] && break; sleep 0.1; done
+[[ -e "$TEST_ROOT/judging" ]] || fail "the draft was never judged"
+[[ -n "$(ls -d "$TEST_ROOT"/itmp/ply-site-draft.* 2>/dev/null)" ]] || fail "no temporary folder to clean"
+kill -INT -- "-$pid"; wait "$pid" 2>/dev/null || true; sleep 0.3; rm "$FAKE_BIN/node"
+[[ -z "$(ls -d "$TEST_ROOT"/itmp/ply-site-draft.* 2>/dev/null)" ]] || fail "Ctrl-C left a temporary folder"
+[[ -s "$SITE/src/data/releases.ts" ]] || fail "Ctrl-C took the draft"
+# GitHub not answering about the tags: only the reminder is skipped.
+draft_env slowtags
+printf '#!/usr/bin/env bash\ncase " $* " in *" ls-remote --tags "*) exec sleep 20 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" >"$FAKE_BIN/git"; chmod +x "$FAKE_BIN/git"
+started=$SECONDS; PLY_RELEASE_READ_SECONDS=1 run_pre; rm "$FAKE_BIN/git"
+[[ "$RC" == 0 ]] && (( SECONDS - started < 15 )) || fail "a silent GitHub held the preflight ($((SECONDS - started)) s): $OUT"
+hasnt "its tag is out"
+pass "a draft saved while it moves, git busy or refusing, Ctrl-C, a silent GitHub: nothing lost, nothing left behind"
+draft_env stageddraft; git -C "$SITE" add -A; before="$(cat "$SITE/src/data/releases.ts")"; run_pre; kept_draft "a staged draft"
+draft_env untagged; git -C "$APP" tag -d v9.8.6 >/dev/null; before="$(cat "$SITE/src/data/releases.ts")"; run_pre; kept_draft "a draft of an unknown version"
+pass "the untouched draft is put aside with its copy; an edited, staged or unknown one stays and stops; STATUS.md's stale state is a reminder"
+
 # 4. The site behind or ahead of origin/main.
 make_env sitebehind; git clone -q "$SITE.git" "$TEST_ROOT/o1"; git -C "$TEST_ROOT/o1" commit -q --allow-empty -m n; git -C "$TEST_ROOT/o1" push -q origin main
 run_pre; expect_fail "site behind" "1 commit(s) behind origin/main" "pull --ff-only"

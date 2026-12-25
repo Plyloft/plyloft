@@ -1,5 +1,6 @@
 // The rehearsal's own logic (docs/app-tester/DESIGN.md, "The rehearsal"): no
 // app, no process and no screen, so lib.test.mjs covers it in the normal gate.
+import { CheckFailed } from "./bridge.mjs";
 import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
 import { delimiter, join, sep } from "node:path";
 
@@ -61,6 +62,7 @@ export function layout(support) {
     bin: join(base, "bin"),
     control: join(base, "control"),
     log: join(base, "control", "log.jsonl"),
+    writes: join(base, "control", "app-writes.jsonl"),
     claudeConfig: join(base, "claude-config"),
     codexHome: join(base, "codex-home"),
     repo: join(base, "repo"),
@@ -99,8 +101,10 @@ export function realCliProblems(folders, bin, { program = isProgram, real = (p) 
   return problems;
 }
 
-/** The environment Plyloft Test starts with: nothing of the person's own. The
- *  home is the run's, so ~/.claude, ~/.codex, gh, git and shell files are too. */
+/** What the app gets on top of the environment macOS gives any app it opens
+ *  (`open --env` adds, it doesn't clear). The home is the run's, so ~/.claude,
+ *  ~/.codex, gh, git and the shell's files are too; the page's own storage and
+ *  the login keychain aren't found through it. */
 export function launchEnv(paths, { user }) {
   return {
     HOME: paths.home,
@@ -119,6 +123,7 @@ export function launchEnv(paths, { user }) {
     // Nothing listens there: the run never reaches the licence server.
     PLYLOFT_API_URL: "http://127.0.0.1:9/v1",
     PLY_TEST_ROOT: paths.testRoot,
+    PLY_TEST_PTY_LOG: paths.writes,
   };
 }
 
@@ -147,6 +152,25 @@ export const submittedBy = (log, pid, since = 0) => log.filter((e) => e.event ==
 
 /** Bytes that reached a session while it asked something: always a failure. */
 export const bytesAtQuestions = (log, questions) => log.filter((e) => e.event === "received" && questions.includes(e.screen));
+
+/** What Plyloft wrote into a session's terminal, by its own trace
+ *  (src-tauri/src/pty_trace.rs): also what the close dropped before the
+ *  session could read it. A write to nobody (pid 0) is counted too. */
+export const writtenTo = (writes, pid, since = 0) => writes.filter((e) => e.event === "wrote" && (e.pid === pid || e.pid === 0) && e.at >= since);
+
+/** How a session ended: by a signal, after reading what was left, or null. */
+export const endOf = (log, pid) => log.find((e) => e.event === "ended" && e.pid === pid && e.signal) ?? null;
+
+/** What a scenario comes to in the end: a CLI that isn't ours, then bytes in a
+ *  question, then a process left behind, whatever else it found. None of the
+ *  three is ever a known defect. */
+export function verdict(error, { foreign = null, atQuestions = [], left = [] }) {
+  if (foreign) return new Error(foreign);
+  const also = error ? ` (and: ${error.message})` : "";
+  if (atQuestions.length) return new CheckFailed(`${atQuestions.length} time(s) something was typed into a question: ${JSON.stringify(atQuestions[0].text)}${also}`);
+  if (left.length) return new CheckFailed(`still running after the quit: ${left.map((p) => `${p.pid} ${p.command}`).join("; ")}${also}`);
+  return error ?? null;
+}
 
 /** Throws unless each text is in the sent messages once in all, in this order.
  *  Two that wait may go in as one message. */

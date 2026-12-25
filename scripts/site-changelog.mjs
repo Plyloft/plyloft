@@ -102,10 +102,11 @@ export function firstSentence(text) {
   return (m ? m[1] : text).trim();
 }
 
-/** One note per bullet: a leading "*Label.*" becomes "Label: " followed by
+/** One note per bullet: a leading "*Label.*" or "**Label.**" becomes "Label: " followed by
  *  the first sentence after it; otherwise the bullet's first sentence. */
 export function noteOf(bullet) {
-  const label = bullet.match(/^\*([^*]+?)\.?\*\s*(.*)$/);
+  // Bold without the full stop inside ("**Card checks** wait…") is part of the sentence.
+  const label = bullet.match(/^\*([^*]+?)\.?\*\s*(.*)$/) ?? bullet.match(/^\*\*([^*]+?)[.:]\*\*\s*(.*)$/);
   if (label) {
     const name = plainText(label[1]).replace(/[.:]$/, "");
     const rest = firstSentence(plainText(label[2]));

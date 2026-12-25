@@ -59,6 +59,16 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 **Known limits.** Only the checks Plyloft runs on a card wait: what you or an AI start in a terminal doesn't. A check that starts with enough memory can still fill it. For a few seconds a new card has no issue number yet. If somebody changes a new issue's title or text on GitHub before the card finds it again after a crash, the card doesn't know it, and a second issue can still be made.
 
 **Verification.** Automated checks, with a pretend memory reader and a pretend GitHub that answers slowly. Not walked in the app yet, nor on Windows.
+## Unreleased — Releases need less checking by hand
+
+**State.** In preparation, not released. Only the release scripts change, not the app.
+
+**What.**
+- **The leftover draft.** The changelog draft that `release.sh` leaves in the site no longer stops the next release: when nobody edited it, the preflight puts it aside and says where the copy is. An edited one still stops the release.
+- **After a release.** `./scripts/release-verify.sh` says, line by line, whether the Mac and Windows files are out, signed and offered to the installed apps. It only reads.
+- **This page.** The check after a release gives the line to write here, and the next preflight names a version that is out and still says it isn't.
+
+**Known limits.** The Mac app inside the automatic update carries no notarisation ticket of its own, because the update is packed before the ticket is attached: macOS asks Apple online. The installer carries it.
 
 ## Unreleased — One stuck terminal no longer stops the others
 
@@ -82,7 +92,7 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 ## v1.185.0 — An orchestrator for your chats, and card checks that wait their turn
 
-**State.** In preparation, not released. For Mac and Windows.
+**State.** Released on 2026-12-25 for Mac and Windows. Both automatic update channels carry it.
 
 **What.**
 - **Orchestrator.** On Mac, choose one chat in Connect that gives tasks to the others and collects their reports.

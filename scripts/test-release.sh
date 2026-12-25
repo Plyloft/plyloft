@@ -552,6 +552,30 @@ grep -Fq "count: 8," "$site_ts" || fail "SINCE.count not bumped"
 grep -Fq "Left uncommitted for your review" "$root/out" || fail "the review step is not said: $(<"$root/out")"
 pass "the site changelog draft is written from STATUS.md and left uncommitted"
 
+# The previous version's draft, still there: untouched, it is put aside and only
+# this version's stays; edited, it is kept and this version's goes on top.
+for edited in 0 1; do
+  root="$(site_root "site-leftover-$edited" "$VERSION")"
+  site_ts="$root/home/code/plyloft-site/src/data/releases.ts"
+  now="$(cat "$root/docs/STATUS.md")"
+  printf '# Status\n\n## v9.8.6 — before\n\n**What.**\n- Old thing.\n' >"$root/docs/STATUS.md"
+  git -C "$root" commit -q -am old && git -C "$root" tag -a v9.8.6 -m old
+  node "$root/scripts/site-changelog.mjs" --status "$root/docs/STATUS.md" --releases "$site_ts" --version 9.8.6 --date "$(date +%Y-%m-%d)" >/dev/null
+  printf '%s\n' "$now" >"$root/docs/STATUS.md"
+  git -C "$root" commit -q -am new && git -C "$root" push -q origin main
+  if [[ "$edited" == 1 ]]; then sed -i '' 's/Old thing/My words/' "$site_ts"; fi
+  run_release "$root" "$root/out" --publish-only || fail "a leftover draft failed the release: $(<"$root/out")"
+  grep -Fq "v: '$VERSION'" "$site_ts" || fail "no new draft over a leftover one: $(<"$root/out")"
+  if [[ "$edited" == 1 ]]; then
+    grep -Fq "My words" "$site_ts" || fail "a person's words were taken out of the site"
+  else
+    grep -Fq "9.8.6" "$site_ts" && fail "the untouched leftover draft stayed under the new one"
+    grep -Fq "Old thing" "$root/home/".plyloft-changelog-draft-9.8.6-* || fail "no copy of the leftover draft"
+  fi
+done
+grep -Fq "./scripts/release-verify.sh $VERSION" "$root/out" || fail "the check after the release is not printed"
+pass "a leftover draft of the version before: put aside when untouched, kept when edited"
+
 root="$(site_root site-wrong 1.0.0)"
 run_release "$root" "$root/out" --publish-only || fail "a STATUS of another version failed the release: $(<"$root/out")"
 grep -Fq "top entry is v1.0.0, not v$VERSION" "$root/out" || fail "the skipped draft does not say why: $(<"$root/out")"

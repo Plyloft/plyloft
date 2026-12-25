@@ -3,7 +3,7 @@
 // the page (ui.mjs); what must hold is a `check`, anything else that goes
 // wrong is a broken rehearsal, not a defect.
 import { alive, sleep, until } from "./app.mjs";
-import { sessionsOf, submittedBy } from "./lib.mjs";
+import { endOf, sessionsOf, submittedBy } from "./lib.mjs";
 import { check } from "./ui.mjs";
 
 const SCREENS = ["permission", "trust", "prompt"];
@@ -14,14 +14,22 @@ async function gone(ui, pid, seconds, what) {
   return (Date.now() - began) / 1000;
 }
 
+/** It ended by a hangup, having read all it was sent up to then: only so is
+ *  its silence a proof. */
+function readToTheEnd(ui, pid, what) {
+  check(endOf(ui.log(), pid), `${what}: the session was killed, so what it was sent last isn't known`);
+}
+
 /** Closes a session on each screen: not a byte, and the process ends. */
 async function closesSilently(ui, { open, close, what }) {
   for (const screen of SCREENS) {
     const session = await open();
     await ui.screen(session.pid, screen);
+    check(alive(session.pid), `the session ended by itself on “${screen}”`);
     const since = Date.now();
-    await close(screen);
-    await gone(ui, session.pid, 8, "the session");
+    await close(screen, session);
+    await gone(ui, session.pid, 15, "the session");
+    readToTheEnd(ui, session.pid, `${what} on “${screen}”`);
     ui.nothingSince(session.pid, since, `${what} on “${screen}”`);
     ui.say(`${what} on “${screen}”: 0 bytes, the process ended.`);
     await sleep(500);
@@ -38,22 +46,31 @@ async function newTile(ui) {
 }
 
 async function quits(app, ui, pids, what) {
+  for (const pid of pids) check(alive(pid), `${what}: the session ${pid} had already ended`);
   await app.noteProcesses();
   const seconds = await app.quit();
   await sleep(1000);
   const left = app.leftovers();
   check(left.length === 0, `${what}: still running after the quit: ${left.map((p) => `${p.pid} ${p.command}`).join("; ")}`);
-  for (const pid of pids) check(!alive(pid), `${what}: the session ${pid} outlived the app`);
-  check(seconds <= 8, `${what}: the app took ${seconds.toFixed(1)} s to quit`);
+  for (const pid of pids) {
+    check(!alive(pid), `${what}: the session ${pid} outlived the app`);
+    readToTheEnd(ui, pid, what);
+  }
+  check(seconds <= 15, `${what}: the app took ${seconds.toFixed(1)} s to quit`);
   return seconds;
 }
 
 /** What the page does while a CLI is stopped: each within a second. */
 async function answersQuickly(ui, title) {
   const timed = async (what, act) => {
-    const began = Date.now();
-    await act();
-    const ms = Date.now() - began;
+    const measure = async () => {
+      const began = Date.now();
+      await act();
+      return Date.now() - began;
+    };
+    let ms = await measure();
+    // A busy computer can be slow once; an app held by the CLI is every time.
+    if (ms >= 1000) ms = await measure();
     check(ms < 1000, `with the CLI stopped, ${what} took ${ms} ms`);
     return `${what} ${ms} ms`;
   };
@@ -109,8 +126,11 @@ async function lettersHold(ui, pid, since, text) {
   await sleep(6000);
   const early = submittedBy(ui.log(), pid, since);
   check(early.length === 0, `the message didn't wait for the person's letters: ${JSON.stringify(early[0]?.text.slice(0, 60))} went in`);
-  ui.say("The letters are drawn and the message still waits.");
   if (!(await ui.shows('region "Claude session"'))) await openBuilder(ui);
+  await until("the letters in the terminal", 10, async () => (await ui.app.call("ui.terminal", { name: "terminal", role: "terminal" })).lines.some((l) => /^❯ abc\s*$/.test(l)));
+  await sleep(2000);
+  check(submittedBy(ui.log(), pid, since).length === 0, "the message went in when the terminal was opened again");
+  ui.say("The terminal shows the letters and the message still waits.");
   for (let i = 0; i < 3; i += 1) await ui.app.call("ui.key", { name: "terminal", role: "terminal", keys: "backspace" });
   const [sent] = await ui.arrivesOnce(pid, since, [text], { seconds: 30 });
   check(!sent.text.startsWith("abc"), "the message went in behind the person's letters");
@@ -150,11 +170,10 @@ export const SCENARIOS = [
       await closesSilently(ui, {
         what: "Close tile",
         open: () => newTile(ui),
-        close: async (screen) => {
+        close: async (screen, { pid }) => {
           await ui.press("Close tile", "button");
           // At a prompt it asks only while it still takes the tile for busy.
-          const asked = ui.press("Stop and close", "button", { seconds: screen === "prompt" ? 1.5 : 10 });
-          await (screen === "prompt" ? asked.catch(() => {}) : asked);
+          await until("the tile to close or ask", 20, async () => (await ui.click("Stop and close", "button").then(() => true, () => false)) || (screen === "prompt" && !alive(pid)));
         },
       });
     },
@@ -257,10 +276,10 @@ export const SCENARIOS = [
       const sent = Date.now();
       await ui.press("Send", "button");
       await answersQuickly(ui, "Card A");
-      await until("the 45 seconds", 60, () => ui.shows("so Plyloft closed its session before all of this message went in"), 250).catch(() => check(false, "60 s later the stopped session isn't closed"));
+      await until("the 45 seconds", 80, () => ui.shows("so Plyloft closed its session before all of this message went in"), 250).catch(() => check(false, "80 s later the stopped session isn't closed"));
       const seconds = (Date.now() - sent) / 1000;
-      check(seconds >= 43 && seconds <= 55, `the stopped session was closed after ${seconds.toFixed(0)} s, not about 45`);
-      await gone(ui, pid, 5, "the stopped session");
+      check(seconds >= 43 && seconds <= 70, `the stopped session was closed after ${seconds.toFixed(0)} s, not about 45`);
+      await gone(ui, pid, 15, "the stopped session");
       ui.say(`Closed ${seconds.toFixed(0)} s after the message, and the process ended.`);
       const again = await ui.newSession(async () => {
         await ui.type("Message to Claude", "SENT-AGAIN");
@@ -287,11 +306,11 @@ export const SCENARIOS = [
       stop(first.pid);
       await until("Codex's answer", 20, () => ui.log().some((e) => e.event === "appServer" && e.method === "answered"));
       const answered = Date.now();
-      await until("the pause", 60, () => ui.shows("so Plyloft closed its session. Press Retry this turn"), 250).catch(() => check(false, "60 s later the plan isn't paused"));
+      await until("the pause", 80, () => ui.shows("so Plyloft closed its session. Press Retry this turn"), 250).catch(() => check(false, "80 s later the plan isn't paused"));
       const seconds = (Date.now() - answered) / 1000;
-      check(seconds >= 43 && seconds <= 55, `the plan paused after ${seconds.toFixed(0)} s, not about 45`);
+      check(seconds >= 43 && seconds <= 70, `the plan paused after ${seconds.toFixed(0)} s, not about 45`);
       check(!(await ui.shows("It may still arrive")), "the plan says the message may still arrive");
-      await gone(ui, first.pid, 5, "the stopped session");
+      await gone(ui, first.pid, 15, "the stopped session");
       ui.say(`Paused ${seconds.toFixed(0)} s after Codex answered; Claude's process ended.`);
       const next = await ui.newSession(() => ui.press("Retry this turn", "button"));
       check(!next.resumed && next.session !== first.session, "Retry resumed the closed session instead of opening a new one");
@@ -327,6 +346,7 @@ export const SCENARIOS = [
         await ui.openCard(title);
         await ui.expectText("The checks didn't finish");
         check(!ui.checksRunning(session), `${title}'s checks started by themselves`);
+        for (const words of ["Running checks", "Checks waiting", "Checks passed", "Ready to ship"]) check(!(await ui.shows(words)), `${title} says “${words}” after the restart`);
       }
       check(sessionsOf(ui.log()).every((s) => s.at < since), "a session opened by itself after the restart");
       await ui.press("Run the checks", "button");

@@ -24,12 +24,28 @@ done
 
 # 1b. Nothing that builds or bundles a release takes the rehearsal's pretend
 # CLIs (scripts/rehearsal), and the app never names them.
-for f in src-tauri/tauri.conf.json src-tauri/tauri.release.conf.json src-tauri/build.rs scripts/release.sh \
-         scripts/install-local.sh scripts/build-sidecar.sh vite.config.ts .github/workflows/release*.yml; do
+for f in src-tauri/tauri.conf.json src-tauri/tauri.release.conf.json src-tauri/tauri.windows.conf.json \
+         src-tauri/build.rs package.json scripts/release.sh scripts/install-local.sh scripts/install-local-lib.sh \
+         scripts/build-sidecar.sh vite.config.ts .github/workflows/release*.yml; do
   [ -f "$f" ] || continue
   if grep -n "scripts/rehearsal\|pretend-cli\|PLYLOFT_PRETEND" "$f" >/dev/null; then bad "$f mentions the rehearsal"; fi
 done
-if git grep --untracked -q "PLYLOFT_PRETEND\|pretend-cli" -- src src-tauri; then bad "the app names the rehearsal's pretend CLI"; fi
+# A Rust test may run it, from a `*_tests.rs` file named once, in a
+# `#[path]` right under `#[cfg(test)]` or `#[cfg(all(test, …))]`.
+while IFS= read -r f; do
+  m=$(basename "$f")
+  if [ "${m%_tests.rs}" != "$m" ] \
+    && [ "$(grep -rhF "\"$m\"" src-tauri/src --include='*.rs' | wc -l)" -eq 1 ] \
+    && grep -rhF -B1 "#[path = \"$m\"]" src-tauri/src --include='*.rs' | grep -qE '^#\[cfg\((all\()?test[,)]'; then continue; fi
+  bad "$f names the rehearsal's pretend CLI"
+done < <(git grep --untracked -lE "PLYLOFT_PRETEND|pretend-cli" -- src src-tauri || true)
+# Nor any file copied into the bundle, tracked or not.
+for d in src-tauri/resources src-tauri/binaries src-tauri/windows public; do
+  [ -d "$d" ] || continue
+  if [ -n "$(find "$d" -name 'pretend-cli*' -print -quit)" ] || LC_ALL=C grep -raq "PLYLOFT_PRETEND" "$d"; then
+    bad "$d, copied into the bundle, holds the rehearsal's pretend CLI"
+  fi
+done
 
 # 2. The Cargo feature exists, is not a default, and the guards are in place.
 grep -q '^test-bridge = \[\]' src-tauri/Cargo.toml || bad "Cargo.toml: test-bridge feature missing or not empty"
@@ -82,6 +98,17 @@ while IFS= read -r file; do
   case "$file" in src-tauri/src/test_bridge.rs|src-tauri/src/builder_screens_capture.rs) ;; *) bad "builder_screens_capture used in $file" ;; esac
 done < <(git grep --untracked -l "builder_screens_capture::" -- src-tauri/src || true)
 
+# 2d. The trace of what is written into terminals holds what a person typed:
+# its module and both its uses sit directly under the bridge's own gate.
+for pin in 'src-tauri/src/pty_writer.rs:trace::wrote(fd, &buf[..wrote]);' 'src-tauri/src/pty_writer.rs:#[path = "pty_trace.rs"]'; do
+  file="${pin%%:*}"; line="${pin#*:}"
+  prev="$(grep -B1 -F "$line" "$file" | head -1 | sed 's/^[[:space:]]*//')"
+  [ "$prev" = "$capture_gate" ] || bad "$file: '$line' must sit directly under the test-bridge gate"
+done
+while IFS= read -r file; do
+  case "$file" in src-tauri/src/test_bridge.rs|src-tauri/src/pty_writer.rs) ;; *) bad "the terminal trace is used in $file" ;; esac
+done < <(git grep --untracked -lE "pty_trace\.rs|(pty_writer::|[^_a-z])trace::(wrote|armed)" -- src-tauri/src || true)
+
 # 3. The build constant appears only where it is allowed (the ux-audit harness
 #    defines it false so its browser build of the real src/ loads).
 allowed='^(vite\.config\.ts|vitest\.config\.ts|src/vite-env\.d\.ts|src/main\.tsx|src/components/Terminal\.tsx|src/testBridge/|scripts/ux-audit/vite\.harness\.config\.mjs)'
@@ -89,7 +116,7 @@ while IFS= read -r file; do
   [[ "$file" =~ $allowed ]] || bad "__PLY_TEST_BRIDGE__ used in $file"
 done < <(git grep --untracked -l "__PLY_TEST_BRIDGE__" -- ':!docs' ':!scripts/app-tester' || true)
 
-MARKERS='test-bridge://|__plyTestBridge|__plyTestTerminals|bridge\.sock|bridge\.port|com\.mbadv\.ply\.test|capture\.request\.taken|PLYLOFT_PRETEND'
+MARKERS='test-bridge://|__plyTestBridge|__plyTestTerminals|bridge\.sock|bridge\.port|com\.mbadv\.ply\.test|capture\.request\.taken|PLYLOFT_PRETEND|PLY_TEST_PTY_LOG'
 # Launch A2: the Sign-in screen's debug-only skip (account.rs) reads this
 # variable only under debug_assertions; a release binary never names it.
 SIGNIN_SKIP_MARKER='PLYLOFT_DEV_SKIP_SIGNIN'

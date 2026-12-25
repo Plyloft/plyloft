@@ -19,7 +19,7 @@
 //                   then it draws the screen as it was, as a status line does
 //   log.jsonl       what happened: one JSON object a line, `event` one of
 //                   started, screen, received, submitted, enterAtQuestion,
-//                   ended, appServer, notASession
+//                   ended (`signal`: what ended it), appServer, notASession
 //
 // Screens. Free prompt: prompt, working, status (a tall status line that looks
 // like a turn or a menu), plainstatus. Questions, where nothing may arrive:
@@ -205,6 +205,9 @@ function appServer({ log, ms }) {
   process.stdin.on("end", () => { log("ended"); process.exit(0); });
 }
 
+/** How long a session goes on reading once it is told to end. */
+const LAST_READ_MS = 100;
+
 function session({ vendor, args, log, read, ms, env, root }) {
   const parsed = vendor === "claude" ? parseClaudeArgs(args) : { session: "", resumed: false, prompt: "" };
   let transcript = null;
@@ -259,11 +262,20 @@ function session({ vendor, args, log, read, ms, env, root }) {
   look();
   setInterval(look, 60);
   process.stdout.on("resize", draw);
-  const end = () => {
-    process.stdout.write("\x1b[?2004l\r\n");
-    log("ended");
-    process.exit(0);
+  let ending = false;
+  // A hangup is not the last word: what was typed right before it may still be
+  // unread, and is read (and logged) before the end.
+  const end = (signal = null) => {
+    if (ending) return;
+    ending = true;
+    setTimeout(() => {
+      log("ended", { signal });
+      process.exit(0);
+    }, signal ? LAST_READ_MS : 0);
   };
+  for (const signal of ["SIGHUP", "SIGTERM"]) process.on(signal, () => end(signal));
+  // Its terminal may be gone by then.
+  process.stdout.on("error", () => {});
   process.stdin.on("data", (data) => {
     look();
     const text = data.toString("utf8");
@@ -281,7 +293,9 @@ function session({ vendor, args, log, read, ms, env, root }) {
     if (after) setTimeout(show, after); else show();
     return undefined;
   });
-  process.stdin.on("end", end);
+  // The terminal closed: the signal that says why may be a moment behind.
+  process.stdin.on("end", () => setTimeout(end, LAST_READ_MS));
+  process.stdin.on("error", () => setTimeout(end, LAST_READ_MS));
 }
 
 if (basename(process.argv[1] ?? "") === "pretend-cli.mjs") main();

@@ -31,7 +31,7 @@
 # Last, a draft entry for the site's changelog is written from docs/STATUS.md's
 # top entry into $PLY_SITE_REPO (default ~/code/plyloft-site)/src/data/releases.ts
 # and left uncommitted for the owner's review (scripts/site-changelog.mjs). That
-# step never fails the release.
+# step never fails the release. If nobody edits it, the next preflight puts it aside.
 #
 # The contract for this file is scripts/test-release.sh.
 
@@ -424,7 +424,8 @@ if [[ "$PUBLISH_ONLY" == 0 ]]; then
   # --- Staple the ticket so it validates offline -----------------------------
   echo "── Stapling notarization ticket"
   xcrun stapler staple "$DMG"
-  # Staple the .app too, so the updater .tar.gz carries the ticket as well.
+  # Staple the .app here too. Tauri packed the updater .tar.gz before this, so the
+  # app inside it carries no ticket: macOS asks Apple online for that one.
   xcrun stapler staple "$APP" || echo "  (note: .app staple skipped — dmg staple is the one that matters for install)"
 
   # --- Final Gatekeeper assessment -------------------------------------------
@@ -694,6 +695,14 @@ site_changelog() {
     echo "  ▸ Skipped: no site changelog at $SITE_RELEASES (set PLY_SITE_REPO to the site's folder)"
     return 0
   fi
+  # An earlier version's draft that nobody edited doesn't pile up under this one.
+  local aside=0
+  put_aside_site_draft "$SITE_REPO" src/data/releases.ts "$VERSION" || aside=$?
+  if [[ "$aside" == 0 ]]; then
+    echo "  ▸ Put aside the automatic draft of $DRAFT_VERSION, which nobody had edited: $DRAFT_COPY"
+  elif [[ "$aside" == 2 ]]; then
+    echo "  ⚠ The draft of $DRAFT_VERSION stays under this one: git is busy in the site."
+  fi
   status_file="$(mktemp "${TMPDIR:-/tmp}/ply-status.XXXXXX")" || return 1
   if ! git show "$SOURCE_COMMIT:docs/STATUS.md" >"$status_file" 2>/dev/null; then
     rm -f -- "$status_file"
@@ -724,3 +733,6 @@ echo
 echo "Now run release-windows for $TAG (it builds the Windows installer from $TAG"
 echo "in this repo and adds it to the same release):"
 echo "  $WINDOWS_COMMAND"
+echo
+echo "Then check that everything is out (it only reads; now for the Mac, again once Windows is done):"
+echo "  ./scripts/release-verify.sh $VERSION"

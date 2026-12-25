@@ -854,12 +854,26 @@ tools use. The report, `report.md` with a folder of evidence for each scenario
 (the page, the app's log, every byte the pretend CLIs got), goes beside the
 walks' reports, or to `--report <folder>`.
 
-- **Its own home.** The app starts with `env -i` and a `HOME` made for the run
-  under the test profile's `app-tester/rehearsal`, wiped before and after
-  (`--keep` leaves it). The profile, `~/.claude`, `~/.codex`, git, `gh` and the
-  shell's files all resolve in there: the normal test profile, the installed
-  app and the real CLIs' folders are never opened. All of it is on the internal
-  disk, because macOS keeps the test app off an external one.
+- **Its own home.** The app starts with a `HOME` made for the run under the
+  test profile's `app-tester/rehearsal`, wiped before and after (`--keep`
+  leaves it). The profile, `~/.claude`, `~/.codex`, git, `gh` and the shell's
+  files all resolve in there: the installed app's data and the real CLIs'
+  folders are never opened. All of it is on the internal disk, because macOS
+  keeps the test app off an external one.
+- **What isn't its own.** `open --env` adds to the environment macOS gives any
+  app, it doesn't clear it: a variable set with `launchctl setenv` gets in,
+  unless it is one of the run's own. The page's storage (`localStorage`, in
+  `~/Library/WebKit/com.mbadv.ply.test`) is the test app's usual one, not
+  emptied, so choices of earlier walks kept there apply here too. Plyloft may
+  ask macOS whether Claude's sign-in item is in the Keychain; it reads that it
+  is there, never what it holds. And at launch it downloads the public
+  `models.json` from plyloft.com, the one thing it was seen to fetch.
+- **What "0 bytes" rests on.** Two sources. The pretend CLI logs all it reads
+  and, told to end, reads for another 100 ms before it says so: without that
+  last word the scenario fails. And, as a session being closed drops what
+  wasn't read, the app itself traces each write into a terminal
+  (`pty_trace.rs`, dev-only like the bridge). An app built without the trace is
+  refused.
 - **No real CLI.** The program folders hold the pretend ones and the system's
   only, and the app is asked which `claude` and `codex` it found before
   anything is pressed: another answer stops the run. The pretend CLI
