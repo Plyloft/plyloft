@@ -146,7 +146,8 @@ fn what_hides_or_reorders_text_goes_and_the_sheet_says_so() {
         ("\u{2764}\u{fe0f}\u{200d}\u{1f525} 1\u{fe0f}\u{20e3}", "\u{2764}\u{fe0f}\u{200d}\u{1f525} 1\u{fe0f}\u{20e3}"),
         ("\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}", "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}"),
         // More than one spells something out where nobody sees it.
-        ("a\u{fe00}\u{fe01}\u{fe0f}b", "a\u{fe00}b"),
+        ("a\u{fe00}\u{fe01}\u{fe0f}b", "a\u{fe0f}b"),
+        ("a\u{fe03}b\u{fe07}c\u{1bca0}d\u{1bca3}e", "abcde"),
         ("a\u{200c}\u{200d}\u{200c}b", "a\u{200c}b"),
         ("a\u{200d}\u{fe0f}\u{200d}b", "a\u{200d}b"),
         ("a\u{fe0f}\u{200d}\u{fe0f}\u{200d}b", "a\u{fe0f}\u{200d}b"),
@@ -164,6 +165,10 @@ fn what_hides_or_reorders_text_goes_and_the_sheet_says_so() {
     let far = format!("Do it{}and then this", "\n \u{a0}\t\u{3000}\n".repeat(400));
     assert_eq!(visible(&far, true), ("Do it\n\n\nand then this".into(), false));
     assert_eq!(visible("a\n\n\nb\n\nc\n  d", true).0, "a\n\n\nb\n\nc\n  d");
+    // Nor far along a line of blanks that wrap. Code keeps its spaces.
+    let wide = format!("Do it{}and then this", "\u{a0} \u{2003}".repeat(600));
+    assert_eq!(visible(&wide, true), ("Do it  and then this".into(), false));
+    assert_eq!(visible("a\n        b    c\t\td\u{3000}\u{3000}e", true).0, "a\n        b    c\t\td\u{3000}\u{3000}e");
     // Nor in a title.
     assert_eq!(visible(&format!("Fix it{}and that", " \u{2003}".repeat(50)), false).0, "Fix it and that");
     // A title is one line.

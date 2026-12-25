@@ -116,8 +116,8 @@ pub(super) struct Failure {
 /// something else than what they read. A blank glyph hides like the rest.
 fn hides(c: char) -> bool {
     matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'
-        | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{feff}'
-        | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
+        | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0d}' | '\u{feff}'
+        | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
         || (c.is_control() && c != '\n' && c != '\t')
 }
 
@@ -130,12 +130,12 @@ fn seen(text: &str) -> String {
     let (mut selected, mut after) = (true, false);
     for c in text.chars().filter(|c| !hides(*c)) {
         match c {
-            '\u{fe00}'..='\u{fe0f}' if !selected && joiner.is_none() => {
+            '\u{fe0e}' | '\u{fe0f}' if !selected && joiner.is_none() => {
                 out.push(c);
                 selected = true;
             }
             '\u{200c}' | '\u{200d}' if after => joiner = joiner.or(Some(c)),
-            '\u{fe00}'..='\u{fe0f}' | '\u{200c}' | '\u{200d}' => {}
+            '\u{fe0e}' | '\u{fe0f}' | '\u{200c}' | '\u{200d}' => {}
             _ => {
                 after = !c.is_whitespace();
                 selected = !after;
@@ -143,6 +143,24 @@ fn seen(text: &str) -> String {
                 out.push(c);
             }
         }
+    }
+    out
+}
+
+/// A long row of wide blanks wraps into empty lines, so it becomes two
+/// spaces. Plain spaces and tabs stay: they indent code, and don't wrap.
+fn narrow(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut row = String::new();
+    for c in line.chars().map(Some).chain([None]) {
+        if let Some(c) = c.filter(|c| *c != '\n' && c.is_whitespace()) {
+            row.push(c);
+            continue;
+        }
+        let long = !row.is_ascii() && row.chars().count() > 2;
+        out.push_str(if long { "  " } else { &row });
+        row.clear();
+        out.extend(c);
     }
     out
 }
@@ -167,6 +185,7 @@ pub(super) fn visible(text: &str, lines: bool) -> (String, bool) {
     if !lines {
         return (out.split_whitespace().collect::<Vec<_>>().join(" "), cleaned);
     }
+    let out = narrow(&out);
     // An empty stretch would push what follows it out of sight.
     let mut empty = 0;
     let kept = out.trim().split('\n').filter_map(|line| {
