@@ -28,6 +28,7 @@ import {
   type AutoFixPhase,
   type AutoFixSession,
 } from "../lib/prAutoFix";
+import { waitsForMemory } from "./verifyStore";
 import { prFixKinds } from "../lib/prFix";
 import { prFixKey } from "../lib/prFix";
 import { sanitizeForPaste } from "../lib/lineComments";
@@ -193,6 +194,8 @@ async function stopTry(
 
 /** Walk 7: the toasts that say a try starts later ("…once that's settled",
  *  "…once the card is shown"), by card. */
+/** Cards whose checks wait for memory: until when that wait is counted out. */
+const memoryWaits = new Map<string, number>();
 const waitToasts = new Map<string, string>();
 
 /** The switch went off (Undo of Turn on, the card's switch): a toast that
@@ -382,6 +385,14 @@ export async function stepCard(card: KanbanCard, now = Date.now()): Promise<void
       phase = saved;
     }
   }
+  // The hour a fix's checks may take doesn't run while they wait for memory.
+  const waitedFrom = memoryWaits.get(card.id);
+  if (phase?.step === "checking" && waitedFrom != null) {
+    phase = { ...phase, at: phase.at + (now - waitedFrom) };
+    setPhase(card.id, phase);
+  }
+  if (phase?.step === "checking" && waitsForMemory(card)) memoryWaits.set(card.id, now);
+  else memoryWaits.delete(card.id);
   const action = autoFixNext({
     card,
     workspaceDefault: workspaceDefault(card.workspaceId),
@@ -511,5 +522,6 @@ export function resetPrAutoFixForTests(): void {
   settledHeads.clear();
   liveSeen.clear();
   waitToasts.clear();
+  memoryWaits.clear();
   usePrAutoFix.setState({ phases: {}, busySince: {} });
 }

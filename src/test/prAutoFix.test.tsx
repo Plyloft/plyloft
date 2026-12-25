@@ -9,6 +9,7 @@ import { CardShipStep } from "../components/CardShipStep";
 import { CardAutoFixPick, autoFixPickShown } from "../components/CardAutoFixPick";
 import type { BuildDone, KanbanCard, PrFixMessage, PrStatus, PushUpdateResult } from "../ipc";
 import { useKanban } from "../store/kanbanStore";
+import { useVerify } from "../store/verifyStore";
 import { isBuilderObserved, setBuilderObserved, useBuilder } from "../store/builderStore";
 import { builderWatchKey, resetPrAutoFixForTests, sessionOf, startPrAutoFix, stepCard, usePrAutoFix } from "../store/prAutoFixStore";
 import { setPlatformForTests } from "../lib/platform";
@@ -523,6 +524,26 @@ describe("the loop's push and the person's push go once", () => {
     return { c, land: () => waiting.splice(0).forEach((go) => go()) };
   }
   const manualPush = () => pressOnce(prPushPressKey(WS, "card-1"), () => useKanban.getState().pushPrUpdate(WS, "card-1"));
+
+  it("the hour of the checks doesn't run while they wait for memory", async () => {
+    const { c } = setUp();
+    const waiting = { ...c, verifyStatus: "queued" as const, verifyHistory: [] };
+    seed(waiting);
+    const start = Date.now();
+    const minutes = (n: number) => start + n * 60_000;
+    const checksWait = (memory: boolean) =>
+      useVerify.setState({ byKey: { [`${WS}::card-1`]: { state: { kind: "queued", position: 1, memory } } } } as never);
+    checksWait(true);
+    await stepCard(waiting, start);
+    await stepCard(waiting, minutes(50));
+    checksWait(false);
+    await stepCard(waiting, minutes(55));
+    await stepCard(waiting, minutes(110));
+    expect(usePrAutoFix.getState().phases["card-1"]?.step).toBe("checking");
+    await stepCard(waiting, minutes(116));
+    expect(tauri().callsOf("card_pr_auto_fix_stop")).toHaveLength(1);
+    useVerify.setState({ byKey: {} });
+  });
 
   it("the person's push first: the loop's step does nothing, then forgets the try once GitHub has the head", async () => {
     const { c, land } = setUp();

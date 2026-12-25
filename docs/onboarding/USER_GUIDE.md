@@ -2110,7 +2110,7 @@ follow the project you're in, not your first card's.
   **Computer CPU** says where, and how many cards wait. Only these checks are
   counted: what you or an AI start in a terminal never waits.
   When the computer is short of memory, new checks wait until there is room
-  again, 10 minutes at most: the card says **Checks waiting for memory**, and
+  again, or for about 10 minutes: the card says **Checks waiting for memory**, and
   **Start anyway** runs them at once. Checks already running go on.
 - **Connect** opens a canvas over the grid. On Windows it works by copy and
   paste: you copy each message and paste it in the other chat. Automatic

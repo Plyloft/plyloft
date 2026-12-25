@@ -1,7 +1,7 @@
 //! The line and memory: a pretend reader and a clock moved by hand.
 
 use super::*;
-use crate::check_memory::{ALONE, LONGEST};
+use crate::check_memory::{ALONE, APART, LONGEST};
 use crate::memory_facts::MemoryFacts;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
@@ -117,6 +117,28 @@ fn alone_it_waits_a_short_while_and_beside_another_the_longest() {
     line.pass(1);
     held.extend(line.started());
     assert_eq!(names(&held), ["a", "b"], "counted from when memory first held it");
+}
+
+#[test]
+fn those_that_waited_the_longest_start_one_at_a_time() {
+    let line = line(4, None);
+    line.join("a");
+    let mut held = line.started();
+    line.memory(1);
+    for name in ["b", "c", "d"] {
+        line.join(name);
+    }
+    line.pass(LONGEST.as_secs());
+    held.extend(line.started());
+    assert_eq!(names(&held), ["a", "b"]);
+    line.pass(APART.as_secs() - 1);
+    assert!(line.nobody());
+    line.pass(1);
+    held.extend(line.started());
+    assert_eq!(names(&held), ["a", "b", "c"]);
+    line.pass(APART.as_secs());
+    held.extend(line.started());
+    assert_eq!(names(&held), ["a", "b", "c", "d"]);
 }
 
 #[test]

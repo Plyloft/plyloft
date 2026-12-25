@@ -74,6 +74,8 @@ struct State {
     running: Vec<(u64, Check)>,
     closed: bool,
     memory: Memory,
+    /// When one last started for having waited its longest.
+    waited_out: Option<Duration>,
     /// Memory holds somebody, said so or not.
     holds: bool,
     /// A thread looks at memory again (`Watch::every`).
@@ -135,6 +137,7 @@ impl CheckQueue {
             running: Vec::new(),
             closed: false,
             memory: Memory::default(),
+            waited_out: None,
             holds: false,
             looking: false,
         };
@@ -307,12 +310,16 @@ impl CheckQueue {
             return Some(*first);
         }
         let others_run = !s.running.is_empty();
+        let since_last = s.waited_out.map(|last| now.saturating_sub(last));
         for &at in free.iter().take(places) {
             let short = s.memory.is_short();
             let waiter = &mut s.waiting[at];
             let since = *waiter.held_since.get_or_insert(now);
             waiter.held = short;
-            if may_start(s.memory, others_run, now.saturating_sub(since), waiter.anyway) {
+            if may_start(s.memory, others_run, now.saturating_sub(since), since_last, waiter.anyway) {
+                if !waiter.anyway {
+                    s.waited_out = Some(now);
+                }
                 return Some(at);
             }
         }

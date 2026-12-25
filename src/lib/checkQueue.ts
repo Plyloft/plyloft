@@ -8,9 +8,9 @@ export interface CheckQueueStatus {
 }
 
 /** Checks whose turn it is, on a computer short of memory
- *  (`check_memory.rs`: ten minutes is its longest wait). */
+ *  (`check_memory.rs`: its longest wait is ten minutes, a little more for each one that waits). */
 export const MEMORY_WAIT_SENTENCE =
-  "This computer is short of memory. They start by themselves when there's room, or after 10 minutes at most.";
+  "This computer is short of memory. They start by themselves when there's room, or after about 10 minutes.";
 export const START_ANYWAY_LABEL = "Start anyway";
 export const START_ANYWAY_TITLE = "Run this card's checks now. The computer may slow down.";
 
@@ -37,6 +37,13 @@ export function cardChecksChoices(current: number): { value: string; label: stri
   return numbers.map((n) => ({ value: String(n), label: String(n) }));
 }
 
+/** Only those whose turn it is wait for memory. */
+function waitingWords(waiting: number, held: number): string | null {
+  if (waiting === 0) return null;
+  if (held === 0) return `${waiting} waiting`;
+  return held < waiting ? `${waiting} waiting, ${held} for memory` : `${waiting} waiting for memory`;
+}
+
 /** The sidebar's line, or null with nothing running and nobody waiting. */
 export function cardChecksLine(
   status: CheckQueueStatus | null,
@@ -47,7 +54,7 @@ export function cardChecksLine(
   const count = status.running.length;
   return {
     running: count > 1 ? `Card checks in ${count} workspaces` : names.length ? `Card checks in ${names[0]}` : "Card checks",
-    waiting: status.waiting > 0 ? `${status.waiting} waiting${status.held ? " for memory" : ""}` : null,
+    waiting: waitingWords(status.waiting, status.held ?? 0),
     title:
       (names.length > 0 ? `Running now: ${names.join(", ")}. ` : "") +
       (status.held ? "This computer is short of memory, so new checks wait. " : "") +

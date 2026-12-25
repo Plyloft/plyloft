@@ -86,12 +86,14 @@ fn a_shortage_nobody_followed_is_forgotten() {
 #[test]
 fn when_a_check_may_start() {
     let short = Memory::after_a_start(s(0));
-    assert!(may_start(Memory::Enough, true, s(0), false));
-    assert!(may_start(short, true, s(0), true), "the person said so");
-    assert!(!may_start(short, false, ALONE - s(1), false));
-    assert!(may_start(short, false, ALONE, false), "nothing of ours will give memory back");
-    assert!(!may_start(short, true, LONGEST - s(1), false));
-    assert!(may_start(short, true, LONGEST, false));
+    assert!(may_start(Memory::Enough, true, s(0), None, false));
+    assert!(may_start(short, true, s(0), None, true), "the person said so");
+    assert!(!may_start(short, false, ALONE - s(1), None, false));
+    assert!(may_start(short, false, ALONE, None, false), "nothing of ours will give memory back");
+    assert!(!may_start(short, true, LONGEST - s(1), None, false));
+    assert!(may_start(short, true, LONGEST, None, false));
+    assert!(!may_start(short, true, LONGEST, Some(APART - s(1)), false), "one just did");
+    assert!(may_start(short, true, LONGEST, Some(APART), false));
 }
 
 #[cfg(any(target_os = "macos", windows))]

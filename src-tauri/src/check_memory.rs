@@ -28,6 +28,9 @@ const ROW_BROKEN: Duration = Duration::from_secs(15);
 pub const ALONE: Duration = Duration::from_secs(2 * 60);
 /// The longest a check waits for memory, whatever the readings say.
 pub const LONGEST: Duration = Duration::from_secs(10 * 60);
+/// Those that waited their longest don't start together, on a computer still
+/// short of memory: the last of 8 a minute after the first.
+pub const APART: Duration = Duration::from_secs(10);
 
 /// macOS's `kern.memorystatus_vm_pressure_level`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,9 +165,12 @@ impl Memory {
 }
 
 /// Whether a check whose turn it is may start. `waited`: since memory first
-/// held it, whatever happened in between, so the longest wait is a promise.
-pub fn may_start(memory: Memory, others_run: bool, waited: Duration, anyway: bool) -> bool {
-    anyway || memory == Memory::Enough || waited >= if others_run { LONGEST } else { ALONE }
+/// held it, whatever happened in between, so the longest wait is a promise,
+/// give or take [`APART`]; `since_last`: since one last started for having
+/// waited enough.
+pub fn may_start(memory: Memory, others_run: bool, waited: Duration, since_last: Option<Duration>, anyway: bool) -> bool {
+    let longest = if others_run { LONGEST } else { ALONE };
+    anyway || memory == Memory::Enough || (waited >= longest && since_last.is_none_or(|since| since >= APART))
 }
 
 /// How the line reads memory and time; tests hand in their own.
