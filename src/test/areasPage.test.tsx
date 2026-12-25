@@ -459,23 +459,23 @@ describe("Settings › Areas", () => {
     const r = open([APP, SITE]);
     await editArea("Site");
     const files = await textbox("Site: Version files");
-    fireEvent.change(files, { target: { value: "lyrappc-astro/other.json" } });
+    fireEvent.change(files, { target: { value: "site/other.json" } });
     const again = structuredClone(await invoke("workspace_definition_get", { workspaceId: WS }));
     const reads = r.tauri.callsOf("workspace_definition_get").length;
     r.tauri.fixture("workspace_definition_get", again);
     act(() => r.tauri.emit("workspace-definition://edited", WS));
     await waitFor(() => expect(r.tauri.callsOf("workspace_definition_get").length).toBeGreaterThan(reads));
     await act(async () => void (await new Promise((done) => setTimeout(done, 20))));
-    expect((await textbox("Site: Version files")).value).toBe("lyrappc-astro/other.json");
+    expect((await textbox("Site: Version files")).value).toBe("site/other.json");
   });
 
   it("writes the Version files as they are read once the field is left", async () => {
     open([APP, SITE]);
     await editArea("Site");
     const files = await textbox("Site: Version files");
-    fireEvent.change(files, { target: { value: "lyrappc-astro/package.json,main.py ," } });
+    fireEvent.change(files, { target: { value: "site/package.json,main.py ," } });
     fireEvent.blur(files);
-    await waitFor(() => expect(files.value).toBe("lyrappc-astro/package.json, main.py"));
+    await waitFor(() => expect(files.value).toBe("site/package.json, main.py"));
   });
 
   it("with nothing to suggest, says so", async () => {
