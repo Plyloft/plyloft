@@ -10,6 +10,12 @@
 //! (backspaces, Ctrl-U, Ctrl-C) leaves nothing, unless the cursor was moved
 //! first. On a Mac the system also says that a key wasn't read yet, whichever
 //! it is (`PtyInput::typed_unseen`).
+//!
+//! Something drawn isn't yet the letters: a program that starts reading again
+//! may draw its status line first. So whoever looks at the box says what it
+//! holds ([`Typed::looked`]): once typed, text is believed gone only when the
+//! box was seen with it and then empty, when it was sent or deleted, or when
+//! the box stays empty long after ([`Typed::unproven`]).
 
 use std::time::{Duration, Instant};
 
@@ -20,6 +26,12 @@ const DRAWN: Duration = Duration::from_millis(150);
 /// nothing there (Claude's vim mode). Only where the system can say it was
 /// read (`unread`): not on Windows.
 const NOTHING_TO_DRAW: Duration = Duration::from_secs(30);
+/// The box still empty this long after the program read it all and drew
+/// something: a key that put no text there (an answer to a question, a Tab).
+const NOT_IN_THE_BOX: Duration = Duration::from_secs(10);
+/// How long after a key text may still come up in the box because of it: an
+/// Esc brings back the message just sent.
+const TEXT_BACK: Duration = Duration::from_secs(2);
 /// ConPTY repaints by itself after a resize, whatever the program does.
 const REPAINT: Duration = Duration::from_millis(500);
 
@@ -34,6 +46,9 @@ pub(crate) struct Typed {
     moved: bool,
     /// Sent with an Enter: nothing typed after it takes them back.
     entered: bool,
+    /// With that Enter not read apart from the text: the program may have taken
+    /// both as a paste, a line break in its box.
+    block: bool,
     /// The last of them is on its way to the program, or there.
     written: bool,
     /// When something was first drawn since.
@@ -41,6 +56,13 @@ pub(crate) struct Typed {
     /// Since when the system says the program has read everything.
     read: Option<Instant>,
     repaint_until: Option<Instant>,
+    /// The box was seen with the person's text in it, and not empty since.
+    shown: bool,
+    /// The last key, whichever, since the box was seen empty: text that comes
+    /// up there after it is the person's.
+    touched: Option<Instant>,
+    /// How many times something was typed: a look begun before says nothing.
+    times: u64,
 }
 
 /// One thing in what a terminal sends.
@@ -151,17 +173,24 @@ impl Typed {
     /// The person's `data` was taken for the program. True when it changes
     /// what isn't drawn: its write says so ([`Self::writing`]).
     pub(crate) fn typed(&mut self, data: &[u8], now: Instant, unread: Option<usize>) -> bool {
-        if !self.unseen(now, unread) {
+        if self.entered && !self.unseen(now, unread) && !self.unproven(now, unread) {
             self.forget();
         }
+        // What was typed before is read together with an Enter typed now.
+        let mut together = unread.map_or(self.pending() && self.drawn.is_none(), |n| n > 0);
         let mut changed = false;
         for part in parts(data) {
+            self.touched(now);
             match part {
                 Part::Text(n) | Part::Lines(n) => {
                     self.lines |= matches!(part, Part::Lines(_));
+                    together = true;
                     self.chars += n;
                 }
-                Part::Enter if self.pending() => self.entered = true,
+                Part::Enter if self.pending() => {
+                    self.entered = true;
+                    self.block |= together;
+                }
                 Part::Moves => {
                     self.moved |= self.pending();
                     continue;
@@ -184,7 +213,13 @@ impl Typed {
     }
 
     fn forget(&mut self) {
-        *self = Self { repaint_until: self.repaint_until, ..Self::default() };
+        *self = Self { repaint_until: self.repaint_until, shown: self.shown, touched: self.touched, times: self.times, ..Self::default() };
+    }
+
+    /// A key went in, or an Esc of Plyloft's own to stop a turn.
+    pub(crate) fn touched(&mut self, now: Instant) {
+        self.times += 1;
+        self.touched = Some(now);
     }
 
     /// Those bytes start on their way into the terminal.
@@ -219,6 +254,56 @@ impl Typed {
             self.read.get_or_insert(now);
         }
         !(since(self.drawn, DRAWN) || since(self.read, NOTHING_TO_DRAW))
+    }
+
+    /// Drawn after, but nobody has seen it in the box: an empty box may be
+    /// about to show it.
+    pub(crate) fn unproven(&self, now: Instant, unread: Option<usize>) -> bool {
+        // Windows can't say that what was drawn came after the reading.
+        let long = if unread.is_some() { NOT_IN_THE_BOX } else { NOTHING_TO_DRAW };
+        let since = |at: Option<Instant>, long: Duration| at.is_some_and(|at| now.saturating_duration_since(at) >= long);
+        self.pending() && (!self.entered || self.block) && !since(self.drawn, long) && !since(self.read, NOTHING_TO_DRAW)
+    }
+
+    /// How many times something was typed, to give back to [`Self::looked`].
+    pub(crate) fn times(&self) -> u64 {
+        self.times
+    }
+
+    /// The box was read, all typed until `times` drawn as far as
+    /// [`Self::unseen`] says: `text` is what it holds, None when no box that
+    /// waits was there. True when that is all there is to know: false while
+    /// text typed may still come up in it.
+    pub(crate) fn looked(&mut self, text: Option<&str>, times: u64, now: Instant, unread: Option<usize>) -> bool {
+        if times != self.times || self.unseen(now, unread) {
+            return false;
+        }
+        match text {
+            Some("") if self.unproven(now, unread) => return false,
+            Some("") => {
+                self.forget();
+                self.shown = false;
+                self.touched = self.touched.filter(|at| now.saturating_duration_since(*at) < TEXT_BACK);
+            }
+            Some(_) if self.pending() || self.touched.is_some() => {
+                self.forget();
+                self.shown = true;
+            }
+            _ => {}
+        }
+        !self.unproven(now, unread)
+    }
+
+    /// The last look saw text of the person's in the box.
+    pub(crate) fn shown(&self) -> bool {
+        self.shown
+    }
+
+    /// Plyloft's own text goes in, into a box found free: what is there from
+    /// here on isn't the person's.
+    pub(crate) fn own(&mut self) {
+        self.forget();
+        (self.shown, self.touched) = (false, None);
     }
 }
 

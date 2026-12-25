@@ -321,7 +321,7 @@ describe("the quit guard", () => {
         },
       }));
     });
-    expect(await within(sheet).findByText("Nothing is running, so nothing stops.", {}, { timeout: 2_500 })).toBeTruthy();
+    expect(await within(sheet).findByText("No AI work or checks are running. Commands in your terminals will stop.", {}, { timeout: 2_500 })).toBeTruthy();
     expect(within(sheet).queryByText(/is working/)).toBeNull();
     expect(within(sheet).queryByRole("checkbox")).toBeNull();
     // Never by itself: no answer until the press.

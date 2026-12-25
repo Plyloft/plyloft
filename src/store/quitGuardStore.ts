@@ -19,6 +19,7 @@ import {
   isBuilderObserved,
   useBuilder,
 } from "./builderStore";
+import { messagesNow } from "./unsentStore";
 import { useAgents } from "./agentStore";
 import { useKanban } from "./kanbanStore";
 import { useSwarms } from "./swarmStore";
@@ -291,7 +292,15 @@ export function workingNow(now = Date.now(), opts: { unsure?: boolean } = {}): R
 }
 
 export function quitLossNow(opts: { unsure?: boolean } = {}): QuitLoss {
-  return { files: unsavedFiles(), working: workingNow(Date.now(), opts) };
+  return {
+    files: unsavedFiles(),
+    working: workingNow(Date.now(), opts),
+    terminals: Object.values(useTiles.getState().byWorkspace).reduce(
+      (n, w) => n + w.tiles.filter((t) => t.kind === "shell" && t.status === "running" && !t.pendingClose).length,
+      0,
+    ),
+    ...messagesNow(),
+  };
 }
 
 export interface QuitAskState {

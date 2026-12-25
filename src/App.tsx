@@ -66,6 +66,7 @@ import { closeTabAction, saveKeyAction } from "./lib/editorKeys";
 import { useColorScheme } from "./hooks/useColorScheme";
 import { usePageVisible } from "./hooks/usePageVisible";
 import { dismissToast, pushToast } from "./store/toastStore";
+import { sayRecoveredSettings } from "./lib/settingsRecovered";
 import { sayProjectListNotice } from "./lib/unreadableNotices";
 import { releasedByPollerWords } from "./lib/shipDone";
 import { installHeldAfter, useChecksConsent } from "./store/checksConsentStore";
@@ -112,6 +113,9 @@ import { startNotifyTargets } from "./store/notifyTargetOpen";
 import { startSignInReads } from "./store/signInReads";
 import { startPrAutoFix } from "./store/prAutoFixStore";
 import { startFixRound } from "./store/fixRoundStore";
+import { startHeldMessages, unsentRows, useUnsent } from "./store/heldMessages";
+import { startChecksDelivery } from "./store/checksDelivery";
+import { seenBuildersNow, startSessionStates } from "./store/sessionStates";
 import { startPrDraftEarly } from "./store/prDraftEarlyStore";
 import { startSentToGitHub } from "./store/sentToGitHubStore";
 import { cardLiveSourcesNow, checksIn, liveInboxCards } from "./hooks/useCardLive";
@@ -342,6 +346,8 @@ function App() {
     // 1.175.0 (R3): a project list that couldn't be read no longer stops
     // the launch; Plyloft starts with no projects and says so once.
     void sayProjectListNotice();
+    // 1.186.0: and the settings that couldn't be read.
+    void sayRecoveredSettings();
     // Round 4 (T1): and every board whose file couldn't be read, also the
     // board of a project that isn't opened this session.
     void sayUnreadableBoardsAtLaunch();
@@ -368,6 +374,9 @@ function App() {
     // G7: Fix failing checks by itself follows the cards whose switch is on.
     startPrAutoFix();
     startFixRound();
+    startChecksDelivery();
+    startSessionStates();
+    void startHeldMessages();
     startPrDraftEarly();
     startSentToGitHub();
     void startCardGithubWaiting().catch((e) => console.error("startCardGithubWaiting failed:", e));
@@ -1020,7 +1029,7 @@ function App() {
       const now = Date.now();
       const waiting = waitingSessions({
         tilesByWorkspace: useTiles.getState().byWorkspace,
-        builders: useBuilder.getState().byCard,
+        builders: seenBuildersNow(),
         cardTitle: (ws, id) => cardsByWs[ws]?.cards.find((c) => c.id === id)?.title ?? null,
         now,
         trustAsking: useBuilder.getState().trustAsking,
@@ -1074,6 +1083,7 @@ function App() {
       const total = attentionCounts(feed, [
         ...foldWaitingIntoCardRows(waiting, feed, loaded),
         ...currentConnectRows(useConnectAttention.getState().byWorkspace, now),
+        ...unsentRows(useUnsent.getState().list, cardsByWs),
       ]).total;
       // v1.154.1 (walk G1), UX P-F: which Builders wait on their CLI's trust
       // question, Claude's bypass warning or its usage limit.

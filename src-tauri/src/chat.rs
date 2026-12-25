@@ -176,6 +176,20 @@ fn takes_paste(screen: &crate::chat_screen::ChatScreen) -> bool {
     crate::chat_screen::composer_idle(&rows) && crate::typed_box::claude_box_shown(&rows, cfg!(windows))
 }
 
+/// Reads `claude`'s box: whether it takes a paste, and what the person typed
+/// there.
+fn look_at_box(claude: &ClaudeProc) -> (bool, crate::pty_io::BoxLook) {
+    claude.sessions.look(&claude.pty_id, || {
+        let rows = claude.screen.rows();
+        let text = crate::typed_box::claude_box_text(&rows, cfg!(windows));
+        (crate::chat_screen::composer_idle(&rows) && text.is_some(), text)
+    })
+}
+
+/// It was read, and Claude's box hasn't shown it, nor is it known gone.
+const DRAFT_NOT_KNOWN: &str = "Plyloft can't tell yet whether what you typed is still in Claude's box. Try again in a few seconds.";
+/// The message would go out joined to it.
+const DRAFT_IN_TERMINAL: &str = "There is text of yours in Claude's box in the terminal, so nothing was sent. Send it or clear it there, then try again.";
 const NOT_AT_PROMPT: &str = "Claude isn't at its prompt right now (its screen shows something else); nothing was sent. Look at Claude's screen, or try again in a moment.";
 
 /// The bytes that put `message` into a ready Claude composer and submit it:
@@ -1444,12 +1458,18 @@ impl ChatRegistry {
                 self.inner.log_screen("send: may Plyloft paste?", &claude.screen.rows());
                 // Typed in its terminal and not read, or not drawn, yet: this
                 // would land behind it.
-                let unseen = claude.sessions.typed_unseen(&claude.pty_id);
-                if !takes_paste(&claude.screen) {
+                let (free, look) = look_at_box(claude);
+                if !free {
                     return Err(NOT_AT_PROMPT.into());
                 }
-                if unseen || claude.sessions.busy(&claude.pty_id) {
+                if look.unproven {
+                    return Err(DRAFT_NOT_KNOWN.into());
+                }
+                if !look.known() || claude.sessions.busy(&claude.pty_id) {
                     return Err(crate::pty_io::PTY_BUSY.into());
+                }
+                if look.typed {
+                    return Err(DRAFT_IN_TERMINAL.into());
                 }
                 Some((claude.sessions.clone(), claude.pty_id.clone(), claude.screen.clone()))
             }
@@ -1984,9 +2004,9 @@ impl ChatRegistry {
                 if improve_lane {
                     "Claude no longer has this session's earlier messages, so it starts a new session."
                 } else if left_behind {
-                    "Claude starts a new session, because the one before may not have taken the last message; Plyloft sends it the plan so far."
+                    "Claude starts a new session, because the one before may not have taken the last message; Plyloft sends it your request and where the plan stands."
                 } else if plan_lane {
-                    "Claude no longer has this session's earlier messages (its own record of them is gone), so it starts a new session; Plyloft sends it the plan so far."
+                    "Claude no longer has this session's earlier messages (its own record of them is gone), so it starts a new session; Plyloft sends it your request and where the plan stands."
                 } else {
                     "Claude no longer has this chat's earlier messages (its own record of them is gone), so it starts afresh; they are still shown here."
                 },
@@ -2740,9 +2760,12 @@ impl Inner {
             // nothing the chat asks the person to answer there: the message
             // counts as not taken, and the chat says so below.
             let waits = read.stop.is_none() && read.exited.is_none() && !read.turn_open;
-            // Nor is it known while something typed there isn't drawn.
-            let unseen = matches!(&slot.proc, Some(Proc::Claude(claude)) if claude.sessions.typed_unseen(&claude.pty_id));
-            let shown = read.composer_idle && read.box_shown && !unseen;
+            // Nor is it free while something typed there is in it, or not drawn.
+            let typed = matches!(&slot.proc, Some(Proc::Claude(claude)) if {
+                let look = look_at_box(claude).1;
+                !look.known() || look.typed
+            });
+            let shown = read.composer_idle && read.box_shown && !typed;
             if waits && !shown && read.attention.is_none() && read.quiet_for >= self.limits.echo_timeout {
                 if let Some((_, id)) = slot.held.take() {
                     for pending in slot.pending.iter_mut().filter(|p| p.id == id) {
@@ -3260,10 +3283,10 @@ impl Inner {
     fn codex_thread_ready(&self, slot: &mut Slot, thread: String, fresh: bool, changed: &mut Vec<ChatMessage>) -> Option<Proc> {
         let config = self.config_dir.clone();
         // A session that had an earlier thread and got a new one came back
-        // without its context.
+        // without its context, whatever id Codex gives it.
         let mut lost_context = false;
         if let Some(conversation) = slot.conversation(&config, ChatVendor::Codex) {
-            lost_context = conversation.session_id.as_deref().is_some_and(|before| before != thread);
+            lost_context = conversation.session_id.as_deref().is_some_and(|before| fresh || before != thread);
             if fresh || conversation.session_id.as_deref() != Some(thread.as_str()) {
                 conversation.begin_session();
             }

@@ -4495,6 +4495,11 @@ h3.ux-card-field-label {
   width: 100%;
   margin: 0;
 }
+.ux-unsent-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(84px, auto));
+  gap: var(--space-xs);
+}
 .ux-card-session-note {
   display: flex;
   flex-wrap: wrap;

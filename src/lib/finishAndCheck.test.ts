@@ -71,6 +71,12 @@ assert.equal(earlyFinishSheet({ ...base, lastOutputAt: NOW - 30_000, promptBoxId
 assert.equal(earlyFinishSheet({ ...base, lastOutputAt: NOW - 30_000, promptBoxIdle: true }, NOW), null);
 // No session attached here: nothing to ask about.
 assert.equal(earlyFinishSheet(null, NOW), null);
+// 1.186.0: its turn is over; a draft or a redraw at its prompt is no work.
+assert.equal(earlyFinishSheet({ ...base, lastOutputAt: NOW - 500, promptBoxIdle: false, turnIdle: true }, NOW, false, true), null);
+assert.equal(
+  earlyFinishSheet({ ...base, lastOutputAt: NOW - 500, promptBoxIdle: true, questionInView: true }, NOW, false, true)?.title,
+  "Claude asked you something. Finish anyway?",
+);
 
 console.log("finishAndCheck: ok");
 

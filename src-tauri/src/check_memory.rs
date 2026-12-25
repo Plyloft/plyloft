@@ -192,7 +192,7 @@ impl Watch {
 fn read() -> Option<(MemoryFacts, Option<Pressure>)> {
     let facts = memory_facts::read()?;
     #[cfg(debug_assertions)]
-    if let Some(pretend) = std::env::var_os("PLYLOFT_PRETEND_MEMORY") {
+    if let Some(pretend) = std::env::var_os("PLYLOFT_TEST_MEMORY") {
         return Some(pretended(facts, std::path::Path::new(&pretend)));
     }
     Some((facts, memory_facts::pressure()))

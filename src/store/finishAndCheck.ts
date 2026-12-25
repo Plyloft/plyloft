@@ -1,6 +1,18 @@
 import { builderResumedIdle, useBuilder } from "./builderStore";
 import { confirmSheet } from "./confirmStore";
-import { earlyFinishSheet } from "../lib/finishAndCheck";
+import { earlyFinishSheet, type EarlyFinishSheet } from "../lib/finishAndCheck";
+import { typingAtPrompt } from "../lib/sessionActor";
+import { seenBuildersNow } from "./sessionStates";
+
+/** `earlyFinishSheet` on what is known of the session now: with its card
+ *  closed, what the backend reads of its screen. */
+export function finishSheetNow(key: string): EarlyFinishSheet | null {
+  const { byCard, sentAt, submittedAt } = useBuilder.getState();
+  const rt = seenBuildersNow()[key] ?? byCard[key];
+  if (!rt) return null;
+  const over = typingAtPrompt({ ...rt, promptBoxIdle: true }, sentAt[key], submittedAt[key]);
+  return earlyFinishSheet(rt, Date.now(), builderResumedIdle(key), over);
+}
 
 /**
  * UX P1 point 3 (P-B): the one Finish and check press — the session's
@@ -25,7 +37,7 @@ export async function finishAndCheck(
     asked?: boolean;
   } = {},
 ): Promise<boolean> {
-  const sheet = options.asked ? null : earlyFinishSheet(useBuilder.getState().byCard[cardId], Date.now(), builderResumedIdle(cardId));
+  const sheet = options.asked ? null : finishSheetNow(cardId);
   if (sheet && !(await confirmSheet(sheet))) return false;
   const builder = useBuilder.getState();
   if (options.withoutReview) builder.setSkipReviewPref(cardId, true);

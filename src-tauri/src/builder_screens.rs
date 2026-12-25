@@ -58,6 +58,9 @@ struct Grid {
     /// is judged on, so an animated composer never counts.
     content: Vec<String>,
     content_changed_at: Option<i64>,
+    /// The read before the last one that found the content different: it
+    /// changed after that. A gap alone never moves it.
+    changed_after: Option<i64>,
     /// When it was last read: a read after a long gap (the computer slept)
     /// counts as a change ([`READ_GAP_FRESH_MS`]).
     read_at: Option<i64>,
@@ -87,6 +90,8 @@ pub(crate) struct Frame {
     /// When the rows above the composer last changed (this read's `now` when
     /// they changed now, or on a first read).
     pub content_changed_at: Option<i64>,
+    /// The read after which they were seen to change ([`Grid::changed_after`]).
+    pub content_changed_after: Option<i64>,
 }
 
 /// Each session's grid, by PTY id (a session's key can move, its PTY not).
@@ -110,6 +115,9 @@ pub struct SessionScreen {
     /// When the rows above its composer last changed (ms), as seen by the
     /// reads; a first read counts as a change then. None for an ended one.
     pub content_changed_at: Option<i64>,
+    /// 1.186.0: the read after which that content was really seen to change
+    /// (never a first read, nor one after a long gap). None: not seen yet.
+    pub content_changed_after: Option<i64>,
 }
 
 impl ScreenGrids {
@@ -130,6 +138,7 @@ impl ScreenGrids {
             fed: 0,
             content: Vec::new(),
             content_changed_at: None,
+            changed_after: None,
             read_at: None,
         });
         if size.is_some() && grid.parser.screen().size() != (rows, cols) {
@@ -151,12 +160,15 @@ impl ScreenGrids {
         let (cursor, cursor_hidden, alternate_screen) = (screen.cursor_position(), screen.hide_cursor(), screen.alternate_screen());
         let content = crate::builder_screen_judge::content_rows(&source.vendor, &rows);
         let after_a_gap = grid.read_at.is_some_and(|at| now - at > READ_GAP_FRESH_MS);
-        grid.read_at = Some(now);
+        let read_before = grid.read_at.replace(now);
+        if read_before.is_some() && grid.content != content {
+            grid.changed_after = read_before;
+        }
         if grid.content_changed_at.is_none() || after_a_gap || grid.content != content {
             grid.content = content.to_vec();
             grid.content_changed_at = Some(now);
         }
-        Frame { rows, size, cursor, cursor_hidden, alternate_screen, content_changed_at: grid.content_changed_at }
+        Frame { rows, size, cursor, cursor_hidden, alternate_screen, content_changed_at: grid.content_changed_at, content_changed_after: grid.changed_after }
     }
 
     /// 1.184.2 (`builder_box.rs`): every row of `source`'s screen now, the
@@ -205,11 +217,11 @@ pub(crate) fn read_screens(
         .iter()
         .map(|s| {
             let exited = exited(&s.pty_id);
-            let (rows, content_changed_at) = if exited {
-                (Vec::new(), None)
+            let (rows, content_changed_at, content_changed_after) = if exited {
+                (Vec::new(), None, None)
             } else {
                 let frame = grids.frame(s, size(&s.pty_id), now);
-                (settled_tail(frame.rows, SENT_ROWS), frame.content_changed_at)
+                (settled_tail(frame.rows, SENT_ROWS), frame.content_changed_at, frame.content_changed_after)
             };
             SessionScreen {
                 key: s.key.clone(),
@@ -218,6 +230,7 @@ pub(crate) fn read_screens(
                 exited,
                 rows,
                 content_changed_at,
+                content_changed_after,
             }
         })
         .collect();
@@ -284,6 +297,11 @@ mod tests {
         let second = read_screens(&grids, &[source("c1", "p1", &capture, 9)], |_| Some((10, 60)), |_| false, 2_000);
         assert_eq!(second[0].rows, vec!["", "", "›·    .   ·"]);
         assert_eq!(second[0].content_changed_at, Some(2_000), "the status row went: the content changed");
+        // 1.186.0: seen to change after the first read; a gap alone changes nothing.
+        assert_eq!((first[0].content_changed_after, second[0].content_changed_after), (None, Some(1_000)));
+        let woke = read_screens(&grids, &[source("c1", "p1", &capture, 9)], |_| Some((10, 60)), |_| false, 2_000 + READ_GAP_FRESH_MS + 1);
+        assert_eq!(woke[0].content_changed_at, Some(2_000 + READ_GAP_FRESH_MS + 1));
+        assert_eq!(woke[0].content_changed_after, Some(1_000));
         // Fed only what is new: a fresh grid fed it all draws the same.
         let fresh = read_screens(&ScreenGrids::default(), &[source("c1", "p1", &capture, 9)], |_| Some((10, 60)), |_| false, 2_000);
         assert_eq!(fresh[0].rows, second[0].rows);
@@ -381,6 +399,7 @@ mod tests {
                     exited: false,
                     rows: vec!["anything".into()],
                     content_changed_at: Some(9),
+                    content_changed_after: None,
                 },
                 SessionScreen {
                     key: "c2".into(),
@@ -389,6 +408,7 @@ mod tests {
                     exited: true,
                     rows: vec![],
                     content_changed_at: None,
+                    content_changed_after: None,
                 },
             ]
         );

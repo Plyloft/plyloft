@@ -155,5 +155,6 @@ export function mayEnterAfterPaste(screen: readonly string[], text: string): boo
 export function rowHoldsCommand(tail: string, command: string): boolean {
   const rows = settledTail(tail.split("\n"), 40);
   if (endsOnKeyHint(rows)) return false;
-  return rows.some((r) => /^[\s│|]*[>❯›]\s/.test(r) && r.includes(command));
+  // At the box's start: behind other text it is no command.
+  return rows.some((r) => /^[\s│|]*[>❯›]\s/.test(r) && r.replace(/^[\s│|]*[>❯›]\s+/, "").startsWith(command));
 }

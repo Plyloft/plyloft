@@ -158,14 +158,14 @@ export function summarizeWaits(waits: ExchangeWait[], now: number) {
 
 // State updates are versioned, so polling Connect alone cannot advance the
 // clock on an unchanged request. Sample the wall clock while any is open.
-export function useConnectClock(active: boolean) {
+export function useConnectClock(active: boolean, every = 1000) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!active) return;
     setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    const timer = setInterval(() => setNow(Date.now()), every);
     return () => clearInterval(timer);
-  }, [active]);
+  }, [active, every]);
   return now;
 }
 

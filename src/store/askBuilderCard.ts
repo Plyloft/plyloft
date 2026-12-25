@@ -8,6 +8,7 @@
  */
 import type { KanbanCard } from "../ipc";
 import { useBuilder } from "./builderStore";
+import { insteadOfChecksResult } from "./checksDelivery";
 import { openCenterMode } from "./uiStore";
 import { useVerify } from "./verifyStore";
 import { pushToast } from "./toastStore";
@@ -25,12 +26,16 @@ export async function askBuilderToFixChecks(card: KanbanCard): Promise<ChangesOu
   const failed = failingSteps(card, liveSteps);
   const last = card.verifyHistory?.[card.verifyHistory.length - 1] ?? null;
   const summary = live?.state.kind === "failed" ? live.state.reason : (last?.summary ?? null);
-  return useBuilder.getState().askBuilder(card.workspaceId, card.id, checksFixMessage(failed, summary), {
-    next: CHANGES_NEXT,
-    sentBody: "The failing checks are in its session. When it says it's done, press Finish and check.",
-    markSent: true,
-    key: "checks-fix",
-  });
+  // 1.186.0: the same result, in the person's own press: it goes in once.
+  return insteadOfChecksResult(card, () =>
+    useBuilder.getState().askBuilder(card.workspaceId, card.id, checksFixMessage(failed, summary), {
+      next: CHANGES_NEXT,
+      sentBody: "The failing checks are in its session. When it says it's done, press Finish and check.",
+      markSent: true,
+      key: "checks-fix",
+      run: last?.verifyRunId,
+    }),
+  );
 }
 
 /** Ask the card's Builder to commit the project folder's own changes there,

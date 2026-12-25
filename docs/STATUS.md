@@ -9,6 +9,37 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
+## Unreleased — What each session is doing, true with its card closed too
+
+**State.** In preparation, not released. For Mac and Windows.
+
+**Why.** Plyloft followed a Builder through its card's page. With the card closed, the sidebar kept its last word, a question wasn't told, and the result of the checks could never reach the Builder. A quit dropped the messages that were waiting, and one value Plyloft couldn't read in its settings reset all of them.
+
+**What.**
+- **Sidebar, Inbox and notifications** say what a Builder is doing with its card closed, or never opened: a question at once, your turn only when its turn is proven over. When Plyloft can't tell, it says "session open", never "working".
+- **The checks' result** goes to the Builder once, whichever page is open. A result left over from before a restart, or from a session that ended, is shown on the card with **Send**, **Copy** and **Discard**.
+- **Messages that wait** for a Builder's prompt show beside its session in the sidebar, survive a quit, a crash and the end of their session, and are then on the card and in the Inbox, also for projects not opened yet. Only a press sends them. When Plyloft had started to type one, it says that it may have arrived. The sheets before quitting and before closing a session say how many there are.
+- **Copied findings** of the Reviewer aren't sent as well after a restart.
+- **Settings.** A value Plyloft can't read goes back to its default alone; the others stay, the file is kept, and Plyloft says which it was.
+- **True words.** Finish and check no longer says "still working" of a session whose turn is over. The quit sheet no longer says that nothing stops with a terminal open. Checks that wait and checks that run each count their own time.
+- **Codex on Windows.** **Sign in** in Diagnostics runs `codex.cmd login` when Codex was installed with npm: PowerShell refused `codex login`. The same for Claude, and for updates through npm.
+- **A Claude chat just opened** no longer says Working while its welcome screen moves.
+
+**Known limits.** With a card closed, a turn that ends without Claude's or Codex's own closing line reads "session open". A message over 256 KB isn't kept across a quit: Plyloft says so while it waits. Checks stopped by a quit count as not run. When Plyloft closed just after it told a Builder the checks' result, the card can only say that the Builder may have been told. The welcome screen was tested on an imitation, not on a recording of Claude 2.1.358.
+
+**Verification.** Automated checks. The walkthrough in the app and on Windows is still to do.
+
+## Unreleased — A rehearsal of the riskiest moments, before every release
+
+**State.** In preparation, not released. Nothing changes in the app itself.
+
+**Why.** Walks by hand with a pretend Claude and Codex found defects that the automated tests missed: words typed into a question, messages out of order, a result that never arrived.
+
+**What.**
+- **One command** (`scripts/rehearsal/run.mjs`) repeats those walks on a Mac in about 10 minutes, with a pretend Claude and Codex: no AI, no GitHub, no plan used. It says what held and what didn't, with the evidence ([design](app-tester/DESIGN.md), "The rehearsal").
+
+**Known limits.** Mac only. It doesn't prove that the real Claude and Codex still draw the screens the pretend ones draw.
+
 ## Unreleased — New card checks wait when memory is short
 
 **State.** In preparation, not released.
@@ -28,6 +59,31 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 **Known limits.** Only the checks Plyloft runs on a card wait: what you or an AI start in a terminal doesn't. A check that starts with enough memory can still fill it. For a few seconds a new card has no issue number yet. If somebody changes a new issue's title or text on GitHub before the card finds it again after a crash, the card doesn't know it, and a second issue can still be made.
 
 **Verification.** Automated checks, with a pretend memory reader and a pretend GitHub that answers slowly. Not walked in the app yet, nor on Windows.
+## Unreleased — Releases need less checking by hand
+
+**State.** In preparation, not released. Only the release scripts change, not the app.
+
+**What.**
+- **The leftover draft.** The changelog draft that `release.sh` leaves in the site no longer stops the next release: when nobody edited it, the preflight puts it aside and says where the copy is. An edited one still stops the release.
+- **After a release.** `./scripts/release-verify.sh` says, line by line, whether the Mac and Windows files are out, signed and offered to the installed apps. It only reads.
+- **This page.** The check after a release gives the line to write here, and the next preflight names a version that is out and still says it isn't.
+
+**Known limits.** The Mac app inside the automatic update carries no notarisation ticket of its own, because the update is packed before the ticket is attached: macOS asks Apple online. The installer carries it.
+## Unreleased — A team that starts in one place and shows its work
+
+**State.** In preparation, not released. Mac only, like the orchestrator.
+
+**What.**
+- **Start.** One tick for each chat that takes tasks. The orchestrator's details then hold both messages, the same tasks message for every chat, and say who is listening. Plyloft can open the chats that aren't listening yet side by side. You still send every message.
+- **Team.** A new view in Connect shows each chat's task, its state and since when, with what waits for you on top.
+- **Beside a report,** Plyloft says what it read by itself in the chat's folder: branch, commit, files changed since the chat got the task, and which other chats use the same folder. A chat that says it is done while no change was seen is easy to spot. The orchestrator can read the same facts.
+- **Inbox.** A task reported completed or blocked, or declined, waits there until you open it.
+- **Cards for the Board.** The orchestrator can propose up to 10 cards. You read them, change them, and only your press on Create makes them. Nothing starts. It can then read how those cards are going, and no others. On a GitHub board the sheet names the repository and who can read the issues, and creates nothing if the board changed since it opened. If the chat goes before you decide, the Inbox and Connect say so.
+- **Continue on.** One press brings back the links, the role and who takes tasks. Earlier tasks and delegations stay closed.
+
+**Known limits.** Plyloft reads only the folder the chat was opened in, without the files git ignores. It can't say who changed a file, and it doesn't see that you edited one yourself. Which reports you opened is forgotten when Plyloft quits, like the reports. A proposal of cards, and which cards came from it, are forgotten too: the cards stay.
+
+**Verification.** Automated checks only. Not walked yet.
 
 ## Unreleased — One stuck terminal no longer stops the others
 
@@ -38,20 +94,20 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 **What.**
 - **Typing** in a terminal whose program isn't reading waits for that program alone. The other terminals, the window and quitting go on.
 - **Too much waiting.** Once 1 MB waits for one terminal, Plyloft says that it didn't keep what you typed next, instead of keeping half of it. What you type after that on the same line isn't kept either, up to Enter.
-- **Messages from Plyloft**, such as an answer passed on by Compare or a note to a Builder, aren't written into a terminal that still has something waiting. Nor after something you typed that its program hasn't read or shown yet, Up arrow and Tab included: a stopped Builder looked like an empty prompt, and the message went out joined to your letters. The card says that the message is waiting, and it goes once your text was shown and then sent or cleared.
+- **Messages from Plyloft**, such as an answer passed on by Compare or a note to a Builder, aren't written into a terminal that still has something waiting. Nor after something you typed that its program hasn't read or shown yet, Up arrow and Tab included: a stopped Builder looked like an empty prompt, and the message went out joined to your letters. The card says that the message is waiting, and it goes once your text was shown and then sent or cleared, not as soon as the program draws something again. Text of yours in Claude's terminal also stops a message from a card's chat, which used to go out joined to it.
 - **Closing** a terminal, or quitting, drops what still waits for it: a program that takes its time to end receives nothing more, not even what the system already held for it on a Mac.
 - **Card chats.** If Claude stops reading before a whole message went in, Plyloft closes that session after 45 seconds, so the message can't arrive late, and asks you to send it again. A short message that Claude hasn't taken by then may still arrive: the chat says so under it.
-- **Plan with two AIs.** When Claude doesn't take a message in 45 seconds, Plyloft always closes that session. *Retry this turn* starts a new one and gives it the plan so far, so Claude never gets the message twice. The same holds when you quit before Claude, or Codex, took it.
+- **Plan with two AIs.** When Claude doesn't take a message in 45 seconds, Plyloft always closes that session. *Retry this turn* starts a new one and gives it your request, the latest plan and the latest critique, so Claude never gets the message twice. The same holds when you quit before Claude, or Codex, took it. A Codex that starts a new conversation always gets the same, and the plan says so.
 - **Text size.** Going back to a workspace, a terminal keeps its number of columns, so its program doesn't redraw twice, and letters no longer come back twice as wide for a moment.
 - **Working** in a tile's header no longer starts over when Compare is switched off just before you send to Codex.
 
-**Known limits.** Text can be 2 to 4% wider for up to a few tenths of a second when you come back to a workspace. After a refusal, a second Enter sends what was in the box before. A Codex chat whose program stays open but stops reading still waits until you close it. Codex can say *Working · 0s* for a moment when you empty its box or close its Recap. A terminal whose program reads whole lines can hold up what you type there for longer, never the other terminals. Zooming the window can still leave pieces of an earlier screen in Claude's scrollback. On Windows, a key that changes nothing on screen can keep a message waiting until the session shows something else. Not walked on Windows.
+**Known limits.** Text can be 2 to 4% wider for up to a few tenths of a second when you come back to a workspace. After a refusal, a second Enter sends what was in the box before. A Codex chat whose program stays open but stops reading still waits until you close it. Codex can say *Working · 0s* for a moment when you empty its box or close its Recap. A terminal whose program reads whole lines can hold up what you type there for longer, never the other terminals. Zooming the window can still leave pieces of an earlier screen in Claude's scrollback. On Windows, a key that changes nothing on screen can keep a message waiting until the session shows something else. After a key that puts no text in the box, such as a Tab or the number that answers a question, a message for a Builder can wait 10 seconds longer (30 on Windows); a card's chat, Compare and a tile's new name don't write in that time, and the chat asks you to try again. Not walked on Windows.
 
 **Verification.** Automated checks, and a walkthrough on a Mac on 2026-12-25 with a program that stops reading: the window kept answering and Cmd-Q took 0.2 seconds. A second one, with the orchestrator and the line for card checks joined in, passed 15 steps of 17; what it found about the words of a late message is fixed. A third walked closing with text still waiting and the new session of *Retry this turn*, and found the message joined to letters a stopped Builder hadn't shown. That fix is covered by automated checks only.
 
 ## v1.185.0 — An orchestrator for your chats, and card checks that wait their turn
 
-**State.** In preparation, not released. For Mac and Windows.
+**State.** Released on 2026-12-25 for Mac and Windows. Both automatic update channels carry it.
 
 **What.**
 - **Orchestrator.** On Mac, choose one chat in Connect that gives tasks to the others and collects their reports.

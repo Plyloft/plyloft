@@ -28,6 +28,7 @@ import { trustWords, type TrustAsking } from "./trustQuestion.ts";
 import { sessionBlockWords, type SessionBlocks } from "./sessionBlock.ts";
 import { typingAtPrompt } from "./sessionActor.ts";
 import { intakeStoppedWords, type StoppedIntake } from "./intakeStopped.ts";
+import { unsentInboxWords } from "./heldOrigins.ts";
 import { planInboxWords } from "./planExchangeView.ts";
 import { tileHeaderStatusFor, type Readiness } from "./tileHeaderStatus.ts";
 import { SESSION_WORDS } from "./deliveryWords.ts";
@@ -51,7 +52,13 @@ export type WaitingSession = {
   /** v1.154.1 (walk G1): it waits on its CLI's folder-trust question.
    *  N14 walk F14: `intake-stopped` — the card's intake conversation ended
    *  while the card still plans; the card offers Plan again and Cancel. */
-  question?: "trust" | "intake-stopped" | "plan" | "bypass" | "usage-limit";
+  question?: "trust" | "intake-stopped" | "plan" | "bypass" | "usage-limit" | "unsent";
+  /** 1.186.0: how many of Plyloft's messages weren't sent (`"unsent"`). */
+  unsent?: number;
+  /** Plyloft had started to type one of them: it may be there. */
+  unsentMaybe?: boolean;
+  /** That message, by id, when its card isn't on the board: read from here. */
+  lost?: string;
   /** UX P-F: a usage limit's reset time as Claude wrote it (`question:
    *  "usage-limit"`). */
   resetsAt?: string | null;
@@ -439,6 +446,7 @@ export function waitingWords(
   limitAccountName: string | null = null,
 ): { title: string; detail: string } {
   if (s.connect) return { title: "Connect · " + s.connect.label, detail: s.where };
+  if (s.question === "unsent") return unsentInboxWords(s.unsent ?? 1, s.lost ? null : s.where, s.unsentMaybe);
   const tile = s.target.kind === "tile";
   if (s.question === "usage-limit" && s.agent === "Claude" && limitAccountName) {
     return { title: inboxLimitWords(limitAccountName, s.resetsAt), detail: `In “${s.where}”` };

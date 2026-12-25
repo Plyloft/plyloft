@@ -1404,7 +1404,12 @@ impl PtyRegistry {
         let _ = self.gate.set(gate);
     }
 
+    pub(crate) fn follow_cards(&self, read: crate::connect::proposals::ReadCards) {
+        self.connect.follow_cards(read);
+    }
+
     pub fn set_coordination(&self, registry: crate::coordination::CoordinationRegistry) {
+        self.connect.follow_folders(registry.clone());
         let _ = self.coordination.set(registry);
     }
 
@@ -1721,11 +1726,9 @@ impl PtyRegistry {
         self.sessions_handle().typed_unseen(id)
     }
 
-    /// What isn't known of `id`'s box: (text typed there isn't drawn yet, its
-    /// program hasn't read something). Asked before the screen is read.
-    pub(crate) fn box_unknown(&self, id: &str) -> (bool, bool) {
-        let input = self.sessions.lock().get(id).map(|session| session.writer.input());
-        input.map_or((false, false), |input| (input.text_unseen(), input.has_unread()))
+    /// [`PtySessions::look`].
+    pub(crate) fn look<T>(&self, id: &str, read: impl FnOnce() -> (T, Option<String>)) -> (T, crate::pty_io::BoxLook) {
+        self.sessions_handle().look(id, read)
     }
 
     /// Plyloft's own bytes into `id`: refused ([`crate::pty_io::PTY_BUSY`],
@@ -3343,6 +3346,15 @@ impl PtySessions {
     pub(crate) fn typed_unseen(&self, id: &str) -> bool {
         let input = self.0.lock().get(id).map(|session| session.writer.input());
         input.is_some_and(|input| input.typed_unseen())
+    }
+
+    /// Reads `id`'s box ([`crate::pty_io::PtyInput::look`]).
+    pub(crate) fn look<T>(&self, id: &str, read: impl FnOnce() -> (T, Option<String>)) -> (T, crate::pty_io::BoxLook) {
+        let input = self.0.lock().get(id).map(|session| session.writer.input());
+        match input {
+            Some(input) => input.look(read),
+            None => (read().0, Default::default()),
+        }
     }
 
     /// Plyloft's own `data`, handed over whole or refused, as
@@ -5415,3 +5427,7 @@ mod tests {
         run_reader_loop(std::io::Cursor::new(input), tx, None, None, None); // must return
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "pty_letters_tests.rs"]
+mod letters_tests;

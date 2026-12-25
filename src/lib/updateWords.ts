@@ -36,7 +36,7 @@ function listed(parts: string[]): string {
  * `working`: work in flight now (`workingNow`). `open`: everything alive
  * (`runningCounts` over every tile and Builder session).
  */
-export function updateConfirmBody(working: RunningCounts, open: RunningCounts): string {
+export function updateConfirmBody(working: RunningCounts, open: RunningCounts, held: string | null = null): string {
   const parts = ["Installing quits Plyloft and opens the new version."];
   const busy = workingTotal(working) > 0 ? workingLine(working) : null;
   if (busy) {
@@ -58,6 +58,7 @@ export function updateConfirmBody(working: RunningCounts, open: RunningCounts): 
   if (open.sessions > 0 || working.sessions > 0) {
     parts.push("Claude and Codex keep their conversations, and each card offers Resume.");
   }
+  if (held) parts.push(held);
   if (!busy && closing.length === 0) parts.push(NOTHING_STOPS);
   return parts.join(" ");
 }

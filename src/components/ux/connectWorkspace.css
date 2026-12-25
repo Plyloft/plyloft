@@ -44,6 +44,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.ux-connect-focus-count {
+  color: var(--muted);
+}
 .ux-connect-warning {
   background: var(--selected);
 }

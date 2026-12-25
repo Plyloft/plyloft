@@ -116,6 +116,28 @@ struct Input {
     master: OnceLock<Weak<Master>>,
 }
 
+/// What a look at a session's box ([`PtyInput::look`]) says beside its screen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BoxLook {
+    /// Text the person typed isn't in the box yet, as far as anyone can say:
+    /// an empty box isn't free.
+    pub unseen: bool,
+    /// The program hasn't read something yet.
+    pub unread: bool,
+    /// Why it is `unseen`: read and something drawn, but not seen in the box
+    /// ([`Typed::unproven`]).
+    pub unproven: bool,
+    /// The text in the box is the person's.
+    pub typed: bool,
+}
+
+impl BoxLook {
+    /// The screen that was read says what the box holds.
+    pub fn known(&self) -> bool {
+        !self.unseen && !self.unread
+    }
+}
+
 /// A session's writer. Dropped with it: what still waits is not written, and
 /// whoever waits is told the terminal is gone.
 pub struct PtyWriter(Arc<Input>);
@@ -173,9 +195,14 @@ impl PtyInput {
     }
 
     /// The box isn't known, whatever the screen shows: the program has yet to
-    /// read something, a key that may change it, or to draw what was typed.
+    /// read something, a key that may change it, or to draw what was typed, or
+    /// drew something and nobody has seen that text in the box.
     pub fn typed_unseen(&self) -> bool {
-        self.text_unseen() || self.has_unread()
+        self.text_unseen() || self.has_unread() || self.unproven()
+    }
+
+    fn unproven(&self) -> bool {
+        self.0.typed.lock().unproven(Instant::now(), self.0.unread())
     }
 
     /// The system still holds something the program hasn't read. Never on
@@ -188,6 +215,20 @@ impl PtyInput {
     pub fn text_unseen(&self) -> bool {
         let mut typed = self.0.typed.lock();
         typed.pending() && typed.unseen(Instant::now(), self.0.unread())
+    }
+
+    /// Reads the box with `read` (its screen, and the text in the box when one
+    /// waits) and says whether that is what it holds. Every message of
+    /// Plyloft's for a box asks here first.
+    pub fn look<T>(&self, read: impl FnOnce() -> (T, Option<String>)) -> (T, BoxLook) {
+        let (unread, unseen, times) = (self.has_unread(), self.text_unseen(), self.0.typed.lock().times());
+        let (screen, text) = read();
+        let mut typed = self.0.typed.lock();
+        let known = !unseen && !unread && typed.looked(text.as_deref(), times, Instant::now(), self.0.unread());
+        // `unread` alone is said as such: it may be Plyloft's own words.
+        let unproven = !known && !unread && !unseen && typed.unproven(Instant::now(), self.0.unread());
+        let unseen = !known && (!unread || typed.pending());
+        (screen, BoxLook { unseen, unread, unproven, typed: typed.shown() })
     }
 
     /// The program printed something, already in the session's capture.
@@ -256,6 +297,10 @@ impl PtyInput {
                 queue.closed = true;
                 return Err(format!("write: {e}"));
             }
+        }
+        if kind == InputKind::Own {
+            let mut typed = self.0.typed.lock();
+            if data == [27] { typed.touched(Instant::now()) } else { typed.own() }
         }
         let unseen = kind == InputKind::Typed && self.0.typed.lock().typed(&data, Instant::now(), self.0.unread());
         queue.bytes += data.len();

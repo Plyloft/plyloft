@@ -97,3 +97,119 @@ fn a_report_moves_no_cursor() {
         assert!(!typed(&[b"abc", report, b"\x15"].concat()).0.unseen(Instant::now(), None), "{report:?}");
     }
 }
+
+/// The walk of 31e808b: a program that reads again may draw something else
+/// first, and an empty box is not the letters' until they were seen in it.
+#[test]
+fn an_empty_box_is_believed_once_the_letters_were_seen_in_it() {
+    let (mut it, now) = typed(b"abc");
+    let at = now + SOON;
+    let look = |it: &mut Typed, text: Option<&str>, at: Instant| {
+        let times = it.times();
+        it.looked(text, times, at, Some(0))
+    };
+    assert!(!look(&mut it, Some(""), at), "nothing drawn");
+    it.drawn(now, Some(0));
+    assert!(!look(&mut it, Some(""), at), "its status line, drawn first");
+    assert!(!look(&mut it, None, at), "a turn at work");
+    assert!(look(&mut it, Some("a"), at) && it.shown(), "the first of them");
+    assert!(look(&mut it, Some("abc"), at) && it.shown());
+    assert!(look(&mut it, Some(""), at) && !it.shown(), "deleted");
+    // Typed again behind what was seen: again not known.
+    look(&mut it, Some("abc"), at);
+    it.typed(b"d", at, Some(0));
+    it.writing();
+    it.drawn(at, Some(0));
+    assert!(!look(&mut it, Some(""), at + SOON));
+    // What was typed while the box was being read says nothing of it.
+    let before = it.times();
+    it.typed(b"\x7f", at + SOON, Some(0));
+    assert!(!it.looked(Some(""), before, at + SOON * 2, Some(0)));
+}
+
+#[test]
+fn text_sent_or_deleted_or_never_shown_holds_nothing_for_ever() {
+    for data in [&b"abc\x15"[..], b"abc\x7f\x7f\x7f", b"\x1b[I"] {
+        let (mut it, now) = typed(data);
+        it.drawn(now, Some(0));
+        let times = it.times();
+        assert!(it.looked(Some(""), times, now + SOON, Some(0)), "{data:?}");
+    }
+    // Sent with an Enter read apart from the text.
+    let (mut it, now) = typed(b"abc");
+    it.drawn(now, Some(0));
+    it.typed(b"\r", now, Some(0));
+    it.writing();
+    it.drawn(now, Some(0));
+    let times = it.times();
+    assert!(it.looked(Some(""), times, now + SOON, Some(0)));
+    // Key by key too, each drawn: deleted, there is nothing to see.
+    let (mut it, mut now) = typed(b"a");
+    it.drawn(now, Some(0));
+    now += SOON;
+    it.typed(b"\x7f", now, Some(0));
+    let times = it.times();
+    assert!(it.looked(Some(""), times, now, Some(0)));
+    // A Tab, or the answer to a question: no text ever comes up. Windows
+    // can't say when it was read.
+    for (unread, long) in [(Some(0), NOT_IN_THE_BOX), (None, NOTHING_TO_DRAW)] {
+        for data in [&b"\t"[..], b"1", b"\x1b[A"] {
+            let (mut it, now) = typed(data);
+            it.drawn(now, unread);
+            let times = it.times();
+            assert!(!it.looked(Some(""), times, now + long - SOON, unread), "{data:?}");
+            assert!(it.looked(Some(""), times, now + long, unread), "{data:?}");
+        }
+    }
+}
+
+/// Plyloft's own words in the box are not the person's.
+#[test]
+fn text_in_the_box_is_the_persons_only_after_keys() {
+    let (mut it, now) = typed(b"abc\r");
+    it.drawn(now, Some(0));
+    it.own();
+    let times = it.times();
+    assert!(it.looked(Some("[Plyloft] Review"), times, now + SOON, Some(0)) && !it.shown());
+}
+
+/// An Enter read in one piece with the text may be a line break in the box.
+#[test]
+fn an_enter_read_with_its_text_is_not_yet_a_message_sent() {
+    let one_by_one = |unread| {
+        let (mut it, now) = typed(b"abc");
+        it.typed(b"\r", now, unread);
+        it.writing();
+        (it, now)
+    };
+    for (mut it, now) in [typed(b"abc\r"), one_by_one(Some(3)), one_by_one(None)] {
+        it.drawn(now, Some(0));
+        let times = it.times();
+        assert!(!it.looked(Some(""), times, now + SOON, Some(0)));
+        assert!(it.unproven(now + SOON, Some(0)));
+        assert!(it.looked(Some("abc"), times, now + SOON, Some(0)) && it.shown());
+        assert!(it.looked(Some(""), times, now + SOON, Some(0)) && !it.shown());
+    }
+}
+
+/// `claude-send-esc-scrolled-2-text-back.txt`: an Esc brings the message just
+/// sent back into Claude's box.
+#[test]
+fn text_that_comes_up_after_a_key_is_the_persons() {
+    let (mut it, now) = typed(b"");
+    let look = |it: &mut Typed, text: &str, at: Instant| {
+        let times = it.times();
+        assert!(it.looked(Some(text), times, at, Some(0)), "never held for");
+        it.shown()
+    };
+    assert!(!look(&mut it, "a suggestion", now), "no key");
+    it.typed(b"\x1b", now, Some(0));
+    assert!(!look(&mut it, "", now + SOON), "not back yet");
+    assert!(look(&mut it, "hello", now + SOON * 2));
+    assert!(!look(&mut it, "", now + TEXT_BACK), "cleared");
+    assert!(!look(&mut it, "a suggestion", now + TEXT_BACK), "no key since");
+    // Plyloft's own words after it are not theirs.
+    it.typed(b"\x1b", now, Some(0));
+    it.own();
+    assert!(!look(&mut it, "[Plyloft] Review", now + SOON));
+}

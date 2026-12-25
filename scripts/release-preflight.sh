@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #
 # The MacBook half of a release: every check that can be made before
-# scripts/release.sh, in one checklist that changes nothing in your files (it does
-# fetch from GitHub, updating the remote-tracking refs), so a problem that has nothing
+# scripts/release.sh, in one checklist that changes nothing in your files, except
+# for putting aside the site's untouched changelog draft (it does fetch from
+# GitHub, updating the remote-tracking refs), so a problem that has nothing
 # to do with the code (a stale file in the site repo, Apple's agreement) shows up
 # before anything is built rather than half-way through.
 #
@@ -14,7 +15,9 @@
 # the version's highlights, an existing file is never overwritten), so the line
 # is the same short, single-line command whatever the notes say and a paste
 # cannot split it. It fetches (the remote-tracking refs only) and asks Apple
-# about the notary profile; it changes nothing else and discards nothing.
+# about the notary profile. The changelog draft the last release.sh left in the
+# site, when nobody edited it, is copied to ~/.plyloft-changelog-draft-* and the
+# file goes back to the committed one. It changes nothing else and discards nothing.
 #
 # The user guide check, the notary check and the version-file read are the very
 # functions release.sh runs (scripts/lib/release-checks.sh).
@@ -182,15 +185,25 @@ else
     bad "On '$site_branch', not $SITE_BRANCH." "Fix: git -C \"$SITE_REPO\" checkout $SITE_BRANCH"
   fi
 
-  # The changelog draft release.sh leaves uncommitted after each release. It blocks a
-  # pull that touches the file, so it is named first, with the way out. Never discarded here.
-  if [[ -n "$(git -C "$SITE_REPO" status --porcelain -- "$SITE_DRAFT_REL")" ]]; then
-    bad "$SITE_DRAFT_REL has uncommitted changes: the changelog draft the last release.sh left. It will block the pull." \
-      "If it was already published, save it aside and discard it (two commands, run them one at a time):" \
+  # The changelog draft release.sh leaves uncommitted after each release blocks a
+  # pull that touches the file. The untouched draft is put aside (a copy is kept);
+  # a file somebody edited is named, with the way out, and never discarded here.
+  draft_code=0
+  [[ -z "$(git -C "$SITE_REPO" status --porcelain -- "$SITE_DRAFT_REL")" ]] ||
+    put_aside_site_draft "$SITE_REPO" "$SITE_DRAFT_REL" || draft_code=$?
+  if [[ "$draft_code" == 0 && -z "${DRAFT_VERSION:-}" ]]; then
+    ok "No stale changelog draft in $SITE_DRAFT_REL"
+  elif [[ "$draft_code" == 0 ]]; then
+    ok "Put aside the automatic changelog draft of $DRAFT_VERSION, which nobody had edited"
+    note "Its copy: $DRAFT_COPY"
+  elif [[ "$draft_code" == 2 ]]; then
+    bad "The automatic changelog draft of $DRAFT_VERSION could not be put aside: git is busy in the site. The draft is still in its place." \
+      "Fix: wait for the other git command to end, then run this again. If none is running, a stopped one left $SITE_REPO/.git/index.lock behind."
+  else
+    bad "$SITE_DRAFT_REL has uncommitted changes that are not just the automatic draft: somebody may have edited it. It will block the pull." \
+      "If you still need them, commit them in the site. If not, save them aside and discard them (two commands, run them one at a time):" \
       "cp \"$SITE_REPO/$SITE_DRAFT_REL\" \"\$HOME/Desktop/releases.ts.draft\"" \
       "git -C \"$SITE_REPO\" checkout -- $SITE_DRAFT_REL"
-  else
-    ok "No stale changelog draft in $SITE_DRAFT_REL"
   fi
 
   if fetch_out="$(git -C "$SITE_REPO" fetch --quiet --no-tags "$SOURCE_REMOTE" \
@@ -227,6 +240,19 @@ else
         "(On the Mac mini: ./scripts/release-site-step.sh, push, then pull the site here.)"
     fi
   fi
+fi
+
+# --- docs/STATUS.md: a version that is out and still says "not released" ----------
+# Only a reminder, skipped when GitHub doesn't answer in time. This release's own entry can't say it yet: release-verify.sh
+# gives the line to write once it is out.
+if [[ -n "$SOURCE_COMMIT" ]] && git cat-file -e HEAD:docs/STATUS.md 2>/dev/null &&
+  released_tags="$(bounded "${PLY_RELEASE_READ_SECONDS:-30}" git ls-remote --tags "$SOURCE_REMOTE" 2>/dev/null)"; then
+  while read -r status_line status_version; do
+    if [[ -n "$status_line" && "$status_version" != "$VERSION" ]] &&
+      awk -v ref="refs/tags/v$status_version" '$2 == ref { found = 1 } END { exit !found }' <<<"$released_tags"; then
+      warn "docs/STATUS.md:$status_line still says that $status_version is not released, and its tag is out. Correct it in the next commit."
+    fi
+  done <<<"$(git show HEAD:docs/STATUS.md | status_not_released)"
 fi
 
 # --- The highlights' date -----------------------------------------------------------------

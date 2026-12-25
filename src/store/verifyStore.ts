@@ -34,6 +34,8 @@ interface VerifyStoreShape {
   /** Cards saved as asked for since the jobs were last read (the request
    *  count then): having no job here says nothing about them yet. */
   unsure: Record<string, number>;
+  /** By run id. */
+  checksSince: ChecksSince;
 
   start: (req: VerifyRequestPayload) => Promise<string>;
   refresh: (workspaceId: string, cardId: string) => Promise<void>;
@@ -65,11 +67,29 @@ function newer(k: string, request: number): boolean {
   return true;
 }
 
+/** 1.186.0: since when each run has been in line, or running: what the last
+ *  read said, kept while it says the same. */
+export type ChecksSince = Record<string, { phase: "queued" | "running"; at: number }>;
+
+export function checksSinceNext(was: ChecksSince, jobs: readonly VerifyJobStatus[], now: number): ChecksSince {
+  const next: ChecksSince = {};
+  for (const job of jobs) {
+    const phase = liveChecksOf(job);
+    if (!phase) continue;
+    const before = was[job.verifyRunId];
+    // `startedAt` is the current step's: right the first time only.
+    next[job.verifyRunId] =
+      before?.phase === phase ? before : { phase, at: job.state.kind === "running" ? job.state.startedAt : now };
+  }
+  return next;
+}
+
 export const useVerify = create<VerifyStoreShape>((set, get) => ({
   byKey: {},
   inflight: [],
   known: false,
   unsure: {},
+  checksSince: {},
 
   start: async (req) => {
     try {
@@ -108,6 +128,7 @@ export const useVerify = create<VerifyStoreShape>((set, get) => ({
     const jobs = [...live].filter(([k]) => newer(k, request));
     set((s) => ({
       inflight: list,
+      checksSince: checksSinceNext(s.checksSince, list, Date.now()),
       known: true,
       byKey: jobs.length ? { ...s.byKey, ...Object.fromEntries(jobs) } : s.byKey,
       unsure: jobs.reduce((unsure, [k]) => sureOf(unsure, k, request), s.unsure),
@@ -292,7 +313,7 @@ export function resetVerifyForTests() {
   readAgain = false;
   retries = 0;
   answered.clear();
-  useVerify.setState({ byKey: {}, inflight: [], known: false, unsure: {} });
+  useVerify.setState({ byKey: {}, inflight: [], known: false, unsure: {}, checksSince: {} });
 }
 
 type CardRef = { workspaceId: string; id: string };

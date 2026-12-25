@@ -276,6 +276,8 @@ export function laneActor(input: {
   card: Pick<KanbanCard, "worktreeSetup" | "buildBoth">;
   lane: "a" | "b";
   live: LiveSession | null;
+  /** 1.186.0: Plyloft can't tell what its session is doing: never "working". */
+  notKnown?: boolean;
   sentAt?: number | null;
   submittedAt?: number | null;
   now: number;
@@ -298,6 +300,7 @@ export function laneActor(input: {
       if (words && words.dot === "running") return words;
     }
   }
+  if (stage === "working" && lane?.ptyId && !live && input.notKnown) return said([who, "session open"], "running");
   const word = laneStageWords(stage);
   const lower = word.charAt(0).toLowerCase() + word.slice(1);
   const dot: ActorWords["dot"] =
@@ -326,6 +329,7 @@ export function actorStateWords(actor: ActorWords): string {
 export function bothLanesActorWords(input: {
   card: Pick<KanbanCard, "worktreeSetup" | "buildBoth">;
   live: { a: LiveSession | null; b: LiveSession | null };
+  notKnown?: { a: boolean; b: boolean };
   sentAt?: { a?: number | null; b?: number | null };
   submittedAt?: { a?: number | null; b?: number | null };
   now: number;
@@ -336,6 +340,7 @@ export function bothLanesActorWords(input: {
         card: input.card,
         lane,
         live: input.live[lane],
+        notKnown: input.notKnown?.[lane],
         sentAt: input.sentAt?.[lane] ?? null,
         submittedAt: input.submittedAt?.[lane] ?? null,
         now: input.now,

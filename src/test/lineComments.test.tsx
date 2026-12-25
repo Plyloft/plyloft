@@ -255,7 +255,7 @@ describe("line comments on the review diff (SL-5)", () => {
     first.unmount();
     renderUi(<Panel />, { fixtures });
     const send = await screen.findByRole("button", { name: "Send to Builder (1)" });
-    expect(screen.getByText("Queued for the Builder: they go in when it is back at its prompt.")).toBeTruthy();
+    expect(screen.getByText("Queued for the Builder: it goes in when the Builder is back at its prompt.")).toBeTruthy();
     expect((send as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(send);
     fireEvent.click(send);

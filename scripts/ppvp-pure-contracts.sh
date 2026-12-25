@@ -55,3 +55,5 @@ run ./scripts/test-check-account-config.sh
 # driven from throwaway repositories with npm / xcrun stubs (docs/RELEASING.md).
 run ./scripts/test-release-site-step.sh
 run ./scripts/test-release-preflight.sh
+# The check after a release, against a pretend GitHub and pretend Apple tools.
+run ./scripts/test-release-verify.sh

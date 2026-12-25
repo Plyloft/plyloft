@@ -35,6 +35,9 @@ export function earlyFinishSheet(
   /** 1.174.3: resumed and nothing has gone in (`resumedWithoutTurn`): Now says
    *  nothing has started, so "still working" would contradict it. */
   resumedIdle = false,
+  /** The settled scan of its terminal found the turn over, and nothing was
+   *  submitted since. */
+  turnOver = false,
 ): EarlyFinishSheet | null {
   if (!rt) return null;
   const who = rt.vendor === "codex" ? "Codex" : "Claude";
@@ -58,6 +61,9 @@ export function earlyFinishSheet(
       cautious: true,
     };
   }
+  // 1.186.0: its turn ended and nothing was sent since (`turnOver`): a draft
+  // at its prompt, or a redraw, is no work.
+  if (turnOver && rt.questionInView !== true) return null;
   if (rt.promptBoxIdle !== true && !resumedIdle) {
     // (Challenger) Silent for a while with no prompt in view, the card says
     // "Maybe waiting for you": "is still working" would contradict it.

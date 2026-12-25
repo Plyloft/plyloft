@@ -1061,7 +1061,7 @@ mod live {
 
     /// Claude stops reading before the revision's message, short enough for
     /// the system to have all of it: its session ends at the deadline, and
-    /// Retry goes into a new one with the plan so far, though the old
+    /// Retry goes into a new one with where the plan stands, though the old
     /// session's transcript is still there to resume.
     #[cfg(unix)]
     #[test]
@@ -1152,6 +1152,33 @@ mod live {
         let done = wait_status(&rig, "c1", ExchangeStatus::AwaitingMember);
         assert_eq!(done.turns[1].sent, SentKind::Reseed);
         assert_ne!(done.critic_conversation.as_ref().unwrap().session_id.as_deref(), Some(old.as_str()));
+        assert!(!log(&rig).contains("thread/resume"), "never the old thread");
+    }
+
+    /// The walk of 31e808b: a Codex that names every thread alike started a
+    /// new one, was taken for the one before, and got the last message alone.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_codex_thread_gets_the_plan_and_its_last_critique_whatever_its_id() {
+        let mut rig = rig((true, true));
+        card(&rig, "c1");
+        std::fs::write(rig.root.path().join("codex-one-id"), "").unwrap();
+        rig.plans.start("ws", "c1", ChatVendor::Claude, "Mind the CSV.", &[]).unwrap();
+        wait_status(&rig, "c1", ExchangeStatus::AwaitingMember);
+        std::fs::write(rig.root.path().join("codex-delay"), "").unwrap();
+        let turns = log(&rig).matches("turn/start\"").count();
+        rig.plans.more("ws", "c1", None).unwrap();
+        wait_for("the next critique's turn", || log(&rig).matches("turn/start\"").count() > turns);
+        restart(&mut rig, limits(), (true, true));
+        rig.plans.retry("ws", "c1").unwrap();
+        let done = wait_status(&rig, "c1", ExchangeStatus::AwaitingMember);
+        let critic = done.critic_conversation.as_ref().unwrap();
+        let texts = user_texts(&done.critic_conversation);
+        let reseed = texts.last().unwrap();
+        for part in ["Plyloft restarted this conversation", "Mind the CSV", "----- plan -----", "----- critique -----"] {
+            assert!(reseed.contains(part), "{part}: {reseed}");
+        }
+        assert!(critic.messages.iter().any(|m| m.role == "notice" && m.text.contains("Codex started a new session")));
         assert!(!log(&rig).contains("thread/resume"), "never the old thread");
     }
 

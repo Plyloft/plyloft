@@ -13,9 +13,11 @@ export type BuilderBoxRead = {
   rows: string[];
   /** When its PTY last printed (ms); null if it never did. */
   lastOutputAt: number | null;
-  /** The person typed text the screen doesn't show yet (`pty_typed.rs`): the
-   *  box isn't known, however empty it looks. */
+  /** The person typed text the screen doesn't show yet, or may not
+   *  (`pty_typed.rs`): the box isn't known, however empty it looks. */
   typedUnseen?: boolean;
+  /** The text in the box is the person's. */
+  typed?: boolean;
   /** Its program hasn't read something yet: not known either. */
   unread?: boolean;
 };
