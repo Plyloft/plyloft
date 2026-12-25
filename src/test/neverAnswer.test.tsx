@@ -23,6 +23,12 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("a message while the session asks", () => {
+  // Why the flag alone is no proof: the scan takes the walk's own screen (a
+  // rule over the question, `❯` before "No, exit") for a prompt.
+  it("the terminal's scan reads the walk's trust question as a prompt", () => {
+    expect(promptBoxMatcherFor("claude")(question("claude: trust this repository, as drawn").rows.join("\n"))).toBe(true);
+  });
+
   for (const s of questions.screens) {
     it(`types nothing on ${s.name}`, async () => {
       useBuilder.getState().attach("c1", "ws", "pty1", s.vendor as "claude" | "codex");
@@ -39,7 +45,7 @@ describe("a message while the session asks", () => {
 
 /** One of the questions, by its name in the fixtures. */
 const question = (name: string) => questions.screens.find((q) => q.name === name)!;
-const trust = question("claude: trust this repository, under a rule").rows;
+const trust = question("claude: trust this repository, as drawn").rows;
 const attach = (vendor: "claude" | "codex" = "claude") => useBuilder.getState().attach("c1", "ws", "pty1", vendor);
 const rt = () => useBuilder.getState().byCard.c1;
 

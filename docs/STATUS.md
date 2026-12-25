@@ -9,6 +9,22 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
+## Unreleased — Plyloft never answers a question of Claude or Codex
+
+**State.** In preparation, not released.
+
+**Why.** Plyloft sends messages into a card's session by itself, such as the result of the checks or the Reviewer's requests, and each one ends with Enter. If Claude or Codex was asking something at that moment, Plyloft could take the question for an empty prompt, and that Enter chose the highlighted answer. On Claude's "Trust this repository?" with "No, exit" highlighted, the session closed. With a "Yes" highlighted, as in most permission requests, plan approvals and Codex's own trust question, it could have been accepted for you. Up to 1.184.1, on Mac and Windows.
+
+**What.**
+- **Questions stay yours.** Right before it types, Plyloft reads the session's screen again and writes only when it sees the empty prompt of Claude or Codex. A trust question, a permission, a plan, a sign-in, an update or a usage limit gets nothing. A screen Plyloft doesn't know gets nothing either.
+- **Nothing is lost.** The message waits, in order, and goes in once when the session is back at its prompt, also with the card closed. After two minutes the session says that a message is waiting.
+- **Everywhere Plyloft types.** The same holds for planning and Finish planning, an agent's first message, a renamed chat, and the separate Enter that Codex needs on Windows, in Compare too.
+- **Trust.** The card recognises Claude's new "Trust this repository?" question.
+
+**Known limits.** A message no longer goes in while Codex is working: it waits for the end of the turn. Finish planning waits up to 10 seconds for the conversation to be at its prompt, then says that nothing was typed. A question that appears after the text is in the box, before its Enter, leaves the text there unsent. With a status line of your own in Claude, messages go in only while its box is empty. What Claude or Codex draws in the instant between the last look and the keys can't be seen.
+
+**Verification.** Automated checks on recorded Mac and Windows screens and on the question that closed a session in a walkthrough on 2026-12-25. Still to be walked in the app.
+
 ## v1.184.1 — Connect and Compare follow Codex 0.180.0
 
 **State.** In preparation, not released. The version that brings Windows up to date from 1.181.0.
