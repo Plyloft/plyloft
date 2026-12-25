@@ -32,7 +32,7 @@ Parallels Windows VM — see "Windows" below.)
 | Safety | Global emergency hotkey + target check (the point must be on a Plyloft Test window). |
 | Screenshots | Whole window, native dialogs included, captured by the helper. |
 | Real agent tiles | Only with the owner's ok for that walk; otherwise the step is *non verificabile*. |
-| GitHub | A `gh_read` tool: fixed read-only queries, limited to the sandbox repository and (team walks) the test team's repository (`PLY_WALK_SANDBOX_REPO`, `PLY_WALK_TEAM_REPO`: "Walk configuration"; the MCP's `readers.rs` pins the same two). One fixed write, for team walks only: `gh_accept_invitation`. The agent has no Bash. See "Team walks". |
+| GitHub | A `gh_read` tool: fixed read-only queries, limited to the sandbox repository and (team walks) the test team's repository (`PLY_WALK_SANDBOX_REPO`, `PLY_WALK_TEAM_REPO`: "Walk configuration"; the MCP reads the same two from there and refuses any other). One fixed write, for team walks only: `gh_accept_invitation`. The agent has no Bash. See "Team walks". |
 | Skill | `app-walk`, in this repo's `.claude/skills/`; not a `ply:` skill, never bundled. |
 | Verdicts | `passato` / `fallito` / `passato (solo visivo)` / `non verificabile`. |
 | Tier 4 value | A run with no failed step counts as the Tier 4 walk; the owner reviews only the *solo visivo* and *non verificabile* steps. |
