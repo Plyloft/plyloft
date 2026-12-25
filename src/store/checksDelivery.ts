@@ -23,6 +23,7 @@ import {
   writePaste,
 } from "./builderStore";
 import { useKanban } from "./kanbanStore";
+import { lookForLeftOverVerdicts, resetLeftOverVerdictsForTests } from "./leftOverVerdicts";
 import { pushToast } from "./toastStore";
 import { checksOwedNow, checksSpokenFor, dropUnsent, lookForLeftOverChecks, resetLeftOverForTests, useUnsent } from "./unsentStore";
 
@@ -205,6 +206,7 @@ const lookedAt = new Map<string, number>();
 
 /** One card: what it owes goes in, or the look at its session finds why not. */
 export async function stepCard(card: KanbanCard): Promise<void> {
+  lookForLeftOverVerdicts();
   if (card.builder?.undeliveredChecks) await stepChecksDelivery(card);
   const c = cardNow(card.workspaceId, card.id);
   if (!c?.builder?.ptyId || !(c.builder.undeliveredChecks || c.builder.undeliveredVerdict)) return;
@@ -234,10 +236,13 @@ export function startChecksDelivery(): void {
       stepAll();
     }, 200);
   };
+  lookForLeftOverVerdicts();
   useKanban.subscribe((s, prev) => {
     if (s.byWorkspace === prev.byWorkspace) return;
-    // Now: a session that ended may be replaced before the next step.
+    // Now: a session that ended may be replaced before the next step, and
+    // the card's page sends a review as soon as it is drawn.
     lookForLeftOverChecks();
+    lookForLeftOverVerdicts();
     schedule();
   });
   useBuilder.subscribe(schedule);
@@ -249,5 +254,6 @@ export function resetChecksDeliveryForTests(): void {
   replaced.clear();
   lookedAt.clear();
   resetLeftOverForTests();
+  resetLeftOverVerdictsForTests();
   useChecksDelivery.setState({ byCard: {} });
 }

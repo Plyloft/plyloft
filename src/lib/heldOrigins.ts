@@ -36,6 +36,9 @@ const WHAT: Record<string, string> = {
   "review-changes": "the changes you asked for",
   "checks-fix": "the failing checks",
   "line-comments": "your line comments",
+  // 1.187.0: not kept here, but on the card (`leftOverVerdicts.ts`).
+  findings: "the Reviewer's findings",
+  review: "the Reviewer's answer",
 };
 
 const MAY_BE_THERE = "It may have arrived already: look at the session before you send it again.";

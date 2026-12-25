@@ -141,6 +141,22 @@ pub fn builder_verdict_copied(
     Ok(())
 }
 
+/// The person discarded the review settled at `at` (1.187.0). It stays owed
+/// on the card, so nothing says the Builder has it; it is never sent by itself.
+#[tauri::command]
+pub fn builder_verdict_discarded(
+    app: AppHandle,
+    kanban: State<'_, KanbanStore>,
+    workspace_id: String,
+    card_id: String,
+    at: i64,
+) -> Result<(), String> {
+    if write(&kanban, &workspace_id, &card_id, |b| b.discarded_verdict.replace(at) != Some(at))? {
+        crate::kanban::emit_kanban_changed(&app, &workspace_id);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "undelivered_checks_tests.rs"]
 mod tests;

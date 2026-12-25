@@ -99,6 +99,8 @@ export function useNeedsYou(now: number): NeedsYou {
   const plannerOf = usePlannerOf();
   // 1.186.0: messages no session took.
   const unsent = useUnsent((s) => s.list);
+  // `unsentRows` reads the reviews left over from before a restart there.
+  const verdicts = useBuilder((s) => s.verdictDelivery);
   // N18: the card-branch cleanup's asks are Needs you rows too.
   const cleanup = useBranchCleanup((s) => s.pending);
   // Plan with two AIs: a plan that waits for the person, or is paused.
@@ -146,7 +148,7 @@ export function useNeedsYou(now: number): NeedsYou {
     const waiting = [...foldWaitingIntoCardRows(live, feed, liveCards), ...currentConnectRows(connect, connectNow), ...unsentRows(unsent, cardsBy)];
     const { byWorkspace, total, needs } = attentionCounts(feed, waiting, branchCleanupCounts(cleanup));
     return { waiting, byWorkspace, total, needs, feed, builderWaiting };
-  }, [live, builderWaiting, liveCards, shownFeed, sources, cleanup, connect, connectNow, unsent, cardsBy]);
+  }, [live, builderWaiting, liveCards, shownFeed, sources, cleanup, connect, connectNow, unsent, verdicts, cardsBy]);
 }
 
 /** A clock for the attention counts: once a second while the window is on

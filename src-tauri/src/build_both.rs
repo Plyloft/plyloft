@@ -1109,6 +1109,7 @@ pub fn apply_pick(card: &mut KanbanCard, lane: &str, by: Option<&str>, at: i64, 
         undelivered_verdict: None,
         undelivered_checks: None,
         copied_verdict: None,
+        discarded_verdict: None,
         // CL-5: rounds the card already kept are its own, not the lane's.
         // (A card building with both has no Builder, so none today.)
         review_rounds: card.builder.as_ref().map(|b| b.review_rounds.clone()).unwrap_or_default(),

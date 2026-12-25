@@ -20,6 +20,7 @@ import { confirmChoice } from "./confirmStore";
 import { discardChecksResult } from "./checksDelivery";
 import { dueMessagesOf } from "./dueMessages";
 import { useKanban } from "./kanbanStore";
+import { leftOverVerdict } from "./leftOverVerdicts";
 import { pushToast } from "./toastStore";
 import { checksOwedNow, checksSpokenFor, dropUnsent, keyToSend, mayTellBuilder, speaksForChecks, useUnsent } from "./unsentStore";
 import { useWorkspaces } from "./workspaceStore";
@@ -255,8 +256,8 @@ export async function sendUnsent(unsent: HeldMessage): Promise<void> {
   }
 }
 
-/** One Inbox row per card with something nobody sent: messages, or the
- *  checks' result, left over from another run. */
+/** One Inbox row per card with something nobody sent: messages, the checks'
+ *  result or the Reviewer's findings, left over from another run. */
 export function unsentRows(
   list: readonly HeldMessage[],
   boards: ReturnType<typeof useKanban.getState>["byWorkspace"],
@@ -288,6 +289,8 @@ export function unsentRows(
   }
   for (const board of Object.values(boards)) {
     for (const card of board?.cards ?? []) {
+      const left = leftOverVerdict(card);
+      if (left) add(card, left.at, card.builder?.vendor, left.delivery === "failed");
       if (!card.builder?.undeliveredChecks || !mayTellBuilder(card) || checksSpokenFor(list, card)) continue;
       const owed = checksOwedNow(card);
       if (owed?.ask) add(card, card.builder.undeliveredChecks.at, card.builder.vendor, owed.tried);

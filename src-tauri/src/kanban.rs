@@ -645,6 +645,10 @@ pub struct BuilderState {
     /// Another review's `at` makes it moot. Left out of the file while `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copied_verdict: Option<i64>,
+    /// 1.187.0: `BuilderReview.at` of the review the person discarded after a
+    /// restart: Plyloft doesn't send that one. Left out while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discarded_verdict: Option<i64>,
     /// CL-5: every review round the ledger folded for this card, oldest
     /// first — what Activity lists as "Round 2 · Codex · nothing blocking".
     /// Kept on the card because the reviewer records are capped across all

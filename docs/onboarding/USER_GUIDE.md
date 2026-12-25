@@ -1524,7 +1524,8 @@ the message isn't lost: the card shows it, and the **Inbox** says so. Press **Se
 Builder is at its prompt, **Copy** to paste it yourself, or **Discard**.
 Plyloft never sends it by itself. When it can't tell whether the message
 arrived, it says so: look at the session before you send it again. The result
-of the checks works the same way.
+of the checks works the same way, and so do the Reviewer's findings that were
+still to send when Plyloft closed.
 
 **Done and the archive.** A card reaches **Done** when it ships; dragging a
 card onto Done doesn't move it ("Done fills when a card ships"). To put a

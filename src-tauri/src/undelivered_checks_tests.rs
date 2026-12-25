@@ -29,18 +29,19 @@ fn owed(c: &KanbanCard) -> Option<&str> {
 #[test]
 fn a_card_from_before_loads_and_owes_nothing() {
     let b: BuilderState = serde_json::from_str(OLD_BUILDER).unwrap();
-    assert_eq!((b.undelivered_checks.clone(), b.copied_verdict), (None, None));
+    assert_eq!((b.undelivered_checks.clone(), b.copied_verdict, b.discarded_verdict), (None, None, None));
     // Not written while unset, so an older Plyloft reads the card as before.
     let json = serde_json::to_string(&b).unwrap();
-    assert!(!json.contains("undeliveredChecks") && !json.contains("copiedVerdict"), "{json}");
+    assert!(!json.contains("undeliveredChecks") && !json.contains("copiedVerdict") && !json.contains("discardedVerdict"), "{json}");
 
     let mut c = card(Some("pty-1"));
     record(&mut c, &entry("r1", VerifyStatus::Failed));
     c.builder.as_mut().unwrap().copied_verdict = Some(3);
+    c.builder.as_mut().unwrap().discarded_verdict = Some(4);
     let back: KanbanCard = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
     let b = back.builder.unwrap();
     assert_eq!(b.undelivered_checks, Some(UndeliveredChecks { verify_run_id: "r1".into(), at: 7, tried: false }));
-    assert_eq!(b.copied_verdict, Some(3));
+    assert_eq!((b.copied_verdict, b.discarded_verdict), (Some(3), Some(4)));
 }
 
 #[test]

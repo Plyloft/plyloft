@@ -4,6 +4,8 @@ import { CBtn, StateWord } from "./ux";
 import { checksOwedLine } from "../lib/checksDelivery";
 import { discardChecksResult, sendChecksResult, useChecksDelivery } from "../store/checksDelivery";
 import { useBuilder } from "../store/builderStore";
+import { verdictShownAsWork } from "../lib/challengerReview";
+import { copiedLeftOverVerdict, discardLeftOverVerdict, leftOverVerdict } from "../store/leftOverVerdicts";
 import { cardIdOfSessionKey } from "../lib/buildBoth";
 import { liveSessionPty } from "../lib/needsYou";
 import { NOT_CHOSEN_REASON, unsentLine } from "../lib/heldOrigins";
@@ -69,6 +71,7 @@ export function CardUnsent({ card }: { card: KanbanCard }) {
   return (
     <div className="ux-card-unsent" data-ply-card-unsent="">
       <UnsentChecks card={card} />
+      <UnsentReview card={card} />
       <UnsentMessages card={card} />
     </div>
   );
@@ -95,6 +98,27 @@ export function UnsentChecks({ card }: { card: KanbanCard }) {
       onSend={() => void sendChecksResult(card)}
       onCopied={() => void discardChecksResult(card, owed.runId)}
       onDiscard={() => void discardChecksResult(card, owed.runId)}
+    />
+  );
+}
+
+/** 1.187.0: the review that was still to send when Plyloft closed. */
+export function UnsentReview({ card }: { card: KanbanCard }) {
+  useBuilder((s) => s.verdictDelivery[card.id]);
+  const live = useBuilder((s) => s.byCard[card.id]?.ptyId);
+  const owed = leftOverVerdict(card);
+  // Codex's own screen kept it: the session's note says what to do there.
+  if (!owed || verdictShownAsWork(owed, card.builder?.review)) return null;
+  const open = Boolean(card.builder?.ptyId) && live === card.builder?.ptyId;
+  const origin = owed.findings ? "findings" : "review";
+  return (
+    <UnsentMessage
+      line={unsentLine({ origin, why: owed.delivery === "failed" ? "failed" : undefined })}
+      text={owed.message}
+      sendReason={open ? null : RESUME_FIRST}
+      onSend={() => void useBuilder.getState().sendVerdict(card.workspaceId, card.id, owed, "press")}
+      onCopied={() => copiedLeftOverVerdict(card, owed)}
+      onDiscard={() => void discardLeftOverVerdict(card, owed)}
     />
   );
 }

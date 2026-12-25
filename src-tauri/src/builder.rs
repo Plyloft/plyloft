@@ -1880,6 +1880,7 @@ pub fn start(
             // own copy of a review stays theirs to send.
             undelivered_checks: None,
             copied_verdict: previous.as_ref().and_then(|b| b.copied_verdict),
+            discarded_verdict: previous.as_ref().and_then(|b| b.discarded_verdict),
             // CL-5: the card's review rounds outlive its sessions.
             review_rounds: previous.as_ref().map(|b| b.review_rounds.clone()).unwrap_or_default(),
             chosen_model: chosen.clone(),
@@ -7055,6 +7056,7 @@ mod tests {
             undelivered_verdict: None,
             undelivered_checks: None,
             copied_verdict: None,
+            discarded_verdict: None,
             review_rounds: Vec::new(),
             chosen_model: None,
             claude_session_id: None,

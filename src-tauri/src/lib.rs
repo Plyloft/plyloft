@@ -2794,6 +2794,7 @@ pub fn run() {
             undelivered_checks::builder_checks_delivered,
             undelivered_checks::builder_checks_typing,
             undelivered_checks::builder_verdict_copied,
+            undelivered_checks::builder_verdict_discarded,
             settings_recovery::settings_recovered,
             held_messages::held_messages_load,
             held_messages::held_messages_save,

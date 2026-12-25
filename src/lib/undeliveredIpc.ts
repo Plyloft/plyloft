@@ -18,3 +18,8 @@ export function builderChecksTyping(workspaceId: string, cardId: string, verifyR
 export function builderVerdictCopied(workspaceId: string, cardId: string, at: number, copied: boolean) {
   return invoke<void>("builder_verdict_copied", { workspaceId, cardId, at, copied });
 }
+
+/** The person discarded the review settled at `at`: Plyloft doesn't send it. */
+export function builderVerdictDiscarded(workspaceId: string, cardId: string, at: number) {
+  return invoke<void>("builder_verdict_discarded", { workspaceId, cardId, at });
+}
