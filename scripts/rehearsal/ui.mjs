@@ -2,9 +2,9 @@
 // real mouse, no real keys, no clipboard.
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { sleep, until } from "./app.mjs";
+import { alive, sleep, until } from "./app.mjs";
 import { CheckFailed } from "./bridge.mjs";
-import { onceInOrder, receivedBy, sessionsOf, submittedBy } from "./lib.mjs";
+import { onceInOrder, receivedBy, sessionsOf, submittedBy, writtenTo } from "./lib.mjs";
 import { git } from "./sandbox.mjs";
 
 export const check = (ok, message, more) => {
@@ -25,7 +25,7 @@ export class Ui {
   }
 
   /** Clicks once the control is there: a menu or a sheet still opening. */
-  async press(name, role, { index, seconds = 10 } = {}) {
+  async press(name, role, { index, seconds = 20 } = {}) {
     let last = null;
     return until(`the ${role ?? "control"} “${name}”`, seconds, () => this.click(name, role, index).catch((error) => { last = error; return null; }))
       .catch((error) => { throw new Error(`${error.message}${last ? ` (${last.message})` : ""}`); });
@@ -116,12 +116,15 @@ export class Ui {
       this.nothingSince(pid, since, why);
       await sleep(250);
     }
+    check(alive(pid), `${why}: the session ended by itself`);
     this.say(`${why}: 0 bytes in ${seconds} s.`);
   }
 
   nothingSince(pid, since, why) {
     const got = receivedBy(this.log(), pid, since);
     check(got.length === 0, `${why}: ${got.reduce((n, e) => n + e.bytes, 0)} bytes reached the session: ${JSON.stringify(got.map((e) => e.text).join("").slice(0, 200))}`);
+    const wrote = writtenTo(this.app.writes(), pid, since);
+    check(wrote.length === 0, `${why}: Plyloft wrote ${wrote.reduce((n, e) => n + e.bytes, 0)} bytes into the session's terminal: ${wrote.map((e) => e.hex).join(" ").slice(0, 200)}`);
   }
 
   /** Each text goes in once, in this order, and nothing goes in twice later. */
@@ -132,7 +135,10 @@ export class Ui {
     try {
       onceInOrder(sent, texts);
     } catch (error) {
-      throw new CheckFailed(error.message, more);
+      // Only a message that never came is the known defect: not one that came
+      // twice, or in the wrong place.
+      const never = texts.every((t) => !sent.some((m) => m.text.includes(t)));
+      throw new CheckFailed(error.message, { knownDefect: more.knownDefect === true && never });
     }
     this.say(`${texts.map((t) => `“${t}”`).join(", then ")} went in once${texts.length > 1 ? " each, in order" : ""}.`);
     return sent;
@@ -163,7 +169,14 @@ export class Ui {
     await this.press("Other ways: Finish and check", "button", { seconds: 15 });
     await this.press("Check without the Reviewer", "menuitem");
     // Plyloft asks first when the session printed something moments ago.
-    await this.press("Finish now", "button", { seconds: 1.5 }).catch(() => {});
+    await until("the checks to be asked for", 20, async () => {
+      if (await this.click("Finish now", "button").then(() => true, () => false)) return true;
+      if (!(await this.shows("Checks waiting")) && !(await this.shows("Running checks"))) return false;
+      // Those may be another card's words, in the sidebar: one more look.
+      await sleep(500);
+      await this.click("Finish now", "button").catch(() => {});
+      return true;
+    });
   }
 
   checksRunning(session) {

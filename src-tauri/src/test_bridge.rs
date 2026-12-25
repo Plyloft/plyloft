@@ -127,6 +127,7 @@ pub fn start(app: &AppHandle) {
             return;
         }
     };
+    crate::pty_writer::trace::armed();
     let run_dir = test_root(&config_dir).join("run");
     BRIDGE.get_or_init(|| Bridge {
         run_dir: run_dir.clone(),

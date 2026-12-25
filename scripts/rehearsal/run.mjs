@@ -8,8 +8,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { App, appProblem, defaultLock, runningTests, sleep, takeLock } from "./app.mjs";
-import { CheckFailed } from "./bridge.mjs";
-import { bytesAtQuestions, exitCode, layout, line, outcome, parseArgs, parseLog, renderReport, select, USAGE } from "./lib.mjs";
+import { bytesAtQuestions, exitCode, layout, line, outcome, parseArgs, parseLog, renderReport, select, USAGE, verdict } from "./lib.mjs";
 import { QUESTIONS } from "./pretend-cli.mjs";
 import { build, keepEvidence, wipe } from "./sandbox.mjs";
 import { SCENARIOS } from "./scenarios.mjs";
@@ -48,6 +47,7 @@ async function rehearse(scenario, { app, paths, folder, keep }) {
   const evidence = [];
   const began = Date.now();
   let error = null;
+  if (stopping) return new Promise(() => {}); // stopped() ends the run.
   build(paths, { cards: ["Card A", "Card B"] });
   const running = new App({ app, paths, user: userInfo().username });
   current = running;
@@ -57,6 +57,7 @@ async function rehearse(scenario, { app, paths, folder, keep }) {
     if (running.pid) await running.quit();
   } catch (caught) {
     error = caught;
+    if (stopping) return new Promise(() => {});
     try {
       const { tree } = await running.call("ui.snapshot", {}, 5000);
       mkdirSync(folder, { recursive: true });
@@ -65,20 +66,20 @@ async function rehearse(scenario, { app, paths, folder, keep }) {
       // The page is gone: the logs are kept.
     }
   }
+  if (stopping) return new Promise(() => {});
   const left = await running.end();
+  if (stopping) return new Promise(() => {});
   current = null;
   const log = existsSync(paths.log) ? parseLog(readFileSync(paths.log, "utf8")) : [];
   // Whatever a scenario looks at, this holds in all of them.
-  const wrong = bytesAtQuestions(log, QUESTIONS);
-  if (wrong.length && !(error instanceof CheckFailed)) error = new CheckFailed(`${wrong.length} time(s) something was typed into a question: ${JSON.stringify(wrong[0].text)}`);
-  if (left.length && !error) error = new CheckFailed(`still running after the quit: ${left.map((p) => `${p.pid} ${p.command}`).join("; ")}`);
-  if (running.foreign) error = new Error(running.foreign);
+  error = verdict(error, { foreign: running.foreign, atQuestions: bytesAtQuestions(log, QUESTIONS), left });
   keepEvidence(paths, folder);
   if (!keep) wipe(paths);
   return { ...scenario, outcome: outcome(scenario, error), error: error?.message ?? null, evidence, seconds: (Date.now() - began) / 1000, files: folder };
 }
 
 let current = null;
+let stopping = false;
 
 async function main() {
   let options;
@@ -103,13 +104,14 @@ async function main() {
   const report = options.report ?? join(process.env.PLY_APP_WALKS_DIR || join(homedir(), "ply-build", "app-walks"), `${stamp}-rehearsal`);
   mkdirSync(report, { recursive: true });
 
-  let ending = false;
   const stopped = async (signal) => {
-    if (ending) return;
-    ending = true;
+    if (stopping) return;
+    stopping = true;
     console.error(`\n• stopped (${signal}): closing Plyloft Test`);
-    await current?.end();
+    const left = (await current?.end()) ?? [];
+    for (const p of left) console.error(`  had to be killed: ${p.pid} ${p.command}`);
     if (!options.keep) wipe(paths);
+    for (const file of [paths.socket, paths.token]) rmSync(file, { force: true });
     release();
     process.exit(130);
   };
