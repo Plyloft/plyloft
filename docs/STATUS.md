@@ -9,6 +9,17 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
+## Unreleased — A rehearsal of the riskiest moments, before every release
+
+**State.** In preparation, not released. Nothing changes in the app itself.
+
+**Why.** Walks by hand with a pretend Claude and Codex found defects that the automated tests missed: words typed into a question, messages out of order, a result that never arrived.
+
+**What.**
+- **One command** (`scripts/rehearsal/run.mjs`) repeats those walks on a Mac in about 10 minutes, with a pretend Claude and Codex: no AI, no GitHub, no plan used. It says what held and what didn't, with the evidence ([design](app-tester/DESIGN.md), "The rehearsal").
+
+**Known limits.** Mac only. It doesn't prove that the real Claude and Codex still draw the screens the pretend ones draw.
+
 ## Unreleased — One stuck terminal no longer stops the others
 
 **State.** In preparation, not released.

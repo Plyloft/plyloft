@@ -232,6 +232,15 @@ in `~/ply-build/app-walks/<walk>/report.md`
   claude/codex/ply-mcp across the VM session. Step 6's check also runs in
   `release-windows.yml` on the release `atelier.exe`.
 
+### The rehearsal
+
+`node scripts/rehearsal/run.mjs` drives *Plyloft Test* with a pretend Claude and
+Codex, in under 10 minutes and with no AI ([design](app-tester/DESIGN.md), "The
+rehearsal"). Run it on a Mac before a release, and after a change to terminals,
+to the messages Plyloft sends into a session, or to the card checks and their
+queue. It isn't part of `ppvp.sh`: it needs a screen. It doesn't replace the
+Tier 4 walk with the real CLIs.
+
 
 A code-only check cannot tell you whether the feature *feels* right or even renders. Run `npm run tauri dev` and exercise the feature in the live window:
 
