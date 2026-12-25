@@ -134,6 +134,7 @@ import { briefSetupLine, briefSetupMore, factsBeforeBuild } from "../lib/briefSe
 import { CardPickers } from "./CardPickers";
 import { BriefMoreDetail, BriefPlan, BriefSetupLine } from "./CardBrief";
 import { draftHoldNotice, useBuilder } from "../store/builderStore";
+import { useDueMessages } from "../store/dueMessages";
 import { closeSessionBody } from "../store/heldMessages";
 import { useSettings } from "../store/settingsStore";
 import { PlanChallengePanel } from "./PlanChallengePanel";
@@ -2195,10 +2196,12 @@ function CardDetailEditor({
   }, [sessionFocusNoteSet, sessionFocusNoteShown]);
   // 2026-10-15: a message of Plyloft's waits on the member's `!` or `/`
   // draft — Now says so, the session panel open or not.
+  const dueToBuilder = useDueMessages(card).length > 0;
   const draftHold = draftHoldNotice(
     builderRt,
-    // 1.174.5: the self-check and a verdict wait outside the held messages.
-    useBuilder((s) => Boolean(s.selfCheck[card.id] && s.selfCheck[card.id]?.deliveredAt == null)) || owedVerdict != null,
+    // 1.174.5: the self-check waits outside the held messages; so do the
+    // checks' result and a verdict (`dueMessages.ts`).
+    useBuilder((s) => Boolean(s.selfCheck[card.id] && s.selfCheck[card.id]?.deliveredAt == null)) || dueToBuilder,
   );
   const fixBusy = useBuilder((s) => s.fixBusy[card.id] ?? null);
   // F16: Start build pressed and on its way.

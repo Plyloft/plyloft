@@ -228,7 +228,7 @@ export function draftHoldNotice(
   /** 1.174.5: a message waits that isn't among the held ones (the self-check, a verdict). */
   alsoWaiting = false,
 ): string | null {
-  if (rt?.composerEscaped && rt.pending.length > 0) {
+  if (rt?.composerEscaped && (rt.pending.length > 0 || alsoWaiting)) {
     return "A Plyloft message is waiting: clear the ! (or /) in the Builder's prompt.";
   }
   if ((rt?.composerDraft || rt?.typedUnseen) && !rt.questionInView && (rt.pending.length > 0 || alsoWaiting)) {
@@ -2561,6 +2561,12 @@ export async function sessionTakesMessage(cardId: string, ptyId: string): Promis
   if (seen && !deps.held() && noDraft(cardId, ptyId)(seen, deps.shown())) return true;
   boxWasNotFree(cardId);
   return false;
+}
+
+/** 1.186.0: a look for a message outside the queue (`dueMessages.ts`) while the
+ *  session isn't at its prompt, so the card can say what it waits on. */
+export async function lookForWaiting(cardId: string, ptyId: string): Promise<void> {
+  await freeBoxDeps(cardId, ptyId).read().catch(() => null);
 }
 
 /** 1.186.0: a live session whose card was never opened here has no runtime,

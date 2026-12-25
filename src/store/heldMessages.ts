@@ -18,6 +18,7 @@ import type { WaitingSession } from "../lib/needsYou";
 import { ALREADY_DELIVERING_ERROR, ensureBuilderRuntime, followSent, NOT_AT_PROMPT_ERROR, onHeldMessages, untakenMessages, useBuilder } from "./builderStore";
 import { confirmChoice } from "./confirmStore";
 import { discardChecksResult } from "./checksDelivery";
+import { dueMessagesOf } from "./dueMessages";
 import { useKanban } from "./kanbanStore";
 import { pushToast } from "./toastStore";
 import { checksOwedNow, checksSpokenFor, dropUnsent, keyToSend, mayTellBuilder, speaksForChecks, useUnsent } from "./unsentStore";
@@ -169,7 +170,8 @@ async function markTyping(key: string, texts: readonly string[], on: boolean): P
 export function closeSessionBody(cardId: string, body: string): string {
   const { cantKeep } = useUnsent.getState();
   const lost = waiting.filter((m) => m.sessionKey === cardId && cantKeep.has(m.id)).length;
-  const waits = heldMessagesLine(untakenMessages(cardId).length, lost);
+  const card = Object.values(useKanban.getState().byWorkspace).flatMap((w) => w?.cards ?? []).find((c) => c.id === cardId);
+  const waits = heldMessagesLine(untakenMessages(cardId).length + dueMessagesOf(card).length, lost);
   return waits ? `${body} ${waits}` : body;
 }
 

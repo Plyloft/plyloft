@@ -11,7 +11,7 @@ import {
 } from "../lib/closeChoice";
 import { useTiles } from "../store/tileStore";
 import { useBuilder } from "../store/builderStore";
-import { heldLineNow } from "../store/unsentStore";
+import { heldLineNow } from "../store/dueMessages";
 import { useAgents } from "../store/agentStore";
 import { useVerify } from "../store/verifyStore";
 import { useShip } from "../store/shipStore";

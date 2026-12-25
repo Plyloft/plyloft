@@ -17,7 +17,7 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 **What.**
 - **Sidebar, Inbox and notifications** say what a Builder is doing with its card closed, or never opened: a question at once, your turn only when its turn is proven over. When Plyloft can't tell, it says "session open", never "working".
-- **The checks' result** goes to the Builder once, whichever page is open. A result left over from before a restart, or from a session that ended, is shown on the card with **Send**, **Copy** and **Discard**.
+- **The checks' result** goes to the Builder once, whichever page is open. A result left over from before a restart, or from a session that ended, is shown on the card with **Send**, **Copy** and **Discard**. While it waits for the Builder's prompt, it gives the same signs as any other message (the card's sentence, "1 message waiting", the quit sheet), and so do the Reviewer's findings.
 - **Messages that wait** for a Builder's prompt show beside its session in the sidebar, survive a quit, a crash and the end of their session, and are then on the card and in the Inbox, also for projects not opened yet. Only a press sends them. When Plyloft had started to type one, it says that it may have arrived. The sheets before quitting and before closing a session say how many there are.
 - **Copied findings** of the Reviewer aren't sent as well after a restart.
 - **Settings.** A value Plyloft can't read goes back to its default alone; the others stay, the file is kept, and Plyloft says which it was.

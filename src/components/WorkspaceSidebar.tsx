@@ -9,6 +9,7 @@ import { useTiles } from "../store/tileStore";
 import { showTile } from "../store/tileActions";
 import { useKanban } from "../store/kanbanStore";
 import { useBuilder } from "../store/builderStore";
+import { useDueCount } from "../store/dueMessages";
 import { useContinueOn } from "../store/continueOnActions";
 import { seenBuilders, useHiddenBuilders } from "../store/sessionStates";
 import type { KanbanCard, ShellEnvInfo } from "../ipc";
@@ -274,6 +275,7 @@ function WorkspaceSection({
   const continueOn = useContinueOn((s) => s.byTile);
   // P-A (UX P1 point 2): a Builder row's card says what its Board card says.
   const presenter = useCardPresenter();
+  const dueCount = useDueCount(cards);
   const rows = useMemo(() => {
     const presentOf = (cardId: string) => {
       const card = cards.find((c) => c.id === cardId);
@@ -284,8 +286,8 @@ function WorkspaceSection({
     // ConPTY scan saying Ready) redraws both, and a ticker that paused or
     // lags must not leave the row on an older verdict than its header.
     const rowTiles = tiles.map((t) => (continueOn[t.id]?.working ? { ...t, moving: true } : t));
-    return sessionRows(rowTiles, cards, Math.max(now, Date.now()), { byKey, sentAt, submittedAt, doneAt, presentOf, pendingOf: (key) => byCard[key]?.pending.length ?? 0 });
-  }, [tiles, cards, now, byKey, byCard, sentAt, submittedAt, doneAt, presenter, continueOn]);
+    return sessionRows(rowTiles, cards, Math.max(now, Date.now()), { byKey, sentAt, submittedAt, doneAt, presentOf, pendingOf: (key) => (byCard[key]?.pending.length ?? 0) + dueCount(key) });
+  }, [tiles, cards, now, byKey, byCard, sentAt, submittedAt, doneAt, presenter, continueOn, dueCount]);
   // GH #117: the count is the rows listed beneath, Builders included.
   const liveCount = terminalsCount(rows);
   return (

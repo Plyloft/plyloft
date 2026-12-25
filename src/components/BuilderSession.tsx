@@ -57,6 +57,9 @@ import {
   forgetUnscannedKeys,
 } from "../store/builderStore";
 import { useBuilderContinueOn } from "../store/builderContinueOnActions";
+import { useDueMessages } from "../store/dueMessages";
+import { useKanban } from "../store/kanbanStore";
+import { cardInWorkspace } from "../lib/cardClaim";
 
 type Props = {
   workspaceId: string;
@@ -119,8 +122,9 @@ export function BuilderSession({ workspaceId, cardId, ptyId, vendor }: Props) {
   // session's end is the move's own: no "Session closed. Resume…" (the
   // card's line says "Closing…" / "Opening…").
   const moving = useBuilderContinueOn((s) => Boolean(s.byCard[cardId]?.working));
+  const due = useDueMessages(useKanban((s) => cardInWorkspace(s.byWorkspace, workspaceId, cardId))).length > 0;
   const holdNotice = useBuilder((s) =>
-    draftHoldNotice(s.byCard[cardId], Boolean(s.selfCheck[cardId] && s.selfCheck[cardId]?.deliveredAt == null)),
+    draftHoldNotice(s.byCard[cardId], due || Boolean(s.selfCheck[cardId] && s.selfCheck[cardId]?.deliveredAt == null)),
   );
 
   useEffect(() => {

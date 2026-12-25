@@ -5,26 +5,13 @@
 import { create } from "zustand";
 import type { KanbanCard } from "../ipc";
 import { checksOwed, type ChecksOwed } from "../lib/checksDelivery";
-import { heldMessagesLine } from "../lib/quitGuard";
 import type { HeldMessage } from "../lib/heldMessagesIpc";
 import { parseLaneKey } from "../lib/buildBoth";
-import { heldMessageCount } from "./builderStore";
 import { useKanban } from "./kanbanStore";
 
 /** `cantKeep`: the ids of those, here or still waiting, that didn't fit on
  *  disk: they are lost once Plyloft closes. */
 export const useUnsent = create<{ list: readonly HeldMessage[]; cantKeep: ReadonlySet<string> }>(() => ({ list: [], cantKeep: new Set() }));
-
-/** For a sheet that closes Plyloft: the messages that wait, and those of all
- *  that can't be kept. */
-export function messagesNow(): { messages: number; messagesLost: number } {
-  const { list, cantKeep } = useUnsent.getState();
-  return { messages: heldMessageCount() + list.filter((m) => cantKeep.has(m.id)).length, messagesLost: cantKeep.size };
-}
-export function heldLineNow(): string | null {
-  const { messages, messagesLost } = messagesNow();
-  return heldMessagesLine(messages, messagesLost);
-}
 
 export function dropUnsent(over: (m: HeldMessage) => boolean): void {
   const { list } = useUnsent.getState();
