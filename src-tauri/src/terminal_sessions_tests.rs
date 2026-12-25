@@ -1034,6 +1034,46 @@ fn quitting_half_way_through_reopening_keeps_the_rest_on_offer() {
     assert!(conv("c").is_empty(), "put away");
 }
 
+/// Windows walk of 2026-12-25: a project's old offer and new sessions of its
+/// own at the same quit. The record joins them; only the window puts an offer
+/// away once a session opens there (`putAwayOnceWorking`, by
+/// `reopen_dismiss`).
+#[test]
+fn new_sessions_open_at_the_quit_join_the_projects_old_offer() {
+    let _serial = serial();
+    let (slot, other) = ("3f0c7f0e-8a51-4c55-9c5e-0d6a6f3b1a01", "3f0c7f0e-8a51-4c55-9c5e-0d6a6f3b1a02");
+    let codex: fn(&std::path::Path, &str, Option<&str>) = |cfg, pty, id| {
+        record_start(cfg, "a", pty, SessionKind::Codex, "/p", id.map(Into::into)).unwrap();
+    };
+    // What the second launch opens in "a", and what is offered after it.
+    type Opens<'a> = Box<dyn Fn(&std::path::Path) + 'a>;
+    let cases: Vec<(&str, Opens, Vec<Option<&str>>)> = vec![
+        // A shell has no row: for the record, as good as nothing.
+        ("a shell, or nothing", Box::new(|_| {}), vec![Some("old")]),
+        ("a Codex never identified", Box::new(|cfg| codex(cfg, other, None)), vec![Some("old")]),
+        ("a Codex with a conversation", Box::new(|cfg| codex(cfg, other, Some("new"))), vec![Some("new"), Some("old")]),
+        ("the same tile id again", Box::new(|cfg| codex(cfg, slot, None)), vec![Some("old")]),
+        ("one that ended by itself", Box::new(|cfg| { codex(cfg, other, Some("new")); record_end(other); }), vec![Some("old")]),
+        ("a new one, then the offer put away", Box::new(|cfg| { codex(cfg, other, None); reopen_dismiss(cfg, "a").unwrap(); }), vec![]),
+    ];
+    for (what, opens, expected) in cases {
+        reset_for_tests();
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path();
+        record_start(cfg, "a", slot, SessionKind::Claude, "/p", Some("old".into())).unwrap();
+        grid_order(cfg, "a", 1, vec![slot.into()]);
+        mark_quit(cfg);
+        reset_for_tests();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        opens(cfg);
+        grid_order(cfg, "a", 1, vec![slot.into(), other.into()]);
+        mark_quit(cfg);
+        reset_for_tests();
+        let offered: Vec<_> = reopen_offer(cfg, "a").into_iter().map(|s| s.row.cli_session_id).collect();
+        assert_eq!(offered.iter().map(Option::as_deref).collect::<Vec<_>>(), expected, "{what}");
+    }
+}
+
 #[test]
 fn an_unanswered_offer_ends_and_never_piles_up() {
     let _serial = serial();
