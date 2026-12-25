@@ -134,10 +134,13 @@ wins over the file, an unknown key is refused, and a missing value stops the
 script with one line naming the variable and the example file. Variables:
 `PLY_WALK_OWNER_LOGIN`, `PLY_WALK_OWNER_ID`, `PLY_WALK_MEMBER_LOGIN`,
 `PLY_WALK_MEMBER_ID`, `PLY_WALK_SANDBOX_REPO`, `PLY_WALK_TEAM_REPO`,
-`PLY_WALK_DEV_GITHUB_CLIENT_ID`, and the optional `PLY_TEST_VM`. Known limit:
-the MCP itself (`tools/ply-test-mcp`, `readers.rs` and `server.rs`) still
-pins the two repositories and the two accounts as constants; keep `walk.env`
-equal to them. The tests use their own sample values
+`PLY_WALK_DEV_GITHUB_CLIENT_ID`, and the optional `PLY_TEST_VM`. The MCP itself
+(`tools/ply-test-mcp`, `identity.rs`) names no account either since 1.187.0:
+the wrapper hands it the same variables, and it refuses to start when one is
+missing or malformed, when owner and member are the same account, or when a
+repository isn't the owner's `plyloft-ci-sandbox` or `plyloft-test-team`. The
+two repository names stay fixed in the code, so the configuration can't point
+a read, or the one write, at another repository. The tests use their own sample values
 (`team-walk/test-walk-env.mjs`, `profile-scripts.test.sh`), never this
 computer's file.
 
