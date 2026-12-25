@@ -89,14 +89,15 @@ const isProgram = (path) => {
   }
 };
 
-/** What makes this list of folders unsafe: a claude or codex that isn't the
- *  pretend one, or a pretend one that is missing. Empty means safe. */
-export function realCliProblems(folders, bin, { program = isProgram, real = (p) => (existsSync(p) ? realpathSync(p) : p) } = {}) {
+/** What makes this list of folders unsafe: a claude, codex or gh that isn't
+ *  the pretend one, or a pretend one that is missing (gh only where the
+ *  scenario has a GitHub board). Empty means safe. */
+export function realCliProblems(folders, bin, { github = false, program = isProgram, real = (p) => (existsSync(p) ? realpathSync(p) : p) } = {}) {
   const problems = [];
   const own = real(bin) + sep;
-  for (const name of ["claude", "codex"]) {
+  for (const name of ["claude", "codex", "gh"]) {
     const found = folders.split(delimiter).filter(Boolean).map((d) => join(d, name)).filter(program);
-    if (!found.some((p) => p === join(bin, name))) problems.push(`the pretend ${name} is missing from ${bin}`);
+    if ((name !== "gh" || github) && !found.some((p) => p === join(bin, name))) problems.push(`the pretend ${name} is missing from ${bin}`);
     for (const p of found) if (!real(p).startsWith(own)) problems.push(`a real ${name} would be found: ${p}`);
   }
   return problems;
@@ -187,6 +188,18 @@ export function onceInOrder(messages, texts) {
   }
 }
 
+/** Why a person couldn't press this control (`ui.locate`'s answer, scrolled
+ *  into view where that helps), or null. */
+export function outOfReach({ rect, viewport, unobscured, obscuredBy }) {
+  const cut = ["x", "y"].some((axis) => {
+    const size = axis === "x" ? "width" : "height";
+    return rect[axis] < -1 || rect[axis] + rect[size] > viewport[size] + 1;
+  });
+  if (cut) return `it is cut by the window: ${JSON.stringify(rect)} in ${viewport.width}×${viewport.height}`;
+  if (rect.width < 1 || rect.height < 1) return "it has no size";
+  return unobscured ? null : `it is covered by ${obscuredBy ?? "something"}`;
+}
+
 /** One scenario's outcome. The known defect of one marked `expectedToFail`
  *  doesn't fail the run, any other failure of it does; when it passes, the
  *  report says to take the mark off. */
@@ -217,7 +230,7 @@ export function renderReport({ app, started, seconds, results, leftovers }) {
     `- App: ${app}`,
     `- Started: ${started}, ${Math.round(seconds)} s`,
     `- Result: **${exitCode(results, leftovers) === 0 ? "passed" : "failed"}**`,
-    "- Pretend Claude and Codex only: no AI, no GitHub, no plan used.",
+    "- Pretend Claude, Codex and GitHub only: no AI, no real GitHub, no plan used.",
     "",
     "| Scenario | Result | Seconds |",
     "|---|---|---|",
