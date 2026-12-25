@@ -173,7 +173,8 @@ export function CommandPalette({
     requestAnimationFrame(() => inputRef.current?.focus());
   };
   const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
+  /** The chosen row, by id: its place moves when rows are added above it. */
+  const [chosen, setChosen] = useState<{ id: string | null; index: number }>({ id: null, index: 0 });
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
@@ -771,10 +772,12 @@ export function CommandPalette({
     });
     const q = query.trim();
     if (q && !hiddenSelfCheckCommandVisible(query)) {
+      let bestHere = -Infinity;
       const bestCommand = commandMatches.find((m) => (m.cmd as Command).group !== "Settings")?.score;
       // QoL 1.168 (block 10, C6): cards by title, or by "#42".
       if (wsId) {
         const found = findCards(q, activeCards, CARDS_IN_COMMANDS);
+        bestHere = found[0]?.score ?? bestHere;
         const cardItems = found.map(({ item: card }) => ({
             id: `card:${card.id}`,
             label: card.title,
@@ -793,12 +796,13 @@ export function CommandPalette({
         }
       }
       // 1.186.0: open sessions by name, and the other projects' cards. Before
-      // the commands only when they match clearly better.
+      // the commands and this project's cards only when they match clearly
+      // better than both: two cards "#42" are a tie, and this one leads.
       const nameOf = (id: string) => workspaces.find((w) => w.id === id)?.name ?? "";
       const sessions = findSessions(q, finds.sessions, SESSIONS_IN_COMMANDS);
       const elsewhere = findCards(q, finds.otherCards, CARDS_IN_COMMANDS);
       const place = (score: number | undefined, items: Command[]) => {
-        if (score !== undefined && (bestCommand === undefined || score >= bestCommand + LEADS_BY)) out.unshift(...items);
+        if (score !== undefined && (bestCommand === undefined || score >= bestCommand + LEADS_BY) && score >= bestHere + LEADS_BY) out.unshift(...items);
         else out.push(...items);
       };
       place(
@@ -853,16 +857,26 @@ export function CommandPalette({
   }, [open, scope, commandMatches, files.matches, query, activeWorkspaceId, activeWs, activeCards, finds, workspaces]);
 
   const listed = scope === "commands" || scope === "files";
+  const at = chosen.id === null ? -1 : items.findIndex((x) => x.id === chosen.id);
+  const active = at >= 0 ? at : Math.min(chosen.index, Math.max(0, items.length - 1));
+  const setActive = (index: number) => {
+    const id = items[index]?.id ?? null;
+    setChosen((c) => (c.id === id && c.index === index ? c : { id, index }));
+  };
 
   // Windows walk of block 6: a new query starts at its best match, wherever
   // the pointer or the arrows had left the selection for the last one.
   useEffect(() => {
     setActive(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the list as this query first drew it
   }, [query, scope]);
 
-  // Keep `active` in range when the list changes.
+  // 1.186.0: what is read late (other projects' cards, file names) adds rows,
+  // and the chosen one stays chosen: Enter never runs a row that came under
+  // it. Gone from the list, the one in its place is.
   useEffect(() => {
-    setActive((a) => Math.min(Math.max(0, a), Math.max(0, items.length - 1)));
+    if (chosen.id === null || !items.some((x) => x.id === chosen.id)) setActive(Math.min(chosen.index, Math.max(0, items.length - 1)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items]);
 
   // Scroll the active row into view.
@@ -898,11 +912,11 @@ export function CommandPalette({
       if (e.key === "ArrowDown") {
         e.preventDefault();
         e.stopPropagation();
-        setActive((a) => Math.min(items.length - 1, a + 1));
+        setActive(Math.min(items.length - 1, active + 1));
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
         e.stopPropagation();
-        setActive((a) => Math.max(0, a - 1));
+        setActive(Math.max(0, active - 1));
       } else if (e.key === "Enter") {
         e.preventDefault();
         e.stopPropagation();

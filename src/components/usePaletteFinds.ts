@@ -92,5 +92,5 @@ export function usePaletteFinds(wanted: boolean, activeWorkspaceId: string | nul
     return out;
   }, [tiles, boards, workspaces]);
 
-  return { sessions, otherCards };
+  return useMemo(() => ({ sessions, otherCards }), [sessions, otherCards]);
 }

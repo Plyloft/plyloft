@@ -76,6 +76,41 @@ describe("⌘K finds sessions and other projects' cards", () => {
     expect(useWorkspaces.getState().activeId).toBe("c");
   });
 
+  it("the open project's own card wins a tie, and what is read late never takes Enter from it", async () => {
+    act(() => useKanban.setState((s) => ({ byWorkspace: { ...s.byWorkspace, a: { cards: [boardCard("mine", { workspaceId: "a", title: "Dark mode", ghIssueNumber: 42 })], loaded: true } } }) as never));
+    let answer = () => {};
+    tauri().fixture("kanban_load", (async ({ workspaceId }: { workspaceId: string }) => {
+      await new Promise<void>((done) => (answer = done));
+      return cold[workspaceId] ?? [];
+    }) as never);
+    const r = await palette("#42");
+    const chosen = () => screen.getAllByRole("option", { selected: true })[0].textContent;
+    expect(chosen()).toContain("Dark mode");
+    act(() => answer());
+    await waitFor(() => expect(options().some((x) => x?.includes("Project c · #42"))).toBe(true));
+    expect(options()[0]).toContain("Dark mode");
+    expect(chosen()).toContain("Dark mode");
+    await r.user.keyboard("{Enter}");
+    await waitFor(() => expect(useUi.getState().selectedCardId.a).toBe("mine"));
+    expect(useWorkspaces.getState().activeId).toBe("a");
+  });
+
+  it("a late card that leads the list leaves the row that was chosen chosen", async () => {
+    let answer = () => {};
+    tauri().fixture("kanban_load", (async ({ workspaceId }: { workspaceId: string }) => {
+      await new Promise<void>((done) => (answer = done));
+      return cold[workspaceId] ?? [];
+    }) as never);
+    const r = await palette("#42");
+    const chosen = () => screen.getAllByRole("option", { selected: true })[0].textContent;
+    const before = chosen();
+    act(() => answer());
+    await waitFor(() => expect(options()[0]).toContain("Project c · #42"));
+    expect(chosen()).toBe(before);
+    await r.user.keyboard("{ArrowUp}");
+    expect(chosen()).toContain("Project c · #42");
+  });
+
   it("reads no board before something is typed", async () => {
     await palette(" ");
     expect(tauri().callsOf("kanban_load")).toHaveLength(0);
