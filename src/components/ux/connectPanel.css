@@ -953,11 +953,3 @@ section.ux-connect-team {
 .ux-connect-item-status:is([data-status="blocked"], [data-status="declined"])::before {
   background: var(--warn);
 }
-/* The theme picked in Plyloft can differ from the Mac's. Without this an
-   unticked box is painted white on a dark panel and reads as ticked. */
-:root:is([data-theme="dark"], [data-theme="void"]) .ux-connect-team .ux-checkbox {
-  color-scheme: dark;
-}
-:root[data-theme="light"] .ux-connect-team .ux-checkbox {
-  color-scheme: light;
-}

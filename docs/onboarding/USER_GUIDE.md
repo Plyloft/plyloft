@@ -1511,8 +1511,9 @@ the file you're in, **⌘⌥S** (**Ctrl+Alt+S**) saves every file of the
 project, and **⌘W** (**Ctrl+W**) closes the file — only in Code, and a file
 with unsaved changes asks first: **Save and close**, **Don't save** or
 **Cancel**. Quitting Plyloft asks too, but only when something would be
-lost: files with unsaved changes (**Save all and quit**), or a Claude or
-Codex session in the middle of a turn.
+lost: files with unsaved changes (**Save all and quit**), a Claude or
+Codex session in the middle of a turn, or a message a Builder hasn't received
+yet.
 
 **Messages that wait.** Plyloft gives a Builder its messages, such as your
 line comments, only at its empty prompt. Until then the session's row in the

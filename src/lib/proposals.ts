@@ -10,6 +10,7 @@
  * another is how "the Inbox says one thing and the page says another" happens.
  */
 
+import { withoutTerminalReports } from "./builderInject.ts";
 import type { CompareMark } from "./librarySkills.ts";
 import { parseUnifiedDiff, type DiffFile } from "./unifiedDiff.ts";
 import { SUGGESTED_SKILL_CHANGE } from "./words.ts";
@@ -388,7 +389,9 @@ export interface TypingState {
 export function correctionPayload(raw: string): string {
   // Escape sequences first, so a bracketed paste's markers and an arrow key do
   // not survive as content.
-  const withoutEscapes = raw.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\u001b./g, "");
+  const withoutEscapes = withoutTerminalReports(raw)
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/\u001b./g, "");
   let out = "";
   for (const ch of withoutEscapes) {
     if (ch === "\u007f" || ch === "\b") {
@@ -460,7 +463,7 @@ export function observeBuilderTyping(
   // GH #104 walk (B3): the words of **every** submission that counted, in
   // order, so the card keeps the human's side and not only a count.
   const texts: string[] = [];
-  let rest = data;
+  let rest = withoutTerminalReports(data);
   for (;;) {
     // GH #104 walk: a bracketed paste is one submission whatever lines it
     // carries — its markers go, its line breaks stay inside it.

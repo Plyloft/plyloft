@@ -6,10 +6,11 @@
  * updater's relaunch ask first — but only when something would be lost
  * (owner decision D8): files with unsaved changes, or work in flight (a
  * Claude or Codex turn mid-way, a Builder working, a run, a review, a build,
- * a ship). A session waiting at its prompt loses nothing — its conversation
- * is kept and Resume continues it — so it never makes the quit ask.
+ * a ship), or a message of Plyloft's a Builder hasn't received (1.186.0). A
+ * session waiting at its prompt loses nothing — its conversation is kept and
+ * Resume continues it — so it never makes the quit ask.
  *
- * Unsaved files are always asked about. Work in flight is asked about while
+ * Unsaved files and waiting messages are always asked about. Work in flight is asked about while
  * `behavior.confirmQuitWithWorkingSessions` is on; the sheet's "Don't ask
  * again" turns it off.
  *
@@ -34,9 +35,9 @@ export type QuitReason = "quit" | "update";
 export interface QuitLoss {
   files: UnsavedFile[];
   working: RunningCounts;
-  /** 1.186.0: terminals open, and Plyloft's messages not sent yet: said, never
-   *  a reason to ask. */
+  /** 1.186.0: terminals open: said, never a reason to ask. */
   terminals?: number;
+  /** 1.186.0: Plyloft's messages not sent yet. */
   messages?: number;
   /** Those of them that can't be kept (too long, or too many). */
   messagesLost?: number;
@@ -59,11 +60,14 @@ export interface QuitAskOptions {
   /** The Windows close sheet already named what would stop: ask only about
    *  unsaved files. */
   workingAcknowledged: boolean;
+  /** How many waiting messages a sheet just named: only more of them ask. */
+  messagesSaid?: number;
 }
 
 /** Whether the quit asks at all. */
 export function quitAsks(loss: QuitLoss, opts: QuitAskOptions): boolean {
   if (loss.files.length > 0) return true;
+  if ((loss.messages ?? 0) > (opts.messagesSaid ?? 0)) return true;
   return workingCounted(loss, opts);
 }
 
