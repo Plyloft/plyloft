@@ -2,18 +2,23 @@
 // have something (never Shipped), one action a row, and one quiet line for
 // this week's ships that opens History.
 import { readFileSync } from "node:fs";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InboxPanel } from "../components/InboxPanel";
 import { useWorkspaces, type Workspace } from "../store/workspaceStore";
 import { useUi } from "../store/uiStore";
 import { useKanban } from "../store/kanbanStore";
 import { useBoard } from "../store/boardStore";
 import type { InboxEvent, InboxFeed } from "../ipc";
-import { act, renderUi, screen, waitFor, within, tauri } from "./render";
+import { act, fireEvent, renderUi, screen, waitFor, within, tauri } from "./render";
 import { latestToast } from "../store/toastStore";
+import { useTiles } from "../store/tileStore";
+import { useInboxQuestions } from "../store/askedInInbox";
+import { readInboxQuestions } from "../store/inboxQuestions";
+import type { AskedNow } from "../lib/inboxQuestionsIpc";
 
 // N18: the Inbox page also reads the card-branch cleanup's questions.
 beforeEach(() => tauri().fixture("branch_cleanup_pending", []));
+afterEach(() => void vi.restoreAllMocks());
 
 const NOW = Date.now();
 
@@ -464,6 +469,61 @@ describe("a green pull request's row", () => {
     await user.click(merge);
     await waitFor(() => expect(t.callsOf("card_pr_merge")[0]?.args).toEqual({ workspaceId: "l", cardId: "c1" }));
     expect(t.callsOf("card_pr_merge")).toHaveLength(1);
+  });
+
+  // 1.187.0: Send to Claude takes its question off the page and the rows
+  // below come up: the second half of a double click meets Merge.
+  it("takes no second click of a double click on a row that just moved", async () => {
+    seedWorkspace();
+    const card = prCard();
+    seed(card);
+    act(() => {
+      const { id } = useTiles.getState().addClaudeTile("l", "/x", { args: [] });
+      useTiles.setState((s) => ({ byWorkspace: { ...s.byWorkspace, l: { ...s.byWorkspace.l, tiles: s.byWorkspace.l.tiles.map((x) => (x.id === id ? { ...x, ptyId: "p1", label: "Dark mode" } : x)) } } }));
+    });
+    const now = Date.now();
+    let waiting: AskedNow[] = [
+      { id: "dbl", ptyId: "p1", askedAt: now, expiresAt: now + 500_000, questions: [{ question: "Which?", header: "", multiSelect: false, options: [{ label: "Red", description: "" }, { label: "Blue", description: "" }] }] },
+    ];
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    const { user, tauri: t } = renderUi(<InboxPanel />, {
+      fixtures: {
+        inbox_feed: readyRow(),
+        inbox_questions_list: () => waiting,
+        inbox_question_answer: () => {
+          waiting = [];
+          return ["Blue"];
+        },
+        card_pr_merge: { card, merged: false, refused: null, github: null },
+      },
+    });
+    t.allowUnhandled();
+    await act(() => readInboxQuestions());
+    const merge = await screen.findByRole("button", { name: "Merge" });
+    await act(() => new Promise<void>((r) => setTimeout(r, 520)));
+    await user.click(screen.getByRole("radio", { name: "Blue" }));
+    await user.click(screen.getByRole("button", { name: "Send to Claude" }));
+    await waitFor(() => expect(screen.queryByRole("radio")).toBeNull());
+    fireEvent.click(merge, { detail: 2 });
+    expect(t.callsOf("card_pr_merge")).toHaveLength(0);
+    // A press of its own passes at once.
+    fireEvent.click(merge, { detail: 1 });
+    await waitFor(() => expect(t.callsOf("card_pr_merge")).toHaveLength(1));
+  });
+
+  it("takes a double click on a row that stood still, as before, and a key at any time", async () => {
+    seedWorkspace();
+    const card = prCard();
+    seed(card);
+    const { tauri: t } = renderUi(<InboxPanel />, { fixtures: { inbox_feed: readyRow(), card_pr_merge: { card, merged: false, refused: null, github: null } } });
+    t.allowUnhandled();
+    const merge = await screen.findByRole("button", { name: "Merge" });
+    fireEvent.click(merge, { detail: 2 });
+    await waitFor(() => expect(t.callsOf("card_pr_merge")).toHaveLength(1));
+    await waitFor(() => expect((merge as HTMLButtonElement).disabled).toBe(false));
+    act(() => useInboxQuestions.setState({ movedAt: Date.now() }));
+    fireEvent.click(merge, { detail: 0 });
+    await waitFor(() => expect(t.callsOf("card_pr_merge")).toHaveLength(2));
   });
 
   // A5 (inbox.html scene 2): Merge merges here and says "Merging…", off,

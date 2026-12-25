@@ -2491,7 +2491,7 @@ export async function deliverSelfCheck(cardId: string): Promise<boolean> {
 /** 1.187.0: a trust question or a limit still on the screen of a session
  *  whose own question waits in the Inbox is older than it: not a mark. */
 function beforeItsQuestion<T extends object>(marks: T, byCard: Record<string, BuilderRuntime>): T {
-  const old = Object.keys(marks).filter((key) => byCard[key]?.askedInInboxAt != null);
+  const old = Object.keys(marks).filter((key) => byCard[key]?.askedInInboxAt != null && !(marks as TrustAsking)[key].intake);
   if (old.length === 0) return marks;
   return Object.fromEntries(Object.entries(marks).filter(([key]) => !old.includes(key))) as T;
 }

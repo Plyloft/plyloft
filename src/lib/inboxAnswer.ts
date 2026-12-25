@@ -33,7 +33,8 @@ export function answerableFirst<T extends { asked?: AskedNow }>(items: readonly 
   return asks.length === 0 ? [...items] : [...asks, ...items.filter((i) => !i.asked)];
 }
 
-/** What a long group shows before "Show all": every question to answer. */
-export function shownOfGroup<T extends { asked?: AskedNow }>(items: readonly T[], all: boolean): readonly T[] {
-  return all ? items : items.slice(0, Math.max(INBOX_GROUP_CAP, items.filter((i) => i.asked).length));
+/** What a long group shows before "Show all": every question to answer, and
+ *  every row that says one left, with the words not sent. */
+export function shownOfGroup<T extends { asked?: AskedNow; left?: boolean }>(items: readonly T[], all: boolean): readonly T[] {
+  return all ? items : items.filter((i, at) => at < INBOX_GROUP_CAP || i.asked || i.left);
 }

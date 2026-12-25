@@ -280,6 +280,47 @@ describe("Claude's question, answered in the Inbox", () => {
     expect(released()).toEqual([]);
     expect(sessionStatesNow(Date.now() + 3_600_000)[`builder:${card.id}`]).toMatchObject({ kind: "asks", question: "choice" });
   });
+
+  it("takes a key at once, and holds back no button outside the question", async () => {
+    seedBoard([]);
+    tile();
+    const r = await show([asked("p1", [fruits])], false);
+    // The rows moved just now: a pointer waits, the keyboard doesn't.
+    const pear = screen.getByRole("checkbox", { name: "Pear" }) as HTMLInputElement;
+    await r.user.click(pear);
+    expect(pear.checked).toBe(false);
+    pear.focus();
+    await r.user.keyboard(" ");
+    expect(pear.checked).toBe(true);
+    screen.getByRole("button", { name: "Review your answers" }).focus();
+    await r.user.keyboard("{Enter}");
+    expect(send()).toBeTruthy();
+    act(() => useInboxQuestions.setState({ movedAt: Date.now() }));
+    await r.user.click(screen.getByRole("button", { name: "More for the Inbox" }));
+    expect(screen.getByRole("menuitem", { name: "Recent messages" })).toBeTruthy();
+  });
+
+  it("draws the words she had not sent also when their row is past the twelfth", async () => {
+    seedBoard([]);
+    for (let i = 0; i < 14; i++) tile(`p${i}`, `Chat ${i}`, { question: "decision" });
+    const q = asked("p13");
+    const r = await show([q]);
+    await r.user.type(screen.getByLabelText(`Another answer: ${colour.question}`), "teal");
+    act(() => settleInboxQuestions(q.expiresAt));
+    // Its row is the last of the fourteen again.
+    act(() => useTiles.getState().markQuestion("p13", "decision"));
+    expect(await screen.findByRole("button", { name: "Show all 14" })).toBeTruthy();
+    expect(screen.getAllByText(`${colour.question} → teal`)).toHaveLength(1);
+  });
+
+  it("an old trust mark goes with the Builder's question, a planning chat's own stays", () => {
+    const card = builder("Add search", "p2");
+    seedBoard([card]);
+    act(() => useBuilder.getState().attach(card.id, BOARD_WS, "p2", "claude"));
+    act(() => useBuilder.getState().markAskedInInbox(new Map([["p2", 1]])));
+    act(() => useBuilder.getState().setTrustAsking({ [card.id]: { workspaceId: BOARD_WS, vendor: "claude", intake: true } }));
+    expect(Object.keys(useBuilder.getState().trustAsking)).toEqual([card.id]);
+  });
 });
 
 describe("a question goes back to the chat the person comes to", () => {
