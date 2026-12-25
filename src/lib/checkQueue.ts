@@ -40,8 +40,8 @@ export function cardChecksChoices(current: number): { value: string; label: stri
 /** Only those whose turn it is wait for memory. */
 function waitingWords(waiting: number, held: number): string | null {
   if (waiting === 0) return null;
-  if (held === 0) return `${waiting} waiting`;
-  return held < waiting ? `${waiting} waiting, ${held} for memory` : `${waiting} waiting for memory`;
+  if (held === 0) return `${waiting} queued`;
+  return held < waiting ? `${waiting} queued, ${held} for memory` : `${waiting} queued for memory`;
 }
 
 /** The sidebar's line, or null with nothing running and nobody waiting. */
