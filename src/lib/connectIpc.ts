@@ -137,6 +137,8 @@ export interface ConnectState {
   trials?: Record<string, string>;
   /** A verified receive call is open. An idle session with tools is not listening. */
   listening?: string[];
+  /** By chat: until when it waits, or when its last wait was over. */
+  waits?: Record<string, { until: number | null; ended: number | null; /** Nothing came in 35 minutes. */ ranOut: boolean }>;
   standby?: Record<string, {
     until: number;
     remaining: number;
@@ -223,6 +225,7 @@ export type ConnectAction =
   | { op: "stopOrchestrating" | "dismissProposal"; id: string }
   | { op: "restoreTeam" | "dismissTeam" | "dismissTrouble" }
   | { op: "resumeTask" | "dropTask"; id: string }
+  | { op: "keepListening"; ids: string[] }
   | { op: "enable"; enabled: boolean }
   | { op: "trial"; id: string; version: string }
   | { op: "link"; repeat?: boolean; requirements?: Requirement[]; from: string; to: string; both: boolean; topic: string; delegate: string | null }

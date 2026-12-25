@@ -5,7 +5,9 @@ import { requestAge } from "../../lib/connectActivity";
 import { CLOSED_CHAT, isListening, openProposals, openTasksOf, orchestrators, proposer, proposes, takersOf, taskOpen, tasksFrom, teamOf } from "../../lib/connectTeam";
 import { reported, reportedAt, unreadReports, useConnectReports } from "../../store/connectReports";
 import { CBtn } from "../ux";
+import { clock, NOT_LISTENING, type TeamListening } from "../../lib/connectListening";
 import type { GraphNode } from "./Graph";
+import { ListeningRow, type NotStarted } from "./Listening";
 import { readiness, StartTeam } from "./StartTeam";
 
 type Props = {
@@ -20,6 +22,9 @@ type Props = {
   onOpen: (id: string) => void;
   /** Opens a proposal of cards. */
   onReview?: (id: string) => void;
+  listening?: TeamListening;
+  /** Every chat of the team listens again, or why one doesn't. */
+  onListen?: () => Promise<NotStarted>;
 };
 
 const STAGE: Partial<Record<Item["status"], string>> = {
@@ -28,6 +33,11 @@ const STAGE: Partial<Record<Item["status"], string>> = {
   cancelled: "Cancelled", expired: "Expired", uncertain: "Receipt uncertain",
 };
 const CHAT: Record<string, string> = { working: "Working", yourTurn: "At its prompt", usageLimit: "At its usage limit" };
+
+const until = (state: ConnectState, id: string) => {
+  const at = state.waits?.[id]?.until;
+  return at ? `Listening until ${clock(at)}` : "Listening";
+};
 
 /** To the minute: a task runs for long. */
 const age = (at: number, now: number) => requestAge(at, now).replace(/ \d+s$/, "");
@@ -55,7 +65,7 @@ export function TaskFactLines({ facts, ended, name }: {
   );
 }
 
-function Member({ peer, state, nodes, facts, now, onFocus }: Omit<Props, "ws" | "shown" | "onOpen" | "onReview"> & {
+function Member({ peer, state, nodes, facts, now, onFocus }: Omit<Props, "ws" | "shown" | "onOpen" | "onReview" | "listening" | "onListen"> & {
   peer: ConnectState["nodes"][number]; facts: TeamFacts;
 }) {
   const node = nodes.find((n) => n.id === peer.id);
@@ -64,7 +74,7 @@ function Member({ peer, state, nodes, facts, now, onFocus }: Omit<Props, "ws" | 
   // Newest first in the room, so this is the last one it closed.
   const task = open[0] ?? state.items.find((i) => i.kind === "task" && i.to[0] === peer.id);
   const at = task && since(task);
-  const chat = node?.attention || (isListening(state, peer.id) ? "Listening" : CHAT[node?.chat ?? ""]);
+  const chat = node?.attention || (isListening(state, peer.id) ? until(state, peer.id) : CHAT[node?.chat ?? ""]);
   const folder = facts.chats[peer.id];
   const given = peer.orchestrator ? state.items.filter((i) => i.kind === "task" && i.from === peer.id) : [];
   const running = given.filter(taskOpen).length;
@@ -122,13 +132,16 @@ function StartPart({ lead, several, state, nodes, onFocus }: Pick<Props, "state"
 
 type Waiting = { key: string; who: string; what: string; button: string; open: () => void };
 
-export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen, onReview }: Props) {
+export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen, onReview, listening = NOT_LISTENING, onListen }: Props) {
   const facts = useTeamFacts(ws, shown);
   const { seen, see } = useConnectReports();
   const name = (id: string) => nodeName(nodes, id);
   const team = teamOf(state);
   const leads = orchestrators(state);
   const reports = unreadReports(state.items, state.nodes, seen);
+  // One line speaks for those that only stopped listening.
+  const quiet = (id: string) => listening.stopped.some((s) => s.id === id);
+  const told = listening.stopped.length + listening.soon.length > 0 ? 1 : 0;
   const member = (id: string) => team.some((p) => p.id === id);
   const waiting: Waiting[] = [
     ...team.flatMap((p) => {
@@ -149,7 +162,7 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
     ...leads.flatMap((p) => {
       const node = nodes.find((n) => n.id === p.id);
       const queued = state.items.some((i) => i.report && i.status === "sent" && i.to[0] === p.id && !i.received.includes(p.id));
-      if (!queued || node?.attention || node?.chat === "working" || isListening(state, p.id)) return [];
+      if (!queued || quiet(p.id) || node?.attention || node?.chat === "working" || isListening(state, p.id)) return [];
       return [{
         key: "report-" + p.id, who: name(p.id), button: "Open chat", open: () => onFocus([p.id]),
         what: "Has a report to pick up and isn’t listening. Send it the orchestrator message",
@@ -158,7 +171,7 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
     ...team.flatMap((p) => {
       const node = nodes.find((n) => n.id === p.id);
       const open = openTasksOf(state, p.id);
-      if (!open.length || node?.attention || isListening(state, p.id)) return [];
+      if (!open.length || quiet(p.id) || node?.attention || isListening(state, p.id)) return [];
       const queued = open.every((t) => t.status === "sent");
       if (!queued && node?.chat !== "yourTurn") return [];
       return [{
@@ -171,19 +184,19 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
     <>
       <section className="ux-connect-panel-list" aria-label="Waits for you">
         <div className="ux-connect-section-title">
-          <h3>Waits for you{waiting.length > 0 && ` · ${waiting.length}`}</h3>
+          <h3>Waits for you{waiting.length + told > 0 && ` · ${waiting.length + told}`}</h3>
           {reports.length > 1 && <CBtn size="sm" onClick={() => see(reports.map((i) => i.id))}>Mark reports as read</CBtn>}
         </div>
-        {waiting.length ? (
-          <ul className="ux-connect-team-rows">
+        <ul className="ux-connect-team-rows">
+            {onListen && <ListeningRow listening={listening} name={name} onListen={onListen} />}
             {waiting.map((w) => (
               <li key={w.key} className="ux-connect-team-row">
                 <span><b>{w.who}</b><small>{w.what}</small></span>
                 <CBtn size="sm" aria-label={`${w.button}: ${w.who}`} onClick={w.open}>{w.button}</CBtn>
               </li>
             ))}
-          </ul>
-        ) : <p className="ux-connect-panel-hint">Nothing waits for you in this team.</p>}
+        </ul>
+        {!waiting.length && !told && <p className="ux-connect-panel-hint">Nothing waits for you in this team.</p>}
       </section>
       <section className="ux-connect-panel-list" aria-label="Team">
         <h3>Team</h3>

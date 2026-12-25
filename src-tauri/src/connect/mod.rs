@@ -7,6 +7,7 @@ use uuid::Uuid;
 #[cfg(target_os = "macos")]
 pub(crate) mod compatibility;
 mod launch;
+mod listening;
 mod progress;
 use progress::Progress;
 mod evidence;
@@ -70,6 +71,9 @@ pub(crate) struct Room {
     restores: Vec<RestoreOffer>,
     // IDs only. A verified receive is waiting, not a delivery receipt.
     listening: HashSet<String>,
+    waits: HashMap<String, listening::Wait>,
+    #[serde(skip)]
+    renew: HashSet<String>,
     standby: HashMap<String, standby::Standby>,
     // The saved team still to be decided on, as the window may show it.
     team: Option<topology::Offer>,
@@ -335,6 +339,10 @@ pub(crate) enum Action {
     States {
         states: HashMap<String, ChatState>,
     },
+    /// For the chats that wait in `receive` now: the wait begins again.
+    KeepListening {
+        ids: Vec<String>,
+    },
     RestoreTeam,
     DismissTeam,
     /// One task of last time, queued again.
@@ -474,6 +482,9 @@ impl Room {
                 self.listening.remove(&p.id);
                 p.epoch += 1;
             }
+        }
+        for key in self.waits.keys().filter(|k| id == "*" || *k == id).cloned().collect::<Vec<_>>() {
+            self.forget_wait(&key);
         }
         for item in &mut self.items {
             if id == "*" || item.involves(id) {
@@ -852,6 +863,7 @@ impl Room {
                 self.set_states(states);
                 return Ok(());
             }
+            Action::KeepListening { ids } => self.keep_listening(ids)?,
             Action::RestoreTeam => self.restore_team()?,
             Action::DismissTeam => self.dismiss_team(),
             Action::ResumeTask { id } => self.resume_task(&id)?,

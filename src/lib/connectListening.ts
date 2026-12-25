@@ -1,0 +1,59 @@
+import type { ConnectState } from "./connectIpc";
+import { isListening, openTasksOf, orchestratorInstructions, taskInstructions, taskOpen, teamOf } from "./connectTeam";
+import { isWindows } from "./platform";
+
+/** How long before the end the person hears of it. */
+export const SOON = 5 * 60_000;
+/** A chat calls receive again within seconds of a message. */
+const BETWEEN = 30_000;
+/** A wait with more left than this isn't begun again: each time costs a step. */
+const WORTH = 30 * 60_000;
+
+export interface TeamListening {
+  soon: { id: string; at: number }[];
+  stopped: { id: string; at: number }[];
+}
+export const NOT_LISTENING: TeamListening = { soon: [], stopped: [] };
+
+export const stoppedKey = (s: { id: string; at: number }) => `listening:${s.id}:${s.at}`;
+
+/** The chats of a team whose wait is almost over, or is over with nobody
+ *  having asked for that. Only ones that did listen: the first time is the
+ *  person's own message. `chat` is the word the tile's header gives. */
+export function listeningOf(state: ConnectState, chat: (id: string) => string | undefined, now: number,
+  seen: ReadonlySet<string> = new Set()): TeamListening {
+  if (isWindows() || !state.enabled || state.paused) return NOT_LISTENING;
+  const all: TeamListening = { soon: [], stopped: [] };
+  for (const p of teamOf(state)) {
+    const wait = state.waits?.[p.id];
+    if (!wait || p.paused || !p.capable) continue;
+    // An orchestrator that gave everything out and heard back is just idle.
+    if (p.orchestrator && !openTasksOf(state, p.id).length &&
+      !state.items.some((i) => (i.from === p.id && taskOpen(i)) || (i.report && i.status === "sent" && i.to[0] === p.id))) continue;
+    if (isListening(state, p.id)) {
+      if (wait.until != null && wait.until > now && wait.until - now <= SOON) all.soon.push({ id: p.id, at: wait.until });
+      continue;
+    }
+    if (wait.ended == null || openTasksOf(state, p.id).some((t) => t.status !== "sent")) continue;
+    const word = chat(p.id);
+    if (word === "working" || (!wait.ranOut && (word !== "yourTurn" || now - wait.ended < BETWEEN))) continue;
+    if (!seen.has(stoppedKey({ id: p.id, at: wait.ended }))) all.stopped.push({ id: p.id, at: wait.ended });
+  }
+  return all;
+}
+
+/** Those of the team a press can keep listening without typing anything. */
+export const renewable = (state: ConnectState, now: number) => teamOf(state)
+  .filter((p) => state.listening?.includes(p.id) && (state.waits?.[p.id]?.until ?? Infinity) - now < WORTH).map((p) => p.id);
+
+/** The message that chat got the first time. */
+export const roleMessage = (state: ConnectState, id: string) =>
+  state.nodes.find((p) => p.id === id)?.orchestrator ? orchestratorInstructions : taskInstructions;
+
+const chats = (n: number) => `${n} ${n === 1 ? "chat" : "chats"}`;
+export function listeningWords({ soon, stopped }: TeamListening): string {
+  const over = stopped.length ? `${chats(stopped.length)} stopped listening` : "";
+  const almost = soon.length ? `${chats(soon.length)} ${soon.length === 1 ? "stops" : "stop"} listening soon` : "";
+  return [over, almost].filter(Boolean).join(" · ");
+}
+export const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });

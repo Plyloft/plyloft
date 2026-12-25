@@ -3,6 +3,8 @@ import { OrchestratorSection } from "./Orchestrator";
 import { TaskFactLines, TeamView } from "./Team";
 import { CLOSED_CHAT, openProposals, teamShown } from "../../lib/connectTeam";
 import { reported, unreadReports, useConnectReports } from "../../store/connectReports";
+import { listeningWords, type TeamListening } from "../../lib/connectListening";
+import type { NotStarted } from "./Listening";
 import { RuleEditor, WorkDetails, describeRule, validRules } from "./Prerequisites";
 import { Icon } from "../ux/Icon";
 import { linkPaused, type ConnectAction, type ConnectState } from "../../lib/connectIpc";
@@ -38,6 +40,8 @@ type Props = {
   act: (action: ConnectAction) => Promise<boolean>;
   busy: boolean;
   onReview?: (proposal: string) => void;
+  listening?: TeamListening;
+  onListen?: () => Promise<NotStarted>;
 };
 
 function name(nodes: GraphNode[], id: string) {
@@ -1205,10 +1209,12 @@ export function ConnectPanel(props: Props) {
   const hasTeam = teamShown(state);
   if (view === "team" && !hasTeam) setView("links");
   const unread = useConnectReports((s) => unreadReports(state.items, state.nodes, s.seen).length);
+  const quiet = props.listening ? listeningWords(props.listening) : "";
   const proposed = openProposals(state).length;
   const teamWaits = [
     proposed && `${proposed} ${proposed === 1 ? "proposal" : "proposals"}`,
     unread && `${unread} ${unread === 1 ? "report" : "reports"}`,
+    quiet,
   ].filter(Boolean);
   // A report opened from the team is read, and shown where it is kept.
   const [opened, setOpened] = useState<{ request: string } | null>(null);
@@ -1302,7 +1308,7 @@ export function ConnectPanel(props: Props) {
         </CBtn>
         {hasTeam && (
           <CBtn active={view === "team"} aria-pressed={view === "team"} onClick={() => setView("team")}>
-            Team {teamWaits.length > 0 && <span data-pending aria-label={teamWaits.join(", ")}>{unread + proposed}</span>}
+            Team {teamWaits.length > 0 && <span data-pending aria-label={teamWaits.join(", ")}>{unread + proposed + (quiet ? 1 : 0)}</span>}
           </CBtn>
         )}
       </div>
@@ -1318,7 +1324,7 @@ export function ConnectPanel(props: Props) {
           )}
           {view === "team" ? (
             <TeamView ws={props.ws} shown={props.shown} state={state} nodes={nodes} now={props.now ?? Date.now()}
-              onFocus={props.onFocus} onOpen={openExchange} onReview={props.onReview} />
+              onFocus={props.onFocus} onOpen={openExchange} onReview={props.onReview} listening={props.listening} onListen={props.onListen} />
           ) : view === "links" ? (
             <>
               {nodes.length < 2 && (

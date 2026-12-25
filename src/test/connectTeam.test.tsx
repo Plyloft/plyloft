@@ -158,7 +158,7 @@ describe("naming an orchestrator", () => {
 
   it("says that a wait ends, and that a normal end is no failure", () => {
     const lead = panel(team(), "a");
-    expect(screen.getByText(/After 35 minutes with nothing new a chat stops listening\. Send its message again/)).toBeTruthy();
+    expect(screen.getByText(/After 35 minutes with nothing new a chat stops listening\. Team says so/)).toBeTruthy();
     lead.unmount();
     panel(team(), "d");
     expect(screen.getByText(/After 35 minutes with nothing new a chat stops listening/)).toBeTruthy();

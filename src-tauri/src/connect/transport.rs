@@ -272,6 +272,7 @@ struct Listening<'a>(&'a Binding, Option<String>);
 impl Drop for Listening<'_> {
     fn drop(&mut self) {
         if let Some(room) = self.0.hub.0.lock().get_mut(&self.0.ws) {
+            room.wait_over(&self.0.key, false);
             if let Some(ticket) = &self.1 {
                 if let Some(window) = room
                     .standby
@@ -643,7 +644,10 @@ impl Binding {
             if disconnected(stream) {
                 return Err("Connection ended.".into());
             }
-            if began.elapsed() >= Duration::from_secs(2100) {
+            if began.elapsed() >= super::listening::WAIT {
+                if let Some(room) = self.hub.0.lock().get_mut(&self.ws).filter(|_| listening.is_some()) {
+                    room.wait_over(me, true);
+                }
                 return Err("Wait expired. No decision.".into());
             }
             let checked = pending
@@ -673,6 +677,9 @@ impl Binding {
                 drop(rooms);
                 self.hub.remember(&self.ws);
                 continue;
+            }
+            if call.tool == "receive" && receiving.is_none() && room.renewed(me) {
+                return Ok(super::listening::AGAIN.into());
             }
             if previous != room.version {
                 if previous != 0 && peer.provider == "Claude" {
@@ -782,6 +789,9 @@ impl Binding {
                             return Err("Notice no longer available. Stop without retrying.".into());
                         }
                         if listening.is_none() {
+                            let left = super::listening::WAIT.saturating_sub(began.elapsed()).as_millis() as i64;
+                            let window = ticket.as_ref().and_then(|_| room.standby.get(me)).map_or(i64::MAX, |s| s.until);
+                            room.wait_began(me, (now() + left).min(window));
                             if ticket.is_some() {
                                 room.standby.get_mut(me).expect("checked above").waiting = true;
                             } else {

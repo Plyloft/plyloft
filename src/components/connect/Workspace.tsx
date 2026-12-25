@@ -1,5 +1,5 @@
 import { isWindows } from "../../lib/platform";
-import { connectRows, useConnectAttention } from "../../store/connectAttention";
+import { connectRows, LISTENING, useConnectAttention } from "../../store/connectAttention";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Tile } from "../../store/tileStore";
 import { useClaudeAccountRows } from "../../store/claudeAccountsStore";
@@ -15,6 +15,9 @@ import { useContinueOn } from "../../store/continueOnActions";
 import { ConnectRestore, LostProposals, TeamRestore } from "./Restore";
 import { Earlier, WorkTrouble } from "./Earlier";
 import { CLOSED_CHAT, chatState, openProposals, proposer, teamShown } from "../../lib/connectTeam";
+import { listeningOf, listeningWords, renewable, roleMessage } from "../../lib/connectListening";
+import { sendRoleMessage } from "../../store/connectSend";
+import type { NotStarted } from "./Listening";
 import { reported, unreadReports, useConnectReports } from "../../store/connectReports";
 import { FocusMessages } from "./StartTeam";
 import { ProposalSheet } from "./Proposal";
@@ -213,6 +216,11 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
   const now = useConnectClock(enabled && (liveEdges.some((e) => e.delegate) || Object.keys(state.standby ?? {}).length > 0 ||
     items.some(isOutstanding)));
   const seen = useConnectReports((s) => s.seen);
+  const beat = useConnectClock(enabled && Object.keys(state.waits ?? {}).length > 0, 10_000);
+  const listening = listeningOf({ ...state, nodes: peers, edges: liveEdges }, (id) => {
+    const tile = live.get(peers.find((p) => p.id === id)?.pty ?? "");
+    return tile && chatState(tile, readiness?.get(tile.id), Date.now());
+  }, Math.max(now, beat), seen);
   // Which terminal each chat was in, for one that left: Continue on puts
   // another chat in the same terminal. One the person closed is not said.
   const places = useRef(new Map<string, { tileId: string; label: string; provider: string }>()).current;
@@ -221,7 +229,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
   useEffect(() => () => useConnectAttention.getState().publish(ws, []), [ws]);
   useEffect(() => {
     const store = useConnectAttention.getState();
-    if (!enabled || state.paused || !(items.length || state.proposals?.length || state.lost?.length)) {
+    if (!enabled || state.paused || !(items.length || state.proposals?.length || state.lost?.length || listening.stopped.length || listening.soon.length)) {
       store.publish(ws, []);
       return;
     }
@@ -232,8 +240,8 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
       (state.lost ?? []).flatMap((proposal) => {
         const chat = places.get(proposal.from);
         return chat && tiles.some((t) => t.id === chat.tileId && !t.pendingClose) ? [{ proposal, chat }] : [];
-      })));
-  }, [ws, state, tiles, switches, now, seen]);
+      }), listening));
+  }, [ws, state, tiles, switches, now, seen, beat]);
   const waitingIds = peers
     .filter((p) => state.standby?.[p.id]?.waiting || pendingItems.some((x) => x.from === p.id))
     .map((p) => live.get(p.pty)!.id)
@@ -438,6 +446,34 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     setReveal({ request: id });
     showMessages((n) => n + 1);
   };
+  const room = useRef(state);
+  room.current = state;
+  // One press for the whole team. A chat still waiting begins its wait again
+  // with nothing typed. Another gets the message the person sent it before,
+  // and only at an empty prompt. One that isn't free is left alone and named.
+  const listenAgain = async (): Promise<NotStarted> => {
+    const team = { ...state, nodes: peers, edges: liveEdges };
+    const at = Date.now();
+    const again = renewable(team, at);
+    const left: NotStarted = [];
+    if (again.length && !(await act({ op: "keepListening", ids: again }))) return left;
+    for (const { id } of listening.stopped) {
+      const peer = peers.find((p) => p.id === id);
+      if (!peer) continue;
+      if (state.items.some((i) => i.kind === "ask" && (isOutstanding(i) || i.relayable) && (i.from === id || i.to.includes(id)))) {
+        left.push({ id, words: "It has a review open. Finish that first." });
+        continue;
+      }
+      const words = await sendRoleMessage(peer.pty, roleMessage(team, id), () => {
+        const now = room.current;
+        const same = now.nodes.find((p) => p.id === id);
+        return now.enabled && !now.paused && same && !same.paused && same.pty === peer.pty && roleMessage(now, id) === roleMessage(team, id)
+          ? null : "Connect changed meanwhile.";
+      });
+      if (words) left.push({ id, words });
+    }
+    return left;
+  };
   const target = useConnectAttention((s) => s.target?.ws === ws ? s.target : null);
   useEffect(() => {
     if (!target || useConnectAttention.getState().target !== target) return;
@@ -447,6 +483,12 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
       return;
     }
     if (state.lost?.some((p) => p.id === target.request)) {
+      open();
+      return;
+    }
+    if (target.request === LISTENING) {
+      setPanel(true);
+      showTeam((n) => n + 1);
       open();
       return;
     }
@@ -502,6 +544,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     enabled && proposals.length ? `${proposals.length} ${proposals.length === 1 ? "proposal" : "proposals"}` : "",
     overdue ? `${overdue} over 10m` : "",
     enabled && unread.length ? `${unread.length} ${unread.length === 1 ? "report" : "reports"}` : "",
+    listeningWords(listening),
     excluded ? `${excluded} outside Connect` : "",
     hasOffer ? "Restore links" : "",
     enabled && !state.paused && state.team?.links.some((l) => l.state === "ready") ? "Recreate links" : "",
@@ -517,7 +560,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
           ? grid
           : () => {
               if (attention || overdue) showFirst();
-              else if ((proposals.length || unread.length) && teamShown(state)) { setPanel(true); showTeam((n) => n + 1); }
+              else if ((proposals.length || unread.length || listening.stopped.length || listening.soon.length) && teamShown(state)) { setPanel(true); showTeam((n) => n + 1); }
               else if (unread.length) openReport(unread[0].id);
               open();
             }
@@ -742,6 +785,8 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
                 act={act}
                 busy={busy}
                 onReview={onReview}
+                listening={listening}
+                onListen={listenAgain}
               />
             </div>
           </div>

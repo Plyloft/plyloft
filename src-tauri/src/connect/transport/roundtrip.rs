@@ -1077,6 +1077,43 @@ fn a_cancel_after_the_handoff_stays_cancelled_and_the_report_says_stop() {
 }
 
 #[test]
+fn keep_listening_ends_one_wait_with_plyloft_s_own_words() {
+    let (hub, _, thread) = tasked();
+    hub.0.lock().get_mut("w").unwrap().items.clear();
+    let binding = Binding { hub: hub.clone(), ws: "w".into(), key: "d".into(), pid: 0 };
+    let (a, mut b) = UnixStream::pair().unwrap();
+    b.set_read_timeout(Some(LIMIT)).unwrap();
+    let job = thread::spawn(move || binding.serve_checked(a, |_| Some(())));
+    let mut lines = BufReader::new(b.try_clone().unwrap());
+    for _ in 0..2 {
+        writeln!(b, "{}", json!({"tool":"receive","args":{},"thread":thread})).unwrap();
+        eventually(|| hub.0.lock()["w"].listening.contains("d"));
+        let left = serde_json::to_value(&hub.0.lock()["w"]).unwrap()["waits"]["d"]["until"].as_i64().unwrap() - now();
+        assert!((2_000_000..=2_100_000).contains(&left), "{left}");
+        hub.0.lock().get_mut("w").unwrap().control(Action::KeepListening { ids: vec!["d".into()] }).unwrap();
+        let mut line = String::new();
+        lines.read_line(&mut line).unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply, json!({"ok": true, "text": crate::connect::listening::AGAIN}));
+        b.write_all(b"ACK\n").unwrap();
+        assert!(!hub.0.lock()["w"].listening.contains("d"));
+    }
+    b.shutdown(std::net::Shutdown::Write).unwrap();
+    let _ = job.join().unwrap();
+}
+
+/// `/exit` closes the channel before the process is gone.
+#[test]
+fn a_cli_that_hangs_up_leaves_its_tasks_for_the_next_start() {
+    let (hub, key, _) = tasked();
+    Binding { hub: hub.clone(), ws: "w".into(), key: "d".into(), pid: 0 }.hung_up();
+    hub.ended("w", "d");
+    let rooms = hub.0.lock();
+    assert_eq!(rooms["w"].items[0].status, "cancelled");
+    assert_eq!(rooms["w"].kept.iter().map(|k| k.id.clone()).collect::<Vec<_>>(), [key]);
+}
+
+#[test]
 #[ignore = "requires a freshly built ply-mcp executable via PLY_CONNECT_TEST_SIDECAR"]
 fn real_sidecars_assign_report_and_follow_a_task() {
     let executable = PathBuf::from(

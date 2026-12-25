@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { exchangeWaits, summarizeWaits } from "../lib/connectActivity";
 import type { Item, LostProposal, Proposal } from "../lib/connectIpc";
+import { listeningWords, NOT_LISTENING, type TeamListening } from "../lib/connectListening";
 import { CLOSED_CHAT, openProposals, proposer, proposes } from "../lib/connectTeam";
 import type { WaitingSession } from "../lib/needsYou";
 import { reported, reportedAt, unreadReports } from "./connectReports";
@@ -8,6 +9,9 @@ import { reported, reportedAt, unreadReports } from "./connectReports";
 export const CONNECT_DELAY = 10 * 60_000;
 type Row = WaitingSession & { connect: NonNullable<WaitingSession["connect"]> };
 type PeerLabel = { tileId: string; label: string; provider: string };
+
+/** The one row of a team that stops listening. */
+export const LISTENING = "listening";
 
 const REPORTS: Partial<Record<Item["status"], string>> = {
   completed: "Reported completed",
@@ -20,8 +24,22 @@ const REPORTS: Partial<Record<Item["status"], string>> = {
 export function connectRows(ws: string, items: Item[], peers: Map<string, PeerLabel>, now: number,
   seen: ReadonlySet<string> = new Set(), proposals: Proposal[] = [],
   /** With the terminal each was in, when it is still there. */
-  lost: { proposal: LostProposal; chat: PeerLabel }[] = []): Row[] {
+  lost: { proposal: LostProposal; chat: PeerLabel }[] = [],
+  listening: TeamListening = NOT_LISTENING): Row[] {
   const rows: Row[] = [];
+  const waits = [...listening.stopped, ...listening.soon].filter((w) => peers.has(w.id));
+  if (waits.length) {
+    const first = peers.get(waits[0].id)!;
+    rows.push({
+      id: "connect:" + LISTENING,
+      workspaceId: ws,
+      agent: first.provider === "Claude" ? "Claude" : "Codex",
+      where: waits.map((w) => peers.get(w.id)!.label).join(", "),
+      since: Math.min(...waits.map((w) => w.at), now),
+      target: { kind: "tile", tileId: first.tileId },
+      connect: { request: LISTENING, label: listeningWords(listening), deadline: Number.MAX_SAFE_INTEGER },
+    });
+  }
   for (const { proposal: p, chat } of lost) {
     rows.push({
       id: "connect:" + p.id,
