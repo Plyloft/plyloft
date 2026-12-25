@@ -25,10 +25,17 @@ export function isPtyGone(error: unknown): boolean {
 // Ids Plyloft has asked Rust to kill. PTY ids are never reused, and a closed
 // tile's id is a few bytes, so the set is not pruned.
 const closing = new Set<string>();
+const heard: ((id: string) => void)[] = [];
+
+/** For the app's life: `hear` is told of every PTY Plyloft kills. */
+export function onPtyClosing(hear: (id: string) => void): void {
+  heard.push(hear);
+}
 
 /** Plyloft is killing this PTY: no more writes or resizes go to it. */
 export function markPtyClosing(id: string): void {
   closing.add(id);
+  heard.forEach((hear) => hear(id));
 }
 
 export function isPtyClosing(id: string): boolean {

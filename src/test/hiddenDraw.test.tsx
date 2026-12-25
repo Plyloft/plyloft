@@ -90,6 +90,33 @@ describe("a hidden workspace's terminal", () => {
     t.term.dispose();
   });
 
+  // Another workspace opened on its Board: the Terminals are `display: none`
+  // while WebGL goes, and every character measured there is 0 wide.
+  it("comes back with its letters at their own width, idle too", async () => {
+    let laidOut = true;
+    const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(() => (laidOut ? 7 * 32 : 0));
+    const t = opened();
+    const core = (t.term as any)._core;
+    Object.assign(core._charSizeService, { width: 7, height: 14 });
+    const spacing = () => parseFloat(document.querySelector<HTMLElement>(".xterm-rows")!.style.letterSpacing);
+    for (const [paused, shown] of [[true, "drawShown"], [false, "drawShown"], [true, "xterm"]] as const) {
+      await t.print("idle");
+      laidOut = false;
+      core._renderService.setRenderer(core._createRenderer()); // the WebGL addon's dispose
+      await new Promise((r) => setTimeout(r, 60));
+      expect(spacing()).toBe(7);
+      if (paused) t.seen(false);
+      laidOut = true;
+      if (shown === "drawShown") drawShown(t.term);
+      t.seen(true); // Terminals chosen later: only xterm's own observer hears
+      await new Promise((r) => setTimeout(r, 60));
+      expect(spacing()).toBe(0);
+      expect(t.text()).toContain("idle");
+    }
+    t.term.dispose();
+    width.mockRestore();
+  });
+
   it("leaves an xterm it doesn't know alone", () => {
     const service = { handleSelectionChanged: () => {} };
     const { handleSelectionChanged } = service;

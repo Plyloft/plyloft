@@ -3,12 +3,12 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { ptyWrite } from "../ipc";
 import { tellInputFull } from "../lib/ptyInputFull";
-import { guardPty } from "../lib/ptyGone";
+import { guardPty, markPtyClosing } from "../lib/ptyGone";
 import { ptyWriteOwn } from "../lib/ptyOwnWrite";
-import { pushToast } from "../store/toastStore";
+import { dismissToast, pushToast } from "../store/toastStore";
 import { tauri } from "./tauri";
 
-vi.mock("../store/toastStore", async (original) => ({ ...(await original<object>()), pushToast: vi.fn() }));
+vi.mock("../store/toastStore", async (original) => ({ ...(await original<object>()), pushToast: vi.fn(() => "toast"), dismissToast: vi.fn() }));
 
 afterEach(() => void vi.useRealTimers());
 
@@ -51,4 +51,13 @@ it("the rest of a refused line has its own words, and a terminal's own answers h
   const said = vi.mocked(pushToast).mock.calls.map(([toast]) => toast.body);
   expect(said).toHaveLength(2);
   expect(said[1]).not.toContain("isn't reading");
+});
+
+it("a closed terminal takes its notice with it", () => {
+  tellInputFull("closing", "pty input full", "a");
+  expect(dismissToast).not.toHaveBeenCalled();
+  markPtyClosing("another");
+  expect(dismissToast).not.toHaveBeenCalled();
+  markPtyClosing("closing");
+  expect(vi.mocked(dismissToast).mock.calls).toEqual([["toast"]]);
 });

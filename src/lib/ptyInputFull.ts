@@ -1,8 +1,9 @@
 // A terminal whose program stopped reading keeps what is typed into it, up to
 // 1 MiB; past that a write is refused whole, and so is what is typed on right
 // after it (`pty_io.rs`). The person hears it: the text isn't on its way.
-import { pushToast } from "../store/toastStore";
+import { dismissToast, pushToast } from "../store/toastStore";
 import { isTerminalReport } from "./builderInject";
+import { onPtyClosing } from "./ptyGone";
 
 /** Rust's words (`pty_io.rs`), and the person's. */
 const REFUSED = new Map([
@@ -12,6 +13,13 @@ const REFUSED = new Map([
 /** A burst of refusals is one message. */
 const AGAIN_MS = 10_000;
 const told = new Map<string, number>();
+const shown = new Map<string, string[]>();
+
+// A terminal that closes: nothing is left to do about its notices.
+onPtyClosing((ptyId) => {
+  shown.get(ptyId)?.forEach(dismissToast);
+  shown.delete(ptyId);
+});
 
 /** Whether `error` is such a refusal of `data`, now said — but for the
  *  terminal's own answers, which nobody typed. For a write's `catch`. */
@@ -23,7 +31,8 @@ export function tellInputFull(ptyId: string, error: unknown, data: string | Uint
   const key = `${ptyId} ${error}`;
   if (now - (told.get(key) ?? -Infinity) >= AGAIN_MS) {
     told.set(key, now);
-    pushToast({ kind: "error", title: "What you typed didn't reach this terminal", body });
+    const toast = pushToast({ kind: "error", title: "What you typed didn't reach this terminal", body });
+    shown.set(ptyId, [...(shown.get(ptyId) ?? []), toast]);
   }
   return true;
 }
