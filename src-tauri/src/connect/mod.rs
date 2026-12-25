@@ -81,6 +81,7 @@ pub(crate) struct Room {
     #[serde(skip)]
     states: HashMap<String, (ChatState, i64)>,
     proposals: Vec<proposals::Proposal>,
+    lost: Vec<proposals::Lost>,
     // When each chat proposed, for the hourly limit.
     #[serde(skip)]
     proposed: Vec<(String, i64)>,
@@ -471,6 +472,7 @@ impl Room {
 
     fn remove(&mut self, id: &str) {
         self.finish_restore_source(id);
+        self.lose_proposal(id, false);
         self.invalidate(id);
         self.nodes.retain(|p| p.id != id);
         self.edges.retain(|e| e.from != id && e.to != id);
@@ -850,6 +852,7 @@ impl Room {
                     self.edges.clear();
                     self.items.clear();
                     self.proposals.clear();
+                    self.lost.clear();
                     self.paused = false;
                     for p in &mut self.nodes {
                         p.paused = false;

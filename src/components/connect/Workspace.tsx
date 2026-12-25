@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Tile } from "../../store/tileStore";
 import { useClaudeAccountRows } from "../../store/claudeAccountsStore";
 import { accountName } from "../../lib/claudeAccountNames";
-import { connectControl, linkPaused, type ConnectAction, type ConnectState, type Item, type Proposal } from "../../lib/connectIpc";
+import { connectControl, linkPaused, type ConnectAction, type ConnectState, type Item, type LostProposal, type Proposal } from "../../lib/connectIpc";
 import { setConnectWaits } from "../../lib/connectWaiting";
 import { type ConnectTileBadge, activityDetail, directionLabel, exchangeWaits, isOutstanding, nextStep, outstanding, requestAge, summarizeWaits, useConnectClock } from "../../lib/connectActivity";
 import { ConnectGraph, type GraphNode, type GraphEdge, type LinkPreview } from "./Graph";
@@ -12,7 +12,7 @@ import type { ClaudeChatReadiness } from "../../lib/claudeChatReadiness";
 import { tileQuestionWords } from "../../lib/tileStatusLine";
 import { useConnectRestores } from "../../store/connectRestore";
 import { useContinueOn } from "../../store/continueOnActions";
-import { ConnectRestore, TeamRestore } from "./Restore";
+import { ConnectRestore, LostProposals, TeamRestore } from "./Restore";
 import { chatState, openProposals, teamShown } from "../../lib/connectTeam";
 import { reported, unreadReports, useConnectReports } from "../../store/connectReports";
 import { FocusMessages } from "./StartTeam";
@@ -211,17 +211,26 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
   const now = useConnectClock(enabled && (liveEdges.some((e) => e.delegate) || Object.keys(state.standby ?? {}).length > 0 ||
     items.some(isOutstanding)));
   const seen = useConnectReports((s) => s.seen);
+  // Which terminal each chat was in, for one that left: Continue on puts
+  // another chat in the same terminal. One the person closed is not said.
+  const places = useRef(new Map<string, { tileId: string; label: string; provider: string }>()).current;
+  for (const p of peers) places.set(p.id, { tileId: live.get(p.pty)!.id, label: peerName(p.id), provider: p.provider });
+  const lostName = (p: LostProposal) => places.get(p.from)?.label ?? p.name ?? p.provider;
   useEffect(() => () => useConnectAttention.getState().publish(ws, []), [ws]);
   useEffect(() => {
     const store = useConnectAttention.getState();
-    if (!enabled || state.paused || !(items.length || state.proposals?.length)) {
+    if (!enabled || state.paused || !(items.length || state.proposals?.length || state.lost?.length)) {
       store.publish(ws, []);
       return;
     }
     const labels = new Map(peers.map((p) => [p.id, {
       tileId: live.get(p.pty)!.id, label: peerName(p.id), provider: p.provider,
     }]));
-    store.publish(ws, connectRows(ws, items, labels, now, seen, state.proposals));
+    store.publish(ws, connectRows(ws, items, labels, now, seen, state.proposals,
+      (state.lost ?? []).flatMap((proposal) => {
+        const chat = places.get(proposal.from);
+        return chat && tiles.some((t) => t.id === chat.tileId && !t.pendingClose) ? [{ proposal, chat }] : [];
+      })));
   }, [ws, state, tiles, switches, now, seen]);
   const waitingIds = peers
     .filter((p) => state.standby?.[p.id]?.waiting || pendingItems.some((x) => x.from === p.id))
@@ -392,8 +401,11 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     setMode("focus");
   };
   const attention = items.filter((i) => i.status === "manual").length;
-  const count = queue.length;
-  const firstOpen = queue[0];
+  // The note that carries a report is that report, counted there.
+  const unread = unreadReports(items, peers, seen);
+  const counted = queue.filter((i) => !i.report || !unread.some((r) => r.id === i.report!.task));
+  const count = counted.length;
+  const firstOpen = counted[0];
   const nextLabel = firstOpen && nextStep(firstOpen, (id) => {
     const node = nodes.find(n => n.id === id);
     return node?.sessionNumber == null ? peerName(id) : `#${node.sessionNumber} ${node.name}`;
@@ -432,6 +444,10 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
       onReview(target.request);
       return;
     }
+    if (state.lost?.some((p) => p.id === target.request)) {
+      open();
+      return;
+    }
     const item = enabled && items.find((item) => item.id === target.request);
     if (!item || !(pending(item) || item.status === "sent" || reported(item))) return;
     showGrid();
@@ -460,7 +476,6 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     }
     open();
   };
-  const unread = unreadReports(items, peers, seen);
   const [teamSelection, showTeam] = useState(0);
   // The ages in the team view, which has nothing else that ticks.
   const slow = useConnectClock(enabled && visible && panel && peers.some((p) => p.orchestrator), 10_000);
@@ -521,7 +536,11 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
   );
   const sheet = review && (
     <ProposalSheet key={review.proposal.id} ws={ws} first={review.proposal} who={review.who}
-      live={state.proposals?.find((p) => p.id === review.proposal.id)} act={act} onClose={() => setReview(null)} />
+      live={state.proposals?.find((p) => p.id === review.proposal.id)} act={act} onClose={() => {
+        setReview(null);
+        // It said so itself.
+        if (state.lost?.some((p) => p.id === review.proposal.id)) void act({ op: "dismissProposal", id: review.proposal.id });
+      }} />
   );
   const canvas =
     enabled || visible ? (
@@ -609,6 +628,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
           </div>
         ))}
         <ConnectRestore ws={ws} state={state} tiles={tiles} nodes={nodes} act={act} busy={busy} />
+        {enabled && <LostProposals state={state} nameOf={lostName} act={act} busy={busy} />}
         <TeamRestore state={state} nodes={nodes} act={act} busy={busy} />
         {error && (
           <div role="alert" className="ux-connect-warning">
@@ -722,11 +742,12 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
         )}
       </div>
     ) : null;
-  const overlay = canvas || sheet ? <>{canvas}{sheet}</> : null;
   return {
     button,
     enabled,
-    overlay,
+    overlay: canvas,
+    /** Drawn apart from the tiles: it outlives the last of them. */
+    sheet,
     visible,
     grid,
     open,

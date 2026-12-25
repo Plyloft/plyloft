@@ -19,7 +19,7 @@ const proposal = (n: number, extra: Partial<Proposal> = {}): Proposal => ({
 });
 const workspace = (extra: Partial<Workspace> = {}) =>
   useWorkspaces.setState({ activeId: "w", workspaces: [{ id: "w", name: "Shop", cwd: "/p", createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null, ...extra } as Workspace] });
-const sheet = (p: Proposal | undefined, create: unknown = { created: [], failed: null }, first = p!) => {
+const sheet = (p: Proposal | undefined, create: unknown = { created: [], failed: null, waiting: 0 }, first = p!) => {
   const props = { ws: "w", first, who: "Lead", act: vi.fn(async () => true), onClose: vi.fn() };
   const r = renderUi(<ProposalSheet {...props} live={p} />, { fixtures: { connect_cards_create: create } });
   r.tauri.allowUnhandled();
@@ -29,7 +29,8 @@ const card = (n: number) => within(screen.getAllByRole("listitem")[n - 1]);
 const create = () => screen.getByRole<HTMLButtonElement>("button", { name: /^(Create|Creating)/ });
 
 const start = { account: useAccount.getState(), areas: useAreas.getState(), kanban: useKanban.getState() };
-beforeEach(() => workspace());
+const noAreas = () => useAreas.setState({ views: { w: { areas: [], held: null } as never }, failed: {} });
+beforeEach(() => { workspace(); noAreas(); });
 afterEach(() => {
   useAccount.setState(start.account, true);
   useAreas.setState(start.areas, true);
@@ -38,7 +39,7 @@ afterEach(() => {
 
 describe("the sheet of proposed cards", () => {
   it("creates on the press only, in the order and with the words the person left", async () => {
-    const { sent, user, props } = sheet(proposal(3), { created: ["c3", "c1"], failed: null });
+    const { sent, user, props } = sheet(proposal(3), { created: ["c3", "c1"], failed: null, waiting: 0 });
     expect(screen.getAllByRole<HTMLInputElement>("checkbox").every((c) => c.checked)).toBe(true);
     expect(sent()).toEqual([]);
     const title = card(1).getByRole("textbox", { name: "Title of card 1" });
@@ -68,11 +69,11 @@ describe("the sheet of proposed cards", () => {
     expect(create().textContent).toBe("Creating 2 of 3…");
     expect(create().disabled).toBe(true);
     expect(screen.queryByRole("button", { name: "Dismiss" })).toHaveProperty("disabled", true);
-    await act(async () => done({ created: ["c1", "c2", "c3"], failed: null }));
+    await act(async () => done({ created: ["c1", "c2", "c3"], failed: null, waiting: 0 }));
   });
 
   it("stays on a failure half way and then makes only the rest", async () => {
-    const { sent, user, props } = sheet(proposal(3), { created: ["c1"], failed: { id: "c2", reason: "The disk is full." } });
+    const { sent, user, props } = sheet(proposal(3), { created: ["c1"], failed: { id: "c2", reason: "The disk is full." }, waiting: 0 });
     await user.click(create());
     expect((await screen.findByRole("alert")).textContent).toBe("1 of 3 cards created. “Card 2” wasn’t: The disk is full.");
     expect(props.onClose).not.toHaveBeenCalled();
@@ -92,7 +93,7 @@ describe("the sheet of proposed cards", () => {
   it("names the repository and the number of issues before the press", async () => {
     useAccount.setState({ gates: { teamAllowed: true } as never });
     workspace({ kanbanSyncMode: "githubIssues", githubOwnerRepo: "o/r" });
-    const { user, sent } = sheet(proposal(2), { created: ["c1"], failed: null });
+    const { user, sent } = sheet(proposal(2), { created: ["c1"], failed: null, waiting: 0 });
     expect(screen.getByText("Creates 2 issues in o/r. Anyone who can read o/r can read them.")).toBeTruthy();
     await user.click(card(2).getByRole("checkbox"));
     expect(screen.getByText("Creates 1 issue in o/r. Anyone who can read o/r can read it.")).toBeTruthy();
@@ -193,6 +194,107 @@ describe("the sheet of proposed cards", () => {
     sheet(proposal(2));
     expect(card(1).getByText("The Board already has a card with this title.")).toBeTruthy();
     expect(card(2).queryByText(/already has/)).toBeNull();
+  });
+
+  it("reads a Board that wasn't open yet, to say the same", async () => {
+    useKanban.setState({ byWorkspace: {} });
+    const props = { ws: "w", first: proposal(2), who: "Lead", act: vi.fn(), onClose: vi.fn() };
+    const { tauri } = renderUi(<ProposalSheet {...props} live={props.first} />, {
+      fixtures: { kanban_load: [{ id: "old", workspaceId: "w", title: "Card 2", columnId: "todo", archived: false }] },
+    });
+    tauri.allowUnhandled();
+    expect(await card(2).findByText("The Board already has a card with this title.")).toBeTruthy();
+  });
+
+  it("waits for the areas before the press, but not for ones that can't be read", async () => {
+    useAreas.setState({ views: {}, failed: {}, load: vi.fn(async () => {}) });
+    sheet(proposal(1));
+    expect(create().disabled).toBe(true);
+    expect(screen.getByText("Reading this project’s areas…")).toBeTruthy();
+    act(() => useAreas.setState({ failed: { w: "no" } }));
+    expect(create().disabled).toBe(false);
+    expect(screen.queryByText("Reading this project’s areas…")).toBeNull();
+    expect(screen.getByText("Plyloft couldn’t read this project’s areas, so these cards get none.")).toBeTruthy();
+    act(() => useAreas.setState({ failed: {}, views: { w: { areas: [], held: null } as never } }));
+    expect(create().disabled).toBe(false);
+    expect(screen.queryByText(/areas/)).toBeNull();
+  });
+
+  it("says mildly that a name with @ is told by GitHub, and only on a GitHub board", async () => {
+    const words = "On GitHub, a name written with @ tells that person.";
+    const p = proposal(4);
+    p.cards[0].text = "Ask @someone first";
+    p.cards[1].text = "Mail me@example.com, or see a @ b";
+    p.cards[2].title = "For (@org/team)";
+    p.cards[3].text = "@off";
+    const local = sheet(p);
+    expect(screen.queryByText(words)).toBeNull();
+    local.unmount();
+    useAccount.setState({ gates: { teamAllowed: true } as never });
+    workspace({ kanbanSyncMode: "githubIssues", githubOwnerRepo: "o/r" });
+    const { user } = sheet(p);
+    expect([1, 2, 3, 4].map((n) => !!card(n).queryByText(words))).toEqual([true, false, true, true]);
+    await user.click(card(4).getByRole("checkbox"));
+    expect(card(4).queryByText(words)).toBeNull();
+    expect(create().disabled).toBe(false);
+  });
+
+  it("stays to say that the issues come later", async () => {
+    useAccount.setState({ gates: { teamAllowed: true } as never });
+    workspace({ kanbanSyncMode: "githubIssues", githubOwnerRepo: "o/r" });
+    const { user, props, show } = sheet(proposal(2), { created: ["c1", "c2"], failed: null, waiting: 2 });
+    await user.click(create());
+    expect(await screen.findByText("2 cards created. Their issues arrive at the next Sync.")).toBeTruthy();
+    show(proposal(2, { stage: "decided" }));
+    show(undefined); // the chat may go now: all is made
+    expect(screen.queryByText(/Nothing was created|the others weren’t/)).toBeNull();
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /^Create|Dismiss/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(props.onClose).toHaveBeenCalled();
+  });
+
+  it("says how many issues come later when only some do", async () => {
+    const { user } = sheet(proposal(3), { created: ["c1", "c2", "c3"], failed: null, waiting: 1 });
+    await user.click(create());
+    expect(await screen.findByText("3 cards created. The issue of 1 of them arrives at the next Sync.")).toBeTruthy();
+  });
+
+  it("keeps the focus on the card it moved", async () => {
+    const { user } = sheet(proposal(3));
+    const focused = () => document.activeElement?.getAttribute("aria-label");
+    await user.click(card(3).getByRole("button", { name: "Move up card 3" }));
+    expect(focused()).toBe("Move up card 2");
+    await user.keyboard("{Enter}"); // at the top there is no way up
+    expect(focused()).toBe("Move down card 1");
+    await user.keyboard("{Enter}{Enter}");
+    expect(focused()).toBe("Move up card 3");
+    expect(card(3).getByRole<HTMLTextAreaElement>("textbox", { name: "Title of card 3" }).value).toBe("Card 3");
+  });
+
+  it("ties each problem to its field, and says the progress aloud", async () => {
+    let done!: (v: unknown) => void;
+    const p = proposal(2);
+    p.cards[0].text = "x".repeat(4001);
+    const { user, show } = sheet(p, () => new Promise((r) => { done = r; }));
+    const title = card(1).getByRole("textbox", { name: "Title of card 1" });
+    const text = card(1).getByRole("textbox", { name: "Text of card 1" });
+    const says = (el: HTMLElement) => (el.getAttribute("aria-describedby") ?? "").split(" ").map((id) => document.getElementById(id)?.textContent ?? "").join("");
+    expect([says(text), text.getAttribute("aria-invalid"), says(title)]).toEqual(["Shorten the text to 4000 bytes.", "true", ""]);
+    await user.clear(title);
+    expect([says(title), title.getAttribute("aria-invalid")]).toEqual(["Give it a title.", "true"]);
+    await user.type(title, "T");
+    await user.clear(text);
+    expect([says(text), text.getAttribute("aria-invalid"), says(title)]).toEqual(["", null, ""]);
+    const aloud = () => screen.getAllByRole("status").map((s) => s.textContent).join("");
+    expect(aloud()).toBe("");
+    await user.click(create());
+    expect(aloud()).toBe("Creating 1 of 2…");
+    const now = proposal(2, { stage: "creating" });
+    now.cards[0].created = true;
+    show(now);
+    expect(aloud()).toBe("Creating 2 of 2…");
+    await act(async () => done({ created: ["c1", "c2"], failed: null, waiting: 0 }));
   });
 
   it("keeps the text when the proposal goes away, and creates nothing", async () => {

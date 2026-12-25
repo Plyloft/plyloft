@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { exchangeWaits, summarizeWaits } from "../lib/connectActivity";
-import type { Item, Proposal } from "../lib/connectIpc";
+import type { Item, LostProposal, Proposal } from "../lib/connectIpc";
 import { openProposals, proposes } from "../lib/connectTeam";
 import type { WaitingSession } from "../lib/needsYou";
 import { reported, reportedAt, unreadReports } from "./connectReports";
@@ -20,8 +20,21 @@ const GONE = "A chat closed since";
 // One row per exchange, even when several reviewers owe an answer.
 // Keep message bodies, revisions, reviews and account details out of the store.
 export function connectRows(ws: string, items: Item[], peers: Map<string, PeerLabel>, now: number,
-  seen: ReadonlySet<string> = new Set(), proposals: Proposal[] = []): Row[] {
+  seen: ReadonlySet<string> = new Set(), proposals: Proposal[] = [],
+  /** With the terminal each was in, when it is still there. */
+  lost: { proposal: LostProposal; chat: PeerLabel }[] = []): Row[] {
   const rows: Row[] = [];
+  for (const { proposal: p, chat } of lost) {
+    rows.push({
+      id: "connect:" + p.id,
+      workspaceId: ws,
+      agent: chat.provider === "Claude" ? "Claude" : "Codex",
+      where: chat.label,
+      since: p.at,
+      target: { kind: "tile", tileId: chat.tileId },
+      connect: { request: p.id, label: p.cards === 1 ? "1 proposed card is gone" : `${p.cards} proposed cards are gone`, deadline: Number.MAX_SAFE_INTEGER },
+    });
+  }
   for (const p of openProposals({ proposals })) {
     const chat = peers.get(p.from);
     if (!chat) continue;

@@ -1,10 +1,10 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { connectCardsCreate, type ConnectAction, type Proposal, type ProposalBoard, type ProposedCard } from "../../lib/connectIpc";
 import { pickerAreas } from "../../lib/areaPicker";
 import { areaChoiceLabel } from "../../lib/cardArea";
 import { githubCardWriteBlocked, TEAM_BOARD_READ_ONLY_MESSAGE } from "../../lib/teamGateCardWrites";
 import { useTeamAllowed } from "../../store/accountStore";
-import { currentAreaFor, useAreasView } from "../../store/areaStore";
+import { currentAreaFor, useAreasFailure, useAreasView } from "../../store/areaStore";
 import { useKanban } from "../../store/kanbanStore";
 import { useWorkspaces, type Workspace } from "../../store/workspaceStore";
 import { CBtn, CheckLine, Select, Sheet } from "../ux";
@@ -26,11 +26,17 @@ function wrongTitle(c: Edit): string | null {
   if (!c.title.trim()) return "Give it a title.";
   return [...c.title.trim()].length > MAX_TITLE ? `Shorten the title to ${MAX_TITLE} characters.` : null;
 }
-function wrong(c: Edit): string | null {
-  const title = wrongTitle(c);
-  if (title) return title;
-  if (new TextEncoder().encode(c.text.trim()).length > MAX_TEXT) return `Shorten the text to ${MAX_TEXT} bytes.`;
-  return null;
+const wrongText = (c: Edit) =>
+  new TextEncoder().encode(c.text.trim()).length > MAX_TEXT ? `Shorten the text to ${MAX_TEXT} bytes.` : null;
+const wrong = (c: Edit) => wrongTitle(c) ?? wrongText(c);
+/** What GitHub takes for somebody's name, not an address or an @ alone. */
+const NAMES = /(^|[^\w@.+-])@[a-z\d]/i;
+
+/** The cards are on the Board, and GitHub hears of them later. */
+function issuesLater(waiting: number, made: number): string {
+  if (!waiting) return "";
+  if (waiting >= made) return made === 1 ? "Its issue arrives at the next Sync." : "Their issues arrive at the next Sync.";
+  return waiting === 1 ? "The issue of 1 of them arrives at the next Sync." : `The issues of ${waiting} of them arrive at the next Sync.`;
 }
 
 /** Where new cards of a project go. */
@@ -57,13 +63,21 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
     first.cards.map((c) => ({ id: c.id, on: true, title: c.title, text: c.text })));
   const [made, setMade] = useState<string[]>([]);
   const [failure, setFailure] = useState("");
+  // Everything asked for is made, and there is something left to say.
+  const [over, setOver] = useState("");
   const [sending, setSending] = useState<string[] | null>(null);
   const lock = useRef(false);
   const field = useId();
   const workspace = useWorkspaces((s) => s.workspaces.find((w) => w.id === ws));
   const allowed = useTeamAllowed();
   const existing = useKanban((s) => s.byWorkspace[ws]?.cards);
-  const areas = pickerAreas(useAreasView(ws));
+  // A Board not opened yet has no titles to compare with.
+  useEffect(() => { void useKanban.getState().loadFromDisk(ws); }, [ws]);
+  const view = useAreasView(ws);
+  const noAreas = useAreasFailure(ws) !== undefined;
+  const areas = pickerAreas(view);
+  const list = useRef<HTMLOListElement>(null);
+  const moved = useRef<{ id: string; by: number } | null>(null);
 
   const proposed = new Map(first.cards.map((c) => [c.id, c]));
   const isMade = (id: string) => made.includes(id) || !!live?.cards.some((c) => c.id === id && c.created);
@@ -72,12 +86,25 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
     kept.set(first.id, now);
     return now;
   });
-  const move = (at: number, by: number) => setEdits((all) => {
-    const now = [...all];
-    now.splice(at + by, 0, ...now.splice(at, 1));
-    kept.set(first.id, now);
-    return now;
-  });
+  const move = (at: number, by: number) => {
+    moved.current = { id: edits[at].id, by };
+    setEdits((all) => {
+      const now = [...all];
+      now.splice(at + by, 0, ...now.splice(at, 1));
+      kept.set(first.id, now);
+      return now;
+    });
+  };
+  // The card took its buttons along. At either end the other one is left.
+  useLayoutEffect(() => {
+    const last = moved.current;
+    moved.current = null;
+    if (!last) return;
+    const buttons = [...list.current?.querySelectorAll<HTMLButtonElement>(`[data-move="${last.id}"] button`) ?? []];
+    const [up, down] = buttons;
+    const next = last.by < 0 ? up : down;
+    (next?.disabled ? (next === up ? down : up) : next)?.focus();
+  }, [edits]);
   /** The one chosen here, the one the chat named, or where new cards go. */
   const areaOf = (c: Edit): string => {
     if (!areas.length) return "";
@@ -94,11 +121,12 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
   const { repo } = board;
   const elsewhere = now.mode !== board.mode || now.repo !== repo;
   const readOnly = !!workspace && githubCardWriteBlocked(workspace.kanbanSyncMode ?? "local", allowed, true);
-  const left = edits.filter((c) => !isMade(c.id));
+  const waitAreas = !view && !noAreas;
+  const left = over ? [] : edits.filter((c) => !isMade(c.id));
   const chosen = left.filter((c) => c.on);
   const done = edits.length - left.length;
   const creating = sending !== null || live?.stage === "creating";
-  const gone = !live && !creating;
+  const gone = !live && !creating && !over;
   const step = sending ? sending.filter(isMade).length + 1 : 0;
 
   const close = (forget: boolean) => {
@@ -114,9 +142,15 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
     try {
       const result = await connectCardsCreate(ws, first.id, send, board);
       setMade(result.created);
-      if (!result.failed) return close(true);
+      const later = issuesLater(result.waiting, result.created.length);
+      if (!result.failed) {
+        if (!later) return close(true);
+        kept.delete(first.id);
+        setOver(`${cards(result.created.length)} created. ${later}`);
+        return;
+      }
       const title = send.find((c) => c.id === result.failed!.id)?.title ?? "";
-      setFailure(`${result.created.length} of ${cards(edits.length)} created. “${title}” wasn’t: ${result.failed.reason}`);
+      setFailure(`${result.created.length} of ${cards(edits.length)} created. “${title}” wasn’t: ${result.failed.reason}${later && ` ${later}`}`);
     } catch (e) {
       setFailure(typeof e === "string" ? e : "Plyloft couldn’t confirm it. Check the Board, then open the proposal again.");
     } finally {
@@ -125,7 +159,8 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
     }
   };
 
-  const blocked = creating || gone || elsewhere || readOnly || !chosen.length || chosen.some(wrong);
+  const progress = sending ? `Creating ${Math.min(step, sending.length)} of ${sending.length}…` : creating ? "Creating…" : "";
+  const blocked = creating || gone || elsewhere || waitAreas || readOnly || !chosen.length || chosen.some(wrong);
   return (
     <Sheet
       asIs
@@ -133,72 +168,85 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
       lede="Written by a chat. Read them: each text becomes the instructions of whoever builds that card."
       onClose={() => close(false)}
       canDismiss={!creating}
-      footNote={repo ? `Creates ${chosen.length} ${chosen.length === 1 ? "issue" : "issues"} in ${repo}. Anyone who can read ${repo} can read ${chosen.length === 1 ? "it" : "them"}.` : "They go to the Board. Nothing starts."}
-      leadAction={!gone && (
+      footNote={over ? undefined : repo ? `Creates ${chosen.length} ${chosen.length === 1 ? "issue" : "issues"} in ${repo}. Anyone who can read ${repo} can read ${chosen.length === 1 ? "it" : "them"}.` : "They go to the Board. Nothing starts."}
+      leadAction={!gone && !over && (
         <CBtn disabled={creating} onClick={async () => { if (await act({ op: "dismissProposal", id: first.id })) close(true); }}>Dismiss</CBtn>
       )}
       actions={<>
-        <CBtn disabled={creating} onClick={() => close(gone)}>Close</CBtn>
-        <CBtn tone="strong" disabled={blocked} onClick={() => void create()}>
-          {sending ? `Creating ${Math.min(step, sending.length)} of ${sending.length}…`
-            : creating ? "Creating…"
-            : done && chosen.length ? `Create the other ${cards(chosen.length)}`
-            : `Create ${cards(chosen.length)}`}
-        </CBtn>
+        <CBtn disabled={creating} onClick={() => close(gone || !!over)}>Close</CBtn>
+        {!over && (
+          <CBtn tone="strong" disabled={blocked} onClick={() => void create()}>
+            {progress || (done && chosen.length ? `Create the other ${cards(chosen.length)}` : `Create ${cards(chosen.length)}`)}
+          </CBtn>
+        )}
       </>}
     >
+      <span className="ux-sr-only" role="status">{progress}</span>
+      {over && <p role="status">{over}</p>}
       {gone && (
         <p role="status">
           The chat that proposed them has closed or isn’t the orchestrator here any more.{" "}
           {done ? `${cards(done)} created, the others weren’t.` : "Nothing was created."} You can still copy the text.
         </p>
       )}
-      {elsewhere && !gone && !creating && <p role="alert">This project’s board changed. Close this and open the proposal again.</p>}
+      {elsewhere && !gone && !creating && !over && <p role="alert">This project’s board changed. Close this and open the proposal again.</p>}
       {failure && <p role="alert">{failure}</p>}
-      {readOnly && <p>{TEAM_BOARD_READ_ONLY_MESSAGE}</p>}
+      {readOnly && !over && <p>{TEAM_BOARD_READ_ONLY_MESSAGE}</p>}
       {first.cleaned && <p>Hidden characters were removed from the text.</p>}
-      <ol className="ux-connect-proposal">
-        {edits.map((c, i) => {
+      {waitAreas && !gone && !over && <p className="ux-connect-panel-hint">Reading this project’s areas…</p>}
+      {noAreas && !view && !gone && !over && <p className="ux-connect-panel-hint">Plyloft couldn’t read this project’s areas, so these cards get none.</p>}
+      <ol ref={list} className="ux-connect-proposal">
+        {(over ? edits.filter((c) => isMade(c.id)) : edits).map((c, i) => {
           const n = i + 1;
           if (isMade(c.id)) {
             return <li key={c.id}><b>{c.title}</b><small>Created</small></li>;
           }
           const asked = proposed.get(c.id)?.area;
           const area = areaOf(c);
-          const problem = c.on ? wrong(c) : null;
+          const badTitle = c.on ? wrongTitle(c) : null;
+          const badText = c.on ? wrongText(c) : null;
+          const twice = !!existing?.some((b) => !b.archived && same(b.title, c.title));
+          const named = !!repo && c.on && (NAMES.test(c.title) || NAMES.test(c.text));
+          const at = `${field}-${c.id}`;
+          const lost = areas.length > 0 && !area && !!asked && c.area === undefined;
+          const about = (...ids: (string | false)[]) => ids.filter(Boolean).map((x) => `${at}-${x}`).join(" ") || undefined;
           return (
             <li key={c.id}>
               <div className="ux-connect-proposal-head">
                 <CheckLine checked={c.on} disabled={creating || gone} label={`Create card ${n}`} onChange={(on) => change(c.id, { on })}>
                   Card {n}
                 </CheckLine>
-                <span>
+                <span data-move={c.id}>
                   <CBtn size="sm" tone="quiet" disabled={creating || i === 0} aria-label={`Move up card ${n}`} onClick={() => move(i, -1)}>Move up</CBtn>
                   <CBtn size="sm" tone="quiet" disabled={creating || n === edits.length} aria-label={`Move down card ${n}`} onClick={() => move(i, 1)}>Move down</CBtn>
                 </span>
               </div>
-              <GrowingText aria-label={`Title of card ${n}`} value={c.title} aria-invalid={(c.on && !!wrongTitle(c)) || undefined}
+              <GrowingText aria-label={`Title of card ${n}`} value={c.title} aria-invalid={!!badTitle || undefined}
+                aria-describedby={about(!!badTitle && "title", twice && "twice")}
                 disabled={creating} readOnly={gone} onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
                 onChange={(title) => change(c.id, { title: title.replace(/[\r\n]+/g, " ") })} />
-              <GrowingText aria-label={`Text of card ${n}`} value={c.text}
+              {badTitle && <small id={`${at}-title`}>{badTitle}</small>}
+              {twice && <small id={`${at}-twice`}>The Board already has a card with this title.</small>}
+              <GrowingText aria-label={`Text of card ${n}`} value={c.text} aria-invalid={!!badText || undefined}
+                aria-describedby={about(!!badText && "text", named && "named")}
                 disabled={creating} readOnly={gone} onChange={(text) => change(c.id, { text })} />
+              {badText && <small id={`${at}-text`}>{badText}</small>}
+              {named && <small id={`${at}-named`}>On GitHub, a name written with @ tells that person.</small>}
               {areas.length > 0 && (
                 <span className="ux-connect-proposal-area">
-                  <label htmlFor={`${field}-${c.id}`}>Area</label>
-                  <Select id={`${field}-${c.id}`} label={`Area of card ${n}`} value={area} disabled={creating || gone} onChange={(next) => change(c.id, { area: next })}
+                  <label htmlFor={at}>Area</label>
+                  <Select id={at} aria-describedby={about(lost && "area")} label={`Area of card ${n}`} value={area} disabled={creating || gone} onChange={(next) => change(c.id, { area: next })}
                     options={[{ value: "", label: "None yet" }, ...areas.map((a) => ({ value: a.id, label: areaChoiceLabel(a) }))]} />
                 </span>
               )}
-              {areas.length > 0 && !area && asked && c.area === undefined && <small>The chat wrote “{asked}”, which isn’t an area here.</small>}
-              {existing?.some((b) => !b.archived && same(b.title, c.title)) && <small>The Board already has a card with this title.</small>}
-              {problem && <small>{problem}</small>}
+              {lost && <small id={`${at}-area`}>The chat wrote “{asked}”, which isn’t an area here.</small>}
             </li>
           );
         })}
       </ol>
-      <p className="ux-connect-panel-hint">
+      {!over && <p className="ux-connect-panel-hint">
         {who} can then see how these cards are going, and nothing else on the Board. After Plyloft restarts the cards stay, but the orchestrator no longer follows them.
-      </p>
+      </p>}
     </Sheet>
   );
 }

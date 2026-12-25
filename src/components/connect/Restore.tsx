@@ -1,6 +1,6 @@
 import { useConnectRestores } from "../../store/connectRestore";
 import type { Tile } from "../../store/tileStore";
-import type { ConnectAction, ConnectState } from "../../lib/connectIpc";
+import type { ConnectAction, ConnectState, LostProposal } from "../../lib/connectIpc";
 import type { GraphNode } from "./Graph";
 import { describeRule } from "./Prerequisites";
 import { CBtn } from "../ux";
@@ -32,6 +32,29 @@ const LINK_STATE = {
 /** The links saved before Plyloft last quit. One press makes fresh ones
  *  between the conversations that are open again, and nothing by itself. The
  *  press is the consent, so every link it makes is listed whole. */
+/** Proposals nobody can press any more, said once. Only a press ends it. */
+export function LostProposals({ state, nameOf, act, busy }: Pick<Props, "state" | "act" | "busy"> & { nameOf: (p: LostProposal) => string }) {
+  return (state.lost ?? []).map((p) => {
+    const them = p.cards === 1 ? "it" : "them";
+    return (
+      <section key={p.id} className="ux-connect-restore" role="status" aria-label="A proposal is gone">
+        <div className="ux-connect-restore-head">
+          <span>
+            {p.unverified
+              ? `Plyloft couldn’t verify the chat “${nameOf(p)}” any more before you decided on `
+              : `The chat “${nameOf(p)}” ended or was continued as a new one before you decided on `}
+            {p.cards === 1 ? "1 card it proposed. It wasn’t created. " : `${p.cards} cards it proposed. They weren’t created. `}
+            Ask the orchestrator for {them} again.
+          </span>
+          <div className="ux-connect-restore-actions">
+            <CBtn tone="quiet" disabled={busy} onClick={() => void act({ op: "dismissProposal", id: p.id })}>Dismiss</CBtn>
+          </div>
+        </div>
+      </section>
+    );
+  });
+}
+
 export function TeamRestore({ state, nodes, act, busy }: Omit<Props, "ws" | "tiles">) {
   const team = state.team;
   if (!team || state.paused) return null;

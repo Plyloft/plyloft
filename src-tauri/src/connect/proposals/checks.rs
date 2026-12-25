@@ -190,7 +190,7 @@ fn a_press_makes_the_ticked_cards_in_order_as_the_person_left_them() {
         })
         .unwrap();
     assert_eq!(made, [("Mine".into(), "Do 3".into()), ("Card 1".into(), String::new())]);
-    assert_eq!(done, Outcome { created: vec![picks[1].id.clone(), picks[0].id.clone()], failed: None });
+    assert_eq!(done, Outcome { created: vec![picks[1].id.clone(), picks[0].id.clone()], failed: None, waiting: 0 });
     assert_eq!(stage(&hub), Stage::Decided);
     // No text is kept once it's decided.
     assert!(hub.0.lock()["w"].proposals[0].cards.iter().all(|c| c.text.is_empty()));
@@ -343,6 +343,53 @@ fn a_proposal_goes_with_its_orchestrator_and_with_connect() {
     let (hub, _, _) = proposed(1);
     act(&hub, Action::Pause { id: "*".into(), paused: true }).unwrap();
     assert_eq!(left(&hub), 1);
+}
+
+/// Continue on puts another chat in the terminal, and a chat can stop being
+/// verified: nobody pressed anything about the proposal, so it is said.
+#[test]
+fn a_proposal_that_goes_by_itself_leaves_word_without_its_text() {
+    let lost = |hub: &Hub| hub.0.lock()["w"].lost.clone();
+    let unverify = |hub: &Hub| {
+        let mut rooms = hub.0.lock();
+        let room = rooms.get_mut("w").unwrap();
+        room.nodes[0].capable = false;
+        room.changed();
+        room.changed();
+    };
+    let gone = |hub: &Hub| hub.0.lock().get_mut("w").unwrap().remove("a");
+    for (unverified, end) in [(false, &gone as &dyn Fn(&Hub)), (true, &unverify)] {
+        let (hub, key, _) = proposed(3);
+        hub.0.lock().get_mut("w").unwrap().nodes[0].name = Some("Lead".into());
+        end(&hub);
+        let said = lost(&hub);
+        assert_eq!(said.len(), 1);
+        let l = &said[0];
+        assert_eq!((l.id.as_str(), l.from.as_str(), l.name.as_deref(), l.cards, l.unverified), (key.as_str(), "a", Some("Lead"), 3, unverified));
+        let sent = serde_json::to_string(&*hub.0.lock()["w"].lost).unwrap();
+        assert!(!sent.contains("Card 1") && !sent.contains("Do 1"), "{sent}");
+        // Until the person has seen it.
+        act(&hub, Action::DismissProposal { id: key }).unwrap();
+        assert!(lost(&hub).is_empty());
+    }
+    // What the person ended in Connect they know, and what is decided is over.
+    for end in [Action::StopOrchestrating { id: "a".into() }, Action::Enable { enabled: false }] {
+        let (hub, _, _) = proposed(1);
+        act(&hub, end).unwrap();
+        assert!(lost(&hub).is_empty());
+    }
+    let (hub, key, _) = proposed(1);
+    act(&hub, Action::DismissProposal { id: key }).unwrap();
+    gone(&hub);
+    assert!(lost(&hub).is_empty());
+    // Only the cards that weren't made, and the word goes with Connect.
+    let (hub, key, picks) = proposed(2);
+    let mut first = true;
+    hub.create_cards("w", &key, picks, |_| if std::mem::take(&mut first) { Ok(()) } else { Err("no".into()) }).unwrap();
+    gone(&hub);
+    assert_eq!(lost(&hub)[0].cards, 1);
+    act(&hub, Action::Enable { enabled: false }).unwrap();
+    assert!(lost(&hub).is_empty());
 }
 
 #[test]
@@ -585,6 +632,15 @@ fn on_a_github_board_each_card_gets_its_issue_and_no_more() {
     crate::github::clear_test_gh_responses();
     assert_eq!(calls.len(), 2, "{calls:?}");
     assert!(calls.iter().all(|c| format!("{c:?}").contains("\"issue\", \"create\"")), "{calls:?}");
-    let board = app.state::<KanbanStore>().load("w").unwrap();
+    assert_eq!(without_issue(app, "w", &on("o/r"), &["c1".into(), "c2".into()]), 0);
+    // GitHub didn't answer: the card is there, and its issue comes later.
+    crate::github::set_test_gh_responses(vec![Err("offline".into())]);
+    make_card(app, "w", &on("o/r"), &pick("c3", None)).unwrap();
+    crate::github::take_test_gh_invocations();
+    crate::github::clear_test_gh_responses();
+    assert_eq!(without_issue(app, "w", &on("o/r"), &["c2".into(), "c3".into()]), 1);
+    assert_eq!(without_issue(app, "w", &here(), &["c3".into()]), 0);
+    let mut board = app.state::<KanbanStore>().load("w").unwrap();
+    board.pop();
     assert_eq!(board.iter().map(|c| c.gh_issue_number).collect::<Vec<_>>(), [Some(41), Some(42)]);
 }

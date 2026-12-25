@@ -511,6 +511,91 @@ describe("in Terminals", () => {
     expect(r.tauri.callsOf("connect_cards_create")).toEqual([]);
   });
 
+  it("keeps an open sheet, with what was typed, when the last chat closes", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const tile = useTiles.getState().addClaudeTile(ws.id, ws.cwd, { label: "Lead", cliSessionId: "pty-a", account: "main" });
+    useTiles.getState().setPtyId(tile.id, "pty-a");
+    const proposals = [{ id: "last", from: "a", at: 1, stage: "open" as const, cleaned: false,
+      cards: [{ id: "c1", title: "Fix the test", text: "How", area: null, created: false }] }];
+    const r = mount(room({ nodes: [peer("a", { orchestrator: true })], edges: [], proposals }));
+    r.tauri.allowUnhandled();
+    await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
+    await pass(1500);
+    await r.user.click(screen.getByRole("button", { name: "Back to grid" }));
+    act(() => openConnectRequest(ws.id, "last"));
+    await pass(0);
+    const text = () => within(screen.getByRole("dialog")).getByRole<HTMLTextAreaElement>("textbox", { name: "Text of card 1" });
+    await r.user.type(text(), " mine");
+    const field = text();
+    act(() => useTiles.setState((s) => ({ byWorkspace: { ...s.byWorkspace, [ws.id]: { ...s.byWorkspace[ws.id], tiles: [] } } })));
+    r.set({ proposals: [], nodes: [] });
+    await pass(1500);
+    expect(text()).toBe(field); // the same sheet, not another one
+    expect(text().value).toBe("How mine");
+    await r.user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("says when a proposal went away by itself, in the Inbox and in Connect, until it is dismissed", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const tile = useTiles.getState().addClaudeTile(ws.id, ws.cwd, { label: "Lead", cliSessionId: "pty-a", account: "main" });
+    useTiles.getState().setPtyId(tile.id, "pty-a");
+    const proposals = [{ id: "plan2", from: "a", at: 1, stage: "open" as const, cleaned: false,
+      cards: [{ id: "c1", title: "Fix the test", text: "How", area: null, created: false }] }];
+    const r = mount(room({ nodes: [peer("a", { orchestrator: true })], edges: [], proposals }));
+    r.tauri.allowUnhandled();
+    const rows = () => useConnectAttention.getState().byWorkspace[ws.id] ?? [];
+    await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
+    await pass(1500);
+    const lost = (extra = {}) => ({ id: "plan2", from: "a", name: null, provider: "Claude", at: 2, cards: 3, unverified: false, ...extra });
+    // Continue on: another chat in the same terminal.
+    act(() => useTiles.getState().setPtyId(tile.id, "pty-a2"));
+    r.set({ proposals: [], nodes: [peer("z", { pty: "pty-a2" })], lost: [lost()] });
+    await pass(1500);
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toMatchObject({ where: "Lead", target: { tileId: tile.id }, connect: { request: "plan2", label: "3 proposed cards are gone" } });
+    const note = () => screen.getByRole("status", { name: "A proposal is gone" });
+    expect(note().textContent).toContain("The chat “Lead” ended or was continued as a new one before you decided on 3 cards it proposed. They weren’t created. Ask the orchestrator for them again.");
+    await r.user.click(screen.getByRole("button", { name: "Back to grid" }));
+    act(() => openConnectRequest(ws.id, "plan2"));
+    await pass(0);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(note()).toBeTruthy();
+    r.set({ lost: [lost({ unverified: true, cards: 1, name: "Lead" })] });
+    await pass(1500);
+    expect(note().textContent).toContain("Plyloft couldn’t verify the chat “Lead” any more before you decided on 1 card it proposed. It wasn’t created. Ask the orchestrator for it again.");
+    await r.user.click(within(note()).getByRole("button", { name: "Dismiss" }));
+    expect(r.sent).toContainEqual({ op: "dismissProposal", id: "plan2" });
+    // A terminal the person closed leaves no row behind.
+    act(() => useTiles.setState((s) => ({ byWorkspace: { ...s.byWorkspace, [ws.id]: { ...s.byWorkspace[ws.id], tiles: [] } } })));
+    await pass(1500);
+    expect(rows()).toEqual([]);
+  });
+
+  it("counts a report once on the button, not again for the note that carries it", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    for (const [label, pty] of [["Lead", "pty-a"], ["Tests", "pty-d"]]) {
+      const tile = useTiles.getState().addClaudeTile(ws.id, ws.cwd, { label, cliSessionId: pty, account: "main" });
+      useTiles.getState().setPtyId(tile.id, pty);
+    }
+    const done = task("completed", { id: "r9", received: ["d"], progress: [{ stage: "completed", text: "All green", at: 2, note: "n9" }] });
+    const note = task("sent", { id: "n9", kind: "note", from: "d", to: ["a"], created: Date.now(), report: { task: "r9", state: "completed" } });
+    const other = task("sent", { id: "n8", kind: "note", from: "d", to: ["a"], created: Date.now() });
+    const r = mount(team({ nodes: [peer("a", { orchestrator: true }), peer("d")], edges: [edge("a", "d", { tasksTo: "d" })], items: [done, note] }));
+    r.tauri.allowUnhandled();
+    const button = () => screen.getByTitle("Coordinate terminal sessions in this workspace");
+    await r.user.click(button());
+    await pass(1500);
+    expect(button().textContent).toBe("Connect1 report");
+    r.set({ items: [done, note, other] });
+    await pass(1500);
+    expect(button().textContent).toBe("Connect (1)1 report");
+    useConnectReports.setState({ seen: new Set() });
+  });
+
   it("opens a report from the Inbox and stops counting it, and reads folders only with the canvas on screen", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });

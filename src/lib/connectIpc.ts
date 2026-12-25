@@ -151,6 +151,7 @@ export interface ConnectState {
   edges: Edge[];
   items: Item[];
   proposals?: Proposal[];
+  lost?: LostProposal[];
 }
 
 /** Cards an orchestrator proposes. Untrusted text, kept in memory only. */
@@ -165,10 +166,23 @@ export interface Proposal {
   cards: { id: string; title: string; text: string; area: string | null; created: boolean }[];
 }
 
+/** A proposal that went away with its chat before the person decided. */
+export interface LostProposal {
+  id: string;
+  from: string;
+  name: string | null;
+  provider: string;
+  at: number;
+  /** The ones that weren't created. */
+  cards: number;
+  /** The chat is still there, but Plyloft can't verify it any more. */
+  unverified: boolean;
+}
+
 export type ProposedCard = { id: string; title: string; text: string; area: string | null };
 /** The board the sheet was opened on. The backend creates on no other. */
 export type ProposalBoard = { mode: "local" | "githubIssues"; repo: string | null };
-export type ProposalOutcome = { created: string[]; failed: { id: string; reason: string } | null };
+export type ProposalOutcome = { created: string[]; failed: { id: string; reason: string } | null; /** Created here, with no issue on GitHub yet. */ waiting: number };
 
 export type StateBeat = { op: "states"; states: Record<string, ChatState> };
 
@@ -217,7 +231,7 @@ export function connectControl(workspaceId: string, action: ConnectAction | Stat
 /** Folders read off the window's thread. Asked only while a team is shown. */
 export const connectTeamFacts = (workspaceId: string) => invoke<TeamFacts>("connect_team_facts", { workspaceId });
 
-/** The person's press. `repo`: the one whose issues the sheet said it creates. */
+/** The person's press. */
 export const connectCardsCreate = (workspaceId: string, proposal: string, cards: ProposedCard[], board: ProposalBoard) =>
   invoke<ProposalOutcome>("connect_cards_create", { workspaceId, proposal, cards, board });
 

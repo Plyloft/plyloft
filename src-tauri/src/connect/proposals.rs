@@ -74,6 +74,21 @@ pub(crate) struct Pick {
     pub(super) area: Option<String>,
 }
 
+/// A proposal that went away before the person decided, though they ended
+/// nothing in Connect: whose it was and how many cards, never what they said.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Lost {
+    pub(super) id: String,
+    pub(super) from: String,
+    pub(super) name: Option<String>,
+    pub(super) provider: String,
+    pub(super) at: i64,
+    pub(super) cards: usize,
+    /// The chat is still there, but Plyloft can't verify it any more.
+    pub(super) unverified: bool,
+}
+
 /// The board the sheet was opened on, and what it said about GitHub.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -88,6 +103,9 @@ pub(crate) struct Outcome {
     /// Everything of this proposal made so far, by card ID.
     pub(super) created: Vec<String>,
     pub(super) failed: Option<Failure>,
+    /// How many of them have no issue on GitHub yet, on a board that keeps
+    /// them there.
+    pub(super) waiting: usize,
 }
 #[derive(Debug, Serialize, PartialEq)]
 pub(super) struct Failure {
@@ -243,8 +261,25 @@ impl Room {
     /// Called at every change: a proposal goes with the chat that made it,
     /// also when that chat only stops being an orchestrator.
     pub(super) fn prune_proposals(&mut self) {
+        let unverified: Vec<String> = self.nodes.iter().filter(|n| !n.capable).map(|n| n.id.clone()).collect();
+        for chat in unverified {
+            self.lose_proposal(&chat, true);
+        }
         let nodes = &self.nodes;
         self.proposals.retain(|p| nodes.iter().any(|n| n.id == p.from && n.orchestrator && n.capable));
+    }
+
+    /// The chat goes with a proposal the person hasn't decided on. They
+    /// pressed nothing about it, so it is said until they dismiss it.
+    pub(super) fn lose_proposal(&mut self, chat: &str, unverified: bool) {
+        let Some(node) = self.nodes.iter().find(|n| n.id == chat) else { return };
+        let Some(at) = self.proposals.iter().position(|p| p.from == chat && p.stage == Stage::Open) else { return };
+        let p = self.proposals.remove(at);
+        let cards = p.cards.iter().filter(|c| !c.created).count();
+        self.lost.push(Lost { id: p.id, from: p.from, name: node.name.clone(), provider: node.provider.clone(), at: now(), cards, unverified });
+        if self.lost.len() > MAX_FOLLOWED {
+            self.lost.remove(0);
+        }
     }
 
     /// Refused whole or kept whole, never cut.
@@ -294,6 +329,11 @@ impl Room {
     }
 
     pub(super) fn dismiss_proposal(&mut self, key: &str) -> Result<()> {
+        if let Some(at) = self.lost.iter().position(|l| l.id == key) {
+            self.lost.remove(at);
+            self.changed();
+            return Ok(());
+        }
         match self.proposals.iter().find(|p| p.id == key).map(|p| p.stage) {
             None => Err("This proposal is no longer there.".into()),
             Some(Stage::Creating) => Err("Its cards are already being created.".into()),
@@ -446,7 +486,7 @@ impl Hub {
                 room.settle_proposal(key);
             }
         }
-        Ok(Outcome { created: made.into_iter().filter(|m| m.1).map(|m| m.0).collect(), failed })
+        Ok(Outcome { created: made.into_iter().filter(|m| m.1).map(|m| m.0).collect(), failed, waiting: 0 })
     }
 }
 
@@ -485,6 +525,17 @@ pub(super) fn make_card<R: tauri::Runtime>(app: &tauri::AppHandle<R>, ws: &str, 
     Ok(())
 }
 
+/// The cards just made whose issue GitHub doesn't have yet. The next Sync
+/// makes it.
+pub(super) fn without_issue<R: tauri::Runtime>(app: &tauri::AppHandle<R>, ws: &str, board: &Board, made: &[String]) -> usize {
+    use tauri::Manager;
+    if board.repo.is_none() {
+        return 0;
+    }
+    let cards = app.state::<crate::kanban::KanbanStore>().load(ws).unwrap_or_default();
+    cards.iter().filter(|c| c.gh_issue_number.is_none() && made.contains(&c.id)).count()
+}
+
 /// Reads this computer's board, never GitHub.
 pub(crate) fn read_board<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> ReadCards {
     use tauri::Manager;
@@ -509,7 +560,9 @@ pub(crate) async fn connect_cards_create(
 ) -> std::result::Result<Outcome, String> {
     let hub = registry.connect.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        hub.create_cards(&workspace_id, &proposal, cards, |pick| make_card(&app, &workspace_id, &board, pick))
+        let mut done = hub.create_cards(&workspace_id, &proposal, cards, |pick| make_card(&app, &workspace_id, &board, pick))?;
+        done.waiting = without_issue(&app, &workspace_id, &board, &done.created);
+        Ok(done)
     })
     .await
     .map_err(|_| "Creating stopped. Check the Board, then open the proposal again.".to_string())?
