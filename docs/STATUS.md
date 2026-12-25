@@ -9,6 +9,17 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
+## Unreleased — Releases need less checking by hand
+
+**State.** In preparation, not released. Only the release scripts change, not the app.
+
+**What.**
+- **The leftover draft.** The changelog draft that `release.sh` leaves in the site no longer stops the next release: when nobody edited it, the preflight puts it aside and says where the copy is. An edited one still stops the release.
+- **After a release.** `./scripts/release-verify.sh` says, line by line, whether the Mac and Windows files are out, signed and offered to the installed apps. It only reads.
+- **This page.** The check after a release gives the line to write here, and the next preflight names a version that is out and still says it isn't.
+
+**Known limits.** The Mac app inside the automatic update carries no notarisation ticket of its own, because the update is packed before the ticket is attached: macOS asks Apple online. The installer carries it.
+
 ## Unreleased — One stuck terminal no longer stops the others
 
 **State.** In preparation, not released.
@@ -31,7 +42,7 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 ## v1.185.0 — An orchestrator for your chats, and card checks that wait their turn
 
-**State.** In preparation, not released. For Mac and Windows.
+**State.** Released on 2026-12-25 for Mac and Windows. Both automatic update channels carry it.
 
 **What.**
 - **Orchestrator.** On Mac, choose one chat in Connect that gives tasks to the others and collects their reports.
