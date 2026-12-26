@@ -108,6 +108,20 @@ function props(
 }
 
 describe("Connect side panel", () => {
+  const KEPT = "After a restart, Plyloft can offer this link again only if both chats have shown Tools ready.";
+  const known = (on: boolean): ConnectState => ({ ...state, nodes: state.nodes.map((n) => (n.id === "f" ? { ...n, identified: on } : { ...n, identified: true })) });
+
+  it("says of a link that it won't be offered after a restart while a chat isn't known yet", () => {
+    const view = renderUi(<ConnectPanel {...props({ state: known(false), selectedEdge: "df" })} />);
+    expect(screen.getByText(KEPT)).toBeTruthy();
+    view.rerender(<ConnectPanel {...props({ state: known(false), selectedEdge: "ad" })} />);
+    expect(screen.queryByText(KEPT)).toBeNull();
+    view.rerender(<ConnectPanel {...props({ state: known(true), selectedEdge: "df" })} />);
+    expect(screen.queryByText(KEPT)).toBeNull();
+    view.rerender(<ConnectPanel {...props({ state: { ...known(false), edges: [] }, draft: { from: "d", to: "f" } })} />);
+    expect(screen.getByText(KEPT)).toBeTruthy();
+  });
+
   it("leads with navigation and keeps session counts after the current view", async () => {
     const p = props({ selected: null, state: { ...state, items: [request] } });
     const { user, rerender } = renderUi(<ConnectPanel {...p} />);

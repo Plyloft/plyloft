@@ -15,6 +15,8 @@ export interface Peer {
   launcher?: boolean;
   ready: boolean;
   pending_resume?: boolean;
+  /** Plyloft knows which conversation it is: only then is a link of it kept. */
+  identified?: boolean;
   capable: boolean;
   paused: boolean;
   /** The person's mark on this launch. */

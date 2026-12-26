@@ -57,3 +57,29 @@ fn the_chats_of_last_time_are_called_as_terminals_calls_them_and_no_title_is_sav
         assert!(!seen["team"].to_string().contains(id.as_str()));
     }
 }
+
+/// A link is saved by its two conversations. The window is told whether
+/// Plyloft knows one, so that it can say the link won't come back.
+#[test]
+fn the_window_is_told_which_chats_a_link_cant_be_kept_by_and_never_the_conversation() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::default();
+    hub.open_teams(dir.path());
+    let mut room = fixture();
+    let known = room.nodes[0].thread.clone().unwrap();
+    room.nodes[2].thread = None;
+    link(&mut room, "a", "d", None);
+    let version = room.version;
+    hub.0.lock().insert(WS.into(), room);
+    let seen = serde_json::to_value(hub.apply(WS, Action::View, None).unwrap()).unwrap();
+    let identified: Vec<_> = seen["nodes"].as_array().unwrap().iter().map(|n| n["identified"].clone()).collect();
+    assert_eq!(identified, [true, true, false, true].map(|b| json!(b)));
+    assert!(!seen.to_string().contains(&known));
+    hub.apply(WS, Action::Names { names: [("a".to_string(), Some("Lead".to_string()))].into() }, Some(version)).unwrap();
+    hub.shutdown();
+
+    let after = Hub::default();
+    after.open_teams(dir.path());
+    let offered = serde_json::to_value(after.apply(WS, Action::View, None).unwrap()).unwrap();
+    assert!(offered["team"].is_null(), "{offered}");
+}

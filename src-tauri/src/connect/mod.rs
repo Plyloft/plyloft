@@ -164,7 +164,8 @@ struct Peer {
     paused: bool,
     // The person's mark on this launch. It opens no route by itself.
     orchestrator: bool,
-    #[serde(skip)]
+    // Only whether it is known leaves the backend: a link is saved by it.
+    #[serde(rename = "identified", serialize_with = "is_known")]
     thread: Option<String>,
     #[serde(skip)]
     pid: Option<u32>,
@@ -175,6 +176,9 @@ struct Peer {
     pending_resume: bool,
     #[serde(skip)]
     resume_source: Option<String>,
+}
+fn is_known<S: serde::Serializer>(thread: &Option<String>, to: S) -> std::result::Result<S::Ok, S::Error> {
+    to.serialize_bool(thread.is_some())
 }
 #[derive(Serialize, Clone)]
 struct Edge {
