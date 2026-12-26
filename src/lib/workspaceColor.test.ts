@@ -131,7 +131,7 @@ describe("monogramInk", () => {
   });
 
   it("takes dark ink on the hashed hues and white on the presets", () => {
-    eq(monogramInk(workspaceAccentColor(null, "Climbr")), "dark");
+    eq(monogramInk(workspaceAccentColor(null, "Cedar")), "dark");
     for (const c of ACCENT_CHOICES) eq(monogramInk(c.value), "light", c.name);
   });
 

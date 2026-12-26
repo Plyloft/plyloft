@@ -6,7 +6,7 @@
 //! verifies. Without per-project config, the ship pipeline is
 //! Atelier-hardcoded (`main` / `package.json` + `Cargo.toml` +
 //! `tauri.conf.json` / `scripts/install-local.sh` /
-//! `scripts/ppvp.sh`), which blocks LYRA and every other project
+//! `scripts/ppvp.sh`), which blocks LARK and every other project
 //! from using the same flows.
 //!
 //! Storage: `<config_dir>/projects/<workspace_id>/config.json`.
@@ -151,7 +151,7 @@ const TRY_FILENAME: &str = "try_command.json";
 /// v2 (v1.13.5): replaces `verify_script: Option<String>` with
 /// `verify_pipeline: Option<Vec<VerifyKind>>` so projects can express
 /// either shell-script verifies (Atelier) or Claude-Code slash-command
-/// verifies (LYRA's `/ppvp`). Migration runs on load and discards the
+/// verifies (LARK's `/ppvp`). Migration runs on load and discards the
 /// old `verify_script` field after translating to a 1-element pipeline.
 pub const PROJECT_CONFIG_SCHEMA_VERSION: u32 = 2;
 
@@ -162,7 +162,7 @@ pub const PROJECT_CONFIG_SCHEMA_VERSION: u32 = 2;
 ///
 /// v1.13.0 (Cycle D finding A): adds optional `variable_name` for the
 /// `PythonModuleVar` kind so source-level Python version strings
-/// (e.g., LYRA's `FastAPI(version="1.0.0")`) can be expressed.
+/// (e.g., LARK's `FastAPI(version="1.0.0")`) can be expressed.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct VersionFileEntry {
@@ -197,13 +197,13 @@ pub enum VersionFileKind {
     /// word-boundary checks. Matches both top-level assignments
     /// (`VERSION = "..."`) and keyword arguments in function calls
     /// (`FastAPI(version="...")`). Requires `variable_name` on the
-    /// entry. Cycle D finding A — needed to express LYRA's pattern.
+    /// entry. Cycle D finding A — needed to express LARK's pattern.
     PythonModuleVar,
 }
 
 /// One step in the verify pipeline. Atelier today runs a single
 /// shell script that internally cascades cargo-test + ppvp-sh +
-/// tauri-build; LYRA's verify is a single Claude-Code slash command
+/// tauri-build; LARK's verify is a single Claude-Code slash command
 /// (`/ppvp`). The Vec at `ProjectConfig::verify_pipeline` lets a
 /// project express either shape: a 1-element Vec for "one step",
 /// or N-element for sequential fail-fast composition.
@@ -872,7 +872,7 @@ fn detect_version_files(cwd: &Path) -> Vec<VersionFileEntry> {
     // v1.13.0 (Cycle D finding A): Python module-var detection.
     // Atelier's deterministic scan can't know every Python project's
     // versioning convention, but a conservative heuristic catches
-    // FastAPI-shape projects (LYRA's pattern): scan `main.py` at
+    // FastAPI-shape projects (LARK's pattern): scan `main.py` at
     // root and any `*.py` in `config/` for a literal
     // `version = "..."` (or `version="..."`). When found, add as a
     // PythonModuleVar entry with `variable_name: "version"` — the
@@ -2277,17 +2277,17 @@ mod tests {
 
     // ── v1.13.0 (Cycle D findings): Python + monorepo detection ────
 
-    /// v1.13.0: LYRA-shape project — FastAPI `version="..."` keyword
+    /// v1.13.0: LARK-shape project — FastAPI `version="..."` keyword
     /// arg in main.py. Detection should add a PythonModuleVar entry
     /// with `variable_name: "version"`.
     #[test]
-    fn detect_lyra_shape_picks_up_python_version_in_main_py() {
+    fn detect_lark_shape_picks_up_python_version_in_main_py() {
         let project = tempdir().unwrap();
         let cwd = project.path();
         // FastAPI-style indented keyword argument
         fs::write(
             cwd.join("main.py"),
-            "from fastapi import FastAPI\n\napp = FastAPI(\n    version=\"1.0.0\",\n    title=\"Lyra\",\n)\n",
+            "from fastapi import FastAPI\n\napp = FastAPI(\n    version=\"1.0.0\",\n    title=\"Lark\",\n)\n",
         )
         .unwrap();
         let proposal = detect_from_filesystem(cwd);
@@ -2302,10 +2302,10 @@ mod tests {
         assert_eq!(py_entries[0].variable_name.as_deref(), Some("version"));
     }
 
-    /// v1.13.0: LYRA-shape — `version="..."` also lives in
+    /// v1.13.0: LARK-shape — `version="..."` also lives in
     /// `config/appConfig.py`. Detection scans `config/*.py`.
     #[test]
-    fn detect_lyra_shape_picks_up_python_version_in_config_dir() {
+    fn detect_lark_shape_picks_up_python_version_in_config_dir() {
         let project = tempdir().unwrap();
         let cwd = project.path();
         fs::create_dir_all(cwd.join("config")).unwrap();
@@ -2481,10 +2481,10 @@ mod tests {
             created_at: 0,
             updated_at: 0,
         };
-        store.set("ws-lyra", cfg.clone()).unwrap();
+        store.set("ws-lark", cfg.clone()).unwrap();
 
         let store2 = ProjectConfigStore::new(tmp.path().to_path_buf()).unwrap();
-        let loaded = store2.get("ws-lyra").unwrap();
+        let loaded = store2.get("ws-lark").unwrap();
         assert_eq!(loaded.target_branch, "staging");
         assert_eq!(loaded.version_files.len(), 2);
         assert_eq!(
@@ -2606,7 +2606,7 @@ mod tests {
     }
 
     /// v1.13.5: v2 disk JSON round-trips with VerifyKind::SlashCommand
-    /// (LYRA's /ppvp shape).
+    /// (LARK's /ppvp shape).
     #[test]
     fn v2_slash_command_verify_pipeline_round_trips() {
         let tmp = tempdir().unwrap();
@@ -2631,10 +2631,10 @@ mod tests {
             created_at: now,
             updated_at: now,
         };
-        store.set("ws-lyra", cfg.clone()).unwrap();
+        store.set("ws-lark", cfg.clone()).unwrap();
 
         let store2 = ProjectConfigStore::new(tmp.path().to_path_buf()).unwrap();
-        let loaded = store2.get("ws-lyra").unwrap();
+        let loaded = store2.get("ws-lark").unwrap();
         assert_eq!(loaded.verify_pipeline, cfg.verify_pipeline);
         assert!(loaded.verify_script.is_none());
     }

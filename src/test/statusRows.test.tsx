@@ -20,7 +20,7 @@ afterEach(() => setUpdateFlowForTests(null));
 beforeEach(() => {
   tauri().fixture("project_config_list", [["ws-1", {}]]);
   useWorkspaces.setState({ loaded: true,
-    workspaces: [{ id: "ws-1", name: "Lyra", cwd: "/tmp/lyra", createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null } as Workspace],
+    workspaces: [{ id: "ws-1", name: "Lark", cwd: "/tmp/lark", createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null } as Workspace],
   });
 });
 

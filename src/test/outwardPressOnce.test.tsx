@@ -160,9 +160,9 @@ describe("a card's pull request presses go once (1.176.2 F2)", () => {
 
 describe("Stop sharing goes once (1.176.2 F2)", () => {
   const status = (): AdoptionStatus => ({
-    githubRepo: "mbadv/lyra",
+    githubRepo: "mbadv/lark",
     hasDefinition: true,
-    boardRepo: "mbadv/lyra",
+    boardRepo: "mbadv/lark",
     action: { kind: "none" },
     sharedSetup: { state: "shared", branch: "staging", readOnly: false, author: "example-teammate", pending: [], pullRequest: null },
   });
@@ -243,7 +243,7 @@ describe("Share it again goes once (1.176.2 F2, review F3)", () => {
     act(() => seedBoard([]));
     act(() => useWorkMode.setState({ mode: "team", chosen: true }));
     const notShared = { state: "notShared", who: "example-teammate", at: Math.floor(Date.now() / 1000) - 7200, here: false, readOnly: false };
-    const status = { githubRepo: "mbadv/lyra", boardRepo: "mbadv/lyra", sharedSetup: notShared } as never;
+    const status = { githubRepo: "mbadv/lark", boardRepo: "mbadv/lark", sharedSetup: notShared } as never;
     const r = renderUi(<SharedSetupRow workspaceId={BOARD_WS} offline={false} />, {
       fixtures: {
         workspace_adoption_status: () => ({ ...(status as object), hasDefinition: true, action: { kind: "none" } }),

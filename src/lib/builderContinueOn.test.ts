@@ -18,7 +18,7 @@ const limited: CardOfferFacts = {
   claudeSessionId: "conv-1",
   ptyId: "pty-1",
   prReview: false,
-  worktreePath: "/Users/someone/code/lyra-c1",
+  worktreePath: "/Users/someone/code/lark-c1",
   block: { kind: "usageLimit", vendor: "claude" },
 };
 

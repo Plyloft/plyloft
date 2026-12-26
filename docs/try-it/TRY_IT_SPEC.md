@@ -68,7 +68,7 @@ touches the user's subscription.
 
 ### 3.2 After Ship
 
-- The Ship receipt and the *Merged* toast get **Try it in lyra** (when the
+- The Ship receipt and the *Merged* toast get **Try it in lark** (when the
   project has a start command). It runs the same command in the project's own
   folder, as a normal Try session, and opens **Code** with the preview strip
   showing the found address (`BrowserPane` with a working `initialPort`).
@@ -338,7 +338,7 @@ TUTORIAL_SPEC B9 becomes: highlight **Try it** · *See it running: press Try
 it. Plyloft starts your app in the card's copy and shows it here.* · done when
 the panel shows *Running* (or Skip). §6.3's text remains only as the
 fallback when a project has no start command and the user skips the sheet.
-Chapter K's K3 points at Try it in lyra after Ship.
+Chapter K's K3 points at Try it in lark after Ship.
 
 ## 9. SAAS_READINESS five-point review
 
@@ -362,7 +362,7 @@ build dir and test server with the Skills hub lane.
 | **TI-2 Try session + stop** | §4.1, §4.5: `ExecutionKind::TryTile`, env, `runInShellTile` options, tile kind, `stop_card_try_sessions` on every removal path, busy check ignores it | Ship/archive/delete with a running Try session stop it and succeed | Tier 1, Tier 3; **PTY rules:** Max-auth Claude tile still passes; exit/orphan check (quit with a running dev server: no `node` left in Activity Monitor / Task Manager) | Start, stop, ship while running (Mac + Windows) |
 | **TI-3 Address + preview** | §4.2: output scan, `probe_ports(list)`, `BrowserPane` fixed-address mode and the `initialPort` fix | Vite, Next and a custom-port app all show | Tier 1, Tier 3 (scanner fixtures incl. ANSI) | — (covered by TI-4) |
 | **TI-4 Card panel** | §3.1, §3.3, §4.4, words §6; §7's PowerShell fallback (a PowerShell Try session that exits quickly with no address → **Try again** with the `.cmd` form) | A fresh user sees the Builder's change running without a terminal | Tier 1, Tier 1.5 (panel never unmounts terminals/editor), ux-check | **Full:** Vite + Next + static site + no-command project, Mac and Windows VM; Build with both lanes |
-| **TI-5 After Ship** | §3.2: receipt/toast action, Code preview with the found address (`openCodePreview`, TI-3); also a running Try session's address listed first in *Show localhost preview* (moved here from TI-3) | Shipped change runs in the project folder | Tier 1, Tier 3 | Ship then Try it in lyra (Mac + Windows) |
+| **TI-5 After Ship** | §3.2: receipt/toast action, Code preview with the found address (`openCodePreview`, TI-3); also a running Try session's address listed first in *Show localhost preview* (moved here from TI-3) | Shipped change runs in the project folder | Tier 1, Tier 3 | Ship then Try it in lark (Mac + Windows) |
 | **TI-6 Docs** | USER_GUIDE *Seeing the result*, STATUS text to the Skills hub lane, TUTORIAL_SPEC B9 | Docs match the build | Focused inspection | — |
 
 Order: TI-1 → TI-2 → TI-3 → TI-4 → TI-5 → TI-6. TI-3 can run beside TI-2.

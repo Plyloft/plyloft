@@ -41,65 +41,65 @@ assert.match(day, /^\d{1,2} [A-Z][a-z]{2}$/, "9 Nov");
 assert.equal(dayOf(new Date(2026, 10, 9, 12).getTime() / 1000), "9 Nov");
 
 // ── The row's states (mockup scenes 1.1, 1.3, 1.4, 1.5, 1.6) ──────────
-assert.equal(sharedSetupRow(null, "mbadv/lyra", online), null, "never shared: no row");
-assert.deepEqual(sharedSetupRow(shared, "mbadv/lyra", online), {
-  hint: "This project's setup is shared: .atelier/workspace.json on staging, in mbadv/lyra. Everyone who opens this repository gets it, and a change published from one computer reaches the others.",
+assert.equal(sharedSetupRow(null, "mbadv/lark", online), null, "never shared: no row");
+assert.deepEqual(sharedSetupRow(shared, "mbadv/lark", online), {
+  hint: "This project's setup is shared: .atelier/workspace.json on staging, in mbadv/lark. Everyone who opens this repository gets it, and a change published from one computer reaches the others.",
   action: "stop",
 });
 assert.deepEqual(
-  sharedSetupRow({ ...shared, pullRequest: { number: 231, url: "https://github.com/mbadv/lyra/pull/231" } }, "mbadv/lyra", online),
+  sharedSetupRow({ ...shared, pullRequest: { number: 231, url: "https://github.com/mbadv/lark/pull/231" } }, "mbadv/lark", online),
   {
     hint: "Still shared: stopping waits in pull request #231. staging refused a direct push; the setup stays shared until that pull request merges.",
     action: "openPullRequest",
     pullRequest: 231,
   },
 );
-assert.deepEqual(sharedSetupRow({ ...shared, readOnly: true }, "mbadv/lyra", online), {
-  hint: "This project's setup is shared: .atelier/workspace.json on staging, in mbadv/lyra. Stopping needs write access to mbadv/lyra. Ask example-teammate.",
+assert.deepEqual(sharedSetupRow({ ...shared, readOnly: true }, "mbadv/lark", online), {
+  hint: "This project's setup is shared: .atelier/workspace.json on staging, in mbadv/lark. Stopping needs write access to mbadv/lark. Ask example-teammate.",
   action: null,
 });
 assert.equal(
-  sharedSetupRow({ ...shared, readOnly: true, author: null }, "mbadv/lyra", online)?.hint,
-  "This project's setup is shared: .atelier/workspace.json on staging, in mbadv/lyra. Stopping needs write access to mbadv/lyra.",
+  sharedSetupRow({ ...shared, readOnly: true, author: null }, "mbadv/lark", online)?.hint,
+  "This project's setup is shared: .atelier/workspace.json on staging, in mbadv/lark. Stopping needs write access to mbadv/lark.",
 );
-assert.deepEqual(sharedSetupRow(shared, "mbadv/lyra", { offline: true, nowSecs: NOW }), {
-  hint: "This project's setup is shared: .atelier/workspace.json on staging, in mbadv/lyra. Can't be stopped while offline — Plyloft needs the repository.",
+assert.deepEqual(sharedSetupRow(shared, "mbadv/lark", { offline: true, nowSecs: NOW }), {
+  hint: "This project's setup is shared: .atelier/workspace.json on staging, in mbadv/lark. Can't be stopped while offline — Plyloft needs the repository.",
   action: "stop",
   disabled: true,
 });
 // Not shared: who stopped, and the way back.
 assert.deepEqual(
-  sharedSetupRow({ state: "notShared", who: null, at: TWO_H, here: true, readOnly: false }, "mbadv/lyra", online),
+  sharedSetupRow({ state: "notShared", who: null, at: TWO_H, here: true, readOnly: false }, "mbadv/lark", online),
   { hint: `Not shared: this project's setup is kept on this Mac. You stopped sharing it on ${day}.`, action: "shareAgain" },
 );
 assert.deepEqual(
-  sharedSetupRow({ state: "notShared", who: "example-teammate", at: TWO_H, here: false, readOnly: false }, "mbadv/lyra", online),
+  sharedSetupRow({ state: "notShared", who: "example-teammate", at: TWO_H, here: false, readOnly: false }, "mbadv/lark", online),
   { hint: `Not shared: this project's setup is kept on this Mac. example-teammate stopped sharing it on ${day}.`, action: "shareAgain" },
 );
 assert.deepEqual(
-  sharedSetupRow({ state: "notShared", who: null, at: TWO_H, here: false, readOnly: false }, "mbadv/lyra", online),
+  sharedSetupRow({ state: "notShared", who: null, at: TWO_H, here: false, readOnly: false }, "mbadv/lark", online),
   { hint: "Not shared: this project's setup is kept on this Mac.", action: "shareAgain" },
   "nobody to name",
 );
 assert.equal(
-  sharedSetupRow({ state: "notShared", who: "example-teammate", at: TWO_H, here: false, readOnly: true }, "mbadv/lyra", online)?.action,
+  sharedSetupRow({ state: "notShared", who: "example-teammate", at: TWO_H, here: false, readOnly: true }, "mbadv/lark", online)?.action,
   null,
   "a read-only member can't share it again",
 );
 // Removed, not chosen yet: the notice's two answers.
 assert.deepEqual(
-  sharedSetupRow({ state: "removed", branch: "staging", who: "example-teammate", at: TWO_H, readOnly: false }, "mbadv/lyra", online),
+  sharedSetupRow({ state: "removed", branch: "staging", who: "example-teammate", at: TWO_H, readOnly: false }, "mbadv/lark", online),
   {
     hint: "The shared setup was removed from staging by example-teammate 2 h ago. This Mac still has the values it read last.",
     action: "choose",
   },
 );
 assert.deepEqual(
-  sharedSetupRow({ state: "removed", branch: "staging", who: null, at: null, readOnly: false }, "mbadv/lyra", online),
+  sharedSetupRow({ state: "removed", branch: "staging", who: null, at: null, readOnly: false }, "mbadv/lark", online),
   { hint: "The shared setup is no longer on staging. This Mac still has the values it read last.", action: "choose" },
 );
 assert.equal(
-  sharedSetupRow({ state: "removed", branch: "staging", who: null, at: null, readOnly: true }, "mbadv/lyra", online)?.action,
+  sharedSetupRow({ state: "removed", branch: "staging", who: null, at: null, readOnly: true }, "mbadv/lark", online)?.action,
   null,
 );
 
@@ -134,25 +134,25 @@ assert.equal(
 // ── Share it again (scene 1.7): focus on "Not now" ────────────────────
 const again = shareAgainSheet(
   { state: "removed", branch: "staging", who: "example-teammate", at: TWO_H, readOnly: false },
-  "mbadv/lyra",
+  "mbadv/lark",
   NOW,
 );
 assert.equal(again.title, "Share this project's setup again?");
 assert.equal(
   again.body,
-  "example-teammate stopped sharing it 2 h ago. Sharing again commits .atelier/workspace.json to mbadv/lyra with this Mac's name, color and project settings, for everyone who opens the repository.",
+  "example-teammate stopped sharing it 2 h ago. Sharing again commits .atelier/workspace.json to mbadv/lark with this Mac's name, color and project settings, for everyone who opens the repository.",
 );
 assert.equal(again.confirmLabel, "Share it again");
 assert.equal(again.cancelLabel, "Not now");
 assert.equal(again.focusCancel, true);
 assert.ok(
-  shareAgainSheet({ state: "notShared", who: null, at: TWO_H, here: true, readOnly: false }, "mbadv/lyra", NOW).body.startsWith(
+  shareAgainSheet({ state: "notShared", who: null, at: TWO_H, here: true, readOnly: false }, "mbadv/lark", NOW).body.startsWith(
     `You stopped sharing it on ${day}. Sharing again commits`,
   ),
 );
 assert.ok(
-  shareAgainSheet({ state: "removed", branch: "staging", who: null, at: null, readOnly: false }, "mbadv/lyra", NOW).body.startsWith(
-    "Sharing again commits .atelier/workspace.json to mbadv/lyra",
+  shareAgainSheet({ state: "removed", branch: "staging", who: null, at: null, readOnly: false }, "mbadv/lark", NOW).body.startsWith(
+    "Sharing again commits .atelier/workspace.json to mbadv/lark",
   ),
   "nobody to name",
 );
@@ -178,9 +178,9 @@ assert.deepEqual(removedNotice({ branch: "staging", who: null, at: null, pending
 });
 
 const status: AdoptionStatus = {
-  githubRepo: "mbadv/lyra",
+  githubRepo: "mbadv/lark",
   hasDefinition: false,
-  boardRepo: "mbadv/lyra",
+  boardRepo: "mbadv/lark",
   action: { kind: "setupRemoved", branch: "staging", who: "example-teammate", at: TWO_H, pending: 0 },
 };
 const banner = adoptionBanner(status, true, null, null, NOW);
@@ -192,7 +192,7 @@ assert.equal(adoptionSummary(banner!), "the shared setup was removed");
 assert.equal(adoptionKind("removed"), "setup");
 
 // ── The shared pages' status line until the person chooses ────────────
-const line = { branch: "staging", author: null, changedAt: null, readOnly: false, repository: "mbadv/lyra", offline: false, local: true };
+const line = { branch: "staging", author: null, changedAt: null, readOnly: false, repository: "mbadv/lark", offline: false, local: true };
 assert.deepEqual(statusLine({ ...line, removedFrom: "staging" }, NOW), {
   state: "empty",
   kind: "local",
@@ -267,12 +267,12 @@ assert.equal(stopOutcomeToast({ kind: "stopped", branch: "staging", leftOpen: [1
 assert.equal("details" in stopOutcomeToast({ kind: "stopped", branch: "staging", leftOpen: [] }), false);
 assert.equal(sharingToasts({ sharing: { kind: "stopped", branch: "staging", leftOpen: [15] } })[0].details, leftOpenLine([15], true));
 assert.ok(
-  sharedSetupRow({ state: "notShared", who: null, at: TWO_H, here: true, readOnly: false, leftOpen: [15] }, "mbadv/lyra", online)?.hint.endsWith(
+  sharedSetupRow({ state: "notShared", who: null, at: TWO_H, here: true, readOnly: false, leftOpen: [15] }, "mbadv/lark", online)?.hint.endsWith(
     `You stopped sharing it on ${day}. ${leftOpenLine([15])}`,
   ),
 );
 assert.ok(
-  sharedSetupRow({ state: "removed", branch: "staging", who: null, at: null, readOnly: false, leftOpen: [12, 15] }, "mbadv/lyra", online)?.hint.endsWith(
+  sharedSetupRow({ state: "removed", branch: "staging", who: null, at: null, readOnly: false, leftOpen: [12, 15] }, "mbadv/lark", online)?.hint.endsWith(
     `This Mac still has the values it read last. ${leftOpenLine([12, 15])}`,
   ),
 );
@@ -310,7 +310,7 @@ assert.equal(
   "Plyloft proposed moving it to .atelier/workspace.json in pull request #214, and it was closed without merging. Plyloft won't propose it again by itself. Everything works as before on this Mac.",
 );
 const declinedBanner = adoptionBanner(
-  { githubRepo: "mbadv/lyra", hasDefinition: true, boardRepo: "mbadv/lyra", action: { kind: "conversionDeclined", pullRequest: 214, who: null } },
+  { githubRepo: "mbadv/lark", hasDefinition: true, boardRepo: "mbadv/lark", action: { kind: "conversionDeclined", pullRequest: 214, who: null } },
   true,
 );
 assert.equal(declinedBanner?.kind, "declined");
@@ -319,11 +319,11 @@ assert.equal(declinedBanner?.move, "Propose it again");
 assert.equal(adoptionSummary(declinedBanner!), "the shared setup stays in its older file");
 assert.equal(adoptionKind("declined"), "setup");
 // The row: the same sentence and the same button.
-assert.deepEqual(sharedSetupRow({ state: "declined", pullRequest: 214, who: null, readOnly: false }, "mbadv/lyra", online), {
+assert.deepEqual(sharedSetupRow({ state: "declined", pullRequest: 214, who: null, readOnly: false }, "mbadv/lark", online), {
   hint: declinedNotice(214, null).body,
   action: "propose",
 });
-assert.equal(sharedSetupRow({ state: "declined", pullRequest: 214, who: null, readOnly: true }, "mbadv/lyra", online)?.action, null);
+assert.equal(sharedSetupRow({ state: "declined", pullRequest: 214, who: null, readOnly: true }, "mbadv/lark", online)?.action, null);
 // The toast when the conversion's pull request is found closed.
 const closedReport = {
   moment: "open",
@@ -339,13 +339,13 @@ assert.deepEqual(publishToasts(closedReport), [
 ]);
 
 // ── Round 5: the older file read on a folder whose history can't be read ──
-assert.deepEqual(sharedSetupRow({ state: "olderFile", readOnly: false }, "mbadv/lyra", online), {
+assert.deepEqual(sharedSetupRow({ state: "olderFile", readOnly: false }, "mbadv/lark", online), {
   hint: "This project's setup is in its older file. Plyloft can't read this folder's whole history, so it doesn't move it to .atelier/workspace.json by itself.",
   action: "propose",
   label: "Propose moving it",
 });
-assert.equal(sharedSetupRow({ state: "olderFile", readOnly: true }, "mbadv/lyra", online)?.action, null);
-assert.equal("label" in sharedSetupRow({ state: "declined", pullRequest: 214, who: null, readOnly: false }, "mbadv/lyra", online)!, false);
+assert.equal(sharedSetupRow({ state: "olderFile", readOnly: true }, "mbadv/lark", online)?.action, null);
+assert.equal("label" in sharedSetupRow({ state: "declined", pullRequest: 214, who: null, readOnly: false }, "mbadv/lark", online)!, false);
 
 // ── C4 (SC-4): the setup arrived from another computer first ─────────
 assert.deepEqual(sharedFirstToasts({}), []);
@@ -369,7 +369,7 @@ assert.deepEqual(sharedFirstToasts({ publish: { sharedFirst: { number: 215, url:
 // ── C5 (SC-5): the shared setup's branch is gone from GitHub ──────────
 const gone = (renamedTo: string | null, readOnly = false) =>
   adoptionBanner(
-    { githubRepo: "mbadv/lyra", hasDefinition: true, boardRepo: "mbadv/lyra", action: { kind: "branchGone", branch: "staging", renamedTo, readOnly, author: "example-teammate" } },
+    { githubRepo: "mbadv/lark", hasDefinition: true, boardRepo: "mbadv/lark", action: { kind: "branchGone", branch: "staging", renamedTo, readOnly, author: "example-teammate" } },
     true,
   );
 assert.deepEqual(gone("develop"), {
@@ -393,12 +393,12 @@ assert.deepEqual(gone("develop", true), {
 assert.equal(adoptionSummary(gone(null)!), "staging isn't on GitHub any more");
 
 // C4 round 2: one that isn't ours here opens its own recorded address.
-assert.deepEqual(sharedFirstToasts({ publish: { sharedFirst: { number: 215, url: "https://github.com/old/lyra/pull/215", who: null, outcome: "notOurs" } } }), [
+assert.deepEqual(sharedFirstToasts({ publish: { sharedFirst: { number: 215, url: "https://github.com/old/lark/pull/215", who: null, outcome: "notOurs" } } }), [
   {
     kind: "info",
     title: "Someone shared this project's setup first",
     body: "This Mac follows it now. Pull request #215, which Plyloft had opened from this Mac, is no longer followed: it isn't in this repository as Plyloft left it.",
-    url: "https://github.com/old/lyra/pull/215",
+    url: "https://github.com/old/lark/pull/215",
   },
 ]);
 

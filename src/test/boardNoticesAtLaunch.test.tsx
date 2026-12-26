@@ -18,7 +18,7 @@ const UNOPENED = "ws-unopened";
 const KEPT = "/p/ws-unopened.json.unreadable-1";
 const restored = {
   workspaceId: UNOPENED,
-  projectName: "Lyra",
+  projectName: "Lark",
   restored: true,
   keptAs: KEPT,
   githubIssues: true,
@@ -31,7 +31,7 @@ beforeEach(() => {
     loaded: true,
     workspaces: [
       { id: OPEN, name: "Site", cwd: "/tmp/site", kanbanSyncMode: "githubIssues" },
-      { id: UNOPENED, name: "Lyra", cwd: "/tmp/lyra", kanbanSyncMode: "githubIssues" },
+      { id: UNOPENED, name: "Lark", cwd: "/tmp/lark", kanbanSyncMode: "githubIssues" },
     ] as never,
   });
 });
@@ -43,7 +43,7 @@ describe("boards that couldn't be read, said at launch", () => {
     tauri().fixture("kanban_github_refresh", { created: 0, patched: 0, missing: [] });
     await sayUnreadableBoardsAtLaunch();
     const toast = said()[0];
-    expect(toast?.title).toBe("The board of Lyra couldn't be read");
+    expect(toast?.title).toBe("The board of Lark couldn't be read");
     expect(toast?.body).toBe(
       "Plyloft opened the last saved copy. Anything changed after that copy was saved isn't in it.",
     );
@@ -103,7 +103,7 @@ describe("boards that couldn't be read, said at launch", () => {
     expect(said()).toHaveLength(0);
     expect(acknowledged()).toEqual(order);
     expect(shown).toEqual([
-      "The board of Lyra couldn't be read",
+      "The board of Lark couldn't be read",
       "The board of Notes couldn't be read",
       "The board of Site couldn't be read",
       "The board couldn't be read",

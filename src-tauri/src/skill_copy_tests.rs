@@ -110,14 +110,14 @@ fn state_without_local_links_loads_and_with_them_round_trips() {
     assert!(state.local_links.is_empty());
     assert_eq!(state.twin_ledger.len(), 1);
     crate::skills_hub_state::update(dir.path(), 1, |state| {
-        state.local_links.entry("lyra".into()).or_default().insert("deploy-notes".into(), pending("card", ids(Some("v1"), None)));
+        state.local_links.entry("lark".into()).or_default().insert("deploy-notes".into(), pending("card", ids(Some("v1"), None)));
     })
     .unwrap();
     let value: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(value["localLinks"]["lyra"]["deploy-notes"]["origin"]["workspaceId"], "astra");
+    assert_eq!(value["localLinks"]["lark"]["deploy-notes"]["origin"]["workspaceId"], "astra");
     assert_eq!(value["twinLedger"]["ws"]["x"]["claude"], "a");
     let state = crate::skills_hub_state::load(dir.path());
-    assert!(state.local_links["lyra"]["deploy-notes"].pending);
+    assert!(state.local_links["lark"]["deploy-notes"].pending);
     // An empty map is not written.
     crate::skills_hub_state::update(dir.path(), 2, |state| state.local_links.clear()).unwrap();
     let value: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -139,7 +139,7 @@ fn facts<'a>(name: &'a str, here: &'a TwinIds) -> TargetFacts<'a> {
         name,
         folder_missing: false,
         is_git: true,
-        repo: Some("acme/lyra"),
+        repo: Some("acme/lark"),
         common_dir: None,
         link: None,
         unreadable: false,
@@ -156,11 +156,11 @@ fn the_judge_says_what_a_copy_would_do_in_each_destination() {
     let from = OriginFacts { words: "astra", repo: Some("acme/astra"), common_dir: None, origin: &origin, content_id: "v1" };
     let words = |o: &LinkOrigin| if o.kind == "team" { "the team library".to_string() } else { o.source.clone() };
     let none = TwinIds::default();
-    assert_eq!(judge_target(&facts("lyra", &none), &from, &words), Target::Ready);
+    assert_eq!(judge_target(&facts("lark", &none), &from, &words), Target::Ready);
     let same = ids(Some("v1"), Some("v1"));
-    assert_eq!(judge_target(&facts("lyra", &same), &from, &words), Target::SameContent);
+    assert_eq!(judge_target(&facts("lark", &same), &from, &words), Target::SameContent);
     let other = ids(Some("v0"), None);
-    assert_eq!(judge_target(&facts("lyra", &other), &from, &words), Target::Replace);
+    assert_eq!(judge_target(&facts("lark", &other), &from, &words), Target::Replace);
     // R5 AC: already linked to the same origin.
     let linked = SkillLink {
         schema_version: 1,
@@ -170,15 +170,15 @@ fn the_judge_says_what_a_copy_would_do_in_each_destination() {
         linked_at: None,
         extra: Default::default(),
     };
-    let mut to = facts("lyra", &same);
+    let mut to = facts("lark", &same);
     to.link = Some(&linked);
-    assert_eq!(judge_target(&to, &from, &words), Target::Refused { why: "lyra already has it, linked to astra.".into() });
+    assert_eq!(judge_target(&to, &from, &words), Target::Refused { why: "lark already has it, linked to astra.".into() });
     // Linked to something else: never replaced by a copy.
     let team = SkillLink { origin: LinkOrigin { kind: "team".into(), source: "acme/team".into(), name: "deploy-notes".into(), ..Default::default() }, ..linked.clone() };
     to.link = Some(&team);
     assert_eq!(
         judge_target(&to, &from, &words),
-        Target::Refused { why: "lyra has its own deploy-notes, linked to the team library.".into() }
+        Target::Refused { why: "lark has its own deploy-notes, linked to the team library.".into() }
     );
     // R5 Challenger edge: the same repository (a second checkout).
     let mut twin = facts("astra-2", &none);
@@ -192,10 +192,10 @@ fn the_judge_says_what_a_copy_would_do_in_each_destination() {
     twin.common_dir = Some(shared);
     assert!(matches!(judge_target(&twin, &local_from, &words), Target::Refused { .. }));
     // On its way, a missing folder, not git.
-    let mut busy = facts("lyra", &none);
+    let mut busy = facts("lark", &none);
     busy.on_its_way = Some("Skill: copy deploy-notes from astra".into());
     assert!(matches!(judge_target(&busy, &from, &words), Target::Refused { why } if why.contains("already on its way")));
-    let mut gone = facts("lyra", &none);
+    let mut gone = facts("lark", &none);
     gone.folder_missing = true;
     assert!(matches!(judge_target(&gone, &from, &words), Target::Refused { why } if why.contains("folder isn't on")));
     let mut plain = facts("notes", &none);
@@ -226,10 +226,10 @@ fn same_origin_compares_what_each_kind_names() {
 fn the_words_name_who_gets_what_and_when() {
     assert_eq!(copy_title("deploy-notes", "astra"), "Skill: copy deploy-notes from astra");
     assert_eq!(update_title("deploy-notes", "astra"), "Skill: update deploy-notes from astra");
-    let notes = card_notes("copy", "deploy-notes", "astra", false, "acme/lyra", "Claude and Codex", &[".claude/skills", ".agents/skills"]);
+    let notes = card_notes("copy", "deploy-notes", "astra", false, "acme/lark", "Claude and Codex", &[".claude/skills", ".agents/skills"]);
     assert!(notes.contains("copies deploy-notes from astra's committed version into .claude/skills/deploy-notes and .agents/skills/deploy-notes"), "{notes}");
     assert!(notes.contains(".atelier/skill-links/deploy-notes.json"));
-    assert!(notes.ends_with("everyone who opens acme/lyra gets it, in Claude and Codex, from their next session."), "{notes}");
+    assert!(notes.ends_with("everyone who opens acme/lark gets it, in Claude and Codex, from their next session."), "{notes}");
     let local = card_notes("copy", "x", "notes", true, "this repository", "Claude", &[".claude/skills"]);
     assert!(local.contains("only, so the commit holds the copy alone"), "{local}");
     assert!(local_reason(KIND_WORKSPACE, "notes").contains("notes has no GitHub repository"));

@@ -767,9 +767,9 @@ test("the level link offers the other path", () => {
 });
 
 test("solo is refused while a workspace uses a GitHub Issues board", () => {
-  assert.equal(soloRefusal([{ id: "a", name: "lyra", kanbanSyncMode: "local" }, { id: "b", name: "x" }]), null);
+  assert.equal(soloRefusal([{ id: "a", name: "lark", kanbanSyncMode: "local" }, { id: "b", name: "x" }]), null);
   const r = soloRefusal([
-    { id: "a", name: "lyra", kanbanSyncMode: "local" },
+    { id: "a", name: "lark", kanbanSyncMode: "local" },
     { id: "b", name: "Atelier", kanbanSyncMode: "githubIssues" },
   ]);
   assert.deepEqual(r, {
@@ -961,7 +961,7 @@ test("F2: the deduction follows §2a's table, row by row", () => {
   assert.equal(deduceWorkMode({ ...base, account: { plan: "team", teamRole: null } })?.mode, "solo", "Team, no role: listed by nobody");
   assert.equal(deduceWorkMode({ ...base, account: { plan: "free", teamRole: "member" } })?.mode, "solo");
   // A Plyloft team lists this GitHub account: team ("Your team" opens on Join).
-  assert.deepEqual(deduceWorkMode({ ...base, hint: { read: true, teams: ["lyra/team"], invitations: 0 } }), { mode: "team", reason: "team" });
+  assert.deepEqual(deduceWorkMode({ ...base, hint: { read: true, teams: ["lark/team"], invitations: 0 } }), { mode: "team", reason: "team" });
   // An invitation waits on GitHub (an invited member nobody lists yet, UX-20).
   assert.deepEqual(deduceWorkMode({ ...base, hint: { read: true, teams: [], invitations: 1 } }), { mode: "team", reason: "invitation" });
   // A project on this computer uses a GitHub Issues board: team (soloRefusal).
@@ -974,7 +974,7 @@ test("F2: the deduction follows §2a's table, row by row", () => {
   // None of this: solo, without asking.
   assert.deepEqual(deduceWorkMode(base), { mode: "solo", reason: "none" });
   // GitHub couldn't be read (offline, skipped, signed out): solo as well.
-  assert.deepEqual(deduceWorkMode({ ...base, hint: { read: false, teams: ["lyra/team"], invitations: 2 } }), { mode: "solo", reason: "none" });
+  assert.deepEqual(deduceWorkMode({ ...base, hint: { read: false, teams: ["lark/team"], invitations: 2 } }), { mode: "solo", reason: "none" });
   // GitHub's answer not in yet, and nothing else decides: no answer, nothing saved.
   assert.equal(deduceWorkMode({ ...base, hint: null }), null);
   assert.deepEqual(deduceWorkMode({ ...base, hint: null, account: { plan: "team", teamRole: "owner" } }), { mode: "team", reason: "plan" }, "the plan doesn't wait for GitHub");

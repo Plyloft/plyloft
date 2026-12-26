@@ -23,10 +23,10 @@ import { act, renderUi, screen, waitFor, within } from "./render";
 const NOTES = "Notes about this project";
 
 const elsewhere = (): AdoptionStatus => ({
-  githubRepo: "o/lyra",
+  githubRepo: "o/lark",
   hasDefinition: true,
-  boardRepo: "o/lyra",
-  action: { kind: "setupElsewhere", here: "lyra", branch: "main", name: "lyra" },
+  boardRepo: "o/lark",
+  action: { kind: "setupElsewhere", here: "lark", branch: "main", name: "lark" },
 });
 
 const noAreas: AreasView = {
@@ -43,11 +43,11 @@ const noAreas: AreasView = {
 const TWO_PRODUCTS: AreaDiscovery = {
   products: [
     { path: "", kind: "app" },
-    { path: "lyrappc-astro", kind: "site" },
+    { path: "lark-astro", kind: "site" },
   ],
   suggestion: [
     { id: "app", name: "App", path: "" },
-    { id: "site", name: "Site", path: "lyrappc-astro" },
+    { id: "site", name: "Site", path: "lark-astro" },
   ],
   notice: true,
 };

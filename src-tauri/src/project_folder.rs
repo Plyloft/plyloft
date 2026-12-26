@@ -288,7 +288,7 @@ mod tests {
     }
 
     /// origin with `main` and `staging`; the workspace clone ("this Mac")
-    /// on `main` with no local `staging` — the owner's LYRA folder — and a
+    /// on `main` with no local `staging` — the owner's LARK folder — and a
     /// second clone ("the other Mac") to push from.
     fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
         let tmp = tempfile::tempdir().unwrap();

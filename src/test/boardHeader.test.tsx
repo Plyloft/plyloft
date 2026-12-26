@@ -401,7 +401,7 @@ describe("the Board's header", () => {
 // reads it again on its own, read only (never the push-and-pull Sync).
 // 1.172.1 (F2): that is one line under the title — where the cards come
 // from, when they were read, and Get new issues (once "Updated … · Refresh").
-function seedGithubBoard(repo: string | null = "MatteoB-adv/lyra") {
+function seedGithubBoard(repo: string | null = "MatteoB-adv/lark") {
   act(() => {
     seedBoard([boardCard("draft")]);
     useWorkspaces.setState((s) => ({
@@ -447,7 +447,7 @@ describe("a GitHub-backed Board's source line", () => {
     r.tauri.allowUnhandled();
     // The on-open Sync is the first read.
     await waitFor(() =>
-      expect(sourceWords()).toBe("Cards come from the GitHub issues of MatteoB-adv/lyra · read just now · Get new issues"),
+      expect(sourceWords()).toBe("Cards come from the GitHub issues of MatteoB-adv/lark · read just now · Get new issues"),
     );
     // Under the title, in the header — not among the actions.
     expect(sourceLine()?.closest(".ux-screen-subtitle")).toBeTruthy();
@@ -463,8 +463,8 @@ describe("a GitHub-backed Board's source line", () => {
     await r.user.click(get);
     await waitFor(() => expect(r.tauri.callsOf("kanban_github_refresh")).toHaveLength(1));
     // The repository's name opens its issues on GitHub.
-    await r.user.click(screen.getByRole("button", { name: "MatteoB-adv/lyra, open its issues on GitHub" }));
-    expect(r.tauri.callsOf("open_web_link")[0].args).toEqual({ url: "https://github.com/MatteoB-adv/lyra/issues" });
+    await r.user.click(screen.getByRole("button", { name: "MatteoB-adv/lark, open its issues on GitHub" }));
+    expect(r.tauri.callsOf("open_web_link")[0].args).toEqual({ url: "https://github.com/MatteoB-adv/lark/issues" });
     // The timer: due after the interval (the clock moved, the tick fires).
     const realNow = Date.now;
     try {
@@ -541,7 +541,7 @@ describe("a GitHub-backed Board's source line", () => {
     const r = renderUi(<KanbanBoard workspaceId={BOARD_WS} />, {
       fixtures: {
         kanban_github_reconcile: () => {
-          throw "GraphQL: Could not resolve to a Repository with the name 'MatteoB-adv/lyra'. (repository)";
+          throw "GraphQL: Could not resolve to a Repository with the name 'MatteoB-adv/lark'. (repository)";
         },
         kanban_github_refresh: () => empty,
       },
@@ -549,7 +549,7 @@ describe("a GitHub-backed Board's source line", () => {
     });
     r.tauri.allowUnhandled();
     await waitFor(() =>
-      expect(sourceWords()).toBe("Cards come from the GitHub issues of MatteoB-adv/lyra · no access on GitHub · Get new issues"),
+      expect(sourceWords()).toBe("Cards come from the GitHub issues of MatteoB-adv/lark · no access on GitHub · Get new issues"),
     );
     expect(announced()).toBe("no access on GitHub");
     expect(await screen.findByText(/GitHub doesn't give your account access to this repository\./)).toBeTruthy();
@@ -568,7 +568,7 @@ describe("a GitHub-backed Board's source line", () => {
     });
     r.tauri.allowUnhandled();
     await waitFor(() =>
-      expect(sourceWords()).toBe("Cards come from the GitHub issues of MatteoB-adv/lyra · couldn't read GitHub · Get new issues"),
+      expect(sourceWords()).toBe("Cards come from the GitHub issues of MatteoB-adv/lark · couldn't read GitHub · Get new issues"),
     );
     expect(announced()).toBe("couldn't read GitHub");
     const realNow = Date.now;

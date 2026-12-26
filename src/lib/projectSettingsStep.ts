@@ -1,5 +1,5 @@
 // OB-13 (ONBOARDING_SPEC §5 step 9): the words of Setup's "How Plyloft
-// builds “lyra”" step, pure, so each fact and each "none yet" sentence is
+// builds “lark”" step, pure, so each fact and each "none yet" sentence is
 // tested under node:
 //
 //     node --experimental-strip-types src/lib/projectSettingsStep.test.ts
@@ -251,7 +251,7 @@ export const NO_CHECK_SCRIPT = "Plyloft found no check script in this project. Y
 
 // ── The fast checklist's row ─────────────────────────────────────────────
 
-/** The Project settings row's words (the approved mockup: "“lyra” isn't set
+/** The Project settings row's words (the approved mockup: "“lark” isn't set
  *  up for builds yet"). */
 export function checklistHint(name: string | null, configured: boolean | null): string | undefined {
   if (!name) return "Add a project first";

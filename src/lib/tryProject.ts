@@ -10,7 +10,7 @@ import { loopbackUrl, portOfAddress } from "./tryAddress.ts";
 import { PROJECT_TRY_ID, isProjectTry } from "./tryTile.ts";
 import { hostPortOf, type TryRun } from "./tryPanel.ts";
 
-/** The button and the toast's action: "Try it in lyra". */
+/** The button and the toast's action: "Try it in lark". */
 export function tryInProjectLabel(projectName: string): string {
   const name = projectName.trim();
   return name ? `Try it in ${name}` : "Try it in your project";
@@ -126,7 +126,7 @@ export function portsOfOtherRuns(
 /** One running Try session Code's preview can show. */
 export interface PreviewChoice {
   key: string;
-  /** "Preview lyra · localhost:5173". */
+  /** "Preview lark · localhost:5173". */
   label: string;
   address: string;
 }

@@ -16,7 +16,7 @@ describe("a card made from a copy", () => {
       title: "walk-copy-2",
       notes: "Made from the copy “walk-copy-2” in Terminals. The work done there so far is in this card's copy.",
       columnId: "todo",
-      worktreePath: "/Users/someone/code/lyra/.plyloft-worktrees/copy-92e59440",
+      worktreePath: "/Users/someone/code/lark/.plyloft-worktrees/copy-92e59440",
       branchName: "plyloft/copy-92e59440-walk-copy-2",
       fromCopy: { id: "copy-92e59440", name: "walk-copy-2" },
     });
@@ -47,7 +47,7 @@ describe("a card made from a copy", () => {
       title: "Pricing: drop the third plan card",
       notes: "",
       columnId: "todo",
-      worktreePath: "/Users/someone/code/lyra/.plyloft-worktrees/copy-5e6f7a8b",
+      worktreePath: "/Users/someone/code/lark/.plyloft-worktrees/copy-5e6f7a8b",
       branchName: "plyloft/copy-5e6f7a8b-win-copy-1",
       fromCopy: { id: "copy-5e6f7a8b", name: "win-copy-1" },
     });
@@ -116,7 +116,7 @@ describe("a card made from a copy", () => {
       title: "Pricing: drop the third plan card",
       notes: "",
       columnId: "todo",
-      worktreePath: "/Users/someone/code/lyra/.plyloft-worktrees/copy-5e6f7a8b",
+      worktreePath: "/Users/someone/code/lark/.plyloft-worktrees/copy-5e6f7a8b",
       branchName: "plyloft/copy-5e6f7a8b-win-copy-1",
       fromCopy: { id: "copy-5e6f7a8b", name: "win-copy-1" },
     });
@@ -163,7 +163,7 @@ describe("a card made from a copy", () => {
       title: "Pricing: drop the third plan card",
       notes: "",
       columnId: "todo",
-      worktreePath: "/Users/someone/code/lyra/.plyloft-worktrees/copy-5e6f7a8b",
+      worktreePath: "/Users/someone/code/lark/.plyloft-worktrees/copy-5e6f7a8b",
       branchName: "plyloft/copy-5e6f7a8b-win-copy-1",
       fromCopy: { id: "copy-5e6f7a8b", name: "win-copy-1" },
     });
@@ -200,7 +200,7 @@ describe("a card made from a copy", () => {
       title: "Pricing: drop the third plan card",
       notes: "",
       columnId: "todo",
-      worktreePath: "/Users/someone/code/lyra/.plyloft-worktrees/copy-5e6f7a8b",
+      worktreePath: "/Users/someone/code/lark/.plyloft-worktrees/copy-5e6f7a8b",
       branchName: "plyloft/copy-5e6f7a8b-win-copy-1",
       fromCopy: { id: "copy-5e6f7a8b", name: "win-copy-1" },
     });
@@ -240,7 +240,7 @@ describe("a card made from a copy", () => {
       notes: "Made from the copy “win-copy” in Terminals. The work done there so far is in this card's copy.",
       columnId: "todo",
       createdAt: Date.now(),
-      worktreePath: "C:/Users/someone/lyra/.plyloft-worktrees/copy-1a2b3c4d",
+      worktreePath: "C:/Users/someone/lark/.plyloft-worktrees/copy-1a2b3c4d",
       branchName: "plyloft/copy-1a2b3c4d-win-copy",
       fromCopy: { id: "copy-1a2b3c4d", name: "win-copy" },
     });

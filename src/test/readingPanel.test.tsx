@@ -10,7 +10,7 @@ import { DEFAULT_SETTINGS, useSettings, type Settings } from "../store/settingsS
 import { useUi } from "../store/uiStore";
 import { act, fireEvent, renderUi, screen, tauri, waitFor, within } from "./render";
 
-const CWD = "/w/lyra";
+const CWD = "/w/lark";
 const MD = `${CWD}/design/lotto-3/ALLA-RIPRESA.md`;
 const CODE = `${CWD}/src/pages/index.astro`;
 const codeText = (tag = "line") =>

@@ -147,7 +147,7 @@ describe("a Builder stopped at its CLI's folder-trust question", () => {
       const c = building(id);
       return { ...c, worktreePath, builder: { ...c.builder!, vendor: "codex" as const } };
     };
-    const view = openCard(codexCard("c1", "/Users/someone/code/lyra/.plyloft-worktrees/card-c1"));
+    const view = openCard(codexCard("c1", "/Users/someone/code/lark/.plyloft-worktrees/card-c1"));
     await view.user.click(await within(screen.getByRole("region", { name: "Now" })).findByRole("button", { name: "Open the Builder" }));
     const run = () => document.querySelector<HTMLElement>('[data-ply-card-section="run"]')!;
     expect(within(run()).queryByText(T1)).toBeNull();
@@ -173,7 +173,7 @@ describe("a Builder stopped at its CLI's folder-trust question", () => {
     expect(screen.queryByText(T1)).toBeNull();
     view.unmount();
     const inPlace = building("c2");
-    const view2 = openCard({ ...inPlace, worktreePath: "/Users/someone/code/lyra", builder: { ...inPlace.builder!, vendor: "codex" } });
+    const view2 = openCard({ ...inPlace, worktreePath: "/Users/someone/code/lark", builder: { ...inPlace.builder!, vendor: "codex" } });
     asking("c2", "codex");
     await waitFor(() => expect(screen.getAllByText("Asks to trust the folder").length).toBeGreaterThan(0));
     expect(screen.queryByText(T1)).toBeNull();

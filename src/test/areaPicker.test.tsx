@@ -23,7 +23,7 @@ function area(id: string, name: string, branch: string, first = false): Resolved
   return {
     id,
     name,
-    path: id === "app" ? "" : "lyrappc-astro",
+    path: id === "app" ? "" : "lark-astro",
     root: id === "app",
     first,
     targetBranch: branch === "staging" ? null : branch,
@@ -52,14 +52,14 @@ function view(areas: ResolvedArea[], extra: Partial<AreasView> = {}): AreasView 
   };
 }
 
-const LYRA: AreaDiscovery = {
+const LARK: AreaDiscovery = {
   products: [
     { path: "", kind: "app" },
-    { path: "lyrappc-astro", kind: "site" },
+    { path: "lark-astro", kind: "site" },
   ],
   suggestion: [
     { id: "app", name: "App", path: "" },
-    { id: "site", name: "Site", path: "lyrappc-astro" },
+    { id: "site", name: "Site", path: "lark-astro" },
   ],
   notice: true,
 };
@@ -375,7 +375,7 @@ describe("the GitHub board's source line on an area", () => {
       seedBoard([withArea(boardCard("Pricing page"), "site")], defaultArea ? { defaultArea } : {});
       useWorkspaces.setState((s) => ({
         workspaces: s.workspaces.map((w) =>
-          w.id === BOARD_WS ? { ...w, kanbanSyncMode: "githubIssues" as const, githubOwnerRepo: "MatteoB-adv/lyra-jun-2025" } : w,
+          w.id === BOARD_WS ? { ...w, kanbanSyncMode: "githubIssues" as const, githubOwnerRepo: "MatteoB-adv/lark-web-2025" } : w,
         ),
       }));
       setTeamAllowed(true);
@@ -391,11 +391,11 @@ describe("the GitHub board's source line on an area", () => {
     r.tauri.allowUnhandled();
     await waitFor(() =>
       expect(words()).toBe(
-        "Cards come from the GitHub issues of MatteoB-adv/lyra-jun-2025 labeled area:site · read just now · Get new issues",
+        "Cards come from the GitHub issues of MatteoB-adv/lark-web-2025 labeled area:site · read just now · Get new issues",
       ),
     );
     act(() => useAreas.getState().choose(BOARD_WS, null));
-    await waitFor(() => expect(words()).toMatch(/^Cards come from the GitHub issues of MatteoB-adv\/lyra-jun-2025 · /));
+    await waitFor(() => expect(words()).toMatch(/^Cards come from the GitHub issues of MatteoB-adv\/lark-web-2025 · /));
   });
 
   it("an area's own label is the one named", async () => {
@@ -404,7 +404,7 @@ describe("the GitHub board's source line on an area", () => {
       fixtures: { areas_get: view([APP, { ...SITE, label: "website" }]), kanban_github_reconcile: () => empty },
     });
     r.tauri.allowUnhandled();
-    await waitFor(() => expect(words()).toContain("MatteoB-adv/lyra-jun-2025 labeled website ·"));
+    await waitFor(() => expect(words()).toContain("MatteoB-adv/lark-web-2025 labeled website ·"));
   });
 });
 
@@ -412,19 +412,19 @@ describe("the two-products notice (scene 1)", () => {
   it("says what Plyloft saw, Set up areas… leaves the suggestion for Settings › Areas, Don't ask again hides it for good", async () => {
     seed();
     const r = renderUi(<KanbanBoard workspaceId={BOARD_WS} />, {
-      fixtures: { areas_get: view([]), areas_discover: LYRA, workspace_dismiss_area_notice: null },
+      fixtures: { areas_get: view([]), areas_discover: LARK, workspace_dismiss_area_notice: null },
     });
     r.tauri.allowUnhandled();
     const notice = await screen.findByRole("region", { name: "Products in this repository" });
     // Scene 1: only the kinds in bold.
     expect([...notice.querySelectorAll("strong")].map((b) => b.textContent)).toEqual(["the app", "a site"]);
     expect(notice.textContent).toContain(
-      "This repository seems to hold two products: the app (the root) and a site (lyrappc-astro/).",
+      "This repository seems to hold two products: the app (the root) and a site (lark-astro/).",
     );
     expect(notice.textContent).toContain("Areas keep them apart");
     fireEvent.click(within(notice).getByRole("button", { name: "Set up areas…" }));
     expect(useUi.getState().settingsSection).toBe("areas");
-    expect(useAreas.getState().takeSuggestion(BOARD_WS)).toEqual(LYRA.suggestion);
+    expect(useAreas.getState().takeSuggestion(BOARD_WS)).toEqual(LARK.suggestion);
     expect(useAreas.getState().takeSuggestion(BOARD_WS)).toBeNull();
 
     // C7 (BCI-3): the press says what it does.
@@ -440,7 +440,7 @@ describe("the two-products notice (scene 1)", () => {
     const r = renderUi(<KanbanBoard workspaceId={BOARD_WS} />, {
       fixtures: {
         areas_get: view([]),
-        areas_discover: LYRA,
+        areas_discover: LARK,
         workspace_dismiss_area_notice: () => Promise.reject("disk full"),
       },
     });
@@ -456,7 +456,7 @@ describe("the two-products notice (scene 1)", () => {
   it("shows where nothing is shared too, saying where the areas will stay", async () => {
     seed();
     const r = renderUi(<KanbanBoard workspaceId={BOARD_WS} />, {
-      fixtures: { areas_get: view([], { shared: false }), areas_discover: LYRA },
+      fixtures: { areas_get: view([], { shared: false }), areas_discover: LARK },
     });
     r.tauri.allowUnhandled();
     const notice = await screen.findByRole("region", { name: "Products in this repository" });
@@ -470,8 +470,8 @@ describe("the two-products notice (scene 1)", () => {
     const r = renderUi(<KanbanBoard workspaceId={BOARD_WS} />, {
       fixtures: {
         areas_get: view([], { shared: false }),
-        areas_discover: LYRA,
-        workspace_adoption_status: { githubRepo: "o/lyra", hasDefinition: false, action: { kind: "ask" } },
+        areas_discover: LARK,
+        workspace_adoption_status: { githubRepo: "o/lark", hasDefinition: false, action: { kind: "ask" } },
       },
     });
     r.tauri.allowUnhandled();
@@ -490,7 +490,7 @@ describe("the two-products notice (scene 1)", () => {
       fixtures: {
         areas_get: view([APP, SITE], { shared: false, keptHere: true }),
         areas_discover: null,
-        workspace_adoption_status: { githubRepo: "o/lyra", hasDefinition: false, action: { kind: "ask" } },
+        workspace_adoption_status: { githubRepo: "o/lark", hasDefinition: false, action: { kind: "ask" } },
       },
     });
     r.tauri.allowUnhandled();
@@ -503,7 +503,7 @@ describe("the two-products notice (scene 1)", () => {
       act(() => useAreas.setState({ views: {}, discoveries: {} }));
       seed();
       const r = renderUi(<KanbanBoard workspaceId={BOARD_WS} />, {
-        fixtures: { areas_get: view([], extra), areas_discover: LYRA },
+        fixtures: { areas_get: view([], extra), areas_discover: LARK },
       });
       r.tauri.allowUnhandled();
       await waitFor(() => expect(useAreas.getState().views[BOARD_WS]).toBeDefined());
@@ -516,7 +516,7 @@ describe("the two-products notice (scene 1)", () => {
   it("is not looked for once answered, nor shown in a repository with areas or one product", async () => {
     act(() => seedBoard([], { areaNoticeDismissed: true }));
     const r = renderUi(<KanbanBoard workspaceId={BOARD_WS} />, {
-      fixtures: { areas_get: view([]), areas_discover: LYRA },
+      fixtures: { areas_get: view([]), areas_discover: LARK },
     });
     r.tauri.allowUnhandled();
     await waitFor(() => expect(r.tauri.callsOf("areas_get")).toHaveLength(1));
@@ -527,7 +527,7 @@ describe("the two-products notice (scene 1)", () => {
     act(() => useAreas.setState({ views: {}, discoveries: {} }));
     seed();
     const withAreas = renderUi(<KanbanBoard workspaceId={BOARD_WS} />, {
-      fixtures: { areas_get: view([APP, SITE]), areas_discover: LYRA },
+      fixtures: { areas_get: view([APP, SITE]), areas_discover: LARK },
     });
     withAreas.tauri.allowUnhandled();
     await screen.findByRole("heading", { name: "Board" });

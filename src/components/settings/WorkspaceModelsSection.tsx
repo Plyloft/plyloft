@@ -61,7 +61,7 @@ const EFFORT_HEAD = [
   { value: FORCE_CLI_DEFAULT_LABEL, label: FORCE_CLI_DEFAULT_LABEL },
 ];
 
-/** The section's title: `Only in lyra`. */
+/** The section's title: `Only in lark`. */
 export function onlyInTitle(name: string): string {
   return `Only in ${name}`;
 }

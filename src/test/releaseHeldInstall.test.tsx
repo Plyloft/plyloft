@@ -67,7 +67,7 @@ const install = (needsOk: boolean) => ({
 });
 
 async function released() {
-  useWorkspaces.setState({ workspaces: [{ id: "ws-1", name: "lyra", cwd: "/tmp/ply-test" }] as never, activeId: "ws-1" });
+  useWorkspaces.setState({ workspaces: [{ id: "ws-1", name: "lark", cwd: "/tmp/ply-test" }] as never, activeId: "ws-1" });
   useKanban.setState({ byWorkspace: { "ws-1": { cards: [], loaded: true } } } as never);
   setPlanGates(PRO_GATES);
   const view = renderUi(<ReleaseSheet ask={{ workspaceId: "ws-1", areaId: null }} onClose={() => {}} />, {
@@ -79,7 +79,7 @@ async function released() {
     },
     withToasts: true,
   });
-  const sheet = await screen.findByRole("dialog", { name: "Release lyra" });
+  const sheet = await screen.findByRole("dialog", { name: "Release lark" });
   const press = (await within(sheet).findByRole("button", { name: "Release v3.0.2" })) as HTMLButtonElement;
   await waitFor(() => expect(press.disabled).toBe(false));
   await view.user.click(press);

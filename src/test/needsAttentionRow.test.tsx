@@ -18,7 +18,7 @@ const openRepair = vi.fn(async (_tool: string) => {});
 vi.mock("../lib/openRepair", () => ({ openRepair: (tool: string) => openRepair(tool) }));
 
 function ws(patch: Partial<Workspace> = {}): Workspace {
-  return { id: "ws-1", name: "Lyra", cwd: "/tmp/lyra", createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null, ...patch } as Workspace;
+  return { id: "ws-1", name: "Lark", cwd: "/tmp/lark", createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null, ...patch } as Workspace;
 }
 function setWorkspace(patch: Partial<Workspace> = {}) {
   act(() => useWorkspaces.setState({ loaded: true, workspaces: [ws(patch)], activeId: "ws-1" }));
@@ -98,7 +98,7 @@ describe("the sidebar's one needs-you row", () => {
     const r = report([tool("git"), tool("claude"), tool("gh", { found: false })]);
     await renderFoot(r);
     expect(rows()).toEqual([]);
-    setWorkspace({ kanbanSyncMode: "githubIssues", githubOwnerRepo: "me/lyra" });
+    setWorkspace({ kanbanSyncMode: "githubIssues", githubOwnerRepo: "me/lark" });
     await nextFrame();
     expect(rows()).toEqual(["The gh command isn't installed · Fix"]);
     setWorkspace({ shipVia: "github" });

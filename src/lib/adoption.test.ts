@@ -51,9 +51,9 @@ const status = (
   action: AdoptionStatus["action"],
   over: Partial<AdoptionStatus> = {},
 ): AdoptionStatus => ({
-  githubRepo: "o/lyra",
+  githubRepo: "o/lark",
   hasDefinition: false,
-  boardRepo: "o/lyra",
+  boardRepo: "o/lark",
   action,
   ...over,
 });
@@ -139,7 +139,7 @@ it("the question is the banner for ask", () => {
   const view = adoptionBanner(status({ kind: "ask" }), true);
   eq(view?.kind, "question");
   eq(view?.title, SHARE_QUESTION);
-  eq(view?.body.includes("o/lyra"), true);
+  eq(view?.body.includes("o/lark"), true);
   eq(view?.body.includes("licence"), false);
 });
 
@@ -170,7 +170,7 @@ it("OB-8: a board only the free beta unlocks is offered, in Plyloft's words", ()
   eq(view?.move, "Move to GitHub Issues");
   eq(view?.keep, "Keep it on this Mac");
   const one = adoptionBanner(status({ kind: "offerBoard", localCards: 1, cardsOnly: false }), true);
-  eq(one?.body.includes("local card becomes an issue in o/lyra"), true);
+  eq(one?.body.includes("local card becomes an issue in o/lark"), true);
   // The board is still Local here while the offer stands: its setting stays.
   eq(
     showKanbanBacking(
@@ -222,7 +222,7 @@ it("OB-8 review 2: kept on this Mac is said on Board, never on the board banner"
   const row = keptLocalRow(kept);
   eq(row?.label, "Kept on this Mac");
   eq(row?.move, "Move to GitHub Issues");
-  eq(row?.hint.includes("o/lyra"), true);
+  eq(row?.hint.includes("o/lark"), true);
   const cards = status({ kind: "boardKeptLocal", localCards: 2, cardsOnly: true }, { hasDefinition: true });
   eq(keptLocalRow(cards)?.move, "Move them to GitHub Issues");
   eq(showKanbanBacking(cards, true, true), false, "the board is the repository's");
@@ -266,7 +266,7 @@ it("no banner otherwise", () => {
 it("the progress and result toasts count issues", () => {
   eq(creatingIssuesToast(5).title, "Creating 5 issues…");
   eq(creatingIssuesToast(1).title, "Creating 1 issue…");
-  eq(createdIssuesToast("o/lyra", { pushed: 5, failed: 0 }).title, "Created 5 issues on o/lyra");
+  eq(createdIssuesToast("o/lark", { pushed: 5, failed: 0 }).title, "Created 5 issues on o/lark");
   const partial = createdIssuesToast(null, { pushed: 1, failed: 1 });
   eq(partial.kind, "warn");
   eq(partial.title, "Created 1 issue; 1 failed");
@@ -317,7 +317,7 @@ it("an operation finishing in A after B's request doesn't hide B's status", () =
   // …while Share, started in A, finishes and reloads A's status.
   const forA = latest.begin("A");
   const aStatus = status({ kind: "none" }, { hasDefinition: true });
-  const bStatus = status({ kind: "ask" }, { githubRepo: "o/climbr" });
+  const bStatus = status({ kind: "ask" }, { githubRepo: "o/cedar" });
   if (latest.isLatest("A", forA)) book = recordStatus(book, "A", aStatus);
   if (latest.isLatest("B", forB)) book = recordStatus(book, "B", bStatus);
   eq(statusFor(book, "B"), bStatus);

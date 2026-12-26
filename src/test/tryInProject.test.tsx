@@ -26,7 +26,7 @@ import { BOARD_WS, boardCard, seedBoard } from "./boardFixtures";
 import { act, fireEvent, renderUi, screen, tauri, waitFor, within } from "./render";
 
 const WS = BOARD_WS;
-const ROOT = "/r/lyra";
+const ROOT = "/r/lark";
 const PROJECT_KEY = tryRunKey(WS, PROJECT_TRY_ID, null);
 
 const view = (over: Partial<TryCommandView> = {}): TryCommandView => ({
@@ -41,7 +41,7 @@ const view = (over: Partial<TryCommandView> = {}): TryCommandView => ({
 
 function withWorkspace() {
   useWorkspaces.setState({
-    workspaces: [{ id: WS, name: "lyra", cwd: ROOT, createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null }],
+    workspaces: [{ id: WS, name: "lark", cwd: ROOT, createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null }],
     activeId: WS,
   });
 }
@@ -122,7 +122,7 @@ describe("Try it in <project> runs in the project folder", () => {
     const tile = tiles().find((t) => t.tryOf)!;
     expect(tile.cwd).toBe(ROOT);
     expect(tile.tryOf?.cardId).toBe(PROJECT_TRY_ID);
-    expect(tile.label).toBe("Try · lyra");
+    expect(tile.label).toBe("Try · lark");
     expect(useUi.getState().centerMode[WS]).toBe("code");
     expect(useUi.getState().codePreviewOpen[WS]).toBe(true);
     expect(screen.getByText("Starting your app…")).toBeTruthy();
@@ -131,7 +131,7 @@ describe("Try it in <project> runs in the project folder", () => {
     await waitFor(() => expect(run()?.phase).toBe("running"));
     expect(target()?.address).toBe("http://localhost:5173/");
     expect(useUi.getState().browserMode[WS]).toBe("localhost");
-    const strip = within(screen.getByRole("region", { name: "Try it in lyra" }));
+    const strip = within(screen.getByRole("region", { name: "Try it in lark" }));
     expect(strip.getByText("Running on localhost:5173")).toBeTruthy();
     expect(strip.getByRole("button", { name: "Stop" })).toBeTruthy();
     expect(strip.getByRole("button", { name: "Show the session" })).toBeTruthy();
@@ -186,7 +186,7 @@ describe("Try it in <project> runs in the project folder", () => {
       },
     });
     await press();
-    const strip = within(screen.getByRole("region", { name: "Try it in lyra" }));
+    const strip = within(screen.getByRole("region", { name: "Try it in lark" }));
     expect(
       strip.getByText('Your project has no packages yet. Install them with "pnpm install --frozen-lockfile" in your project\'s folder?'),
     ).toBeTruthy();
@@ -207,7 +207,7 @@ describe("Try it in <project> runs in the project folder", () => {
     await waitFor(() => expect(writes()).toHaveLength(1));
     print("Local: http://localhost:5173/\r\n");
     await waitFor(() => expect(target()?.address).toBe("http://localhost:5173/"));
-    await user.click(within(screen.getByRole("region", { name: "Try it in lyra" })).getByRole("button", { name: "Stop" }));
+    await user.click(within(screen.getByRole("region", { name: "Try it in lark" })).getByRole("button", { name: "Stop" }));
     await waitFor(() => expect(run()?.phase).toBe("stopped"));
     expect(target()).toBeNull();
     expect(tauri().callsOf("pty_kill")).toHaveLength(1);
@@ -228,7 +228,7 @@ describe("Try it in <project> runs in the project folder", () => {
     act(() => useTryRuns.setState((s) => ({ runs: { ...s.runs, [cardKey]: { ...s.runs[cardKey]!, phase: "stopped" } } })));
     expect(target()?.address).toBe("http://localhost:5173/");
     // The card's board loading never forgets the project's session.
-    act(() => seedBoard([], { name: "lyra", cwd: ROOT }));
+    act(() => seedBoard([], { name: "lark", cwd: ROOT }));
     expect(run()?.phase).toBe("running");
   });
 
@@ -285,8 +285,8 @@ describe("Try it in <project> runs in the project folder", () => {
   });
 
   it("the stand-in card it runs as is the workspace's own folder, with no port block", () => {
-    const c = projectTryCard({ id: WS, name: "lyra", cwd: ROOT });
-    expect([c.id, c.workspaceId, c.title, c.worktreePath, c.portBase]).toEqual([PROJECT_TRY_ID, WS, "lyra", ROOT, null]);
+    const c = projectTryCard({ id: WS, name: "lark", cwd: ROOT });
+    expect([c.id, c.workspaceId, c.title, c.worktreePath, c.portBase]).toEqual([PROJECT_TRY_ID, WS, "lark", ROOT, null]);
   });
 });
 
@@ -329,7 +329,7 @@ describe("the Ship receipt offers Try it in <project>", () => {
     tauri().fixture("pty_command_running", null);
     tauri().fixture("pty_prompt_state", null);
     const { user } = renderReceipt(shippedCard(), "npm run dev");
-    const button = await screen.findByRole("button", { name: "Try it in lyra" });
+    const button = await screen.findByRole("button", { name: "Try it in lark" });
     await user.click(button);
     await waitFor(() => expect(writes()).toEqual(["npm run dev\r"]));
     expect(tiles().find((t) => t.tryOf)?.cwd).toBe(ROOT);
@@ -340,7 +340,7 @@ describe("the Ship receipt offers Try it in <project>", () => {
     renderReceipt(shippedCard(), null);
     await waitFor(() => expect(tauri().callsOf("project_try_command_get")).toHaveLength(1));
     await act(async () => {});
-    expect(screen.queryByRole("button", { name: "Try it in lyra" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try it in lark" })).toBeNull();
   });
 
   const prMerged = () =>
@@ -354,7 +354,7 @@ describe("the Ship receipt offers Try it in <project>", () => {
   it("after a merged pull request, once the project folder holds its merge commit", async () => {
     tauri().fixture("try_project_has_commit", true);
     renderReceipt(prMerged(), "npm run dev");
-    expect(await screen.findByRole("button", { name: "Try it in lyra" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Try it in lark" })).toBeTruthy();
     expect(tauri().callsOf("try_project_has_commit")[0].args).toEqual({ workspaceId: WS, sha: "abc1234" });
   });
 
@@ -363,7 +363,7 @@ describe("the Ship receipt offers Try it in <project>", () => {
     renderReceipt(prMerged(), "npm run dev");
     await waitFor(() => expect(tauri().callsOf("try_project_has_commit")).toHaveLength(1));
     await act(async () => {});
-    expect(screen.queryByRole("button", { name: "Try it in lyra" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try it in lark" })).toBeNull();
   });
 
   it("not after a pull request that is open, or shipped before pull requests were read back", async () => {
@@ -372,11 +372,11 @@ describe("the Ship receipt offers Try it in <project>", () => {
       "npm run dev",
     );
     await act(async () => {});
-    expect(screen.queryByRole("button", { name: "Try it in lyra" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try it in lark" })).toBeNull();
     unmount();
     renderReceipt(shippedCard({ prUrl: "https://github.com/o/r/pull/9", pr: null }), "npm run dev");
     await act(async () => {});
-    expect(screen.queryByRole("button", { name: "Try it in lyra" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try it in lark" })).toBeNull();
     expect(tauri().callsOf("project_try_command_get")).toHaveLength(0);
     expect(tauri().callsOf("try_project_has_commit")).toHaveLength(0);
   });
@@ -384,7 +384,7 @@ describe("the Ship receipt offers Try it in <project>", () => {
   it("after a go-live step, says to wait for the rebuild first", async () => {
     act(() => useTryRuns.getState().noteGoLive(WS, "c1"));
     renderReceipt(shippedCard(), "npm run dev");
-    expect(await screen.findByRole("button", { name: "Try it in lyra" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Try it in lark" })).toBeTruthy();
     expect(screen.getByText("Plyloft is rebuilding your app first; try it when that has finished.")).toBeTruthy();
     expect(screen.queryByText("The change is in your project now. See it running there.")).toBeNull();
   });
@@ -392,7 +392,7 @@ describe("the Ship receipt offers Try it in <project>", () => {
   it("not before the card shipped", async () => {
     renderReceipt(shippedCard({ shipStatus: "unshipped", shipHistory: [] } as Partial<KanbanCard>), "npm run dev");
     await act(async () => {});
-    expect(screen.queryByRole("button", { name: "Try it in lyra" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try it in lark" })).toBeNull();
     expect(tauri().callsOf("project_try_command_get")).toHaveLength(0);
   });
 });
@@ -419,7 +419,7 @@ async function shipWith(res: ShipOutcome, command: string | null) {
     worktreePath: "/tmp/wt/c1",
     branchName: "plyloft/card-c1",
   } as Partial<KanbanCard>);
-  act(() => seedBoard([card], { name: "lyra", cwd: ROOT }));
+  act(() => seedBoard([card], { name: "lark", cwd: ROOT }));
   let runner: ((mode: "merge_live" | "pr") => Promise<void>) | null = null;
   const r = renderUi(
     <OutcomeScreen workspaceId={WS} card={card} onShipReady={(run) => (runner = run as typeof runner)} />,
@@ -443,7 +443,7 @@ describe("the Shipped toast offers Try it in <project>", () => {
   it("after a local merge with a start command", async () => {
     const toasts = await shipWith(merged(), "npm run dev");
     const shipped = toasts.find((t) => t.title === "Shipped");
-    expect(shipped?.action?.label).toBe("Try it in lyra");
+    expect(shipped?.action?.label).toBe("Try it in lark");
   });
 
   it("not after a go-live step, which rebuilds the app detached: the receipt says to wait instead", async () => {
@@ -481,7 +481,7 @@ describe("the Shipped toast offers Try it in <project>", () => {
 // ── The strip at the top of Code's preview ──────────────────────────────
 
 describe("the project's strip", () => {
-  const strip = () => within(screen.getByRole("region", { name: "Try it in lyra" }));
+  const strip = () => within(screen.getByRole("region", { name: "Try it in lark" }));
 
   it("asks this Mac's OK for the repository's command, then starts it; Stop says Stopped", async () => {
     let approved = false;

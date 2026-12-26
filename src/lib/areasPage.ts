@@ -366,7 +366,7 @@ function addressWords(url: string): string {
  * DS6 (scene 9) with C12's tag words: the one line under an area's name in
  * the list — "whole project · cards go to staging · releases tagged v1.300.1
  * (last)", "site/ · cards go to main · no release tagged yet; its tags will
- * start with site-v · www.lyrappc.com".
+ * start with site-v · www.lark.example".
  */
 export function areaSummary(
   area: Pick<AreaDef, "path" | "targetBranch" | "lookAt">,

@@ -965,7 +965,7 @@ pub fn parse_skill_frontmatter(text: &str) -> Result<SkillFrontmatter, String> {
 
 /// A key's value, and how many of the `following` lines it took.
 ///
-/// LYRA's skills — and plenty of others — write the description as a block
+/// LARK's skills — and plenty of others — write the description as a block
 /// scalar (`description: >-` over indented lines), which both CLIs read.
 /// Taking only the key's own line made the description the indicator itself.
 /// So a value may continue onto the lines indented deeper than its key: as a

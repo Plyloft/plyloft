@@ -8,7 +8,7 @@ import { STILL_SENDING_TITLE, startCardGithubWaiting } from "../lib/cardGithubWa
 import { useToasts } from "../store/toastStore";
 import { act, renderUi, screen, tauri, waitFor } from "./render";
 
-const names = (id: string) => ({ w1: "Atelier", w2: "Lyra" })[id];
+const names = (id: string) => ({ w1: "Atelier", w2: "Lark" })[id];
 
 describe("a press that waits for a card's edits to reach GitHub", () => {
   it("says so", async () => {
@@ -29,7 +29,7 @@ describe("card checks at once", () => {
     expect(cardChecksLine({ running: ["w1", "w2"], waiting: 3 }, names)).toEqual({
       running: "Card checks in 2 workspaces",
       waiting: "3 queued",
-      title: "Running now: Atelier, Lyra. Settings › Cards › AI and models sets how many run at once.",
+      title: "Running now: Atelier, Lark. Settings › Cards › AI and models sets how many run at once.",
     });
     // A workspace removed meanwhile has no name to say.
     expect(cardChecksLine({ running: ["gone"], waiting: 1 }, names)?.running).toBe("Card checks");

@@ -11,7 +11,7 @@ import { BOARD_WS, boardCard, seedBoard } from "./boardFixtures";
 import { act, renderUi, screen, tauri, waitFor, within } from "./render";
 
 const WS = BOARD_WS;
-const ROOT = "/r/lyra";
+const ROOT = "/r/lark";
 
 const fixtures = (hasRemote: boolean) => ({
   card_outcome: { filesChanged: 1, verifyConfigured: false, isRecon: false, reconVerdictNegative: false, hasRemote },
@@ -34,7 +34,7 @@ async function mount(hasRemote: boolean, seen = false) {
     workspaces: [
       {
         id: WS,
-        name: "lyra",
+        name: "lark",
         cwd: ROOT,
         createdAt: 1,
         lastOpenedAt: 1,
@@ -53,7 +53,7 @@ async function mount(hasRemote: boolean, seen = false) {
     worktreePath: "/tmp/wt/c1",
     branchName: "plyloft/card-c1",
   } as Partial<KanbanCard>);
-  act(() => seedBoard([card], { name: "lyra", cwd: ROOT }));
+  act(() => seedBoard([card], { name: "lark", cwd: ROOT }));
   // seedBoard writes the workspace again: the notice's record goes after it.
   if (seen) {
     act(() =>
@@ -121,7 +121,7 @@ describe("the one-time Ship it notice (G1)", () => {
   // it first — the notice is never skipped on a project on GitHub.
   it("is asked when Ship it is pressed while the result still loads", async () => {
     useWorkspaces.setState({
-      workspaces: [{ id: WS, name: "lyra", cwd: ROOT, createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null }],
+      workspaces: [{ id: WS, name: "lark", cwd: ROOT, createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null }],
       activeId: WS,
     });
     const card = boardCard("c1", {
@@ -132,7 +132,7 @@ describe("the one-time Ship it notice (G1)", () => {
       worktreePath: "/tmp/wt/c1",
       branchName: "plyloft/card-c1",
     } as Partial<KanbanCard>);
-    act(() => seedBoard([card], { name: "lyra", cwd: ROOT }));
+    act(() => seedBoard([card], { name: "lark", cwd: ROOT }));
     let reads = 0;
     let runner: ShipRunner | null = null;
     const loaded = fixtures(true).card_outcome;

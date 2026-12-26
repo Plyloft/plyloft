@@ -2937,7 +2937,7 @@ pub enum ClonePreflight {
     /// `Add that folder instead` · `Choose another name`.
     #[serde(rename_all = "camelCase")]
     DestinationExists { path: String, name: String, words: String },
-    /// *lyra is already in Plyloft, at ~/work/lyra.* `[Open it]`
+    /// *lark is already in Plyloft, at ~/work/lark.* `[Open it]`
     #[serde(rename_all = "camelCase")]
     AlreadyInPly { workspace: WorkspaceRef, words: String },
 }

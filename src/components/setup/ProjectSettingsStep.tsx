@@ -1,4 +1,4 @@
-// OB-13 (ONBOARDING_SPEC §5 step 9): "How Plyloft builds “lyra”".
+// OB-13 (ONBOARDING_SPEC §5 step 9): "How Plyloft builds “lark”".
 //
 // Setup's own workspace (the active one, else the first) is read by
 // `project_detect_for_setup` — never a silent `main` (C10): the branch step 8

@@ -261,29 +261,29 @@ const configMissing = [
   done("ai"),
   { id: "project" as const, state: "missing" as const, todo: "set up your project's builds", step: "config" as const },
 ];
-const line = guidedSetUpLine("lyra", "main", [], null);
-assert.equal(line, "Plyloft will build “lyra” from main, with no checks yet.");
+const line = guidedSetUpLine("lark", "main", [], null);
+assert.equal(line, "Plyloft will build “lark” from main, with no checks yet.");
 assert.equal(
-  guidedSetUpLine("lyra", "main", [], " npm install "),
-  "Plyloft will build “lyra” from main, running npm install first, with no checks yet.",
+  guidedSetUpLine("lark", "main", [], " npm install "),
+  "Plyloft will build “lark” from main, running npm install first, with no checks yet.",
 );
 assert.equal(
-  guidedSetUpLine("lyra", "develop", ["scripts/verify.sh"], null),
-  "Plyloft will build “lyra” from develop, checking each card with scripts/verify.sh.",
+  guidedSetUpLine("lark", "develop", ["scripts/verify.sh"], null),
+  "Plyloft will build “lark” from develop, checking each card with scripts/verify.sh.",
 );
 assert.equal(
-  guidedSetUpLine("lyra", "main", ["npm test", "npm run lint", "/review"], null),
-  "Plyloft will build “lyra” from main, checking each card with npm test, npm run lint and /review.",
+  guidedSetUpLine("lark", "main", ["npm test", "npm run lint", "/review"], null),
+  "Plyloft will build “lark” from main, checking each card with npm test, npm run lint and /review.",
 );
-assert.equal(unreadableSetUpLine("lyra"), "Plyloft couldn't read how “lyra” builds.");
+assert.equal(unreadableSetUpLine("lark"), "Plyloft couldn't read how “lark” builds.");
 assert.deepEqual(
   firstCardOffer(null, configMissing, null, { kind: "proposal", workspaceId: "ws-1", line }),
   { kind: "start", label: "Try a guided first card", disabled: null, setUp: { workspaceId: "ws-1", line } },
   "only the config missing and a proposal read: the offer is on",
 );
 assert.deepEqual(
-  firstCardOffer(null, configMissing, null, { kind: "unreadable", name: "lyra" }),
-  { kind: "start", label: "Try a guided first card", disabled: "Plyloft couldn't read how “lyra” builds.", setItUp: true },
+  firstCardOffer(null, configMissing, null, { kind: "unreadable", name: "lark" }),
+  { kind: "start", label: "Try a guided first card", disabled: "Plyloft couldn't read how “lark” builds.", setItUp: true },
   "detection failed: the gate stays, in plainer words",
 );
 assert.equal(
@@ -333,7 +333,7 @@ assert.equal(
   "while Setup's own project is read, the offer waits for it",
 );
 assert.deepEqual(
-  firstCardOffer(null, allDoneHere, "ws-other", { kind: "unreadable", name: "lyra" }),
+  firstCardOffer(null, allDoneHere, "ws-other", { kind: "unreadable", name: "lark" }),
   { kind: "start", label: "Try a guided first card", disabled: null },
   "its read failed: the configured project, as before",
 );

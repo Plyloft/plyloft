@@ -755,7 +755,7 @@ describe("TU-4 Mac walk fixes", () => {
 });
 
 // ── TU-5 walk: the tour follows where you are until it has a card ────────
-// A tour begun in Vega (TU-4's walks), the user now in Lyra (Setup's new
+// A tour begun in Vega (TU-4's walks), the user now in Lark (Setup's new
 // project): Help › Getting started and ⋯ › Start over left B2 saying
 // "This step is in Vega" with no coach-mark.
 
@@ -786,7 +786,7 @@ describe("the tour follows the active workspace until it has a card (TU-5 walk)"
     await waitFor(() => expect(record()?.workspaceId ?? null).toBeNull());
   });
 
-  it("⋯ › Start over from Lyra with a card under way in Vega: B1, then B2 here, not in Vega", async () => {
+  it("⋯ › Start over from Lark with a card under way in Vega: B1, then B2 here, not in Vega", async () => {
     const vegaCard = boardCard("v1", { workspaceId: VEGA.id, createdAt: Date.parse(T0) + 60_000 });
     seedTwo(running({ workspaceId: VEGA.id, cardId: "v1", done: { [STEP.howItWorks]: T0, [STEP.openBoard]: T0, [STEP.newCard]: T0 } }), [vegaCard]);
     act(() => useTutorialRuntime.setState({ panelOpen: true }));

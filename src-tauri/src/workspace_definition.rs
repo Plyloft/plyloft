@@ -2022,7 +2022,7 @@ pub fn refresh_with(
         if scan {
             elsewhere = Some(offer.filter(|_| matches!(read, RepoRead::Missing)));
         }
-        // Only the legacy file, on a branch other than the default (LYRA's
+        // Only the legacy file, on a branch other than the default (LARK's
         // `workspace_default.json` on `staging`): the most recent carries it.
         if matches!(read, RepoRead::Missing) && scan {
             for branch in own_branch_first(repo.branches_with(LEGACY_PATH), here.as_deref()) {

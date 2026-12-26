@@ -314,7 +314,7 @@ export const SCENARIOS = [
   }),
   S("board", "read-only-no-licence", async (c) => { await c.mode("board"); }, { flags: { noLicence: true } }),
   S("board", "empty-workspace", async (c) => { await c.app((P) => P.wsStore.getState().setActive("fx-ws-infra")); await c.wait(900); await c.mode("board"); }),
-  S("board", "other-workspace-lyra", async (c) => { await c.otherWorkspace(); await c.mode("board"); }),
+  S("board", "other-workspace-lark", async (c) => { await c.otherWorkspace(); await c.mode("board"); }),
 
   // ───────────── Card page
   S("card", "draft", async (c) => { await c.openCard("fx-draft"); }, { tabWalk: true, fixture: "fx-draft" }),
@@ -360,7 +360,7 @@ export const SCENARIOS = [
     await c.app((P) => { P.H.overrides.card_ship = () => { throw "git merge failed: CONFLICT (content): Merge conflict in src/lib/settingsSearch.ts\nAutomatic merge failed; fix conflicts and then commit the result."; }; P.H.overrides.card_review_merge = P.H.overrides.card_ship; });
     await c.click("Ship it", { exact: true, after: 1500 });
   }),
-  S("card", "long-title-lyra", async (c) => { await c.otherWorkspace(); const id = await c.app((P) => P.kanban().byWorkspace[P.ws].cards.find((x) => x.columnId === "in_progress").id); await c.openCard(id); }),
+  S("card", "long-title-lark", async (c) => { await c.otherWorkspace(); const id = await c.app((P) => P.kanban().byWorkspace[P.ws].cards.find((x) => x.columnId === "in_progress").id); await c.openCard(id); }),
 
   // ───────────── Terminals
   S("terminals", "empty", async (c) => { await c.mode("terminals"); }),

@@ -42,7 +42,7 @@ const parts = (patch: Partial<ReportParts> = {}): ReportParts => ({
   probeError: null,
   other: ["- Responsiveness: No freezes since Plyloft started."],
   reviewers: [],
-  buildCache: "- Build cache: Lyra, 1.2 GB at /Users/matteo/proj/.cargo-target.",
+  buildCache: "- Build cache: Lark, 1.2 GB at /Users/matteo/proj/.cargo-target.",
   folders: { setting: "", reading: null, source: "your login shell, plus where these tools usually install", dirs: ["/Users/matteo/.local/bin", "/usr/bin"] },
   tools: [{ name: "Claude Code", text: "Claude Code 2.1 at /Users/matteo/.local/bin/claude" }, { name: "Codex", text: "Codex 0.5" }],
   ...patch,

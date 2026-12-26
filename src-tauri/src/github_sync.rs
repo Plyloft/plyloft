@@ -2722,7 +2722,7 @@ local notes
         assert_eq!(store.not_whole("ws"), None, "an ordinary board file by now");
         assert_eq!(store.restored_awaiting_pull(), ["ws"], "writes are held again");
         let workspace: crate::workspace::Workspace = serde_json::from_value(serde_json::json!({
-            "id": "ws", "name": "Lyra", "cwd": "/x", "createdAt": 1, "lastOpenedAt": 2,
+            "id": "ws", "name": "Lark", "cwd": "/x", "createdAt": 1, "lastOpenedAt": 2,
             "kanbanSyncMode": "githubIssues", "githubOwnerRepo": REPO,
         }))
         .unwrap();
@@ -2808,15 +2808,15 @@ local notes
             .unwrap()
         };
         let workspaces = [
-            ws("issues", "githubIssues", Some("Owner/Lyra")),
+            ws("issues", "githubIssues", Some("Owner/Lark")),
             ws("local", "local", Some("owner/site")),
             ws("other", "githubIssues", Some("owner/other")),
         ];
         let awaiting = ["issues".to_string(), "local".to_string()];
-        assert!(restored_board_holds(&awaiting, &workspaces, "owner/lyra"), "whatever the case");
+        assert!(restored_board_holds(&awaiting, &workspaces, "owner/lark"), "whatever the case");
         assert!(!restored_board_holds(&awaiting, &workspaces, "owner/site"), "a board that isn't on GitHub Issues");
         assert!(!restored_board_holds(&awaiting, &workspaces, "owner/other"), "a board read as it is");
-        assert!(!restored_board_holds(&[], &workspaces, "owner/lyra"), "read once: released");
+        assert!(!restored_board_holds(&[], &workspaces, "owner/lark"), "read once: released");
         // `setup` gives the hold this answer over the live stores.
         let setup = include_str!("lib.rs");
         assert!(setup.contains("github::hold_issue_writes_while(Box::new(move |repo| {"));
@@ -3030,7 +3030,7 @@ local notes
         IssueArea { area: area.map(String::from), label: label.map(String::from), extra: Vec::new() }
     }
 
-    fn lyra() -> AreaLabels {
+    fn lark() -> AreaLabels {
         AreaLabels::new(vec![resolved("app", "staging", None), resolved("site", "main", None)])
     }
 
@@ -3068,7 +3068,7 @@ local notes
             issue(2, "Untagged", "", &["status:todo"], "OPEN"),
             issue(3, "Docs", "", &["area:docs"], "OPEN"),
         ];
-        let plan = reconcile_plan_with(&issues, &[], &lyra());
+        let plan = reconcile_plan_with(&issues, &[], &lark());
         let made: Vec<(Option<String>, Option<String>)> = plan
             .actions
             .iter()
@@ -3107,7 +3107,7 @@ local notes
     #[test]
     fn a_label_removed_on_github_wins_the_next_pull_and_a_change_follows_the_issue() {
         let synced = in_area(local_card(Some(5), "T", KanbanColumnId::Todo), Some("site"), Some("area:site"));
-        let labels = lyra();
+        let labels = lark();
         // A person took the label off: the card has no area, so it asks.
         let removed = reconcile_plan_with(&[issue(5, "T", "", &["status:todo"], "OPEN")], std::slice::from_ref(&synced), &labels);
         assert_eq!(area_of(&removed), Some(ia(None, None)));
@@ -3123,11 +3123,11 @@ local notes
     fn a_card_whose_own_area_is_still_on_its_way_up_keeps_it_on_the_pull() {
         // Changed here from App to Site; the label push hasn't landed yet.
         let changed = in_area(local_card(Some(5), "T", KanbanColumnId::Todo), Some("site"), Some("area:app"));
-        let plan = reconcile_plan_with(&[issue(5, "T", "", &["status:todo", "area:app"], "OPEN")], &[changed], &lyra());
+        let plan = reconcile_plan_with(&[issue(5, "T", "", &["status:todo", "area:app"], "OPEN")], &[changed], &lark());
         assert_eq!(area_of(&plan), None);
         // Made here with an area, its issue not labelled yet.
         let made = in_area(local_card(Some(6), "T", KanbanColumnId::Todo), Some("site"), None);
-        let plan = reconcile_plan_with(&[issue(6, "T", "", &["status:todo"], "OPEN")], &[made], &lyra());
+        let plan = reconcile_plan_with(&[issue(6, "T", "", &["status:todo"], "OPEN")], &[made], &lark());
         assert_eq!(area_of(&plan), None);
     }
 
@@ -3135,7 +3135,7 @@ local notes
     fn exempt_cards_and_boards_without_areas_never_read_an_area_label() {
         let mut skill_started = in_area(local_card(Some(7), "T", KanbanColumnId::Todo), Some("default"), None);
         skill_started.title = "T".into();
-        let plan = reconcile_plan_with(&[issue(7, "T", "", &["status:todo", "area:app"], "OPEN")], &[skill_started], &lyra());
+        let plan = reconcile_plan_with(&[issue(7, "T", "", &["status:todo", "area:app"], "OPEN")], &[skill_started], &lark());
         assert_eq!(area_of(&plan), None, "\"default\" is the workspace's, never an area");
         let plain = local_card(Some(8), "T", KanbanColumnId::Todo);
         let plan = reconcile_plan(&[issue(8, "T", "", &["status:todo", "area:app"], "OPEN")], &[plain]);
@@ -3150,13 +3150,13 @@ local notes
             serde_json::from_value(serde_json::json!({"commit": "abc", "refName": "origin/main", "source": "origin"})).unwrap(),
         );
         // App's cards go to staging; its copy was cut from main.
-        let plan = reconcile_plan_with(&[issue(9, "T", "", &["status:in-progress", "area:app"], "OPEN")], &[started], &lyra());
+        let plan = reconcile_plan_with(&[issue(9, "T", "", &["status:in-progress", "area:app"], "OPEN")], &[started], &lark());
         assert_eq!(area_of(&plan), Some(ia(None, Some("area:app"))), "it asks instead");
     }
 
     #[test]
     fn the_label_to_push_swaps_on_a_change_and_is_nothing_once_the_issue_has_it() {
-        let labels = lyra();
+        let labels = lark();
         let card = |area: Option<&str>, seen: Option<&str>| in_area(local_card(Some(5), "T", KanbanColumnId::Todo), area, seen);
         assert_eq!(area_label_to_push(&card(Some("site"), None), &labels), Some(("area:site".into(), vec![])));
         assert_eq!(
@@ -3180,7 +3180,7 @@ local notes
         let tmp = tempfile::tempdir().unwrap();
         let store = KanbanStore::new(tmp.path().to_path_buf()).unwrap();
         store.create_card("ws", in_area(local_card(Some(5), "T", KanbanColumnId::Todo), Some("site"), None)).unwrap();
-        let labels = lyra();
+        let labels = lark();
 
         crate::github::take_test_gh_invocations();
         crate::github::set_test_gh_responses(vec![
@@ -3237,7 +3237,7 @@ local notes
             &store,
             "ws",
             "gh-issue-5",
-            &lyra(),
+            &lark(),
             |add, remove| {
                 sent.push(format!("+{} -{}", add.join(","), remove.join(",")));
                 if remove.is_empty() { Ok(()) } else { Err("'area:app' not found".into()) }
@@ -3260,7 +3260,7 @@ local notes
             &store,
             "ws",
             "gh-issue-5",
-            &lyra(),
+            &lark(),
             |add, remove| {
                 sent.push(format!("+{} -{}", add.join(","), remove.join(",")));
                 // gh names the deleted old label first.
@@ -3296,7 +3296,7 @@ local notes
         ]);
         crate::github::take_test_gh_invocations();
         crate::github::set_test_gh_responses(vec![Ok(list.to_string()), Ok(String::new())]);
-        reconcile(&store, "ws", "o/r", None, &lyra()).unwrap();
+        reconcile(&store, "ws", "o/r", None, &lark()).unwrap();
         let calls: Vec<String> = crate::github::take_test_gh_invocations().iter().map(|c| c.join(" ")).collect();
         crate::github::clear_test_gh_responses();
         assert_eq!(calls.len(), 2, "{calls:?}");
@@ -3310,7 +3310,7 @@ local notes
             {"number": 5, "title": "T", "body": "", "state": "OPEN", "assignees": [], "labels": [{"name": "status:todo"}]}
         ]);
         crate::github::set_test_gh_responses(vec![Ok(bare.to_string())]);
-        reconcile(&store, "ws", "o/r", None, &lyra()).unwrap();
+        reconcile(&store, "ws", "o/r", None, &lark()).unwrap();
         let calls = crate::github::take_test_gh_invocations();
         crate::github::clear_test_gh_responses();
         assert_eq!(calls.len(), 1, "nothing is put back: {calls:?}");
@@ -3325,7 +3325,7 @@ local notes
         let tmp = tempfile::tempdir().unwrap();
         let store = KanbanStore::new(tmp.path().to_path_buf()).unwrap();
         store.create_card("ws", in_area(local_card(Some(5), "T", KanbanColumnId::Todo), Some("site"), None)).unwrap();
-        let labels = lyra();
+        let labels = lark();
         let first = push_area_label_with(
             &store,
             "ws",
@@ -3368,7 +3368,7 @@ local notes
         ]);
         crate::github::take_test_gh_invocations();
         crate::github::set_test_gh_responses(vec![Ok(two.to_string()), Ok(String::new())]);
-        reconcile(&store, "ws", "o/r", None, &lyra()).unwrap();
+        reconcile(&store, "ws", "o/r", None, &lark()).unwrap();
         let calls: Vec<String> = crate::github::take_test_gh_invocations().iter().map(|c| c.join(" ")).collect();
         // Both Macs read the first listed (App); the other comes off.
         assert_eq!(calls[1..], ["issue edit 5 --repo o/r --remove-label area:site".to_string()]);
@@ -3382,7 +3382,7 @@ local notes
              "labels": [{"name": "status:todo"}, {"name": "area:app"}]}
         ]);
         crate::github::set_test_gh_responses(vec![Ok(one.to_string()), Ok(String::new())]);
-        reconcile(&store, "ws", "o/r", None, &lyra()).unwrap();
+        reconcile(&store, "ws", "o/r", None, &lark()).unwrap();
         let calls: Vec<String> = crate::github::take_test_gh_invocations().iter().map(|c| c.join(" ")).collect();
         crate::github::clear_test_gh_responses();
         assert_eq!(calls[1..], ["issue edit 5 --repo o/r --add-label area:site --remove-label area:app".to_string()]);
@@ -3404,7 +3404,7 @@ local notes
         ]);
         crate::github::take_test_gh_invocations();
         crate::github::set_test_gh_responses(vec![Ok(both.to_string()), Ok(String::new())]);
-        reconcile(&store, "ws", "o/r", None, &lyra()).unwrap();
+        reconcile(&store, "ws", "o/r", None, &lark()).unwrap();
         let calls: Vec<String> = crate::github::take_test_gh_invocations().iter().map(|c| c.join(" ")).collect();
         crate::github::clear_test_gh_responses();
         assert_eq!(calls[1..], ["issue edit 5 --repo o/r --remove-label area:app".to_string()]);
@@ -3423,19 +3423,19 @@ local notes
         ]);
         crate::github::take_test_gh_invocations();
         crate::github::set_test_gh_responses(vec![Ok(both.to_string())]);
-        reconcile(&store, "ws", "o/r", None, &lyra()).unwrap();
+        reconcile(&store, "ws", "o/r", None, &lark()).unwrap();
         let calls: Vec<String> = crate::github::take_test_gh_invocations().iter().map(|c| c.join(" ")).collect();
         assert_eq!(calls.len(), 1, "no --remove-label: {calls:?}");
         let card = store.get_card("ws", "gh-issue-5").unwrap();
         assert_eq!((card.area.as_deref(), card.gh_area_label.as_deref()), (None, Some("area:app,area:site")));
         // Synced again unchanged: it still asks, nothing written.
         crate::github::set_test_gh_responses(vec![Ok(both.to_string())]);
-        reconcile(&store, "ws", "o/r", None, &lyra()).unwrap();
+        reconcile(&store, "ws", "o/r", None, &lark()).unwrap();
         assert_eq!(crate::github::take_test_gh_invocations().len(), 1);
         // The person chooses Site: area:site stays, area:app comes off.
         store.with_card("ws", "gh-issue-5", |c| { c.area = Some("site".into()); Ok(()) }).unwrap();
         crate::github::set_test_gh_responses(vec![Ok(String::new())]);
-        push_area_label(&store, "o/r", "ws", "gh-issue-5", 5, &lyra());
+        push_area_label(&store, "o/r", "ws", "gh-issue-5", 5, &lark());
         let calls: Vec<String> = crate::github::take_test_gh_invocations().iter().map(|c| c.join(" ")).collect();
         crate::github::clear_test_gh_responses();
         assert_eq!(calls, vec!["issue edit 5 --repo o/r --add-label area:site --remove-label area:app"]);
@@ -3443,7 +3443,7 @@ local notes
 
     #[test]
     fn a_card_that_left_not_started_asks_instead_of_taking_another_area_and_one_that_is_over_is_left() {
-        let labels = lyra();
+        let labels = lark();
         let to_app = issue(5, "T", "", &["status:in-progress", "area:app"], "OPEN");
         // In progress, no copy yet: it can't change area here, so it asks.
         let working = in_area(local_card(Some(5), "T", KanbanColumnId::InProgress), Some("site"), Some("area:site"));
@@ -3472,7 +3472,7 @@ local notes
         let store = KanbanStore::new(tmp.path().to_path_buf()).unwrap();
         let card = in_area(local_card(Some(5), "T", KanbanColumnId::Todo), Some("site"), Some("area:site"));
         store.create_card("ws", card.clone()).unwrap();
-        let plan = reconcile_plan_with(&[issue(5, "T", "", &["status:todo"], "OPEN")], &[card], &lyra());
+        let plan = reconcile_plan_with(&[issue(5, "T", "", &["status:todo"], "OPEN")], &[card], &lark());
         // Chosen meanwhile.
         store.with_card("ws", "gh-issue-5", |c| { c.area = Some("app".into()); Ok(()) }).unwrap();
         apply_actions(&store, "ws", plan.actions, None);
@@ -3498,7 +3498,7 @@ local notes
             Ok("[]".into()),
             Err("error connecting to api.github.com".into()),
         ]);
-        let summary = reconcile(&store, "ws", "o/r", None, &lyra()).unwrap();
+        let summary = reconcile(&store, "ws", "o/r", None, &lark()).unwrap();
         let calls: Vec<String> = crate::github::take_test_gh_invocations().iter().map(|c| c.join(" ")).collect();
         crate::github::clear_test_gh_responses();
         assert_eq!(calls.len(), 3, "{calls:?}");
@@ -3632,7 +3632,7 @@ local notes
             Ok(cut_closed_list()),
             Err("error connecting to api.github.com".into()), // the one lookup, of #3
         ]);
-        let summary = reconcile(&store, "ws", "o/cut-sync", None, &lyra()).unwrap();
+        let summary = reconcile(&store, "ws", "o/cut-sync", None, &lark()).unwrap();
         let calls = gh_calls();
         crate::github::clear_test_gh_responses();
         assert_eq!(calls.len(), 3, "two lists and one lookup, nothing written: {calls:?}");

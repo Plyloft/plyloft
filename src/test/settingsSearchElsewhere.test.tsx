@@ -43,7 +43,7 @@ describe("Settings search beyond Settings (QoL 1.168 G2)", () => {
 
   // 1.174.0 (DS8, scene 14): the Board's ⋯ entries and My library.
   it("go live finds How this goes live on the Board, and opening it asks the Board", async () => {
-    act(() => useWorkspaces.setState({ workspaces: [{ id: "ws", name: "lyra", cwd: "/x" } as never], activeId: "ws" }));
+    act(() => useWorkspaces.setState({ workspaces: [{ id: "ws", name: "lark", cwd: "/x" } as never], activeId: "ws" }));
     // An open card's page would cover the Board: the ask closes it.
     act(() => useUi.getState().selectCard("ws", "c1", false));
     const { user } = await openSettings();

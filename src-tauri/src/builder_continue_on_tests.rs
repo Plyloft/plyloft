@@ -25,7 +25,7 @@ fn card(account: Option<&str>, pty: Option<&str>) -> KanbanCard {
     }
     serde_json::from_value(serde_json::json!({
         "id": "c1", "workspaceId": "ws1", "title": "t", "columnId": "in_progress",
-        "createdAt": 0, "updatedAt": 0, "worktreePath": "/Users/someone/code/lyra-c1",
+        "createdAt": 0, "updatedAt": 0, "worktreePath": "/Users/someone/code/lark-c1",
         "builder": builder
     }))
     .unwrap()
@@ -46,7 +46,7 @@ fn live(account: Option<&str>) -> LiveBuilder {
 fn a_live_claude_builder_is_pressed_from_its_own_account_and_copy() {
     let req = request_for(&card(None, Some("pty-a")), Some(&live(None)), Some(WORK)).unwrap();
     assert_eq!(req.workspace_id, "ws1");
-    assert_eq!(req.cwd, "/Users/someone/code/lyra-c1");
+    assert_eq!(req.cwd, "/Users/someone/code/lark-c1");
     assert_eq!(req.pty_id.as_deref(), Some("pty-a"));
     assert_eq!(req.conversation_id.as_deref(), Some("conv-old"));
     assert_eq!((req.from, req.to.as_deref()), (None, Some(WORK)));
@@ -438,12 +438,12 @@ fn the_conversation_now_is_read_from_the_file_of_a_claude_under_the_builders_chi
 #[test]
 fn a_windows_copy_is_pressed_from_its_own_folder() {
     let mut c = card(None, Some("pty-a"));
-    c.worktree_path = Some(r"C:\Users\someone\code\lyra-c1".into());
+    c.worktree_path = Some(r"C:\Users\someone\code\lark-c1".into());
     let req = request_for(&c, Some(&live(None)), Some(WORK)).unwrap();
-    assert_eq!(req.cwd, r"C:\Users\someone\code\lyra-c1");
+    assert_eq!(req.cwd, r"C:\Users\someone\code\lark-c1");
     // Its project keys are the ones Claude uses for that folder.
     let keys = crate::continue_on::project_keys(Path::new(&req.cwd));
-    assert!(keys.iter().any(|k| k.eq_ignore_ascii_case("C--Users-someone-code-lyra-c1")), "{keys:?}");
+    assert!(keys.iter().any(|k| k.eq_ignore_ascii_case("C--Users-someone-code-lark-c1")), "{keys:?}");
 }
 
 // ── The registry and the limit, tied to the session they were read from ──

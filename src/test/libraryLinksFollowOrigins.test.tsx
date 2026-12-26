@@ -1,4 +1,4 @@
-// Skills hub H8 (Mac re-walk): lyra's Library kept "Linked to astra — not
+// Skills hub H8 (Mac re-walk): lark's Library kept "Linked to astra — not
 // available" after astra went back to main, and "Linked on this Mac to notes
 // · up to date" after notes was removed, while All skills was right. A
 // link's state depends on another workspace, so the Library reads its links
@@ -29,7 +29,7 @@ describe("the Library's links follow their origins", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { tauri } = renderUi(<Host />, {
       fixtures: {
-        project_skills_view: () => ({ workspaceId: WS, workspaceName: "lyra", cwd: "/l", skills: [], team: [], configured: false, hasClone: false, canPromote: false }),
+        project_skills_view: () => ({ workspaceId: WS, workspaceName: "lark", cwd: "/l", skills: [], team: [], configured: false, hasClone: false, canPromote: false }),
         knowledge_project_state: () => {
           throw new Error("not shared");
         },
@@ -47,10 +47,10 @@ describe("the Library's links follow their origins", () => {
       });
     };
 
-    // All skills read lyra again (its page opening, Read again).
+    // All skills read lark again (its page opening, Read again).
     const index = useAllSkills.getState().index;
     await act(async () =>
-      useAllSkills.setState({ index: { ...index, workspaces: [{ id: WS, name: "lyra", repo: null, rows: [] } as never] } }),
+      useAllSkills.setState({ index: { ...index, workspaces: [{ id: WS, name: "lark", repo: null, rows: [] } as never] } }),
     );
     await settle();
     expect(reads()).toBe(2);

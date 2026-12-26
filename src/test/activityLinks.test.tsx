@@ -57,7 +57,7 @@ describe("Activity's links", () => {
         reviewStatus: "merged",
         verifyStatus: "passed",
         lastRunStatus: "success",
-        worktreePath: "/Users/someone/lyra/.plyloft-worktrees/card-1",
+        worktreePath: "/Users/someone/lark/.plyloft-worktrees/card-1",
         branchName: "atelier/card-1",
         prUrl: URL,
         pr: pr(),

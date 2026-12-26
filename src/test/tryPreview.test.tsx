@@ -117,7 +117,7 @@ describe("BrowserPane's fixed address", () => {
 
 function seedWorkspace() {
   useWorkspaces.setState({
-    workspaces: [{ id: WS, name: "Lyra", cwd: "/p" } as never],
+    workspaces: [{ id: WS, name: "Lark", cwd: "/p" } as never],
     activeId: WS,
   });
 }

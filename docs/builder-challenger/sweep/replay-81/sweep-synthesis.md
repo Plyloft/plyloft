@@ -27,4 +27,4 @@ None additional.
 - Read-only source review against `a7a454a6d3...c56ce8bdd8`; no builds, tests, installs or mutations performed.
 - Existing adoption fixtures do not cover Share with a different existing issue repository, or unlicensed registration from a checkout already containing the definition.
 - `workspace_adoption_tests.rs:544` names a next-Sync retry test, but stops after checking `gh_labels_pending`; it never executes that retry.
-- Reported PPVP/Rust results and the LYRA/Climbr two-Mac Tier 4 walkthrough were not independently verified.
+- Reported PPVP/Rust results and the two-Mac (Lark and a second project) Tier 4 walkthrough were not independently verified.

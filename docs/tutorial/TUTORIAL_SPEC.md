@@ -552,7 +552,7 @@ sections are remembered (§8); each tip shows once.
   More › Show localhost preview (a running Try it is listed first) · K3
   after Ship, **Try it in <project>** on the Ship receipt or the *Shipped*
   toast (TRY_IT_SPEC §3.2): *Your change is in your project now. Try it in
-  lyra starts your app in the project's own folder and shows it here, in
+  lark starts your app in the project's own folder and shows it here, in
   Code's preview.* Done when the strip above the preview says *Running*, or
   when its *How to start your app* sheet's **Open index.html** opened a plain
   website (as B9; tryRunStore's `indexOpened` under the project's key), or
@@ -562,7 +562,7 @@ sections are remembered (§8); each tip shows once.
   there; the tour reads the project's start command once per launch when
   the Code chapter is shown (`project_try_command_get` through `tryRowState`,
   the Settings row's own reading: no command saved and an index.html found).
-  K3 is then explain-only (Next) and says *lyra is a plain website, so there
+  K3 is then explain-only (Next) and says *lark is a plain website, so there
   is nothing to start. Open its index.html in your browser to see it.*
 - **L — Library:** L1 Skills (*Instructions the AI can follow for a kind of
   task. They come from this repository, your team, this Mac and Plyloft.*) ·
@@ -655,7 +655,7 @@ while none is (TU-7 Mac walk).
   card made there, and the empty-project look (D25)
   reads there. So a tour begun in one project and resumed, reopened from Help
   or started over in another starts in the one on screen; *This step is in
-  lyra* · **Take me there** is only ever about the tour card's workspace (a
+  lark* · **Take me there** is only ever about the tour card's workspace (a
   card step, or a B2 done again with *Do it now* after a card). The guided
   first card made for the tour binds it to the guided card's workspace.
 - Card-bound steps (B4–B10) watch `tourCardId` only. A card deleted, or its
@@ -743,7 +743,7 @@ On the model of `pre_v153_onboarding_loads_without_setup_state`:
   when Setup closes. B-steps that need Setup (no AI, no project) send the user
   there with `openSetup("rerun", step)`.
 - **Another workspace:** the panel stays; card-bound steps show *This step is
-  in lyra* · **Take me there** (`setActive`). Before a card there is no
+  in lark* · **Take me there** (`setActive`). Before a card there is no
   other workspace: B2 and B3 follow the active one (§7).
 
 ---

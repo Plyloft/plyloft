@@ -39,7 +39,7 @@ function direction(patch: Partial<NiDirectionView> = {}): NiDirectionView {
       lookAt: null,
       audience: { text: "PPC agencies", source: "readme" },
     },
-    lookAtHint: { url: "https://www.lyrappc.com", source: "railway" },
+    lookAtHint: { url: "https://www.lark.example", source: "railway" },
     pending: null,
     problem: null,
     problemTechnical: null,
@@ -53,7 +53,7 @@ function saved(d: Partial<NiDirection> = {}): NiDirection {
     audience: "PPC agencies",
     better: "They start a trial without help.",
     avoid: "Pop-ups",
-    lookAt: "https://www.lyrappc.com",
+    lookAt: "https://www.lark.example",
     approaches: ["simplify", "fix"],
     ...d,
   };
@@ -125,7 +125,7 @@ describe("the direction editor (scene 2)", () => {
     expect(field(sheet, "What “better” means here").value).toBe("");
     expect(sheet.querySelector("[data-ni-better-hint]")?.textContent).toMatch(/Plyloft doesn't guess this one/);
     expect(field(sheet, "What you don’t want").value).toBe("Pop-ups");
-    expect(field(sheet, "Where to look at it").value).toBe("https://www.lyrappc.com");
+    expect(field(sheet, "Where to look at it").value).toBe("https://www.lark.example");
     expect(sheet.querySelector("[data-ni-where-hint]")?.textContent).toBe(
       "Found in Railway. Empty: it reads only the code and the web, and says so.",
     );
@@ -136,7 +136,7 @@ describe("the direction editor (scene 2)", () => {
 
   it("a hint from package.json says so; an address typed over it says what empty means", async () => {
     const r = await open({
-      ni_direction_get: direction({ lookAtHint: { url: "https://lyra.dev", source: "packageJson" } }),
+      ni_direction_get: direction({ lookAtHint: { url: "https://lark.dev", source: "packageJson" } }),
     });
     expect(r.sheet.querySelector("[data-ni-where-hint]")?.textContent).toMatch(/^From package\.json\./);
     const where = field(r.sheet, "Where to look at it");
@@ -210,7 +210,7 @@ describe("the direction editor (scene 2)", () => {
       audience: "PPC agencies",
       better: "They start a trial without help.",
       avoid: "Pop-ups",
-      lookAt: "https://www.lyrappc.com",
+      lookAt: "https://www.lark.example",
       approaches: ["fix"],
       proposer: "codex",
     });
@@ -306,7 +306,7 @@ describe("the direction editor (scene 2)", () => {
     expect(within(r.sheet).getByText(/can't publish to this repository\./)).toBeTruthy();
     expect(field(r.sheet, "For whom").readOnly).toBe(true);
     expect(field(r.sheet, "What “better” means here").value).toBe("They start a trial without help.");
-    expect(within(r.sheet).getByText("https://www.lyrappc.com")).toBeTruthy();
+    expect(within(r.sheet).getByText("https://www.lark.example")).toBeTruthy();
     expect((within(r.sheet).getByRole("checkbox", { name: /Fix/ }) as HTMLInputElement).disabled).toBe(true);
     expect(within(r.sheet).queryByRole("button", { name: "Save" })).toBeNull();
     expect(within(r.sheet).queryByRole("button", { name: "Save and prepare proposals" })).toBeNull();
@@ -323,7 +323,7 @@ describe("the direction editor (scene 2)", () => {
     const r = await open({
       ni_direction_get: () => (++reads > 1 ? direction() : direction({ shared: false })),
       ni_direction_save: ({ direction: d }: { direction: NiDirection }) => direction({ shared: false, exists: true, draft: null, direction: d }),
-      workspace_adoption_status: { githubRepo: "me/lyra", hasDefinition: false, boardRepo: null, action: { kind: "ask" } },
+      workspace_adoption_status: { githubRepo: "me/lark", hasDefinition: false, boardRepo: null, action: { kind: "ask" } },
       workspace_adoption_share: { alreadyShared: false, board: "local", localCards: 0, boardHeld: null },
       workspace_list: { workspaces: [], activeId: null },
     });
@@ -345,7 +345,7 @@ describe("the direction editor (scene 2)", () => {
     expect(region?.contains(share)).toBe(true);
     await waitFor(() => expect(document.activeElement).toBe(share));
     // It says what sharing does, as the banner does.
-    expect(r.sheet.querySelector("[data-ni-share-body]")?.textContent).toMatch(/commits \.atelier\/workspace\.json to me\/lyra/);
+    expect(r.sheet.querySelector("[data-ni-share-body]")?.textContent).toMatch(/commits \.atelier\/workspace\.json to me\/lark/);
     await r.user.click(share);
     expect(r.tauri.callsOf("workspace_adoption_share")[0].args).toEqual({ workspaceId: WS });
     // Shared: the direction is read again and is the repository's.
@@ -370,7 +370,7 @@ describe("the direction editor (scene 2)", () => {
     useWorkMode.setState({ mode: "solo" });
     const r = await open({
       ni_direction_get: direction({ shared: false }),
-      workspace_adoption_status: { githubRepo: "me/lyra", hasDefinition: false, boardRepo: null, action: { kind: "none" } },
+      workspace_adoption_status: { githubRepo: "me/lark", hasDefinition: false, boardRepo: null, action: { kind: "none" } },
     });
     expect(r.sheet.querySelector("[data-ni-kept-here]")?.textContent).toBe("Kept on this Mac only.");
     expect(within(r.sheet).queryByRole("button", { name: "Share it…" })).toBeNull();
@@ -382,7 +382,7 @@ describe("the direction editor (scene 2)", () => {
   it("a Mac that said Not on this Mac is offered Share with no dead end", async () => {
     const r = await open({
       ni_direction_get: direction({ shared: false }),
-      workspace_adoption_status: { githubRepo: "me/lyra", hasDefinition: false, boardRepo: null, action: { kind: "none" } },
+      workspace_adoption_status: { githubRepo: "me/lark", hasDefinition: false, boardRepo: null, action: { kind: "none" } },
     });
     await within(r.sheet).findByRole("button", { name: "Share it…" });
     expect(within(r.sheet).queryByText(/needs the shared setup/)).toBeNull();
@@ -417,10 +417,10 @@ describe("the direction editor (scene 2)", () => {
     const r = await open({
       ni_direction_get: direction({ shared: false }),
       workspace_adoption_status: {
-        githubRepo: "me/lyra",
+        githubRepo: "me/lark",
         hasDefinition: false,
         boardRepo: null,
-        action: { kind: "setupElsewhere", here: null, branch: "dev", name: "Lyra" },
+        action: { kind: "setupElsewhere", here: null, branch: "dev", name: "Lark" },
       },
     });
     await waitFor(() => expect(r.tauri.callsOf("workspace_adoption_status").length).toBeGreaterThan(0));
@@ -433,7 +433,7 @@ describe("the direction editor (scene 2)", () => {
     try {
       const r = await open({
         ni_direction_get: direction({ shared: false }),
-        workspace_adoption_status: { githubRepo: "me/lyra", hasDefinition: false, boardRepo: null, action: { kind: "ask" } },
+        workspace_adoption_status: { githubRepo: "me/lark", hasDefinition: false, boardRepo: null, action: { kind: "ask" } },
       });
       await within(r.sheet).findByRole("button", { name: "Share it…" });
       expect(r.sheet.querySelector("[data-ni-kept-here]")?.textContent).toMatch(
@@ -586,12 +586,12 @@ describe("the direction editor, Reviewer round 1", () => {
     });
     const where = field(r.sheet, "Where to look at it");
     await r.user.clear(where);
-    await r.user.type(where, "lyrappc.com");
+    await r.user.type(where, "lark.example");
     expect(r.sheet.querySelector("[data-ni-where-hint]")?.textContent).toBe("A web address starts with https:// (or http://).");
     expect((within(r.sheet).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
     expect((within(r.sheet).getByRole("button", { name: "Save and prepare proposals" }) as HTMLButtonElement).disabled).toBe(true);
     await r.user.clear(where);
-    await r.user.type(where, "https://www.lyrappc.com");
+    await r.user.type(where, "https://www.lark.example");
     await r.user.click(within(r.sheet).getByRole("button", { name: "Save" }));
     expect((await within(r.sheet).findByRole("alert")).textContent).toMatch(/^Where to look at it must be a web address/);
   });
@@ -658,9 +658,9 @@ describe("the direction editor, Reviewer round 1", () => {
     // C9 round 1: the suggestion has its line; the placeholder is generic.
     expect(where.placeholder).toBe("https://…");
     const line = r.sheet.querySelector<HTMLElement>("[data-ni-suggestion]")!;
-    expect(line.textContent).toMatch(/^Found in Railway: https:\/\/www\.lyrappc\.com/);
+    expect(line.textContent).toMatch(/^Found in Railway: https:\/\/www\.lark\.com/);
     await r.user.click(within(line).getByRole("button", { name: "Use it" }));
-    expect(where.value).toBe("https://www.lyrappc.com");
+    expect(where.value).toBe("https://www.lark.example");
     expect(r.sheet.querySelector("[data-ni-suggestion]")).toBeNull();
   });
 

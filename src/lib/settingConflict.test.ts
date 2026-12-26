@@ -126,7 +126,7 @@ it("reads the field from the Inbox row's id", () => {
   eq(conflictFieldOfInboxId("setting-conflict:ws-1:versionFiles:1700000000"), "versionFiles");
   eq(conflictFieldOfInboxId("proposal:ws-1"), null);
   // 1.173.0 (E1): a Next improvement direction field, area id with dashes.
-  eq(conflictFieldOfInboxId("setting-conflict:ws-1:ni-lyra-site-better:1700000000"), "ni-lyra-site-better");
+  eq(conflictFieldOfInboxId("setting-conflict:ws-1:ni-lark-site-better:1700000000"), "ni-lark-site-better");
 });
 
 

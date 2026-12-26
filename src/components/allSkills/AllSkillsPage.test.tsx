@@ -39,10 +39,10 @@ beforeEach(() => {
   stopAllSkillsSubscriptions();
 });
 
-const lyra: Workspace = {
+const lark: Workspace = {
   id: "w1",
-  name: "lyra",
-  cwd: "/Users/someone/code/lyra",
+  name: "lark",
+  cwd: "/Users/someone/code/lark",
   createdAt: 1,
   lastOpenedAt: 1,
   openFiles: [],
@@ -102,11 +102,11 @@ const INDEX: HubIndex = {
   workspaces: [
     {
       id: "w1",
-      name: "lyra",
-      path: lyra.cwd,
+      name: "lark",
+      path: lark.cwd,
       state: "ok",
       source: "checkout",
-      repo: "acme/lyra",
+      repo: "acme/lark",
       readAt: 1,
       rows: [
         skill("review-rules", {
@@ -138,7 +138,7 @@ const INDEX: HubIndex = {
   plyloft: null,
 };
 
-async function launch(workspaces: Workspace[] = [lyra]) {
+async function launch(workspaces: Workspace[] = [lark]) {
   const tauri = renderUi(<div />).tauri;
   tauri.allowUnhandled();
   tauri.fixture("settings_get", settings);
@@ -171,9 +171,9 @@ async function launch(workspaces: Workspace[] = [lyra]) {
 
 async function withTerminal() {
   const app = await launch();
-  await screen.findByRole("button", { name: /lyra, switch workspace/ });
+  await screen.findByRole("button", { name: /lark, switch workspace/ });
   await act(async () => {
-    useTiles.getState().addShellTile(lyra.id, lyra.cwd);
+    useTiles.getState().addShellTile(lark.id, lark.cwd);
   });
   await waitFor(() => expect(screen.getByTestId("terminal")).toBeTruthy());
   return { ...app, running: screen.getByTestId("terminal") };
@@ -205,15 +205,15 @@ describe("All skills over a running app", () => {
     expect(document.activeElement).toBe(filter);
     await act(async () => fireEvent.keyDown(filter, { key: "Escape" }));
     expect(useUi.getState().allSkillsOpen).toBe(false);
-    expect(useUi.getState().centerMode[lyra.id]).toBe("terminals");
+    expect(useUi.getState().centerMode[lark.id]).toBe("terminals");
     expect(screen.getByTestId("terminal")).toBe(running);
 
     // Open and leave by choosing a mode, several times: never a remount.
     for (let i = 0; i < 3; i++) {
       await openAllSkills();
-      await act(async () => useUi.getState().setCenterMode(lyra.id, "board"));
+      await act(async () => useUi.getState().setCenterMode(lark.id, "board"));
       expect(useUi.getState().allSkillsOpen).toBe(false);
-      await act(async () => useUi.getState().setCenterMode(lyra.id, "terminals"));
+      await act(async () => useUi.getState().setCenterMode(lark.id, "terminals"));
     }
     expect(screen.getByTestId("terminal")).toBe(running);
     expect(life.mounts).toBe(1);
@@ -291,7 +291,7 @@ describe("All skills over a running app", () => {
     await openAllSkills();
     const list = screen.getByRole("listbox", { name: "Skills" });
     const team = within(list).getAllByRole("option").find((o) => o.textContent?.includes("Team · acme"))!;
-    expect(team.textContent).toContain("Used in 1: lyra (linked · update available)");
+    expect(team.textContent).toContain("Used in 1: lark (linked · update available)");
     expect(team.textContent).toContain("1 update");
     const missing = within(list).getAllByRole("option").find((o) => o.textContent?.includes("astra"))!;
     expect(missing.textContent).toContain("Folder not found · /Volumes/Other/astra");
@@ -338,10 +338,10 @@ describe("Copy to… (Skills hub H8)", () => {
     const { running, tauri } = await withTerminal();
     tauri.fixture("skills_hub_copy_targets", {
       skill: "deploy-notes",
-      fromWords: "lyra",
+      fromWords: "lark",
       claude: true,
       codex: true,
-      cardTitle: "Skill: copy deploy-notes from lyra",
+      cardTitle: "Skill: copy deploy-notes from lark",
       localReason: null,
       uncommittedNote: null,
       targets: [{ workspaceId: "cold", name: "astra", repo: "acme/astra", target: { kind: "refused", why: "astra's folder isn't on this Mac now." } }],

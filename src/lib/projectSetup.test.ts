@@ -72,8 +72,8 @@ assert.equal(canSetUpOnStart(refusal), true);
 assert.equal(canSetUpOnStart(unfinished), true);
 assert.equal(canSetUpOnStart(readOnly), false, "shared settings this account can't write keep their words");
 assert.equal(canSetUpOnStart("Assign yourself the GitHub issue first"), false);
-assert.deepEqual(setUpOnStartNotice("lyra", "main"), {
-  title: "“lyra” is set up for builds",
+assert.deepEqual(setUpOnStartNotice("lark", "main"), {
+  title: "“lark” is set up for builds",
   // DS9: the row is Cards › Shipping › Cards go to (DS2).
   body: "Plyloft builds from main. Change it in Settings › Cards › Shipping.",
 });

@@ -327,7 +327,7 @@ describe("the stack of other workspaces", () => {
   });
 
   it("opening the switcher from the stack starts with an empty search", async () => {
-    const many = ["alpha", "beta", "gamma", "delta", "epsilon", "lyra"].map((n, i) => ws(n, n, 10 - i));
+    const many = ["alpha", "beta", "gamma", "delta", "epsilon", "lark"].map((n, i) => ws(n, n, 10 - i));
     const r = await renderWith(many, "alpha");
     await r.user.click(screen.getByRole("button", { name: /switch workspace/ }));
     await nextFrame();

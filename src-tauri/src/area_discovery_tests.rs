@@ -1,4 +1,4 @@
-//! 1.173.0 (B2): the two-products detection's fixtures — Lyra-like, one
+//! 1.173.0 (B2): the two-products detection's fixtures — Lark-like, one
 //! product, nested packages, and the folders that never count.
 
 use super::*;
@@ -7,21 +7,21 @@ fn none(_: &str) -> Option<String> {
     None
 }
 
-/// Lyra's tracked files that matter (2026-10-30): the app at the root
+/// Lark's tracked files that matter (2026-10-30): the app at the root
 /// (Python, with a `frontend/` it builds), the Astro site with its own
 /// Dockerfile, a second site folder with only a package.json, a database
 /// image, skills' and examples' packages.
-const LYRA: [&str; 16] = [
+const LARK: [&str; 16] = [
     "main.py",
     "requirements.txt",
     "frontend/package.json",
     "frontend/src/App.tsx",
     "frontend/catalyst-ui-kit 2/demo/typescript/package.json",
-    "lyrappc-astro/Dockerfile",
-    "lyrappc-astro/package.json",
-    "lyrappc-astro/src/pages/index.astro",
-    "lyrappc-website/package.json",
-    "lyrappc-website/radiant-template/radiant-ts/package.json",
+    "lark-astro/Dockerfile",
+    "lark-astro/package.json",
+    "lark-astro/src/pages/index.astro",
+    "lark-website/package.json",
+    "lark-website/radiant-template/radiant-ts/package.json",
     "postgres/Dockerfile",
     "shopify/package.json",
     ".claude/skills/browser-check/package.json",
@@ -30,23 +30,23 @@ const LYRA: [&str; 16] = [
     "README.md",
 ];
 
-fn lyra_read(path: &str) -> Option<String> {
-    (path == "lyrappc-astro/package.json").then(|| r#"{"dependencies":{"astro":"6.0.2"}}"#.to_string())
+fn lark_read(path: &str) -> Option<String> {
+    (path == "lark-astro/package.json").then(|| r#"{"dependencies":{"astro":"6.0.2"}}"#.to_string())
 }
 
 #[test]
-fn lyra_holds_the_app_at_the_root_and_the_site_beside_it() {
-    let found = detect(&LYRA, lyra_read).expect("two products");
+fn lark_holds_the_app_at_the_root_and_the_site_beside_it() {
+    let found = detect(&LARK, lark_read).expect("two products");
     assert!(found.notice);
     assert_eq!(
         found.products,
         vec![
             Product { path: String::new(), kind: ProductKind::App },
-            Product { path: "lyrappc-astro".into(), kind: ProductKind::Site },
+            Product { path: "lark-astro".into(), kind: ProductKind::Site },
         ]
     );
     let ids: Vec<_> = found.suggestion.iter().map(|a| (a.id.as_str(), a.name.as_str(), a.path.as_str())).collect();
-    assert_eq!(ids, vec![("app", "App", ""), ("site", "Site", "lyrappc-astro")]);
+    assert_eq!(ids, vec![("app", "App", ""), ("site", "Site", "lark-astro")]);
     // What Settings › Areas would save keeps B1's rules.
     let check = crate::areas::check(&found.suggestion);
     assert!(check.errors.is_empty(), "{:?}", check.errors);
@@ -242,13 +242,13 @@ fn git_lists_only_the_names_detect_reads_case_blind() {
 fn the_suggestion_is_written_out_for_settings_areas() {
     use crate::project_config::VersionFileKind;
     let read = |path: &str| match path {
-        "lyrappc-astro/package.json" => {
-            Some(r#"{"homepage":"https://www.lyrappc.com","dependencies":{"astro":"6.0.2"}}"#.to_string())
+        "lark-astro/package.json" => {
+            Some(r#"{"homepage":"https://www.lark.example","dependencies":{"astro":"6.0.2"}}"#.to_string())
         }
         "package.json" => Some(r#"{"homepage":"not a web address"}"#.to_string()),
         _ => None,
     };
-    let files = ["package.json", "requirements.txt", "lyrappc-astro/package.json", "lyrappc-astro/pyproject.toml", "lyrappc-astro/Dockerfile"];
+    let files = ["package.json", "requirements.txt", "lark-astro/package.json", "lark-astro/pyproject.toml", "lark-astro/Dockerfile"];
     let found = detect(&files, read).unwrap();
     let [app, site] = &found.suggestion[..] else { panic!("{:?}", found.suggestion) };
     // The first area keeps vX.Y.Z and the workspace's version files.
@@ -258,11 +258,11 @@ fn the_suggestion_is_written_out_for_settings_areas() {
     assert_eq!(app.look_at, None, "a homepage that isn't a web address is left out");
     assert_eq!(site.tag_prefix.as_deref(), Some("site-"));
     assert_eq!(site.label.as_deref(), Some("area:site"));
-    assert_eq!(site.look_at.as_deref(), Some("https://www.lyrappc.com"));
+    assert_eq!(site.look_at.as_deref(), Some("https://www.lark.example"));
     let versions: Vec<_> = site.version_files.as_ref().unwrap().iter().map(|f| (f.path.as_str(), f.kind)).collect();
     assert_eq!(
         versions,
-        vec![("lyrappc-astro/package.json", VersionFileKind::PackageJson), ("lyrappc-astro/pyproject.toml", VersionFileKind::PyProjectToml)]
+        vec![("lark-astro/package.json", VersionFileKind::PackageJson), ("lark-astro/pyproject.toml", VersionFileKind::PyProjectToml)]
     );
     let check = crate::areas::check(&found.suggestion);
     assert!(check.errors.is_empty() && check.warnings.is_empty(), "{check:?}");
@@ -276,7 +276,7 @@ fn a_homepage_on_a_code_host_is_not_where_to_look_at_it() {
         ("http://GitLab.com/o/site", false),
         ("https://bitbucket.org/o/site", false),
         ("https://o.github.io/site", true),
-        ("https://www.lyrappc.com", true),
+        ("https://www.lark.example", true),
     ] {
         let manifest = format!(r#"{{"homepage":"{homepage}"}}"#);
         let read = |path: &str| (path == "site/package.json").then(|| manifest.clone());
@@ -330,9 +330,9 @@ fn a_page_beside_a_package_is_not_a_site_unless_the_folder_is_one() {
 
 #[test]
 fn a_site_word_is_a_whole_part_of_the_folder_s_name() {
-    let found = detect(&["package.json", "lyrappc-website/package.json", "lyrappc-website/index.html"], none)
+    let found = detect(&["package.json", "lark-website/package.json", "lark-website/index.html"], none)
         .expect("the website beside the app");
-    assert_eq!(found.products[1], Product { path: "lyrappc-website".into(), kind: ProductKind::Site });
+    assert_eq!(found.products[1], Product { path: "lark-website".into(), kind: ProductKind::Site });
     // A site generator stands in for the name; the page is still needed.
     let astro = |path: &str| (path == "web/package.json").then(|| r#"{"dependencies":{"astro":"6"}}"#.to_string());
     assert!(detect(&["package.json", "web/package.json", "web/index.html"], astro).is_some());

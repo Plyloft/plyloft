@@ -11,7 +11,7 @@ use tempfile::TempDir;
 
 const DEFINITION: &str = r##"{
   "schemaVersion": 1,
-  "name": "LYRA",
+  "name": "LARK",
   "accentColor": "#7c3aed",
   "board": "local",
   "integrationBranch": "staging",
@@ -83,7 +83,7 @@ impl Remote {
     #[cfg(unix)]
     fn as_github(&self) {
         let work = self.path("work");
-        let url = "https://github.com/o/lyra.git";
+        let url = "https://github.com/o/lark.git";
         let bare = format!("{}", self.path("origin.git").display());
         git(&work, &["config", &format!("url.{bare}.insteadOf"), url]);
         git(&work, &["remote", "set-url", "origin", url]);
@@ -397,7 +397,7 @@ fn a_change_is_reapplied_field_by_field_onto_a_tip_that_moved() {
     let mut fields = BTreeMap::new();
     fields.insert(
         "name".to_string(),
-        field(Value::from("LYRA web"), Value::from("LYRA")),
+        field(Value::from("LARK web"), Value::from("LARK")),
     );
     let (_, _, overrides) = published(publish(
         &remote.work(),
@@ -406,12 +406,12 @@ fn a_change_is_reapplied_field_by_field_onto_a_tip_that_moved() {
         &mut |_| {},
     ));
     let on_branch = remote.file_on("staging");
-    assert_eq!(on_branch.name, "LYRA web");
+    assert_eq!(on_branch.name, "LARK web");
     assert_eq!(on_branch.accent_color.as_deref(), Some("#ff0000"), "theirs kept");
     assert!(overrides.is_empty(), "a different field is no override");
     assert_eq!(
         remote.origin(&["log", "-1", "--format=%B", "staging"]),
-        "chore(config): “Name” — LYRA → LYRA web"
+        "chore(config): “Name” — LARK → LARK web"
     );
 }
 
@@ -525,9 +525,9 @@ case "$1 $2" in
     if [ ! -f "{d}/nums/$head" ]; then echo $((42 + $(ls "{d}/nums" | wc -l))) > "{d}/nums/$head"; fi
     echo "{state} $base" > "{d}/prs/$head"
     if [ -f "{d}/create-fails" ]; then echo "context deadline exceeded" >&2; exit 1; fi
-    echo "https://github.com/o/lyra/pull/$(number "$head")" ;;
+    echo "https://github.com/o/lark/pull/$(number "$head")" ;;
   "pr list")
-    if [ -f "{d}/prs/$head" ]; then echo "https://github.com/o/lyra/pull/$(number "$head") $(cat "{d}/prs/$head")"; fi ;;
+    if [ -f "{d}/prs/$head" ]; then echo "https://github.com/o/lark/pull/$(number "$head") $(cat "{d}/prs/$head")"; fi ;;
   "pr view") echo {state} ;;
   "pr close")
     hit=""
@@ -656,7 +656,7 @@ fn a_refused_push_opens_a_pull_request_through_gh() {
     assert_eq!(&args[..2], &["pr", "create"]);
     for call in &calls {
         let at = call.iter().position(|a| a == "--repo").unwrap();
-        assert_eq!(call[at + 1], "o/lyra");
+        assert_eq!(call[at + 1], "o/lark");
     }
     assert_eq!(after("--base"), "staging");
     assert_eq!(after("--head"), pull_request.branch);
@@ -669,11 +669,11 @@ fn a_refused_push_opens_a_pull_request_through_gh() {
     assert!(calls[0].iter().any(|a| a.contains("isCrossRepository")), "{:?}", calls[0]);
 
     assert_eq!(
-        gh.pr_state(&remote.path("work"), "o/lyra", 42).unwrap(),
+        gh.pr_state(&remote.path("work"), "o/lark", 42).unwrap(),
         PrState::Open
     );
     let view = gh_calls(remote.dir.path()).pop().unwrap();
-    assert!(view.windows(2).any(|w| w == ["--repo", "o/lyra"]), "{view:?}");
+    assert!(view.windows(2).any(|w| w == ["--repo", "o/lark"]), "{view:?}");
     assert_eq!(pr_number("https://github.com/o/r/pull/12"), Some(12));
 
     // Without `gh` the refusal is reported and nothing is pushed anywhere.
@@ -693,7 +693,7 @@ fn a_second_non_fast_forward_is_treated_as_a_protected_branch() {
     let mut fields = BTreeMap::new();
     fields.insert(
         "name".to_string(),
-        field(Value::from("Mine"), Value::from("LYRA")),
+        field(Value::from("Mine"), Value::from("LARK")),
     );
     let mut n = 0;
     let outcome = publish(
@@ -887,7 +887,7 @@ impl App {
             Some(ws) => ws.id.clone(),
             None => {
                 let id = workspaces
-                    .create("lyra".into(), cwd.to_string_lossy().into_owned())
+                    .create("lark".into(), cwd.to_string_lossy().into_owned())
                     .unwrap()
                     .id;
                 // The shared Name fills it in, as for a folder-named workspace.
@@ -1064,7 +1064,7 @@ fn a_release_after_a_settings_publish_lands_on_origins_tip() {
     let mut fields = BTreeMap::new();
     fields.insert(
         "name".to_string(),
-        field(Value::from("LYRA 2"), Value::from("LYRA")),
+        field(Value::from("LARK 2"), Value::from("LARK")),
     );
     published(publish(&remote.work(), None, &request(&fields, now_secs()), &mut |_| {}));
     let tip = remote.origin(&["rev-parse", "staging"]);
@@ -1081,7 +1081,7 @@ fn a_release_after_a_settings_publish_lands_on_origins_tip() {
         remote.origin(&["log", "-1", "--format=%s", "staging"]),
         "v2: release"
     );
-    assert_eq!(remote.file_on("staging").name, "LYRA 2");
+    assert_eq!(remote.file_on("staging").name, "LARK 2");
 
     // A branch that can't be fast-forwarded is refused before any merge.
     published(publish(
@@ -1090,7 +1090,7 @@ fn a_release_after_a_settings_publish_lands_on_origins_tip() {
         &request(
             &BTreeMap::from([(
                 "name".to_string(),
-                field(Value::from("LYRA 3"), Value::from("LYRA 2")),
+                field(Value::from("LARK 3"), Value::from("LARK 2")),
             )]),
             now_secs(),
         ),
@@ -1149,12 +1149,12 @@ fn a_pull_request_whose_creation_answer_was_lost_is_found_not_duplicated() {
 #[test]
 fn prs_target_origins_github_repository_or_nothing() {
     for (url, repo) in [
-        ("https://github.com/o/lyra.git", Some("o/lyra")),
-        ("https://github.com/o/lyra", Some("o/lyra")),
-        ("https://x-token:secret@github.com/o/lyra.git/", Some("o/lyra")),
-        ("git@github.com:o/lyra.git", Some("o/lyra")),
-        ("ssh://git@github.com:22/o/lyra.git", Some("o/lyra")),
-        ("git@ghe.example.com:team/lyra.git", Some("ghe.example.com/team/lyra")),
+        ("https://github.com/o/lark.git", Some("o/lark")),
+        ("https://github.com/o/lark", Some("o/lark")),
+        ("https://x-token:secret@github.com/o/lark.git/", Some("o/lark")),
+        ("git@github.com:o/lark.git", Some("o/lark")),
+        ("ssh://git@github.com:22/o/lark.git", Some("o/lark")),
+        ("git@ghe.example.com:team/lark.git", Some("ghe.example.com/team/lark")),
         ("/Users/me/origin.git", None),
         ("../origin.git", None),
         ("https://github.com/o", None),
@@ -1167,7 +1167,7 @@ fn prs_target_origins_github_repository_or_nothing() {
     let gh = fake_gh(remote.dir.path(), "OPEN");
     let fields = BTreeMap::from([(
         "name".to_string(),
-        field(Value::from("Mine"), Value::from("LYRA")),
+        field(Value::from("Mine"), Value::from("LARK")),
     )]);
     let outcome = publish(&remote.work(), Some(&gh), &request(&fields, 1), &mut |_| {});
     assert!(
@@ -1230,7 +1230,7 @@ fn a_recovered_pull_request_is_replaced_by_one_carrying_the_values_queued_now() 
         ),
         (
             "name".to_string(),
-            field(Value::from("LYRA 2"), Value::from("LYRA")),
+            field(Value::from("LARK 2"), Value::from("LARK")),
         ),
     ]);
     let outcome = publish(&remote.work(), Some(&gh), &request(&now, 2), &mut |_| {});
@@ -1245,7 +1245,7 @@ fn a_recovered_pull_request_is_replaced_by_one_carrying_the_values_queued_now() 
     // The new branch holds what is queued now, as one commit on staging's tip.
     let text = remote.origin(&["show", &format!("{second_branch}:{DEFINITION_PATH}")]);
     let in_pr = parse_definition(text.as_bytes()).unwrap();
-    assert_eq!(in_pr.name, "LYRA 2");
+    assert_eq!(in_pr.name, "LARK 2");
     assert_eq!(
         in_pr.verify_pipeline,
         Some(vec![VerifyKind::Script { path: "scripts/second.sh".into() }])
@@ -1297,7 +1297,7 @@ fn a_recovered_pull_request_is_replaced_by_one_carrying_the_values_queued_now() 
     assert_ne!(twin, tip);
     assert_eq!(remote.work().remote_carries(&second_branch, &twin), Ok(Some(tip.clone())));
     assert_eq!(remote.work().remote_carries(PR_BRANCH, &twin), Ok(None), "other values");
-    let reused = push_fallback(&remote.work(), &gh, "o/lyra", "staging", PR_BRANCH, &twin)
+    let reused = push_fallback(&remote.work(), &gh, "o/lark", "staging", PR_BRANCH, &twin)
         .expect("the branch that holds this change");
     assert_eq!(reused.branch, second_branch);
     assert!(reused.reuse.is_some(), "its open pull request");
@@ -1335,7 +1335,7 @@ fn a_retry_never_overwrites_a_teammates_commit_on_the_fallback_branch() {
     let gh = fake_gh(dir, "OPEN");
     let first = BTreeMap::from([(
         "name".to_string(),
-        field(Value::from("Mine"), Value::from("LYRA")),
+        field(Value::from("Mine"), Value::from("LARK")),
     )]);
     let outcome = publish(&remote.work(), Some(&gh), &request(&first, 1), &mut |_| {});
     assert!(
@@ -1351,7 +1351,7 @@ fn a_retry_never_overwrites_a_teammates_commit_on_the_fallback_branch() {
         // is on top of it all the same), then an edit.
         let now = BTreeMap::from([(
             "name".to_string(),
-            field(Value::from(name), Value::from("LYRA")),
+            field(Value::from(name), Value::from("LARK")),
         )]);
         let outcome = publish(&remote.work(), Some(&gh), &request(&now, round), &mut |_| {});
         let PublishOutcome::PullRequest { pull_request, .. } = outcome else {
@@ -1448,7 +1448,7 @@ fn a_replaced_pull_request_whose_branch_moved_is_said_whoever_committed() {
 fn a_queue_written_before_pull_requests_kept_their_head_still_loads() {
     let old = r#"{
         "schemaVersion": 1,
-        "fields": { "name": { "value": "Mine", "base": "LYRA", "queuedAt": 1,
+        "fields": { "name": { "value": "Mine", "base": "LARK", "queuedAt": 1,
             "pullRequest": { "number": 7, "url": "https://github.com/o/r/pull/7", "branch": "atelier/config-name-1" } } },
         "createPullRequest": { "number": 8, "url": "https://github.com/o/r/pull/8", "branch": "atelier/config-definition-1" },
         "supersededPullRequests": [ { "number": 6, "url": "https://github.com/o/r/pull/6", "branch": "atelier/config-name-0" } ]
@@ -1480,7 +1480,7 @@ fn a_walk_that_cannot_go_on_says_what_is_true_and_closes_nothing_on_a_guess() {
     remote.as_github();
     let dir = remote.dir.path();
     let gh = fake_gh(dir, "OPEN");
-    let fields = BTreeMap::from([("name".to_string(), field(Value::from("Mine"), Value::from("LYRA")))]);
+    let fields = BTreeMap::from([("name".to_string(), field(Value::from("Mine"), Value::from("LARK")))]);
 
     // Every name of the sequence holds a settled pull request.
     for name in fallback_branches(PR_BRANCH) {
@@ -1685,7 +1685,7 @@ fn a_pr_carrying_two_settings_keeps_both_when_one_is_edited_again() {
     assert!(create.last().unwrap().ends_with("\n\nReplaces #42."), "{create:?}");
 
     // Reverting both withdraws the PR on GitHub.
-    app.workspaces.rename(&app.ws_id, "LYRA".into()).unwrap();
+    app.workspaces.rename(&app.ws_id, "LARK".into()).unwrap();
     app.workspaces
         .set_accent_color(&app.ws_id, Some("#7c3aed".into()))
         .unwrap();
@@ -1698,7 +1698,7 @@ fn a_pr_carrying_two_settings_keeps_both_when_one_is_edited_again() {
         .rfind(|c| c[..2] == ["pr", "close"])
         .expect("gh pr close");
     assert_eq!(close[2], "43");
-    assert!(close.windows(2).any(|w| w == ["--repo", "o/lyra"]));
+    assert!(close.windows(2).any(|w| w == ["--repo", "o/lark"]));
     assert!(load_queue(&app.configs, &app.ws_id).is_empty());
 }
 
@@ -1740,15 +1740,15 @@ fn a_revert_after_a_lost_pr_answer_closes_that_pr_on_github() {
     assert!(sync().publish.unwrap().error.is_some());
     std::fs::remove_file(dir.join("create-fails")).unwrap();
 
-    rename("LYRA");
+    rename("LARK");
     let report = sync().publish.expect("the attempt is still followed up");
     assert_eq!(report.withdrawn_pull_requests, vec![42]);
     let calls = gh_calls(dir);
     let close = calls.iter().find(|c| c[..2] == ["pr", "close"]).expect("closed");
-    assert!(close.windows(2).any(|w| w == ["--repo", "o/lyra"]));
+    assert!(close.windows(2).any(|w| w == ["--repo", "o/lark"]));
     assert!(load_queue(&app.configs, &app.ws_id).is_empty());
     // The abandoned value never reached the branch.
-    assert_eq!(remote.file_on("staging").name, "LYRA");
+    assert_eq!(remote.file_on("staging").name, "LARK");
 }
 
 // ── Review round 6 (snapshot 6) ───────────────────────────────────────
@@ -1761,7 +1761,7 @@ fn a_workspace_in_a_subdirectory_publishes_the_root_definition() {
     let before = remote.origin(&["rev-parse", "staging"]);
     let fields = BTreeMap::from([(
         "name".to_string(),
-        field(Value::from("From a subdirectory"), Value::from("LYRA")),
+        field(Value::from("From a subdirectory"), Value::from("LARK")),
     )]);
     published(publish(&Plumbing { cwd: sub }, None, &request(&fields, 1), &mut |_| {}));
     assert_eq!(remote.file_on("staging").name, "From a subdirectory");
@@ -1812,7 +1812,7 @@ fn a_direct_push_after_a_lost_pr_answer_closes_that_pr() {
 
     // The branch is unprotected; the rename is reverted and the accent changed.
     std::fs::remove_file(remote.path("origin.git").join("hooks").join("pre-receive")).unwrap();
-    app.workspaces.rename(&app.ws_id, "LYRA".into()).unwrap();
+    app.workspaces.rename(&app.ws_id, "LARK".into()).unwrap();
     app.workspaces
         .set_accent_color(&app.ws_id, Some("#00ff00".into()))
         .unwrap();
@@ -1823,7 +1823,7 @@ fn a_direct_push_after_a_lost_pr_answer_closes_that_pr() {
     assert!(gh_calls(dir).iter().any(|c| c[..2] == ["pr", "close"]));
     assert!(load_queue(&app.configs, &app.ws_id).is_empty());
     let on_branch = remote.file_on("staging");
-    assert_eq!((on_branch.name.as_str(), on_branch.accent_color.as_deref()), ("LYRA", Some("#00ff00")));
+    assert_eq!((on_branch.name.as_str(), on_branch.accent_color.as_deref()), ("LARK", Some("#00ff00")));
 }
 
 // ── Review round 9 (snapshot 9) ───────────────────────────────────────
@@ -1840,7 +1840,7 @@ fn an_open_pr_onto_an_old_integration_branch_is_withdrawn_not_reused() {
     std::fs::write(dir.join("prs").join(PR_BRANCH.replace('/', "_")), "OPEN main\n").unwrap();
     let fields = BTreeMap::from([(
         "name".to_string(),
-        field(Value::from("Mine"), Value::from("LYRA")),
+        field(Value::from("Mine"), Value::from("LARK")),
     )]);
     let outcome = publish(&remote.work(), Some(&gh), &request(&fields, 1), &mut |_| {});
     let next = format!("{PR_BRANCH}-2");
@@ -1889,8 +1889,8 @@ fn cleanup_without_gh_waits_only_when_a_fallback_branch_reached_origin() {
     // Offline: can't tell, retry later.
     git(&work, &["remote", "set-url", "origin", "/nonexistent/origin.git"]);
     git(&work, &["config", "--unset-all", &format!("url.{}.insteadOf", remote.path("origin.git").display())]);
-    git(&work, &["config", "remote.origin.url", "https://github.com/o/lyra.git"]);
-    git(&work, &["config", "url./nonexistent/origin.git.insteadOf", "https://github.com/o/lyra.git"]);
+    git(&work, &["config", "remote.origin.url", "https://github.com/o/lark.git"]);
+    git(&work, &["config", "url./nonexistent/origin.git.insteadOf", "https://github.com/o/lark.git"]);
     assert!(no_gh.withdraw_branch(PR_BRANCH).is_err());
 }
 
@@ -1903,7 +1903,7 @@ fn a_project_edit_onto_a_tip_without_a_project_part_brings_it_back_whole() {
     git(&other, &["checkout", "-q", "-B", "staging", "origin/staging"]);
     std::fs::write(
         other.join(DEFINITION_PATH),
-        "{\n  \"schemaVersion\": 1,\n  \"name\": \"LYRA\",\n  \"board\": \"local\"\n}\n",
+        "{\n  \"schemaVersion\": 1,\n  \"name\": \"LARK\",\n  \"board\": \"local\"\n}\n",
     )
     .unwrap();
     git(&other, &["commit", "-qam", "no project part"]);
@@ -1925,7 +1925,7 @@ fn a_project_edit_onto_a_tip_without_a_project_part_brings_it_back_whole() {
     );
     assert_eq!(on_branch.install_script.as_deref(), Some("scripts/install.sh"), "not reset");
     assert_eq!(on_branch.integration_branch.as_deref(), Some("staging"));
-    assert_eq!(on_branch.name, "LYRA");
+    assert_eq!(on_branch.name, "LARK");
 }
 
 /// N14 item 8: Plyloft's own commit is authored and committed as the
@@ -2017,7 +2017,7 @@ fn b1_publishing_areas_commits_only_the_definition() {
     let before_tip = remote.origin(&["rev-parse", "staging"]);
     let areas = serde_json::json!([
         { "id": "app", "name": "App", "path": "" },
-        { "id": "site", "name": "Site", "path": "lyrappc-astro", "targetBranch": "main" }
+        { "id": "site", "name": "Site", "path": "lark-astro", "targetBranch": "main" }
     ]);
     let mut fields = BTreeMap::new();
     fields.insert("areas".to_string(), field(areas.clone(), Value::Null));
@@ -2094,7 +2094,7 @@ fn c3_a_field_changed_upstream_waits_and_the_other_fields_still_publish() {
         "verifyPipeline".to_string(),
         field(pipeline("scripts/mine.sh"), pipeline("scripts/ppvp.sh")),
     );
-    fields.insert("name".to_string(), field(Value::from("LYRA web"), Value::from("LYRA")));
+    fields.insert("name".to_string(), field(Value::from("LARK web"), Value::from("LARK")));
     let outcome = publish(&remote.work(), None, &request(&fields, now_secs()), &mut |_| {});
     let PublishOutcome::Published { fields: went, conflicts, overrides, pushed: true, .. } = outcome else {
         panic!("expected a push, got {outcome:?}");
@@ -2102,7 +2102,7 @@ fn c3_a_field_changed_upstream_waits_and_the_other_fields_still_publish() {
     assert_eq!(went, vec!["name".to_string()], "the held field isn't published");
     assert!(overrides.is_empty());
     let on_branch = remote.file_on("staging");
-    assert_eq!(on_branch.name, "LYRA web", "the other field went");
+    assert_eq!(on_branch.name, "LARK web", "the other field went");
     assert_eq!(
         on_branch.verify_pipeline,
         Some(vec![VerifyKind::Script { path: "scripts/theirs.sh".into() }]),
@@ -2178,13 +2178,13 @@ fn c3_a_commit_names_this_computer_in_a_trailer() {
     let remote = Remote::new();
     let fields = BTreeMap::from([(
         "name".to_string(),
-        field(Value::from("LYRA web"), Value::from("LYRA")),
+        field(Value::from("LARK web"), Value::from("LARK")),
     )]);
     let mut req = request(&fields, now_secs());
     req.device = Some("Mac mini");
     published(publish(&remote.work(), None, &req, &mut |_| {}));
     let message = remote.origin(&["log", "-1", "--format=%B", "staging"]);
-    assert_eq!(message, format!("chore(config): “Name” — LYRA → LYRA web\n\n{DEVICE_TRAILER}: Mac mini"));
+    assert_eq!(message, format!("chore(config): “Name” — LARK → LARK web\n\n{DEVICE_TRAILER}: Mac mini"));
     assert_eq!(device_in_message(&message).as_deref(), Some("Mac mini"));
     assert_eq!(device_in_message("chore(config): x"), None);
 }
@@ -2317,7 +2317,7 @@ impl Remote {
 /// A file 1.174.5 wrote, plus what a 1.176 might add inside its values.
 const LATER_KEYS: &str = r##"{
   "schemaVersion": 1,
-  "name": "LYRA",
+  "name": "LARK",
   "accentColor": "#7c3aed",
   "board": "local",
   "integrationBranch": "staging",
@@ -2437,7 +2437,7 @@ fn c6_a_file_with_a_kind_this_build_doesnt_know_is_never_written_over() {
     assert!(remote.origin(&["for-each-ref", "--format=%(refname)", "refs/heads/atelier"]).is_empty(), "no fallback branch");
 
     // A broken file keeps the older words.
-    remote.other_writes("staging", "{ \"name\": \"LYRA\", \"board\": oops }\n");
+    remote.other_writes("staging", "{ \"name\": \"LARK\", \"board\": oops }\n");
     let outcome = publish(&remote.work(), None, &request(&fields, now_secs()), &mut |_| {});
     let PublishOutcome::Failed(said) = outcome else { panic!("expected a refusal, got {outcome:?}") };
     assert!(said.ends_with("; fix it there first"), "{said}");
@@ -2474,7 +2474,7 @@ fn c1_stop_sharing_is_one_commit_that_removes_the_file_and_touches_nothing_else(
     assert_eq!(remote.origin(&["log", "-1", "--format=%an", "staging"]), "test-owner");
     assert_eq!(remote.origin(&["rev-parse", "main"]), main_tip, "only the integration branch");
     // It stays in the branch's history.
-    assert!(remote.origin(&["show", &format!("{before}:{DEFINITION_PATH}")]).contains("LYRA"));
+    assert!(remote.origin(&["show", &format!("{before}:{DEFINITION_PATH}")]).contains("LARK"));
     assert_eq!(remote.checkout_snapshot(), checkout, "the project folder is untouched");
 
     // Pressed again (or someone removed it meanwhile): nothing to remove.
@@ -2554,7 +2554,7 @@ fn c1_a_removal_from_a_branch_origin_lacks_or_cannot_reach_removes_nothing() {
     git(&remote.path("work"), &["remote", "set-url", "origin", &remote.path("nowhere.git").to_string_lossy()]);
     let outcome = remove_from_branch(&remote.work(), None, &removal(), &mut |_| {});
     assert!(matches!(outcome, RemovalOutcome::Unreachable(_) | RemovalOutcome::Failed(_)), "{outcome:?}");
-    assert!(remote.origin(&["show", &format!("staging:{DEFINITION_PATH}")]).contains("LYRA"));
+    assert!(remote.origin(&["show", &format!("staging:{DEFINITION_PATH}")]).contains("LARK"));
 }
 
 // ── C1 round 2 ────────────────────────────────────────────────────────
@@ -2623,7 +2623,7 @@ fn c1r2_the_retry_after_a_removal_that_moved_the_branch_commits_nothing() {
 }
 
 const OLDER_FILE: &str = ".atelier/workspace_default.json";
-const OLDER_TEXT: &str = "{\n  \"name\": \"LYRA\",\n  \"accentColor\": \"#7c3aed\",\n  \"layoutPreset\": null,\n  \"kanbanSyncMode\": \"local\"\n}\n";
+const OLDER_TEXT: &str = "{\n  \"name\": \"LARK\",\n  \"accentColor\": \"#7c3aed\",\n  \"layoutPreset\": null,\n  \"kanbanSyncMode\": \"local\"\n}\n";
 
 impl Remote {
     /// Another computer commits the older file beside (or instead of) the
@@ -2681,7 +2681,7 @@ fn c1r2_a_fresh_clone_does_not_convert_the_older_file_of_a_setup_that_was_remove
     assert_eq!(removed.author.as_deref(), Some("test-owner"));
     // What the Board decides from it: the choice, never the conversion.
     let mut facts = crate::workspace_adoption::AdoptionFacts {
-        github_repo: Some("o/lyra".into()),
+        github_repo: Some("o/lark".into()),
         repo_has_file: true,
         repo_has_own_file: true,
         cache: Some(cache),
@@ -2892,7 +2892,7 @@ fn c1r5_stop_sharing_closes_a_pull_request_only_while_it_is_still_this_computers
     let ours = r#"{"headRefName":"atelier/config-accent-color-1","isCrossRepository":false,"state":"OPEN"}"#;
 
     // Still that pull request: closed, with a sentence that is true of it.
-    let (outcome, calls) = closes(ours, &own("https://github.com/o/lyra/pull/15"));
+    let (outcome, calls) = closes(ours, &own("https://github.com/o/lark/pull/15"));
     assert_eq!(outcome, OwnClose::Closed);
     let close = calls.iter().find(|c| c.get(1).map(String::as_str) == Some("close")).expect("closed");
     assert_eq!(close[2], "15");
@@ -2910,21 +2910,21 @@ fn c1r5_stop_sharing_closes_a_pull_request_only_while_it_is_still_this_computers
         r#"{"headRefName":"feature/login","isCrossRepository":false,"state":"OPEN"}"#,
         r#"{"headRefName":"atelier/config-accent-color-1","isCrossRepository":true,"state":"OPEN"}"#,
     ] {
-        let (outcome, calls) = closes(view, &own("https://github.com/o/lyra/pull/15"));
+        let (outcome, calls) = closes(view, &own("https://github.com/o/lark/pull/15"));
         assert_eq!(outcome, OwnClose::NotOurs, "{view}");
         assert!(!calls.iter().any(|c| c.get(1).map(String::as_str) == Some("close")), "{calls:?}");
     }
     // Merged or closed meanwhile: left as it is.
     for state in ["MERGED", "CLOSED"] {
         let view = ours.replace("OPEN", state);
-        let (outcome, calls) = closes(&view, &own("https://github.com/o/lyra/pull/15"));
+        let (outcome, calls) = closes(&view, &own("https://github.com/o/lark/pull/15"));
         assert_eq!(outcome, OwnClose::Settled);
         assert!(!calls.iter().any(|c| c.get(1).map(String::as_str) == Some("close")));
     }
     // The channel's own withdrawals keep their sentence.
-    assert!(pull_request_in("https://github.com/O/Lyra/pull/15/", "o/lyra", 15));
-    assert!(!pull_request_in("https://github.com/o/lyra/pull/151", "o/lyra", 15));
-    assert!(!pull_request_in("https://github.com/o/lyra-fork/pull/15", "o/lyra", 15));
+    assert!(pull_request_in("https://github.com/O/Lark/pull/15/", "o/lark", 15));
+    assert!(!pull_request_in("https://github.com/o/lark/pull/151", "o/lark", 15));
+    assert!(!pull_request_in("https://github.com/o/lark-fork/pull/15", "o/lark", 15));
 }
 
 // ── 1.175.0 (C4, SC-7): the kind of a publish failure ─────────────────
@@ -2935,7 +2935,7 @@ fn c4_git_and_gh_sign_in_trouble_is_told_apart_from_a_missing_network() {
     let cases: &[(&str, bool, PublishTrouble)] = &[
         // git over HTTPS, no helper and no prompt allowed (push and fetch).
         ("fatal: could not read Username for 'https://github.com': terminal prompts disabled", true, GitSignIn),
-        ("remote: Invalid username or password.\nfatal: Authentication failed for 'https://github.com/o/lyra.git/'", true, GitSignIn),
+        ("remote: Invalid username or password.\nfatal: Authentication failed for 'https://github.com/o/lark.git/'", true, GitSignIn),
         ("fatal: Cannot prompt because user interactivity has been disabled.", true, GitSignIn),
         ("git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.", true, GitSignIn),
         // The channel's own sentences after a fetch that needed a sign-in.
@@ -2955,15 +2955,15 @@ fn c4_git_and_gh_sign_in_trouble_is_told_apart_from_a_missing_network() {
         // A rate limit is not a network that is missing.
         ("gh pr list failed: API rate limit exceeded for user ID 4242. (HTTP 403)", false, Other),
         // The network itself.
-        ("fatal: unable to access 'https://github.com/o/lyra.git/': Could not resolve host: github.com", true, Network),
+        ("fatal: unable to access 'https://github.com/o/lark.git/': Could not resolve host: github.com", true, Network),
         ("ssh: connect to host github.com port 22: Operation timed out", true, Network),
         // A localised git (its push and fetch run in the C locale, so this is
         // rare): words not recognised are never a sign-in nor "offline".
-        ("fatal: Authentifizierung fehlgeschlagen für 'https://github.com/o/lyra.git/'", true, Other),
+        ("fatal: Authentifizierung fehlgeschlagen für 'https://github.com/o/lark.git/'", true, Other),
         // "unable to access" with a 403 is a refusal, not the network.
-        ("fatal: unable to access 'https://github.com/o/lyra.git/': The requested URL returned error: 403", true, Other),
+        ("fatal: unable to access 'https://github.com/o/lark.git/': The requested URL returned error: 403", true, Other),
         ("gh pr list failed: context deadline exceeded (Client.Timeout exceeded while awaiting headers): dial tcp: i/o timeout", true, Network),
-        ("fatal: Authentifizierung fehlgeschlagen für 'https://github.com/o/lyra.git/'", false, Other),
+        ("fatal: Authentifizierung fehlgeschlagen für 'https://github.com/o/lark.git/'", false, Other),
         ("staging refused the push and the pull request branch too: denied", false, Other),
     ];
     for (text, unreachable, want) in cases {
@@ -3039,7 +3039,7 @@ fn teamfix_r2_the_move_replaces_only_an_older_copy_and_opens_no_pull_request() {
     let source = remote.origin(&["rev-parse", "staging"]);
     // A newer copy on main, committed after the one moved, unrelated by
     // ancestry to staging's tip beyond the shared root.
-    let newer = DEFINITION.replace("\"name\": \"LYRA\"", "\"name\": \"LYRA newer\"");
+    let newer = DEFINITION.replace("\"name\": \"LARK\"", "\"name\": \"LARK newer\"");
     std::fs::write(other.join(DEFINITION_PATH), &newer).unwrap();
     git(&other, &["commit", "-q", "-am", "a newer copy on main"]);
     git(&other, &["push", "-q", "origin", "main"]);
@@ -3058,7 +3058,7 @@ fn teamfix_r2_the_move_replaces_only_an_older_copy_and_opens_no_pull_request() {
     let outcome = publish(&remote.work(), None, &moving, &mut |_| {});
     let PublishOutcome::Failed(said) = outcome else { panic!("a newer copy must not be replaced: {outcome:?}") };
     assert!(said.contains(NEWER_COPY_MARKER), "{said}");
-    assert_eq!(remote.file_on("main").name, "LYRA newer");
+    assert_eq!(remote.file_on("main").name, "LARK newer");
 }
 /// SC-7 itself: a push whose sign-in git can't get no longer says
 /// "you're offline" — through the real channel and the drain.
@@ -3108,7 +3108,7 @@ fn teamfix_c3_the_move_replaces_an_older_copy_with_the_current_values() {
     let remote = Remote::new();
     let other = remote.path("other");
     // `main` holds an older copy (its own pipeline, another name)…
-    let stale = DEFINITION.replace("\"name\": \"LYRA\"", "\"name\": \"LYRA old\"").replace("ppvp.sh", "old.sh");
+    let stale = DEFINITION.replace("\"name\": \"LARK\"", "\"name\": \"LARK old\"").replace("ppvp.sh", "old.sh");
     std::fs::write(other.join(DEFINITION_PATH), &stale).unwrap();
     git(&other, &["commit", "-q", "-am", "an older copy on main"]);
     git(&other, &["push", "-q", "origin", "main"]);
@@ -3133,7 +3133,7 @@ fn teamfix_c3_the_move_replaces_an_older_copy_with_the_current_values() {
         ..request(&fields, now_secs())
     };
     let (commit, definition, _) = published(publish(&remote.work(), None, &moving, &mut |_| {}));
-    assert_eq!(definition.name, "LYRA");
+    assert_eq!(definition.name, "LARK");
     assert_eq!(remote.file_on("main"), definition, "the older copy is replaced whole");
     let message = remote.origin(&["log", "-1", "--format=%B", &commit]);
     assert!(message.contains("moved here, with the current values"), "{message}");

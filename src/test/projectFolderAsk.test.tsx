@@ -17,8 +17,8 @@ import { useToasts } from "../store/toastStore";
 import { useWorkspaces } from "../store/workspaceStore";
 import { act, renderUi, screen, tauri } from "./render";
 
-const WS = "ws-lyra";
-const CWD = "/tmp/lyra-jun-2025";
+const WS = "ws-lark";
+const CWD = "/tmp/lark-web-2025";
 const SEP16 = Math.floor(new Date(new Date().getFullYear(), 8, 16, 12).getTime() / 1000);
 const TITLE = "Your project folder is from 16 Sep";
 const BODY =
@@ -37,7 +37,7 @@ const folder = (over: Partial<FolderFacts> = {}): FolderFacts => ({
   ...over,
 });
 
-const lyra = (over: Partial<FolderFacts> = {}): ReconcileSummary => ({
+const lark = (over: Partial<FolderFacts> = {}): ReconcileSummary => ({
   created: 0,
   patched: 0,
   missing: [],
@@ -47,7 +47,7 @@ const lyra = (over: Partial<FolderFacts> = {}): ReconcileSummary => ({
 
 function seed(dontWorkHere = false) {
   useWorkspaces.setState({
-    workspaces: [{ id: WS, name: "LYRA - Jun 2025", cwd: CWD, kanbanSyncMode: "githubIssues", dontWorkHere } as never],
+    workspaces: [{ id: WS, name: "LARK - Web 2025", cwd: CWD, kanbanSyncMode: "githubIssues", dontWorkHere } as never],
     activeId: WS,
   });
 }
@@ -83,7 +83,7 @@ describe("the project folder's ask (F1)", () => {
   });
 
   it("a folder on another branch hears what it is, never that it is behind", async () => {
-    await sync(lyra());
+    await sync(lark());
     const toast = useToasts.getState().toasts[0];
     expect(toast.kind).toBe("info");
     expect(toast.title).toBe(TITLE);
@@ -104,7 +104,7 @@ describe("the project folder's ask (F1)", () => {
   });
 
   it("I don't work here is kept for the workspace: the Board stops asking, Settings keeps the way back", async () => {
-    await sync(lyra());
+    await sync(lark());
     const stub = tauri();
     stub.allowUnhandled();
     const board = renderUi(<LocalBranchState workspaceId={WS} on="board" />);
@@ -126,7 +126,7 @@ describe("the project folder's ask (F1)", () => {
 
     // A pressed Sync doesn't ask either.
     const before = told(TITLE);
-    await sync(lyra(), true);
+    await sync(lark(), true);
     expect(told(TITLE)).toBe(before);
 
     // Settings keeps the state, and Tell me again undoes it.
@@ -155,7 +155,7 @@ describe("the project folder's ask (F1)", () => {
   });
 
   it("Bring it up to date on another branch moves that branch and says cards keep using staging", async () => {
-    await sync(lyra());
+    await sync(lark());
     const stub = tauri();
     stub.allowUnhandled();
     stub.fixture("project_folder_bring_up_to_date", {
@@ -164,7 +164,7 @@ describe("the project folder's ask (F1)", () => {
       target: "staging",
       outcome: { kind: "fastForwarded", from: "a".repeat(40), to: "c".repeat(40), commits: 54 },
     });
-    stub.fixture("kanban_github_reconcile", lyra({ newer: 641, headAt: SEP16 + 86400 * 40 }));
+    stub.fixture("kanban_github_reconcile", lark({ newer: 641, headAt: SEP16 + 86400 * 40 }));
     const board = renderUi(<LocalBranchState workspaceId={WS} on="board" />);
     await act(async () => {
       screen.getByRole("button", { name: "Bring it up to date" }).click();
@@ -182,7 +182,7 @@ describe("the project folder's ask (F1)", () => {
   });
 
   it("a Bring it up to date that changed nothing leaves the ask on the Board (Reviewer 1)", async () => {
-    await sync(lyra());
+    await sync(lark());
     const stub = tauri();
     stub.allowUnhandled();
     stub.fixture("project_folder_bring_up_to_date", {
@@ -213,7 +213,7 @@ describe("the project folder's ask (F1)", () => {
   });
 
   it("Bring it up to date with changes in the way opens the changes sheet; Ask Claude to save them types the request", async () => {
-    await sync(lyra({ changedCount: 2, changedPaths: ["CONTEXT.md", ".claude/settings.json"] }));
+    await sync(lark({ changedCount: 2, changedPaths: ["CONTEXT.md", ".claude/settings.json"] }));
     const stub = tauri();
     stub.allowUnhandled();
     stub.fixture("project_folder_bring_up_to_date", { kind: "changes", count: 2 });
@@ -266,7 +266,7 @@ describe("the project folder's ask (F1)", () => {
   });
 
   it("after I don't work here, a terminal in the project folder says its version; a card's copy doesn't", async () => {
-    await sync(lyra());
+    await sync(lark());
     seed(true);
     const here = renderUi(<FolderVersionLine workspaceId={WS} where={CWD} />);
     expect(here.container.textContent).toContain("This is the version from 16 Sep");
@@ -280,7 +280,7 @@ describe("the project folder's ask (F1)", () => {
   });
 
   it("a state of the target's own warns with the warning icon, on the calm surface", async () => {
-    await sync({ ...lyra(), localBranch: { branch: "staging", outcome: { kind: "failed", reason: "fatal: x" }, folder: folder({ branch: "staging", newer: 0 }) } });
+    await sync({ ...lark(), localBranch: { branch: "staging", outcome: { kind: "failed", reason: "fatal: x" }, folder: folder({ branch: "staging", newer: 0 }) } });
     const toast = useToasts.getState().toasts[0];
     expect(toast.kind).toBe("warn");
     expect(toast.details).toContain("fatal: x");

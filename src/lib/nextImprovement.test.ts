@@ -88,7 +88,7 @@ function round(patch: Partial<NiRound> = {}): NiRound {
     endedAt: 1_000_000 + 10 * 60_000,
     areaName: "Site",
     approaches: ["simplify", "fix"],
-    lookAt: "https://www.lyrappc.com",
+    lookAt: "https://www.lark.example",
     proposer: "claude",
     second: "codex",
     oneAi: false,
@@ -287,10 +287,10 @@ for (const own of [
   assert.equal(niProblemWords(own, "fallback"), own);
 }
 assert.equal(isWebAddress(""), true);
-assert.equal(isWebAddress("https://www.lyrappc.com"), true);
+assert.equal(isWebAddress("https://www.lark.example"), true);
 assert.equal(isWebAddress(" HTTP://a.b "), true);
 assert.equal(isWebAddress("https://"), false);
-assert.equal(isWebAddress("lyrappc.com"), false);
+assert.equal(isWebAddress("lark.example"), false);
 assert.equal(isWebAddress("https://a b.com"), false);
 
 // The Inbox row's id and the card's area.
@@ -303,14 +303,14 @@ assert.equal(cardAreaOfRound("site"), "site");
 const notes = ideaCardNotes(idea("a", { secondOpinion: "Keeps every price." }), round({ codeNote: "Read the code as of 28 Oct 2026." }));
 assert.match(notes, /^## Expected\n- One table, plans as columns\.\n- Better because: Price and button/);
 assert.match(notes, /\n## Tests\n- How to check: Every price still there; links unchanged\.\n/);
-assert.match(notes, /\n## Manual checks\n- Look at https:\/\/www\.lyrappc\.com once it ships/);
+assert.match(notes, /\n## Manual checks\n- Look at https:\/\/www\.lark\.com once it ships/);
 assert.match(notes, /\n## From Next improvement\n- Saw: the same 14 rows twice\n- Where: `src\/pages\/pricing\.astro:40-212`\n- Sources: https:\/\/baymard\.com\/blog\/pricing\n- Second opinion: Keeps every price\.\n- Size: Small change · low risk\n- Read 2 pages and the code\.\n- Read the code as of 28 Oct 2026\.$/);
 
 // The direction editor's words (E5).
 assert.equal(directionTitle("Site"), "Direction for Site");
 assert.equal(directionTitle(""), "Direction for this project");
 assert.equal(
-  lookAtHintWords({ url: "https://www.lyrappc.com", source: "railway" }, "https://www.lyrappc.com"),
+  lookAtHintWords({ url: "https://www.lark.example", source: "railway" }, "https://www.lark.example"),
   "Found in Railway. Empty: it reads only the code and the web, and says so.",
 );
 assert.equal(lookAtHintWords({ url: "https://a.com", source: "railway" }, "https://b.com"), null);
@@ -327,7 +327,7 @@ assert.equal(audiencePlaceholder("Site"), "Who uses Site, in a few words");
 assert.equal(audiencePlaceholder(""), "Who uses it, in a few words");
 assert.equal(audienceSuggestion({ text: "Private sandbox for walks.", source: "readme" }), "Your README starts: “Private sandbox for walks.”");
 assert.equal(lookAtSuggestion({ url: "https://plyloft.com", source: "readme" }), "Your README links: https://plyloft.com");
-assert.equal(lookAtSuggestion({ url: "https://lyra.up.railway.app", source: "railway" }), "Found in Railway: https://lyra.up.railway.app");
+assert.equal(lookAtSuggestion({ url: "https://lark-example.up.railway.app", source: "railway" }), "Found in Railway: https://lark-example.up.railway.app");
 // NIW-1, D6: where a save goes, before the press.
 assert.equal(KEPT_HERE, "Kept on this Mac until you share this project's setup.");
 assert.equal(

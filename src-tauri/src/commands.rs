@@ -10774,7 +10774,7 @@ pub fn kanban_clear_run_history(
 /// - If the caller supplies an explicit `target_branch`, use it.
 /// - Else read `project_config.target_branch` for this workspace.
 /// - If no project_config exists, error with onboarding instructions —
-///   pre-v1.13.1 silently defaulted to "main", which forked LYRA-shape
+///   pre-v1.13.1 silently defaulted to "main", which forked LARK-shape
 ///   card branches from main even when the project's actual target was
 ///   `staging` (catastrophic on squash-merge if main and staging
 ///   diverge).
@@ -21400,7 +21400,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         crate::git::run(temp.path(), &["init", "-q", "-b", "main"]).unwrap();
         assert!(!super::origin_offers_pr(temp.path()));
-        crate::git::run(temp.path(), &["remote", "add", "origin", "https://github.com/o/lyra.git"]).unwrap();
+        crate::git::run(temp.path(), &["remote", "add", "origin", "https://github.com/o/lark.git"]).unwrap();
         assert!(super::origin_offers_pr(temp.path()));
         // Not a repository at all: no remote to open one on.
         let plain = tempfile::tempdir().unwrap();
@@ -21425,47 +21425,47 @@ mod tests {
         let kind = |url: &str| classify_pr_origin_with(url, &aliases);
         let github = |slug: &str| PrOrigin::GitHub { repo: Some(slug.into()) };
         for (url, slug) in [
-            ("https://github.com/o/lyra.git", "o/lyra"),
-            ("https://github.com/o/lyra", "o/lyra"),
-            ("https://user:tok@github.com/o/lyra.git", "o/lyra"),
+            ("https://github.com/o/lark.git", "o/lark"),
+            ("https://github.com/o/lark", "o/lark"),
+            ("https://user:tok@github.com/o/lark.git", "o/lark"),
             // A password with an unencoded `/` and `@` is userinfo still.
-            ("https://user:pa/ss@word@github.com/o/lyra.git", "o/lyra"),
-            ("https://www.github.com/o/lyra.git", "o/lyra"),
-            ("git@github.com:o/lyra.git", "o/lyra"),
-            ("git@github.com:O/Lyra", "O/Lyra"),
-            ("ssh://git@github.com/o/lyra.git", "o/lyra"),
-            ("ssh://git@github.com:22/o/lyra.git", "o/lyra"),
+            ("https://user:pa/ss@word@github.com/o/lark.git", "o/lark"),
+            ("https://www.github.com/o/lark.git", "o/lark"),
+            ("git@github.com:o/lark.git", "o/lark"),
+            ("git@github.com:O/Lark", "O/Lark"),
+            ("ssh://git@github.com/o/lark.git", "o/lark"),
+            ("ssh://git@github.com:22/o/lark.git", "o/lark"),
             // GitHub's SSH over 443 (networks that block port 22).
-            ("ssh://git@ssh.github.com:443/o/lyra.git", "o/lyra"),
-            ("git@ssh.github.com:o/lyra.git", "o/lyra"),
-            ("  https://github.com/o/lyra.git\n", "o/lyra"),
+            ("ssh://git@ssh.github.com:443/o/lark.git", "o/lark"),
+            ("git@ssh.github.com:o/lark.git", "o/lark"),
+            ("  https://github.com/o/lark.git\n", "o/lark"),
             // SSH aliases whose `ssh -G` hostname is GitHub's.
-            ("gh-work:o/lyra.git", "o/lyra"),
-            ("git@gh-work:o/lyra.git", "o/lyra"),
-            ("ssh://git@gh-443:443/o/lyra.git", "o/lyra"),
+            ("gh-work:o/lark.git", "o/lark"),
+            ("git@gh-work:o/lark.git", "o/lark"),
+            ("ssh://git@gh-443:443/o/lark.git", "o/lark"),
         ] {
             assert_eq!(kind(url), github(slug), "{url}");
         }
         for (url, host) in [
-            ("https://gitlab.com/o/lyra.git", "gitlab.com"),
-            ("git@gitlab.com:group/sub/lyra.git", "gitlab.com"),
-            ("ssh://git@gitlab.com:2222/o/lyra.git", "gitlab.com"),
-            ("git@ssh.gitlab.com:o/lyra.git", "ssh.gitlab.com"),
-            ("https://bitbucket.org/o/lyra.git", "bitbucket.org"),
-            ("git@bitbucket.org:o/lyra.git", "bitbucket.org"),
-            ("git@lab:o/lyra.git", "gitlab.com"),
+            ("https://gitlab.com/o/lark.git", "gitlab.com"),
+            ("git@gitlab.com:group/sub/lark.git", "gitlab.com"),
+            ("ssh://git@gitlab.com:2222/o/lark.git", "gitlab.com"),
+            ("git@ssh.gitlab.com:o/lark.git", "ssh.gitlab.com"),
+            ("https://bitbucket.org/o/lark.git", "bitbucket.org"),
+            ("git@bitbucket.org:o/lark.git", "bitbucket.org"),
+            ("git@lab:o/lark.git", "gitlab.com"),
         ] {
             assert_eq!(kind(url), PrOrigin::Elsewhere(host.into()), "{url}");
         }
         for (url, host) in [
-            ("https://github.example.com/o/lyra.git", "github.example.com"),
-            ("git@ghe.corp.example:o/lyra.git", "ghe.corp.example"),
-            ("git@gh-gone:o/lyra.git", "gh-gone"),
-            ("https://notgithub.com/o/lyra.git", "notgithub.com"),
-            ("https://github.com.evil.example/o/lyra.git", "github.com.evil.example"),
-            ("ssh://git@ssh.github.com.evil.example:443/o/lyra.git", "ssh.github.com.evil.example"),
+            ("https://github.example.com/o/lark.git", "github.example.com"),
+            ("git@ghe.corp.example:o/lark.git", "ghe.corp.example"),
+            ("git@gh-gone:o/lark.git", "gh-gone"),
+            ("https://notgithub.com/o/lark.git", "notgithub.com"),
+            ("https://github.com.evil.example/o/lark.git", "github.com.evil.example"),
+            ("ssh://git@ssh.github.com.evil.example:443/o/lark.git", "ssh.github.com.evil.example"),
             // An alias is resolved only for SSH, never for HTTPS.
-            ("https://gh-work/o/lyra.git", "gh-work"),
+            ("https://gh-work/o/lark.git", "gh-work"),
         ] {
             let got = kind(url);
             assert_eq!(got, PrOrigin::Unknown(host.into()), "{url}");
@@ -21727,7 +21727,7 @@ mod tests {
     fn only_upstream_is_no_origin_for_a_pull_request() {
         let temp = tempfile::tempdir().unwrap();
         crate::git::run(temp.path(), &["init", "-q", "-b", "main"]).unwrap();
-        crate::git::run(temp.path(), &["remote", "add", "upstream", "https://github.com/o/lyra.git"]).unwrap();
+        crate::git::run(temp.path(), &["remote", "add", "upstream", "https://github.com/o/lark.git"]).unwrap();
         assert_eq!(super::pr_origin(temp.path()), super::PrOrigin::None);
         assert!(!super::origin_offers_pr(temp.path()));
         assert_eq!(super::pr_origin_refusal(temp.path(), "pr"), None, "no origin: merged here, as before");
@@ -21739,7 +21739,7 @@ mod tests {
     fn ship_as_a_pr_on_a_gitlab_origin_is_refused_before_any_push() {
         let temp = tempfile::tempdir().unwrap();
         crate::git::run(temp.path(), &["init", "-q", "-b", "main"]).unwrap();
-        crate::git::run(temp.path(), &["remote", "add", "origin", "git@gitlab.com:o/lyra.git"]).unwrap();
+        crate::git::run(temp.path(), &["remote", "add", "origin", "git@gitlab.com:o/lark.git"]).unwrap();
         assert_eq!(super::pr_origin(temp.path()), super::PrOrigin::Elsewhere("gitlab.com".into()));
         assert!(!super::origin_offers_pr(temp.path()));
         let why = super::pr_origin_refusal(temp.path(), "pr").expect("refused");
@@ -21777,7 +21777,7 @@ mod tests {
         // A host Plyloft can't tell (GitHub Enterprise) is offered, as before.
         let ghe = tempfile::tempdir().unwrap();
         crate::git::run(ghe.path(), &["init", "-q", "-b", "main"]).unwrap();
-        crate::git::run(ghe.path(), &["remote", "add", "origin", "https://ghe.corp.example/o/lyra.git"]).unwrap();
+        crate::git::run(ghe.path(), &["remote", "add", "origin", "https://ghe.corp.example/o/lark.git"]).unwrap();
         assert!(super::origin_offers_pr(ghe.path()));
         assert_eq!(super::pr_origin_refusal(ghe.path(), "pr"), None);
         let (_, follow) = source.split_once("fn card_ship_with_follow_up_blocking(").expect("follow-up");
@@ -21880,16 +21880,16 @@ mod tests {
         let _gh = crate::github::test_serial_lock();
         for policy in PlanCase::ALL {
             let temp = tempfile::tempdir().unwrap();
-            let repo = temp.path().join("lyra");
+            let repo = temp.path().join("lark");
             std::fs::create_dir_all(&repo).unwrap();
             crate::git::run(&repo, &["init", "-q", "-b", "main"]).unwrap();
-            crate::git::run(&repo, &["remote", "add", "origin", "https://github.com/o/lyra.git"])
+            crate::git::run(&repo, &["remote", "add", "origin", "https://github.com/o/lark.git"])
                 .unwrap();
             crate::git::run(&repo, &["config", "http.proxy", "http://127.0.0.1:9"]).unwrap();
             let config = temp.path().join("config");
             let workspaces = super::WorkspaceStore::new(config.clone()).unwrap();
             let ws = workspaces
-                .create("LYRA".into(), repo.to_string_lossy().into_owned())
+                .create("LARK".into(), repo.to_string_lossy().into_owned())
                 .unwrap()
                 .id;
             let app = tauri::test::mock_builder()
@@ -21905,7 +21905,7 @@ mod tests {
                 app.handle(),
                 ws.clone(),
                 crate::workspace::KanbanSyncMode::GitHubIssues,
-                Some("o/lyra".into()),
+                Some("o/lark".into()),
             );
             crate::github::clear_test_gh_responses();
             let _ = crate::github::take_test_gh_invocations();

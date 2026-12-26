@@ -22,15 +22,15 @@ import { act, nextFrame, renderUi, screen, tauri, waitFor, within } from "./rend
 
 const NOW = Date.now();
 
-const lyra: Workspace = {
+const lark: Workspace = {
   id: "l",
-  name: "Lyra",
-  cwd: "/Users/someone/code/lyra",
+  name: "Lark",
+  cwd: "/Users/someone/code/lark",
   createdAt: 1,
   lastOpenedAt: 1,
   openFiles: [],
   activeFile: null,
-  githubOwnerRepo: "acme/lyra",
+  githubOwnerRepo: "acme/lark",
 };
 
 const emptyFeed: InboxFeed = {
@@ -44,7 +44,7 @@ const emptyFeed: InboxFeed = {
 const pending: PendingBranchCleanup[] = [
   {
     workspaceId: "l",
-    workspaceName: "Lyra",
+    workspaceName: "Lark",
     asks: [
       { cardId: "a1", title: "Old idea", branch: "plyloft/card-a1-old-idea", at: NOW - 2 * 3_600_000 },
       { cardId: "a2", title: "Spike", branch: "plyloft/card-a2-spike", at: NOW - 3 * 3_600_000 },
@@ -58,7 +58,7 @@ const pending: PendingBranchCleanup[] = [
   },
 ];
 
-function seed(ws: Workspace = lyra) {
+function seed(ws: Workspace = lark) {
   act(() => useWorkspaces.setState({ workspaces: [ws], activeId: ws.id }));
 }
 
@@ -184,7 +184,7 @@ describe("N18: Settings › Shipping › Kept after shipping", () => {
   } as unknown as KanbanCard;
   const gone = { ...kept, id: "k2", title: "Gone one", branchCleanup: { ...kept.branchCleanup!, outcome: "deleted" } } as KanbanCard;
 
-  async function openKept(ws: Workspace = lyra, fixtures: Record<string, unknown> = {}) {
+  async function openKept(ws: Workspace = lark, fixtures: Record<string, unknown> = {}) {
     seed(ws);
     act(() =>
       useKanban.setState((s) => ({
@@ -200,7 +200,7 @@ describe("N18: Settings › Shipping › Kept after shipping", () => {
         areas_get: null,
         areas_releases: [],
         deploy_map_get: {
-          repo: "acme/lyra",
+          repo: "acme/lark",
           railway: { state: "noCli", project: null, services: [], message: null, readAt: null },
           workflows: [],
         },
@@ -228,25 +228,25 @@ describe("N18: Settings › Shipping › Kept after shipping", () => {
   });
 
   it("keeps the GitHub suggestion, with a link to the repository's settings", async () => {
-    const r = await openKept(lyra, { open_web_link: () => undefined });
+    const r = await openKept(lark, { open_web_link: () => undefined });
     expect(await screen.findByText(/turn on “Automatically delete head branches” in the repository's settings/)).toBeTruthy();
     // 1.171.0 A3 (FR-12): since G5 a card's own branch on GitHub goes too.
     expect(screen.getByText(/On GitHub, Plyloft deletes only a card's own branch, once its pull request merged\./)).toBeTruthy();
     expect(screen.queryByText(/never on GitHub/)).toBeNull();
     await r.user.click(screen.getByRole("button", { name: "Open the repository's settings" }));
     await waitFor(() => expect(r.tauri.callsOf("open_web_link")).toHaveLength(1));
-    expect(r.tauri.callsOf("open_web_link")[0].args).toEqual({ url: "https://github.com/acme/lyra/settings" });
+    expect(r.tauri.callsOf("open_web_link")[0].args).toEqual({ url: "https://github.com/acme/lark/settings" });
   });
 
   it("without a known repository, the suggestion has no link", async () => {
-    await openKept({ ...lyra, githubOwnerRepo: null });
+    await openKept({ ...lark, githubOwnerRepo: null });
     expect(await screen.findByText(/Automatically delete head branches/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Open the repository's settings" })).toBeNull();
   });
 
   it("a local board links to its GitHub origin's settings", async () => {
     const r = await openKept(
-      { ...lyra, githubOwnerRepo: null },
+      { ...lark, githubOwnerRepo: null },
       {
         project_local_origin: () => ({ hasOrigin: true, defaultBranch: "main", githubRepo: "acme/origin" }),
         open_web_link: () => undefined,

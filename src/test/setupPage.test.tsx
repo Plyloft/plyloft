@@ -17,10 +17,10 @@ import { useWorkspaces, type Workspace } from "../store/workspaceStore";
 import { endQuickTour, useQuickTour } from "../store/quickTourStore";
 import { act, nextFrame, renderUi, screen, tauri, waitFor } from "./render";
 
-const lyra: Workspace = {
+const lark: Workspace = {
   id: "l",
-  name: "Lyra",
-  cwd: "/Users/ann/code/lyra",
+  name: "Lark",
+  cwd: "/Users/ann/code/lark",
   createdAt: 1,
   lastOpenedAt: 1,
   openFiles: [],
@@ -77,7 +77,7 @@ function seed({
   if (team) tauri().fixture("team_status", team);
   act(() => {
     useSettings.setState({ settings: saved, loaded: true } as never);
-    useWorkspaces.setState({ loaded: true, workspaces: [lyra], activeId: "l" });
+    useWorkspaces.setState({ loaded: true, workspaces: [lark], activeId: "l" });
     useDoctor.setState({ report: report(ai) });
   });
   return { saved: () => saved, writes };
@@ -299,7 +299,7 @@ describe("Settings › Account › Setup", () => {
 describe("⌘K", () => {
   it("Open setup opens Setup as a rerun", async () => {
     tauri().allowUnhandled();
-    act(() => useWorkspaces.setState({ loaded: true, workspaces: [lyra], activeId: "l" }));
+    act(() => useWorkspaces.setState({ loaded: true, workspaces: [lark], activeId: "l" }));
     const r = renderUi(
       <CommandPalette activeWorkspaceId="l" claudeAvailable onOpenInstalledSelfCheck={() => {}} />,
     );
@@ -315,7 +315,7 @@ describe("⌘K", () => {
 
   it("onboarding and projects folder find Account › Setup", async () => {
     tauri().allowUnhandled();
-    act(() => useWorkspaces.setState({ loaded: true, workspaces: [lyra], activeId: "l" }));
+    act(() => useWorkspaces.setState({ loaded: true, workspaces: [lark], activeId: "l" }));
     const r = renderUi(
       <CommandPalette activeWorkspaceId="l" claudeAvailable onOpenInstalledSelfCheck={() => {}} />,
     );

@@ -272,7 +272,7 @@ mod tests {
         std::fs::write(boards.join("unopened.json"), b"").unwrap();
         std::fs::write(boards.join("local.json"), b"{cut").unwrap();
         std::fs::remove_file(boards.join("local.json.bak")).unwrap();
-        let workspaces: Vec<crate::workspace::Workspace> = [("open", "githubIssues", "Site"), ("unopened", "githubIssues", "Lyra"), ("local", "local", "Notes")]
+        let workspaces: Vec<crate::workspace::Workspace> = [("open", "githubIssues", "Site"), ("unopened", "githubIssues", "Lark"), ("local", "local", "Notes")]
             .into_iter()
             .map(|(id, mode, name)| {
                 serde_json::from_value(serde_json::json!({
@@ -290,10 +290,10 @@ mod tests {
         }
         let said = launch_board_notices(&store, &workspaces);
         assert_eq!(said.len(), 2, "{said:?}");
-        let (local, lyra) = (&said[0], &said[1]);
-        assert_eq!((lyra.workspace_id.as_str(), lyra.project_name.as_deref()), ("unopened", Some("Lyra")));
-        assert!(lyra.restored && lyra.github_issues);
-        assert!(lyra.kept_as.contains("unopened.json.unreadable-"), "{}", lyra.kept_as);
+        let (local, lark) = (&said[0], &said[1]);
+        assert_eq!((lark.workspace_id.as_str(), lark.project_name.as_deref()), ("unopened", Some("Lark")));
+        assert!(lark.restored && lark.github_issues);
+        assert!(lark.kept_as.contains("unopened.json.unreadable-"), "{}", lark.kept_as);
         assert_eq!((local.workspace_id.as_str(), local.project_name.as_deref()), ("local", Some("Notes")));
         assert!(!local.restored && !local.github_issues);
         assert_eq!(store.restored_awaiting_pull(), ["unopened"], "its issue writes are held until its read");

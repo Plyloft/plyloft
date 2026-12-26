@@ -23,7 +23,7 @@
 //!   as its files are (GitHub Pages, a host's own settings), needs no deploy
 //!   file: a folder with its own `package.json` **and** its own `index.html`
 //!   at its top, named as a site (a whole part of its name is `site`,
-//!   `website`, `www`, `landing` or `blog`: `site/`, `lyrappc-website/`, not
+//!   `website`, `www`, `landing` or `blog`: `site/`, `lark-website/`, not
 //!   `composite-ui/`) or with a site generator in its `package.json`.
 //!
 //! Folders that are never products: hidden ones (`.claude/`, `.github/`),

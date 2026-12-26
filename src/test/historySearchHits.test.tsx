@@ -58,7 +58,7 @@ async function renderPalette() {
   tauri().fixture("terminal_sessions_history_all", { sessions: SESSIONS, unreadable: [] });
   tauri().fixture("agent_run_get", { id: "run-9", workspaceId: "v", agentName: "Nightly" });
   act(() => {
-    useWorkspaces.setState({ workspaces: [ws("l", "Lyra"), ws("v", "Vega")], activeId: "l" });
+    useWorkspaces.setState({ workspaces: [ws("l", "Lark"), ws("v", "Vega")], activeId: "l" });
     useKanban.setState({
       byWorkspace: {
         l: {

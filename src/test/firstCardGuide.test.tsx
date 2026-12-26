@@ -461,11 +461,11 @@ describe("the guided first card (Setup's Ready, the tour's safe example)", () =>
     expect(screen.queryByRole("button", { name: /guided first card/ })).toBeNull();
   });
 
-  it("Open Lyra leads; the 1-minute tour is the body's quiet offer, and it starts once Setup closes", async () => {
+  it("Open Lark leads; the 1-minute tour is the body's quiet offer, and it starts once Setup closes", async () => {
     const { user } = await openReady(withGuide(null), [tool("git", true), tool("claude", true)], { level: "fast" });
     const offer = screen.getByRole("button", { name: "Take a 1-minute tour" });
     expect(foot().contains(offer)).toBe(false);
-    const open = within(foot()).getByRole("button", { name: "Open Lyra" });
+    const open = within(foot()).getByRole("button", { name: "Open Lark" });
     expect(open.className).toContain("accent");
     expect(screen.queryByRole("button", { name: "Start the tour" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Try a guided first card" })).toBeNull();
@@ -506,18 +506,18 @@ const proposalView = {
 };
 
 describe("TU-5: Ready leads with Start the tour for \"I'm new to this\"", () => {
-  it("the footer's primary is Start the tour, with the spec's sentence; Open Lyra is quiet beside it; no guided card", async () => {
+  it("the footer's primary is Start the tour, with the spec's sentence; Open Lark is quiet beside it; no guided card", async () => {
     await openReady(withGuide(null), [tool("git", true), tool("claude", true)]);
     const start = await startTourButton();
     expect(start.className).toContain("accent");
     // 1.176.3: the other way out says what it does.
-    const open = within(foot()).getByRole("button", { name: "Not now, open Lyra" });
+    const open = within(foot()).getByRole("button", { name: "Not now, open Lark" });
     expect(open.className).not.toContain("accent");
     expect(screen.getAllByRole("button", { name: "Start the tour" })).toHaveLength(1);
     const text = screen.getByRole("dialog").textContent;
     // 1.176.3: says what the tour is, by Help's name for it.
     expect(text).toContain(
-      "The Getting started tour points at the real buttons while you build your first card in Lyra. It never presses anything for you. Stop whenever you like; Help › Getting started picks it up again.",
+      "The Getting started tour points at the real buttons while you build your first card in Lark. It never presses anything for you. Stop whenever you like; Help › Getting started picks it up again.",
     );
     // 1.176.3 (walk): the sentence sits above the summary, so it is read
     // with the footer's buttons without a scroll (the fold itself needs the walk).
@@ -566,7 +566,7 @@ describe("TU-5: Ready leads with Start the tour for \"I'm new to this\"", () => 
     expect(await within(foot()).findByRole("button", { name: "Resume the tour" })).toBeTruthy();
   });
 
-  // TU-5 walk: a tour begun in another project (Vega), Setup rerun with Lyra.
+  // TU-5 walk: a tour begun in another project (Vega), Setup rerun with Lark.
   const withTutorial = (tutorial: TutorialProgress): Settings => {
     const settings = withGuide(null);
     return { ...settings, onboarding: { ...settings.onboarding, tutorial } };
@@ -637,9 +637,9 @@ describe("TU-5: Ready leads with Start the tour for \"I'm new to this\"", () => 
     expect(tutorial()?.done).toEqual({});
   });
 
-  it("1.176.4: no AI tool ready: Open Lyra leads, the tour isn't offered, and the title says what is left", async () => {
+  it("1.176.4: no AI tool ready: Open Lark leads, the tour isn't offered, and the title says what is left", async () => {
     await openReady(withGuide(null), [tool("git", true), tool("claude", false), tool("codex", false)]);
-    await waitFor(() => expect(within(foot()).getByRole("button", { name: "Open Lyra" }).className).toContain("accent"));
+    await waitFor(() => expect(within(foot()).getByRole("button", { name: "Open Lark" }).className).toContain("accent"));
     expect(screen.queryByRole("button", { name: "Start the tour" })).toBeNull();
     expect(document.querySelector(".ux-setup-steptitle")?.textContent).toBe("Setup isn't finished");
     expect(screen.getByRole("dialog").textContent).toContain("No AI tool is ready, so Plyloft can't build a card yet.");
@@ -665,7 +665,7 @@ describe("TU-5: Ready leads with Start the tour for \"I'm new to this\"", () => 
       expect(el).not.toBeNull();
       return el!;
     });
-    expect(line.textContent).toContain("Plyloft will build “Lyra” from main, with no checks yet.");
+    expect(line.textContent).toContain("Plyloft will build “Lark” from main, with no checks yet.");
     expect(within(line).getByRole("button", { name: "Change" })).toBeTruthy();
     tauri.fixture("settings_set", ({ settings: next }: Record<string, unknown>) => {
       if ((next as Settings).onboarding.tutorial?.startedAt) order.push("tour");
@@ -742,9 +742,9 @@ describe("TU-5: Ready leads with Start the tour for \"I'm new to this\"", () => 
       expect(el).not.toBeNull();
       return el!;
     });
-    expect(line.textContent).toContain("Plyloft will build “Lyra” from main, running npm install first, with no checks yet.");
+    expect(line.textContent).toContain("Plyloft will build “Lark” from main, running npm install first, with no checks yet.");
     await user.click(within(line).getByRole("button", { name: "Change" }));
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("How Plyloft builds “Lyra”"));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("How Plyloft builds “Lark”"));
   });
 
   it("detection failed: it says so with Set it up; the tour can still start; nothing is saved", async () => {
@@ -762,7 +762,7 @@ describe("TU-5: Ready leads with Start the tour for \"I'm new to this\"", () => 
       },
     });
     await waitFor(() =>
-      expect(screen.getByRole("dialog").textContent).toContain("Plyloft couldn't read how “Lyra” builds."),
+      expect(screen.getByRole("dialog").textContent).toContain("Plyloft couldn't read how “Lark” builds."),
     );
     expect(screen.getByRole("button", { name: "Set it up" })).toBeTruthy();
     // Not the footer's primary while the project's settings are missing, but
@@ -896,7 +896,7 @@ describe("UX P-C: the guided card's Start build", () => {
       title: FIRST_CARD_TITLE,
       notes: FIRST_CARD_BRIEF,
       columnId: "in_progress",
-      worktreePath: "/Users/someone/code/lyra/.plyloft-worktrees/c1",
+      worktreePath: "/Users/someone/code/lark/.plyloft-worktrees/c1",
       lastRunStatus: "running",
       builder: {
         vendor: "claude",
@@ -1024,7 +1024,7 @@ describe("1.171.0 D1: how the Builder asks you, chosen before Start build", () =
       title: "Add a licence",
       notes: "Add an MIT licence.",
       columnId: "in_progress",
-      worktreePath: "/Users/someone/code/lyra/.plyloft-worktrees/c2",
+      worktreePath: "/Users/someone/code/lark/.plyloft-worktrees/c2",
       lastRunStatus: "running",
       builder: {
         vendor: "codex",
@@ -1127,7 +1127,7 @@ describe("1.172.0 A2: how the Builder asks, chosen again before a new start", ()
         notes: "Do it",
         columnId: "in_progress",
         lastRunStatus: "running",
-        worktreePath: "/Users/someone/code/lyra/.plyloft-worktrees/c3",
+        worktreePath: "/Users/someone/code/lark/.plyloft-worktrees/c3",
         builder: closed({ permissions: "asks", ptyId: "pty-3", startedAt: Date.now() - 60_000 }),
       }),
       withGuide(null),
@@ -1141,7 +1141,7 @@ describe("1.172.0 A2: how the Builder asks, chosen again before a new start", ()
       notes: "Do it",
       columnId: "in_progress",
       lastRunStatus: "success",
-      worktreePath: "/Users/someone/code/lyra/.plyloft-worktrees/c3",
+      worktreePath: "/Users/someone/code/lark/.plyloft-worktrees/c3",
       prUrl: "https://github.com/o/r/pull/8",
       prAutoFix: true,
       pr: {
@@ -1178,7 +1178,7 @@ describe("1.172.0 A2: how the Builder asks, chosen again before a new start", ()
       notes: "Do it",
       columnId: "in_progress",
       lastRunStatus: "success",
-      worktreePath: "/Users/someone/code/lyra/.plyloft-worktrees/c3",
+      worktreePath: "/Users/someone/code/lark/.plyloft-worktrees/c3",
       prUrl: "https://github.com/o/r/pull/8",
       prAutoFix: true,
       pr: {

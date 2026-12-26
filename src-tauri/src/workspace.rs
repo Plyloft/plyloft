@@ -2671,11 +2671,11 @@ mod tests {
         let json = br##"{
             "workspaces": [{
                 "id": "ws-pre-f1",
-                "name": "lyra",
-                "cwd": "/tmp/lyra",
+                "name": "lark",
+                "cwd": "/tmp/lark",
                 "createdAt": 1,
                 "lastOpenedAt": 2,
-                "githubOwnerRepo": "o/lyra",
+                "githubOwnerRepo": "o/lark",
                 "kanbanSyncMode": "githubIssues",
                 "keepCardBranches": true
             }],
@@ -2686,7 +2686,7 @@ mod tests {
         let ws = store.snapshot().workspaces[0].clone();
         assert!(!ws.dont_work_here, "an old workspace hears about its folder");
         assert!(ws.keep_card_branches);
-        assert_eq!(ws.github_owner_repo.as_deref(), Some("o/lyra"));
+        assert_eq!(ws.github_owner_repo.as_deref(), Some("o/lark"));
 
         // A save for another reason doesn't add the key.
         store.set_keep_card_branches("ws-pre-f1", false).unwrap();
@@ -2716,11 +2716,11 @@ mod tests {
         let json = br##"{
             "workspaces": [{
                 "id": "ws-pre-b2",
-                "name": "lyra",
-                "cwd": "/tmp/lyra",
+                "name": "lark",
+                "cwd": "/tmp/lark",
                 "createdAt": 1,
                 "lastOpenedAt": 2,
-                "githubOwnerRepo": "o/lyra",
+                "githubOwnerRepo": "o/lark",
                 "kanbanSyncMode": "githubIssues",
                 "dontWorkHere": true
             }],
@@ -2732,7 +2732,7 @@ mod tests {
         assert_eq!(ws.default_area, None, "an old workspace starts at All areas");
         assert!(!ws.area_notice_dismissed);
         assert!(ws.dont_work_here);
-        assert_eq!(ws.github_owner_repo.as_deref(), Some("o/lyra"));
+        assert_eq!(ws.github_owner_repo.as_deref(), Some("o/lark"));
 
         // A save for another reason adds neither key.
         store.set_keep_card_branches("ws-pre-b2", true).unwrap();

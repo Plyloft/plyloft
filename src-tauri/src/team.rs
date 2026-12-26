@@ -4572,14 +4572,14 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("code");
         let store = temp_store(tmp.path());
-        let entry = TeamWorkspace { repo: "acme/lyra".into(), name: Some("Lyra".into()), default_branch: None };
+        let entry = TeamWorkspace { repo: "acme/lark".into(), name: Some("Lark".into()), default_branch: None };
         let clone = |slug: &str, dest: &Path| {
-            fake_clone(dest, slug, Some("Lyra"));
+            fake_clone(dest, slug, Some("Lark"));
             Ok(())
         };
         let first = add_workspace_with(&root, &entry, &store, clone).unwrap();
         assert!(first.cloned && first.registered);
-        std::fs::remove_dir_all(root.join("lyra")).unwrap();
+        std::fs::remove_dir_all(root.join("lark")).unwrap();
 
         let manifest = TeamManifest {
             schema_version: 1,
@@ -4594,7 +4594,7 @@ mod tests {
         let again = add_workspace_with(&root, &entry, &store, clone).unwrap();
         assert!(again.cloned && !again.registered);
         assert_eq!(store.snapshot().workspaces.len(), 1);
-        assert!(root.join("lyra/.git").exists());
+        assert!(root.join("lark/.git").exists());
     }
 
     /// U31: under a clone root changed since, the project is matched by its
@@ -4605,9 +4605,9 @@ mod tests {
         let old_root = tmp.path().join("old");
         let new_root = tmp.path().join("new");
         let store = temp_store(tmp.path());
-        let entry = TeamWorkspace { repo: "acme/lyra".into(), name: Some("Lyra".into()), default_branch: None };
+        let entry = TeamWorkspace { repo: "acme/lark".into(), name: Some("Lark".into()), default_branch: None };
         let clone = |slug: &str, dest: &Path| {
-            fake_clone(dest, slug, Some("Lyra"));
+            fake_clone(dest, slug, Some("Lark"));
             Ok(())
         };
         add_workspace_with(&old_root, &entry, &store, clone).unwrap();
@@ -4624,7 +4624,7 @@ mod tests {
         let again = add_workspace_with(&new_root, &entry, &store, |_, _| unreachable!()).unwrap();
         assert!(!again.cloned && !again.registered);
         assert_eq!(store.snapshot().workspaces.len(), 1);
-        assert!(!new_root.join("lyra").exists());
+        assert!(!new_root.join("lark").exists());
     }
 
     /// U31: registered, there, and not a repository: said apart from gone.
@@ -4633,13 +4633,13 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("code");
         let store = temp_store(tmp.path());
-        let entry = TeamWorkspace { repo: "acme/lyra".into(), name: Some("Lyra".into()), default_branch: None };
+        let entry = TeamWorkspace { repo: "acme/lark".into(), name: Some("Lark".into()), default_branch: None };
         add_workspace_with(&root, &entry, &store, |slug, dest| {
-            fake_clone(dest, slug, Some("Lyra"));
+            fake_clone(dest, slug, Some("Lark"));
             Ok(())
         })
         .unwrap();
-        std::fs::remove_dir_all(root.join("lyra/.git")).unwrap();
+        std::fs::remove_dir_all(root.join("lark/.git")).unwrap();
         let manifest = TeamManifest {
             schema_version: 1,
             name: "T".into(),

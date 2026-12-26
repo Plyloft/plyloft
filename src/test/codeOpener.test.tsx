@@ -10,14 +10,14 @@ describe("the Code opener (GH #266)", () => {
     act(() =>
       useWorkspaces.setState({
         workspaces: [
-          { id: "w1", name: "Lyra", cwd: "/p", createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null },
+          { id: "w1", name: "Lark", cwd: "/p", createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null },
         ],
         activeId: "w1",
       }),
     );
     const { container } = renderUi(<CodeOpener workspaceId="w1" />);
     expect(container.textContent).not.toMatch(/Activity|⌘⌥5|≋|\{ \}|⌕/);
-    expect(container.textContent).toContain("Find any file in Lyra");
+    expect(container.textContent).toContain("Find any file in Lark");
     const jump = screen.getByRole("button", { name: /Go to file/ });
     expect(jump.querySelector("svg")).toBeTruthy();
     expect(jump.querySelector("kbd")?.textContent).toBe("⌘P");

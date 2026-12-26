@@ -105,7 +105,7 @@ assert.equal(by("a:no-id").lastUsedAt, NOW - 3 * DAY, "no end, no conversation: 
 {
   const m = await import("./terminalConversations.ts");
   // F3 (1.172.1): one calm line naming the session(s), and a short button.
-  assert.equal(m.reopenLineText(["Redesign UX/UI Lyra PPC"]), "Redesign UX/UI Lyra PPC was open when Plyloft quit.");
+  assert.equal(m.reopenLineText(["Redesign UX/UI Lark PPC"]), "Redesign UX/UI Lark PPC was open when Plyloft quit.");
   assert.equal(m.reopenLineText(["A", "B"]), "2 sessions were open when Plyloft quit: A and B.");
   assert.equal(m.reopenLineText(["A", "B", "C"]), "3 sessions were open when Plyloft quit: A, B and 1 more.");
   assert.equal(m.reopenLineText(["A", "B", "C", "D", "E"]), "5 sessions were open when Plyloft quit: A, B and 3 more.");

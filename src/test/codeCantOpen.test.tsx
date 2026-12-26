@@ -16,11 +16,11 @@ import { useWorkspaces, type Workspace } from "../store/workspaceStore";
 import { openInEditor } from "../lib/openInEditor";
 import { act, fireEvent, nextFrame, renderUi, screen, tauri, waitFor, within } from "./render";
 
-const CWD = "/Users/someone/code/lyra";
+const CWD = "/Users/someone/code/lark";
 const LOGO = `${CWD}/assets/logo.png`;
 const ws: Workspace = {
   id: "w-code",
-  name: "Lyra",
+  name: "Lark",
   cwd: CWD,
   createdAt: 1,
   lastOpenedAt: 1,
@@ -81,9 +81,9 @@ describe("a file Code cannot open", () => {
       { workspaceId: ws.id, path: LOGO },
     ]);
 
-    // The header: Lyra › Code › assets, and the file's name as the title.
+    // The header: Lark › Code › assets, and the file's name as the title.
     const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
-    expect(crumbs.textContent).toBe("LyraCodeassets");
+    expect(crumbs.textContent).toBe("LarkCodeassets");
     const title = screen.getByRole("heading", { level: 1 });
     expect(title.textContent).toBe("logo.png");
     expect(title.querySelector("[title]")?.getAttribute("title")).toBe(LOGO);
@@ -128,11 +128,11 @@ describe("a file Code cannot open", () => {
 
 describe("the CODEOWNERS ribbon", () => {
   it("is words and an icon", async () => {
-    setup(["@lyra/core"]);
+    setup(["@lark/core"]);
     await act(() => openInEditor(ws.id, LOGO));
     const ribbon = await screen.findByRole("note");
     expect(ribbon.textContent).toBe(
-      "Owned in CODEOWNERS: this change will need a review from @lyra/core.",
+      "Owned in CODEOWNERS: this change will need a review from @lark/core.",
     );
     expect(ribbon.querySelector("svg")).toBeTruthy();
   });

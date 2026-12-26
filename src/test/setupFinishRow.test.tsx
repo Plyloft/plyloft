@@ -51,10 +51,10 @@ function report({ git = true, ai = true, identity = true }: { git?: boolean; ai?
   } as unknown as DoctorReport;
 }
 
-const lyra: Workspace = {
+const lark: Workspace = {
   id: "ws-1",
-  name: "Lyra",
-  cwd: "/tmp/lyra",
+  name: "Lark",
+  cwd: "/tmp/lark",
   createdAt: 1,
   lastOpenedAt: 1,
   openFiles: [],
@@ -65,7 +65,7 @@ const lyra: Workspace = {
  *  config, and what Setup recorded as skipped. */
 async function renderFoot({
   doctor = report(),
-  workspaces = [lyra],
+  workspaces = [lark],
   configured = ["ws-1"] as string[] | (() => string[]),
   skipped = {} as Record<string, string>,
 } = {}) {
@@ -120,7 +120,7 @@ describe("the Finish setup row", () => {
     );
     // A workspace is added and set up: the list is read again on the change.
     configured = ["ws-1"];
-    act(() => useWorkspaces.setState({ loaded: true, workspaces: [lyra], activeId: "ws-1" }));
+    act(() => useWorkspaces.setState({ loaded: true, workspaces: [lark], activeId: "ws-1" }));
     await waitFor(() => expect(rows()).toEqual([]));
   });
 
@@ -178,7 +178,7 @@ describe("the Finish setup row", () => {
     await nextFrame();
     expect(rows()).toEqual([]);
     // A project is added and not set up yet: the count is the count again.
-    act(() => useWorkspaces.setState({ loaded: true, workspaces: [lyra], activeId: "ws-1" }));
+    act(() => useWorkspaces.setState({ loaded: true, workspaces: [lark], activeId: "ws-1" }));
     await waitFor(() => expect(rows()).toEqual([FINISH]));
     expect(document.querySelector(".shell-status")!.getAttribute("title")).toContain("Still to do:");
   });
@@ -251,7 +251,7 @@ describe("the Finish setup row", () => {
     tauri().fixture("ship_pending_cards", null);
     tauri().fixture("ship_unverified_count", 0);
     act(() => {
-      useWorkspaces.setState({ loaded: true, workspaces: [lyra], activeId: "ws-1" });
+      useWorkspaces.setState({ loaded: true, workspaces: [lark], activeId: "ws-1" });
       useDoctor.setState({ report: report() });
     });
     renderUi(<WorkspaceSidebar env={null} />);

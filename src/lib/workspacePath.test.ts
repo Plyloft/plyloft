@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 
 import { pathCrumbs, relativeToWorkspace, sharedNameIds, switcherFolder } from "./workspacePath.ts";
 
-const cwd = "/Users/someone/code/lyra";
+const cwd = "/Users/someone/code/lark";
 assert.equal(relativeToWorkspace(`${cwd}/src/auth/redirect.ts`, cwd), "src/auth/redirect.ts");
 assert.equal(relativeToWorkspace(`${cwd}/src/a.ts`, `${cwd}/`), "src/a.ts");
-assert.equal(relativeToWorkspace("/Users/someone/code/lyra2/a.ts", cwd), null);
+assert.equal(relativeToWorkspace("/Users/someone/code/lark2/a.ts", cwd), null);
 assert.equal(relativeToWorkspace(cwd, cwd), null);
 assert.equal(relativeToWorkspace(`${cwd}/a.ts`, null), null);
 
@@ -25,11 +25,11 @@ assert.deepEqual(
   [...sharedNameIds([
     { id: "a", name: "sandbox monorepo" },
     { id: "b", name: "sandbox monorepo " },
-    { id: "c", name: "lyra" },
+    { id: "c", name: "lark" },
   ])].sort(),
   ["a", "b"],
 );
-assert.equal(sharedNameIds([{ id: "a", name: "lyra" }, { id: "b", name: "vega" }]).size, 0);
+assert.equal(sharedNameIds([{ id: "a", name: "lark" }, { id: "b", name: "vega" }]).size, 0);
 assert.equal(switcherFolder("/Users/someone/code/sandbox-monorepo", "/Users/someone", false), "~/code/sandbox-monorepo");
 assert.equal(switcherFolder("/Users/someone/Desktop/sandbox-monorepo/", "/Users/someone", false), "~/Desktop/sandbox-monorepo");
 assert.equal(switcherFolder("/Volumes/Work/sandbox-monorepo", "/Users/someone", false), "/Volumes/Work/sandbox-monorepo");

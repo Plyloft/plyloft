@@ -6,10 +6,10 @@ import { useWorkspaces, type Workspace } from "../store/workspaceStore";
 import { DEFAULT_SETTINGS, useSettings, type Settings } from "../store/settingsStore";
 import { act, renderUi, screen, tauri, within } from "./render";
 
-const lyra: Workspace = {
+const lark: Workspace = {
   id: "l",
-  name: "Lyra",
-  cwd: "/Users/someone/code/lyra",
+  name: "Lark",
+  cwd: "/Users/someone/code/lark",
   createdAt: 1,
   lastOpenedAt: 1,
   openFiles: [],
@@ -18,17 +18,17 @@ const lyra: Workspace = {
 
 describe("the mode header", () => {
   it("names the workspace and the mode, and holds the actions", () => {
-    act(() => useWorkspaces.setState({ workspaces: [lyra], activeId: "l" }));
+    act(() => useWorkspaces.setState({ workspaces: [lark], activeId: "l" }));
     renderUi(<ModeHeader mode="board" actions={<button type="button">New card</button>} />);
     const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
-    expect(crumbs.textContent).toBe("LyraBoard");
+    expect(crumbs.textContent).toBe("LarkBoard");
     expect(within(crumbs).getByText("Board").getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Board");
     expect(screen.getByRole("button", { name: "New card" })).toBeTruthy();
   });
 
   it("scopes the global modes to all workspaces and calls Activity History", () => {
-    act(() => useWorkspaces.setState({ workspaces: [lyra], activeId: "l" }));
+    act(() => useWorkspaces.setState({ workspaces: [lark], activeId: "l" }));
     renderUi(<ModeHeader mode="activity" />);
     expect(screen.getByRole("navigation", { name: "Breadcrumb" }).textContent).toBe(
       "All workspacesHistory",

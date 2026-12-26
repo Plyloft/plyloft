@@ -195,7 +195,7 @@ export function areaName(area: AreaDef): string {
   return area.name?.trim() || area.id;
 }
 
-/** "lyrappc-astro/", or the root's words (`areas::folder_words`). */
+/** "lark-astro/", or the root's words (`areas::folder_words`). */
 export function areaFolderWords(path: string): string {
   const p = path
     .replace(/\\/g, "/")
@@ -574,7 +574,7 @@ function areaFieldValue(field: keyof AreaDef, area: AreaDef): string {
  * leaving question — an area added ("Site: not an area yet" → "Site
  * (site/), added") or removed ("Site (site/)" → "Site: no longer an area"),
  * each one changed by the fields that changed ("Site — Where to look at it:
- * nothing" → "Site — Where to look at it: https://www.lyrappc.com"). Null
+ * nothing" → "Site — Where to look at it: https://www.lark.example"). Null
  * when nothing can be said area by area (both sides empty).
  */
 export function areasChangeDetail(from: unknown, to: unknown): { fromDetail: string; toDetail: string } | null {

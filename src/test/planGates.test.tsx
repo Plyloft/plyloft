@@ -202,7 +202,7 @@ describe("nothing for one person needs a plan, and nothing offers Pro", () => {
   // of ready cards goes with it, on Free too.
   it("on Free the Release sheet takes two ready cards with no Pro mark or sheet", async () => {
     setPlanGates(FREE_GATES);
-    useWorkspaces.setState({ workspaces: [{ id: "ws-1", name: "lyra", cwd: "/tmp/ply-test" }] as never, activeId: "ws-1" });
+    useWorkspaces.setState({ workspaces: [{ id: "ws-1", name: "lark", cwd: "/tmp/ply-test" }] as never, activeId: "ws-1" });
     useKanban.setState({
       byWorkspace: {
         "ws-1": {
@@ -220,7 +220,7 @@ describe("nothing for one person needs a plan, and nothing offers Pro", () => {
     }
     renderUi(<Host />, { fixtures: releaseFixtures(relScope({ readyCardIds: ["r1", "r2"] })) });
     act(() => useUi.getState().setReleaseSheet({ workspaceId: "ws-1", areaId: null }));
-    const sheet = await screen.findByRole("dialog", { name: "Release lyra" });
+    const sheet = await screen.findByRole("dialog", { name: "Release lark" });
     expect(await within(sheet).findByText(/Search: index the glossary/)).toBeTruthy();
     expectNoPro();
   });

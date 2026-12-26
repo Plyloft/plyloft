@@ -62,11 +62,11 @@ describe("a tile's links", () => {
     forgetLinkTargetsForTests();
     const stub = tauri();
     stub.fixture("terminal_link_target", ({ path }: Record<string, unknown>) =>
-      path === "src/app.ts" ? "/w/lyra/src/app.ts" : null,
+      path === "src/app.ts" ? "/w/lark/src/app.ts" : null,
     );
     stub.fixture("open_web_link", null);
     const { term, links, element } = fakeTerm(["see src/app.ts:12:3 and notes.txt at http://localhost:5173/ now"]);
-    const off = installTerminalLinks(term, () => ({ workspaceId: "w1", cwd: "/w/lyra" }));
+    const off = installTerminalLinks(term, () => ({ workspaceId: "w1", cwd: "/w/lark" }));
     const found = await links(1);
     expect(found.map((l) => l.text).sort()).toEqual(["http://localhost:5173/", "src/app.ts:12:3"]);
     const url = found.find((l) => l.text.startsWith("http"))!;
@@ -84,7 +84,7 @@ describe("a tile's links", () => {
     path.hover?.(click(false), path.text);
     expect(element.title).toBe("Click to open beside the chat");
     path.activate(click(false), path.text);
-    expect(useUi.getState().readingPanel.w1).toMatchObject({ path: "/w/lyra/src/app.ts", line: 12, col: 3 });
+    expect(useUi.getState().readingPanel.w1).toMatchObject({ path: "/w/lark/src/app.ts", line: 12, col: 3 });
     // Not Code: the chat stays in view, nothing is read into the editor.
     expect(useUi.getState().centerMode.w1).toBeUndefined();
     expect(stub.callsOf("fs_read_text_file")).toHaveLength(0);
@@ -102,24 +102,24 @@ describe("a tile's links", () => {
   it("a drag that selected text over a link opens nothing", async () => {
     forgetLinkTargetsForTests();
     const stub = tauri();
-    stub.fixture("terminal_link_target", "/w/lyra/src/app.ts");
+    stub.fixture("terminal_link_target", "/w/lark/src/app.ts");
     stub.fixture("open_web_link", null);
     const { term, links, selection } = fakeTerm(["src/app.ts:4 https://a.dev/x"]);
-    installTerminalLinks(term, () => ({ workspaceId: "w1", cwd: "/w/lyra" }));
+    installTerminalLinks(term, () => ({ workspaceId: "w1", cwd: "/w/lark" }));
     const found = await links(1);
     expect(found).toHaveLength(2);
     selection.text = "app.ts:4 https";
     for (const l of found) l.activate(click(false), l.text);
     const handler = term.options.linkHandler as { activate: (e: MouseEvent, url: string) => void };
     handler.activate(click(false), "https://a.dev/y");
-    handler.activate(click(false), "file:///w/lyra/src/app.ts");
+    handler.activate(click(false), "file:///w/lark/src/app.ts");
     await new Promise((r) => setTimeout(r, 10));
     expect(stub.callsOf("open_web_link")).toHaveLength(0);
     expect(useUi.getState().readingPanel.w1).toBeUndefined();
     // The selection gone, a click opens again.
     selection.text = "";
     found.find((l) => l.text.startsWith("src"))!.activate(click(false), "src/app.ts:4");
-    expect(useUi.getState().readingPanel.w1).toMatchObject({ path: "/w/lyra/src/app.ts", line: 4 });
+    expect(useUi.getState().readingPanel.w1).toMatchObject({ path: "/w/lark/src/app.ts", line: 4 });
   });
 
   it("on Windows, a plain click opens too, with the same words", async () => {
@@ -145,20 +145,20 @@ describe("a tile's links", () => {
     forgetLinkTargetsForTests();
     const stub = tauri();
     stub.fixture("open_web_link", null);
-    stub.fixture("terminal_link_target", "/w/lyra/a b.ts");
+    stub.fixture("terminal_link_target", "/w/lark/a b.ts");
     const { term, element } = fakeTerm([""]);
-    installTerminalLinks(term, () => ({ workspaceId: "w1", cwd: "/w/lyra" }));
+    installTerminalLinks(term, () => ({ workspaceId: "w1", cwd: "/w/lark" }));
     const handler = term.options.linkHandler as {
       activate: (e: MouseEvent, url: string) => void;
       hover: (e: MouseEvent, url: string) => void;
     };
-    handler.hover(click(false), "file:///w/lyra/a%20b.ts");
+    handler.hover(click(false), "file:///w/lark/a%20b.ts");
     expect(element.title).toBe("Click to open beside the chat");
     handler.activate(click(false), "javascript:alert(1)");
     handler.activate(click(false), "https://a.dev/x");
     expect(stub.callsOf("open_web_link").map((c) => c.args.url)).toEqual(["https://a.dev/x"]);
-    handler.activate(click(false), "file:///w/lyra/a%20b.ts");
-    await waitFor(() => expect(useUi.getState().readingPanel.w1).toMatchObject({ path: "/w/lyra/a b.ts" }));
+    handler.activate(click(false), "file:///w/lark/a%20b.ts");
+    await waitFor(() => expect(useUi.getState().readingPanel.w1).toMatchObject({ path: "/w/lark/a b.ts" }));
     expect(useUi.getState().readingPanel.w1?.line).toBeUndefined();
     expect(useUi.getState().centerMode.w1).toBeUndefined();
   });
@@ -168,7 +168,7 @@ describe("a tile's links", () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
     term.open(host);
-    const off = installTerminalLinks(term, () => ({ workspaceId: "w1", cwd: "/w/lyra" }));
+    const off = installTerminalLinks(term, () => ({ workspaceId: "w1", cwd: "/w/lark" }));
     expect(term.options.linkHandler).toBeTruthy();
     off.dispose();
     expect(term.options.linkHandler).toBeNull();
@@ -187,7 +187,7 @@ describe("a tile's links", () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
     term.open(host);
-    const off = installTerminalLinks(term, () => ({ workspaceId: "w1", cwd: "/w/lyra" }));
+    const off = installTerminalLinks(term, () => ({ workspaceId: "w1", cwd: "/w/lark" }));
     const lk = (term as unknown as { _core: { linkifier: Record<string, unknown> & {
       _handleMouseMove(e: MouseEvent): void;
       _currentLink?: { link: ILink };
@@ -244,7 +244,7 @@ describe("a tile's web link that didn't open", () => {
       throw new Error("no browser");
     });
     const { term, links } = fakeTerm(["at https://a.dev/x now"]);
-    const off = installTerminalLinks(term, () => ({ workspaceId: "w1", cwd: "/w/lyra" }));
+    const off = installTerminalLinks(term, () => ({ workspaceId: "w1", cwd: "/w/lark" }));
     const [url] = await links(1);
     url.activate(click(true), url.text);
     await waitFor(() => expect(useToasts.getState().toasts).toHaveLength(1));

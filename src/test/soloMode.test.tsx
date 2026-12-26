@@ -46,10 +46,10 @@ const KEY: LicenseInfo = {
   teamRepo: null,
 };
 
-const lyra: Workspace = {
+const lark: Workspace = {
   id: "l",
-  name: "Lyra",
-  cwd: "/Users/someone/code/lyra",
+  name: "Lark",
+  cwd: "/Users/someone/code/lark",
   createdAt: 1,
   lastOpenedAt: 1,
   openFiles: [],
@@ -61,7 +61,7 @@ const lyra: Workspace = {
  * and `team_work_mode` answers from it — a GitHub Issues board is team
  * whatever was chosen (`team::effective_work_mode`).
  */
-function backend(start: Mode | null, workspaces: Workspace[] = [lyra], windowsPage: string | null = null) {
+function backend(start: Mode | null, workspaces: Workspace[] = [lark], windowsPage: string | null = null) {
   let saved: Settings = {
     ...DEFAULT_SETTINGS,
     team: { ...DEFAULT_SETTINGS.team, workMode: start },
@@ -85,7 +85,7 @@ function backend(start: Mode | null, workspaces: Workspace[] = [lyra], windowsPa
 
 async function seed(
   mode: Mode,
-  workspaces: Workspace[] = [lyra],
+  workspaces: Workspace[] = [lark],
   {
     info = NO_KEY,
     chosen = true,
@@ -137,7 +137,7 @@ describe("§10 row 1 and 2: Settings navigation, Plan and Profile", () => {
 
   it("a stored PLY1 key draws no Licence part any more (launch A3), in solo or team", async () => {
     for (const mode of ["solo", "team"] as const) {
-      await seed(mode, [lyra], { info: KEY, chosen: mode === "team" });
+      await seed(mode, [lark], { info: KEY, chosen: mode === "team" });
       const r = await openSettings("profile");
       expect(await screen.findByRole("heading", { level: 1, name: "Profile" })).toBeTruthy();
       expect(screen.queryByRole("heading", { name: "Licence" })).toBeNull();
@@ -147,7 +147,7 @@ describe("§10 row 1 and 2: Settings navigation, Plan and Profile", () => {
   });
 
   it("team: the Team group is drawn beside Plan", async () => {
-    await seed("team", [lyra]);
+    await seed("team", [lark]);
     await openSettings("plan");
     expect(navGroups()).toEqual(["Look and feel", "Cards", "Project", "Team", "Setup and account"]);
     expect(within(nav()).getByRole("button", { name: "Members and library" })).toBeTruthy();
@@ -196,7 +196,7 @@ describe("Account › Setup: Work with a team", () => {
 
   it("refuses solo while a workspace's board is on GitHub Issues, with the way out", async () => {
     const atelier: Workspace = {
-      ...lyra,
+      ...lark,
       id: "a",
       name: "Atelier",
       kanbanSyncMode: "githubIssues",
@@ -249,7 +249,7 @@ describe("§10 row 1: deep links to hidden pages", () => {
   }
 
   it("a remembered Team page reopens on Setup, and turning team on keeps Setup", async () => {
-    await seed("solo", [lyra], { settingsPage: "team-workspaces" });
+    await seed("solo", [lark], { settingsPage: "team-workspaces" });
     const { user } = await openSettings();
     expect(await screen.findByRole("heading", { level: 1, name: "Setup" })).toBeTruthy();
     await user.click(screen.getByRole("switch", { name: "Work with a team" }));
@@ -334,9 +334,9 @@ describe("§10 row 4: Board › GitHub Issues backing", () => {
   it("solo: a repository whose setup says GitHub Issues says why the board stays here", async () => {
     await seed("solo");
     tauri().fixture("workspace_adoption_status", () => ({
-      githubRepo: "o/lyra",
+      githubRepo: "o/lark",
       hasDefinition: true,
-      boardRepo: "o/lyra",
+      boardRepo: "o/lark",
       repoBoard: "githubIssues",
       action: { kind: "boardHeld", reason: "held" },
     }));
@@ -371,9 +371,9 @@ describe("§10 row 3: the adoption banner", () => {
     await seed(mode);
     seedBoard([]);
     tauri().fixture("workspace_adoption_status", () => ({
-      githubRepo: "o/lyra",
+      githubRepo: "o/lark",
       hasDefinition: true,
-      boardRepo: "o/lyra",
+      boardRepo: "o/lark",
       action: { kind: "offerBoard", localCards: 2, cardsOnly: false },
     }));
     renderUi(<KanbanBoard workspaceId={BOARD_WS} />);
@@ -500,7 +500,7 @@ describe("§10 row 6: the Inbox's review-requested pull requests", () => {
   const ev = (over: Partial<InboxEvent> & Pick<InboxEvent, "id" | "kind" | "title">): InboxEvent => ({
     group: "needs_you",
     workspaceId: "l",
-    workspaceName: "Lyra",
+    workspaceName: "Lark",
     cardId: null,
     runId: null,
     detail: null,

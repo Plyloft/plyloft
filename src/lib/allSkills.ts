@@ -401,7 +401,7 @@ export function linkStateWords(state: SkillLinkState | null): string {
   return state ? machineWords(STATE_WORDS[state]) : "reading…";
 }
 
-/** How one Used in entry reads: `lyra (linked · update available)`. */
+/** How one Used in entry reads: `lark (linked · update available)`. */
 export function usedInEntryWords(entry: UsedInEntry): string {
   const name = entry.row.workspaceName ?? "a workspace";
   switch (entry.relation) {
@@ -470,7 +470,7 @@ export function linkedFrom(rows: readonly HubRow[], workspaceId: string, repo: s
   return [...out];
 }
 
-/** `Lyra`, `Lyra and Vega`, `Lyra, Vega and Orion`. */
+/** `Lark`, `Lark and Vega`, `Lark, Vega and Orion`. */
 export function namesWords(names: readonly string[]): string {
   if (names.length <= 1) return names[0] ?? "";
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
@@ -483,8 +483,8 @@ export function cliWords(claude: boolean, codex: boolean): string {
 
 /**
  * R18.4: the sentence Copy to… ends with — who gets it, which CLIs, when.
- * One workspace: `Lyra gets deploy-notes for Claude and Codex once card
- * “Skill: copy deploy-notes from Astra” ships. Everyone who opens acme/lyra
+ * One workspace: `Lark gets deploy-notes for Claude and Codex once card
+ * “Skill: copy deploy-notes from Astra” ships. Everyone who opens acme/lark
  * gets it from then on; sessions already open keep what they have.`
  */
 export function copySentence(

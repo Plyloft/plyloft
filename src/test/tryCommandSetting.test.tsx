@@ -130,7 +130,7 @@ describe("How to start your app", () => {
   });
 
   it("a start command saved here and not published yet is marked on its row", async () => {
-    const definition = { schemaVersion: 1, name: "LYRA", board: "local", integrationBranch: "main", versionFiles: [] };
+    const definition = { schemaVersion: 1, name: "LARK", board: "local", integrationBranch: "main", versionFiles: [] };
     openSettings(tryView({ command: "npm start", shared: true }), {
       workspace_definition_get: {
         cache: { definition, branch: "main", author: "a", changedAt: null, pending: { tryCommand: "npm start" } },

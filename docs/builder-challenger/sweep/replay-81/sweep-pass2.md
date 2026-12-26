@@ -50,5 +50,5 @@ CHANGES_REQUESTED
 
 - Read-only source review only; no builds, tests, installs, or mutations performed.
 - The reported PPVP and Rust results were not independently reproduced.
-- The required LYRA/Climbr two-Mac Tier 4 walkthrough remains unperformed, as acknowledged in `docs/STATUS.md`.
+- The required two-Mac (Lark and a second project) Tier 4 walkthrough remains unperformed, as acknowledged in `docs/STATUS.md`.
 - Review covered this pass’s seven files and relevant dependencies; it does not replace pass 1’s review.

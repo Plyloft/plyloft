@@ -73,7 +73,7 @@ export function folderShown(folder: string, windows: boolean): string {
   return folder;
 }
 
-/** `~/Projects/lyra` — a project inside the projects folder, as shown. */
+/** `~/Projects/lark` — a project inside the projects folder, as shown. */
 export function inFolder(folder: string, name: string, windows: boolean): string {
   const shown = folderShown(folder, windows);
   const sep = windows && (shown.includes("\\") || shown.startsWith("%")) ? "\\" : "/";
@@ -564,7 +564,7 @@ export function updatedLine(updatedAt: string | null, now: number = Date.now()):
   return years <= 1 ? "Updated a year ago" : `Updated ${years} years ago`;
 }
 
-/** The size line of "Get “lyra”?" (`diskUsage`, KB and approximate; `0`
+/** The size line of "Get “lark”?" (`diskUsage`, KB and approximate; `0`
  *  for small non-empty repositories — emptiness is `isEmpty` only). */
 export function cloneSizeLine(repo: Pick<ProjectRepoEntry, "diskUsageKb" | "isEmpty">): string | null {
   if (repo.isEmpty === true) return "It's empty on GitHub.";

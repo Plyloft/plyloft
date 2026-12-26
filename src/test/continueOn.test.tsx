@@ -28,8 +28,8 @@ vi.mock("../components/CodexSession", () => ({ CodexSession: () => <div data-tes
 
 const ws: Workspace = {
   id: "w1",
-  name: "Lyra",
-  cwd: "/Users/someone/code/lyra",
+  name: "Lark",
+  cwd: "/Users/someone/code/lark",
   createdAt: 1,
   lastOpenedAt: 1,
   openFiles: [],
@@ -277,10 +277,10 @@ describe("a press", () => {
       continue_on_close: { ...CHECKED, conversationId: "conv-2" },
       continue_on_link: null,
       // 1.181.0: Claude goes on in its copy; the tile kept its title.
-      terminal_tile_title: { rowId: "r-copy", title: "Lyra PPC", titleSource: "first-message", cliSessionId: "conv-3", followed: true, conversationNamed: false, continued: true, account: "acct0001" },
+      terminal_tile_title: { rowId: "r-copy", title: "Lark PPC", titleSource: "first-message", cliSessionId: "conv-3", followed: true, conversationNamed: false, continued: true, account: "acct0001" },
       terminal_tile_rename: null,
     });
-    act(() => useTiles.getState().setTitleLabel(old, "Lyra PPC", "auto"));
+    act(() => useTiles.getState().setTitleLabel(old, "Lark PPC", "auto"));
     const menu = await openMenu();
     const work = within(menu).getByRole("menuitem", { name: "Continue on Work" });
     await waitFor(() => expect((work as HTMLButtonElement).disabled).toBe(false));
@@ -307,7 +307,7 @@ describe("a press", () => {
       await lookForTileTitles();
     });
     const after = tiles()[0];
-    expect([after.label, after.labelSource, after.pendingCliRename]).toEqual(["Lyra PPC", "auto", "Lyra PPC"]);
+    expect([after.label, after.labelSource, after.pendingCliRename]).toEqual(["Lark PPC", "auto", "Lark PPC"]);
     stopTileTitlesForTests();
   });
 
@@ -896,7 +896,7 @@ describe("the stores", () => {
 // tile into it and keeps its title (`terminal_sessions::refresh_title`):
 // the tile keeps its name, there and back, whoever gave it.
 describe("the name after Continue on", () => {
-  const NAME = "Filone 1 - Lyra PPC";
+  const NAME = "Filone 1 - Lark PPC";
   afterEach(() => stopTileTitlesForTests());
 
   for (const source of ["auto", "user"] as const) {

@@ -22,7 +22,7 @@ const TARGETS: CopyTargets = {
   localReason: null,
   uncommittedNote: null,
   targets: [
-    { workspaceId: "lyra", name: "Lyra", repo: "acme/lyra", target: { kind: "ready" } },
+    { workspaceId: "lark", name: "Lark", repo: "acme/lark", target: { kind: "ready" } },
     { workspaceId: "vega", name: "Vega", repo: "acme/vega", target: { kind: "replace" } },
     { workspaceId: "orion", name: "Orion", repo: "acme/orion", target: { kind: "refused", why: "Orion already has it, linked to Astra." } },
     { workspaceId: "astra2", name: "astra-2", repo: "acme/astra", target: { kind: "refused", why: "astra-2 is the same repository as Astra." } },
@@ -40,7 +40,7 @@ function card(id: string, title = "Skill: copy deploy-notes from Astra"): Kanban
 
 const MADE: CopyMade = {
   cards: [
-    { workspaceId: "lyra", name: "Lyra", card: card("lyra") },
+    { workspaceId: "lark", name: "Lark", card: card("lark") },
     { workspaceId: "vega", name: "Vega", card: card("vega") },
   ],
   refused: [],
@@ -95,29 +95,29 @@ describe("Copy to…", () => {
     const create = () => screen.getByRole("button", { name: /^Create|Making/ }) as HTMLButtonElement;
     expect(create().disabled).toBe(true);
 
-    await act(async () => fireEvent.click(box(/Lyra/)));
+    await act(async () => fireEvent.click(box(/Lark/)));
     // R5 AC 3: the sentence names who, which CLIs and when.
     expect(document.body.textContent).toContain(
-      "Lyra gets deploy-notes for Claude and Codex once card “Skill: copy deploy-notes from Astra” ships. Everyone who opens acme/lyra gets it from then on; sessions already open keep what they have.",
+      "Lark gets deploy-notes for Claude and Codex once card “Skill: copy deploy-notes from Astra” ships. Everyone who opens acme/lark gets it from then on; sessions already open keep what they have.",
     );
     await act(async () => fireEvent.click(box(/Vega/)));
-    expect(document.body.textContent).toContain("Lyra and Vega each get a card “Skill: copy deploy-notes from Astra”.");
+    expect(document.body.textContent).toContain("Lark and Vega each get a card “Skill: copy deploy-notes from Astra”.");
     expect(create().textContent).toBe("Create 2 cards");
 
     await act(async () => fireEvent.click(create()));
     await waitFor(() => expect(tauri.callsOf("skills_hub_copy_to")).toHaveLength(1));
     expect(tauri.callsOf("skills_hub_copy_to")[0]?.args).toEqual({
       from: FROM,
-      workspaceIds: ["lyra", "vega"],
+      workspaceIds: ["lark", "vega"],
       replace: ["vega"],
     });
     await waitFor(() => expect(closed).toBe(1));
     const toast = useToasts.getState().toasts[0];
     expect(toast?.title).toBe("2 cards made");
-    expect(toast?.action?.label).toBe("Open Lyra");
+    expect(toast?.action?.label).toBe("Open Lark");
     // Windows walk: only the workspaces it touched are read again.
     await waitFor(() => expect(tauri.callsOf("skills_hub_index_refresh")).toHaveLength(1));
-    expect(tauri.callsOf("skills_hub_index_refresh")[0]?.args).toMatchObject({ workspaceIds: ["lyra", "vega"] });
+    expect(tauri.callsOf("skills_hub_index_refresh")[0]?.args).toMatchObject({ workspaceIds: ["lark", "vega"] });
   });
 
   it("shows the scripts sheet first for a copy that brings a script, and copies with its OK", async () => {
@@ -125,14 +125,14 @@ describe("Copy to…", () => {
       fixtures: { skills_hub_copy_targets: TARGETS, skills_hub_copy_review: SCRIPT, skills_hub_copy_to: MADE, skills_hub_index: INDEX_VIEW, skills_hub_index_refresh: null },
     });
     await screen.findByRole("heading", { name: /Copy deploy-notes to/ });
-    await act(async () => fireEvent.click(box(/Lyra/)));
+    await act(async () => fireEvent.click(box(/Lark/)));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create 1 card" })));
     await screen.findByRole("heading", { name: /brings a script/ });
     expect(tauri.callsOf("skills_hub_copy_to")).toHaveLength(0);
-    expect(document.body.textContent).toContain("Copying puts these files in Lyra through a card, a script among them.");
+    expect(document.body.textContent).toContain("Copying puts these files in Lark through a card, a script among them.");
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "OK, copy" })));
     await waitFor(() => expect(tauri.callsOf("skills_hub_copy_to")).toHaveLength(1));
-    expect(tauri.callsOf("skills_hub_copy_to")[0]?.args).toMatchObject({ workspaceIds: ["lyra"], scriptsOk: ["s-1"] });
+    expect(tauri.callsOf("skills_hub_copy_to")[0]?.args).toMatchObject({ workspaceIds: ["lark"], scriptsOk: ["s-1"] });
   });
 
   it("says when the link stays on this Mac, and when the origin has uncommitted changes", async () => {
@@ -153,7 +153,7 @@ describe("Copy to…", () => {
   it("names every card it made and every workspace it couldn't, in one toast", () => {
     expect(createLabel(1)).toBe("Create 1 card");
     const one = madeWords({ cards: [MADE.cards[0]], refused: [{ workspaceId: "x", name: "Vega", why: "Vega isn't a git repository." }] });
-    expect(one.title).toBe("Card made in Lyra: Skill: copy deploy-notes from Astra");
+    expect(one.title).toBe("Card made in Lark: Skill: copy deploy-notes from Astra");
     expect(one.body).toContain("Not in Vega: Vega isn't a git repository.");
   });
 
@@ -165,19 +165,19 @@ describe("Copy to…", () => {
       cardTitle: "Skill: copy deploy-notes from Notes",
       localReason: "The link is kept on this Mac only: Notes has no GitHub repository a committed link could name.",
       targets: [
-        { workspaceId: "lyra", name: "Lyra", repo: null, target: { kind: "linkHere" } },
+        { workspaceId: "lark", name: "Lark", repo: null, target: { kind: "linkHere" } },
         { workspaceId: "vega", name: "Vega", repo: null, target: { kind: "ready" } },
       ],
     };
-    const made: CopyMade = { cards: [], refused: [], linked: [{ workspaceId: "lyra", name: "Lyra" }] };
+    const made: CopyMade = { cards: [], refused: [], linked: [{ workspaceId: "lark", name: "Lark" }] };
     const { tauri } = renderUi(<CopyToFlow from={FROM} onClose={() => (closed += 1)} />, {
       fixtures: { skills_hub_copy_targets: local, skills_hub_copy_review: null, skills_hub_copy_to: made, skills_hub_index: INDEX_VIEW, skills_hub_index_refresh: null },
       withToasts: true,
     });
-    await screen.findByRole("checkbox", { name: /Lyra/ });
+    await screen.findByRole("checkbox", { name: /Lark/ });
     expect(document.body.textContent).toMatch(/It is linked to Notes on this (Mac|PC) at once: no card needed\./);
-    await act(async () => fireEvent.click(box(/Lyra/)));
-    expect(document.body.textContent).toContain("Lyra is linked at once: it has this version already.");
+    await act(async () => fireEvent.click(box(/Lark/)));
+    expect(document.body.textContent).toContain("Lark is linked at once: it has this version already.");
     expect(document.body.textContent).not.toContain("once card");
     const button = screen.getByRole("button", { name: "Link it" });
     await act(async () => fireEvent.click(box(/Vega/)));
@@ -186,8 +186,8 @@ describe("Copy to…", () => {
     await act(async () => fireEvent.click(box(/Vega/)));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Link it" })));
     await waitFor(() => expect(closed).toBe(1));
-    expect(tauri.callsOf("skills_hub_copy_to")[0]?.args).toMatchObject({ workspaceIds: ["lyra"] });
-    expect(useToasts.getState().toasts[0]?.title).toBe("Linked in Lyra");
+    expect(tauri.callsOf("skills_hub_copy_to")[0]?.args).toMatchObject({ workspaceIds: ["lark"] });
+    expect(useToasts.getState().toasts[0]?.title).toBe("Linked in Lark");
   });
 
   it("Esc closes the scripts sheet first, then the picker, wherever the keyboard is", async () => {
@@ -195,8 +195,8 @@ describe("Copy to…", () => {
     renderUi(<CopyToFlow from={FROM} onClose={() => (closed += 1)} />, {
       fixtures: { skills_hub_copy_targets: TARGETS, skills_hub_copy_review: SCRIPT, skills_hub_copy_to: MADE, skills_hub_index: INDEX_VIEW, skills_hub_index_refresh: null },
     });
-    await screen.findByRole("checkbox", { name: /Lyra/ });
-    await act(async () => fireEvent.click(box(/Lyra/)));
+    await screen.findByRole("checkbox", { name: /Lark/ });
+    await act(async () => fireEvent.click(box(/Lark/)));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create 1 card" })));
     await screen.findByRole("heading", { name: /brings a script/ });
     (document.activeElement as HTMLElement | null)?.blur();
@@ -215,15 +215,15 @@ describe("Copy to…", () => {
     // The heading is there before the list: wait for the list itself.
     await screen.findByRole("checkbox", { name: /Vega/ });
     await act(async () => fireEvent.click(box(/Vega/)));
-    await act(async () => fireEvent.click(box(/Lyra/)));
-    expect(document.body.textContent).toContain("Vega and Lyra each get a card");
+    await act(async () => fireEvent.click(box(/Lark/)));
+    expect(document.body.textContent).toContain("Vega and Lark each get a card");
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create 2 cards" })));
     await waitFor(() => expect(tauri.callsOf("skills_hub_copy_to")).toHaveLength(1));
-    expect(tauri.callsOf("skills_hub_copy_to")[0]?.args).toMatchObject({ workspaceIds: ["vega", "lyra"] });
-    const made: CopyMade = { cards: [{ workspaceId: "vega", name: "Vega", card: card("vega") }, { workspaceId: "lyra", name: "Lyra", card: card("lyra") }], refused: [] };
-    expect(cardToOpen(made, (id) => id === "lyra")?.name).toBe("Lyra");
+    expect(tauri.callsOf("skills_hub_copy_to")[0]?.args).toMatchObject({ workspaceIds: ["vega", "lark"] });
+    const made: CopyMade = { cards: [{ workspaceId: "vega", name: "Vega", card: card("vega") }, { workspaceId: "lark", name: "Lark", card: card("lark") }], refused: [] };
+    expect(cardToOpen(made, (id) => id === "lark")?.name).toBe("Lark");
     expect(cardToOpen(made, () => false)?.name).toBe("Vega");
-    expect(madeWords(made).body).toBe("Vega, Lyra each have a card to ship.");
+    expect(madeWords(made).body).toBe("Vega, Lark each have a card to ship.");
   });
 
   it("tells two workspaces of one name apart by their path (Windows walk)", async () => {

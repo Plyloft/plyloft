@@ -61,7 +61,7 @@ describe("Show your running app lists the running Try sessions first (Try it TI-
   it("the project's, then the cards' by title, before the plain strip; one opens the strip on its address", async () => {
     quiet();
     useWorkspaces.setState({
-      workspaces: [{ id: WS, name: "lyra", cwd: "/p", createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null }],
+      workspaces: [{ id: WS, name: "lark", cwd: "/p", createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null }],
       activeId: WS,
     });
     const card = (id: string, title: string) => ({ id, workspaceId: WS, title, columnId: "complete", createdAt: 1, updatedAt: 1 }) as KanbanCard;
@@ -84,7 +84,7 @@ describe("Show your running app lists the running Try sessions first (Try it TI-
       "Go to file…⌘P",
       "New file",
       "New folder",
-      "Preview lyra · localhost:5173",
+      "Preview lark · localhost:5173",
       "Preview Banner · localhost:41010",
       "Preview Dark mode · localhost:41000",
       "Show your running app",

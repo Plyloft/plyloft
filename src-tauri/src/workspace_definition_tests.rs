@@ -250,8 +250,8 @@ const PLY_LEGACY: &str = r##"{
 /// 1.173.0 (B1): the app at the root, the site in its folder.
 const TWO_AREAS: &str = r#"[
     { "id": "app", "name": "App", "path": "/", "targetBranch": "staging" },
-    { "id": "site", "name": "Site", "path": "lyrappc-astro/", "targetBranch": "main",
-      "versionFiles": [{ "path": "lyrappc-astro/package.json", "kind": "package_json" }] }
+    { "id": "site", "name": "Site", "path": "lark-astro/", "targetBranch": "main",
+      "versionFiles": [{ "path": "lark-astro/package.json", "kind": "package_json" }] }
   ]"#;
 
 /// [`PLY_DEFINITION`] with `areas` set to `areas` (JSON).
@@ -312,16 +312,16 @@ fn schema_round_trips_every_field() {
             crate::areas::AreaDef {
                 id: "site".into(),
                 name: "Site".into(),
-                path: "lyrappc-astro".into(),
+                path: "lark-astro".into(),
                 target_branch: Some("main".into()),
                 version_files: Some(vec![VersionFileEntry {
-                    path: "lyrappc-astro/package.json".into(),
+                    path: "lark-astro/package.json".into(),
                     kind: VersionFileKind::PackageJson,
                     variable_name: None,
                 }]),
                 tag_prefix: Some("site-".into()),
                 label: Some("area:site".into()),
-                look_at: Some("https://www.lyrappc.com".into()),
+                look_at: Some("https://www.lark.example".into()),
                 release_kind: Some("push_only".to_string()),
                 extra: BTreeMap::new(),
             },
@@ -712,7 +712,7 @@ fn a_mac_with_a_v1_config_and_no_definition_loads_unchanged() {
     let before_disk = std::fs::read(dir.join("config.json")).unwrap();
     let before = fx.configs.get(&fx.ws_id).unwrap();
 
-    let repo = FakeRepo::new(); // LYRA: no workspace.json, no legacy file
+    let repo = FakeRepo::new(); // LARK: no workspace.json, no legacy file
     let report = fx.refresh(&repo);
     assert!(!report.has_definition);
     assert!(report.changes.is_empty());
@@ -3150,7 +3150,7 @@ fn a_cache_written_before_changed_at_still_loads() {
     std::fs::write(
         &path,
         br#"{ "schemaVersion": 1,
-              "definition": { "schemaVersion": 1, "name": "LYRA", "board": "local" },
+              "definition": { "schemaVersion": 1, "name": "LARK", "board": "local" },
               "source": "repo", "branch": "staging", "commit": "c1",
               "author": "MatteoB-adv", "refreshedAt": 1700000000000,
               "unreadable": null, "pending": {}, "pendingState": null }"#,
@@ -3160,7 +3160,7 @@ fn a_cache_written_before_changed_at_still_loads() {
     assert_eq!(cache.changed_at, None, "an old cache simply doesn't know");
     assert_eq!(cache.author.as_deref(), Some("MatteoB-adv"));
     assert_eq!(cache.branch.as_deref(), Some("staging"));
-    assert_eq!(cache.definition.map(|d| d.name), Some("LYRA".to_string()));
+    assert_eq!(cache.definition.map(|d| d.name), Some("LARK".to_string()));
 
     // And a cache written today round-trips the new field.
     let mut written = DefinitionCache::empty();
@@ -3179,7 +3179,7 @@ fn a_refresh_records_when_the_definition_last_changed() {
     repo.put(
         "main",
         DEFINITION_PATH,
-        r#"{ "schemaVersion": 1, "name": "LYRA", "board": "local" }"#,
+        r#"{ "schemaVersion": 1, "name": "LARK", "board": "local" }"#,
         "MatteoB-adv",
         "c1",
     );
@@ -4533,7 +4533,7 @@ fn b1_areas_travel_with_the_definition() {
     // What B3/B4 read: the site's branch and files, the app's branch.
     let site = crate::project_config::config_for(&fx.configs, &fx.ws_id, Some("site")).unwrap();
     assert_eq!(site.config().unwrap().target_branch, "main");
-    assert_eq!(site.config().unwrap().version_files[0].path, "lyrappc-astro/package.json");
+    assert_eq!(site.config().unwrap().version_files[0].path, "lark-astro/package.json");
     assert_eq!(site.tag_prefix(), Some("site-"));
     let app = crate::project_config::config_for(&fx.configs, &fx.ws_id, Some("app")).unwrap();
     assert_eq!((app.config().unwrap().target_branch.as_str(), app.tag_prefix()), ("staging", Some("")));
@@ -4542,18 +4542,18 @@ fn b1_areas_travel_with_the_definition() {
     // The site's address, edited in Settings: applied and queued.
     let base = to_map(&get_view(&fx.stores(), &repo, &fx.ws_id).unwrap().effective.unwrap());
     let mut draft = base.clone();
-    draft["areas"][1]["lookAt"] = Value::from("https://www.lyrappc.com");
+    draft["areas"][1]["lookAt"] = Value::from("https://www.lark.example");
     save_changes(&fx.stores(), &repo, &fx.ws_id, base, draft).unwrap();
     let stored = crate::areas::load(&fx.configs, &fx.ws_id);
-    assert_eq!(stored[1].look_at.as_deref(), Some("https://www.lyrappc.com"));
+    assert_eq!(stored[1].look_at.as_deref(), Some("https://www.lark.example"));
     let queued = &fx.queue().fields["areas"];
-    assert_eq!(queued.value[1]["lookAt"], "https://www.lyrappc.com");
+    assert_eq!(queued.value[1]["lookAt"], "https://www.lark.example");
     let cache = fx.cache().unwrap();
     let fields: BTreeMap<String, Value> =
         [("areas".to_string(), queued.value.clone())].into_iter().collect();
     let text = file_text(cache.definition.as_ref().unwrap(), None, &fields, "main");
     let written = parse_definition(text.as_bytes()).unwrap().areas.unwrap();
-    assert_eq!(written.valid().unwrap()[1].look_at.as_deref(), Some("https://www.lyrappc.com"));
+    assert_eq!(written.valid().unwrap()[1].look_at.as_deref(), Some("https://www.lark.example"));
 
     // Another Mac takes the repository's areas; a changed area's toast
     // knows what was there before; removing them all removes the key.
@@ -5268,7 +5268,7 @@ fn branch_choices_name_this_computer_s_branches_without_an_origin() {
 #[test]
 fn an_integration_branch_git_refuses_makes_the_definition_unusable() {
     let with = |branch: &str| {
-        let text = serde_json::json!({ "schemaVersion": 1, "name": "LYRA", "integrationBranch": branch }).to_string();
+        let text = serde_json::json!({ "schemaVersion": 1, "name": "LARK", "integrationBranch": branch }).to_string();
         parse_definition(text.as_bytes())
     };
     for good in ["main", "staging", "release/1.x", "feature/a-b_c", "user@work", ""] {
@@ -5286,7 +5286,7 @@ fn an_integration_branch_git_refuses_makes_the_definition_unusable() {
         assert_eq!(refused.summary(), "unreadable");
     }
     // No branch named at all is still none.
-    assert!(parse_definition(br#"{"schemaVersion":1,"name":"LYRA"}"#).unwrap().integration_branch.is_none());
+    assert!(parse_definition(br#"{"schemaVersion":1,"name":"LARK"}"#).unwrap().integration_branch.is_none());
 }
 
 /// SC-10: a cache that doesn't parse is kept aside before the next refresh
@@ -5359,10 +5359,10 @@ fn an_unreadable_cache_gets_its_pending_edits_back_from_the_queue() {
 /// `.atelier/workspace.json` as 1.174.5 writes it, every field set.
 const WRITTEN_BY_1_174_5: &str = r##"{
   "schemaVersion": 1,
-  "name": "LYRA",
+  "name": "LARK",
   "accentColor": "#7c3aed",
   "board": "githubIssues",
-  "githubOwnerRepo": "o/lyra",
+  "githubOwnerRepo": "o/lark",
   "integrationBranch": "staging",
   "versionFiles": [
     {
@@ -5488,7 +5488,7 @@ fn c6_a_change_to_a_file_1_174_5_wrote_is_the_text_1_174_5_would_write() {
     let def = parse_definition(WRITTEN_BY_1_174_5.as_bytes()).unwrap();
     for fields in [
         BTreeMap::from([("accentColor".to_string(), Value::from("#0ea5e9"))]),
-        BTreeMap::from([("accentColor".to_string(), Value::Null), ("name".to_string(), Value::from("Lyra"))]),
+        BTreeMap::from([("accentColor".to_string(), Value::Null), ("name".to_string(), Value::from("Lark"))]),
         BTreeMap::from([(
             "versionFiles".to_string(),
             serde_json::json!([{ "path": "package.json", "kind": "package_json" }, { "path": "Cargo.toml", "kind": "cargo_toml" }]),
@@ -5583,11 +5583,11 @@ fn c6_a_list_this_computer_changes_keeps_the_keys_of_the_entries_it_left_alone()
 #[test]
 fn c6_a_hand_written_file_keeps_its_own_writing_where_nothing_changes() {
     // No `args`, a null, a value of the wrong type the types read as unset.
-    let written = "{\n  \"name\": \"LYRA\",\n  \"board\": \"local\",\n  \"tryCommand\": 5,\n  \"accentColor\": null,\n  \"verifyPipeline\": [{ \"kind\": \"slash_command\", \"name\": \"ppvp\" }]\n}\n";
+    let written = "{\n  \"name\": \"LARK\",\n  \"board\": \"local\",\n  \"tryCommand\": 5,\n  \"accentColor\": null,\n  \"verifyPipeline\": [{ \"kind\": \"slash_command\", \"name\": \"ppvp\" }]\n}\n";
     let def = parse_definition(written.as_bytes()).unwrap();
-    let fields = BTreeMap::from([("name".to_string(), Value::from("Lyra"))]);
+    let fields = BTreeMap::from([("name".to_string(), Value::from("Lark"))]);
     let value: Value = serde_json::from_str(&file_text(&def, Some(written.as_bytes()), &fields, "main")).unwrap();
-    assert_eq!(value["name"], "Lyra");
+    assert_eq!(value["name"], "Lark");
     assert_eq!(value["tryCommand"], 5, "a later Plyloft's value of another type stays");
     assert_eq!(value["verifyPipeline"], serde_json::json!([{ "kind": "slash_command", "name": "ppvp" }]));
     // Setting the field writes this computer's value over it.
@@ -7911,11 +7911,11 @@ fn the_branch_read_names_an_origin_that_isnt_on_github() {
     };
     git(&["init", "-q"]);
     assert_eq!(origin_host_elsewhere(dir.path()), None, "no origin");
-    git(&["remote", "add", "origin", "git@gitlab.com:acme/lyra.git"]);
+    git(&["remote", "add", "origin", "git@gitlab.com:acme/lark.git"]);
     assert_eq!(origin_host_elsewhere(dir.path()).as_deref(), Some("gitlab.com"));
-    git(&["remote", "set-url", "origin", "https://github.com/acme/lyra.git"]);
+    git(&["remote", "set-url", "origin", "https://github.com/acme/lark.git"]);
     assert_eq!(origin_host_elsewhere(dir.path()), None, "GitHub: the GitHub words");
     // A local path: the generic sentence, never "from this computer".
-    git(&["remote", "set-url", "origin", "/srv/git/lyra.git"]);
+    git(&["remote", "set-url", "origin", "/srv/git/lark.git"]);
     assert_eq!(origin_host_elsewhere(dir.path()), None, "a local path");
 }

@@ -279,7 +279,7 @@ fn a_card_with_the_old_slot_released_field_still_loads() {
 #[test]
 fn the_inbox_asks_what_the_review_asks() {
     let words = |c: &KanbanCard| {
-        crate::inbox::derive_card_events("Lyra", std::slice::from_ref(c), 0)
+        crate::inbox::derive_card_events("Lark", std::slice::from_ref(c), 0)
             .into_iter()
             .map(|e| e.detail.unwrap_or_default())
             .collect::<Vec<_>>()
@@ -877,7 +877,7 @@ mod app_flow {
         let config_tmp = tempfile::tempdir().unwrap();
         let config = config_tmp.path().to_path_buf();
         let workspaces = WorkspaceStore::new(config.clone()).unwrap();
-        let ws = workspaces.create("Lyra".into(), repos.clone.to_string_lossy().into_owned()).unwrap().id;
+        let ws = workspaces.create("Lark".into(), repos.clone.to_string_lossy().into_owned()).unwrap().id;
         let app = mock_builder()
             .manage(workspaces)
             .manage(KanbanStore::new(config.clone()).unwrap())

@@ -28,9 +28,9 @@ vi.mock("../components/OutcomeScreen", () => ({
 }));
 
 const NOT_SET_UP =
-  "Lyra isn't set up for Plyloft's builds yet, so Plyloft doesn't know which branch to work from. Nothing was started. Open Settings › This repository › Build and release and press Re-detect, then start the card again.";
+  "Lark isn't set up for Plyloft's builds yet, so Plyloft doesn't know which branch to work from. Nothing was started. Open Settings › This repository › Build and release and press Re-detect, then start the card again.";
 const READ_ONLY =
-  "Lyra isn't set up for Plyloft's builds yet, so Plyloft doesn't know which branch to work from. Nothing was started. Its settings are shared and this account can't write to the repository: someone with write access has to press Re-detect in Settings › This repository › Build and release and publish; then start the card again.";
+  "Lark isn't set up for Plyloft's builds yet, so Plyloft doesn't know which branch to work from. Nothing was started. Its settings are shared and this account can't write to the repository: someone with write access has to press Re-detect in Settings › This repository › Build and release and publish; then start the card again.";
 
 const proposal = (over: Partial<SetupConfigView> = {}): SetupConfigView => ({
   state: "proposal",
@@ -107,7 +107,7 @@ describe("Start build in a repository with no config", () => {
     expect(saved).toHaveLength(1);
     expect(saved[0].args.workspaceId).toBe(BOARD_WS);
     expect((saved[0].args.config as ProjectConfig).targetBranch).toBe("trunk");
-    await waitFor(() => expect(toasts().textContent).toContain("“Lyra” is set up for builds"));
+    await waitFor(() => expect(toasts().textContent).toContain("“Lark” is set up for builds"));
     expect(toasts().textContent).toContain(
       "Plyloft builds from trunk. Change it in Settings › Cards › Shipping.",
     );
@@ -149,7 +149,7 @@ describe("Start build in a repository with no config", () => {
     expect(startButton().textContent).not.toContain("Setting up…");
     expect(startButton().disabled).toBe(true);
     act(() => started({}));
-    await waitFor(() => expect(toasts().textContent).toContain("“Lyra” is set up for builds"));
+    await waitFor(() => expect(toasts().textContent).toContain("“Lark” is set up for builds"));
     observer.disconnect();
     // Never an enabled Start build in between: not after the refusal, not
     // after the set-up, not before the retry's start.
@@ -329,7 +329,7 @@ describe("a card moved to In progress in a repository with no config", () => {
     expect(stub.callsOf("worktree_env_proposal")).toHaveLength(2);
     expect(advances).toBe(1);
     expect(useKanban.getState().byWorkspace[BOARD_WS].cards[0].columnId).toBe("in_progress");
-    expect(toasts().textContent).toContain("“Lyra” is set up for builds");
+    expect(toasts().textContent).toContain("“Lark” is set up for builds");
   });
 });
 

@@ -281,7 +281,7 @@ export type GoLiveReading = { kind: "reading" } | { kind: "read"; map: DeployMap
 
 /**
  * The section's one line: the addresses that go online and when Railway was
- * read ("www.lyrappc.com and app.lyrappc.com · read from Railway 3 min
+ * read ("www.lark.example and app.lark.example · read from Railway 3 min
  * ago"), else the GitHub checks' files, else the calm line.
  */
 export function goLiveSummary(reading: GoLiveReading, now: number): string {

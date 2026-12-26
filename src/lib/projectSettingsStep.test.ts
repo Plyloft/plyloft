@@ -57,7 +57,7 @@ const view = (over: Partial<SetupConfigView> = {}): SetupConfigView => ({
 
 // ── Title and the plain words ───────────────────────────────────────────
 
-assert.equal(projectSettingsTitle("lyra"), "How Plyloft builds “lyra”");
+assert.equal(projectSettingsTitle("lark"), "How Plyloft builds “lark”");
 assert.equal(projectSettingsTitle(null), "How Plyloft builds your project");
 assert.equal(joinWords([]), "");
 assert.equal(joinWords(["a"]), "a");
@@ -151,30 +151,30 @@ assert.deepEqual(detailLines(config()), [
 
 // ── Each reading's screen ───────────────────────────────────────────────
 
-assert.deepEqual(stepScreen(view(), "lyra"), { kind: "confirm", lede: LEDE_PROPOSAL });
-assert.equal(stepScreen(view({ state: "existing" }), "lyra").kind, "existing");
-assert.deepEqual(stepScreen(view({ state: "shared", readOnly: true }), "lyra"), {
+assert.deepEqual(stepScreen(view(), "lark"), { kind: "confirm", lede: LEDE_PROPOSAL });
+assert.equal(stepScreen(view({ state: "existing" }), "lark").kind, "existing");
+assert.deepEqual(stepScreen(view({ state: "shared", readOnly: true }), "lark"), {
   kind: "shared",
   lede: LEDE_SHARED,
   waiting: false,
 });
 assert.equal(LEDE_SHARED, "This project's settings come from its repository.");
-assert.deepEqual(stepScreen(view({ state: "shared", config: null }), "lyra"), {
+assert.deepEqual(stepScreen(view({ state: "shared", config: null }), "lark"), {
   kind: "shared",
   lede: LEDE_SHARED,
   waiting: true,
 });
-const detachedAsk = stepScreen(view({ state: "needsBranch", head: "detached", headBranch: null }), "lyra");
+const detachedAsk = stepScreen(view({ state: "needsBranch", head: "detached", headBranch: null }), "lark");
 assert.equal(detachedAsk.kind, "ask");
-assert.equal(detachedAsk.kind === "ask" && detachedAsk.headline, "“lyra” isn't on a branch right now.");
+assert.equal(detachedAsk.kind === "ask" && detachedAsk.headline, "“lark” isn't on a branch right now.");
 assert.equal(
   detachedAsk.kind === "ask" && detachedAsk.sentence,
   "Cards start from a branch and are merged back into it. Which one?",
 );
-const unbornAsk = stepScreen(view({ state: "needsBranch", head: "unborn", headBranch: "main" }), "lyra");
-assert.equal(unbornAsk.kind === "ask" && unbornAsk.headline, "“lyra” is on main, which has no saved version yet.");
-assert.equal(stepScreen(view({ state: "noCommit", config: null }), "lyra").kind, "fixFirst");
-assert.equal(stepScreen(view({ state: "notRepo", config: null }), "lyra").kind, "fixFirst");
+const unbornAsk = stepScreen(view({ state: "needsBranch", head: "unborn", headBranch: "main" }), "lark");
+assert.equal(unbornAsk.kind === "ask" && unbornAsk.headline, "“lark” is on main, which has no saved version yet.");
+assert.equal(stepScreen(view({ state: "noCommit", config: null }), "lark").kind, "fixFirst");
+assert.equal(stepScreen(view({ state: "notRepo", config: null }), "lark").kind, "fixFirst");
 
 // ── The Change form ─────────────────────────────────────────────────────
 
@@ -227,9 +227,9 @@ assert.equal(CHANGE_MORE, "More settings are in Settings › Cards › Building 
 
 // ── The checklist row ───────────────────────────────────────────────────
 
-assert.equal(checklistHint("lyra", false), "“lyra” isn't set up for builds yet");
-assert.equal(checklistHint("lyra", true), "“lyra” is set up for builds");
-assert.equal(checklistHint("lyra", null), undefined);
+assert.equal(checklistHint("lark", false), "“lark” isn't set up for builds yet");
+assert.equal(checklistHint("lark", true), "“lark” is set up for builds");
+assert.equal(checklistHint("lark", null), undefined);
 assert.equal(checklistHint(null, null), "Add a project first");
 
 console.log("projectSettingsStep: ok");
@@ -247,7 +247,7 @@ console.log("projectSettingsStep: ok");
 }
 // Challenger P3: a detached HEAD with no local branch isn't "no saved version".
 {
-  const s = stepScreen({ state: "noCommit", head: "detached" } as unknown as SetupConfigView, "lyra");
+  const s = stepScreen({ state: "noCommit", head: "detached" } as unknown as SetupConfigView, "lark");
   assert.ok(s.kind === "fixFirst" && s.sentence.includes("isn't on a branch"));
 }
 

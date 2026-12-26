@@ -141,7 +141,7 @@ export function copyBranch(view: AreasView | null | undefined, areaId: string | 
   return null;
 }
 
-/** "lyra · Site" for a card of an area, where the picker shows; else the
+/** "lark · Site" for a card of an area, where the picker shows; else the
  *  workspace's name alone. */
 export function withAreaName(
   workspaceName: string,
@@ -217,7 +217,7 @@ function productParts(p: DiscoveredProduct): { kind: string; where: string } {
 export type NoticePart = { text: string; strong?: boolean };
 
 /** Scene 1's first line in pieces: "This repository seems to hold two
- *  products: **the app** (the root) and **a site** (lyrappc-astro/)." */
+ *  products: **the app** (the root) and **a site** (lark-astro/)." */
 export function discoveryTitleParts(discovery: AreaDiscovery): NoticePart[] {
   const n = discovery.products.length;
   const parts: NoticePart[] = [{ text: `This repository seems to hold ${COUNT[n] ?? String(n)} products: ` }];
@@ -232,7 +232,7 @@ export function discoveryTitleParts(discovery: AreaDiscovery): NoticePart[] {
 
 
 /** Scene 1: "This repository seems to hold two products: the app (the root)
- *  and a site (lyrappc-astro/). Areas keep them apart: …". */
+ *  and a site (lark-astro/). Areas keep them apart: …". */
 export function discoveryWords(discovery: AreaDiscovery): string {
   return discoveryLines(discovery).join(" ");
 }

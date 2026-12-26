@@ -18,7 +18,7 @@ beforeEach(() => tauri().fixture("branch_cleanup_pending", []));
 function tileThatAsks(): string {
   let id = "";
   act(() => {
-    const t = useTiles.getState().addClaudeTile(BOARD_WS, "/Users/someone/code/lyra", { args: [] });
+    const t = useTiles.getState().addClaudeTile(BOARD_WS, "/Users/someone/code/lark", { args: [] });
     id = t.id;
     useTiles.setState((s) => ({
       byWorkspace: {

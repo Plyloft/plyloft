@@ -57,7 +57,7 @@ impl World {
 
     /// A project on this computer with `commits` commits on `main`.
     fn project(&self, commits: usize) -> PathBuf {
-        let dir = self.root.join("lyra");
+        let dir = self.root.join("lark");
         fs::create_dir_all(&dir).unwrap();
         self.git(&dir, &["init", "-q", "-b", "main"]);
         for i in 0..commits {
@@ -128,16 +128,16 @@ fn f3_creates_the_private_repository_and_sends_the_branch_cards_go_to() {
     let dir = w.project(3);
     let tools = w.tools(Some(w.gh()));
     let preview = preview(&tools, &dir, "main").unwrap();
-    assert_eq!((preview.branch.as_str(), preview.commits, preview.name.as_str()), ("main", 3, "lyra"));
+    assert_eq!((preview.branch.as_str(), preview.commits, preview.name.as_str()), ("main", 3, "lark"));
     assert!(w.gh_log().is_empty(), "the preview asks GitHub nothing");
 
-    let (outcome, progress) = press(&w, &tools, &dir, "lyra", "main");
-    assert_eq!(outcome, Outcome::Done { repo: "octocat/lyra".into(), branch: "main".into() });
+    let (outcome, progress) = press(&w, &tools, &dir, "lark", "main");
+    assert_eq!(outcome, Outcome::Done { repo: "octocat/lark".into(), branch: "main".into() });
     assert_eq!(progress.len(), 1);
-    assert_eq!((progress[0].repo.as_str(), progress[0].commits), ("octocat/lyra", 3));
+    assert_eq!((progress[0].repo.as_str(), progress[0].commits), ("octocat/lark", 3));
     // The account's own login, private, origin set, never `--push`.
     let log = w.gh_log();
-    assert_eq!(log, vec!["repo create octocat/lyra --private --source . --remote origin".to_string()]);
+    assert_eq!(log, vec!["repo create octocat/lark --private --source . --remote origin".to_string()]);
     // The branch is on origin, with the same commit; -u tracks it.
     assert_eq!(w.origin_branches(), "refs/heads/main");
     assert_eq!(w.git(&w.origin(), &["rev-parse", "main"]), w.git(&dir, &["rev-parse", "main"]));
@@ -151,8 +151,8 @@ fn f3_a_taken_name_creates_nothing_and_sends_nothing() {
     let dir = w.project(1);
     fs::write(w.root.join("taken"), "").unwrap();
     let tools = w.tools(Some(w.gh()));
-    let (outcome, progress) = press(&w, &tools, &dir, "lyra", "main");
-    assert_eq!(outcome, Outcome::NameTaken { name: "lyra".into() });
+    let (outcome, progress) = press(&w, &tools, &dir, "lark", "main");
+    assert_eq!(outcome, Outcome::NameTaken { name: "lark".into() });
     assert!(progress.is_empty());
     assert!(w.origin_branches().is_empty());
     let mut remote = w.tools(None).git_in(&dir);
@@ -178,9 +178,9 @@ fn f3_a_file_over_githubs_limit_stops_it_before_anything_is_created() {
     // GitHub refuses it in the push (its own words): the repository was
     // created and is empty, and that is said.
     w.hook("echo 'remote: error: GH001: Large files detected. You may want to try Git Large File Storage.' >&2\nexit 1");
-    let (outcome, _) = press(&w, &tools, &dir, "lyra", "main");
+    let (outcome, _) = press(&w, &tools, &dir, "lark", "main");
     let Outcome::NotSent { repo, branch, words, .. } = outcome else { panic!("expected not sent, got {outcome:?}") };
-    assert_eq!((repo.as_str(), branch.as_str()), ("octocat/lyra", "main"));
+    assert_eq!((repo.as_str(), branch.as_str()), ("octocat/lark", "main"));
     assert!(words.contains("GH001"), "{words}");
     assert!(w.origin_branches().is_empty(), "created and empty");
 }
@@ -199,10 +199,10 @@ fn f3_stop_while_sending_leaves_the_repository_empty_and_says_stopped() {
         stop(&id)
     });
     let started = std::time::Instant::now();
-    let (outcome, _) = press(&w, &tools, &dir, "lyra", "main");
+    let (outcome, _) = press(&w, &tools, &dir, "lark", "main");
     assert!(stopper.join().unwrap() >= 1, "Stop found the push");
     assert!(started.elapsed() < Duration::from_secs(20), "it didn't wait for the hook");
-    assert_eq!(outcome, Outcome::Stopped { repo: "octocat/lyra".into(), branch: "main".into() });
+    assert_eq!(outcome, Outcome::Stopped { repo: "octocat/lark".into(), branch: "main".into() });
     assert!(w.origin_branches().is_empty());
 
     // Send it again: only into a repository without the branch.
@@ -225,7 +225,7 @@ fn f3_the_branch_cards_go_to_is_sent_whatever_branch_is_checked_out() {
     w.git(&dir, &["add", "-A"]);
     w.git(&dir, &["commit", "-q", "-m", "work in progress"]);
     let tools = w.tools(Some(w.gh()));
-    let (outcome, _) = press(&w, &tools, &dir, "lyra", "main");
+    let (outcome, _) = press(&w, &tools, &dir, "lark", "main");
     assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
     assert_eq!(w.origin_branches(), "refs/heads/main", "only main");
 }
@@ -238,7 +238,7 @@ fn f3_a_project_that_already_has_an_origin_is_refused_and_nothing_is_asked_of_gi
     w.git(&dir, &["remote", "add", "origin", "https://example.com/x.git"]);
     let tools = w.tools(Some(w.gh()));
     assert!(preview(&tools, &dir, "main").is_err());
-    let (outcome, _) = press(&w, &tools, &dir, "lyra", "main");
+    let (outcome, _) = press(&w, &tools, &dir, "lark", "main");
     assert!(matches!(outcome, Outcome::NotCreated { .. }), "{outcome:?}");
     assert!(w.gh_log().is_empty());
     // A name GitHub wouldn't take, and a branch with nothing: refused too.
@@ -246,7 +246,7 @@ fn f3_a_project_that_already_has_an_origin_is_refused_and_nothing_is_asked_of_gi
     let dir = w.project(1);
     let tools = w.tools(Some(w.gh()));
     assert!(matches!(press(&w, &tools, &dir, "my/repo", "main").0, Outcome::NotCreated { .. }));
-    assert!(matches!(press(&w, &tools, &dir, "lyra", "release").0, Outcome::NotCreated { .. }));
+    assert!(matches!(press(&w, &tools, &dir, "lark", "release").0, Outcome::NotCreated { .. }));
     assert!(w.gh_log().is_empty());
 }
 
@@ -268,7 +268,7 @@ fn r13_cards_shipped_here_before_the_project_went_on_github_are_on_github_after(
     let tools = w.tools(Some(w.gh()));
     // Before: no origin, nothing is on GitHub.
     assert!(sent_already(&tools, &dir, &[shipped_here.clone()]).is_empty());
-    let (outcome, _) = press(&w, &tools, &dir, "lyra", "main");
+    let (outcome, _) = press(&w, &tools, &dir, "lark", "main");
     assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
     // After: the earlier local ship went with main.
     assert_eq!(sent_already(&tools, &dir, &[shipped_here.clone()]), vec![shipped_here.clone()]);
@@ -300,13 +300,13 @@ fn f3_send_it_again_sends_nothing_to_a_repository_plyloft_didnt_make_here() {
     assert_eq!(refused, Outcome::NotCreated { words: SEND_AGAIN_ELSEWHERE.into(), large: None, sign_in: false });
     assert!(w.git(&elsewhere, &["for-each-ref", "--format=%(refname)", "refs/heads"]).is_empty(), "nothing sent there");
     // Created for another project: still not this project's.
-    created().insert("ws-third".into(), ("octocat/lyra".into(), w.origin().to_string_lossy().into_owned()));
+    created().insert("ws-third".into(), ("octocat/lark".into(), w.origin().to_string_lossy().into_owned()));
     assert!(matches!(send_again(&tools, &dir, None, "main", &mut |_| {}, "ws-other"), Outcome::NotCreated { .. }));
     // A GitHub address: the same login/name only, whatever its case.
-    created().insert("ws-gh".into(), ("Octocat/Lyra".into(), "https://github.com/Octocat/Lyra.git".into()));
-    assert!(is_created_origin("ws-gh", "git@github.com:octocat/lyra.git"));
+    created().insert("ws-gh".into(), ("Octocat/Lark".into(), "https://github.com/Octocat/Lark.git".into()));
+    assert!(is_created_origin("ws-gh", "git@github.com:octocat/lark.git"));
     assert!(!is_created_origin("ws-gh", "https://github.com/octocat/other.git"));
-    assert!(!is_created_origin("ws-none", "https://github.com/octocat/lyra.git"));
+    assert!(!is_created_origin("ws-none", "https://github.com/octocat/lark.git"));
 }
 
 /// Round 2 (review): Stop on one project's send doesn't stop another's.
@@ -322,8 +322,8 @@ fn f3_stop_on_one_project_leaves_another_projects_send_alone() {
         stop("ws-another-project")
     });
     // Its own project id: tests run side by side, each its own project.
-    let outcome = create_and_send(&tools, &dir, "octocat", Some("octocat"), "lyra", "main", None, &mut |_| {}, "ws-f3-keeps-sending");
+    let outcome = create_and_send(&tools, &dir, "octocat", Some("octocat"), "lark", "main", None, &mut |_| {}, "ws-f3-keeps-sending");
     assert_eq!(stopper.join().unwrap(), 0, "nothing of that project was sending");
-    assert_eq!(outcome, Outcome::Done { repo: "octocat/lyra".into(), branch: "main".into() }, "this project's send went on");
+    assert_eq!(outcome, Outcome::Done { repo: "octocat/lark".into(), branch: "main".into() }, "this project's send went on");
     assert_eq!(w.origin_branches(), "refs/heads/main");
 }

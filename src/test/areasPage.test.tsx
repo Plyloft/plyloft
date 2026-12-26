@@ -32,10 +32,10 @@ const APP: AreaDef = { id: "app", name: "App", path: "" };
 const SITE: AreaDef = {
   id: "site",
   name: "Site",
-  path: "lyrappc-astro",
+  path: "lark-astro",
   targetBranch: "main",
-  versionFiles: [{ path: "lyrappc-astro/package.json", kind: "package_json" }],
-  lookAt: "https://www.lyrappc.com",
+  versionFiles: [{ path: "lark-astro/package.json", kind: "package_json" }],
+  lookAt: "https://www.lark.example",
 };
 
 function resolved(a: AreaDef, index: number): ResolvedArea {
@@ -86,7 +86,7 @@ function open(
     wrap?: (page: ReactNode) => ReactNode;
   } = {},
 ) {
-  const definition = { schemaVersion: 1, name: "LYRA", board: "local", integrationBranch: "staging", versionFiles: [], areas };
+  const definition = { schemaVersion: 1, name: "LARK", board: "local", integrationBranch: "staging", versionFiles: [], areas };
   const definitionView = {
     cache: { definition, branch: "staging", author: "Matteo", changedAt: null, pending: {} },
     effective: definition,
@@ -196,7 +196,7 @@ describe("Settings › Areas", () => {
   it("lists one row per area, and Edit… opens its sub-page", async () => {
     open([APP, SITE]);
     expect(await screen.findByText("whole project · cards go to staging · no release tagged yet; its tags will start with v")).toBeTruthy();
-    expect(screen.getByText("lyrappc-astro/ · cards go to main · no release tagged yet; its tags will start with site-v · www.lyrappc.com")).toBeTruthy();
+    expect(screen.getByText("lark-astro/ · cards go to main · no release tagged yet; its tags will start with site-v · www.lark.example")).toBeTruthy();
     expect(screen.queryByRole("textbox")).toBeNull();
     await waitFor(() => expect(document.body.textContent).toContain("last changed by Matteo"));
     expect(screen.getByRole("button", { name: "Add an area" }).className).not.toContain("cbtn--quiet");
@@ -205,11 +205,11 @@ describe("Settings › Areas", () => {
     expect(document.querySelector('.ux-row[data-kind="procedure"]')).toBeNull();
     await editArea("Site");
     expect(document.querySelector(".ux-page-title")?.textContent).toBe("Site");
-    expect(document.body.textContent).toContain("lyrappc-astro/ · one of 2 areas");
-    expect((await textbox("Site: Folder")).value).toBe("lyrappc-astro");
+    expect(document.body.textContent).toContain("lark-astro/ · one of 2 areas");
+    expect((await textbox("Site: Folder")).value).toBe("lark-astro");
     expect((screen.getByRole("combobox", { name: "Site: Cards go to" }) as HTMLSelectElement).value).toBe("main");
-    expect((await textbox("Site: Version files")).value).toBe("lyrappc-astro/package.json");
-    expect((await textbox("Site: Where to look at it")).value).toBe("https://www.lyrappc.com");
+    expect((await textbox("Site: Version files")).value).toBe("lark-astro/package.json");
+    expect((await textbox("Site: Where to look at it")).value).toBe("https://www.lark.example");
     // A local board: no Board label.
     expect(screen.queryByRole("textbox", { name: "Site: Board label" })).toBeNull();
     // G2 walk: no kind of its own — what Shipping says, follow included.
@@ -262,7 +262,7 @@ describe("Settings › Areas", () => {
     expect(r.tauri.callsOf("areas_releases")).toHaveLength(1);
     // Changing the files in the draft: the version read no longer applies.
     const files = await textbox("Site: Version files");
-    fireEvent.change(files, { target: { value: "lyrappc-astro/other.json" } });
+    fireEvent.change(files, { target: { value: "lark-astro/other.json" } });
     fireEvent.blur(files);
     await waitFor(() => expect(document.body.textContent).not.toContain("Now 3.0.1."));
     expect(r.tauri.callsOf("areas_releases")).toHaveLength(1);
@@ -297,7 +297,7 @@ describe("Settings › Areas", () => {
     const draft = r.tauri.callsOf("workspace_definition_save")[0].args.draft as { areas: AreaDef[] };
     expect(draft.areas.map((a) => [a.id, a.tagPrefix, a.path, a.label])).toEqual([
       ["app", "", "", undefined],
-      ["site", "site-", "lyrappc-astro", undefined],
+      ["site", "site-", "lark-astro", undefined],
       ["docs-site", "docs-site-", "docs", "area:docs-site"],
     ]);
   });
@@ -321,18 +321,18 @@ describe("Settings › Areas", () => {
     const discovery: AreaDiscovery = {
       products: [
         { path: "", kind: "app" },
-        { path: "lyrappc-astro", kind: "site" },
+        { path: "lark-astro", kind: "site" },
       ],
       suggestion: [
         { id: "app", name: "App", path: "", label: "area:app", tagPrefix: "" },
         {
           id: "site",
           name: "Site",
-          path: "lyrappc-astro",
+          path: "lark-astro",
           label: "area:site",
           tagPrefix: "site-",
-          versionFiles: [{ path: "lyrappc-astro/package.json", kind: "package_json" }],
-          lookAt: "https://www.lyrappc.com",
+          versionFiles: [{ path: "lark-astro/package.json", kind: "package_json" }],
+          lookAt: "https://www.lark.example",
         },
       ],
       notice: true,
@@ -340,10 +340,10 @@ describe("Settings › Areas", () => {
     open(null, { discover: discovery });
     expect(await screen.findByText(/This project ships as one product/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Suggest areas from this project" }));
-    expect(await screen.findByText("lyrappc-astro/ · cards go to staging · no release tagged yet; its tags will start with site-v · www.lyrappc.com")).toBeTruthy();
+    expect(await screen.findByText("lark-astro/ · cards go to staging · no release tagged yet; its tags will start with site-v · www.lark.example")).toBeTruthy();
     await editArea("Site");
-    expect((await textbox("Site: Folder")).value).toBe("lyrappc-astro");
-    expect((await textbox("Site: Where to look at it")).value).toBe("https://www.lyrappc.com");
+    expect((await textbox("Site: Folder")).value).toBe("lark-astro");
+    expect((await textbox("Site: Where to look at it")).value).toBe("https://www.lark.example");
     backToAreas();
     await editArea("App");
     expect((await textbox("App: Name")).value).toBe("App");
@@ -353,11 +353,11 @@ describe("Settings › Areas", () => {
     const discovery: AreaDiscovery = {
       products: [
         { path: "", kind: "app" },
-        { path: "lyrappc-astro", kind: "site" },
+        { path: "lark-astro", kind: "site" },
       ],
       suggestion: [
         { id: "app", name: "App", path: "", label: "area:app", tagPrefix: "" },
-        { id: "site", name: "Site", path: "lyrappc-astro", label: "area:site", tagPrefix: "site-" },
+        { id: "site", name: "Site", path: "lark-astro", label: "area:site", tagPrefix: "site-" },
       ],
       notice: true,
     };
@@ -372,11 +372,11 @@ describe("Settings › Areas", () => {
     const discovery: AreaDiscovery = {
       products: [
         { path: "", kind: "app" },
-        { path: "lyrappc-astro", kind: "site" },
+        { path: "lark-astro", kind: "site" },
       ],
       suggestion: [
         { id: "app", name: "App", path: "", label: "area:app", tagPrefix: "" },
-        { id: "site", name: "Site", path: "lyrappc-astro", label: "area:site", tagPrefix: "site-" },
+        { id: "site", name: "Site", path: "lark-astro", label: "area:site", tagPrefix: "site-" },
       ],
       notice: true,
     };
@@ -388,7 +388,7 @@ describe("Settings › Areas", () => {
     const draft = r.tauri.callsOf("workspace_definition_save")[0].args.draft as { areas: AreaDef[] };
     expect(draft.areas.map((a) => [a.id, a.name, a.path, a.tagPrefix])).toEqual([
       ["app", "Product", "", ""],
-      ["site", "Site", "lyrappc-astro", "site-"],
+      ["site", "Site", "lark-astro", "site-"],
     ]);
   });
 
@@ -505,7 +505,7 @@ describe("Settings › Areas", () => {
     await waitFor(() => expect(document.body.textContent).toContain("Changing it needs write access"));
     expect(screen.queryByRole("button", { name: "Add an area" })).toBeNull();
     await editArea("Site");
-    await screen.findByText("lyrappc-astro/");
+    await screen.findByText("lark-astro/");
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("button", { name: "Add an area" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Remove/ })).toBeNull();
@@ -608,7 +608,7 @@ describe("Settings › Areas", () => {
     await act(async () => {});
     expect(screen.queryByText(/Kept on this Mac/)).toBeNull();
     expect(screen.queryByRole("region", { name: "Changes not saved yet" })).toBeNull();
-    await act(async () => land({ githubRepo: "o/lyra", hasDefinition: false, action: { kind: "ask" } }));
+    await act(async () => land({ githubRepo: "o/lark", hasDefinition: false, action: { kind: "ask" } }));
     expect((await screen.findByRole("region", { name: "Changes not saved yet" })).textContent).toContain(
       "stays on this Mac until you share this project's setup",
     );
@@ -677,7 +677,7 @@ describe("Settings › Areas", () => {
   it("where sharing is possible: the line says until you share, and Share it… brings the Share", async () => {
     open(null, {
       areasView: { ...view([APP, SITE]), shared: false, keptHere: true },
-      adoption: () => ({ githubRepo: "o/lyra", hasDefinition: false, action: { kind: "ask" } }),
+      adoption: () => ({ githubRepo: "o/lark", hasDefinition: false, action: { kind: "ask" } }),
     });
     await screen.findByText(/Kept on this Mac until you share this project's setup\./);
     fireEvent.click(screen.getByRole("button", { name: "Share it…" }));

@@ -358,7 +358,7 @@ function pvFor(
     level: "guided",
     workMode: "solo",
     plan: null,
-    workspaces: { loaded: true, list: [{ id: WS, name: "lyra" }] },
+    workspaces: { loaded: true, list: [{ id: WS, name: "lark" }] },
     activeWorkspaceId: WS,
     mode: "board",
     overlays: { allSkills: false, shipBatch: false, settings: false },
@@ -489,16 +489,16 @@ describe("F4: the permissions question under That's the loop", () => {
 
 // ── TU-5 walk: the tour follows the active workspace until it has a card ─
 // A record from a tour begun in Vega names Vega but no card; the user is in
-// Lyra now (Setup's new project). B3 must count, look and read there.
+// Lark now (Setup's new project). B3 must count, look and read there.
 
 const VEGA = { ...boardWorkspace, id: "ws-vega", name: "Vega", cwd: "/Users/someone/code/vega" };
 
-function seedTwo(tutorial: TutorialProgress | null, cards: { lyra?: KanbanCard[]; vega?: KanbanCard[] } = {}) {
+function seedTwo(tutorial: TutorialProgress | null, cards: { lark?: KanbanCard[]; vega?: KanbanCard[] } = {}) {
   act(() => {
     useWorkspaces.setState({ workspaces: [boardWorkspace, VEGA], activeId: BOARD_WS, loaded: true });
     useKanban.setState({
       byWorkspace: {
-        [BOARD_WS]: { cards: cards.lyra ?? [], loaded: true },
+        [BOARD_WS]: { cards: cards.lark ?? [], loaded: true },
         [VEGA.id]: { cards: cards.vega ?? [], loaded: true },
       },
     });

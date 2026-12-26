@@ -36,7 +36,7 @@ const card = (cardId: string) => ({ kind: "card" as const, workspaceId: "b", car
 function seedWaitingTile(kind: Tile["kind"] = "codex"): Tile {
   const t0 = Date.now() - 600_000;
   const tile: Tile = {
-    id: "t1", workspaceId: "b", kind, ptyId: "p1", label: "Lyra PPC", cwd: "/tmp",
+    id: "t1", workspaceId: "b", kind, ptyId: "p1", label: "Lark PPC", cwd: "/tmp",
     startedAt: t0, status: "running", pendingClose: false, expanded: false,
     cliSessionId: "conversation-1", codexTurnSeen: kind === "codex", account: kind === "claude" ? "secondary" : undefined,
     readiness: { lastOutputAt: t0 + 120_000, matcherIdle: true, leftReadyAt: t0 + 60_000 },
@@ -46,7 +46,7 @@ function seedWaitingTile(kind: Tile["kind"] = "codex"): Tile {
   return tile;
 }
 
-const offer = () => useToasts.getState().toasts.find((t) => t.title === "From the notification: Lyra PPC");
+const offer = () => useToasts.getState().toasts.find((t) => t.title === "From the notification: Lark PPC");
 
 async function notifyWaitingTile(kind: Tile["kind"] = "codex") {
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
@@ -97,9 +97,9 @@ describe("notifications from the window", () => {
     // Only the last step, with nothing on top, moves to the tile's workspace
     // (`workspace_set_active`); the steps behind Settings and a sheet don't.
     tauri().allowUnhandled();
-    const tile = { kind: "tile" as const, workspaceId: "b", tileId: "t1", name: "Lyra PPC", identity: tileNotifyIdentity(seedWaitingTile()) };
+    const tile = { kind: "tile" as const, workspaceId: "b", tileId: "t1", name: "Lark PPC", identity: tileNotifyIdentity(seedWaitingTile()) };
     const expanded = () => useTiles.getState().byWorkspace.b?.expandedTileId ?? null;
-    const offered = () => useToasts.getState().toasts.some((t) => t.title === "From the notification: Lyra PPC");
+    const offered = () => useToasts.getState().toasts.some((t) => t.title === "From the notification: Lark PPC");
     act(() => {
       useToasts.setState({ toasts: [] });
       useUi.getState().setSettingsOverlayOpen(true);
@@ -287,7 +287,7 @@ describe("notifications from the window", () => {
       const tile = await notifyWaitingTile();
       if (queued) useToasts.getState().push({ kind: "warn", title: "A different message" });
       act(() => onWindowFront(Date.now() + 60_000));
-      const offers = () => [...useToasts.getState().toasts, ...useToasts.getState().queue].filter((t) => t.title === "From the notification: Lyra PPC");
+      const offers = () => [...useToasts.getState().toasts, ...useToasts.getState().queue].filter((t) => t.title === "From the notification: Lark PPC");
       expect(offers()).toHaveLength(1);
       const action = offers()[0].action!;
       useTiles.getState().markCodexScreen(tile.ptyId!, false, true);

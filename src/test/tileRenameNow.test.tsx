@@ -315,9 +315,9 @@ describe("a member's tile name reaches the CLI", () => {
   // Review S2-1: an automatic name is a conversation's first words; no
   // control character in it reaches the PTY as a key.
   it("types a name without its control characters, and nothing when none is left", async () => {
-    const view = await renamedOn("run the tests", true, "\u001b[31mLyra\u001b[0m\u0003 PPC\u007f");
-    await waitFor(() => expect(typed(view)).toEqual(["/rename Lyra PPC", "\r"]), { timeout: 2000 });
-    await waitFor(() => expect(view.tauri.callsOf("terminal_tile_name_passed").map((c) => c.args)).toEqual([{ ptyId: "pty-1", name: "Lyra PPC" }]));
+    const view = await renamedOn("run the tests", true, "\u001b[31mLark\u001b[0m\u0003 PPC\u007f");
+    await waitFor(() => expect(typed(view)).toEqual(["/rename Lark PPC", "\r"]), { timeout: 2000 });
+    await waitFor(() => expect(view.tauri.callsOf("terminal_tile_name_passed").map((c) => c.args)).toEqual([{ ptyId: "pty-1", name: "Lark PPC" }]));
   });
 
   it("types nothing for a name made only of control characters", async () => {

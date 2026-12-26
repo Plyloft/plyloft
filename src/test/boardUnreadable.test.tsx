@@ -23,7 +23,7 @@ const lastToast = () => useToasts.getState().toasts.slice(-1)[0];
 
 beforeEach(() => {
   useKanban.setState({ byWorkspace: {} });
-  useWorkspaces.setState({ workspaces: [{ id: WS, name: "Lyra", cwd: "/tmp/lyra", kanbanSyncMode: "local" } as never] });
+  useWorkspaces.setState({ workspaces: [{ id: WS, name: "Lark", cwd: "/tmp/lark", kanbanSyncMode: "local" } as never] });
 });
 
 describe("an unreadable board", () => {
@@ -31,7 +31,7 @@ describe("an unreadable board", () => {
     tauri().fixture("kanban_load", [card]);
     tauri().fixture("board_unreadable_notice", { restored: true, keptAs: KEPT });
     await useKanban.getState().loadFromDisk(WS);
-    await waitFor(() => expect(lastToast()?.title).toBe("The board of Lyra couldn't be read"));
+    await waitFor(() => expect(lastToast()?.title).toBe("The board of Lark couldn't be read"));
     const toast = lastToast();
     expect(toast?.kind).toBe("error");
     expect(toast?.body).toBe(
@@ -57,7 +57,7 @@ describe("an unreadable board", () => {
     tauri().fixture("kanban_load", [card]);
     tauri().fixture("board_unreadable_notice", { restored: true, keptAs: KEPT, autoMergeOff: 2 });
     await useKanban.getState().loadFromDisk(WS);
-    await waitFor(() => expect(lastToast()?.title).toBe("The board of Lyra couldn't be read"));
+    await waitFor(() => expect(lastToast()?.title).toBe("The board of Lark couldn't be read"));
     expect(lastToast()?.details).toBe(
       `The file that couldn't be read is kept as ${KEPT}.\nMerge when checks pass was turned off on 2 cards: turn it on again where you want it.`,
     );
@@ -65,7 +65,7 @@ describe("an unreadable board", () => {
       "Merge when checks pass was turned off on 1 card: turn it on again where you want it.",
     );
     expect([autoMergeOffLine(0), autoMergeOffLine(undefined)]).toEqual([null, null]);
-    expect(boardUnreadableToast("Lyra", { restored: true, keptAs: KEPT, autoMergeOff: 0 }).details).toBe(
+    expect(boardUnreadableToast("Lark", { restored: true, keptAs: KEPT, autoMergeOff: 0 }).details).toBe(
       `The file that couldn't be read is kept as ${KEPT}.`,
     );
   });
@@ -109,19 +109,19 @@ describe("an unreadable board", () => {
     tauri().fixture("kanban_load", [card]);
     tauri().fixture("board_unreadable_notice", { restored: true, keptAs: KEPT });
     await useKanban.getState().loadFromDisk(WS);
-    await waitFor(() => expect(lastToast()?.title).toBe("The board of Lyra couldn't be read"));
+    await waitFor(() => expect(lastToast()?.title).toBe("The board of Lark couldn't be read"));
     const later = pushToast({ kind: "error", title: "The Board wasn't brought up to date", body: "Later news." });
     expect(useToasts.getState().toasts[0]?.id).toBe(later);
-    expect(useToasts.getState().queue.map((t) => t.title)).toEqual(["The board of Lyra couldn't be read"]);
+    expect(useToasts.getState().queue.map((t) => t.title)).toEqual(["The board of Lark couldn't be read"]);
     useToasts.getState().dismiss(later);
-    expect(lastToast()?.title).toBe("The board of Lyra couldn't be read");
+    expect(lastToast()?.title).toBe("The board of Lark couldn't be read");
   });
 
   it("with no copy to open, says the board started empty, and where the file is", async () => {
     tauri().fixture("kanban_load", []);
     tauri().fixture("board_unreadable_notice", { restored: false, keptAs: KEPT });
     await useKanban.getState().loadFromDisk(WS);
-    await waitFor(() => expect(lastToast()?.title).toBe("The board of Lyra couldn't be read"));
+    await waitFor(() => expect(lastToast()?.title).toBe("The board of Lark couldn't be read"));
     expect(lastToast()?.body).toBe("Plyloft started an empty board.");
     expect(lastToast()?.details).toBe(`The file that couldn't be read is kept as ${KEPT}.`);
     expect(useKanban.getState().byWorkspace[WS]).toMatchObject({ cards: [], loaded: true });
@@ -150,14 +150,14 @@ describe("an unreadable board", () => {
   // GitHub at once, and nothing of it is sent there before that read.
   it("opened from its copy on a GitHub Issues board is read from GitHub at once", async () => {
     useWorkspaces.setState({
-      workspaces: [{ id: WS, name: "Lyra", cwd: "/tmp/lyra", kanbanSyncMode: "githubIssues" } as never],
+      workspaces: [{ id: WS, name: "Lark", cwd: "/tmp/lark", kanbanSyncMode: "githubIssues" } as never],
     });
     tauri().fixture("kanban_load", [card]);
     tauri().fixture("board_unreadable_notice", { restored: true, keptAs: KEPT });
     tauri().fixture("kanban_github_refresh", { created: 0, patched: 0, missing: [] });
     await useKanban.getState().loadFromDisk(WS);
     await waitFor(() => expect(tauri().callsOf("kanban_github_refresh")).toHaveLength(1));
-    expect(lastToast()?.title).toBe("The board of Lyra couldn't be read");
+    expect(lastToast()?.title).toBe("The board of Lark couldn't be read");
   });
 
   // C17: a board a newer Plyloft saved is refused by `kanban_load`
@@ -170,7 +170,7 @@ describe("an unreadable board", () => {
     });
     await useKanban.getState().loadFromDisk(WS, true);
     const toast = lastToast();
-    expect(toast?.title).toBe("The board of Lyra couldn't be read");
+    expect(toast?.title).toBe("The board of Lark couldn't be read");
     // 1.176.2 (E1): a refusal already in words is the body; nothing raw to hide.
     expect(toast?.body).toBe(NEWER);
     expect(useKanban.getState().byWorkspace[WS]).toMatchObject({ cards: [], loaded: true });

@@ -7,10 +7,10 @@ import { useKanban } from "../store/kanbanStore";
 import { useUi } from "../store/uiStore";
 import { act, nextFrame, renderUi, screen, tauri, within } from "./render";
 
-const lyra: Workspace = {
+const lark: Workspace = {
   id: "l",
-  name: "Lyra",
-  cwd: "/Users/someone/code/lyra",
+  name: "Lark",
+  cwd: "/Users/someone/code/lark",
   createdAt: 1,
   lastOpenedAt: 1,
   openFiles: [],
@@ -21,7 +21,7 @@ async function renderPalette() {
   tauri().allowUnhandled();
   tauri().fixture("fs_list_files_recursive", { paths: [], truncated: false });
   act(() => {
-    useWorkspaces.setState({ workspaces: [lyra], activeId: "l" });
+    useWorkspaces.setState({ workspaces: [lark], activeId: "l" });
     useKanban.setState({
       byWorkspace: {
         l: {

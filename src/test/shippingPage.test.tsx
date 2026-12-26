@@ -39,7 +39,7 @@ const config: ProjectConfig = {
 };
 
 const APP: AreaDef = { id: "app", name: "App", path: "", targetBranch: "staging" };
-const SITE: AreaDef = { id: "site", name: "Site", path: "lyrappc-astro", targetBranch: "main", releaseKind: "push_only" };
+const SITE: AreaDef = { id: "site", name: "Site", path: "lark-astro", targetBranch: "main", releaseKind: "push_only" };
 
 function resolved(a: AreaDef, index: number): ResolvedArea {
   return {
@@ -74,7 +74,7 @@ function areasView(areas: AreaDef[], extra: Partial<AreasView> = {}): AreasView 
 }
 
 const nothingMap: DeployMap = {
-  repo: "acme/lyra",
+  repo: "acme/lark",
   railway: { state: "noCli", project: null, services: [], message: null, readAt: null },
   workflows: [],
 };
@@ -85,7 +85,7 @@ function seed(extra: Record<string, unknown> = {}, cards: unknown[] = []) {
     useAccount.setState({ gates: null });
     useWorkspaces.setState({
       workspaces: [
-        { id: WS, name: "lyra", cwd: "/r", createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null, ...extra },
+        { id: WS, name: "lark", cwd: "/r", createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null, ...extra },
       ],
       activeId: WS,
     });
@@ -120,7 +120,7 @@ function open(opts: {
   const shared = opts.shared ?? true;
   const definition = {
     schemaVersion: 1,
-    name: "LYRA",
+    name: "LARK",
     board: "local",
     integrationBranch: "main",
     versionFiles: [],
@@ -244,7 +244,7 @@ describe("Settings › Shipping › in the order things happen (1.174.0, DS2)", 
   it("1.175.0 F3: a project only on this Mac offers Put it on GitHub… beside How Ship it ships", async () => {
     open({
       offersPr: false,
-      preview: () => ({ branch: "main", commits: 42, unsavedFiles: 0, name: "lyra" }),
+      preview: () => ({ branch: "main", commits: 42, unsavedFiles: 0, name: "lark" }),
       github: () => ({ accounts: [{ login: "octocat", active: true, state: "signed-in", scopes: null }] }),
     });
     await waitFor(() =>
@@ -271,14 +271,14 @@ describe("Settings › Shipping › in the order things happen (1.174.0, DS2)", 
     });
     await waitFor(() => expect(screen.getByText(/this project isn't online/)).toBeTruthy());
     online = true;
-    act(() => putDone(WS, "octocat/lyra"));
+    act(() => putDone(WS, "octocat/lark"));
     await waitFor(() => expect(screen.queryByText(/this project isn't online/)).toBeNull());
   });
 
   it("1.175.0 F3: GitHub not connected, the press is Connect GitHub first", async () => {
     open({
       offersPr: false,
-      preview: () => ({ branch: "main", commits: 42, unsavedFiles: 0, name: "lyra" }),
+      preview: () => ({ branch: "main", commits: 42, unsavedFiles: 0, name: "lark" }),
       github: () => ({ accounts: [] }),
     });
     expect(await screen.findByRole("button", { name: "Connect GitHub first" })).toBeTruthy();
@@ -337,7 +337,7 @@ describe("Settings › Shipping › in the order things happen (1.174.0, DS2)", 
 
     // Giulia publishes `release`; this computer's read applies it.
     const moved = {
-      schemaVersion: 1, name: "LYRA", board: "local", integrationBranch: "release", versionFiles: [], installScript: null, areas: null, releaseKind: null,
+      schemaVersion: 1, name: "LARK", board: "local", integrationBranch: "release", versionFiles: [], installScript: null, areas: null, releaseKind: null,
     };
     tauri.fixture("workspace_definition_get", {
       cache: { definition: moved, branch: "main", author: "example-teammate", changedAt: Math.floor(Date.now() / 1000) - 240, pending: {} },
@@ -366,8 +366,8 @@ describe("Settings › Shipping › in the order things happen (1.174.0, DS2)", 
   it("C4: a publish git couldn't sign in for says so, with Open GitHub setup, never offline", async () => {
     const { user, tauri } = open({ pending: { integrationBranch: "staging" } });
     tauri.fixture("workspace_definition_get", {
-      cache: { definition: { schemaVersion: 1, name: "LYRA", board: "local", integrationBranch: "main", versionFiles: [], installScript: null, areas: null, releaseKind: null }, source: "repo", branch: "main", author: "Matteo", changedAt: null, pending: { integrationBranch: "staging" } },
-      effective: { schemaVersion: 1, name: "LYRA", board: "local", integrationBranch: "staging", versionFiles: [], installScript: null, areas: null, releaseKind: null },
+      cache: { definition: { schemaVersion: 1, name: "LARK", board: "local", integrationBranch: "main", versionFiles: [], installScript: null, areas: null, releaseKind: null }, source: "repo", branch: "main", author: "Matteo", changedAt: null, pending: { integrationBranch: "staging" } },
+      effective: { schemaVersion: 1, name: "LARK", board: "local", integrationBranch: "staging", versionFiles: [], installScript: null, areas: null, releaseKind: null },
       defaultBranch: "main",
       queue: {
         createDefinition: false,
@@ -636,18 +636,18 @@ describe("Settings › Shipping › Releases, not chosen (1.174.0, A1)", () => {
 describe("Settings › Shipping › How this goes live", () => {
   it("says the addresses in one line and opens D2's sheet", async () => {
     const map: DeployMap = {
-      repo: "acme/lyra",
+      repo: "acme/lark",
       railway: {
         state: "ok",
-        project: "lyra",
+        project: "lark",
         message: null,
         readAt: Date.now() - 3 * 60_000,
         services: [
           {
             name: "site",
-            rootDirectory: "lyrappc-astro",
+            rootDirectory: "lark-astro",
             branch: "main",
-            domains: ["www.lyrappc.com"],
+            domains: ["www.lark.example"],
             watchPatterns: [],
             thisRepository: true,
           },
@@ -655,7 +655,7 @@ describe("Settings › Shipping › How this goes live", () => {
             name: "app",
             rootDirectory: null,
             branch: "main",
-            domains: ["app.lyrappc.com"],
+            domains: ["app.lark.example"],
             watchPatterns: [],
             thisRepository: true,
           },
@@ -665,7 +665,7 @@ describe("Settings › Shipping › How this goes live", () => {
     };
     const { user } = open({ map });
     expect(
-      await screen.findByText("www.lyrappc.com and app.lyrappc.com · read from Railway 3 min ago"),
+      await screen.findByText("www.lark.example and app.lark.example · read from Railway 3 min ago"),
     ).toBeTruthy();
     // G2 Windows walk (tidy tables): Open sits in a row's action column, the
     // page's button size; the head keeps only the title and the mark.
@@ -708,9 +708,9 @@ describe("General's Where the cards live (DS5 round 1, scene 8)", () => {
   }
 
   it("a GitHub Issues board this Mac chose: one Board row with Move the board back, marked not shared yet", async () => {
-    board({ kanbanSyncMode: "githubIssues", githubOwnerRepo: "MatteoB-adv/lyra" });
+    board({ kanbanSyncMode: "githubIssues", githubOwnerRepo: "MatteoB-adv/lark" });
     expect(
-      await screen.findByText("On GitHub Issues · MatteoB-adv/lyra. Everyone who opens this project sees the same cards."),
+      await screen.findByText("On GitHub Issues · MatteoB-adv/lark. Everyone who opens this project sees the same cards."),
     ).toBeTruthy();
     expect(within(section()).getByRole("button", { name: "Move the board back to this Mac" })).toBeTruthy();
     expect(within(section()).getAllByRole("group")[0].querySelectorAll(".ux-row")).toHaveLength(1);
@@ -723,7 +723,7 @@ describe("General's Where the cards live (DS5 round 1, scene 8)", () => {
   });
 
   it("a board the repository sets is shared with the project", async () => {
-    board({ kanbanSyncMode: "githubIssues", githubOwnerRepo: "acme/lyra" }, { setByRepository: true });
+    board({ kanbanSyncMode: "githubIssues", githubOwnerRepo: "acme/lark" }, { setByRepository: true });
     await screen.findByText("This repository sets its board, so it is the same for everyone who opens it.");
     expect(within(section()).getByText("shared with the project")).toBeTruthy();
   });
@@ -780,7 +780,7 @@ describe("General's Where the cards live (DS5 round 1, scene 8)", () => {
   });
 
   it("Choose a repository, then Cancel, keeps a Name being typed", async () => {
-    let renamed = "lyra";
+    let renamed = "lark";
     seed();
     act(() => useAccount.setState({ gates: { teamAllowed: true } as never }));
     const r = renderUi(
@@ -806,12 +806,12 @@ describe("General's Where the cards live (DS5 round 1, scene 8)", () => {
     r.tauri.allowUnhandled();
     const name = (await screen.findByRole("textbox", { name: "Name" })) as HTMLInputElement;
     await r.user.clear(name);
-    await r.user.type(name, "Lyra web");
+    await r.user.type(name, "Lark web");
     await r.user.click(screen.getByRole("button", { name: "Choose a repository" }));
     await r.user.click(await screen.findByRole("button", { name: "Cancel" }));
     // The rename, its read-back and the workspaces' refresh are still in the queue.
     await waitFor(() =>
-      expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Lyra web"),
+      expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Lark web"),
     );
     act(() => useAccount.setState({ gates: null }));
   });
@@ -830,7 +830,7 @@ describe("Each page's shared Re-detect drafts only its own rows (DS2 round 1)", 
     installScript: "scripts/install.sh",
     verifyPipeline: [{ kind: "script", path: "scripts/verify.sh" }],
   } as unknown as ProjectConfig;
-  const definition = { schemaVersion: 1, name: "LYRA", board: "local", integrationBranch: "main", versionFiles: [] };
+  const definition = { schemaVersion: 1, name: "LARK", board: "local", integrationBranch: "main", versionFiles: [] };
   const shared = {
     workspace_definition_get: {
       cache: { definition, branch: "main", author: "Matteo", changedAt: null, pending: {} },
@@ -922,7 +922,7 @@ describe("The old places hold only their own rows (1.174.0, DS2)", () => {
 
   it("Building and checking on a shared project: its project sections are shared, Review stays here, no Reset", async () => {
     seed();
-    const definition = { schemaVersion: 1, name: "LYRA", board: "local", integrationBranch: "main", versionFiles: [] };
+    const definition = { schemaVersion: 1, name: "LARK", board: "local", integrationBranch: "main", versionFiles: [] };
     const r = renderUi(<RepositoryBuildRelease workspaceId={WS} />, {
       fixtures: {
         workspace_definition_get: {
@@ -948,7 +948,7 @@ describe("The old places hold only their own rows (1.174.0, DS2)", () => {
   });
 
   it("Cards' copies: no Pull requests or Card branches sections", async () => {
-    seed({ githubOwnerRepo: "acme/lyra" });
+    seed({ githubOwnerRepo: "acme/lark" });
     const r = renderUi(<WorktreesPage scope="repository" workspaceId={WS} />, {
       fixtures: { worktree_list: () => [], worktree_kept_list: () => [], local_branch_status: () => null },
     });

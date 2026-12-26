@@ -163,7 +163,7 @@ will install the dependencies itself. First runs get slower.`). Then a closed
 `Back`, `Publish to staging`.
 
 **Read-only.** Status line with an empty dot: `You can read this page.
-Changing it needs write access to MatteoB-adv/lyra-jun-2025. Ask
+Changing it needs write access to MatteoB-adv/lark-web-2025. Ask
 MatteoB-adv.` Selects and toggles become plain text (`staging`, `None`, `On`),
 chevrons disappear, `Re-detect` is text at 45 % opacity with the hint `Needs
 write access — the result would have to be published.` Under the last group:
@@ -279,7 +279,7 @@ team library` · `On this Mac` · `Comes with Plyloft`. 50 rows each, then
 `Show all · 12 more`.
 
 **Row** (64 px, one line of hint, ellipsis): mono name, chips — outline scope
-chip `Repository · lyra` / `Team · acme` / `This Mac` / `Plyloft`, the lit CLI
+chip `Repository · lark` / `Team · acme` / `This Mac` / `Plyloft`, the lit CLI
 chips, `3 updates` on a team row, `Linked · update available` on a linked copy
 — and a `›`. Hint: the description's first sentence, then what applies, `·`
 between: `Linked to the team library · update available`, `Its scripts wait
@@ -299,7 +299,7 @@ the description as lede, a status line of the row's notes. Properties:
 update available`), `Folder` (mono). Strong button `Open in its workspace` (a
 library skill: `Open in the Library`). Section `Used in` (`5 workspaces`; a
 Plyloft skill `every session Plyloft starts`) with one row per copy:
-`lyra (linked · update available)`, `site (same name, differs)`, `ops (same
+`lark (linked · update available)`, `site (same name, differs)`, `ops (same
 content, not linked)`, the row itself `acme-web (here)`; hint its repository.
 None: `Only here.` / `No repository on this Mac has it.`
 
@@ -315,25 +315,25 @@ team skill, this Mac's own; never a Plyloft skill — that is Personalize). It
 opens a flow over the page: eyebrow `Copy to…`, title `Copy deploy-notes to…`,
 lede `From astra. Each workspace gets a linked copy through its own card, so
 you see the change before it ships.` A check list of every other workspace
-(`lyra · acme/lyra`), each with its note: `Doesn't have it yet.` · `Has the
+(`lark · acme/lark`), each with its note: `Doesn't have it yet.` · `Has the
 same deploy-notes, not linked. Its card only links it to astra.` · `Has a
 different deploy-notes. Its card would replace it and link it.` · refused and
-off with the reason (`lyra already has it, linked to astra.`, `astra-2 is the
+off with the reason (`lark already has it, linked to astra.`, `astra-2 is the
 same repository as astra.`, `… isn't a git repository …`, `… already on its
-way …`). Under it a status line: **What reaches where.** `lyra gets
+way …`). Under it a status line: **What reaches where.** `lark gets
 deploy-notes for Claude and Codex once card “Skill: copy deploy-notes from
-astra” ships. Everyone who opens acme/lyra gets it from then on; sessions
+astra” ships. Everyone who opens acme/lark gets it from then on; sessions
 already open keep what they have.` (two or more: `… each get a card …`), plus
 `The link is kept on this Mac only: …` when it is. Buttons `Cancel` /
 `Create 2 cards`. A copy that brings a script shows the scripts sheet first
-(`Copy`, `OK, copy`). One toast: `2 cards made` with `Open lyra`. A linked
+(`Copy`, `OK, copy`). One toast: `2 cards made` with `Open lark`. A linked
 row's chip reads `Linked · up to date`, or `Linked on this Mac · …`; Used in
 names a copy's origin `astra (where it was copied from)`. *(Challenger)* A
 workspace that already has exactly the copy, when the link is kept on this
 Mac only, reads `Has the same scratch, not linked. It is linked to notes on
-this Mac at once: no card needed.`; picked, the status line says `lyra is
+this Mac at once: no card needed.`; picked, the status line says `lark is
 linked at once: it has this version already.`, the button reads `Link it`
-(or `Create N cards` for the others) and the toast `Linked in lyra`. Esc
+(or `Create N cards` for the others) and the toast `Linked in lark`. Esc
 closes the scripts sheet back to the picker, then the picker back to where it
 was opened, wherever the keyboard is; the picker takes the keyboard when it
 opens (Tab goes on to its list).
@@ -401,7 +401,7 @@ library`; its rows are the group `In My library` (scope chip `My library`).
   same words refuse it (`… Nothing was published.`).
 - **Rows** (team and My library): `Path too long for Windows · sessions on
   this PC don't get it` in the hint line where this computer's snapshots leave
-  it out. A My library row's Used in joins its linked copies: `lyra (linked ·
+  it out. A My library row's Used in joins its linked copies: `lark (linked ·
   up to date)`.
 - **A skill's hub page.** A row of this Mac or of a repository: `Add to My
   library` (Pro mark); with none yet, `Create My library to add it`. When the
@@ -485,7 +485,7 @@ line 20, line numbers, added lines with the `+` mark and the
 treatment of Compare is used.* Actions: `Approve and publish` (primary) ·
 `Dismiss` · `Publishing reaches everyone who opens this repo.` The same
 proposal elsewhere: in the Inbox `A skill wants to change — deploy` / `After
-card #88 · LYRA - Jun 2025`; in the card's Ship step `One skill change is
+card #88 · LARK - Web 2025`; in the card's Ship step `One skill change is
 waiting — deploy · Review`. Both carry an accent dot and open this page.
 
 Rules fixed with the owner: the **Challenger** writes the proposal (a short
@@ -614,7 +614,7 @@ sidebar, for everyone who opens it.` — four 26 px circles (violet, cyan, magen
 sunset), the selected one ringed **and named beside it** (`Violet`) so the
 choice does not rest on seeing the colour; `Board` — `Where the cards come
 from. Set when the workspace was opened; changing it would orphan every card.`
-— value `GitHub Issues · MatteoB-adv/lyra-jun-2025`, no control.
+— value `GitHub Issues · MatteoB-adv/lark-web-2025`, no control.
 
 **Version files** (sub-page of Build & release, `← Build & release`). Lede `The
 files whose version number is bumped together on every release. Ply found them
@@ -639,7 +639,7 @@ destructive way out sits away from the two safe ones.
 **Promote** (a flow). Eyebrow `Promote · 1 step`; `Where should
 embedded-captions go?`; `It lives on this Mac today, so only you can use it.
 Your copy stays where it is either way.` Two choices as selectable rows: `This
-repository` — `Everyone who opens MatteoB-adv/lyra-jun-2025 gets it. One commit
+repository` — `Everyone who opens MatteoB-adv/lark-web-2025 gets it. One commit
 on staging.`; `Team` — `Every workspace of your team, in every repository.
 Reaches the other Macs after their next refresh.` Then `What happens next` in
 words, the reach line, `Cancel` · `Promote`. When the name is taken the flow
