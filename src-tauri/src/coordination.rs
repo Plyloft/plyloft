@@ -316,8 +316,9 @@ impl CoordinationRegistry {
         intent.validate()?;
         let (project, base_revision) = match intent.project {
             SpawnProject::Project { workspace_id, cwd } => {
-                // A writer that must be alone in its worktree never goes on
-                // with a guess of which one it is.
+                // A writer that must be alone in its worktree waits for git as
+                // long as it takes. Where git doesn't start or fails, it goes
+                // on as any other: the folder itself counts as the project.
                 let limit = (intent.enforcement != Enforcement::Exclusive).then_some(folder_read::LIMIT);
                 let read = folder.unwrap_or_else(|| folder_read::read(&workspace_id, &cwd, limit));
                 (ProjectRelevance::Project(read.project?), read.head)
