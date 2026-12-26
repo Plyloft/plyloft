@@ -16,6 +16,7 @@ use std::sync::{Arc, OnceLock};
 use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 
+pub(crate) mod closing;
 pub(crate) mod folder_read;
 use folder_read::FolderRead;
 
@@ -149,6 +150,9 @@ struct CoordinationInner {
     app: OnceLock<AppHandle>,
     /// R4: where this launch's `state.json` went when it didn't parse.
     set_aside: Option<PathBuf>,
+    /// The closes not saved yet (`closing`). Locked after `state`, and never
+    /// held while the disk is waited for.
+    closing: Mutex<Vec<closing::Closing>>,
 }
 
 #[derive(Clone)]
@@ -267,6 +271,7 @@ impl CoordinationRegistry {
                 path,
                 app: OnceLock::new(),
                 set_aside,
+                closing: Mutex::default(),
             }),
         })
     }
@@ -480,8 +485,8 @@ impl CoordinationRegistry {
     }
 
     /// The commit its folder is at goes with a session's end. On the window's
-    /// thread (a tile's close) git isn't waited for: the end is marked, and
-    /// the commit joins it when git has said it.
+    /// thread (a tile's close) neither git nor the disk is waited for
+    /// (`closing`): the commit joins the record when git has said it.
     fn finish_by_pty_as(
         &self,
         pty_id: &str,
@@ -502,6 +507,10 @@ impl CoordinationRegistry {
         head_of: impl FnOnce(&Path) -> Option<String> + Send + 'static,
         at_once: bool,
     ) -> Result<(), String> {
+        if at_once {
+            self.close_beside(pty_id, terminal_status, exit_code, error, head_of);
+            return Ok(());
+        }
         let pty_id_owned = pty_id.to_string();
         let session_snapshot = self
             .inner
@@ -519,12 +528,8 @@ impl CoordinationRegistry {
             .project()
             .map(|project| project.workspace_id.clone());
         let folder = session_snapshot.project.project().map(|project| PathBuf::from(&project.display_cwd));
-        let (head_revision, later) = match folder {
-            Some(folder) if at_once => (None, Some((folder, head_of))),
-            Some(folder) => (head_of(&folder), None),
-            None => (None, None),
-        };
-        self.transition(workspace_id.clone(), move |state| {
+        let head_revision = folder.and_then(|folder| head_of(&folder));
+        self.transition(workspace_id, move |state| {
             let Some(session) = state
                 .sessions
                 .iter_mut()
@@ -545,17 +550,7 @@ impl CoordinationRegistry {
             session.pty_id = None;
             session.process_id = None;
             Ok(())
-        })?;
-        if let Some((folder, head_of)) = later {
-            let (registry, session_id) = (self.clone(), session_snapshot.id);
-            std::thread::spawn(move || {
-                let Some(head) = head_of(&folder) else { return };
-                if let Err(error) = registry.add_head(workspace_id, &session_id, head) {
-                    log::warn!("coordination: the commit of an ended session wasn't saved: {error}");
-                }
-            });
-        }
-        Ok(())
+        })
     }
 
     /// To the ended session, and to a handoff already made from it.
@@ -816,20 +811,24 @@ impl CoordinationRegistry {
         workspace_id: Option<String>,
         mutate: impl FnOnce(&mut CoordinationState) -> Result<T, String>,
     ) -> Result<T, String> {
-        let result = {
+        let (result, ended) = {
             let mut current = self.inner.state.lock();
             let mut next = current.clone();
+            let ended = self.apply_closings(&mut next);
             let result = mutate(&mut next)?;
             prune_state(&mut next, now_millis());
             crate::atomic::write_atomic_json(&self.inner.path, &next)?;
             *current = next;
-            result
+            self.closings_saved(&ended);
+            (result, ended)
         };
         if let Some(app) = self.inner.app.get() {
-            let _ = app.emit(
-                "coordination://changed",
-                CoordinationChanged { workspace_id },
-            );
+            let mut changed: Vec<_> = ended.into_iter().map(|e| e.workspace_id).filter(|ws| *ws != workspace_id).collect();
+            changed.sort();
+            changed.dedup();
+            for workspace_id in changed.into_iter().chain([workspace_id]) {
+                let _ = app.emit("coordination://changed", CoordinationChanged { workspace_id });
+            }
         }
         Ok(result)
     }

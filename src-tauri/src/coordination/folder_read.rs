@@ -144,4 +144,4 @@ impl Ahead {
 }
 
 #[cfg(test)]
-mod checks;
+pub(super) mod checks;
