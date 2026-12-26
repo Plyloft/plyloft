@@ -1092,8 +1092,8 @@ export function Terminal({
           account: cli === "claude" ? (account ?? null) : null,
         });
         if (cancelled && ptyId) {
+          // The unmount closed it already, by the id asked for.
           gate.close();
-          await ptyKill(ptyId);
           return;
         }
         ptyIdRef.current = ptyId;
