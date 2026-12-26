@@ -149,7 +149,9 @@ function setWaiting(list: AskedNow[], how: { byPerson?: boolean; line?: string; 
   const came = next.some((n) => !s.waiting.some((q) => q.id === n.id));
   const left = [...s.left];
   const drafts = { ...s.drafts };
-  let said = s.said;
+  // What was said of an earlier question isn't said of the next one.
+  const another = (pty: string) => gone.some((q) => q.ptyId === pty) || next.some((q) => q.ptyId === pty && !s.waiting.some((w) => w.id === q.id));
+  let said = s.said && another(s.said.ptyId) ? null : s.said;
   for (const q of gone) {
     const place = placeOf.get(q.id);
     const draft = drafts[q.id];
@@ -181,10 +183,21 @@ export function forgetLeft(id: string): void {
   useInboxQuestions.setState((s) => ({ left: s.left.filter((l) => l.id !== id), movedAt: Date.now() }));
 }
 
+function notBack(q: AskedNow): void {
+  useInboxQuestions.setState((s) => ({
+    left: s.left.map((l) => (l.id === q.id && l.line === WENT_BACK ? { ...l, line: NOT_WAITING } : l)),
+    said: s.said?.ptyId === q.ptyId && s.said.rest === `: ${WENT_BACK}` ? { ...s.said, rest: `: ${NOT_WAITING}` } : s.said,
+  }));
+}
+
 /** Back to the chat, where Claude asks it as always. */
 function giveBack(q: AskedNow, byPerson: boolean): void {
   givenBack.add(q.id);
-  void inboxQuestionRelease(q.id).catch(() => {});
+  // Claude can have withdrawn it a moment before (Esc in the chat): then it
+  // doesn't ask it there either. Past its time it went back by itself.
+  void inboxQuestionRelease(q.id)
+    .then((waited) => waited === false && Date.now() < q.expiresAt - 1_000 && notBack(q))
+    .catch(() => {});
   const { waiting } = useInboxQuestions.getState();
   if (waiting.some((w) => w.id === q.id)) setWaiting(waiting.filter((w) => w.id !== q.id), { byPerson });
 }

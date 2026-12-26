@@ -41,9 +41,10 @@ export function inboxQuestionAnswer(id: string, ptyId: string, answers: GivenAns
   return invoke<string[]>("inbox_question_answer", { id, ptyId, answers });
 }
 
-/** Back to the chat, where Claude asks it. */
+/** Back to the chat, where Claude asks it. False: it wasn't waiting any more
+ *  (declined there, for one). */
 export function inboxQuestionRelease(id: string) {
-  return invoke<void>("inbox_question_release", { id });
+  return invoke<boolean>("inbox_question_release", { id });
 }
 
 /** What keeps the setting from working now (`WithoutEffect` in Rust). */

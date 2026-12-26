@@ -111,8 +111,9 @@ fn an_answer_that_is_not_whole_goes_nowhere_and_the_question_stays() {
     }
     assert_eq!(hub.list().len(), 1);
     assert!(line.given.lock().is_empty());
-    hub.release(&w.id);
+    assert!(hub.release(&w.id));
     held.join().unwrap();
+    assert!(!hub.release(&w.id), "it had left already");
     assert!(line.given.lock().is_empty(), "given back with nothing said");
     assert!(hub.list().is_empty());
 }
