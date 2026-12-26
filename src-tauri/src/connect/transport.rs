@@ -13,6 +13,27 @@ pub(super) struct Endpoint {
     listener: Listener,
     helper: Helper,
 }
+/// The program whose version was read: the helper has to come from it.
+#[cfg(windows)]
+pub(super) struct Checked {
+    program: PathBuf,
+    /// The terminal's own process is the `node` that starts it.
+    behind: bool,
+    /// To be asked again.
+    proof: Option<super::compatibility::Proof>,
+}
+#[cfg(windows)]
+impl Checked {
+    pub(super) fn by(proof: super::compatibility::Proof) -> Self {
+        let behind = proof.behind_node();
+        // Windows lets nobody write in a program that runs, but `node` reads
+        // its script after it started.
+        Self { program: proof.program(), behind, proof: Some(proof).filter(|p| behind || p.touched()) }
+    }
+    fn holds(&self) -> bool {
+        self.proof.as_ref().is_none_or(|proof| proof.holds())
+    }
+}
 const CHANGED: &str = "Conversation changed. Open a new connected terminal.";
 
 /// The other end has what was written.
@@ -125,19 +146,22 @@ impl Endpoint {
         })
     }
     /// `cli`, on Windows: the program that has to have started the helper.
-    pub(super) fn start(self, hub: Hub, ws: String, key: String, pid: u32, #[cfg(windows)] cli: Option<PathBuf>, #[cfg(windows)] again: Option<super::compatibility::Proof>) {
+    pub(super) fn start(self, hub: Hub, ws: String, key: String, pid: u32, #[cfg(windows)] cli: Option<Checked>) {
         let binding = Binding { hub: hub.clone(), ws: ws.clone(), key: key.clone(), pid };
         let started = std::thread::Builder::new()
             .name("connect".into())
             .spawn(move || {
                 // Here, not where the terminal opens: it can take seconds.
                 #[cfg(windows)]
-                if again.is_some_and(|proof| !proof.still_holds()) {
+                if cli.as_ref().is_some_and(|cli| !cli.holds()) {
                     return binding.by_hand(false);
                 }
                 let who = |stream: &Stream| {
                     #[cfg(windows)]
-                    if cli.as_deref().is_some_and(|cli| super::caller::is_tiles_from(stream, pid, &self.helper, cli)) {
+                    if cli.as_ref().is_some_and(|cli| {
+                        super::caller::is_tiles_from(stream, pid, &self.helper, &cli.program, cli.behind)
+                            && (!cli.behind || cli.holds())
+                    }) {
                         return Caller::Its;
                     }
                     let ours = super::caller::is_tiles(stream, pid, &self.helper);

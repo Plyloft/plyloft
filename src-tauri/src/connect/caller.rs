@@ -83,10 +83,12 @@ pub(crate) fn is_tiles(stream: &Stream, root: u32, helper: &Helper) -> bool {
 
 /// As above, and started by the very program whose version was checked,
 /// `cli`: a launcher that answers for one version and starts another doesn't
-/// pass, whatever it is called. `root` itself was checked as it started.
+/// pass, whatever it is called. `root` itself was checked as it started: it is
+/// that program, or with `behind` the `node` that has to have started it.
 #[cfg(windows)]
-pub(crate) fn is_tiles_from(stream: &Stream, root: u32, helper: &Helper, cli: &Path) -> bool {
-    windows::proven(|| peer_pid(stream), root, helper, By::Program(cli))
+pub(crate) fn is_tiles_from(stream: &Stream, root: u32, helper: &Helper, cli: &Path, behind: bool) -> bool {
+    let by = if behind { By::Behind(cli) } else { By::Program(cli) };
+    windows::proven(|| peer_pid(stream), root, helper, by)
 }
 
 /// Who has to have started the helper.
@@ -96,6 +98,8 @@ enum By<'a> {
     Anybody,
     Process(u32),
     Program(&'a Path),
+    /// That program, started by the terminal's own process.
+    Behind(&'a Path),
 }
 
 /// As above, and started by the terminal's own process itself: Claude's hook.
@@ -249,6 +253,15 @@ mod windows {
                         // started (`matches_process`). Claude updates itself by
                         // renaming the file that runs, and has another path then.
                         parent.in_group_of(root) && parent.created()? <= created && (by == root || parent.image()? == cli)
+                    }
+                    By::Behind(cli) => {
+                        let parent = Process::open(process.parent()?)?;
+                        let began = parent.created()?;
+                        // `node` itself, or a second Codex that something in
+                        // this terminal started, isn't the one the chat runs.
+                        parent.in_group_of(root) && began <= created && parent.image()? == cli
+                            && parent.parent()? == root
+                            && Process::open(root)?.created()? <= began
                     }
                 };
             // Still the same process, still there, still the one the pipe names.

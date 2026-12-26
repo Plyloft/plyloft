@@ -98,9 +98,7 @@ impl Client {
         };
         endpoint.start(hub.clone(), "test".into(), key.into(), client.child.id(),
             #[cfg(windows)]
-            crate::connect::caller::process_path(client.child.id()),
-            #[cfg(windows)]
-            None,
+            crate::connect::caller::process_path(client.child.id()).map(|program| Checked { program, behind: false, proof: None }),
         );
         assert_eq!(
             (&unrelated).read(&mut [0; 1]).unwrap(),

@@ -149,7 +149,7 @@ impl Launch {
     #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn validate_before_spawn(&mut self, cmd: &str, path: &str) -> Option<Vec<String>> {
         #[cfg(windows)]
-        if self.proof.is_none() && super::compatibility::through_another(cmd) {
+        if self.proof.is_none() && super::compatibility::through_another(cmd, path) {
             if let Some(room) = self.hub.0.lock().get_mut(&self.ws) {
                 if let Some(node) = room.nodes.iter_mut().find(|p| p.id == self.key) {
                     node.launcher = true;
@@ -198,13 +198,8 @@ impl Launch {
                 room.nodes[i].pid = Some(pid);
                 drop(rooms);
                 listener.start(self.hub.clone(), self.ws.clone(), self.key.clone(), pid,
-                    // Seen with the real Claude, and with npm's Codex: under
-                    // `node.exe`, its native `codex.exe` starts the helper. A
-                    // native Codex alone wasn't there to be seen.
                     #[cfg(windows)]
-                    proof.as_ref().map(|p| p.program()),
-                    #[cfg(windows)]
-                    proof.filter(|p| p.touched()),
+                    proof.map(super::transport::Checked::by),
                 );
             } else {
                 let enabled = room.enabled;

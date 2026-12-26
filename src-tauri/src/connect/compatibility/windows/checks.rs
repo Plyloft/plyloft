@@ -1,7 +1,7 @@
 use super::*;
 
 /// npm's own launcher, as it writes it.
-fn shim(target: &str, node: bool) -> String {
+pub(super) fn shim(target: &str, node: bool) -> String {
     let run = if node { format!(r#""%_prog%"  "%dp0%\{target}" %*"#) } else { format!(r#""%dp0%\{target}"   %*"#) };
     let prog = if node {
         "IF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n)\r\n"
@@ -12,11 +12,11 @@ fn shim(target: &str, node: bool) -> String {
 }
 
 /// Who asks a version once more.
-fn again() -> (Arc<FetchRegistry>, Cli) {
+pub(super) fn again() -> (Arc<FetchRegistry>, Cli) {
     (Arc::new(FetchRegistry::refusing_with("closed")), Cli::Claude)
 }
 
-fn program(dir: &Path, name: &str) -> PathBuf {
+pub(super) fn program(dir: &Path, name: &str) -> PathBuf {
     let at = dir.join(name);
     std::fs::copy(r"C:\Windows\System32\ping.exe", &at).unwrap();
     at
@@ -33,21 +33,21 @@ fn the_program_npm_starts_counts_and_one_through_node_does_not() {
         std::fs::write(&at, text).unwrap();
         at.to_str().unwrap().to_owned()
     };
-    let native = Identity::read(&write("claude.cmd", shim("real.exe", false))).unwrap();
+    let native = Identity::read(&write("claude.cmd", shim("real.exe", false)), "").unwrap();
     assert_eq!(native.canonical, crate::platform::canonicalize(&real).unwrap());
-    assert_eq!(Identity::read(real.to_str().unwrap()).unwrap().canonical, native.canonical);
-    assert!(Identity::read(&write("codex.cmd", shim("cli.js", true))).is_none());
-    assert!(Identity::read(&write("other.cmd", "@echo 2.1.358 (Claude Code)\r\n".into())).is_none());
-    let another = |name: &str| through_another(dir.path().join(name).to_str().unwrap());
+    assert_eq!(Identity::read(real.to_str().unwrap(), "").unwrap().canonical, native.canonical);
+    assert!(Identity::read(&write("codex.cmd", shim("cli.js", true)), "").is_none());
+    assert!(Identity::read(&write("other.cmd", "@echo 2.1.358 (Claude Code)\r\n".into()), "").is_none());
+    let another = |name: &str| through_another(dir.path().join(name).to_str().unwrap(), "");
     assert!(another("codex.cmd") && another("other.cmd"));
-    assert!(!another("claude.cmd") && !another("real.exe") && !another("not there.exe") && !through_another("codex"));
+    assert!(!another("claude.cmd") && !another("real.exe") && !another("not there.exe") && !through_another("codex", ""));
     // Never a bare name, never a folder, never something that isn't there.
     for no in ["claude.exe", "claude", dir.path().to_str().unwrap(), r"C:\not there\claude.exe"] {
-        assert!(Identity::read(no).is_none(), "{no}");
+        assert!(Identity::read(no, "").is_none(), "{no}");
     }
     // A launcher that starts the program named beside it.
     write("real.shim", "path = \"C:\\other.exe\"".into());
-    assert!(Identity::read(real.to_str().unwrap()).is_none());
+    assert!(Identity::read(real.to_str().unwrap(), "").is_none());
 }
 
 #[test]
@@ -58,7 +58,7 @@ fn a_program_changed_after_the_check_is_no_longer_proved() {
     std::fs::write(&cmd, shim("claude.exe", false)).unwrap();
     let cmd = cmd.to_str().unwrap();
     let proof = |program: &str| Proof {
-        identity: Identity::read(program).unwrap(),
+        identity: Identity::read(program, "").unwrap(),
         path: r"C:\Windows".into(),
         folder: None,
         again: again(),
@@ -87,7 +87,7 @@ fn the_terminal_s_own_process_must_be_that_program_and_have_a_group() {
     let dir = tempfile::tempdir().unwrap();
     let exe = program(dir.path(), "claude.exe");
     let proof = Proof {
-        identity: Identity::read(exe.to_str().unwrap()).unwrap(),
+        identity: Identity::read(exe.to_str().unwrap(), "").unwrap(),
         path: String::new(),
         folder: None,
         again: again(),
@@ -149,7 +149,7 @@ fn the_version_is_asked_in_the_project_and_counts_there_alone() {
     let pty = uuid::Uuid::new_v4().to_string();
     for (at, found) in [(Some(folder), true), (Some(r"C:\"), false), (None, false)] {
         let proof = Proof {
-            identity: Identity::read(exe).unwrap(),
+            identity: Identity::read(exe, "").unwrap(),
             path: "p".into(),
             folder: Some(folder.into()),
             again: again(),
@@ -183,7 +183,7 @@ fn a_file_written_in_place_with_its_dates_put_back_is_another() {
 }
 
 /// An attribute on and off, as a backup does: only the date of change moves.
-fn touch(path: &Path) {
+pub(super) fn touch(path: &Path) {
     std::thread::sleep(Duration::from_millis(30));
     for on in [true, false] {
         let mut rights = std::fs::metadata(path).unwrap().permissions();
@@ -192,7 +192,7 @@ fn touch(path: &Path) {
     }
 }
 
-fn longer(path: &Path) {
+pub(super) fn longer(path: &Path) {
     use std::io::Write;
     std::fs::File::options().append(true).open(path).unwrap().write_all(b"x").unwrap();
 }
@@ -201,7 +201,7 @@ fn longer(path: &Path) {
 fn a_program_only_touched_while_it_was_asked_is_asked_again() {
     let dir = tempfile::tempdir().unwrap();
     let exe = program(dir.path(), "claude.exe");
-    let read = || Identity::read(exe.to_str().unwrap());
+    let read = || Identity::read(exe.to_str().unwrap(), "");
     let run = |times: usize, change: fn(&Path)| {
         let mut asked = 0;
         let found = settled(read, || {
@@ -225,7 +225,7 @@ fn a_program_only_touched_after_the_check_goes_on_once_it_answers_the_same() {
     let exe = program(dir.path(), "claude.exe");
     let name = exe.to_str().unwrap();
     let proof = Proof {
-        identity: Identity::read(name).unwrap(),
+        identity: Identity::read(name, "").unwrap(),
         path: "p".into(),
         folder: None,
         again: again(),

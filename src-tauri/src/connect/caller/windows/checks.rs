@@ -243,3 +243,54 @@ fn what_is_known_of_the_helper_follows_the_file() {
     let now = known(&helper).unwrap();
     assert!(now.0 != first.0 && now.1 == content(&helper).unwrap() && now.1 != first.1);
 }
+
+/// npm's Codex: `root` starts the program, which starts the helper. `root` is
+/// a `cmd` here, as `node` is there.
+#[test]
+fn behind_node_the_helper_must_come_from_the_codex_that_node_itself_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let helper = copied(dir.path(), "helper.exe");
+    let codex = dir.path().join("codex.exe");
+    let second = dir.path().join("second.exe");
+    for at in [&codex, &second] {
+        std::fs::copy(r"C:\Windows\System32\cmd.exe", at).unwrap();
+    }
+    let [codex, second] = [codex, second].map(|at| crate::platform::canonicalize(at).unwrap());
+    let run = |cli: &Path, run: String| format!(r#""{}" /d /s /c "{run}""#, cli.display());
+    let from = |t: &Tile, root: u32| proven(|| Some(t.helper), root, &is(&helper), By::Behind(&codex));
+    let mine = tile_running(&helper, |it| run(&codex, it));
+    let root = mine.child.id();
+    assert!(from(&mine, root));
+    // Straight from `node`: whatever its script is, it isn't Codex.
+    let bare = tile(&helper);
+    assert!(!from(&bare, bare.child.id()));
+    // Another program that `node` started, though it is the same content.
+    let other = tile_running(&helper, |it| run(&second, it));
+    assert!(!from(&other, other.child.id()));
+    // The same Codex, but one a shell in this terminal opened, and Codex's
+    // own shell running the helper by hand.
+    let nested = tile_running(&helper, |it| run(&second, run(&codex, it)));
+    assert!(!from(&nested, nested.child.id()));
+    let by_shell = tile_running(&helper, |it| run(&codex, run(&second, it)));
+    assert!(!from(&by_shell, by_shell.child.id()));
+    // The whole chain of another terminal.
+    let next = tile_running(&helper, |it| run(&codex, it));
+    assert!(from(&next, next.child.id()) && !from(&next, root) && !from(&mine, next.child.id()));
+}
+
+/// Its number passed to a process that began later.
+#[test]
+fn a_program_put_in_the_place_of_codex_while_it_runs_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let helper = copied(dir.path(), "helper.exe");
+    let codex = dir.path().join("codex.exe");
+    std::fs::copy(r"C:\Windows\System32\cmd.exe", &codex).unwrap();
+    let codex = crate::platform::canonicalize(codex).unwrap();
+    let mine = tile_running(&helper, |it| format!(r#""{}" /d /s /c "{it}""#, codex.display()));
+    let asks = || proven(|| Some(mine.helper), mine.child.id(), &is(&helper), By::Behind(&codex));
+    assert!(asks());
+    // What ran was moved away and the good one put back in its place.
+    std::fs::rename(&codex, dir.path().join("was.exe")).unwrap();
+    std::fs::copy(r"C:\Windows\System32\cmd.exe", &codex).unwrap();
+    assert!(!asks());
+}

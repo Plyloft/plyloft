@@ -1216,7 +1216,7 @@ fn can_try(provider: &str, version: &str, windows: bool) -> bool {
         _ => false,
     }
 }
-/// One that goes through `node` is by hand, and asks nothing.
+/// One that starts another program Plyloft can't tell is by hand, and asks nothing.
 #[cfg(windows)]
 fn asks_trial(env: &crate::shell_env::ShellEnv) -> Vec<&'static str> {
     let asks = |provider: &str, path: &Option<String>, version: &Option<String>| {
@@ -1226,8 +1226,9 @@ fn asks_trial(env: &crate::shell_env::ShellEnv) -> Vec<&'static str> {
         let version = format!("{a}.{b}.{c}");
         trial_candidate(provider, &version)
             && !transport::compatible(provider, Some(&version))
-            && matches!(crate::platform::launch_argv(path, &env.path).as_slice(),
-                [program] if std::path::Path::new(program).extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")))
+            && (compatibility::codex_from_npm(path, &env.path)
+                || matches!(crate::platform::launch_argv(path, &env.path).as_slice(),
+                    [program] if std::path::Path::new(program).extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))))
     };
     [("Claude", &env.claude_path, &env.claude_version), ("Codex", &env.codex_path, &env.codex_version)]
         .into_iter()
