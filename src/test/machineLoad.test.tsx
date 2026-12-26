@@ -96,7 +96,7 @@ describe("the line while the computer is busy", () => {
   it("never says the load isn't from a session: it can't know", () => {
     const l = load({ busy: true, says: "others", busyCores: 10, sessions: [session("p1", { cores: 0.4 })] });
     const sign = busySign(l, named(l));
-    expect(sign).toMatchObject({ who: "Your sessions, as far as Plyloft can see", uses: "About half a core", opens: null });
+    expect(sign).toMatchObject({ who: "What Plyloft sees your sessions use", uses: "About half a core", opens: null });
     expect(sign?.title).toContain("or from ones a session started that Plyloft can't follow");
     // What weighed most has just ended.
     expect(busySign({ ...l, says: null }, named(l))).toBeNull();

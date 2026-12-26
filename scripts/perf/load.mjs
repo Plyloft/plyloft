@@ -40,7 +40,7 @@
 //      run step 1: after a minute the line "The computer is busy" is under
 //      Computer CPU with A's name; a press opens A. Write 80: it stays. Write
 //      20: it goes in about half a minute. Write 100 with nothing running:
-//      the line says "Your sessions, as far as Plyloft can see", and can't be
+//      the line says "What Plyloft sees your sessions use", and can't be
 //      pressed. Run step 1 again and close A: the line goes at once, and for a
 //      minute nothing takes its place.
 //      Then `server` in B: the line and the list say "Started in Plyloft,
