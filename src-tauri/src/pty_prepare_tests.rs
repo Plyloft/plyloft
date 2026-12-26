@@ -370,6 +370,21 @@ fn a_try_session_being_prepared_is_found_and_stopped() {
     }
 }
 
+/// A tile in a project: nothing reads its folder before it is known to be there.
+#[test]
+fn a_tile_asks_for_its_folder_before_anything_reads_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let gone = dir.path().join("site");
+    assert_eq!(crate::pty_folder::there(gone.to_str()).unwrap_err(), format!("The folder {} isn't there any more, so nothing was started.", gone.display()));
+    assert!([dir.path().to_str(), Some(""), None].into_iter().all(|folder| crate::pty_folder::there(folder).is_ok()));
+    let source = include_str!("commands.rs");
+    let body = &source[source.find("fn pty_open(").unwrap()..];
+    let asked = body.find("pty_folder::there(cwd.as_deref())?").unwrap();
+    for reads in ["refuse_terminal(", "ai_accounts::for_tile(", "KnowledgeMcpContext::new("] {
+        assert!(asked < body.find(reads).unwrap(), "{reads}");
+    }
+}
+
 /// portable-pty starts a program in the home folder when its own is gone:
 /// a chat would then work somewhere nobody chose.
 #[test]

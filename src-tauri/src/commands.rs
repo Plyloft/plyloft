@@ -1472,6 +1472,7 @@ fn pty_open(
     // the backend's path for it, checked on disk now (`cli_fresh`).
     let (cmd, provider) = crate::cli_fresh::tile_program(cli.as_deref(), cmd)?;
     let try_target = try_target_for(try_target, workspace_id.as_deref(), provider.is_some())?;
+    crate::pty_folder::there(cwd.as_deref())?;
     crate::pr_review::refuse_terminal(&app, workspace_id.as_deref(), cwd.as_deref())?; // 1.175.0 G7
     let account = match provider {
         Some(crate::mcp_launch::Provider::Claude) => {
