@@ -2007,7 +2007,6 @@ mod tests {
             ("codex_auto_update.rs", "\nfn drain_stream<"),
             ("setup_run.rs", "\npub fn check("),
             ("setup_run.rs", "\npub fn reach_now("),
-            ("platform.rs", "\nfn junction("),
         ] {
             let body = fn_body(file, sig);
             assert!(body.contains("decode_console("), "{file} {sig}");
@@ -2697,35 +2696,9 @@ fn link_fallback(target: &Path, at: &Path, refused: std::io::Error) -> std::io::
     if !resolved.is_dir() {
         return Err(refused);
     }
-    junction(&resolved, at).map_err(|e| {
+    crate::junction::make(&resolved, at).map_err(|e| {
         std::io::Error::new(e.kind(), format!("{refused}; a junction instead also failed: {e}"))
     })
-}
-
-/// A directory junction at `link` to the absolute `target`, made by
-/// `mklink /J` (std has no junction API). `%` would expand even inside
-/// quotes and `"` can't be in a Windows path, so a path with either is
-/// refused rather than handed to `cmd`; `/V:OFF` keeps `!` literal and `/D`
-/// skips any AutoRun command.
-#[cfg(windows)]
-fn junction(target: &Path, link: &Path) -> std::io::Result<()> {
-    use std::os::windows::process::CommandExt;
-    let (t, l) = (target.to_string_lossy(), link.to_string_lossy());
-    if [&t, &l].iter().any(|s| s.contains('%') || s.contains('"')) {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "path not safe for mklink"));
-    }
-    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| OsString::from(r"C:\Windows"));
-    let cmd = PathBuf::from(root).join("System32").join("cmd.exe");
-    let out = new_command(cmd)
-        .raw_arg(format!("/D /V:OFF /C mklink /J \"{l}\" \"{t}\""))
-        .output()?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        // 1.176.2 R1: cmd.exe's own words, in the OEM code page.
-        let said = decode_console(&out.stderr).trim().to_string();
-        Err(std::io::Error::other(format!("mklink /J: {said}")))
-    }
 }
 
 /// `std::fs::read_link`. On Windows a junction reads back as `\\?\C:\...`;
@@ -3105,8 +3078,8 @@ mod fs_tests {
         }
         let dest = root.join("current");
         let next = root.join(".current-link");
-        junction(&one, &dest).unwrap();
-        junction(&two, &next).unwrap();
+        crate::junction::make(&one, &dest).unwrap();
+        crate::junction::make(&two, &next).unwrap();
         // Which way it went is worth seeing in the CI log.
         match std::fs::rename(&next, &dest) {
             Ok(()) => eprintln!("rename over a junction: atomic"),
@@ -3140,7 +3113,7 @@ mod fs_tests {
         std::fs::create_dir(&target).unwrap();
         std::fs::write(target.join("f"), "x").unwrap();
         let l = dir.path().join("j");
-        junction(&target, &l).unwrap();
+        crate::junction::make(&target, &l).unwrap();
         assert_eq!(std::fs::read_to_string(l.join("f")).unwrap(), "x");
         remove_link(&l).unwrap();
         assert!(std::fs::symlink_metadata(&l).is_err());

@@ -1541,6 +1541,8 @@ impl PtyRegistry {
             cwd.as_deref().map(std::path::Path::new),
             true,
         )?;
+        // A Codex chat with skills of ours has a folder of its own made here.
+        time.done(if injection.codex_home.is_some() { "Codex folder" } else { "arguments" });
         #[cfg(any(target_os = "macos", windows))]
         let proof = match (&intent.project, intent.execution_kind, intent.provider) {
             (crate::coordination::SpawnProject::Project { workspace_id, .. }, crate::coordination::ExecutionKind::ProviderTile, provider)
@@ -1560,6 +1562,7 @@ impl PtyRegistry {
             #[cfg(any(target_os = "macos", windows))]
             proof,
         );
+        time.done("Connect");
         // A card worktree's port block (`worktree_ports`): empty elsewhere.
         // TI-2: a Try session's `PORT` and `BROWSER` with it.
         let ports = crate::try_session::spawn_env(
@@ -1585,7 +1588,9 @@ impl PtyRegistry {
         session_env(&mut command, &env.path, true, &ports, &managed);
 
         crate::session_mark::put(&mut command, &id);
+        time.done("environment");
         let mut reservation = self.begin_coordination(intent, Some(&id))?;
+        time.done("record");
         // GH #124: held from before the child exists until it is
         // registered, so `kill_all` either waits for it and kills it, or it
         // never starts — no child is created after the quit cleanup.
@@ -1609,7 +1614,7 @@ impl PtyRegistry {
                 }
             }
         }
-        time.done("settings");
+        time.done("last checks");
         let mut child = match pair.slave.spawn_command(command) {
             Ok(child) => child,
             Err(error) => {

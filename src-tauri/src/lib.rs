@@ -1,5 +1,7 @@
 // The ActivityGate has a no-op fallback off macOS (app_nap.rs).
 mod app_nap;
+#[cfg(any(windows, test))]
+mod junction;
 mod platform;
 mod legacy_install;
 mod microphone;
