@@ -12,6 +12,8 @@
 # Never a release: debug build, test-bridge feature,
 # identifier com.mbadv.ply.test.
 set -euo pipefail
+# The VM answers in Windows' codepage: read it as bytes.
+export LC_ALL=C
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$(dirname "$0")/walk-config.sh"
 VM="${PLY_TEST_VM:-Windows 11}"

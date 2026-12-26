@@ -39,6 +39,7 @@ printf '=== step\r\n%s\r\n' "${answer//COMMIT/$commit}"
 STUB
 chmod +x "$tmp/bin/prlctl"
 
+export LC_ALL=en_US.UTF-8
 build() { # answer, args… → exit code, output in $tmp/out
   local answer="$1"; shift
   ANSWER="$answer" ASKED="$tmp/asked" HOME="$tmp" PLY_WALK_ENV="$tmp/none" PATH="$tmp/bin:$PATH" \
@@ -51,7 +52,8 @@ for other in "BUILD_OK" "BUILD_OK 0101-000000-1 COMMIT" "BUILD_OK RUN 0000000000
   build "$other" && bad "built, on the answer '$other'"
 done
 build "BUILD_OK RUN COMMIT" --helper-only && bad "a helper build took the app's answer"
-build "BUSY: another build holds the lock" && bad "built while another build ran"
+# Windows' own words come in its codepage, not in UTF-8.
+build "BUSY: another build holds the lock ($(printf 'gi\205 in uso'))" && bad "built while another build ran"
 grep -q "another build is running" "$tmp/out" || bad "the other build is not named: $(cat "$tmp/out")"
 
 # A worktree behind a link that leaves Home (~/ply-build), with its own script.
