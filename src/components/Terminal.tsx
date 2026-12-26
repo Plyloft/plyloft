@@ -28,6 +28,7 @@ import { useTiles } from "../store/tileStore";
 import { codexStatusCheck } from "../lib/codexStatusCheck";
 import { checkResumedCodex, notifyCodexChange, pendingCliRenameOf } from "../store/tileTitles";
 import { passNameToCli } from "../lib/cliRename";
+import { earlyTyping, type EarlyScreen } from "../lib/earlyTyping";
 import { cliFreshCheck, cliStartVerdict, type TileCli } from "../lib/ptySpawnIpc";
 import { codexStartWaitText } from "../lib/codexUpdateNotice";
 import { useDoctor } from "../store/doctorStore";
@@ -400,6 +401,8 @@ export function Terminal({
     let scrolledInBatch = false;
     // Not a buffer switch's event (xterm 6): `watchContentScroll`.
     const scrollWatch = byScreen ? watchContentScroll(term, () => (scrolledInBatch = true)) : null;
+    const typedEarly = earlyTyping(vendorCmd ? "agent" : readinessKind === "shell" && !tryTarget ? "shell" : "none");
+    let sendEarlyAtPrompt: (() => void) | null = null;
     const batcher = createWriteBatcher((data) => {
       scrolledInBatch = false;
       term.write(data, () => {
@@ -420,6 +423,7 @@ export function Terminal({
             noteReadinessData();
           }
         }
+        sendEarlyAtPrompt?.();
         scheduleReadinessScan();
       });
     });
@@ -1003,6 +1007,7 @@ export function Terminal({
     };
     const handleExit = (code: number | null) => {
       if (!ptyId) return;
+      typedEarly.drop();
       // 1.174.0 E2 (Challenger 1): a scan settling after the exit would
       // read the banner's screen and clear what it ended on.
       if (promptBoxTimer) {
@@ -1046,6 +1051,31 @@ export function Terminal({
           })
           .catch(() => {});
       }
+    };
+    // Heard from the first key: the tile shows before its terminal is there
+    // (`lib/earlyTyping` says what is kept and when it goes). xterm's own
+    // replies before the start are nobody's.
+    let sendInput: ((data: string) => void) | null = null;
+    dataDisposable = term.onData((data) => {
+      const typed = memberInput(data).typed;
+      if (!sendInput) {
+        if (typed) typedEarly.before(data);
+        return;
+      }
+      const out = typed && typedEarly.waiting() ? typedEarly.key(data, earlyScreen(), Date.now()) : data;
+      if (out) sendInput(out);
+    });
+    const earlyScreen = (): EarlyScreen => {
+      const rows = screenRows(term);
+      if (!vendor || lastDataStamp === 0 || rows.every((row) => row.trim() === "")) return "blank";
+      const facts = liveScreenFacts(vendor, rows, inputRowCells(term, vendor));
+      if (facts.decision) return "question";
+      return facts.readyBox && facts.draft === false ? "prompt" : "other";
+    };
+    sendEarlyAtPrompt = () => {
+      if (cancelled || !sendInput || !typedEarly.waiting()) return;
+      const text = typedEarly.drawn(earlyScreen(), Date.now());
+      if (text) sendInput(text);
     };
     const gate = ptyEventGate((ev) => (ev.kind === "data" ? handleData(ev.data) : handleExit(ev.code)));
 
@@ -1108,7 +1138,7 @@ export function Terminal({
         scheduleReadinessScan();
 
         const enc = new TextEncoder();
-        dataDisposable = term.onData((data) => {
+        sendInput = (data) => {
           // 1.169.0 (B3): xterm's own replies to the program — a DA1 answer
           // (the bundled ConPTY asks at every start), focus in/out, the
           // colour-scheme and OSC 11 answers, cursor and mouse reports — go
@@ -1152,11 +1182,15 @@ export function Terminal({
             }
           }
           pty?.write(enc.encode(data));
-        });
+        };
         // R7: what came before the spawn returned, in order — after the
         // input path exists, so xterm's replies to a held query (a DA1, a
         // cursor report) reach the program.
         gate.open();
+        // What the person typed while this was being prepared: a shell's goes
+        // now; Claude's and Codex's waits for their empty prompt.
+        const early = typedEarly.started(Date.now());
+        if (early) sendInput(early);
 
         const refit = () => {
           try {
@@ -1195,6 +1229,7 @@ export function Terminal({
         }
       } catch (e) {
         gate.close();
+        typedEarly.drop();
         // R3 review 3: a superseded effect's term is disposed; its
         // replacement owns the tile.
         if (cancelled) return;
@@ -1223,6 +1258,7 @@ export function Terminal({
     return () => {
       cancelled = true;
       gate.close();
+      typedEarly.drop();
       refitOnRendererChange.current = null;
       pty?.close();
       dictation?.dispose();
