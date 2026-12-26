@@ -108,6 +108,7 @@ for (const card of cards) {
   for (const kind of ["pr_review", "team_plugin_refused", "run_failed", "skill_needs_ok"] as const) {
     const plus = reconcileFeed({ feed: { ...feed, events: [...rows, other(null, kind)] }, loaded: new Map([[WS, entries]]), waitingCards: waitingKeys });
     assert.equal(attentionCounts(plus, waiting).total, board + 1, `${kind}, unseen: counted in the Inbox, not on the Board`);
+    assert.equal(attentionCounts(plus, waiting).byWorkspace[WS], kind === "skill_needs_ok" ? board : board + 1, `${kind}: of its project, but for the team library's`);
     const seen = reconcileFeed({ feed: { ...feed, events: [...rows, other(NOW, kind)] }, loaded: new Map([[WS, entries]]), waitingCards: waitingKeys });
     assert.equal(attentionCounts(seen, waiting).total, board, `${kind}, seen: no longer counted (nothing here resolves it)`);
   }
