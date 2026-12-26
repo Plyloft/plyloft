@@ -2424,7 +2424,9 @@ follow the project you're in, not your first card's.
   opened before Connect was on has no Connect tools: close it, then choose
   **New → Resume…** to reopen it. A chat
   that isn’t open shows the name you gave it with the pencil, or the title
-  **Terminals** has for it.
+  **Terminals** has for it. A link is kept only once Plyloft knows both
+  chats: until they have shown **Tools ready**, the link itself says that it
+  can’t be offered again.
   Links to chats still missing stay on
   offer. Earlier messages and delegations never come back.
   **From last time** lists the tasks: the ones that were open read **To
