@@ -15,6 +15,7 @@ import { assign, connectServer, DONE, HAVE_IT_DONE, ORCHESTRATES, partOf, TAKES_
 import { answer, LOGIN, parseGh, readIssues, REPO } from "./pretend-gh.mjs";
 import { FIRST_ISSUE, git, installPretendClis, settings, TEAM_REPO, workspaces } from "./sandbox.mjs";
 import { SCENARIOS } from "./scenarios.mjs";
+import { FINDINGS, LINE, owingFindings, ROW } from "./scenarios-kept.mjs";
 import { SMALLEST } from "./scenarios-team.mjs";
 import { Ui } from "./ui.mjs";
 
@@ -290,4 +291,29 @@ test("the words these scenarios press are still the app's", () => {
   for (const words of ["Enable Connect here", "Back to grid", "Select ${node.name}", "Make this the orchestrator", "Make orchestrator${makes}", "Takes tasks:", "Reported completed", "Listening", "New card title", "More for the Board", "Sync with GitHub", "More for this card", "Delete card…", "Delete card?", "backed by GitHub issue"]) assert.ok(app.includes(words), words);
   assert.ok(source("src/store/kanbanStore.ts").includes("The card wasn't deleted"));
   assert.ok(FIRST_ISSUE && SCENARIOS.filter((s) => s.github).length === 1 && SCENARIOS.filter((s) => s.connect).length === 1);
+});
+
+// ── The Reviewer's findings, written as Plyloft leaves them ─────────────
+
+test("findings still to send are written in the board's own fields, on the checked build", () => {
+  const board = { version: 8, cards: [{ title: "Card A", builder: { snapshots: [{ n: 1, sha: "aaa" }, { n: 2, sha: "bbb" }] } }, { title: "Card B" }] };
+  const next = owingFindings(board, "Card A", 9);
+  const { builder, reviewStatus } = next.cards[0];
+  assert.deepEqual(builder.undeliveredVerdict, { snapshotN: 2, at: 9 });
+  assert.deepEqual([builder.review.snapshotN, builder.review.at, builder.review.reviewedRevision], [2, 9, "bbb"]);
+  assert.ok(builder.review.builderHandoff.includes(FINDINGS));
+  assert.equal(reviewStatus, "changes_requested");
+  assert.equal(board.cards[0].builder.review, undefined, "the board given is left as it was");
+  // A field Plyloft no longer has would be ignored, and the scenario with it.
+  const fields = source("src-tauri/src/kanban.rs");
+  const known = (key) => assert.ok(fields.includes(`pub ${key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)}:`), key);
+  for (const key of [...Object.keys(builder), ...Object.keys(builder.review), ...Object.keys(builder.undeliveredVerdict), "reviewStatus"]) known(key);
+  assert.throws(() => owingFindings(board, "Card B", 9), /no build that was checked/);
+});
+
+test("the words of what was kept are still the app's", () => {
+  const words = source("src/lib/heldOrigins.ts");
+  assert.ok(words.includes(ROW));
+  for (const part of ["Plyloft closed", "the Reviewer's findings", "reached the Builder."]) assert.ok(LINE.includes(part) && words.includes(part), part);
+  assert.ok(source("src/components/SettingsOverlay.tsx").includes("Close settings"));
 });

@@ -10,7 +10,7 @@ import type {
   ReviewFinding,
   SkillFollowed,
 } from "../ipc.ts";
-import type { CardStatePresentation } from "./cardLifecycle.ts";
+import { CARD_STATE_PRESENTATION, type CardStatePresentation } from "./cardLifecycle.ts";
 import { verdictNeedsSending } from "./verdictDelivery.ts";
 import { modelSentenceWords } from "./roleModels.ts";
 import { deliveryFor, type HandedOverDelivery } from "./handedOverDelivery.ts";
@@ -1152,6 +1152,11 @@ const CLOSED_SESSION_NOTE =
 const CLOSED_SESSION_LEFT_NOTE =
   "Resume the session or Start fresh first, then send them. Finish and check there starts the next review.";
 
+/** 1.187.0: the same for findings the person discarded, or that may have
+ *  arrived: nothing is said of sending them. */
+const CLOSED_SESSION_FIRST_NOTE =
+  "Resume the session or Start fresh first. Finish and check there starts the next review.";
+
 /** GH #135: the card header on `changes-requested`. The button used to
  *  read `Back to the Builder` and only open the Run step, whether or not
  *  the Builder had the findings. It now says what the press does: it sends
@@ -1164,11 +1169,19 @@ export function changesRequestedPresentation(
 ): CardStatePresentation | null {
   if (state !== "changes-requested") return null;
   if (owed && verdictNeedsSending(owed)) {
+    const persons = owed.delivery === "copied" || owed.delivery === "discarded" || (owed.delivery === "left" && owed.tried);
+    if (persons && !owed.sessionOpen) {
+      // 1.187.0: nothing goes in and nothing is checked before a session is
+      // open, so Resume leads; the press that sends them is back with it.
+      const { actionId, actionLabel, actionTitle } = CARD_STATE_PRESENTATION["session-closed"];
+      const first = owed.delivery === "copied" ? CLOSED_SESSION_LEFT_NOTE : CLOSED_SESSION_FIRST_NOTE;
+      return { label: owed.line, helper: `${owed.status} The Builder's session is closed. ${first}`, tone: "accent", actionId, actionLabel, actionTitle };
+    }
     return {
       label: owed.line,
       actionLabel: owed.sendLabel,
       helper:
-        owed.delivery === "copied" || owed.delivery === "discarded" || (owed.delivery === "left" && owed.tried)
+        persons
           ? `${owed.status} ${NEXT_REVIEW_NOTE}`
           : owed.delivery === "failed"
           ? `${owed.status}. ${NEXT_REVIEW_NOTE}`
