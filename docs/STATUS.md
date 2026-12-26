@@ -9,7 +9,7 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
-## Unreleased — Connect on Windows with Codex too, and sessions that stay yours
+## v1.190.0 — Connect on Windows with Codex too, and sessions that stay yours
 
 **State.** Not released yet.
 
@@ -44,7 +44,7 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 ## v1.189.0 — Sessions open without holding the window
 
-**State.** Not released yet.
+**State.** Released on 2026-12-26 for Mac and Windows.
 
 **What.**
 - **Opening sessions.** The window no longer stops while terminals get ready, which showed most on a busy Windows computer.

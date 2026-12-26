@@ -53,6 +53,28 @@ export const FIRST_HIGHLIGHTS = "1.167.0";
 /** Newest first. Every release from 1.167.0 on has one. */
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
   {
+    version: "1.190.0",
+    date: "2026-12-27",
+    title: "Connect on Windows with Codex too, and sessions that stay yours",
+    points: [
+      {
+        text: "On Windows, a Codex chat in Connect now gets its tools by itself, whether you installed Codex with npm or with OpenAI's installer.",
+      },
+      {
+        text: "On Windows too, you can let Plyloft wake a chat that stopped when a task or a report waits for it. You choose how many times and for how long.",
+      },
+      {
+        text: "In a team of chats, a task and its report now count as one wake. They used to take two.",
+      },
+      {
+        text: "A chat that was slow to open when you quit is offered again next time.",
+      },
+      {
+        text: "If a project's folder isn't there any more, a terminal or a chat no longer opens somewhere else: Plyloft says which folder is missing.",
+      },
+    ],
+  },
+  {
     version: "1.189.0",
     date: "2026-12-26",
     title: "Sessions open without holding the window",
