@@ -1,6 +1,6 @@
 import { isWindows } from "../../lib/platform";
 import { connectRows, LISTENING, useConnectAttention } from "../../store/connectAttention";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Tile } from "../../store/tileStore";
 import { useClaudeAccountRows } from "../../store/claudeAccountsStore";
 import { accountName } from "../../lib/claudeAccountNames";
@@ -262,7 +262,9 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     .filter((p) => state.standby?.[p.id]?.waiting || pendingItems.some((x) => x.from === p.id))
     .map((p) => live.get(p.pty)!.id)
     .join("|");
-  useEffect(() => {
+  // With the words, not a moment after them: a quit in between read the state
+  // before.
+  useLayoutEffect(() => {
     setConnectWaits(ws, waitingIds ? waitingIds.split("|") : []);
     return () => setConnectWaits(ws, []);
   }, [ws, waitingIds]);
