@@ -35,7 +35,9 @@ export const STOPPED = {
   person: "Off",
 } as const;
 
-type Holds = readonly { to: string; why: WakeNext["held"] }[];
+/** Why a chat waits. `unsent`: Plyloft's sentence is in its box, without its Enter. */
+export type HeldWhy = WakeNext["held"] | "unsent";
+type Holds = readonly { to: string; why: HeldWhy }[];
 /** Plyloft would wake this chat and can't, until the person sends it a message. */
 export const needsMessage = (state: ConnectState, held: Holds, id: string) =>
   wakingOn(state) && held.some((h) => h.to === id && (h.why === "changed" || h.why === "unverified"));
@@ -45,13 +47,20 @@ const SOON = 25_000;
 /** What waits for this chat is Plyloft's to bring: it wakes it, or will once
  *  what holds it is over. Not so where only a message from the person helps. */
 export function wakesItself(state: ConnectState, held: Holds, id: string, waiting: readonly Item[], now: number): boolean {
-  if (!wakingOn(state) || needsMessage(state, held, id)) return false;
+  if (!wakingOn(state) || needsMessage(state, held, id) || held.some((h) => h.to === id && h.why === "unsent")) return false;
   if (held.some((h) => h.to === id)) return true;
   return waiting.some((i) => {
     const w = state.waking?.[i.report ? id : i.from];
     return !!w && !w.stopped && now - i.created < SOON;
   });
 }
+
+/** A wake of this permission may still be finished. Its own last wake uses the
+ *  permission up before the sentence gets its Enter; any other end stops it. */
+export const wakeMayFinish = (state: ConnectState, lead: string) => {
+  const w = state.waking?.[lead];
+  return state.enabled && !state.paused && !!w && (!w.stopped || w.stopped === "used");
+};
 
 export const wakingOn = (state: ConnectState) =>
   state.enabled && !state.paused && Object.values(state.waking ?? {}).some((w) => !w.stopped);

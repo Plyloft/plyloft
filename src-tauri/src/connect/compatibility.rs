@@ -188,6 +188,12 @@ impl Proof {
         self.identity.behind.is_some()
     }
 
+    /// `with`: the `NODE_OPTIONS` its terminal gets.
+    #[cfg(windows)]
+    pub(super) fn runs_as_checked(&self, with: Option<&std::ffi::OsStr>) -> bool {
+        !self.behind_node() || with.is_none_or(|with| with.to_str().is_some_and(|with| !windows::runs_more(with)))
+    }
+
     /// Still the files the version was asked of. It can take seconds.
     #[cfg(windows)]
     pub(super) fn holds(&self) -> bool {

@@ -99,5 +99,14 @@ export async function wakeChat(ws: string, item: string, to: string, pty: string
     sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
   });
   if (sent.ok) return null;
-  return typed ? "Plyloft’s sentence is in its box, not sent." : (refused ?? sent.words);
+  return typed ? UNSENT : (refused ?? sent.words);
+}
+
+export const UNSENT = "Plyloft’s sentence is in its box, not sent.";
+/** Whether it may still be there: until that box is seen empty, or the chat ends. */
+export function stillUnsent(pty: string): boolean {
+  const tile = useTiles.getState().getTileByPtyId(pty);
+  if (!tile || tile.status !== "running") return false;
+  const screen = tileScreenNow(tile.id);
+  return !screen || screen.draft !== false || screen.holds(WAKE_SENTENCE) === true;
 }

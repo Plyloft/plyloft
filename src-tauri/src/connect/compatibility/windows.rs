@@ -9,7 +9,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 pub(in crate::connect) mod npm;
-pub(super) use npm::Behind;
+pub(super) use npm::{runs_more, Behind};
 
 /// The file itself, whatever its name: its disk and its number there.
 #[derive(Clone, Debug, PartialEq, Eq)]

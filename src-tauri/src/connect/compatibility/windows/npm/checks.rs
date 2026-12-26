@@ -139,8 +139,35 @@ fn another_script_or_package_is_not_codex() {
         assert!(it.read().is_none(), "{what}");
         assert!(through_another(it.cmd.to_str().unwrap(), &it.path), "{what}");
     }
-    assert!(runs_more("--max-old-space-size=4096 --require ./x.js") && runs_more("-r x") && runs_more("\"--import=x\""));
-    assert!(!runs_more("--max-old-space-size=4096 --no-warnings") && !runs_more(""));
+}
+
+#[test]
+fn only_node_options_known_to_run_nothing_go() {
+    for with in ["--max-old-space-size=4096 --require ./x.js", "-r x", "\"--import=x\"", "--experimental_loader=x", "--experimental_loader x",
+        "--im\"port=x", "--inspect", "--preserve-symlinks-main", "--conditions=x", "--unknown", "./x.js"] {
+        assert!(runs_more(with), "{with}");
+    }
+    for with in ["", "--max-old-space-size=4096 --no-warnings", "--max_old_space_size=4096", "--max-old-space-size 4096"] {
+        assert!(!runs_more(with), "{with}");
+    }
+}
+
+/// `portable-pty` gives the tile the registry's variables of that moment, which
+/// may not be Plyloft's own.
+#[test]
+fn the_terminal_s_own_node_options_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let it = Installed::here(dir.path());
+    let npm = proved(&it.cmd, &it.path, VERSION).unwrap();
+    let mut command = portable_pty::CommandBuilder::new("node");
+    assert!(npm.runs_as_checked(None));
+    command.env("node_options", "--no-warnings");
+    assert!(npm.runs_as_checked(command.get_env("NODE_OPTIONS")));
+    command.env("node_options", "--experimental_loader=x");
+    assert!(!npm.runs_as_checked(command.get_env("NODE_OPTIONS")));
+    // Another program doesn't read them.
+    let own = proved(&std::env::current_exe().unwrap(), "", VERSION).unwrap();
+    assert!(own.runs_as_checked(command.get_env("NODE_OPTIONS")));
 }
 
 /// Even written with the same words: `node` reads them after the check.

@@ -147,9 +147,13 @@ impl Launch {
     /// work. If the file or permission changed, discard the socket and
     /// return the normal tile's argv so no Connect MCP is injected.
     #[cfg(any(target_os = "macos", windows))]
-    pub(crate) fn validate_before_spawn(&mut self, cmd: &str, path: &str) -> Option<Vec<String>> {
+    pub(crate) fn validate_before_spawn(&mut self, cmd: &str, path: &str, command: &portable_pty::CommandBuilder) -> Option<Vec<String>> {
         #[cfg(windows)]
-        if self.proof.is_none() && super::compatibility::through_another(cmd, path) {
+        let as_checked = self.proof.as_ref().is_none_or(|p| p.runs_as_checked(command.get_env("NODE_OPTIONS")));
+        #[cfg(not(windows))]
+        let (as_checked, _) = (true, command);
+        #[cfg(windows)]
+        if !as_checked || self.proof.is_none() && super::compatibility::through_another(cmd, path) {
             if let Some(room) = self.hub.0.lock().get_mut(&self.ws) {
                 if let Some(node) = room.nodes.iter_mut().find(|p| p.id == self.key) {
                     node.launcher = true;
@@ -157,7 +161,7 @@ impl Launch {
                 }
             }
         }
-        let valid = self.proof.as_ref()?.valid_for(cmd, path);
+        let valid = as_checked && self.proof.as_ref()?.valid_for(cmd, path);
         let mut rooms = self.hub.0.lock();
         if let Some(room) = rooms.get_mut(&self.ws) {
             if let Some(i) = room.nodes.iter().position(|p| p.id == self.key) {

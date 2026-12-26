@@ -1,32 +1,49 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConnectAction, ConnectState } from "../../lib/connectIpc";
 import { clock } from "../../lib/connectListening";
-import { connectWakeNext, HELD, STOPPED, wakingOn, type WakeNext } from "../../lib/connectWaking";
-import { wakeChat } from "../../store/connectSend";
+import { connectWakeNext, HELD, STOPPED, wakeMayFinish, wakingOn, type HeldWhy } from "../../lib/connectWaking";
+import { stillUnsent, UNSENT, wakeChat } from "../../store/connectSend";
 import { CBtn, Select } from "../ux";
 
-export type WakeHeld = { lead: string; to: string; words: string; why: WakeNext["held"] };
+export type WakeHeld = { lead: string; to: string; words: string; why: HeldWhy };
+type Unsent = WakeHeld & { pty: string };
 const EVERY = 5000;
 
 /** While a permission is on, and only then: asks what waits, looks at that
  *  chat's screen, and lets the backend write. Any doubt leaves it alone until
- *  the next look, and the next chat gets its turn. One wake a look. */
+ *  the next look, and the next chat gets its turn. One wake a look. A sentence
+ *  left without its Enter is said until its box is empty, permission or not. */
 export function useWaking(ws: string, state: ConnectState, now: () => ConnectState): WakeHeld[] {
   const on = wakingOn(state);
   const [held, setHeld] = useState<WakeHeld[]>([]);
+  const [unsent, setUnsent] = useState<Unsent[]>([]);
   const read = useRef(now);
   read.current = now;
+  // The workspace this is for: null once it closed.
+  const here = useRef<string | null>(ws);
+  useEffect(() => {
+    here.current = ws;
+    return () => {
+      here.current = null;
+      setUnsent([]);
+    };
+  }, [ws]);
   useEffect(() => {
     if (!on) return;
     let gone = false;
     let running = false;
-    const stopped = () => (gone || !wakingOn(read.current()) ? "Off" : null);
+    // Not `gone`: the last wake turns the permission off before its Enter.
+    const stopped = (lead: string) => (here.current !== ws || !wakeMayFinish(read.current(), lead) ? "Off" : null);
     const look = async (): Promise<WakeHeld[]> => {
       const left: WakeHeld[] = [];
       for (const { lead, to, item, pty, held } of await connectWakeNext(ws)) {
         // Null: it was woken.
-        const words = held ? HELD[held] : await wakeChat(ws, item, to, pty, stopped);
-        if (!words || stopped()) break;
+        const words = held ? HELD[held] : await wakeChat(ws, item, to, pty, () => stopped(lead));
+        if (words === UNSENT && here.current === ws) {
+          setUnsent((u) => [...u.filter((x) => x.to !== to), { lead, to, pty, words, why: "unsent" }]);
+          break;
+        }
+        if (!words || gone || !wakingOn(read.current())) break;
         left.push({ lead, to, words, why: held });
       }
       return left;
@@ -47,7 +64,13 @@ export function useWaking(ws: string, state: ConnectState, now: () => ConnectSta
       setHeld([]);
     };
   }, [ws, on]);
-  return held;
+  const left = unsent.length > 0;
+  useEffect(() => {
+    if (!left) return;
+    const timer = setInterval(() => setUnsent((u) => (u.every((x) => stillUnsent(x.pty)) ? u : u.filter((x) => stillUnsent(x.pty)))), EVERY);
+    return () => clearInterval(timer);
+  }, [left]);
+  return useMemo(() => (unsent.length ? [...unsent, ...held.filter((h) => !unsent.some((u) => u.to === h.to))] : held), [unsent, held]);
 }
 
 const options = (values: number[], word: string) => values.map((n) => ({ value: String(n), label: `${n} ${word}${n === 1 ? "" : "s"}` }));
@@ -60,6 +83,7 @@ export function WakingRow({ lead, who, waking, held = [], name, act, busy }: {
   const [wakes, setWakes] = useState("3");
   const [hours, setHours] = useState("1");
   const on = !!waking && !waking.stopped;
+  const mine = held.filter((h) => h.lead === lead && (on || h.why === "unsent"));
   return (
     <li className="ux-connect-team-row">
       <div>
@@ -67,7 +91,6 @@ export function WakingRow({ lead, who, waking, held = [], name, act, busy }: {
         {on ? (
           <>
             <small>On until {clock(waking.until)} · {waking.left} of {waking.of} {waking.of === 1 ? "wake" : "wakes"} left</small>
-            {held.filter((h) => h.lead === lead).map((h) => <small key={h.to}>Something waits for {name(h.to)}. {h.words}</small>)}
           </>
         ) : (
           <>
@@ -78,6 +101,7 @@ export function WakingRow({ lead, who, waking, held = [], name, act, busy }: {
             </span>
           </>
         )}
+        {mine.map((h) => <small key={h.to}>Something waits for {name(h.to)}. {h.words}</small>)}
       </div>
       {on
         ? <CBtn size="sm" aria-label={`Stop waking: ${who}`} onClick={() => void act({ op: "stopWaking", id: lead })}>Stop</CBtn>

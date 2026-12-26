@@ -20,7 +20,9 @@ const NATIVE: [(&str, &str); 2] = [("arm64", "aarch64-pc-windows-msvc"), ("x64",
 impl Behind {
     /// `script`: what `node` is started with, and nothing else.
     pub(super) fn read(script: &Path) -> Option<Self> {
-        if std::env::var("NODE_OPTIONS").is_ok_and(|with| runs_more(&with)) {
+        // What the version is asked with. The tile's own is checked at its spawn
+        // (`Launch::validate_before_spawn`): it has the registry's of that moment.
+        if std::env::var_os("NODE_OPTIONS").is_some_and(|with| with.to_str().is_none_or(runs_more)) {
             return None;
         }
         // As `node` finds it: links followed.
@@ -84,11 +86,16 @@ fn package(path: &Path) -> Option<serde_json::Value> {
     (package["name"] == "@openai/codex").then_some(package)
 }
 
-/// `NODE_OPTIONS` that has `node` run something before the launcher.
-fn runs_more(options: &str) -> bool {
+/// `NODE_OPTIONS` that may have `node` run something before the launcher, or
+/// another launcher. Only what is known to do neither goes.
+pub(in crate::connect) fn runs_more(options: &str) -> bool {
+    const HARMLESS: [&str; 9] = ["--max-old-space-size", "--max-semi-space-size", "--stack-trace-limit", "--no-warnings", "--no-deprecation",
+        "--trace-warnings", "--use-system-ca", "--dns-result-order", "--max-http-header-size"];
     options.split_whitespace().any(|word| {
-        let word = word.trim_matches(['"', '\'']);
-        word.starts_with("-r") || ["--require", "--import", "--loader", "--experimental-loader", "--env-file"].iter().any(|o| word.starts_with(o))
+        // `node` takes `_` for `-` in a name.
+        let name = word.split('=').next().unwrap_or(word).replace('_', "-");
+        // A word on its own is the value of the one before.
+        !HARMLESS.contains(&name.as_str()) && (word.starts_with('-') || !word.bytes().all(|b| b.is_ascii_alphanumeric()))
     })
 }
 

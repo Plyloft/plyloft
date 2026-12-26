@@ -1644,7 +1644,7 @@ impl PtyRegistry {
         #[cfg(any(target_os = "macos", windows))]
         if let Some(binding) = connect.as_mut() {
             let path = command.get_env("PATH").and_then(std::ffi::OsStr::to_str).unwrap_or_default();
-            if let Some(original) = binding.validate_before_spawn(cmd, path) {
+            if let Some(original) = binding.validate_before_spawn(cmd, path, &command) {
                 // Restore the ordinary provider argv, including its update-disable
                 // flag, if the executable or Connect mode changed while preparing.
                 match pty_command(cmd, &original, &env.path) {
