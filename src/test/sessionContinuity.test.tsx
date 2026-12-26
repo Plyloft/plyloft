@@ -15,6 +15,7 @@ import { TileGrid } from "../components/TileGrid";
 import { tilesInGridOrder, useTiles, type Tile } from "../store/tileStore";
 import { useWorkspaces, type Workspace } from "../store/workspaceStore";
 import { resetReopenForTests, startReopenOffers, useReopen } from "../store/reopenStore";
+import { resumeConversation } from "../store/resumeConversation";
 import { useToasts } from "../store/toastStore";
 import { useKanban } from "../store/kanbanStore";
 import type { KanbanCard, ShellEnvInfo, TerminalConversation, TerminalSession } from "../ipc";
@@ -154,8 +155,43 @@ describe("after a relaunch", () => {
       ["claude", ["--resume", "c-1"], "Dark mode"],
       ["codex", ["resume", "x-1", "-C", tiles()[1].cwd], "Cache tests"],
     ]);
-    expect(r.tauri.callsOf("terminal_reopen_dismiss").map((c) => c.args)).toEqual([{ workspaceId: ws.id }]);
     expect(screen.queryByRole("region", { name: "Sessions open when Plyloft quit" })).toBeNull();
+    // Their terminals are still being prepared: a quit now has to offer them
+    // again, so the record keeps each until it runs, or its tile is closed.
+    const cleared = () => r.tauri.callsOf("terminal_reopen_dismiss").map((c) => c.args);
+    expect(cleared()).toEqual([]);
+    act(() => useTiles.getState().setPtyId(tiles()[1].id, "pty-x"));
+    expect(cleared()).toEqual([{ workspaceId: ws.id, rows: ["r2"] }]);
+    // Another terminal opened meanwhile doesn't put the first away.
+    act(() => void useTiles.getState().addShellTile(ws.id, ws.cwd));
+    expect(cleared()).toHaveLength(1);
+    act(() => useTiles.getState().removeTile(tiles()[0].id));
+    expect(cleared()[1]).toEqual({ workspaceId: ws.id, rows: ["r1"] });
+  });
+
+  it("one picked up by hand stays in the record until it runs, the others are put away", async () => {
+    offer({ [ws.id]: OPEN_AT_QUIT }, Date.now() - 5);
+    const r = render({ terminal_resume_check: { kind: "ready" }, terminal_reopen_dismiss: null });
+    const target = { workspaceId: ws.id, cwd: ws.cwd, kind: "claude" as const, cliSessionId: "c-1" };
+    await act(async () => void (await resumeConversation(target, env)));
+    const cleared = () => r.tauri.callsOf("terminal_reopen_dismiss").map((c) => c.args);
+    expect(cleared()).toEqual([{ workspaceId: ws.id, rows: ["r2"] }]);
+    act(() => useTiles.getState().setPtyId(tiles()[0].id, "pty-c"));
+    expect(cleared()[1]).toEqual({ workspaceId: ws.id, rows: ["r1"] });
+  });
+
+  it("clears the record only of the ones that can't come back", async () => {
+    offer({ [ws.id]: [...OPEN_AT_QUIT, { ...OPEN_AT_QUIT[0], id: "r3", cliSessionId: "c-3" }] });
+    const r = render({
+      terminal_resume_check: ({ cliSessionId }: { cliSessionId: string }) => {
+        if (cliSessionId === "c-3") throw new Error("busy");
+        return { kind: cliSessionId === "c-1" ? "conversationGone" : "ready" };
+      },
+      terminal_reopen_dismiss: null,
+    });
+    await r.user.click(screen.getByRole("button", { name: "Reopen them" }));
+    await waitFor(() => expect(tiles()).toHaveLength(1));
+    await waitFor(() => expect(r.tauri.callsOf("terminal_reopen_dismiss").map((c) => c.args)).toEqual([{ workspaceId: ws.id, rows: ["r1"] }]));
   });
 
   it("is a calm line: the name in normal ink, a strong-bordered Reopen it, a quiet Not now", () => {
@@ -227,8 +263,8 @@ describe("after a relaunch", () => {
       terminal_resume_check: () => new Promise((resolve) => (answer = resolve)),
     });
     await r.user.click(screen.getByRole("button", { name: "Reopen it" }));
-    // The record is put away at once; the row stays while it reopens.
-    expect(r.tauri.callsOf("terminal_reopen_dismiss")).toHaveLength(1);
+    // The row stays while it reopens, and so does the record.
+    expect(r.tauri.callsOf("terminal_reopen_dismiss")).toHaveLength(0);
     const region = screen.getByRole("region", { name: "Sessions open when Plyloft quit" });
     const busy = within(region).getByRole("button", { name: "Reopening…" }) as HTMLButtonElement;
     expect(busy.disabled).toBe(true);
@@ -495,6 +531,7 @@ it("retains the original rows across cancellation and retry, using surviving anc
   await r.user.click(screen.getByRole("button", { name: "Resume" }));
   await waitFor(() => expect(grid().map(t => t.cliSessionId)).toEqual([undefined, "chosen-0", "c-1", "chosen-1", "chosen-2", undefined]));
   expect(grid().filter(t => t.kind === "shell").map(t => t.id)).toEqual([extra[1].id, extra[0].id]);
-  expect(r.tauri.callsOf("terminal_reopen_dismiss")).toHaveLength(1);
+  // The one that is gone; the others once they run.
+  expect(r.tauri.callsOf("terminal_reopen_dismiss").map((c) => (c.args.rows as string[]).join()).filter((id) => id === "gone")).toHaveLength(1);
   expect(screen.queryByRole("region", { name: "Sessions open when Plyloft quit" })).toBeNull();
 });

@@ -5,9 +5,11 @@ import { tilesInGridOrder, useTiles } from "./tileStore";
 /**
  * QoL 1.168 (block 4, D5, owner D11): what each workspace's Terminals offers
  * to reopen after a relaunch — the Claude and Codex sessions open when
- * Plyloft last quit (`terminal_reopen_offers`), read once at launch. Put
- * away (taken, or "Not now") it is gone for good: the record is cleared too
- * (`terminal_reopen_dismiss`). In memory; the record is the backend's.
+ * Plyloft last quit (`terminal_reopen_offers`), read once at launch. "Not
+ * now" puts it away for good: the record is cleared too
+ * (`terminal_reopen_dismiss`). One that was reopened stays in the record
+ * until its terminal runs (`clearOnceStarted`), so a quit before that offers
+ * it again. In memory; the record is the backend's.
  *
  * F3 (1.172.1, owner 2026-10-28): offered only until you open or start a
  * session in that workspace (a new tile, Resume…, a Restart, a card's
@@ -44,11 +46,12 @@ export function settleReopen(workspaceId: string, settled: ReadonlyMap<string, s
   const s = useReopen.getState();
   const rows = s.byWorkspace[workspaceId] ?? [];
   const left = rows.filter((r) => !settled.has(r.id));
-  if (left.length === 0) return dismissReopen(workspaceId);
   if (settled.size === 0) return;
+  for (const [id, tile] of settled) if (tile) clearOnceStarted(workspaceId, id, tile);
   // One that can't come back isn't offered after the next quit either.
   const gone = [...settled].filter(([, tile]) => tile === null).map(([id]) => id);
   if (gone.length > 0) void terminalReopenDismiss(workspaceId, gone).catch(() => {});
+  if (left.length === 0) return takeReopen(workspaceId);
   const before = s.layoutIn?.[workspaceId];
   const back = [...settled].filter((x): x is [string, string] => x[1] != null);
   useReopen.setState({
@@ -76,15 +79,54 @@ export function startReopenOffers(): void {
     .catch(() => {});
 }
 
+/** Reopened sessions whose terminal isn't there yet, by project: row → tile. */
+const opening = new Map<string, Map<string, string>>();
+
+/** The offer leaves the page; the record keeps it. */
+export function takeReopen(workspaceId: string): void {
+  const { byWorkspace } = useReopen.getState();
+  if (!byWorkspace[workspaceId]) return;
+  const next = { ...byWorkspace };
+  delete next[workspaceId];
+  useReopen.setState({ byWorkspace: next });
+}
+
 /** The workspace's offer is put away, here and in the record. */
 export function dismissReopen(workspaceId: string): void {
-  const { byWorkspace } = useReopen.getState();
-  if (byWorkspace[workspaceId]) {
-    const next = { ...byWorkspace };
-    delete next[workspaceId];
-    useReopen.setState({ byWorkspace: next });
+  const rows = useReopen.getState().byWorkspace[workspaceId] ?? [];
+  // One picked up by hand (Resume…, History) is being opened too.
+  for (const t of useTiles.getState().byWorkspace[workspaceId]?.tiles ?? []) {
+    const row = !t.ptyId && t.status === "running" && t.cliSessionId && rows.find((r) => r.kind === t.kind && r.cliSessionId === t.cliSessionId);
+    if (row) clearOnceStarted(workspaceId, row.id, t.id);
   }
-  void terminalReopenDismiss(workspaceId).catch(() => {});
+  // Not the ones being opened: they aren't what is put away.
+  const now = opening.get(workspaceId);
+  const only = now ? rows.map((r) => r.id).filter((id) => !now.has(id)) : undefined;
+  takeReopen(workspaceId);
+  if (only?.length !== 0) void terminalReopenDismiss(workspaceId, only).catch(() => {});
+}
+
+/** The record lets go of a reopened session once its terminal runs, or its
+ *  tile was closed first. One that didn't start stays for the next launch. */
+export function clearOnceStarted(workspaceId: string, rowId: string, tileId: string): void {
+  opening.set(workspaceId, new Map(opening.get(workspaceId)).set(rowId, tileId));
+  clearStarted(useTiles.getState());
+}
+
+function clearStarted(tiles: Pick<TilesState, "byWorkspace">): void {
+  if (opening.size === 0) return;
+  const all = new Map(Object.values(tiles.byWorkspace).flatMap((w) => w.tiles).map((t) => [t.id, t]));
+  for (const [workspaceId, rows] of opening) {
+    const settled = [...rows].filter(([, id]) => {
+      const t = all.get(id);
+      return !t || t.ptyId != null || (t.status !== "running" && t.status !== "pending");
+    });
+    if (settled.length === 0) continue;
+    for (const [row] of settled) rows.delete(row);
+    if (rows.size === 0) opening.delete(workspaceId);
+    const gone = settled.filter(([, id]) => !all.has(id) || all.get(id)?.ptyId != null).map(([row]) => row);
+    if (gone.length > 0) void terminalReopenDismiss(workspaceId, gone).catch(() => {});
+  }
 }
 
 /** Insert an explicitly recovered tile at its former position relative to
@@ -129,12 +171,15 @@ export function putAwayOnceWorking(tiles: Pick<TilesState, "byWorkspace"> = useT
 }
 
 useTiles.subscribe((s, prev) => {
-  if (s.byWorkspace !== prev.byWorkspace) putAwayOnceWorking(s);
+  if (s.byWorkspace === prev.byWorkspace) return;
+  clearStarted(s);
+  putAwayOnceWorking(s);
 });
 
 /** Tests: start again. */
 export function resetReopenForTests(): void {
   started = false;
   reopening.clear();
+  opening.clear();
   useReopen.setState({ byWorkspace: {}, since: null, sinceIn: undefined, layoutIn: undefined });
 }
