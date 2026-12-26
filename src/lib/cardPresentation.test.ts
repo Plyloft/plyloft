@@ -365,7 +365,7 @@ for (const state of CARD_STATES) assert.ok(reached.has(state), `a fixture in sta
   assert.deepEqual(fxWorking.dot, { state: "running", live: true });
   // 1.184.2: findings the person copied: theirs to send until a message goes in.
   const review = requested.card.builder!.review!;
-  const owing = { ...requested.card, builder: { ...requested.card.builder!, undeliveredVerdict: { snapshotN: review.snapshotN, at: review.at } } };
+  const owing = { ...requested.card, builder: { ...requested.card.builder!, ptyId: "p", undeliveredVerdict: { snapshotN: review.snapshotN, at: review.at } } };
   const copied = (since: number) =>
     presentCard(owing, {
       ...requested.live,
@@ -376,6 +376,15 @@ for (const state of CARD_STATES) assert.ok(reached.has(state), `a fixture in sta
   assert.equal(copied(NOW - 2000).headline, "You copied the findings");
   assert.equal(copied(NOW - 2000).action.id, "send-handed-over");
   assert.equal(copied(NOW - 500).rule, "builder-fixing");
+  // 1.187.0: with its session closed nothing can go in yet: Resume leads.
+  const closed = presentCard({ ...owing, builder: { ...owing.builder, ptyId: null } }, {
+    ...requested.live,
+    now: NOW,
+    delivery: { ...requested.live.delivery, verdict: { at: review.at, ptyId: "p", state: "copied", copiedAt: NOW - 1000 } },
+  });
+  assert.equal(closed.headline, "You copied the findings");
+  assert.equal(closed.action.id, "resume-session");
+  assert.match(closed.sentence, /The Builder's session is closed\. Resume the session or Start fresh first, then send them\./);
   // Finish and check pressed: 1.171.0 C2 (CF3) — the wait's word, Working,
   // its press busy.
   const fxFinishing = presentCard(requested.card, {

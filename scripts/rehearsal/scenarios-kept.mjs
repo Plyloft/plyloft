@@ -131,7 +131,7 @@ export const KEPT_SCENARIOS = [
       await ui.project("rehearsal");
       await ui.openCard("Card A");
       await ui.press("Open the Builder", "button", { index: 0 });
-      const back = await ui.newSession(() => ui.press("Resume", "button"));
+      const back = await ui.newSession(() => ui.press("Resume", "button", { index: 0 }));
       await ui.staysSilent(back.pid, 0, 8, "The Builder resumed after another restart");
       check(!(await ui.shows(LINE)), "the card asks again about the discarded findings");
       neverSent(ui);

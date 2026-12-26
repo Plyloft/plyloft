@@ -185,6 +185,32 @@ describe("findings still to send when Plyloft closed", () => {
     expect(p.helper).toContain("then send them");
     expect(p.helper).not.toContain("the findings go to it");
   });
+
+  it.each([
+    ["discarded", { ...owing, discardedVerdict: 9 }, "You discarded them", false],
+    ["copied", { ...owing, copiedVerdict: 9 }, "You copied them to send them yourself", true],
+    ["perhaps arrived", { ...owing, undeliveredVerdict: { snapshotN: 1, at: 9, tried: true } }, "they may have arrived already", false],
+  ] as const)("the header of findings %s says what comes first, with the session open and closed", (_, builder, status, toSend) => {
+    const header = (ptyId: string | null) => {
+      board({ ...builder, ptyId });
+      lookForLeftOverVerdicts();
+      return changesRequestedPresentation("changes-requested", {} as never, owed())!;
+    };
+    const open = header("pty1");
+    expect(open.helper).toContain(status);
+    expect(open.helper).toContain("Finish and check in the session saves the fixes");
+    expect(open.helper).not.toContain("closed. Resume");
+    expect(open.actionId).toBe("send-handed-over");
+
+    const closed = header(null);
+    expect(closed.helper).toContain(status);
+    expect(closed.helper).toContain("The Builder's session is closed. Resume the session or Start fresh first");
+    expect(closed.helper).toMatch(/Finish and check there starts the next review\.$/);
+    expect(closed.helper).not.toContain("in the session saves");
+    expect(closed.helper).not.toContain("..");
+    expect(closed.helper.includes("then send them")).toBe(toSend);
+    expect([closed.actionId, closed.actionLabel]).toEqual(["resume-session", "Resume"]);
+  });
 });
 
 /** The look at the session's box, which a Send waits for: held until let go. */
