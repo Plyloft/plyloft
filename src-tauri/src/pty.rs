@@ -1533,10 +1533,19 @@ impl PtyRegistry {
         let shell_tile_cwd = tile_keeps_folder_busy(&intent, try_target.as_ref())
             .then(|| cwd.clone().map(std::path::PathBuf::from))
             .flatten();
+        let try_session = try_target.as_ref().map(|target| crate::try_session::TrySession {
+            target: target.clone(),
+            cwd: cwd.clone().map(std::path::PathBuf::from),
+        });
         // A close or the quit from here on finds it (`pty_prepare`).
         let (id, preparing) = self.preparing.claim(
             requested_id.as_deref(),
-            crate::pty_prepare::Uses { folder: shell_tile_cwd.clone(), claude: claude_cwd.clone(), account: account.clone() },
+            crate::pty_prepare::Uses {
+                folder: shell_tile_cwd.clone(),
+                claude: claude_cwd.clone(),
+                account: account.clone(),
+                trying: try_session.clone(),
+            },
         )?;
         preparing.go_on()?;
         if self.sessions.lock().contains_key(&id) {
@@ -1550,10 +1559,6 @@ impl PtyRegistry {
         // ahead while nothing of it writes there; kept as starting until
         // this returns, registered.
         let _starting = self.share_ahead(&intent, claude_cwd.as_deref(), Some(&app));
-        let try_session = try_target.map(|target| crate::try_session::TrySession {
-            target,
-            cwd: cwd.clone().map(std::path::PathBuf::from),
-        });
         time.done("checks");
         let pty_system = pty_system();
         let pair = pty_system
@@ -2017,7 +2022,13 @@ impl PtyRegistry {
                 Some(session) => session,
                 // Still being prepared: it won't start. Asked with the lock
                 // `register` takes, so it can't register in between.
-                None if self.preparing.close(id) => return Ok(()),
+                None if self.preparing.close(id) => {
+                    drop(sessions);
+                    if wait_jobs {
+                        self.preparing.gone_within(id, crate::try_session::STOP_GRACE);
+                    }
+                    return Ok(());
+                }
                 None => return Err(PTY_GONE.into()),
             }
         };
@@ -2255,10 +2266,11 @@ impl PtyRegistry {
     ) -> Vec<(String, crate::try_session::TryTarget)> {
         let sessions = self.sessions.lock();
         let tries = self.try_sessions.lock();
-        crate::try_session::select_ids(&tries, pred)
-            .into_iter()
-            .filter(|(id, _)| sessions.contains_key(id))
-            .collect()
+        let mut found = crate::try_session::select_ids(&tries, &pred);
+        found.retain(|(id, _)| sessions.contains_key(id));
+        // Being prepared: its close starts nothing (`kill_with`).
+        found.extend(self.preparing.trying(&pred).into_iter().filter(|(id, _)| !tries.contains_key(id)));
+        found
     }
 
     /// Challenger round on #378 (P3-2): how many live shell tiles have their

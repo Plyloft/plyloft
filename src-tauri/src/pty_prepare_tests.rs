@@ -171,7 +171,7 @@ fn the_folder_counts_as_busy_while_the_tile_is_prepared() {
 fn an_account_counts_as_in_use_while_a_tile_on_it_is_prepared() {
     let registry = registry();
     let folder = PathBuf::from("/project");
-    let uses = Uses { folder: None, claude: Some(folder.clone()), account: Some("a1b2c3d4".into()) };
+    let uses = Uses { folder: None, claude: Some(folder.clone()), account: Some("a1b2c3d4".into()), trying: None };
     let (id, being) = registry.preparing.claim(Some(&new_id()), uses).unwrap();
     assert_eq!(registry.sessions_on_account("a1b2c3d4"), 1);
     assert_eq!(registry.sessions_on_account("e5f6a7b8"), 0);
@@ -270,5 +270,33 @@ fn a_child_born_after_a_quit_that_went_on_is_ended() {
             // SAFETY: signal 0 only asks whether the process is there.
             wait_for("its child is ended", || unsafe { libc::kill(pid, 0) } != 0);
         }
+    }
+}
+
+/// A card's copy is about to go: a Try session being prepared in it is found
+/// and starts nothing.
+#[test]
+fn a_try_session_being_prepared_is_found_and_stopped() {
+    let (app, dir) = (app(), tempfile::tempdir().unwrap());
+    let target = crate::try_session::TryTarget { workspace_id: "ws".into(), card_id: "c1".into(), lane: None };
+    let folder = dir.path().to_path_buf();
+    for moment in [2, 5, MOMENTS] {
+        let registry = registry();
+        let (inside, tried, id) = (folder.clone(), target.clone(), new_id());
+        at_moment(&registry, moment, move |r| {
+            assert_eq!(r.shell_tiles_in(&inside), 0, "it never keeps the copy busy");
+            let found = r.try_sessions_matching(|s| s.cwd.as_deref() == Some(&*inside));
+            assert_eq!(found.iter().map(|(_, t)| t).collect::<Vec<_>>(), [&tried]);
+            r.kill_with(&found[0].0, true).unwrap();
+            assert!(r.try_sessions_matching(|_| true).is_empty());
+        });
+        let cwd = Some(folder.to_string_lossy().into_owned());
+        #[cfg(unix)]
+        let (cmd, args) = ("/bin/sh", vec!["-c".to_string(), "sleep 60".into()]);
+        #[cfg(windows)]
+        let (cmd, args) = ("cmd.exe", vec!["/d".to_string(), "/c".into(), "ping -n 60 127.0.0.1 >nul".into()]);
+        let refused = registry.open_tile(app.handle().clone(), cmd, args, cwd, None, intent(), 80, 24, Some(target.clone()), Some(id.clone()), None);
+        assert_eq!(refused, Err(CLOSED_FIRST.into()), "moment {moment}");
+        assert!(!registry.contains(&id));
     }
 }

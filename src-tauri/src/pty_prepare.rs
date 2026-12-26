@@ -38,6 +38,8 @@ pub(crate) struct Uses {
     pub claude: Option<PathBuf>,
     /// The account it will run on.
     pub account: Option<String>,
+    /// The card's copy it tries, when it is a Try session.
+    pub trying: Option<crate::try_session::TrySession>,
 }
 
 struct Tile {
@@ -91,6 +93,23 @@ impl Preparing {
 
     pub(crate) fn is_closed(&self, id: &str) -> bool {
         self.tiles.lock().get(id).is_some_and(|tile| tile.closed)
+    }
+
+    /// Waits until `id` is prepared no more, at most `limit`: a folder about
+    /// to go may have a child starting in it.
+    pub(crate) fn gone_within(&self, id: &str, limit: Duration) {
+        let until = Instant::now() + limit;
+        while self.tiles.lock().contains_key(id) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// The Try sessions among them that `pred` picks, the closed ones out.
+    pub(crate) fn trying(&self, pred: impl Fn(&crate::try_session::TrySession) -> bool) -> Vec<(String, crate::try_session::TryTarget)> {
+        let tiles = self.tiles.lock();
+        let trying: HashMap<_, _> =
+            tiles.iter().filter(|(_, t)| !t.closed).filter_map(|(id, t)| Some((id.clone(), t.uses.trying.clone()?))).collect();
+        crate::try_session::select_ids(&trying, pred)
     }
 
     /// The quit began: see `PtyRegistry::stop_opening`.
@@ -154,6 +173,9 @@ impl Drop for BeingPrepared<'_> {
     }
 }
 
+/// How long a tile that is being prepared makes the others wait.
+const TURN: Duration = Duration::from_secs(20);
+
 /// Runs a tile's `open` on a thread that may block, one at a time in the
 /// order they came, but none waits more than [`TURN`] for the one under way.
 /// The window's thread never waits for that turn. What a
@@ -194,7 +216,4 @@ async fn in_line<T: Send + 'static>(
 
 #[cfg(test)]
 #[path = "pty_prepare_tests.rs"]
-/// How long a tile that is being prepared makes the others wait.
-const TURN: Duration = Duration::from_secs(20);
-
 mod tests;
