@@ -29,12 +29,13 @@
 # main) (scripts/site-guide.mjs). A full run also stops there when
 # node_modules isn't what package-lock.json says, when the Tauri packages and
 # their Rust crates don't go together, and when the site's checkout is behind
-# its origin or still has a changelog draft.
+# its origin, has diverged from it, or holds a changelog draft somebody edited.
 #
 # Last, a draft entry for the site's changelog is written from docs/STATUS.md's
 # top entry into $PLY_SITE_REPO (default ~/code/plyloft-site)/src/data/releases.ts
 # and left uncommitted for the owner's review (scripts/site-changelog.mjs). That
-# step never fails the release. If nobody edits it, the next preflight puts it aside.
+# step never fails the release. If nobody edits it, the next preflight
+# or full run puts it aside (a copy stays in ~/.plyloft-changelog-draft-*).
 #
 # The contract for this file is scripts/test-release.sh.
 

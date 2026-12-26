@@ -211,10 +211,12 @@ site_draft_commands() {
 }
 
 # release.sh's own stop: the site's checkout as its origin has it, with no
-# changelog draft left in it. Both stopped a release late, one after the other,
-# so both are said at once. Reads, fetches, and changes no file.
+# changelog draft of a person's in it. Both stopped a release late, one after
+# the other, so both are said at once. The draft release.sh itself left, when
+# nobody edited it, is put aside as the preflight does (put_aside_site_draft:
+# its copy is kept) and stops nothing. Fetches, and changes no other file.
 check_site_checkout() {
-  local out draft behind on
+  local out draft behind ahead on aside=0
   if ! git -C "$SITE_REPO" rev-parse --git-dir >/dev/null 2>&1; then
     return 0
   fi
@@ -230,21 +232,38 @@ check_site_checkout() {
     return 1
   fi
   draft="$(git -C "$SITE_REPO" status --porcelain -- src/data/releases.ts)"
+  if [[ -n "$draft" ]]; then
+    put_aside_site_draft "$SITE_REPO" src/data/releases.ts || aside=$?
+    if [[ "$aside" == 0 ]]; then
+      echo "  ▸ Put aside the automatic changelog draft of $DRAFT_VERSION, which nobody had edited: $DRAFT_COPY"
+      draft=""
+    elif [[ "$aside" == 2 ]]; then
+      echo "✗ The automatic changelog draft of $DRAFT_VERSION could not be put aside: git is busy in the site. The draft is still in its place."
+      echo "  Wait for the other git command to end, then run this again. If none is running, a stopped one left $SITE_REPO/.git/index.lock behind."
+      echo "  Nothing was built or pushed."
+      return 1
+    fi
+  fi
+  ahead="$(git -C "$SITE_REPO" rev-list --count "refs/remotes/origin/$SITE_BRANCH..refs/heads/$SITE_BRANCH" 2>/dev/null || echo "?")"
   behind="$(git -C "$SITE_REPO" rev-list --count "refs/heads/$SITE_BRANCH..refs/remotes/origin/$SITE_BRANCH" 2>/dev/null || echo "?")"
   if [[ -z "$draft" && "$behind" == 0 ]]; then
     echo "  ✓ The site's $SITE_BRANCH has everything on origin/$SITE_BRANCH, and no changelog draft is left in it"
     return 0
   fi
   if [[ -n "$draft" ]]; then
-    echo "✗ $SITE_REPO/src/data/releases.ts has changes that are not committed (the last release leaves its changelog draft there)."
+    echo "✗ $SITE_REPO/src/data/releases.ts has changes that are not committed, and they are not just the automatic draft: somebody may have edited it."
     echo "  If you still need them, commit them in the site."
   fi
-  if [[ "$behind" != 0 ]]; then
+  if [[ "$behind" != 0 && "$ahead" != 0 ]]; then
+    echo "✗ The site's $SITE_BRANCH in $SITE_REPO has diverged from origin/$SITE_BRANCH ($ahead ahead, $behind behind). Look at it by hand."
+  elif [[ "$behind" != 0 ]]; then
     echo "✗ The site's $SITE_BRANCH in $SITE_REPO is $behind commit(s) behind origin/$SITE_BRANCH."
   fi
   echo "  Run these one at a time, then run this again:"
   if [[ -n "$draft" ]]; then site_draft_commands | sed 's/^/    /'; fi
-  if [[ "$behind" != 0 ]]; then
+  if [[ "$behind" != 0 && "$ahead" != 0 ]]; then
+    echo "    git -C \"$SITE_REPO\" log --oneline --graph --all -10"
+  elif [[ "$behind" != 0 ]]; then
     on="$(git -C "$SITE_REPO" rev-parse --abbrev-ref HEAD)"
     [[ "$on" == "$SITE_BRANCH" ]] || echo "    git -C \"$SITE_REPO\" checkout $SITE_BRANCH"
     echo "    git -C \"$SITE_REPO\" pull --ff-only"

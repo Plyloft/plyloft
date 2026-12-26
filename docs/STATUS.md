@@ -28,7 +28,7 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 ### For whoever releases or tests
 
-- `release.sh` checks, before it builds, that `node_modules` is what `package-lock.json` says, that each Tauri package goes with its Rust crate, and that the site's checkout is up to date with no changelog draft left in it. It prints the commands that fix it and discards nothing.
+- `release.sh` checks, before it builds, that `node_modules` is what `package-lock.json` says, that each Tauri package goes with its Rust crate, and that the site's checkout is up to date with no changelog draft somebody edited. The draft nobody touched is put aside, with its copy, and the release goes on. For the rest it prints the commands to run and discards nothing.
 - `vm-build.sh` says "built" only for its own run and for the branch's own commit; a second build at the same time is refused.
 
 ## v1.189.0 — Sessions open without holding the window
