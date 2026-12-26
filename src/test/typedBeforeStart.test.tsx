@@ -29,8 +29,7 @@ vi.mock("@xterm/xterm", () => {
           getCell: (x: number) => ({
             getChars: () => fake.rows[i]?.[x] ?? "",
             getWidth: () => 1,
-            // Claude's own suggestion is drawn dim after its chevron.
-            isDim: () => (x > 1 ? 1 : 0),
+            isDim: () => 0,
             isInverse: () => 0,
             isFgDefault: () => true,
           }),
@@ -64,7 +63,6 @@ vi.mock("@xterm/addon-image", () => ({ ImageAddon: class { dispose() {} } }));
 const screen = (name: string) =>
   readFileSync(`${process.cwd()}/src-tauri/src/compare_fixtures/screens/${name}.txt`, "utf8")
     .split(/^# ----\n/m)[1].replace(/\n$/, "").split("\n");
-const EMPTY_PROMPT = screen("claude-fresh-idle");
 const TRUST = [" Do you trust the files in this folder?", "", " ❯ 1. Yes, proceed", "   2. No, exit", "", " Enter to confirm · Esc to cancel"];
 
 beforeEach(() => {
@@ -126,37 +124,28 @@ describe("typing before the terminal is there", () => {
     expect(t.sent()).toBe("echo hi\rls\x1b[?1;2c");
   });
 
-  it("Claude gets the text, without the Enter, once its own empty prompt is drawn", async () => {
-    const t = await opening("claude");
-    t.type("hello 1\r");
-    await t.start();
-    expect(t.sent()).toBe("");
-    await t.draw(EMPTY_PROMPT);
-    expect(t.sent()).toBe("hello 1");
-    await t.draw(EMPTY_PROMPT);
-    t.type("\r");
-    expect(t.sent()).toBe("hello 1\r");
-  });
-
-  it("Codex does the same, and keeps the order with what is typed after the start", async () => {
-    const t = await opening("codex");
-    t.type("hel");
-    await t.start();
-    t.type("lo");
-    expect(t.sent()).toBe("");
-    await t.draw(screen("codex-fresh-idle"));
-    expect(t.sent()).toBe("hello");
-  });
-
-  it("a folder-trust question the person hasn't seen gets nothing of it, then or later", async () => {
-    const t = await opening("claude");
+  // Recorded screens: at the empty prompt, on a menu, and on Claude's trust
+  // question. Windows walk 2026-12-26: text held for Codex's prompt was lost,
+  // or would have kept the person's next keys from the program.
+  it.each([
+    ["claude", "claude-fresh-idle"],
+    ["claude", "claude-35-model-picker"],
+    ["claude", "trust"],
+    ["codex", "codex-fresh-idle"],
+    ["codex", "codex-model-picker"],
+    ["codex", "codex-35-approval"],
+  ] as const)("%s gets none of it, and every later key at once, in order (%s)", async (kind, name) => {
+    const t = await opening(kind);
     t.type("1 yes\r");
     await t.start();
-    await t.draw(TRUST);
     expect(t.sent()).toBe("");
-    t.type("2");
-    await t.draw(EMPTY_PROMPT);
-    expect(t.sent()).toBe("2");
+    t.type("tre ");
+    expect(t.sent()).toBe("tre ");
+    await t.draw(name === "trust" ? TRUST : screen(name));
+    expect(t.sent()).toBe("tre ");
+    t.raw("quattro");
+    for (const key of ["2", "\x7f", "\x1b[A", "\x1b", "\x03", "\r"]) t.raw(key);
+    expect(t.sent()).toBe("tre quattro2\x7f\x1b[A\x1b\x03\r");
   });
 
   it("nothing goes when the tile closes first, the start fails, or it runs a card's Try it", async () => {
