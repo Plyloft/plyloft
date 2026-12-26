@@ -33,7 +33,7 @@ jobs:
       - name: Tested merge ${{ github.sha }}
         if: github.event_name == 'pull_request' && github.base_ref == 'main'
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
