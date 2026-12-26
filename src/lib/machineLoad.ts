@@ -124,6 +124,7 @@ export function namedLoad(s: SessionLoad, names: LoadNames): NamedLoad {
 /** "about 3 of 10 cores": nobody has to know what 257% means. */
 export function coresWords(cores: number, of: number): string {
   if (cores < 0.15) return "hardly any CPU";
+  if (cores < 0.35) return "less than half a core";
   if (cores < 0.75) return "about half a core";
   const whole = Math.round(cores);
   return whole >= of ? `almost all ${of} cores` : `about ${whole} of ${of} cores`;

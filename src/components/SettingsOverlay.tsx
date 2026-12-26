@@ -41,7 +41,7 @@ import {
   settingsLinkTarget,
   type EntryId,
 } from "../lib/settingsNav";
-import { ELSEWHERE, currentValueOf, entryOfRowToken, visibleIndex } from "../lib/settingsIndex";
+import { ELSEWHERE, currentValueOf, entryOfRowToken, hiddenIndexes, visibleIndex } from "../lib/settingsIndex";
 import { openCenterMode, openLibraryPage } from "../store/uiStore";
 import { useKanban } from "../store/kanbanStore";
 import { keptBranches } from "../lib/branchCleanup";
@@ -432,10 +432,10 @@ function SettingsSurface() {
   // repository).
   const absentNote = useMemo(() => {
     if (!query.trim() || results.length > 0) return null;
-    const hidden = searchSettings(query, visibleIndex({ ...visibility, repositorySharesSettings: true }), {
-      currentValue: (item) => currentValueOf(item, settings, repoValues),
-    });
-    const note = hidden.map((r) => r.entry.absentNote).find(Boolean);
+    const note = hiddenIndexes(visibility)
+      .flatMap((index) => searchSettings(query, index, { currentValue: (item) => currentValueOf(item, settings, repoValues) }))
+      .map((r) => r.entry.absentNote)
+      .find(Boolean);
     return note ?? null;
   }, [query, results.length, visibility, settings, repoValues]);
 

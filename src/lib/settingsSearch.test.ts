@@ -45,6 +45,7 @@ import {
   entryOfRowToken,
   indexOfPage,
   indexedFields,
+  hiddenIndexes,
   visibleIndex,
 } from "./settingsIndex.ts";
 import { MAC_FIELDS, fieldById } from "./settingsFields.ts";
@@ -384,6 +385,11 @@ assert.equal(
   nothingFoundLine("team suggests", hiddenTeam[0].entry.absentNote),
   "This repository doesn't share its settings, so there's nothing for the team to suggest.",
 );
+// 1.187.0 (Windows walk): so does a row only the other system has.
+const reasonFor = (query: string, isWindows: boolean) =>
+  hiddenIndexes({ isWindows }).flatMap((index) => searchSettings(query, index)).map((r) => r.entry.absentNote).find(Boolean);
+assert.equal(searchSettings("questions in the Inbox", visibleIndex({ isWindows: true })).length, 0);
+assert.equal(reasonFor("questions in the Inbox", true), "answering in the Inbox is on Mac only for now.");
 assert.equal(conditionHolds("!teamMode", ALL_ON), false);
 assert.equal(conditionHolds("!boardIsGithubBacked", { ...ALL_ON, boardIsGithubBacked: false }), true);
 
