@@ -50,11 +50,16 @@ impl CoordinationRegistry {
         self.inner.closing.lock().push(closing);
         let (registry, pty_id) = (self.clone(), pty_id.to_string());
         let started = std::thread::Builder::new().name("session-end".into()).spawn(move || {
-            if let Err(error) = registry.save_closing(&pty_id) {
-                log::warn!("coordination: a session's end wasn't saved yet: {error}");
-                return;
-            }
-            let Ok(Ended { session_id, workspace_id, folder: Some(folder), .. }) = told.try_recv() else { return };
+            let ended = match registry.save_closing(&pty_id) {
+                Ok(()) => told.try_recv().ok(),
+                Err(error) => {
+                    log::warn!("coordination: a session's end wasn't saved yet: {error}");
+                    // A later change takes it along, and the commit is asked
+                    // for then; let go of instead, this ends.
+                    told.recv().ok()
+                }
+            };
+            let Some(Ended { session_id, workspace_id, folder: Some(folder), .. }) = ended else { return };
             let Some(head) = head_of(&folder) else { return };
             if let Err(error) = registry.add_head(workspace_id, &session_id, head) {
                 log::warn!("coordination: the commit of an ended session wasn't saved: {error}");

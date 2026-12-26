@@ -106,13 +106,15 @@ fn a_close_that_could_not_be_saved_goes_with_the_next_change() {
     std::fs::rename(&dir, &aside).unwrap();
     std::fs::write(&dir, b"not a folder").unwrap();
     assert!(registry.transition(None, |_| Ok(())).is_err(), "the fixture's disk takes writes");
-    close(&registry, "p1");
+    registry.end_by_pty("p1", SessionStatus::Killed, None, None, |_| Some("abc".into()), true).unwrap();
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!((of(&registry, &id).status, noted(&registry)), (SessionStatus::Running, 1));
     std::fs::remove_file(&dir).unwrap();
     std::fs::rename(&aside, &dir).unwrap();
     registry.transition(None, |_| Ok(())).unwrap();
     assert_eq!((of(&registry, &id).status, noted(&registry)), (SessionStatus::Killed, 0));
+    // Its folder's commit is asked for then, too.
+    soon("the commit is saved", || on_disk(config.path()).sessions.iter().any(|s| s.id == id && s.head_revision.as_deref() == Some("abc")));
 }
 
 #[test]
