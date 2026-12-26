@@ -9,9 +9,69 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
+## v1.188.0 — Connect on Windows, and search in your past chats
+
+**State.** Not released yet.
+
+**What.**
+- **Connect on Windows.** Two Claude chats exchange messages by themselves, as on a Mac. Off until you turn it on.
+- **Inbox on Windows.** When Claude asks you to choose, you can answer from the Inbox there too. Off until you turn it on.
+- **Search.** ⌘⇧H (Ctrl+Shift+H) finds a past Claude or Codex chat by what was said in it.
+- **Connect.** A Claude chat that left Connect after `/clear` or `/resume` is named, with the way to bring it back.
+- **Computer CPU.** On Mac, a server a session left behind stays under that session.
+
+### Connect and answers from the Inbox, on Windows too
+
+**Where.** For Windows. On Mac only the notice about a Claude chat outside Connect and the words after a restart are new.
+
+**Why.** On Windows two chats could only be linked by copying each message by hand.
+
+**What.**
+- **Connect on Windows.** Chats opened after you enable Connect exchange messages by themselves, as on a Mac. Off until you turn it on.
+- **A version not proved on Windows is tried first.** Connect asks you, in each workspace, and again after a restart of Plyloft. Claude Code 2.1.358 is proved there; every other version, Codex included, is tried first.
+- **Who may use a chat's channel.** Only Plyloft's own helper, started inside that very terminal. Plyloft asks Windows, not the program that calls, and in doubt turns it away.
+- **What isn't there** is said above **Enable Connect here**, no longer below it.
+- **A Claude chat outside Connect is named**, on Mac too. After `/clear` or `/resume` the chat leaves Connect, as before; the canvas now says which one and how to bring it back.
+- **After a restart, one way back**, on Mac too. A chat reopened before Connect is on has no Connect tools: every place now says to close it and reopen it with **New → Resume…**, and the Inbox says to turn Connect on first. A new team no longer says that a chat stopped listening before the team was there.
+- **Answer Claude's questions in the Inbox** (Settings › Cards › AI and models) is on Windows too, as on a Mac: off until you turn it on, only your own answer is sent, and in doubt the question goes back to the chat. A question is taken only from the helper that this very Claude started.
+
+**Known limits.** A Codex installed with npm, and anything inside WSL, works by copy and paste. Plyloft can't wake a stopped chat on Windows. A chat on trial takes part in a team as on a Mac, and like there can't be given decisions to make for you. A Codex chat changed from its own menu is noticed at its next Connect call, not before. After `/resume` in a Claude chat, Connect can take up to half a minute to say that it left; what that chat asks Connect meanwhile is refused. As on a Mac, a hostile program of your own account isn't stopped by this. In the Inbox, one question at a time for each chat: a second one meanwhile is asked in the chat after a few seconds. A Claude started through another program asks in the chat, and the setting says so.
+
+**Verification.** The full checks on a Mac, and on Windows 11 (ARM) the Connect, Inbox and helper tests with the real helper in a real terminal: one started from outside or through another program gets no word, and closing the chat leaves no process, no pipe and no thread. With the real Claude Code 2.1.358 in the Windows app: messages both ways, ask and reply, a review approved by hand, nearly seven minutes of listening, `/clear` and `/resume`, a team with its task taken up again after a restart, and quit. In the Inbox there: one question, two with several choices, own words with accents, back to the chat in four ways, and closing the chat or quitting while one waits. Not tried: a native Codex on Windows, copy and paste into a real Codex there, and a Claude that updates itself while its chat is open. The app froze once for 12 seconds when a second chat was resumed, on a busy computer; the cause isn't proved, it didn't come back in the next walk, and the log now says how long each step took when a terminal takes more than a second to open.
+
+### Small things put right
+
+**What.**
+- **A server left behind stays with its session** (Mac). What a session leaves running on its own, such as a database started by a test, was under **Started in Plyloft, session not known**. Each terminal now carries a random number that means nothing outside this run of Plyloft, and what starts there inherits it. Plyloft looks for that number and keeps nothing else of what it reads there: not in memory, in a log or in a file. It looks only in programs that started in Plyloft or, when macOS can't say which did (Plyloft opened from a terminal), in your other background programs too.
+- **One advice for a task that waits.** Connect's Team said two things of the same task, "Send it the tasks message" and "ask it once to use Connect". The first is now the only one, and it isn't there while the chat works or while Plyloft wakes it by itself.
+- **The Inbox's "Not sent" note** has the chat's current name after a rename, for screen readers too.
+- **Resume in the project folder** (a Codex chat whose copy was thrown away) opens it there. Codex asked which folder, with the one that is gone already chosen; Plyloft now tells it the folder, at every resume of a Codex chat.
+- **Work without a name** (Windows). Programs too short to be seen by any look were counted in a session's cores with no name beside them. They are now **programs that ended**.
+
+**Known limits.** The number doesn't help for a program whose session has ended, one that clears its environment, or one macOS hides (its own programs), unless something under it shows it: it is then where it was before. Codex chats that aren't terminals, and card checks run outside one, don't carry it. When macOS can't say what started in Plyloft (Plyloft opened from a terminal), an app opened from a session with `open` counts for that session. A task and its report can take two of the wakes you allowed. If Codex's tools take more than 15 seconds to start and two messages are sent meanwhile, Plyloft can still miss the one that waits; the guide now says to send one and wait for its answer. Waiting longer was looked at and left out: a message sent soon after Codex's folder question would then need repeating every time.
+
+**Verification.** Focused automated checks, one with a real server on a Mac left behind twice over, by itself and under an `sh`. A look at 1,458 processes takes 5.1 ms, as before (development build); the first one took 54 ms with Plyloft opened from a terminal, when each program is asked once. On Windows the Job Object already holds all a session starts, so its terminals carry no number. Walked in the Mac app with the real Claude and Codex: the figures, a server left behind before and after its terminal closed, the wakes, the advice in Team, the note's name, and quit with nothing left. On Windows: the figures and the words. Not tried: a second Plyloft started from inside a terminal.
+
+### Find a past chat by what was said in it
+
+**Where.** For Mac and Windows.
+
+**Why.** History found a Claude or Codex session only by its title. A decision taken in a chat two weeks ago was there, with no way to look for it.
+
+**What.**
+- **⌘⇧H** (**Ctrl+Shift+H**) has **Chats**: the past Claude and Codex conversations where one message has all the words you type. Each shows who said it, the words around it, the project, the Claude account when there is more than one, and when. In this project or in all of them, the most recently used chat first. Case and accents don't matter.
+- **Press one** to go to its session, or to resume it where it ran, with the same checks as **Resume…**. One that can't be resumed says why.
+- **Only what you and the AI wrote** is searched: not what tools read or printed, not reminders, thinking or images. What looks like a password or a key is hidden, as in the Inbox.
+- **Nothing is copied.** Plyloft reads the files Claude and Codex keep on this computer, only while you search. No index, nothing saved or logged, and what was found is forgotten when the search closes.
+- It works without ripgrep. Cards and runs still need it: one line under the search says so and how to install it, in place of the red notice. When a chat couldn't be read, the search says so.
+
+**Known limits.** One result per chat, its first message with all the words; 100 chats at most. Words said in two different messages don't match together. A plan Claude shows in its own approval menu is a tool's input, so it isn't searched. The chats of a card's Builder, planning conversations, subagents and Codex chat tiles aren't searched, as **Resume…** doesn't list them. A chat that can't be resumed can't be read in Plyloft: there is no reader for it. A password of no known shape stays readable in an excerpt, and a harmless value can be hidden. On Windows a Codex chat still open can come lower in the list than it should. A chat continued on another account more than 28 days ago can be listed twice, once per copy: the session record that links the two is gone by then. A chat whose title also matches is both under **Terminals sessions** and under **Chats**.
+
+**Verification.** Focused checks on the branch: 329 Rust tests (the new module's and its neighbours'), 165 window tests in 6 files, `tsc`, the style and command checks, and a compile check for Windows with its tests. All on made-up files. Secrets go through the real cut and then the real mask, in fixed cases, with a very long message cut at every character of what opens a secret, and in 1,500 random messages at every run (60,000 once, by hand): none shows. Speed of the search itself (measured before messages were given whole) on 4.2 GB of made-up chats (700 files, optimised build, Mac mini), files not in memory yet: on the internal disk the first result in 0.1 s and the whole search in 1.5 s; on an external disk 0.5 s and 6.4 s. With the files already in memory 0.03 s and 0.4 s. While other builds were running, on the external disk, the slowest run took 5.3 s to the first result and 32 s in all. A search stopped within 14 ms, and the process peaked at 22 MB. Walked in the Mac app with real chats made for it, a made-up password and token among them, and more briefly on Windows, where its tests pass too. Not tried: a large real history, two Claude accounts, another drive on Windows, and timings there.
+
 ## v1.187.0 — Answer from the Inbox, and teams that keep their work
 
-**State.** Merged. Not released yet.
+**State.** Released on 2026-12-26 for Mac and Windows.
 
 **What.**
 - **Inbox.** On Mac, when Claude asks you to choose, you can answer from the Inbox. Off until you turn it on.

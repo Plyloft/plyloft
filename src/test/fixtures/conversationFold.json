@@ -1,0 +1,12 @@
+[
+  ["Login PAGE", "login page"],
+  ["Città È Perché", "citta e perche"],
+  ["Citta\u0300", "citta"],
+  ["don\u2019t \u201cquote\u201d", "don't \"quote\""],
+  ["one\n\ttwo\u00a0 three", "one two three"],
+  ["Łódź Ørsted Đà ħ", "lodz orsted da h"],
+  ["İstanbul ısı", "istanbul isi"],
+  ["ΟΔΟΣ οδός", "οδοσ οδοσ"],
+  ["日本語 が", "日本語 か\u3099"],
+  ["Straße 🙂", "straße 🙂"]
+]

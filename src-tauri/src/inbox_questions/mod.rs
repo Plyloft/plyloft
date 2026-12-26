@@ -14,10 +14,10 @@
 //! turned off, Plyloft gone. The texts stay in memory while the question
 //! waits: never logged, saved, or put in an event.
 //!
-//! Mac only for now: the channel tells who calls by the socket's peer process,
-//! which Windows needs its own version of (`channel.rs`).
+//! Each system has its own channel, since each proves in its own way who calls:
+//! `channel.rs` on a Mac, `channel_windows.rs` on Windows.
 
-#[cfg(target_os = "macos")]
+#[cfg_attr(windows, path = "channel_windows.rs")]
 mod channel;
 #[cfg(test)]
 mod tests;
@@ -249,7 +249,7 @@ struct Held {
 struct State {
     held: Vec<Held>,
     /// Each session's channel, removed with it.
-    dirs: HashMap<String, tempfile::TempDir>,
+    dirs: HashMap<String, channel::Place>,
     /// The sessions that ask in the chat all the same, until they end.
     without: HashMap<String, Why>,
     closed: bool,
@@ -479,7 +479,6 @@ fn supported(version: Option<&str>) -> bool {
 pub struct Launch {
     hub: Hub,
     pty: String,
-    #[cfg(target_os = "macos")]
     endpoint: Option<channel::Endpoint>,
 }
 
@@ -502,27 +501,18 @@ impl Launch {
         {
             return None;
         }
-        #[cfg(target_os = "macos")]
-        {
-            let helper = crate::mcp_launch::resolve_and_validate_sidecar().ok()?.canonicalize().ok()?;
-            let (endpoint, dir) = channel::Endpoint::open(helper)?;
-            let Some(hooked) = with_hook(args, endpoint.helper()?, endpoint.socket()?) else {
-                return Self::noted(hub, pty, own_settings(args));
-            };
-            *args = hooked;
-            hub.0.state.lock().dirs.insert(pty.to_owned(), dir);
-            Some(Self { hub: hub.clone(), pty: pty.to_owned(), endpoint: Some(endpoint) })
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (pty, args, with_hook as fn(&[String], &str, &str) -> Option<Vec<String>>, own_settings as fn(&[String]) -> bool);
-            let _ = Hub::note as fn(&Hub, &str, Why);
-            None
-        }
+        // Without the `\\?\` form on Windows, as the process's own path is read.
+        let helper = crate::platform::canonicalize(crate::mcp_launch::resolve_and_validate_sidecar().ok()?).ok()?;
+        let (endpoint, dir) = channel::Endpoint::open(helper)?;
+        let Some(hooked) = with_hook(args, endpoint.helper()?, endpoint.socket()?) else {
+            return Self::noted(hub, pty, own_settings(args));
+        };
+        *args = hooked;
+        hub.0.state.lock().dirs.insert(pty.to_owned(), dir);
+        Some(Self { hub: hub.clone(), pty: pty.to_owned(), endpoint: Some(endpoint) })
     }
 
     /// No channel for this session; what keeps it out is said while it runs.
-    #[cfg(target_os = "macos")]
     fn noted(hub: &Hub, pty: &str, own_settings: bool) -> Option<Self> {
         own_settings.then(|| {
             hub.note(pty, Why::OwnSettings);
@@ -532,12 +522,9 @@ impl Launch {
 
     /// Claude runs as `pid`: only its own hook is listened to.
     pub fn start(&mut self, pid: Option<u32>) {
-        #[cfg(target_os = "macos")]
         if let (Some(endpoint), Some(pid)) = (self.endpoint.take(), pid) {
             endpoint.start(self.hub.clone(), self.pty.clone(), pid);
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = pid;
     }
 }
 

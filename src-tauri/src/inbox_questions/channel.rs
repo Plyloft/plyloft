@@ -17,6 +17,9 @@ const MAX_QUESTION: u64 = 512 * 1024;
 /// Claude asks one thing at a time; a few at once is already odd.
 const AT_ONCE: usize = 4;
 
+/// What the session keeps while its channel lives.
+pub(super) type Place = tempfile::TempDir;
+
 pub(super) struct Endpoint {
     listener: UnixListener,
     socket: PathBuf,
@@ -25,7 +28,7 @@ pub(super) struct Endpoint {
 
 impl Endpoint {
     /// The folder is the caller's to keep: the channel goes with it.
-    pub(super) fn open(helper: PathBuf) -> Option<(Self, tempfile::TempDir)> {
+    pub(super) fn open(helper: PathBuf) -> Option<(Self, Place)> {
         let dir = tempfile::Builder::new().prefix("ply-ask-").tempdir_in("/private/tmp").ok()?;
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).ok()?;
         let socket = dir.path().join("channel");

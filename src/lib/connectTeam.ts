@@ -1,6 +1,5 @@
 import type { ClaudeChatReadiness } from "./claudeChatReadiness";
 import type { ChatState, ConnectState, Edge, Item, Peer, Proposal, TeamOffer } from "./connectIpc";
-import { isWindows } from "./platform";
 import { tileHeaderStatusFor } from "./tileHeaderStatus";
 import { idleWarning, STARTING_MS } from "./tileStatusLine";
 import type { Tile } from "../store/tileStore";
@@ -62,7 +61,7 @@ export const proposer = (p: Pick<Proposal, "from" | "who">, name: (id: string) =
   p.who ? p.who.name ?? `${p.who.provider} chat` : name(p.from);
 
 /** Whether Connect's panel has its Team tab. */
-export const teamShown = (state: ConnectState) => !isWindows() && !state.paused && orchestrators(state).length > 0;
+export const teamShown = (state: ConnectState) => !state.paused && orchestrators(state).length > 0;
 
 /** The orchestrators `id` takes tasks from. */
 export const tasksFrom = (state: ConnectState, id: string) =>

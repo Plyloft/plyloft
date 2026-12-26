@@ -349,7 +349,7 @@ impl Item {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn fetch(ws: &str, cwd: &str, checks: &[Evidence]) -> Option<Value> {
     use std::{path::Path, time::Duration};
     use tauri::Manager;
@@ -425,7 +425,7 @@ impl Room {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 impl Hub {
     // Driven by the one already-waiting ask call. No polling thread and
     // no network access from a workspace view or from a message.

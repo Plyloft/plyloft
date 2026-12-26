@@ -5,18 +5,32 @@ use crate::cli_fresh::Cli;
 use crate::worktrees::FetchRegistry;
 use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::io::{self, Read};
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+#[cfg(target_os = "macos")]
+use {
+    std::io::{self, Read},
+    std::os::fd::AsRawFd,
+    std::os::unix::fs::MetadataExt,
+};
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows::output;
+#[cfg(windows)]
+pub(super) use windows::{through_another, FileStamp};
+use super::caller::process_path;
 
-const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+/// Windows reads a program of hundreds of megabytes through its virus scan
+/// the first time it starts it.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(if cfg!(windows) { 10 } else { 3 });
 const MAX_OUTPUT: usize = 1024;
 const PROOF_TTL: Duration = Duration::from_secs(30);
 const MAX_PENDING: usize = 128;
 
+#[cfg(target_os = "macos")]
 #[derive(Debug, PartialEq, Eq)]
 struct FileStamp {
     dev: u64,
@@ -26,6 +40,14 @@ struct FileStamp {
     changed: (i64, i64),
 }
 
+#[cfg(target_os = "macos")]
+impl FileStamp {
+    fn of(path: &Path) -> Option<Self> {
+        path.metadata().ok().map(Self::from)
+    }
+}
+
+#[cfg(target_os = "macos")]
 impl From<std::fs::Metadata> for FileStamp {
     fn from(meta: std::fs::Metadata) -> Self {
         Self {
@@ -46,7 +68,13 @@ struct Identity {
     target_stamp: FileStamp,
 }
 
+#[cfg(target_os = "macos")]
 impl Identity {
+    /// On a Mac any difference is another file.
+    fn only_touched(&self, _since: &Self) -> bool {
+        false
+    }
+
     fn read(program: &str) -> Option<Self> {
         let selected = Path::new(program);
         // Never guess a cwd or resolve a bare name differently from the PTY.
@@ -79,41 +107,34 @@ impl Identity {
 pub(crate) struct Proof {
     identity: Identity,
     path: String,
+    /// Where it was asked: a launcher may pick a version by the folder.
+    #[cfg(windows)]
+    folder: Option<String>,
+    /// To ask it once more (`still_holds`).
+    #[cfg(windows)]
+    again: (Arc<FetchRegistry>, Cli),
     version: String,
     measured: Instant,
-}
-
-pub(crate) fn process_path(pid: u32) -> Option<PathBuf> {
-    if pid <= 1 || pid > i32::MAX as u32 {
-        return None;
-    }
-    let mut buffer = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
-    // SAFETY: macOS receives the size of the mutable buffer.
-    let n = unsafe {
-        libc::proc_pidpath(
-            pid as libc::pid_t,
-            buffer.as_mut_ptr().cast(),
-            buffer.len() as u32,
-        )
-    };
-    if n <= 0 {
-        return None;
-    }
-    let result = std::str::from_utf8(buffer.get(..n as usize)?).ok()?;
-    Path::new(result.trim_end_matches('\0')).canonicalize().ok()
 }
 
 impl Proof {
     /// Darwin can briefly report the parent's image after PTY spawn returns.
     /// Only that specific pre-exec state warrants another observation. No
     /// listener is started before the exact CLI and file stamp match.
+    /// On Windows the terminal's group is asked for too: without it no helper
+    /// could prove where it comes from.
     pub(super) fn matches_process(&self, pid: u32) -> bool {
+        #[cfg(windows)]
+        if !super::caller::has_group(pid) {
+            return false;
+        }
         let started = Instant::now();
         let parent = std::cell::OnceCell::new();
         self.verify_image(
             || process_path(pid),
             |observed| {
-                pid != std::process::id()
+                cfg!(target_os = "macos")
+                    && pid != std::process::id()
                     && parent
                         .get_or_init(|| process_path(std::process::id()))
                         .as_deref()
@@ -134,9 +155,13 @@ impl Proof {
             let Some(path) = image() else { return false };
             if path == self.identity.canonical {
                 return self.measured.elapsed() < PROOF_TTL
-                    && path
-                        .metadata()
-                        .is_ok_and(|m| FileStamp::from(m) == self.identity.target_stamp);
+                    && FileStamp::of(&path).is_some_and(|now| {
+                        #[cfg(windows)]
+                        if now.only_touched(&self.identity.target_stamp) {
+                            return true;
+                        }
+                        now == self.identity.target_stamp
+                    });
             }
             if delay_ms == 0 || !still_starting(&path) {
                 return false;
@@ -146,6 +171,12 @@ impl Proof {
         false
     }
 
+    /// The program itself, past npm's launcher.
+    #[cfg(windows)]
+    pub(super) fn program(&self) -> PathBuf {
+        self.identity.canonical.clone()
+    }
+
     pub(crate) fn version(&self) -> &str {
         &self.version
     }
@@ -153,14 +184,46 @@ impl Proof {
     pub(crate) fn valid_for(&self, program: &str, path: &str) -> bool {
         self.measured.elapsed() < PROOF_TTL
             && path == self.path
-            && Identity::read(program).as_ref() == Some(&self.identity)
+            && Identity::read(program)
+                .is_some_and(|now| now == self.identity || now.only_touched(&self.identity))
+    }
+
+    /// Only the date of change moved since the version was read. It has to be
+    /// asked again before the chat's channel opens (`still_holds`).
+    #[cfg(windows)]
+    pub(super) fn touched(&self) -> bool {
+        self.now().as_ref() != Some(&self.identity)
+    }
+
+    /// Asked while the program runs, when Windows lets nobody write in it: the
+    /// answer is that of what runs. Quicker than reading hundreds of megabytes
+    /// again, and nothing to keep at every start for a case this rare.
+    #[cfg(windows)]
+    pub(super) fn still_holds(&self) -> bool {
+        let (children, cli) = &self.again;
+        let Some(program) = self.identity.selected.to_str() else { return false };
+        self.says_the_same(|| {
+            read_version(children, *cli, program, &self.path, self.folder.as_deref(), PROBE_TIMEOUT)
+        })
+    }
+
+    #[cfg(windows)]
+    fn says_the_same(&self, ask: impl FnMut() -> Option<String>) -> bool {
+        settled(|| self.now(), ask).is_some_and(|(now, version)| {
+            version == self.version && (now == self.identity || now.only_touched(&self.identity))
+        })
+    }
+
+    #[cfg(windows)]
+    fn now(&self) -> Option<Identity> {
+        Identity::read(self.identity.selected.to_str()?)
     }
 }
 
 /// The registry owns the short-lived probes and their latest evidence for
 /// each tile preflight, scoped to its exact PTY id, workspace and provider.
 pub(crate) struct Proofs {
-    children: FetchRegistry,
+    children: Arc<FetchRegistry>,
     latest: Mutex<HashMap<(String, Cli, String), Check>>,
 }
 
@@ -173,16 +236,16 @@ struct Check {
 impl Default for Proofs {
     fn default() -> Self {
         Self {
-            children: FetchRegistry::refusing_with(
+            children: Arc::new(FetchRegistry::refusing_with(
                 "Plyloft is quitting; no Connect version probe started",
-            ),
+            )),
             latest: Mutex::new(HashMap::new()),
         }
     }
 }
 
 impl Proofs {
-    pub(crate) fn check(&self, ws: &str, cli: Cli, pty: &str, program: &str, path: &str) {
+    pub(crate) fn check(&self, ws: &str, cli: Cli, pty: &str, program: &str, path: &str, folder: Option<&str>) {
         if ws.len() > 256 || crate::pty_tile_id::valid_tile_id(pty).is_err() {
             return;
         }
@@ -206,7 +269,7 @@ impl Proofs {
                 },
             );
         }
-        let proof = self.probe(cli, program, path);
+        let proof = self.probe(cli, program, path, folder);
         let mut latest = self.latest.lock();
         if let Some(check) = latest.get_mut(&key).filter(|c| c.attempt == attempt) {
             if proof.is_some() {
@@ -224,13 +287,18 @@ impl Proofs {
         pty: &str,
         program: &str,
         path: &str,
+        folder: Option<&str>,
     ) -> Option<Proof> {
         let proof = self
             .latest
             .lock()
             .remove(&(ws.to_owned(), cli, pty.to_owned()))?
             .proof?;
-        proof.valid_for(program, path).then_some(proof)
+        #[cfg(windows)]
+        let here = proof.folder.as_deref() == folder;
+        #[cfg(not(windows))]
+        let here = { let _ = folder; true };
+        (here && proof.valid_for(program, path)).then_some(proof)
     }
 
     pub(crate) fn shutdown(&self) {
@@ -238,19 +306,42 @@ impl Proofs {
         self.latest.lock().clear();
     }
 
-    fn probe(&self, cli: Cli, program: &str, path: &str) -> Option<Proof> {
-        let identity = Identity::read(program)?;
-        let version = read_version(&self.children, cli, program, path, PROBE_TIMEOUT)?;
-        if Identity::read(program)? != identity {
-            return None;
-        }
+    fn probe(&self, cli: Cli, program: &str, path: &str, folder: Option<&str>) -> Option<Proof> {
+        let (identity, version) = settled(
+            || Identity::read(program),
+            || read_version(&self.children, cli, program, path, folder, PROBE_TIMEOUT),
+        )?;
         Some(Proof {
             identity,
             path: path.into(),
+            #[cfg(windows)]
+            folder: folder.map(str::to_owned),
+            #[cfg(windows)]
+            again: (self.children.clone(), cli),
             version,
             measured: Instant::now(),
         })
     }
+}
+
+/// The version of a file that stayed the same while it was asked. One that was
+/// only touched meanwhile is asked once more: what is in it may be new.
+fn settled(
+    read: impl Fn() -> Option<Identity>,
+    mut ask: impl FnMut() -> Option<String>,
+) -> Option<(Identity, String)> {
+    for _ in 0..2 {
+        let identity = read()?;
+        let version = ask()?;
+        let after = read()?;
+        if after == identity {
+            return Some((identity, version));
+        }
+        if !after.only_touched(&identity) {
+            return None;
+        }
+    }
+    None
 }
 
 fn strict_version(cli: Cli, stdout: &[u8], stderr: &[u8]) -> Option<String> {
@@ -259,6 +350,8 @@ fn strict_version(cli: Cli, stdout: &[u8], stderr: &[u8]) -> Option<String> {
     }
     let banner = std::str::from_utf8(stdout).ok()?;
     let banner = banner.strip_suffix('\n').unwrap_or(banner);
+    #[cfg(windows)]
+    let banner = banner.strip_suffix('\r').unwrap_or(banner);
     let version = match cli {
         Cli::Claude => banner.strip_suffix(" (Claude Code)")?,
         Cli::Codex => banner.strip_prefix("codex-cli ")?,
@@ -278,6 +371,7 @@ fn strict_version(cli: Cli, stdout: &[u8], stderr: &[u8]) -> Option<String> {
 
 // Drain two bounded, nonblocking pipes on the blocking worker itself. A
 // noisy launcher or a descendant retaining a pipe cannot extend the probe.
+#[cfg(target_os = "macos")]
 fn nonblocking(pipe: &impl AsRawFd) -> Option<()> {
     let fd = pipe.as_raw_fd();
     // SAFETY: fd belongs to the owned child pipe for the duration of this call.
@@ -288,6 +382,7 @@ fn nonblocking(pipe: &impl AsRawFd) -> Option<()> {
     (unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } == 0).then_some(())
 }
 
+#[cfg(target_os = "macos")]
 fn drain(pipe: &mut impl Read, out: &mut Vec<u8>) -> Option<bool> {
     let mut buffer = [0u8; MAX_OUTPUT + 1];
     loop {
@@ -310,9 +405,16 @@ fn read_version(
     cli: Cli,
     program: &str,
     path: &str,
+    folder: Option<&str>,
     timeout: Duration,
 ) -> Option<String> {
     let mut command = crate::platform::command(program, path);
+    #[cfg(windows)]
+    if let Some(folder) = folder {
+        command.current_dir(folder);
+    }
+    #[cfg(not(windows))]
+    let _ = folder;
     command
         .arg("--version")
         .env("PATH", path)
@@ -320,7 +422,14 @@ fn read_version(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     crate::platform::own_group(&mut command);
-    let (mut child, _group) = children.spawn(&mut command).ok()?;
+    let (out, err) = output(children, &mut command, timeout)?;
+    strict_version(cli, &out, &err)
+}
+
+/// All it said, once it ended well by itself within the time.
+#[cfg(target_os = "macos")]
+fn output(children: &FetchRegistry, command: &mut Command, timeout: Duration) -> Option<(Vec<u8>, Vec<u8>)> {
+    let (mut child, _group) = children.spawn(command).ok()?;
     let started = Instant::now();
     let answer = (|| {
         let mut stdout = child.stdout.take()?;
@@ -344,7 +453,7 @@ fn read_version(
                 {
                     return None;
                 }
-                return strict_version(cli, &out, &err);
+                return Some((out, err));
             }
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -355,7 +464,7 @@ fn read_version(
     answer
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
     use std::os::unix::fs::{symlink, PermissionsExt};
@@ -447,19 +556,19 @@ mod tests {
             );
         }
         assert!(proofs
-            .take("other-workspace", Cli::Codex, &first, program, "/bin")
+            .take("other-workspace", Cli::Codex, &first, program, "/bin", None)
             .is_none());
         assert!(proofs
-            .take("workspace", Cli::Claude, &first, program, "/bin")
+            .take("workspace", Cli::Claude, &first, program, "/bin", None)
             .is_none());
         assert!(proofs
-            .take("workspace", Cli::Codex, &second, program, "/bin")
+            .take("workspace", Cli::Codex, &second, program, "/bin", None)
             .is_some());
         assert!(proofs
-            .take("workspace", Cli::Codex, &first, program, "/bin")
+            .take("workspace", Cli::Codex, &first, program, "/bin", None)
             .is_some());
         assert!(proofs
-            .take("workspace", Cli::Codex, &second, program, "/bin")
+            .take("workspace", Cli::Codex, &second, program, "/bin", None)
             .is_none());
     }
 
@@ -472,7 +581,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 #[test]
 fn transient_parent_is_not_a_proof_and_only_the_expected_child_can_pass() {
     let exe = std::env::current_exe().unwrap();
@@ -515,10 +624,12 @@ fn transient_parent_is_not_a_proof_and_only_the_expected_child_can_pass() {
     proof.measured = Instant::now() - PROOF_TTL;
     assert_eq!(check(&proof, vec![Some(child.clone())]), (false, 0));
     proof.measured = Instant::now();
-    proof.identity.target_stamp.ino ^= 1;
+    proof.identity.target_stamp = FileStamp::of(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
     assert_eq!(check(&proof, vec![Some(child)]), (false, 0));
 }
 
+// On Windows: `windows/checks.rs`.
+#[cfg(all(test, target_os = "macos"))]
 #[test]
 fn process_image_must_be_the_probed_target() {
     let own = std::env::current_exe().unwrap();

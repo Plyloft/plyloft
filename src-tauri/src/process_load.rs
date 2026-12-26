@@ -13,15 +13,18 @@
 //! runs. The system gives no new process the number of a group that has
 //! members, so the number can't mean another one. Or started by one seen
 //! under it, which the system remembers after that one ended
-//! (`Processes::origin`).
+//! (`Processes::origin`). Or marked with the session it started in
+//! (`session_mark.rs`): so is a server whose starter came and went between two
+//! looks (`pg_ctl`).
 //!
-//! **What escapes:** a server whose starter came and went between two looks
-//! (`pg_ctl`). When the system says it started in Plyloft it is counted apart
+//! **What escapes:** one with no mark that can be read, or that of a session
+//! that ended. When the system says it started in Plyloft it is counted apart
 //! ([`Strays`]), never as another program and never as a session's. What an
 //! ended detached one used since the last look is lost, and programs run as
 //! another user count when they end.
 
 use crate::process_table::{Listed, Processes, Usage, THE_SYSTEM};
+use crate::session_mark::{Mark, Told};
 use std::collections::{HashMap, HashSet};
 
 /// The processes at one look.
@@ -69,6 +72,9 @@ struct Unread {
     /// comes back that is old.
     ran: u64,
 }
+
+/// In the place of a name, for the programs nobody saw running (Windows).
+pub const ENDED: &str = "programs that ended";
 
 /// One program of a session: all the processes with its name.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -138,8 +144,9 @@ impl<S: Processes> Around<'_, S> {
 }
 
 impl Tree {
-    /// `None` when the session's own process is gone.
-    pub fn look<S: Processes>(&mut self, root: u32, around: &Around<S>, claimed: &mut HashSet<u32>) -> Option<Look> {
+    /// `None` when the session's own process is gone. `marked`: left with the
+    /// system, and with this session's mark.
+    pub fn look<S: Processes>(&mut self, root: u32, marked: &[u32], around: &Around<S>, claimed: &mut HashSet<u32>) -> Option<Look> {
         let born = around.table.get(root).and_then(|_| around.system.usage(root))?.born;
         if self.root != Some((root, born)) {
             *self = Self { root: Some((root, born)), ..Self::default() };
@@ -153,7 +160,7 @@ impl Tree {
                     self.add(pid, Joins::Job, around, &mut now, &mut unread);
                 }
             }
-            None => self.gather(root, around, claimed, &mut now, &mut unread),
+            None => self.gather(root, marked, around, claimed, &mut now, &mut unread),
         }
         claimed.extend(now.keys());
         let mut look = self.count(now, unread, around);
@@ -166,6 +173,10 @@ impl Tree {
                 };
                 self.job = Some(total);
                 self.without_job = 0;
+                // Of what came and went between two looks the job keeps the
+                // time and no name: without this the work would have none.
+                let named: u64 = look.programs.iter().map(|p| p.work).sum();
+                look.programs.push(Program { name: ENDED.into(), work: look.work.saturating_sub(named), memory: 0 });
             }
             None => self.without_job = self.without_job.saturating_add(look.work),
         }
@@ -265,6 +276,7 @@ impl Tree {
     fn gather<S: Processes>(
         &self,
         root: u32,
+        marked: &[u32],
         around: &Around<S>,
         claimed: &HashSet<u32>,
         now: &mut HashMap<u32, Seen>,
@@ -275,6 +287,11 @@ impl Tree {
         let known: Vec<u32> = self.seen.keys().copied().filter(|pid| !claimed.contains(pid)).collect();
         for pid in known {
             if self.add(pid, Joins::Known, around, now, unread) {
+                self.below(pid, around, claimed, now, unread);
+            }
+        }
+        for &pid in marked.iter().filter(|pid| !claimed.contains(pid)) {
+            if self.add(pid, Joins::Under, around, now, unread) {
                 self.below(pid, around, claimed, now, unread);
             }
         }
@@ -368,15 +385,45 @@ enum Stray {
     Unplaced,
     /// A helper the system runs for Plyloft: its window's, on a Mac.
     Helper,
+    /// The system can't say whether it started in Plyloft.
+    Unsaid,
     Stranger,
+}
+
+struct Known {
+    born: u64,
+    stray: Stray,
+    mark: Option<Mark>,
+    /// Its mark is still to be asked, and again as long as it hides it: `sh`
+    /// does until it becomes, or starts, the server.
+    ask: bool,
+    again: bool,
+}
+
+/// The mark of `top`, or of the first one under it that shows one, through
+/// those that hide theirs: an environment comes from the parent.
+fn mark_of<S: Processes>(top: u32, around: &Around<S>) -> Told {
+    const MOST: usize = 32;
+    let mut next = vec![top];
+    let mut asked = 0;
+    while let Some(pid) = next.pop().filter(|_| asked < MOST) {
+        asked += 1;
+        match around.system.mark(pid) {
+            Told::Mark(mark) => return Told::Mark(mark),
+            Told::Unmarked if pid == top => return Told::Unmarked,
+            Told::Unmarked => {}
+            Told::Hidden => next.extend(around.table.children.get(&pid).into_iter().flatten()),
+        }
+    }
+    Told::Hidden
 }
 
 /// What no session has: Plyloft's own part, and what started in it without a
 /// session that can be named.
 #[derive(Default)]
 pub struct Strays {
-    /// By pid, with when it started: asked once for each process.
-    known: HashMap<u32, (u64, Stray)>,
+    /// By pid: asked once for each process.
+    known: HashMap<u32, Known>,
     unplaced: Tree,
     plyloft: Tree,
 }
@@ -393,27 +440,47 @@ impl Strays {
         (of(&self.unplaced), of(&self.plyloft))
     }
 
-    /// After every session's look: (Plyloft's own, not known whose).
-    pub fn look<S: Processes>(&mut self, around: &Around<S>, claimed: &HashSet<u32>) -> (Look, Look) {
+    /// Before the sessions' looks: whose each one left with the system is. No
+    /// mark is asked of what the system says didn't start in Plyloft.
+    pub fn sort<S: Processes>(&mut self, around: &Around<S>) {
         self.known.retain(|pid, _| around.table.get(*pid).is_some_and(|p| p.ppid == 1));
-        let mut unplaced = Vec::new();
-        let mut plyloft = vec![(around.own_pid, Joins::Plyloft)];
         for p in around.table.all.iter().filter(|p| p.ppid == 1 && p.mine && p.pid != around.own_pid) {
             let born = around.system.usage(p.pid).map_or(0, |usage| usage.born);
-            let stray = match self.known.get(&p.pid) {
-                Some(&(then, stray)) if then == born => stray,
-                _ => match around.system.ours(p.pid) {
+            if self.known.get(&p.pid).is_none_or(|known| known.born != born) {
+                let stray = match around.system.ours(p.pid) {
                     Some(true) if around.system.service(p.pid) => Stray::Helper,
                     Some(true) => Stray::Unplaced,
-                    _ => Stray::Stranger,
-                },
-            };
-            self.known.insert(p.pid, (born, stray));
-            match stray {
-                _ if claimed.contains(&p.pid) => {}
-                Stray::Unplaced => unplaced.push((p.pid, Joins::Under)),
-                Stray::Helper => plyloft.push((p.pid, Joins::Under)),
-                Stray::Stranger => {}
+                    Some(false) => Stray::Stranger,
+                    None => Stray::Unsaid,
+                };
+                let ask = matches!(stray, Stray::Unplaced | Stray::Unsaid);
+                // All that was there before Plyloft looked is asked once.
+                let again = stray == Stray::Unplaced || around.is_new(p.pid);
+                self.known.insert(p.pid, Known { born, stray, mark: None, ask, again });
+            }
+            let Some(known) = self.known.get_mut(&p.pid).filter(|known| known.ask) else { continue };
+            match mark_of(p.pid, around) {
+                Told::Mark(mark) => (known.mark, known.ask) = (Some(mark), false),
+                Told::Unmarked => known.ask = false,
+                Told::Hidden => known.ask = known.again,
+            }
+        }
+    }
+
+    /// Those with this mark.
+    pub fn marked(&self, mark: Mark) -> Vec<u32> {
+        self.known.iter().filter(|(_, known)| known.mark == Some(mark)).map(|(pid, _)| *pid).collect()
+    }
+
+    /// After every session's look: (Plyloft's own, not known whose).
+    pub fn look<S: Processes>(&mut self, around: &Around<S>, claimed: &HashSet<u32>) -> (Look, Look) {
+        let mut unplaced = Vec::new();
+        let mut plyloft = vec![(around.own_pid, Joins::Plyloft)];
+        for (&pid, known) in self.known.iter().filter(|(pid, _)| !claimed.contains(pid)) {
+            match known.stray {
+                Stray::Unplaced => unplaced.push((pid, Joins::Under)),
+                Stray::Helper => plyloft.push((pid, Joins::Under)),
+                Stray::Unsaid | Stray::Stranger => {}
             }
         }
         (self.plyloft.look_under(&plyloft, around, claimed), self.unplaced.look_under(&unplaced, around, claimed))

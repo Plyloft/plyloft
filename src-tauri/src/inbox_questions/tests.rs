@@ -289,7 +289,6 @@ fn what_keeps_the_setting_from_working_is_said() {
     assert_eq!(said(Some("2.1.300"))["claude"], "old");
     assert_eq!(said(None)["claude"], "unknown");
     // A chat with its own settings file: it runs as the person asked, and is told of.
-    #[cfg(target_os = "macos")]
     {
         let own = args(&["--settings", "/tmp/mine.json"]);
         let kept = Launch::noted(&hub, "p", with_hook(&own, "/h", "/s").is_none() && own_settings(&own));
@@ -305,28 +304,45 @@ fn what_keeps_the_setting_from_working_is_said() {
     assert_eq!(said(Some("2.1.300")), json!({"claude": null, "version": "2.1.300", "needs": "2.1.358", "chats": []}));
 }
 
-#[cfg(target_os = "macos")]
-mod mac {
+mod channels {
     use super::*;
+    use ply_channel::Stream;
     use std::io::{BufRead, BufReader, Read, Write};
-    use std::os::unix::net::UnixStream;
+    use std::path::{Path, PathBuf};
 
-    fn open(hub: &Hub, allowed: bool) -> std::path::PathBuf {
-        let (endpoint, dir) = channel::Endpoint::open("/helper".into()).unwrap();
-        let socket = std::path::PathBuf::from(endpoint.socket().unwrap());
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(std::fs::metadata(dir.path()).unwrap().permissions().mode() & 0o777, 0o700);
+    fn open(hub: &Hub, allowed: bool) -> PathBuf {
+        let (endpoint, dir) = channel::Endpoint::open(std::env::current_exe().unwrap()).unwrap();
+        let socket = PathBuf::from(endpoint.socket().unwrap());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(dir.path()).unwrap().permissions().mode() & 0o777, 0o700);
+        }
         hub.0.state.lock().dirs.insert("p1".into(), dir);
         endpoint.serve(hub.clone(), "p1".into(), move |_| allowed);
         socket
     }
 
-    fn put(socket: &std::path::Path) -> UnixStream {
-        let mut s = UnixStream::connect(socket).unwrap();
+    fn put(socket: &Path) -> Stream {
+        let mut s = ply_channel::connect(socket).unwrap();
         // A caller refused already finds its socket closed: both may fail.
         let _ = s.set_read_timeout(Some(LONG));
         let _ = s.write_all(format!("{}\n", asked()).as_bytes());
         s
+    }
+
+    fn eventually(what: &str, mut done: impl FnMut() -> bool) {
+        let until = Instant::now() + LONG;
+        while !done() {
+            assert!(Instant::now() < until, "{what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn closed(socket: &Path) {
+        eventually("the channel is still there", || {
+            ply_channel::connect(socket).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        });
     }
 
     #[test]
@@ -349,15 +365,23 @@ mod mac {
         let far = put(&socket);
         let w = waiting(&hub);
         drop(far);
-        let until = Instant::now() + LONG;
-        while !hub.list().is_empty() {
-            assert!(Instant::now() < until);
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        eventually("the row is still there", || hub.list().is_empty());
         assert_eq!(hub.answer(&w.id, "p1", &[answer(&[1], None), answer(&[0], None)]).unwrap_err(), GONE);
-        // The session's end closes the channel.
+        // Given back: the helper hears the end, and no word.
+        let mut far = put(&socket);
+        hub.release(&waiting(&hub).id);
+        let mut got = Vec::new();
+        far.read_to_end(&mut got).ok();
+        assert!(got.is_empty());
+        drop(far);
+        // The session's end closes the channel, also while a question waits.
+        let far = put(&socket);
+        waiting(&hub);
         hub.end("p1");
+        #[cfg(unix)]
         assert!(!socket.exists());
+        drop(far);
+        closed(&socket);
     }
 
     #[test]
@@ -371,17 +395,128 @@ mod mac {
         assert_eq!(told.load(Ordering::SeqCst), 0);
         hub.end("p1");
         // The real check: this test process is not a child of itself.
-        let (endpoint, dir) = channel::Endpoint::open(std::env::current_exe().unwrap().canonicalize().unwrap()).unwrap();
-        let socket = std::path::PathBuf::from(endpoint.socket().unwrap());
+        let own = crate::platform::canonicalize(std::env::current_exe().unwrap()).unwrap();
+        let (endpoint, dir) = channel::Endpoint::open(own).unwrap();
+        let socket = PathBuf::from(endpoint.socket().unwrap());
         hub.0.state.lock().dirs.insert("p1".into(), dir);
         endpoint.start(hub.clone(), "p1".into(), std::process::id());
         let mut far = put(&socket);
         far.read_to_end(&mut got).ok();
         assert!(got.is_empty() && hub.list().is_empty());
-        assert_eq!(channel::parent_of(std::process::id()), Some(std::os::unix::process::parent_id()));
         // Plyloft's own helper, but Claude was started through another
-        // program: refused as any caller, and the setting can say why.
-        assert_eq!(serde_json::to_value(hub.without_effect(Some("2.1.358"))).unwrap()["chats"], json!(["launcher"]));
+        // program: refused as any caller, and the setting can say why. On
+        // Windows it has to be in the terminal as well (`hook`, below).
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(channel::parent_of(std::process::id()), Some(std::os::unix::process::parent_id()));
+            assert_eq!(serde_json::to_value(hub.without_effect(Some("2.1.358"))).unwrap()["chats"], json!(["launcher"]));
+        }
+        #[cfg(windows)]
+        assert_eq!(serde_json::to_value(hub.without_effect(Some("2.1.358"))).unwrap()["chats"], json!([]));
         hub.end("p1");
+    }
+
+    /// The real helper as a hook of a pretend Claude, which this test's own
+    /// program plays in a tile's group.
+    #[cfg(windows)]
+    mod hook {
+        use super::*;
+        use std::os::windows::io::AsRawHandle;
+        use std::process::{Child, Stdio};
+        const HELPER: &str = "PLY_CONNECT_TEST_SIDECAR";
+
+        fn helper() -> PathBuf {
+            crate::platform::canonicalize(std::env::var_os(HELPER).expect("set PLY_CONNECT_TEST_SIDECAR")).unwrap()
+        }
+
+        #[test]
+        #[ignore = "plays Claude for the tests below"]
+        fn pretend_claude() {
+            let get = |k: &str| std::env::var(k).ok();
+            let (Some(pipe), Some(out)) = (get("PLY_PRETEND_PIPE"), get("PLY_PRETEND_OUT")) else { return };
+            // The tile joins its group right after it starts.
+            std::thread::sleep(Duration::from_millis(300));
+            let mut hook = match get("PLY_PRETEND_THROUGH").as_deref() {
+                Some("cmd") => {
+                    let mut cmd = crate::platform::new_command("cmd.exe");
+                    cmd.args(["/d", "/c"]).arg(helper());
+                    cmd
+                }
+                _ => crate::platform::new_command(helper()),
+            };
+            let mut child = hook.args(["--ask", &pipe]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+            child.stdin.take().unwrap().write_all(asked().to_string().as_bytes()).unwrap();
+            let mut said = String::new();
+            child.stdout.take().unwrap().read_to_string(&mut said).unwrap();
+            let well = child.wait().unwrap().success();
+            let part = Path::new(&out).with_extension("part");
+            std::fs::write(&part, format!("{well} {said}")).unwrap();
+            std::fs::rename(part, out).unwrap();
+        }
+
+        struct Claude(Child, Hub, PathBuf);
+        impl Drop for Claude {
+            fn drop(&mut self) {
+                crate::platform::kill_group(self.0.id() as _);
+                let _ = self.0.wait();
+                self.1.shutdown();
+            }
+        }
+
+        fn claude(hub: &Hub, out: &Path, through: &str) -> Claude {
+            let (endpoint, place) = channel::Endpoint::open(helper()).unwrap();
+            let socket = PathBuf::from(endpoint.socket().unwrap());
+            hub.0.state.lock().dirs.insert("p1".into(), place);
+            let mut command = crate::platform::new_command(std::env::current_exe().unwrap());
+            command.args(["--exact", "inbox_questions::tests::channels::hook::pretend_claude", "--ignored", "--nocapture"]);
+            command.env("PLY_PRETEND_PIPE", &socket).env("PLY_PRETEND_OUT", out).env("PLY_PRETEND_THROUGH", through);
+            let child = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+            crate::platform::adopt_tile(child.id(), child.as_raw_handle());
+            endpoint.start(hub.clone(), "p1".into(), child.id());
+            Claude(child, hub.clone(), socket)
+        }
+
+        fn said(out: &Path) -> String {
+            eventually("the hook never ended", || out.is_file());
+            std::fs::read_to_string(out).unwrap()
+        }
+
+        #[test]
+        #[ignore = "requires a freshly built ply-mcp executable via PLY_CONNECT_TEST_SIDECAR"]
+        fn its_own_hook_carries_the_answer_back_and_closing_leaves_nothing() {
+            let dir = tempfile::tempdir().unwrap();
+            let (hub, _, _) = hub();
+            let out = dir.path().join("answered");
+            let one = claude(&hub, &out, "");
+            let w = waiting(&hub);
+            hub.answer(&w.id, "p1", &[answer(&[1], None), answer(&[], Some("medium"))]).unwrap();
+            let said = said(&out);
+            let sent: Value = serde_json::from_str(said.strip_prefix("true ").unwrap()).unwrap();
+            assert_eq!(sent["hookSpecificOutput"]["updatedInput"]["answers"]["Which size?"], "medium");
+            drop(one);
+            // Closed while a question waits.
+            let (hub, _, _) = super::hub();
+            let two = claude(&hub, &dir.path().join("closed"), "");
+            waiting(&hub);
+            let all = crate::platform::process_tests::Watched::open(&crate::pty::tile_pids_of(two.0.id()));
+            let socket = two.2.clone();
+            crate::platform::kill_group(two.0.id() as _);
+            all.assert_all_exit(LONG, "closing the chat");
+            eventually("the row is still there", || hub.list().is_empty());
+            drop(two);
+            closed(&socket);
+        }
+
+        #[test]
+        #[ignore = "requires a freshly built ply-mcp executable via PLY_CONNECT_TEST_SIDECAR"]
+        fn one_with_a_program_between_is_not_heard_and_the_setting_says_why() {
+            let dir = tempfile::tempdir().unwrap();
+            let (hub, _, told) = hub();
+            let out = dir.path().join("refused");
+            let _claude = claude(&hub, &out, "cmd");
+            assert_eq!(said(&out), "true ", "it ends well and says nothing");
+            assert!(hub.list().is_empty() && told.load(Ordering::SeqCst) == 0);
+            assert_eq!(serde_json::to_value(hub.without_effect(Some("2.1.358"))).unwrap()["chats"], json!(["launcher"]));
+        }
     }
 }

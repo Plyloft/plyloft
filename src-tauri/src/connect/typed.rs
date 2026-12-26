@@ -20,7 +20,7 @@ pub(super) const STARTING: i64 = 15_000;
 const BEGUN: i64 = 500;
 
 #[derive(Default, Clone)]
-#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+#[cfg_attr(not(any(test, target_os = "macos", windows)), allow(dead_code))]
 pub(super) struct Typed {
     /// The last thing sent. A turn that proves it began after this.
     at: i64,
@@ -113,7 +113,7 @@ fn clock_before() -> i64 {
 }
 
 /// The turn a call comes from, in Codex's own words (`x-codex-turn-metadata`).
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(any(test, target_os = "macos", windows))]
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Turn {
@@ -156,7 +156,7 @@ impl Room {
     }
     /// A Connect call that named its conversation. A Codex that doesn't say
     /// when its turn began is believed only after an Enter at a free prompt.
-    #[cfg(any(test, target_os = "macos"))]
+    #[cfg(any(test, target_os = "macos", windows))]
     pub(super) fn typed_checked(&mut self, id: &str, turn: Option<&Turn>) {
         // Nothing seen sent before it: only the turn that runs is open.
         let typed = self.typed.entry(id.to_owned()).or_insert(Typed { open: 1, proved: true, ..Typed::default() });
@@ -180,5 +180,6 @@ impl Room {
     }
 }
 
+// They ask it through a wake, which Windows doesn't have yet.
 #[cfg(all(test, target_os = "macos"))]
 mod checks;

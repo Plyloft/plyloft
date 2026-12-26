@@ -1352,6 +1352,22 @@ ends with a link to History › Sessions for every project. One that is already 
 shown instead; one that looks open somewhere else on this Mac says so, with
 **Open it anyway** in case it isn't.
 
+**Find a past chat by what was said in it.** Press **⌘⇧H**
+(**Ctrl+Shift+H** on Windows) and type a few words. Under **Chats** are the
+Claude and Codex conversations where one message has all of them, the most
+recently used first: who said it, the words around it, which AI (and which
+Claude account, if you have more than one), the project and when. Upper and
+lower case and accents don't matter. Press one to open it: its session if it
+is open, or **Resume** where it ran, with the same checks as **Resume…**.
+Choose your project or **All workspaces**; a folder that isn't a project in
+Plyloft isn't searched, and neither are a card's Builder and planning
+conversations. Only what you and the AI wrote is searched, not files the AI
+read or what its commands printed. What looks like a password or a key is
+hidden. Everything stays on this computer: Plyloft reads the chats where
+Claude and Codex keep them, copies nothing, and forgets what it found when
+you close the search. Claude Code removes its own chats after 30 days unless
+you change that in its settings.
+
 **Dropping a file on a session.** Drag a file from Finder (File Explorer on
 Windows) or from Code's file list onto a Claude, Codex or shell session: while
 it is over the session, the session says what the drop will do (*Drop to give
@@ -1432,7 +1448,8 @@ The **Inbox** lists them for every project, under **Open when Plyloft quit**:
 **Reopen all 7**, for example, or one project's **Reopen them**. They open one at a
 time while you stay where you are; **Stop** lets the one that is starting
 finish and leaves the others there, also after you quit, for a week or until
-you open a session in their project. When you have closed every session, the page says so and points to
+you open a session in their project. Where Connect had links, the row says to
+turn it on in Terminals before you reopen. When you have closed every session, the page says so and points to
 Resume….
 
 **Work in a copy without a card.** To try something from a terminal
@@ -2078,7 +2095,7 @@ follow the project you're in, not your first card's.
   you** (**⌘⇧D** / **Ctrl+Shift+D**) opens the session that has waited longest, then the
   cards, and after
   a while away the page starts with what happened meanwhile. **News** sits below and **Clear the
-  news** clears it on its own. On a Mac, **Settings › Cards › AI and models ›
+  news** clears it on its own. **Settings › Cards › AI and models ›
   Answer Claude's questions in the Inbox** (off at first) puts Claude's
   questions with choices on their row: choose, then **Send to Claude**. **Answer
   in the chat**, or going to that chat, gives one back to it. Permissions, plans
@@ -2099,7 +2116,8 @@ follow the project you're in, not your first card's.
   listed. History doesn't show what a run cost: your Claude or ChatGPT plan
   pays for it. **Sessions** lists the Claude and Codex sessions you opened in
   Terminals, with **Resume** to pick one up again. **⌘⇧H** / **Ctrl+Shift+H**
-  searches all of it, and the sessions by their title. A card you delete
+  searches all of it, the sessions by their title, and what you and the AI
+  wrote in past Claude and Codex chats. A card you delete
   keeps its runs and checks here, marked **· card deleted**.
 
 *Talk before you build*
@@ -2147,11 +2165,18 @@ follow the project you're in, not your first card's.
   A session's tooltip in the sidebar says the same. When the computer has
   been full for a minute, a line there says **The computer is busy** and
   which session uses the most, if one stands out.
-  On a Mac, Plyloft can lose track of a program that a session leaves
-  running on its own, such as a database server started by a test. It is
-  then under **Started in Plyloft, session not known**, or, when macOS
-  doesn't say where it started, in **Everything else**. So a low figure
-  doesn't prove that a session has nothing to do with the load.
+  On a Mac, a program that a session leaves running on its own, such as a
+  database server started by a test, stays with its session: each terminal
+  carries a random number that means nothing outside Plyloft, and Plyloft
+  looks for that number, and keeps nothing else of what it reads there. If
+  you opened Plyloft from a terminal, macOS can't say which programs started
+  in it, so Plyloft looks for the number in your other background programs
+  too. Some programs, such as Apple's own, don't show it, and it no longer
+  helps once the session has ended. The program is then under **Started in
+  Plyloft, session not known**, or, when macOS doesn't say where it started,
+  in **Everything else**. So a low figure doesn't prove that a session has
+  nothing to do with the load.
+  On Windows, **programs that ended** stands for those too short to be seen.
   Plyloft only tells you: it never stops or slows anything. The names
   aren't saved.
 - **Card checks wait their turn.** The checks Plyloft runs on a card share
@@ -2164,12 +2189,15 @@ follow the project you're in, not your first card's.
   When the computer is short of memory, new checks wait until there is room
   again, or for about 10 minutes: the card says **Checks waiting for memory**, and
   **Start anyway** runs them at once. Checks already running go on.
-- **Connect** opens a canvas over the grid. On Windows it works by copy and
-  paste: you copy each message and paste it in the other chat. Automatic
-  exchange is only available on Mac.
-  On an Apple Silicon Mac, enable Connect before opening new terminals.
-  The experimental tools support Claude Code 2.1.353 and 2.1.358, and Codex
-  0.178.0, 0.179.0 and 0.180.0. If Connect offers a trial for a newer patch, confirm the
+- **Connect** opens a canvas over the grid. Enable it before opening new
+  terminals, on Windows or on an Apple Silicon Mac.
+  On a Mac the experimental tools support Claude Code 2.1.353 and 2.1.358, and
+  Codex 0.178.0, 0.179.0 and 0.180.0. On Windows they support Claude Code
+  2.1.358, and Connect asks you to try any other version, in each workspace and again after every restart
+  of Plyloft. If you change chat from Codex’s own menu there, Connect notices
+  it at that chat’s next Connect call, not before. A Codex installed with npm, and anything inside WSL,
+  works there by copy and paste, and Plyloft can’t wake a stopped chat yet.
+  If Connect offers a trial, confirm the
   exact version in that chat’s details, then open a new chat. This choice
   lasts in this workspace until you turn off Connect or quit Plyloft.
   A positive review still needs your approval. A negative review stops
@@ -2280,7 +2308,7 @@ follow the project you're in, not your first card's.
   available for ordinary receipt. Changing a participating link, muting
   a participant or submitting a new prompt after listening starts can
   also end the window. An item already handed off cannot be recalled.
-- **The orchestrator** (Mac only) is a chat you choose to give tasks to
+- **The orchestrator** is a chat you choose to give tasks to
   the others and follow them. Select its card and open **Make this the
   orchestrator**. Tick the chats that take tasks. **Make orchestrator**
   creates the two-way links they don’t have yet in one go. Links you already
@@ -2330,7 +2358,7 @@ follow the project you're in, not your first card's.
   opened in Plyloft are counted as sharing a folder. **Not known** means
   that Plyloft couldn’t read it. The orchestrator can read the same facts,
   without the folder’s path. They don’t prove that the work is right.
-- **Wake stopped chats**, in **Team**, is off until you allow it. Choose how
+- **Wake stopped chats** (Mac only), in **Team**, is off until you allow it. Choose how
   many times (3, 6 or 12) and for how long (1, 4 or 8 hours), then **Allow**.
   When a task waits for a chat that stopped, or a report waits for the
   orchestrator, Plyloft types one fixed sentence there and sends it. It does
@@ -2338,9 +2366,12 @@ follow the project you're in, not your first card's.
   chat of the team asks you something. A chat that isn’t free doesn’t hold up
   the others, and **Team** says why it waits. After you send something in a Codex
   that is working or asking, or press Tab in a Codex at any moment, Plyloft
-  can’t tell which conversation comes next: it wakes that Codex again once you have asked it, at its free prompt, to use
-  Connect and it has. Each wake uses your plan, and a task and its report can
-  take two. It ends with
+  can’t tell which conversation comes next. **Waits for you** then says which message to send it: at its free
+  prompt, that brings it what waits and lets Plyloft wake it again. Right after a
+  Codex opens, send one message and wait for its answer before the next:
+  while its tools take more than 15 seconds to start, Plyloft can’t see a
+  message that still waits there, and waking it may not work as it should.
+  Each wake uses your plan, and a task and its report can take two. It ends with
   the last wake, the time, **Stop**, **Pause all**, muting the orchestrator, a
   chat at its usage limit, the last link to a chat that takes tasks, or when
   Plyloft quits. Another chat you mute isn’t woken. Only you can allow it again.
@@ -2377,7 +2408,7 @@ follow the project you're in, not your first card's.
   Pausing, muting, disconnecting, replacing the link or starting a new
   conversation also cancels its tasks. A chat can hold up to 5 open tasks
   and an orchestrator up to 20.
-- **After a restart** (Mac only) the chats don’t talk until you say so. If
+- **After a restart** the chats don’t talk until you say so. If
   Connect had links here, Terminals says so. Choose **Turn on Connect** before you
   reopen the chats, then open Connect. **Recreate the links from last
   time?** lists the chats, what is missing and every link with its direction,
@@ -2387,6 +2418,8 @@ follow the project you're in, not your first card's.
   conversation itself, never a title or the time. A reopened chat can read
   **Open, not checked yet**: select it on the canvas, choose **Copy setup
   message** and send it in the chat. It counts once it has answered. A chat
+  opened before Connect was on has no Connect tools: close it, then choose
+  **New → Resume…** to reopen it. A chat
   that isn’t open shows the name you gave it with the pencil, if it has one.
   Links to chats still missing stay on
   offer. Earlier messages and delegations never come back.
@@ -2409,15 +2442,19 @@ follow the project you're in, not your first card's.
   itself restarts, not after a chat does. Quitting keeps them, also for a chat that had ended by
   itself in a terminal you left open. Links still on offer stay until you
   recreate them or choose **Dismiss**, which forgets them. Muting isn’t kept:
-  a chat you had muted comes back active. Plyloft keeps them on this Mac
+  a chat you had muted comes back active. Plyloft keeps them on this computer
   only, never in your project.
 - **Listening** means the session is waiting to receive one message. After
   delivery, ask it to listen again if needed. If a message is waiting for
   Codex, use **Open** beside the recipient in **Messages**. This brings
   the terminal into focus. When the chat is free, ask Codex to receive
   the message. Opening the chat leaves the prompt untouched.
-  If a Codex session is **outside Connect**, expand the notice and choose
-  **Show terminal** to see which chat changed. After `/new`, start the
+  If a session is **outside Connect**, expand the notice and choose
+  **Show terminal** to see which chat changed. A Claude chat leaves Connect
+  after `/clear` or `/resume`: nothing meant for the earlier conversation
+  reaches the new one. To bring it back, close its terminal when ready, choose
+  **New → Resume…** and create new links, or open another chat with **New** if
+  nothing was said yet. For Codex, after `/new`, start the
   conversation before trying to resume it. In a recognized `/resume`
   list, press Esc before selecting to keep your links. Pressing Enter
   retires the old links and cancels pending exchanges, even if you

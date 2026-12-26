@@ -126,7 +126,7 @@ describe("New › Resume…", () => {
     await r.user.keyboard("{Enter}");
     await waitFor(() => expect(tiles()).toHaveLength(1));
     const t = tiles()[0];
-    expect([t.kind, t.args, t.label, t.labelSource, t.cwd]).toEqual(["codex", ["resume", "x-1"], "Cache tests", "user", ws.cwd]);
+    expect([t.kind, t.args, t.label, t.labelSource, t.cwd]).toEqual(["codex", ["resume", "x-1", "-C", ws.cwd], "Cache tests", "user", ws.cwd]);
     // Challenger round 2: the member's name is theirs on the tile too (a /clear passes it on).
     expect(t.userName).toBe("Cache tests");
     expect(r.tauri.callsOf("terminal_resume_check")[0].args).toEqual({ kind: "codex", cliSessionId: "x-1", cwd: ws.cwd });
@@ -199,7 +199,7 @@ describe("New › Resume…", () => {
     expect(tiles()).toHaveLength(0);
     await r.user.click(screen.getByRole("button", { name: "Resume in the project folder" }));
     await waitFor(() => expect(tiles()).toHaveLength(1));
-    expect([tiles()[0].kind, tiles()[0].args, tiles()[0].cwd]).toEqual(["codex", ["resume", "x-copy"], ws.cwd]);
+    expect([tiles()[0].kind, tiles()[0].args, tiles()[0].cwd]).toEqual(["codex", ["resume", "x-copy", "-C", ws.cwd], ws.cwd]);
   });
 
   it("a Claude conversation whose copy is gone says why it can't resume", async () => {

@@ -276,9 +276,12 @@ export interface RestartOpts {
   cliSessionId?: string;
 }
 
-/** The args of a CLI tile that resumes conversation `id`. */
-export function resumeArgs(kind: "claude" | "codex", id: string): string[] {
-  return kind === "claude" ? ["--resume", id] : ["resume", id];
+/** The args of a CLI tile that resumes conversation `id` in `cwd`, the folder
+ *  the tile starts in. 1.188.0: said to Codex, which else asks which folder
+ *  when the conversation ran in another, that one chosen even when it is gone
+ *  (0.180.0: Enter and Esc both take it). */
+export function resumeArgs(kind: "claude" | "codex", id: string, cwd: string): string[] {
+  return kind === "claude" ? ["--resume", id] : ["resume", id, "-C", cwd];
 }
 
 /** A label no other tile of the workspace has (`Title · 2`). */
@@ -773,7 +776,7 @@ export const useTiles = create<TileStore>((set, get) => ({
           going === "fresh" && !userNamed ? uniqueLabel(others, nextLabel(others, prev.kind, prev.kind)) : prev.label;
         const args =
           going === "continue" && cli
-            ? resumeArgs(cli, conversation!)
+            ? resumeArgs(cli, conversation!, prev.cwd)
             : going === "fresh"
               ? undefined
               : restartArgs(prev);

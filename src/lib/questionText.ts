@@ -12,7 +12,7 @@
  * the choices are no question, on any screen the matchers of `attention.ts`
  * don't call a decision or a menu. Pure.
  */
-import { maskSecrets } from "./maskSecrets.ts";
+import { maskedText } from "./maskSecrets.ts";
 import { choiceMenuInView, codexStatusPanel, decisionMatcherFor, settledTail } from "./attention.ts";
 
 export const QUESTION_TEXT_MAX = 200;
@@ -36,15 +36,7 @@ const READY = /^ready to submit your answers\?$/i;
  *  like a secret masked, runs of space as one, at most `QUESTION_TEXT_MAX`
  *  characters. Null when empty. */
 export function plainQuestion(text: string): string | null {
-  // The rows stay apart until the secrets are masked.
-  const rows = text
-    .replace(/[\n\r\u0085\u2028\u2029]+/gu, "\n")
-    .replace(/[^\S\n]+/gu, " ")
-    .replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/gu, (c) => (c === "\n" ? c : /[\u202A-\u202E\u2066-\u2069]/.test(c) ? " " : ""));
-  const flat = maskSecrets(rows)
-    .replace(/\n/g, " ")
-    .replace(/ {2,}/g, " ")
-    .trim();
+  const flat = maskedText(text);
   if (!flat) return null;
   const chars = [...flat];
   if (chars.length <= QUESTION_TEXT_MAX) return flat;

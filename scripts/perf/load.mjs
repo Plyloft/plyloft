@@ -43,9 +43,10 @@
 //      the line says "What Plyloft sees your sessions use", and can't be
 //      pressed. Run step 1 again and close A: the line goes at once, and for a
 //      minute nothing takes its place.
-//      Then `server` in B: the line and the list say "Started in Plyloft,
-//      session not known", about 1 core, node. Start the app with `open`, not
-//      from a terminal: macOS holds the terminal answerable otherwise, and the
+//      Then `server` in B: B says about 1 core and node, by the mark its
+//      environment carries (`session_mark.rs`). Close B: the line and the list
+//      say "Started in Plyloft, session not known". Start the app with `open`
+//      for that: from a terminal macOS holds the terminal answerable, and the
 //      row isn't there.
 //   6. Quit with a load running: nothing of steady or short is left.
 //   7. app_perf load, `cost`: averagePercentOfACore under 0.5.

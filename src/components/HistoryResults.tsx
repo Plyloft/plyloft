@@ -8,6 +8,8 @@ import {
   type HistoryDoneStatus,
   type HistoryHit,
   type HistoryKind,
+  type HistoryScope,
+  type ShellEnvInfo,
 } from "../ipc";
 import { useWorkspaces } from "../store/workspaceStore";
 import { cardHitExcerpt, dispatchHistoryHit, hitLineText, kindLabel, openSessionHit, sessionHits } from "../lib/historyDeepLink";
@@ -18,6 +20,9 @@ import { installCommand } from "../lib/platform";
 import { Icon, Segmented, type IconName } from "./ux";
 import { pushErrorToast } from "../lib/errorToast";
 import { joinSentences, searchFailureLine } from "../lib/plainError";
+import { useConversationSearch } from "../hooks/useConversationSearch";
+import { chatsLine } from "../lib/conversationSearchWords";
+import { ConversationHits } from "./ConversationHits";
 
 /** GH #285: each kind's caption (sentence case, plural) and its icon. */
 const KIND_CAPTION: Record<HistoryKind, string> = {
@@ -37,6 +42,9 @@ const KIND_ICON: Record<HistoryKind, IconName> = {
   snapshot: "history",
 };
 
+/** Few and quick to come: over the chats, which arrive for a few seconds. */
+const BEFORE_CHATS: readonly HistoryKind[] = ["card", "intakeTranscript", "swarmMailbox"];
+
 const SEARCH_DEBOUNCE_MS = 220;
 
 /**
@@ -55,14 +63,23 @@ const SEARCH_DEBOUNCE_MS = 220;
  * scope a Segmented control and what it covers as a hint below.
  *
  * QoL 11.3: every hit opens what it points at (`dispatchHistoryHit`), and
- * the Terminals sessions are found too — by their stored short title only,
- * never what was said (Hard rule 1: nothing reads a conversation).
+ * the Terminals sessions are found too, by their stored short title.
+ *
+ * 1.188.0 (owner, 2026-12-26): and the past Claude and Codex chats, by what
+ * the person and the AI wrote in them. The rule: the CLIs' own conversation
+ * files are read on this computer at search time, read only, and never
+ * copied — no index, no cache, nothing of the words or the query in a file or
+ * a log — and what was found is dropped when the search closes
+ * (`conversation_search`, `useConversationSearch`). It works without ripgrep.
  */
 export function HistoryResults({
   query,
+  env,
   onClose,
 }: {
   query: string;
+  /** What is installed here: a chat resumes only with its AI. */
+  env?: ShellEnvInfo | null;
   /** Close ⌘K before jumping to a hit. */
   onClose: () => void;
 }) {
@@ -110,15 +127,6 @@ export function HistoryResults({
     onHistoryDone((e) => {
       setStatus(e.status);
       setTotal(e.total);
-      if (e.status === "noRipgrep") {
-        pushToast({
-          kind: "error",
-          title: "ripgrep not found",
-          body:
-            e.message ??
-            `Install: ${installCommand("rg")} — history search needs the rg command installed.`,
-        });
-      }
     })
       .then((u) => (cancelled ? u() : (unsubDone = u)))
       .catch(() => {});
@@ -131,6 +139,8 @@ export function HistoryResults({
     };
   }, []);
 
+  const { start: startChats, stop: stopChats, ...chats } = useConversationSearch();
+
   // Debounced fire on query / scope change.
   const fireSearch = useCallback(() => {
     const q = query.trim();
@@ -139,24 +149,24 @@ export function HistoryResults({
     if (q.length < 2) {
       setStatus("idle");
       historySearchCancel().catch(() => {});
+      stopChats();
       return;
     }
     if (scope === "workspace" && !activeWorkspaceId) {
       setStatus("idle");
+      stopChats();
       return;
     }
     setStatus("running");
-    historySearchStart(
-      q,
-      scope === "workspace"
-        ? { kind: "workspace", workspaceId: activeWorkspaceId! }
-        : { kind: "global" },
-    ).catch((err) => {
+    const where: HistoryScope =
+      scope === "workspace" ? { kind: "workspace", workspaceId: activeWorkspaceId! } : { kind: "global" };
+    startChats(q, where);
+    historySearchStart(q, where).catch((err) => {
       setStatus("error");
       setSearchWhy(searchFailureLine(err));
       pushErrorToast("History search failed", err);
     });
-  }, [query, scope, activeWorkspaceId]);
+  }, [query, scope, activeWorkspaceId, startChats, stopChats]);
 
   useEffect(() => {
     const id = window.setTimeout(fireSearch, SEARCH_DEBOUNCE_MS);
@@ -199,21 +209,63 @@ export function HistoryResults({
     id ? workspaces.find((w) => w.id === id)?.name ?? null : null;
   const q = query.trim();
 
-  const found = total + sessionMatches.length;
+  const found = total + sessionMatches.length + chats.hits.length;
   let line: string | null = null;
   if (status === "running") line = "Searching…";
+  else if (status === "completed" && chats.state === "running") line = "Searching your chats…";
   else if (status === "completed" && found > 0) line = `${found} result${found === 1 ? "" : "s"}`;
   else if (status === "capped") line = `The first ${total} results — narrow the search to see the rest`;
   else if (status === "cancelled") line = "Search stopped";
   else if (status === "error") line = searchWhy ?? "The search failed";
-  else if (status === "noRipgrep") line = `History search needs ripgrep (${installCommand("rg")})`;
   else if (status === "idle" && q.length < 2) line = "Type at least two characters.";
   else if (status === "idle" && scope === "workspace" && !activeWorkspaceId) {
     line = "No workspace is open — choose All.";
   }
+  const aboutChats = chatsLine(chats, status !== "running" && status !== "completed");
+  if (aboutChats) line = joinSentences(line, aboutChats);
+  // The chats are searched all the same: said here, no notice.
+  if (status === "noRipgrep") {
+    line = joinSentences(line, `Cards and runs weren't searched: they need ripgrep (${installCommand("rg")})`);
+  }
   if (sessionsFailed) {
     line = joinSentences(line, "Plyloft couldn't read your Terminals sessions, so they weren't searched.");
   }
+
+  const drawGroup = (group: { kind: HistoryKind; hits: HistoryHit[] }) => (
+      <li key={group.kind} className="palette-group">
+        <div className="palette-section">{KIND_CAPTION[group.kind]}</div>
+        <ul className="palette-group-list">
+          {group.hits.map((hit, i) => {
+            const where = scope === "global" ? nameOf(hit.workspaceId) : null;
+            // Walk: a card hit is the card's title and a plain excerpt
+            // of what matched — never the board file's JSON line.
+            const excerpt = hit.kind === "card" ? cardHitExcerpt(hit.lineText, hit.matchText) : null;
+            const label = excerpt ? (hit.cardTitle ?? cardTitleOf(hit) ?? "A card") : hitLineText(hit.lineText);
+            const hint = [excerpt ? `${excerpt.where}: “${excerpt.text}”` : null, where]
+              .filter(Boolean)
+              .join(" · ");
+            return (
+              <li key={`${hit.path}:${hit.lineNumber}:${i}`}>
+                <button
+                  type="button"
+                  className="palette-item palette-item--button"
+                  onClick={() => onHitClick(hit)}
+                  title={excerpt ? `${label} · ${excerpt.where}` : `${kindLabel(hit.kind)} · line ${hit.lineNumber}`}
+                >
+                  <span className="palette-item-main">
+                    <span className="palette-item-icon">
+                      <Icon name={KIND_ICON[hit.kind]} />
+                    </span>
+                    <span className="palette-item-label">{label}</span>
+                  </span>
+                  {hint && <span className="palette-item-hint">{hint}</span>}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </li>
+  );
 
   return (
     <div className="history-search-body">
@@ -235,14 +287,16 @@ export function HistoryResults({
         {line}
       </p>
 
-      {hits.length === 0 && sessionMatches.length === 0 ? (
+      {hits.length === 0 && sessionMatches.length === 0 && chats.hits.length === 0 ? (
         <div className="palette-empty">
-          {status === "completed" && <p className="palette-empty-text">No matches.</p>}
+          {status === "completed" && chats.state !== "running" && <p className="palette-empty-text">No matches.</p>}
           <p className="palette-empty-hint">
-            Searches cards, planning conversations, brainstorms, the Terminals sessions by their title
+            Searches cards, planning conversations, brainstorms, the Terminals sessions by their title, and what you
+            and the AI wrote in past Claude and Codex chats
             {scope === "global"
               ? ", run transcripts and saved work."
-              : ". Run transcripts and saved work aren't kept per workspace — choose All workspaces to include them."}
+              : ". Run transcripts and saved work aren't kept per workspace — choose All workspaces to include them."}{" "}
+            Chats are read on this computer and never copied.
           </p>
         </div>
       ) : (
@@ -274,41 +328,16 @@ export function HistoryResults({
               </ul>
             </li>
           )}
-          {grouped.map((group) => (
-            <li key={group.kind} className="palette-group">
-              <div className="palette-section">{KIND_CAPTION[group.kind]}</div>
-              <ul className="palette-group-list">
-                {group.hits.map((hit, i) => {
-                  const where = scope === "global" ? nameOf(hit.workspaceId) : null;
-                  // Walk: a card hit is the card's title and a plain excerpt
-                  // of what matched — never the board file's JSON line.
-                  const excerpt = hit.kind === "card" ? cardHitExcerpt(hit.lineText, hit.matchText) : null;
-                  const label = excerpt ? (hit.cardTitle ?? cardTitleOf(hit) ?? "A card") : hitLineText(hit.lineText);
-                  const hint = [excerpt ? `${excerpt.where}: “${excerpt.text}”` : null, where]
-                    .filter(Boolean)
-                    .join(" · ");
-                  return (
-                    <li key={`${hit.path}:${hit.lineNumber}:${i}`}>
-                      <button
-                        type="button"
-                        className="palette-item palette-item--button"
-                        onClick={() => onHitClick(hit)}
-                        title={excerpt ? `${label} · ${excerpt.where}` : `${kindLabel(hit.kind)} · line ${hit.lineNumber}`}
-                      >
-                        <span className="palette-item-main">
-                          <span className="palette-item-icon">
-                            <Icon name={KIND_ICON[hit.kind]} />
-                          </span>
-                          <span className="palette-item-label">{label}</span>
-                        </span>
-                        {hint && <span className="palette-item-hint">{hint}</span>}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </li>
-          ))}
+          {grouped.filter((g) => BEFORE_CHATS.includes(g.kind)).map(drawGroup)}
+          {chats.hits.length > 0 && (
+            <ConversationHits
+              hits={chats.hits}
+              projectName={(id) => (scope === "global" ? nameOf(id) : null)}
+              env={env}
+              onClose={onClose}
+            />
+          )}
+          {grouped.filter((g) => !BEFORE_CHATS.includes(g.kind)).map(drawGroup)}
         </ul>
       )}
     </div>

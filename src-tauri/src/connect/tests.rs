@@ -7,7 +7,7 @@ pub(super) fn fixture() -> Room {
     };
     for key in ["a", "b", "d", "f"] {
         room.nodes.push(Peer {
-            version: None, trial: false, trial_available: false,
+            version: None, trial: false, trial_available: false, launcher: false,
             name: None,
             role: None,
             id: key.into(),
@@ -1007,16 +1007,24 @@ fn rejection_reasons_are_bounded_and_do_not_survive_revocation_for_delivery() {
 fn trial_only_covers_new_canonical_patches() {
     assert!(trial_candidate("Claude", "2.1.355"));
     assert!(trial_candidate("Codex", "0.179.1"));
-    for s in ["2.1.353", "2.1.0999", "2.1.+355", "2.1.355-rc", "2.1.355+1", "2.2.0", "2.1.355\n"] {
+    assert!(!can_try("Claude", "2.1.353", false));
+    for s in ["2.1.352", "2.1.0999", "2.1.+355", "2.1.355-rc", "2.1.355+1", "2.2.0", "2.1.355\n"] {
         assert!(!trial_candidate("Claude", s));
     }
+    // On Windows nothing is inherited: what a Mac measured is tried there too.
+    for (provider, version) in [("Claude", "2.1.353"), ("Claude", "2.1.358"), ("Codex", "0.178.0"), ("Codex", "0.179.0"), ("Codex", "0.180.0"), ("Codex", "0.180.1")] {
+        assert!(can_try(provider, version, true), "{provider} {version}");
+    }
+    for (provider, version) in [("Claude", "2.1.352"), ("Claude", "2.2.0"), ("Codex", "0.178.1"), ("Codex", "0.181.0"), ("Codex", "0.180.0-rc")] {
+        assert!(!can_try(provider, version, true), "{provider} {version}");
+    }
     assert!(trial_candidate("Codex", "0.180.1"));
-    assert!(!trial_candidate("Codex", "0.180.0"));
+    assert!(!can_try("Codex", "0.180.0", false));
     assert!(!trial_candidate("Codex", "0.181.0"));
     assert!(!trial_candidate("Other", "0.179.1"));
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[test]
 fn trial_is_per_workspace_and_version_and_cannot_authorize_or_wake() {
     let hub = Hub::default();
@@ -1111,4 +1119,55 @@ fn fifteen_sessions_one_reviewer_independent_requests_and_expiry() {
     assert_eq!(r.items.iter().find(|x| x.id == pending[13]).unwrap().status, "waiting");
     r.expire(now() + TTL + 1);
     assert!(!r.items.iter().any(Item::open));
+}
+
+/// Said before Connect is on, and never of a CLI that works by hand anyway.
+#[cfg(windows)]
+#[test]
+fn a_trial_is_announced_only_for_a_version_that_will_ask() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("node.exe"), "").unwrap();
+    std::fs::write(dir.path().join("cli.js"), "").unwrap();
+    let shim = "@ECHO off\r\nSETLOCAL\r\nSET \"_prog=node\"\r\n\"%_prog%\"  \"%dp0%\\cli.js\" %*\r\n";
+    std::fs::write(dir.path().join("codex.cmd"), shim).unwrap();
+    let at = |name: &str| Some(dir.path().join(name).to_str().unwrap().to_owned());
+    let mut env = crate::shell_env::ShellEnv {
+        claude_path: at("claude.exe"),
+        claude_version: Some("2.1.359".into()),
+        codex_path: at("codex.exe"),
+        codex_version: Some("0.180.0".into()),
+        ..Default::default()
+    };
+    assert_eq!(asks_trial(&env), ["Claude", "Codex"]);
+    env.codex_path = at("codex.cmd");
+    assert_eq!(asks_trial(&env), ["Claude"]);
+    // Proved there, too old to be tried, unknown.
+    for version in [Some("2.1.358".into()), Some("2.1.200".into()), None] {
+        env.claude_version = version;
+        assert!(asks_trial(&env).is_empty());
+    }
+}
+
+/// It left Connect on purpose, and the window has to be able to say so.
+#[test]
+fn a_claude_that_changed_conversation_is_named_until_its_terminal_closes() {
+    let hub = Hub::default();
+    hub.0.lock().insert("w".into(), fixture());
+    hub.0.lock().insert("other".into(), Room { enabled: true, ..Default::default() });
+    let left = |ws: &str| serde_json::to_value(&hub.0.lock()[ws]).unwrap()["left"].clone();
+    let same = hub.0.lock()["w"].peer("a").unwrap().thread.clone().unwrap();
+    hub.followed("pty-a", None, Some(&same));
+    assert_eq!(left("w"), serde_json::json!([]));
+    let before = hub.0.lock()["w"].version;
+    hub.followed("pty-a", None, Some(&id()));
+    assert!(hub.0.lock()["w"].peer("a").is_err() && hub.0.lock()["w"].version > before);
+    assert_eq!(left("w"), serde_json::json!(["pty-a"]));
+    assert_eq!(left("other"), serde_json::json!([]));
+    hub.end("pty-a");
+    assert_eq!(left("w"), serde_json::json!([]));
+    // A moment without a conversation may only be the end; one after it isn't.
+    hub.followed("pty-b", Some("secondary"), None);
+    assert_eq!(left("w"), serde_json::json!([]));
+    hub.followed("pty-b", Some("secondary"), Some(&id()));
+    assert_eq!(left("w"), serde_json::json!(["pty-b"]));
 }

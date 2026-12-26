@@ -1056,7 +1056,7 @@ export function Terminal({
         const updateWait = cli === "codex" ? codexStartWaitText(useDoctor.getState().codexUpdating) : null;
         if (updateWait) term.writeln(`\x1b[2m${updateWait}\x1b[0m`);
         // R3: the CLI's path on disk first, looked for again when it is gone.
-        if (cli) await cliFreshCheck(cli, workspaceId, wantedId);
+        if (cli) await cliFreshCheck(cli, workspaceId, wantedId, cwd);
         // R3 review 3: closed (or superseded) during the check: nothing to
         // start — not a whole Claude with its session row, killed at once.
         if (cancelled) return;

@@ -1,6 +1,7 @@
 // QoL 11.3: a ⌘⇧H hit opens what it points at — the card itself (not the
 // Board), a run's output, a brainstorm's card or mailbox — and the
-// Terminals sessions are found by their stored title (never what was said).
+// Terminals sessions are found by their stored title (what was said in past
+// chats is `conversationSearch.test.tsx`).
 import { describe, expect, it } from "vitest";
 import { CommandPalette } from "../components/CommandPalette";
 import { useWorkspaces, type Workspace } from "../store/workspaceStore";
@@ -74,6 +75,7 @@ async function renderPalette() {
   return r;
 }
 
+const last = <T,>(all: readonly T[]): T => all[all.length - 1];
 const dialog = () => screen.getByRole("dialog", { name: "Search" });
 
 async function hit(r: Awaited<ReturnType<typeof renderPalette>>, h: Partial<HistoryHit> & Pick<HistoryHit, "kind">, label: string) {
@@ -266,7 +268,12 @@ describe("⌘⇧H finds Terminals sessions by their title", () => {
     const r = await renderPalette();
     await r.user.type(within(dialog()).getByRole("textbox", { name: "Search" }), "c-1");
     await waitFor(() => expect(tauri().callsOf("history_search_start").length).toBeGreaterThan(0));
-    act(() => tauri().emit("history://done", { status: "completed", message: null, total: 0 }));
+    act(() => {
+      tauri().emit("history://done", { status: "completed", message: null, total: 0 });
+      // 1.188.0: the past chats are searched too, and end on their own.
+      const { searchId } = last(tauri().callsOf("conversation_search_start")).args as { searchId: number };
+      tauri().emit("conversation-search://done", { searchId, status: "completed", total: 0, unread: 0, folderUnread: false });
+    });
     expect(await within(dialog()).findByText("No matches.")).toBeTruthy();
   });
 });

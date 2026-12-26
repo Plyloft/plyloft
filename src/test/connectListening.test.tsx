@@ -59,7 +59,7 @@ describe("when a team stops listening", () => {
     expect(stopped({ waits: d, paused: true })).toEqual([]);
     expect(stopped({ waits: d, edges: [] })).toEqual([]);
     setPlatformForTests("windows");
-    expect(stopped({ waits: d })).toEqual([]);
+    expect(stopped({ waits: d })).toEqual(["d"]);
   });
 
   it("speaks of an orchestrator only while something of its team is open", () => {

@@ -134,7 +134,7 @@ export async function openSessionHit(row: Pick<SessionHistoryRow, "workspaceId" 
 }
 
 /** QoL 11.3: the sessions a search finds — by their stored short title
- *  only, never what was said (the record keeps no more); the same
+ *  (what was said in them is `conversation_search`'s); the same
  *  case-insensitive, whole-string match the other kinds get. */
 export function sessionHits<T extends Pick<SessionHistoryRow, "title" | "workspaceId">>(
   rows: readonly T[],

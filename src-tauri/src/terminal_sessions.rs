@@ -1794,7 +1794,7 @@ pub fn claude_project_key(cwd: &str) -> String {
 /// The folders under Claude's `projects/` that may hold `cwd`'s transcripts:
 /// its key as written and canonical (`/tmp` is `/private/tmp`); on Windows
 /// also a name that differs only in case (a drive letter).
-fn claude_project_dirs(claude: &Path, cwd: &Path) -> Vec<PathBuf> {
+pub(crate) fn claude_project_dirs(claude: &Path, cwd: &Path) -> Vec<PathBuf> {
     let projects = claude.join("projects");
     let mut keys = vec![claude_project_key(&cwd.to_string_lossy())];
     if let Ok(real) = crate::platform::canonicalize(cwd) {
@@ -1823,7 +1823,7 @@ fn claude_project_dirs(claude: &Path, cwd: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn mtime_ms(path: &Path) -> Option<i64> {
+pub(crate) fn mtime_ms(path: &Path) -> Option<i64> {
     let at = std::fs::metadata(path).ok()?.modified().ok()?;
     Some(at.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as i64)
 }
@@ -1845,7 +1845,7 @@ pub(crate) fn listable(found: &crate::session_titles::Found) -> Option<(String, 
 /// 1.181.0: the title the record keeps for conversation `id` (its newest
 /// row that has one) — what a continued copy with no message of its own yet
 /// is listed under. `None`: the record names it nowhere, and it isn't listed.
-fn recorded_title(record: &[ListedSession], kind: SessionKind, id: &str) -> Option<(String, TitleSource)> {
+pub(crate) fn recorded_title(record: &[ListedSession], kind: SessionKind, id: &str) -> Option<(String, TitleSource)> {
     let row = &record
         .iter()
         .filter(|s| s.row.kind == kind && s.row.cli_session_id.as_deref() == Some(id) && s.row.title.is_some())
@@ -1857,7 +1857,7 @@ fn recorded_title(record: &[ListedSession], kind: SessionKind, id: &str) -> Opti
 /// The project's copies' folders (A2: `.plyloft-worktrees/copy-<id>`):
 /// those on disk now, and those the record has a session in — a copy thrown
 /// away since, whose conversation still lists (and says so on Resume).
-fn copy_folders(config_dir: &Path, workspace_id: &str, cwd: &Path) -> Vec<PathBuf> {
+pub(crate) fn copy_folders(config_dir: &Path, workspace_id: &str, cwd: &Path) -> Vec<PathBuf> {
     let root = cwd.join(".plyloft-worktrees");
     let mut out: Vec<PathBuf> = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&root) {
@@ -1888,7 +1888,7 @@ fn copy_folders(config_dir: &Path, workspace_id: &str, cwd: &Path) -> Vec<PathBu
 /// A fork alone could be a deliberate branch. Require the exact row boundary
 /// written by refresh_with_status, following a resume on a different account.
 /// Missing or pruned history and later activity keep both choices visible.
-fn transferred_copy(record: &[ListedSession], cwd: &str, child: &str, parent: &str, parent_write: i64) -> bool {
+pub(crate) fn transferred_copy(record: &[ListedSession], cwd: &str, child: &str, parent: &str, parent_write: i64) -> bool {
     let here = |r: &&SessionRow| r.kind == SessionKind::Claude && r.cwd == cwd;
     let rows = record.iter().map(|s| &s.row).filter(here);
     let Some(first) = rows.clone().filter(|r| r.cli_session_id.as_deref() == Some(child))

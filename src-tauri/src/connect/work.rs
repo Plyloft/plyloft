@@ -863,7 +863,7 @@ impl Room {
     }
 
     /// For the orchestrator that gave them, once its conversation is back.
-    #[cfg(any(test, target_os = "macos"))]
+    #[cfg(any(test, target_os = "macos", windows))]
     pub(super) fn kept_view(&self, me: &str, room: &mut usize) -> Vec<serde_json::Value> {
         use serde_json::json;
         let mine = self.kept.iter().filter(|k| !k.held).filter(|k| self.open_as(&k.from).is_some_and(|p| p.id == me));
@@ -883,5 +883,5 @@ impl Room {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", windows)))]
 mod checks;

@@ -422,6 +422,15 @@ pub fn group_pids(pgid: Pgid) -> Option<Vec<u32>> {
     jobs::pids(pgid as u32)
 }
 
+/// Whether the process behind an open handle is in the job of the tile whose
+/// PTY child is `root`. False when there is no such tile, when its child could
+/// not join a job, and when Windows doesn't say. Asked of the handle, never of
+/// a pid: a pid can pass to another process between two questions.
+#[cfg(windows)]
+pub(crate) fn tile_holds(root: u32, process: std::os::windows::io::RawHandle) -> bool {
+    jobs::holds(root, process as _)
+}
+
 /// Every process in `pgid`'s job, GUI apps included, and the processor time
 /// (ns) of all the job ever held, the ended ones included. `None` without a
 /// job: its tree is then found by parent (`process_load`).
@@ -845,6 +854,16 @@ mod jobs {
             pids.swap(0, at);
         }
         Some(pids)
+    }
+
+    pub(super) fn holds(root: u32, process: HANDLE) -> bool {
+        let groups = groups();
+        let Some(Entry::Live(Group { job: Some(job), tile: true, .. })) = groups.get(&root) else {
+            return false;
+        };
+        let mut member = 0;
+        // SAFETY: the job this group owns and the caller's open process.
+        unsafe { IsProcessInJob(process, job.0, &mut member) != 0 && member != 0 }
     }
 
     pub(super) fn load(pid: u32) -> Option<(Vec<u32>, u64)> {

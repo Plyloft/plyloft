@@ -50,13 +50,16 @@ export function Earlier({ state, nodes, act, busy, onReview }: Props & { onRevie
     return node.sessionNumber == null ? node.name : `#${node.sessionNumber} ${node.name}`;
   };
   const open = tasks.filter((t) => t.state === "toResume");
+  // A chat without the tools can do nothing with the setup message.
+  const byHand = state.nodes.some((p) => !p.capable);
   const over = tasks.filter((t) => t.state !== "toResume");
   const row = (t: KeptTask) => (
     <li key={t.id} className="ux-connect-team-row">
       <div>
         <b>{name(t.from)} → {name(t.to)}</b>
         <small>{[STATE[t.state], t.state === "toResume" && t.needs && (t.needs === "chats"
-          ? `Open ${[t.from, t.to].filter((end) => !end.id).map(name).join(" and ")} again first. Already open? Send it the setup message` : NEEDS[t.needs])].filter(Boolean).join(" · ")}</small>
+          ? `Open ${[t.from, t.to].filter((end) => !end.id).map(name).join(" and ")} again first. ${byHand
+            ? "Open without Connect? Close it, then choose New → Resume… to reopen it" : "Already open? Send it the setup message"}` : NEEDS[t.needs])].filter(Boolean).join(" · ")}</small>
         <p className="ux-connect-team-task" title={t.text}>{t.text}</p>
         {t.report && (
           <details>

@@ -14,6 +14,7 @@
 use crate::machine_cpu::{percent, Ticks};
 use crate::process_load::{Around, Look, Program, Strays, Table, Tree};
 use crate::process_table::{self, Processes};
+use crate::session_mark::{self, Mark};
 use crate::watchdog::os_clock;
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -70,6 +71,8 @@ pub struct Root {
     pub kind: String,
     pub workspace_id: Option<String>,
     pub card_id: Option<String>,
+    /// What a server it leaves behind is known by (macOS, terminals only).
+    pub mark: Option<Mark>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -335,6 +338,7 @@ impl<S: Processes> Watch<S> {
             since: over,
             most,
         };
+        self.strays.sort(&around);
         let mut claimed = HashSet::new();
         for root in roots {
             let mut session = self.sessions.remove(&root.id).unwrap_or_else(|| Session {
@@ -343,7 +347,8 @@ impl<S: Processes> Watch<S> {
                 uses: Use::new(),
             });
             // Its own process is over: so is the session.
-            let Some(look) = session.tree.look(root.pid, &around, &mut claimed) else {
+            let marked = root.mark.map(|mark| self.strays.marked(mark)).unwrap_or_default();
+            let Some(look) = session.tree.look(root.pid, &marked, &around, &mut claimed) else {
                 gone.push(session);
                 continue;
             };
@@ -526,7 +531,7 @@ fn step_root(step: Step) -> Root {
         (Some(workspace), Some(card)) => format!("checks:{workspace}:{card}"),
         _ => format!("checks:{}", step.pid),
     };
-    Root { id, pid: step.pid, kind: "checks".into(), workspace_id, card_id }
+    Root { id, pid: step.pid, kind: "checks".into(), workspace_id, card_id, mark: None }
 }
 
 /// A Codex App Server: a tile's (its id is the tile's), or a card chat's,
@@ -536,14 +541,15 @@ fn codex_root(id: String, pid: u32) -> Root {
     let lane = parts.next();
     let workspace_id = parts.next().map(str::to_string);
     let card_id = matches!(lane, Some("chat" | "plan")).then(|| parts.next()).flatten().map(str::to_string);
-    Root { pid, kind: "codex-app".into(), workspace_id, card_id, id }
+    Root { pid, kind: "codex-app".into(), workspace_id, card_id, id, mark: None }
 }
 
 fn roots(app: &AppHandle) -> Vec<Root> {
     let mut all: Vec<Root> = Vec::new();
     if let Some(pty) = app.try_state::<crate::pty::PtyRegistry>() {
         let running = pty.running_roots().into_iter();
-        all.extend(running.map(|(id, pid)| Root { id, pid, kind: "session".into(), ..Root::default() }));
+        let mark = |id: &str| cfg!(target_os = "macos").then(|| session_mark::of(id));
+        all.extend(running.map(|(id, pid)| Root { mark: mark(&id), id, pid, kind: "session".into(), ..Root::default() }));
     }
     // Which project and card a terminal session was started for.
     if let Some(records) = app.try_state::<crate::coordination::CoordinationRegistry>() {

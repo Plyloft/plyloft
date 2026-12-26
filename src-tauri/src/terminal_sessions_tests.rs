@@ -690,7 +690,7 @@ fn a_resumed_conversation_continues_its_row_with_its_name_and_its_args_are_inter
     assert_eq!((row.title.as_deref(), row.title_source), (Some("Login fix"), Some(TitleSource::User)));
 
     // Codex: `codex [--no-daemon] resume <id>`.
-    let args: Vec<String> = vec!["--no-daemon".into(), "resume".into(), "x-1".into()];
+    let args: Vec<String> = ["--no-daemon", "resume", "x-1", "-C", "/p"].map(String::from).to_vec();
     assert_eq!(codex_resumed_session(&args).as_deref(), Some("x-1"));
     assert_eq!(codex_resumed_session(&[]), None);
     assert!(crate::pty::refuse_print_mode("codex", &args).is_ok());

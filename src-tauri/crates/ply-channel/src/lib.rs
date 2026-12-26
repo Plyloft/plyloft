@@ -3,8 +3,7 @@
 //! it belongs to the callers).
 //!
 //! macOS: a Unix socket in a private folder; [`Stream`] is the standard
-//! library's own. Windows: a named pipe with the same calls. Connect does not
-//! use the Windows half yet: nothing in the app opens it.
+//! library's own. Windows: a named pipe with the same calls.
 //!
 //! [`peer_pid`] says who opened the other end. It is one clue for the caller
 //! to check against the terminal's own processes, never proof on its own.

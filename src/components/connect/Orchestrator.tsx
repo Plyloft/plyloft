@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ConnectAction, ConnectState } from "../../lib/connectIpc";
 import { CLOSED_CHAT, approvalLimits, between, canJoinTeam, orchestrators, taskInstructions, tasksFrom } from "../../lib/connectTeam";
-import { isWindows } from "../../lib/platform";
 import { CopyButton } from "../CopyButton";
 import { CBtn, CheckLine, TextField } from "../ux";
 import type { GraphNode } from "./Graph";
@@ -120,7 +119,7 @@ function TeamStep({ peer, state, nodes, busy, act, onSelect, done }: Omit<Props,
   );
 }
 
-/** A chat's part in the team, in its panel. Mac only, like the tools. */
+/** A chat's part in the team, in its panel. On Mac and Windows, like the tools. */
 export function OrchestratorSection({ peer, state, nodes, busy, act, onSelect, onFocus }: Props) {
   const [editing, setEditing] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -133,7 +132,7 @@ export function OrchestratorSection({ peer, state, nodes, busy, act, onSelect, o
     giveBack.current = false;
     (summary.current ?? opener.current?.querySelector<HTMLElement>("button:last-of-type"))?.focus();
   }, [editing]);
-  if (isWindows() || state.paused || !canJoinTeam(peer)) return null;
+  if (state.paused || !canJoinTeam(peer)) return null;
   const limits = approvalLimits(state, peer.id, Date.now());
   const done = () => { giveBack.current = true; setEditing(false); };
   const step = <TeamStep peer={peer} state={state} nodes={nodes} busy={busy} act={act} onSelect={onSelect} done={done} />;

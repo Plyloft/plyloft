@@ -46,8 +46,8 @@ pub(crate) struct Next {
 
 impl Room {
     pub(super) fn allow_waking(&mut self, lead: &str, wakes: u8, hours: u8) -> Result<()> {
-        if !cfg!(target_os = "macos") {
-            return Err("Waking a chat needs Connect tools, available on macOS.".into());
+        if !WAKES {
+            return Err("Plyloft can’t wake a chat on Windows yet.".into());
         }
         if wakes == 0 || wakes > MAX_WAKES || hours == 0 || hours > MAX_HOURS {
             return Err(format!("Choose up to {MAX_WAKES} wakes and {MAX_HOURS} hours."));
@@ -278,7 +278,7 @@ pub(crate) fn connect_wake(registry: tauri::State<'_, crate::pty::PtyRegistry>, 
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (registry, workspace_id, item, to);
-        Err("Waking a chat needs Connect tools, available on macOS.".into())
+        Err("Plyloft can’t wake a chat on Windows yet.".into())
     }
 }
 

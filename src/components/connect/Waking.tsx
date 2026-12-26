@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { ConnectAction, ConnectState } from "../../lib/connectIpc";
 import { clock } from "../../lib/connectListening";
-import { connectWake, connectWakeNext, HELD, STOPPED, wakingOn } from "../../lib/connectWaking";
+import { connectWake, connectWakeNext, HELD, STOPPED, wakingOn, type WakeNext } from "../../lib/connectWaking";
 import { isWindows } from "../../lib/platform";
 import { promptFree } from "../../store/connectSend";
 import { CBtn, Select } from "../ux";
 
-export type WakeHeld = { lead: string; to: string; words: string };
+export type WakeHeld = { lead: string; to: string; words: string; why: WakeNext["held"] };
 const EVERY = 5000;
 
 /** While a permission is on, and only then: asks what waits, looks at that
@@ -27,7 +27,7 @@ export function useWaking(ws: string, state: ConnectState, now: () => ConnectSta
       for (const { lead, to, item, pty, held } of await connectWakeNext(ws)) {
         const words = held ? HELD[held] : await wake(item, to, pty);
         if (!words || stopped()) break;
-        left.push({ lead, to, words });
+        left.push({ lead, to, words, why: held });
       }
       return left;
     };

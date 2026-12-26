@@ -1085,6 +1085,28 @@
   outline: var(--focus-w) solid var(--claude-accent);
   outline-offset: calc(-1 * var(--focus-w));
 }
+/* 1.188.0: a past chat: its name and where, then the words found in it. */
+.palette-item--chat {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0;
+  padding-block: var(--space-xs);
+}
+.palette-item--chat .palette-item-label {
+  flex: 1;
+}
+.palette-item--chat .palette-item-hint {
+  max-width: 60%;
+}
+.palette-item-said {
+  padding-left: calc(var(--icon-md) + var(--space-sm));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--type-small);
+  color: var(--muted);
+}
 /* A file's caption over its matches: the path, then how many. */
 .palette-section--file {
   display: flex;

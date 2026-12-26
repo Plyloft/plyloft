@@ -957,6 +957,27 @@ describe("Connect session identity and manual comparison", () => {
     expect(r.tauri.callsOf("pty_kill")).toHaveLength(0);
   });
 
+  it("names a Claude that changed conversation, with its way back", async () => {
+    const r = setup();
+    await openAndLink(r);
+    r.update({ nodes: [peer("xa", "pty-xa", "Codex")], edges: [], left: ["pty-ca", "pty-gone"] });
+    const details = await screen.findByText("1 Claude session outside Connect", undefined, { timeout: 4000 });
+    expect(details.parentElement!.textContent).toContain("Coordinator");
+    await r.user.click(details);
+    expect(screen.getByText(/Claude changed conversations in Coordinator\. The previous links are closed\. To reconnect, close this terminal when ready, then choose New → Resume… and create new links\. If nothing was said in the new conversation yet, open another chat with New\./)).toBeTruthy();
+    expect(screen.queryByText("No sessions in Connect")).toBeNull();
+    act(() => {
+      useTiles.getState().markCodexScreen("pty-xa", true, false);
+      useTiles.getState().markCodexScreen("pty-xa", false, true);
+    });
+    expect(await screen.findByText("2 sessions outside Connect", undefined, { timeout: 4000 })).toBeTruthy();
+    expect(await screen.findByText("No sessions in Connect")).toBeTruthy();
+    expect(screen.queryByText("No sessions yet")).toBeNull();
+    await r.user.click(screen.getByRole("button", { name: /Show terminal.*Coordinator/ }));
+    expect(useTiles.getState().byWorkspace[ws.id].expandedTileId).toBe(r.claude.id);
+    expect(r.tauri.callsOf("pty_write")).toHaveLength(0);
+  });
+
   it("returns from the canvas to the existing manual bar without toggling it off", async () => {
     const r = setup();
     await r.user.click(screen.getByRole("button", { name: "Compare" }));

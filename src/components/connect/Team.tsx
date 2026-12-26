@@ -6,9 +6,12 @@ import { CLOSED_CHAT, isListening, openProposals, openTasksOf, orchestrators, pr
 import { reported, reportedAt, unreadReports, useConnectReports } from "../../store/connectReports";
 import { CBtn } from "../ux";
 import { clock, NOT_LISTENING, type TeamListening } from "../../lib/connectListening";
+import { needsMessage, wakesItself } from "../../lib/connectWaking";
 import type { GraphNode } from "./Graph";
 import { ListeningRow, type NotStarted } from "./Listening";
 import { readiness, StartTeam } from "./StartTeam";
+import { WINDOWS_NO_WAKING } from "../../lib/connectWindows";
+import { isWindows } from "../../lib/platform";
 import { WakingRow, type WakeHeld } from "./Waking";
 
 type Props = {
@@ -166,8 +169,8 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
       })),
     ...leads.flatMap((p) => {
       const node = nodes.find((n) => n.id === p.id);
-      const queued = state.items.some((i) => i.report && i.status === "sent" && i.to[0] === p.id && !i.received.includes(p.id));
-      if (!queued || quiet(p.id) || node?.attention || node?.chat === "working" || isListening(state, p.id)) return [];
+      const queued = state.items.filter((i) => i.report && i.status === "sent" && i.to[0] === p.id && !i.received.includes(p.id));
+      if (!queued.length || wakesItself(state, wakeHeld ?? [], p.id, queued, now) || quiet(p.id) || node?.attention || node?.chat === "working" || isListening(state, p.id)) return [];
       return [{
         key: "report-" + p.id, who: name(p.id), button: "Open chat", open: () => onFocus([p.id]),
         what: "Has a report to pick up and isn’t listening. Send it the orchestrator message",
@@ -177,8 +180,11 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
       const node = nodes.find((n) => n.id === p.id);
       const open = openTasksOf(state, p.id);
       if (!open.length || quiet(p.id) || node?.attention || isListening(state, p.id)) return [];
-      const queued = open.every((t) => t.status === "sent");
-      if (!queued && node?.chat !== "yourTurn") return [];
+      // One it has already doesn't hide that a new one can't reach it.
+      const queued = open.every((t) => t.status === "sent") ||
+        (open.some((t) => t.status === "sent") && needsMessage(state, wakeHeld ?? [], p.id));
+      // At work, a message would only wait behind it.
+      if (queued ? node?.chat === "working" || wakesItself(state, wakeHeld ?? [], p.id, open, now) : node?.chat !== "yourTurn") return [];
       return [{
         key: "idle-" + p.id, who: name(p.id), button: "Open chat", open: () => onFocus([p.id]),
         what: queued ? "Has a task waiting and isn’t listening. Send it the tasks message" : "At its prompt with a task still open",
@@ -215,6 +221,7 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
       {act && leads.some((lead) => takersOf(state, lead.id).length > 0) && (
         <section className="ux-connect-panel-list" aria-label="Wake stopped chats">
           <h3>Wake stopped chats</h3>
+          {isWindows() ? <p className="ux-connect-panel-hint">{WINDOWS_NO_WAKING} When a task or a report waits, open that chat and ask it to use Connect.</p> : (<>
           <ul className="ux-connect-team-rows">
             {leads.map((lead) => takersOf(state, lead.id).length > 0 && (
               <WakingRow key={lead.id} lead={lead.id} who={name(lead.id)} waking={state.waking?.[lead.id]} held={wakeHeld} name={name} act={act} busy={busy} />
@@ -223,6 +230,7 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
           <p className="ux-connect-panel-hint">
             When a task waits for a chat that stopped, or a report waits for the orchestrator, Plyloft types one fixed sentence there and sends it, only at an empty prompt. Each is one wake and uses your plan, so a task and its report can take two. Ends when Plyloft quits.
           </p>
+          </>)}
         </section>
       )}
       {leads.map((lead) => takersOf(state, lead.id).length > 0 && (
