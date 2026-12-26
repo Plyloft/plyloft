@@ -17,15 +17,15 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 **What.**
 - **Settings › Cards › AI and models › Answer Claude's questions in the Inbox.** With it on, when Claude asks you to choose, the question and its options are on its row in the Inbox, before the other rows. Choose, or write your own answer, then **Send to Claude**. Several questions, or several choices, are read again before they go.
-- **Only your answer is sent**, to the chat that asked. Nothing is picked or suggested for you. **Just answered** shows for a minute what Claude got, and the chat keeps it.
+- **Only your answer is sent**, to the chat that asked. Nothing is picked or suggested for you. **Just answered** shows for a minute, where the question was, what Claude got, and the chat keeps it.
 - **Answer in the chat** gives the question back to Claude's own menu, at any time. So does going to that chat, from anywhere in Plyloft, and about 10 minutes without an answer. When you are already in the chat, Claude asks there as always.
-- **What you picked or wrote** stays while the question waits. If the question leaves before you send, the Inbox says so and still shows your words.
+- **What you picked or wrote** stays while the question waits. If the question leaves before you send, the Inbox says so in a line of its own, with the chat and the question named, and keeps your words until **Dismiss**.
 - **When it can't work**, for example with an older Claude, the setting says why.
 - **Permissions, plans, folder trust and sign-ins** stay in the chat, as before. Your own Claude hooks keep working.
 
 **Known limits.** On Windows the setting isn't there yet: the check on who may ask needs its own version for Windows, tried on a real PC. Only for Claude 2.1.358 or later, and for chats opened after turning it on. While a question waits, the chat says that it is in Plyloft's Inbox and doesn't show it, until you go to that chat. In a grid of tiles, that is when you click its tile. A question with drawings to compare is asked in the chat. If one of your own hooks also answers that question, Claude may ask in the chat after you answered. Card planning chats and Codex still ask in the chat.
 
-**Verification.** An experiment with the real Claude 2.1.358 in a test folder (2026-12-25): one and several choices, own words, time over, a hook that fails or is stopped, Esc, a resumed and a background session, and the person's own hooks. Automated checks. Not walked in the app yet.
+**Verification.** An experiment with the real Claude 2.1.358 in a test folder (2026-12-25): one and several choices, own words, time over, a hook that fails or is stopped, Esc, a resumed and a background session, and the person's own hooks. Automated checks. Walked in the app on a Mac with the real Claude 2.1.358 (2026-12-26), ten steps: one and two questions, own words, every way back to the chat, a double click, a permission, turning it off, quitting and reopening. What it found is fixed, with automated checks, and those fixes haven't been walked again. Not tried: the 10 minutes running out, a narrow window.
 ## Unreleased — See which session keeps the computer busy
 
 **Where.** For Mac and Windows.

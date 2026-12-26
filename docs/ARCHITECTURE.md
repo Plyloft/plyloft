@@ -1169,9 +1169,12 @@ their "ask" or "deny" wins over the answer.
   on that session's screen: those marks go, and don't come back while it waits.
 - Questions to answer come first in *Needs you* and are always drawn. A choice
   only selects; *Send to Claude* sends. A press within half a second of the
-  rows moving, by whatever cause, does nothing (`lib/inboxAnswer.ts`).
+  rows moving, by whatever cause, does nothing (`lib/inboxAnswer.ts`); *Answer
+  in the chat*, which sends nothing, waits only when its own row moved.
 - What the person picked or wrote is kept by the question's id while it waits
-  and shown again if it left without going through, in memory only.
+  and shown again if it left without going through, in memory only. What is
+  said of a question that was answered or left stands where the question was
+  (`withNotes`), never under another request of the same session.
 - `inbox_questions_without_effect` says beside the setting why Claude still
   asks in the chat: an older or unknown Claude, a chat started with its own
   `--settings`, or a launcher between Plyloft and Claude.

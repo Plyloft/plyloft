@@ -3685,6 +3685,28 @@
 .ux-inbox-question-foot > .ux-inbox-when {
   flex: 1 1 auto;
 }
+/* Its button is one of the table's: as wide as the action column (whose
+   measure holds the cell's gap), at the same right edge, ⋯ slot included. */
+.ux-inbox-question-foot > .cbtn:not(.cbtn--quiet) {
+  min-width: max(0px, calc(var(--ux-action-w, 0px) - var(--page-space-sm)));
+}
+.ux-table[data-has-more="true"]:not(.ux-table--stacked) .ux-inbox-question-foot {
+  padding-right: calc(var(--ctl-page) + var(--page-space-sm));
+}
+.ux-table--stacked .ux-inbox-question-foot {
+  justify-content: flex-start;
+}
+.ux-table--stacked .ux-inbox-question-foot > .ux-inbox-when {
+  flex-basis: 100%;
+}
+/* A question belongs to the row above it; the line comes after it. */
+.ux-inbox-question + .ux-row,
+.ux-inbox-question + .ux-inbox-left,
+.ux-inbox-left + .ux-row,
+.ux-inbox-left + .ux-inbox-left,
+.ux-row + .ux-inbox-left {
+  border-top: 1px solid var(--border);
+}
 .ux-inbox-answers {
   margin: 0;
   font-size: var(--type-ui);
@@ -3695,30 +3717,29 @@
 }
 .ux-inbox-answers dd {
   margin: 0 0 var(--space-sm);
+  white-space: pre-wrap;
   color: var(--fg);
   overflow-wrap: anywhere;
 }
+.ux-inbox[data-ply-by-pointer]:focus,
 .ux-inbox-question:focus,
 .ux-inbox-left:focus {
   outline: none;
 }
-.ux-inbox-question:focus-visible,
-.ux-inbox-left:focus-visible {
+.ux-inbox-question:focus-visible:not([data-ply-by-pointer]),
+.ux-inbox-left:focus-visible:not([data-ply-by-pointer]) {
   outline: var(--focus-w) solid var(--claude-accent);
   outline-offset: var(--focus-offset);
 }
 .ux-inbox-left {
-  padding: 0 0 var(--space-md);
+  padding: var(--space-md) 0;
   font-size: var(--type-ui);
   line-height: var(--type-ui-lh);
   color: var(--muted);
 }
-.ux-inbox-left-foot {
-  display: flex;
-  justify-content: flex-end;
-}
 .ux-inbox-answered {
   display: block;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .ux-inbox-more {

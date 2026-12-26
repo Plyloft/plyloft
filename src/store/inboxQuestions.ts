@@ -13,6 +13,7 @@ import { answerWords, isAnswered, looksAlike, NOT_WAITING, WENT_BACK } from "../
 import { liveSessionPty } from "../lib/needsYou";
 import { isMac } from "../lib/platform";
 import {
+  answersInInboxOn,
   inboxQuestionAnswer,
   inboxQuestionRelease,
   inboxQuestionsList,
@@ -111,7 +112,7 @@ function running(pty: string): boolean {
 /** What waits now. A question that left is told of: always when the person
  *  had picked or written something, else for a minute, and not when they
  *  went to its chat themselves or its session ended. */
-function setWaiting(list: AskedNow[], how: { byPerson?: boolean; line?: string } = {}): void {
+function setWaiting(list: AskedNow[], how: { byPerson?: boolean; line?: string; turnedOff?: boolean } = {}): void {
   const s = useInboxQuestions.getState();
   // One on its way stays until Claude has it or it is known that it hasn't.
   const next = [...s.waiting.filter((q) => sending.has(q.id) && !list.some((n) => n.id === q.id)), ...list];
@@ -129,8 +130,9 @@ function setWaiting(list: AskedNow[], how: { byPerson?: boolean; line?: string }
       isAnswered(a) ? [{ question: q.questions[i].question, answer: answerWords(q.questions[i], a) }] : [],
     );
     if (!place || (written.length === 0 && (how.byPerson || !running(q.ptyId)))) continue;
-    const line = how.line ?? (givenBack.has(q.id) || Date.now() >= q.expiresAt - 1_000 ? WENT_BACK : NOT_WAITING);
-    left.push({ id: q.id, ...place, line, written });
+    const back = givenBack.has(q.id) || Date.now() >= q.expiresAt - 1_000 || (how.turnedOff && running(q.ptyId));
+    const line = how.line ?? (back ? WENT_BACK : NOT_WAITING);
+    left.push({ id: q.id, ptyId: q.ptyId, askedAt: q.askedAt, name: place.name, line, written });
     said = `“${place.name}”: ${line}`;
     if (written.length === 0) window.setTimeout(() => forgetLeft(q.id), ANSWERED_SHOWN_MS);
   }
@@ -146,7 +148,8 @@ function setWaiting(list: AskedNow[], how: { byPerson?: boolean; line?: string }
 }
 
 export function forgetLeft(id: string): void {
-  useInboxQuestions.setState((s) => ({ left: s.left.filter((l) => l.id !== id) }));
+  if (!useInboxQuestions.getState().left.some((l) => l.id === id)) return;
+  useInboxQuestions.setState((s) => ({ left: s.left.filter((l) => l.id !== id), movedAt: Date.now() }));
 }
 
 /** Back to the chat, where Claude asks it as always. */
@@ -175,6 +178,8 @@ function releaseLookedAt(): void {
 /** Each second while one waits: gone past its time, no longer on a row, or
  *  its chat in front of the person, it goes back. */
 export function settleInboxQuestions(now = Date.now()): void {
+  // A chat that ended takes along what was said of it, never the person's words.
+  for (const l of useInboxQuestions.getState().left) if (l.written.length === 0 && !running(l.ptyId)) forgetLeft(l.id);
   const { waiting } = useInboxQuestions.getState();
   if (waiting.length === 0) return;
   const drawn = drawnPlaces(now);
@@ -191,12 +196,14 @@ let reading = 0;
 export async function readInboxQuestions(): Promise<void> {
   const turn = ++reading;
   const list = (await inboxQuestionsList()) ?? [];
+  const lost = useInboxQuestions.getState().waiting.some((q) => !sending.has(q.id) && !givenBack.has(q.id) && !list.some((n) => n.id === q.id));
+  const turnedOff = lost && !(await answersInInboxOn().catch(() => true));
   if (turn !== reading) return;
   for (const id of givenBack) if (!list.some((q) => q.id === id)) givenBack.delete(id);
   const here = list.filter((q) => !givenBack.has(q.id));
   // The person couldn't tell its choices apart here.
   for (const q of here) if (looksAlike(q)) giveBack(q, false);
-  setWaiting(here.filter((q) => !givenBack.has(q.id)));
+  setWaiting(here.filter((q) => !givenBack.has(q.id)), { turnedOff });
   settleInboxQuestions();
 }
 
@@ -208,7 +215,7 @@ export async function answerInInbox(q: AskedNow, name: string, answers: GivenAns
   try {
     const said = await inboxQuestionAnswer(q.id, q.ptyId, answers);
     const lines = q.questions.map((x, i) => ({ question: x.question, answer: said[i] ?? "" }));
-    const done: JustAnswered = { id: q.id, name, lines };
+    const done: JustAnswered = { id: q.id, name, askedAt: q.askedAt, lines };
     useInboxQuestions.setState((s) => {
       const { [q.id]: _sent, ...drafts } = s.drafts;
       return { answered: [...s.answered, done], drafts, waiting: s.waiting.filter((w) => w.id !== q.id), movedAt: Date.now(), said: `“${name}” has your answer.` };
@@ -216,7 +223,7 @@ export async function answerInInbox(q: AskedNow, name: string, answers: GivenAns
     placeOf.delete(q.id);
     mark();
     updateHiddenBuilders();
-    window.setTimeout(() => useInboxQuestions.setState((s) => ({ answered: s.answered.filter((a) => a.id !== q.id) })), ANSWERED_SHOWN_MS);
+    window.setTimeout(() => useInboxQuestions.setState((s) => ({ answered: s.answered.filter((a) => a.id !== q.id), movedAt: Date.now() })), ANSWERED_SHOWN_MS);
   } catch (e) {
     line = String(e);
     throw e;

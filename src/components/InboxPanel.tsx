@@ -69,11 +69,11 @@ import { ModeHeader } from "./ModeHeader";
 import { CBtn, Callout, Group, Icon, MoreMenu, Page, PChip, Row, Section } from "./ux";
 import { ReopenAllOffer } from "./ReopenAllOffer";
 import { WhileAway } from "./WhileAway";
-import { ANSWER_IN_THE_CHAT, InboxQuestion, InboxQuestionsSaid, JustAnsweredRows, LeftUnderRow } from "./InboxQuestion";
-import { answerableFirst, pressTooSoon, shownOfGroup } from "../lib/inboxAnswer";
+import { AnswerInTheChat, InboxNoteRow, InboxNotesAlone, InboxQuestion, InboxQuestionsSaid, useInboxNotes, type InboxNote } from "./InboxQuestion";
+import { answerableFirst, pressTooSoon, shownOfGroup, withNotes } from "../lib/inboxAnswer";
 import type { AskedNow } from "../lib/inboxQuestionsIpc";
 import { useInboxQuestions } from "../store/askedInInbox";
-import { answerInTheChat, askedOf } from "../store/inboxQuestions";
+import { askedOf } from "../store/inboxQuestions";
 import { RecentMessagesSheet } from "./RecentMessagesSheet";
 import { linkDidNotOpen } from "../lib/linkToast";
 import { MERGE_STILL_RUNNING, pressOnce, prMergePressKey, sayStillRunning } from "../lib/pressOnce";
@@ -155,8 +155,6 @@ export type InboxItem = {
   session?: { id: string; name: string; open: () => void };
   /** That question, while it waits here. */
   asked?: AskedNow;
-  /** One of its questions left unanswered: said under the row. */
-  left?: boolean;
 };
 
 const DOT_CLASS: Record<InboxItem["dot"], string> = {
@@ -524,7 +522,7 @@ export function InboxPanel() {
   const { waiting, needs, feed, builderWaiting } = useNeedsYou(now);
   const boards = useKanban((s) => s.byWorkspace);
   const asks = useInboxQuestions((s) => s.waiting);
-  const left = useInboxQuestions((s) => s.left);
+  const notes = useInboxNotes();
   const licensed = useTeamAllowed();
   const fixSent = useBuilder((s) => s.fixSent);
   const cleanupPending = useBranchCleanup((s) => s.pending);
@@ -742,15 +740,14 @@ export function InboxPanel() {
     map.needs_you = answerableFirst(
       needsYouOrder(map.needs_you).map((i) => {
         const asked = askedOf(i.session?.id, asks);
-        if (asked) return { ...i, asked };
-        return i.session && left.some((l) => l.session === i.session?.id) ? { ...i, left: true } : i;
+        return asked ? { ...i, asked } : i;
       }),
     );
     // F1 (BI-7): two cards or more Plyloft's quit paused are one row per
     // workspace; it opens the Board, where each card has its Resume.
     map.on_hold = groupPaused(map.on_hold);
     return map;
-  }, [feed, open, waiting, workspaces, boards, licensed, fixSent, cleanupPending, cleanupBusy, presentOf, builderWaiting, merging, runMerge, updating, runUpToDate, areaViews, accountRows, asks, left]);
+  }, [feed, open, waiting, workspaces, boards, licensed, fixSent, cleanupPending, cleanupBusy, presentOf, builderWaiting, merging, runMerge, updating, runUpToDate, areaViews, accountRows, asks]);
 
   // F1: Clear the news takes only the news rows; what needs you stays.
   const newsIds = newsRowIds(feed?.events ?? []);
@@ -820,10 +817,11 @@ export function InboxPanel() {
         )}
         <WhileAway now={now} visible={visible} />
         <ReopenAllOffer />
+        {groups.needs_you.length === 0 && <InboxNotesAlone notes={notes} />}
         {INBOX_GROUPS.map(({ key, label }) => (
           <InboxGroupSection
             key={key}
-            questions={key === "needs_you"}
+            notes={key === "needs_you" ? notes : undefined}
             label={label}
             items={groups[key]}
             count={inboxSectionCount(key, key === "on_hold" ? onHoldCards : groups[key].length, needs)}
@@ -841,8 +839,6 @@ export function InboxPanel() {
             }
           />
         ))}
-        {/* Last, so that it pushes no row down under the pointer. */}
-        <JustAnsweredRows rows={groups.needs_you} />
         {shipped > 0 && activeId && (
           <CBtn
             tone="quiet"
@@ -863,15 +859,16 @@ export function InboxPanel() {
 }
 
 function InboxGroupSection({
-  questions,
+  notes,
   label,
   items,
   count,
   now,
   action,
 }: {
-  /** Claude's questions come and go here, and the rows move with them. */
-  questions: boolean;
+  /** Claude's questions come and go here, and the rows move with them: what
+   *  is said of the ones no longer waiting. */
+  notes?: readonly InboxNote[];
   label: string;
   items: readonly InboxItem[];
   count: string | null;
@@ -884,9 +881,9 @@ function InboxGroupSection({
   const section = (
     <Section title={label} count={count} countInline action={action}>
       <Group label={label}>
-        {shown.map((item) => (
-          <InboxRow key={item.id} item={item} now={now} />
-        ))}
+        {withNotes(shown, notes ?? []).map((i) =>
+          "note" in i ? <InboxNoteRow key={i.note.id} note={i.note} /> : <InboxRow key={i.id} item={i} now={now} />,
+        )}
       </Group>
       {items.length > INBOX_GROUP_CAP && shownOfGroup(items, false).length < items.length && (
         <CBtn tone="quiet" size="sm" className="ux-inbox-more" onClick={() => setAll(!all)}>
@@ -895,7 +892,7 @@ function InboxGroupSection({
       )}
     </Section>
   );
-  if (!questions) return section;
+  if (!notes) return section;
   return (
     <div
       className="ux-row-cell"
@@ -959,14 +956,7 @@ function InboxRow({ item, now }: { item: InboxItem; now: number }) {
       onPress={item.action && !asked ? item.open : undefined}
       action={
         asked ? (
-          <CBtn size="sm" aria-describedby={describedBy} data-ply-rule={item.rule} onClick={(e) => {
-            // The rows moved just now: meant for another question's.
-            if (e.detail !== 0 && pressTooSoon(useInboxQuestions.getState().movedAt, Date.now())) return;
-            answerInTheChat(asked);
-            session?.open();
-          }}>
-            {ANSWER_IN_THE_CHAT}
-          </CBtn>
+          <AnswerInTheChat asked={asked} open={session?.open} aria-describedby={describedBy} data-ply-rule={item.rule} />
         ) : item.action ? (
           <CBtn
             size="sm"
@@ -988,16 +978,7 @@ function InboxRow({ item, now }: { item: InboxItem; now: number }) {
       <span className="ux-inbox-when">{item.opened ? prOpenedWords(item.at, now) : inboxWhen(item.at, now)}</span>
     </Row>
   );
-  if (!asked) {
-    return session && item.left ? (
-      <>
-        {row}
-        <LeftUnderRow session={session.id} />
-      </>
-    ) : (
-      row
-    );
-  }
+  if (!asked) return row;
   return (
     <>
       {row}

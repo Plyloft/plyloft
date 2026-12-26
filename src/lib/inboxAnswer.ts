@@ -33,8 +33,19 @@ export function answerableFirst<T extends { asked?: AskedNow }>(items: readonly 
   return asks.length === 0 ? [...items] : [...asks, ...items.filter((i) => !i.asked)];
 }
 
-/** What a long group shows before "Show all": every question to answer, and
- *  every row that says one left, with the words not sent. */
-export function shownOfGroup<T extends { asked?: AskedNow; left?: boolean }>(items: readonly T[], all: boolean): readonly T[] {
-  return all ? items : items.filter((i, at) => at < INBOX_GROUP_CAP || i.asked || i.left);
+/** What a long group shows before "Show all": every question to answer. */
+export function shownOfGroup<T extends { asked?: AskedNow }>(items: readonly T[], all: boolean): readonly T[] {
+  return all ? items : items.filter((i, at) => at < INBOX_GROUP_CAP || i.asked);
+}
+
+/** What is said of a question that was answered or left stands where the
+ *  question was: among those to answer, before every other row. */
+export function withNotes<T extends { asked?: AskedNow }, N extends { askedAt: number }>(items: readonly T[], notes: readonly N[]): (T | { note: N })[] {
+  const rest = [...notes].sort((a, b) => a.askedAt - b.askedAt);
+  const out: (T | { note: N })[] = [];
+  for (const i of items) {
+    while (rest.length > 0 && (!i.asked || rest[0].askedAt < i.asked.askedAt)) out.push({ note: rest.shift()! });
+    out.push(i);
+  }
+  return [...out, ...rest.map((note) => ({ note }))];
 }
