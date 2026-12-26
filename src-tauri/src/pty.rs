@@ -2368,8 +2368,11 @@ impl PtyRegistry {
     }
 
     /// No spawn's child starts while this is held. `None` when one under way
-    /// is stuck past [`GATE_WAIT`]: the quit goes on, and that child is ended
-    /// as it registers ([`Self::register`]), as `closed` is set by then.
+    /// is stuck past [`GATE_WAIT`]: the quit goes on. That child is ended as
+    /// it registers when [`Self::kill_all`] has closed the registry by then,
+    /// and by `kill_all` itself when it registers before that. Either way it
+    /// gets no session row once the quit recorded what was open
+    /// (`terminal_sessions::mark_quit`).
     fn hold_spawns(&self) -> Option<parking_lot::RwLockWriteGuard<'_, ()>> {
         let held = self.spawn_gate.try_write_for(GATE_WAIT);
         if held.is_none() {
