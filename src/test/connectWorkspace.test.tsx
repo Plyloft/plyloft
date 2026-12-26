@@ -297,7 +297,7 @@ describe("Connect in the Terminals workspace", () => {
     });
     const hint = await screen.findByText(/Codex changed conversations in codex 1/);
     expect(hint.textContent).toContain("New → Resume…");
-    expect(hint.textContent).toContain("Start the new conversation");
+    expect(hint.textContent).toContain("Send a first message in the new conversation");
     act(() => useTiles.getState().setCliSession(r.codex.id, "verified"));
     expect(hint.textContent).toContain("The conversation is identified");
     await waitFor(() => {
