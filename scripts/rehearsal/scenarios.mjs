@@ -5,6 +5,7 @@
 import { alive, sleep, until } from "./app.mjs";
 import { endOf, sessionsOf, submittedBy } from "./lib.mjs";
 import { SECOND } from "./sandbox.mjs";
+import { KEPT_SCENARIOS } from "./scenarios-kept.mjs";
 import { TEAM_SCENARIOS } from "./scenarios-team.mjs";
 import { check } from "./ui.mjs";
 
@@ -452,5 +453,6 @@ export const SCENARIOS = [
       ui.say("Reopen all: the same three conversations, one at a time, 0 bytes in them.");
     },
   },
+  ...KEPT_SCENARIOS,
   ...TEAM_SCENARIOS,
 ];

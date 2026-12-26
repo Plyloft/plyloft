@@ -880,6 +880,17 @@ walks' reports, or to `--report <folder>`.
   and a script that runs Node isn't. The chats speak to Plyloft's real Connect
   server and play the two parts by rote (`pretend-connect.mjs`), from the
   person's own messages. Without Apple's Command Line Tools it is BROKEN.
+- **Findings left at a quit.** `findings-send` and `findings-discard` start a
+  card's pretend Builder, have it checked and quit; then the runner writes into
+  the board file Plyloft saved a review that asks for changes and is still to
+  send, in the board's own fields (`owingFindings`), and starts the app again.
+  No Reviewer runs: Plyloft starts one only after proving its read-only
+  sandbox, which a pretend CLI can't pass. What isn't rehearsed is therefore
+  the step before: a real review ending just before the quit.
+- **A name typed at once.** `settings-name` types a project's Name the moment
+  Settings draws it. It passes on builds from before the 1.187.0 fix too: the
+  key was lost only now and then, so the proof is the unit test
+  (`followedText.test.tsx`), and this only watches the real page.
 - **The smallest window.** `narrow-window` sizes the window to the app's own
   minimum (`app.resize`, dev-only) and asks of each control that it is whole,
   inside the window and not covered (`ui.locate`).
