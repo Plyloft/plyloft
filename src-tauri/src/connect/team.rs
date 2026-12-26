@@ -195,7 +195,8 @@ impl Room {
         } else {
             HashMap::new()
         };
-        free.iter().for_each(|id| self.nothing_waits(id));
+        free.iter().for_each(|id| self.nothing_waits(id, at));
+        typed::keep_time();
         self.limit_waking();
     }
 

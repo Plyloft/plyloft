@@ -9,6 +9,7 @@ fn beat(r: &mut Room, id: &str, state: ChatState) {
 fn free(r: &mut Room) {
     for id in ["a", "b", "d", "f"] {
         beat(r, id, ChatState::YourTurn);
+        r.nothing_waits(id, now());
     }
 }
 /// `a` (Claude) leads `d` (Codex) and `b` (Claude). `f` is outside.
@@ -169,7 +170,7 @@ fn an_enter_in_codex_counts_until_its_next_connect_call() {
     hub.0.lock().get_mut("w").unwrap().typed_checked("d", None); // what a checked call does
     free(hub.0.lock().get_mut("w").unwrap());
     hub.wake("w", &key, "d", |_| panic!("Codex has no such file"), |_| Ok(())).unwrap();
-    assert!(hub.0.lock()["w"].typed.contains_key("d"), "the wake is an Enter too");
+    assert!(hub.0.lock()["w"].unsettled("d"), "the wake is an Enter too");
 }
 
 /// Every task is reported at once and every report brings the next task: two

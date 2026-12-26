@@ -91,7 +91,7 @@ export function WakingRow({ lead, who, waking, held = [], name, act, busy }: {
         )}
       </div>
       {on
-        ? <CBtn size="sm" aria-label={`Stop waking: ${who}`} disabled={busy} onClick={() => void act({ op: "stopWaking", id: lead })}>Stop</CBtn>
+        ? <CBtn size="sm" aria-label={`Stop waking: ${who}`} onClick={() => void act({ op: "stopWaking", id: lead })}>Stop</CBtn>
         : <CBtn size="sm" aria-label={`Allow waking: ${who}`} disabled={busy}
             onClick={() => void act({ op: "allowWaking", id: lead, wakes: Number(wakes), hours: Number(hours) })}>Allow</CBtn>}
     </li>
