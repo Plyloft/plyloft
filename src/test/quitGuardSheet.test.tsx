@@ -36,7 +36,7 @@ function workingSession() {
         w1: {
           tiles: [
             // Output a moment ago: mid-turn.
-            { id: "t1", kind: "claude", status: "running", startedAt: Date.now(), lastOutputAt: Date.now() },
+            { id: "t1", kind: "claude", status: "running", startedAt: Date.now() - 60_000, lastOutputAt: Date.now() },
             // Silent for a minute: waiting at its prompt, loses nothing.
             { id: "t2", kind: "claude", status: "running", startedAt: 0, lastOutputAt: Date.now() - 60_000 },
             { id: "t3", kind: "shell", status: "running", startedAt: Date.now(), lastOutputAt: Date.now() },

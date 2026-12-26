@@ -15,7 +15,7 @@ import { NOTHING_RUNNING } from "../lib/closeChoice";
 import { updateConfirmBody } from "../lib/updateWords";
 import { idleBlocker } from "../lib/updateIdle";
 import { isBuilderObserved, pollSessionBlocks, setBuilderObserved, useBuilder } from "../store/builderStore";
-import { answerQuit, confirmQuit, offScreenWorkingWhy, peekQuitAsks, quitAsksNow, registerQuitHost, useQuitGuard } from "../store/quitGuardStore";
+import { answerQuit, confirmQuit, offScreenWorkingWhy, peekQuitAsks, tilesWorkingWhy as whyWorking, quitAsksNow, registerQuitHost, useQuitGuard } from "../store/quitGuardStore";
 import { OFF_SCREEN_WORKING_MS } from "../lib/builderScreenState";
 import type { BuilderSessionScreen } from "../lib/builderScreensIpc";
 import { idleFactsNow } from "../components/UpdatePrompt";
@@ -641,5 +641,49 @@ describe("Claude's read-only usage screen", () => {
     } finally {
       un();
     }
+  });
+});
+
+// Mac walk 2026-12-26: ⌘Q while a chat was reopening said "1 session is
+// working … the turn in progress is lost". Its header said Starting….
+describe("a chat that is only opening", () => {
+  const now = Date.now();
+  const opening = {
+    id: "o1", workspaceId: "wo", kind: "claude", status: "running", args: ["--resume", "abc"],
+    startedAt: now - 1_500, lastOutputAt: now - 200,
+    readiness: { lastOutputAt: now - 200, matcherIdle: false, leftReadyAt: now - 1_500 },
+  } as Tile;
+  const seed = (...tiles: Tile[]) =>
+    useTiles.setState({ byWorkspace: { wo: { tiles, expandedTileId: null, detailTileId: null } } } as never);
+
+  it("has no turn to lose: the quit doesn't count it, scanned or not, Claude or Codex", () => {
+    expect(tileStatusLine({ ...opening, startFailed: undefined, now }).text).toBe("Starting…");
+    seed(opening, { ...opening, id: "o2", readiness: undefined }, { ...opening, id: "o3", kind: "codex", args: ["resume", "abc", "-C", "/w"] }, { ...opening, id: "o4", args: undefined });
+    expect(workingNow(now).sessions).toBe(0);
+    expect(whyWorking()).toBe("");
+    expect(peekQuitAsks(now)).toBe(false);
+  });
+
+  it("leaves the words to the session that works", () => {
+    seed(opening, { ...opening, id: "o2", startedAt: now - 60_000, readiness: { lastOutputAt: now, matcherIdle: false, running: true, leftReadyAt: now - 30_000 } });
+    expect(workingNow(now).sessions).toBe(1);
+  });
+
+  it("counts again with a turn on screen, a line sent, a prompt given at the start, or past Starting…", () => {
+    for (const t of [
+      { ...opening, readiness: { ...opening.readiness!, running: true } },
+      { ...opening, readiness: { ...opening.readiness!, background: true } },
+      { ...opening, submittedAt: now - 100 },
+      { ...opening, args: ["Fix the build"] },
+      { ...opening, args: ["--resume", "abc", "Fix the build"] },
+      // Ready once, then at work.
+      { ...opening, readiness: { ...opening.readiness!, leftReadyAt: now - 500 } },
+      { ...opening, startedAt: now - 21_000, readiness: { ...opening.readiness!, leftReadyAt: now - 21_000 } },
+    ]) {
+      seed(t as Tile);
+      expect(workingNow(now).sessions).toBe(1);
+    }
+    seed({ ...opening, question: "trust" } as Tile);
+    expect(workingNow(now).waiting).toBe(1);
   });
 });

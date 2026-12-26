@@ -29,7 +29,7 @@
  * Pure — no React, no store — so `workspaceStack.test.ts` runs it under node.
  */
 import type { InboxEvent } from "../ipc";
-import { countedFeedRow, waitingWords, type WaitingSession } from "./needsYou.ts";
+import { countedFeedRow, ofNoWorkspace, waitingWords, type WaitingSession } from "./needsYou.ts";
 import { inboxRowWords, isFailureRow } from "./inboxView.ts";
 import type { ReconciledEvent } from "./inboxReconcile.ts";
 import { cardSessionWords, type CardPresentation } from "./cardPresentation.ts";
@@ -118,7 +118,7 @@ export const REORDER_HOLD_MS = 5_000;
 
 /** The feed rows the one count counts (`needsYou.ts::countedFeedRow`). */
 function countedEvent(e: InboxEvent): boolean {
-  return countedFeedRow(e);
+  return countedFeedRow(e) && !ofNoWorkspace(e);
 }
 
 /** The feed's working rows: a card building, an agent run running. A queued

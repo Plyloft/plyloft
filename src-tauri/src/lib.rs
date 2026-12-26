@@ -1,5 +1,7 @@
 // The ActivityGate has a no-op fallback off macOS (app_nap.rs).
 mod app_nap;
+#[cfg(any(windows, test))]
+mod junction;
 mod platform;
 mod legacy_install;
 mod microphone;
@@ -187,6 +189,7 @@ mod prompts;
 mod pty;
 mod pty_commands;
 mod pty_io;
+mod pty_prepare;
 mod pty_typed;
 mod pty_tile_id;
 mod pty_writer;
@@ -363,6 +366,9 @@ fn run_exit_cleanup(app_handle: &tauri::AppHandle, why: &str) {
     // quitting must not.
     if let Some(registry) = app_handle.try_state::<pty::PtyRegistry>() {
         registry.connect.quitting();
+        // A tile still being prepared doesn't start; one that started has
+        // its row, so it is listed below. None opens after.
+        registry.stop_opening();
     }
     // QoL 1.168 (block 4, D11): before any PTY is killed, the Claude and
     // Codex tiles still running are recorded as open at this quit, so the
@@ -678,6 +684,9 @@ mod exit_cleanup {
             let end = start + src[start..].find("\n}\n").expect("its end");
             let body = &src[start..end];
             let mark = body.find("terminal_sessions::mark_quit_looking(").expect("mark_quit_looking is called");
+            // Before the list: a tile that started is in it, whole.
+            let stop = body.find("registry.stop_opening();").expect("no tile opens during the quit");
+            assert!(stop < body.find("terminal_sessions::live_ptys()").unwrap() && stop < mark);
             for kill in [
                 "swarm_registry.kill_all()",
                 "agent_registry.kill_all(",
@@ -2335,6 +2344,7 @@ pub fn run() {
             inbox_questions::inbox_question_release,
             inbox_questions::inbox_questions_without_effect,
             connect::facts::connect_team_facts,
+            connect::names::connect_team_titles,
             connect::waking::connect_wake_next,
             connect::waking::connect_wake,
             connect::proposals::connect_cards_create,

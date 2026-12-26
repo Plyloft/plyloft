@@ -1,6 +1,6 @@
 //! How long a terminal took to open, step by step, in the log when it was
-//! slow. A tile opens on the window's own thread (`pty_spawn`): while it
-//! does, the window waits, and the watchdog can only say for how long.
+//! slow. A tile opens on a thread of its own (`pty_prepare`); the line names
+//! it, since on the window's ("main") the window waits.
 use std::time::{Duration, Instant};
 
 const SLOW: Duration = Duration::from_secs(1);

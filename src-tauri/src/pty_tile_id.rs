@@ -91,6 +91,14 @@ pub(crate) fn tile_pty_id(requested: Option<&str>) -> Result<String, String> {
     Ok(id)
 }
 
+/// The tile of this id closed before its spawn was seen: the id is used up,
+/// so that spawn starts nothing.
+pub(crate) fn retire(id: &str) {
+    if valid_tile_id(id).is_ok() {
+        CLAIMS.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(Claims::default).claim(id, REMEMBERED);
+    }
+}
+
 #[cfg(test)]
 #[path = "pty_tile_id_tests.rs"]
 mod tests;

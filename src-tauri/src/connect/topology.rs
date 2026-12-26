@@ -363,6 +363,11 @@ impl Offer {
         let id = who.conversation.as_deref()?;
         self.held.iter().position(|c| c.provider == who.provider && c.conversation == id)
     }
+    /// Program and conversation of the ones the person gave no name.
+    pub(super) fn unnamed(&self) -> Vec<(String, String)> {
+        let unnamed = self.held.iter().filter(|c| c.name.is_none());
+        unnamed.map(|c| (c.provider.clone(), c.conversation.clone())).collect()
+    }
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -378,6 +383,8 @@ struct OfferLink {
 }
 #[derive(Clone, Serialize)]
 struct OfferChat {
+    /// Asks for its title (`names`), and says nothing else.
+    key: String,
     id: Option<String>,
     provider: String,
     name: Option<String>,
@@ -618,6 +625,7 @@ impl Room {
                 .map(|c| {
                     let (state, peer) = self.holder(c);
                     OfferChat {
+                        key: super::names::key(&c.provider, &c.conversation),
                         id: peer.map(|p| p.id.clone()),
                         provider: c.provider.clone(),
                         name: c.name.clone(),

@@ -641,6 +641,8 @@ pub struct PtyRegistry {
     /// Phase 2B: single-process owner for managed session records. Wired once
     /// during Tauri setup; absent only in focused PTY unit tests.
     coordination: OnceLock<crate::coordination::CoordinationRegistry>,
+    /// What a tile's own check read of its folder, for its spawn alone.
+    pub(crate) folders: crate::coordination::folder_read::Ahead,
     /// GH #124: set by `kill_all` (Ply quitting). A child spawned after it
     /// — a review handed on while the cleanup ran — is killed when it
     /// registers instead of outliving Ply. Read and set under `sessions`.
@@ -648,7 +650,11 @@ pub struct PtyRegistry {
     /// GH #124: every spawn holds it (shared) from before its child exists
     /// until the child is registered; `kill_all` takes it exclusively, so
     /// it waits for spawns under way and no child starts after it.
+    /// A tile's spawn also until its session row is written
+    /// ([`Self::stop_opening`]).
     spawn_gate: parking_lot::RwLock<()>,
+    /// The tiles whose terminal is being prepared (`pty_prepare`).
+    pub(crate) preparing: crate::pty_prepare::Preparing,
     /// Challenger round on #378 (P3-2): each live shell or vendor tile's working
     /// directory, so a card's delete, prune or trash counts a terminal open
     /// in its worktree as busy (`shell_tiles_in`).
@@ -968,6 +974,10 @@ fn end_target(target: &mut EndTarget, grace: Duration) {
         let _ = target.killer.kill();
     }
 }
+
+/// How long a quit waits for a child that is starting (twice: before the open
+/// chats are listed, and before every session is ended).
+const GATE_WAIT: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(5) };
 
 /// GH #124: why a spawn after `kill_all` fails.
 pub const PTY_REGISTRY_CLOSED: &str = "Plyloft is quitting: no new process is started";
@@ -1349,8 +1359,9 @@ pub(crate) fn account_env(account: Option<&str>) -> Result<Vec<(String, String)>
 /// 1.180.0 (E4): a Claude session's working folder, kept while it runs
 /// ([`PtyRegistry::claude_session_cwds`]); `None` for any other provider.
 /// A session started with no folder isn't counted by Put back here (Claude's
-/// own session file still names its folder); and one that starts between
-/// `spawn_env` and `note_account` is an accepted small race.
+/// own session file still names its folder). A tile's counts from the start
+/// (`pty_prepare`); another that starts between `spawn_env` and
+/// `note_account` is an accepted small race.
 fn claude_session_cwd(
     intent: &crate::coordination::SpawnIntent,
     cwd: Option<std::path::PathBuf>,
@@ -1420,8 +1431,10 @@ impl PtyRegistry {
     fn begin_coordination(
         &self,
         intent: crate::coordination::SpawnIntent,
+        tile: Option<&str>,
     ) -> Result<Option<crate::coordination::SpawnReservation>, String> {
         intent.validate()?;
+        let folder = tile.and_then(|id| self.folders.take(id, &intent.project));
         // OB-3: Setup's guided terminal is typed but never recorded.
         if !intent.recorded() {
             return Ok(None);
@@ -1435,7 +1448,7 @@ impl PtyRegistry {
         self.coordination
             .get()
             .cloned()
-            .map(|registry| registry.reserve(intent))
+            .map(|registry| registry.reserve_in(intent, folder))
             .transpose()
     }
 
@@ -1484,6 +1497,26 @@ impl PtyRegistry {
         try_target: Option<crate::try_session::TryTarget>,
         requested_id: Option<String>,
     ) -> Result<String, String> {
+        self.open_tile(app, cmd, args, cwd, knowledge_mcp, intent, cols, rows, try_target, requested_id, None)
+    }
+
+    /// [`Self::spawn_tile`], `started` told the id once the child is
+    /// registered and recorded, before its exit can be: a quit waits for it.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn open_tile<R: tauri::Runtime>(
+        &self,
+        app: AppHandle<R>,
+        cmd: &str,
+        args: Vec<String>,
+        cwd: Option<String>,
+        knowledge_mcp: Option<crate::mcp_launch::KnowledgeMcpContext>,
+        intent: crate::coordination::SpawnIntent,
+        cols: u16,
+        rows: u16,
+        try_target: Option<crate::try_session::TryTarget>,
+        requested_id: Option<String>,
+        started: Option<crate::pty_prepare::Started>,
+    ) -> Result<String, String> {
         let mut time = crate::spawn_time::SpawnTime::begin();
         intent.validate()?;
         // 1.179.0: refused before anything starts when the account's folder
@@ -1494,7 +1527,27 @@ impl PtyRegistry {
         // settings; and the folder a Put back looks for live sessions in.
         let args = crate::claude_theme::account_session_args(cmd, args, &intent);
         let claude_cwd = claude_session_cwd(&intent, cwd.as_deref().map(std::path::PathBuf::from));
-        let id = crate::pty_tile_id::tile_pty_id(requested_id.as_deref())?;
+        // #378: a person's tile — a shell, or a Claude/Codex tile (never a
+        // card's Builder, which carries its card and which a delete ends).
+        // TI-2: never a Try session, which a removal stops instead.
+        let shell_tile_cwd = tile_keeps_folder_busy(&intent, try_target.as_ref())
+            .then(|| cwd.clone().map(std::path::PathBuf::from))
+            .flatten();
+        let try_session = try_target.as_ref().map(|target| crate::try_session::TrySession {
+            target: target.clone(),
+            cwd: cwd.clone().map(std::path::PathBuf::from),
+        });
+        // A close or the quit from here on finds it (`pty_prepare`).
+        let (id, preparing) = self.preparing.claim(
+            requested_id.as_deref(),
+            crate::pty_prepare::Uses {
+                folder: shell_tile_cwd.clone(),
+                claude: claude_cwd.clone(),
+                account: account.clone(),
+                trying: try_session.clone(),
+            },
+        )?;
+        preparing.go_on()?;
         if self.sessions.lock().contains_key(&id) {
             return Err(crate::pty_tile_id::PTY_ID_IN_USE.into());
         }
@@ -1506,16 +1559,6 @@ impl PtyRegistry {
         // ahead while nothing of it writes there; kept as starting until
         // this returns, registered.
         let _starting = self.share_ahead(&intent, claude_cwd.as_deref(), Some(&app));
-        // #378: a person's tile — a shell, or a Claude/Codex tile (never a
-        // card's Builder, which carries its card and which a delete ends).
-        // TI-2: never a Try session, which a removal stops instead.
-        let shell_tile_cwd = tile_keeps_folder_busy(&intent, try_target.as_ref())
-            .then(|| cwd.clone().map(std::path::PathBuf::from))
-            .flatten();
-        let try_session = try_target.map(|target| crate::try_session::TrySession {
-            target,
-            cwd: cwd.clone().map(std::path::PathBuf::from),
-        });
         time.done("checks");
         let pty_system = pty_system();
         let pair = pty_system
@@ -1528,6 +1571,7 @@ impl PtyRegistry {
             .map_err(|e| format!("openpty: {e}"))?;
 
         time.done("terminal");
+        preparing.go_on()?;
         let env = shell_env::get();
         // The session's own directory: a Builder's worktree, not the checkout
         // its context names.
@@ -1537,6 +1581,8 @@ impl PtyRegistry {
             cwd.as_deref().map(std::path::Path::new),
             true,
         )?;
+        // A Codex chat with skills of ours has a folder of its own made here.
+        time.done(if injection.codex_home.is_some() { "Codex folder" } else { "arguments" });
         #[cfg(any(target_os = "macos", windows))]
         let proof = match (&intent.project, intent.execution_kind, intent.provider) {
             (crate::coordination::SpawnProject::Project { workspace_id, .. }, crate::coordination::ExecutionKind::ProviderTile, provider)
@@ -1556,6 +1602,7 @@ impl PtyRegistry {
             #[cfg(any(target_os = "macos", windows))]
             proof,
         );
+        time.done("Connect");
         // A card worktree's port block (`worktree_ports`): empty elsewhere.
         // TI-2: a Try session's `PORT` and `BROWSER` with it.
         let ports = crate::try_session::spawn_env(
@@ -1581,14 +1628,18 @@ impl PtyRegistry {
         session_env(&mut command, &env.path, true, &ports, &managed);
 
         crate::session_mark::put(&mut command, &id);
-        let mut reservation = self.begin_coordination(intent)?;
+        time.done("environment");
+        preparing.go_on()?;
+        let mut reservation = self.begin_coordination(intent, Some(&id))?;
+        time.done("record");
         // GH #124: held from before the child exists until it is
         // registered, so `kill_all` either waits for it and kills it, or it
         // never starts — no child is created after the quit cleanup.
         let spawning = self.spawn_gate.read();
-        if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
-            Self::fail_coordination(&mut reservation, PTY_REGISTRY_CLOSED);
-            return Err(PTY_REGISTRY_CLOSED.into());
+        let closed = self.closed.load(std::sync::atomic::Ordering::SeqCst);
+        if let Err(why) = if closed { Err(PTY_REGISTRY_CLOSED.into()) } else { preparing.go_on() } {
+            Self::fail_coordination(&mut reservation, &why);
+            return Err(why);
         }
         #[cfg(any(target_os = "macos", windows))]
         if let Some(binding) = connect.as_mut() {
@@ -1605,7 +1656,7 @@ impl PtyRegistry {
                 }
             }
         }
-        time.done("settings");
+        time.done("last checks");
         let mut child = match pair.slave.spawn_command(command) {
             Ok(child) => child,
             Err(error) => {
@@ -1652,6 +1703,7 @@ impl PtyRegistry {
             self.gate.get().cloned(),
         );
 
+        time.done("streams");
         let reaped = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let session = PtySession {
             master: pair.master.into(),
@@ -1665,9 +1717,11 @@ impl PtyRegistry {
             Self::fail_coordination(&mut reservation, &error);
             return Err(error);
         }
+        time.done("register");
         if let Some(binding) = connect.as_mut() {
             binding.start(process_id);
         }
+        time.done("Connect start");
         if let Some(asks) = asks.as_mut() {
             asks.start(process_id);
         }
@@ -1678,7 +1732,6 @@ impl PtyRegistry {
         if let Some(session) = try_session {
             self.try_sessions.lock().insert(id.clone(), session);
         }
-        drop(spawning);
         let tracking = match reservation.take() {
             Some(reservation) => match reservation.mark_spawned(id.clone(), process_id) {
                 Ok(tracking) => Some(tracking),
@@ -1689,9 +1742,15 @@ impl PtyRegistry {
             },
             None => None,
         };
+        time.done("record running");
+        if let Some(started) = started {
+            started(&id);
+            time.done("session row");
+        }
+        drop(spawning);
         // Start the wait thread only after the coordination record owns the
         // PTY id. An immediately exiting child can therefore never race
-        // `mark_spawned` and leave a false Running record behind.
+        // `mark_spawned` (or its session row) and leave a false Running record behind.
         {
             let id = id.clone();
             let app = app.clone();
@@ -1957,11 +2016,22 @@ impl PtyRegistry {
         self.shell_tile_cwds.lock().remove(id);
         crate::claude_theme::forget(id);
         let was_try = self.try_sessions.lock().remove(id).is_some();
-        let session = self
-            .sessions
-            .lock()
-            .remove(id)
-            .ok_or_else(|| "pty not found".to_string())?;
+        let session = {
+            let mut sessions = self.sessions.lock();
+            match sessions.remove(id) {
+                Some(session) => session,
+                // Still being prepared: it won't start. Asked with the lock
+                // `register` takes, so it can't register in between.
+                None if self.preparing.close(id) => {
+                    drop(sessions);
+                    if wait_jobs {
+                        self.preparing.gone_within(id, crate::try_session::STOP_GRACE);
+                    }
+                    return Ok(());
+                }
+                None => return Err(PTY_GONE.into()),
+            }
+        };
         session.drop_input();
         if let Some(registry) = self.coordination.get() {
             if let Err(error) = registry.mark_killed_by_pty(id) {
@@ -2196,19 +2266,25 @@ impl PtyRegistry {
     ) -> Vec<(String, crate::try_session::TryTarget)> {
         let sessions = self.sessions.lock();
         let tries = self.try_sessions.lock();
-        crate::try_session::select_ids(&tries, pred)
-            .into_iter()
-            .filter(|(id, _)| sessions.contains_key(id))
-            .collect()
+        let mut found = crate::try_session::select_ids(&tries, &pred);
+        found.retain(|(id, _)| sessions.contains_key(id));
+        // Being prepared: its close starts nothing (`kill_with`).
+        found.extend(self.preparing.trying(&pred).into_iter().filter(|(id, _)| !tries.contains_key(id)));
+        found
     }
 
     /// Challenger round on #378 (P3-2): how many live shell tiles have their
-    /// working directory at or inside `dir` (a card's worktree).
+    /// working directory at or inside `dir` (a card's worktree), the ones
+    /// being prepared there included.
     pub fn shell_tiles_in(&self, dir: &std::path::Path) -> usize {
         let sessions = self.sessions.lock();
         let cwds = self.shell_tile_cwds.lock();
+        let preparing = self.preparing.uses(|id| cwds.contains_key(id));
         cwds_inside(
-            cwds.iter().filter(|(id, _)| sessions.contains_key(*id)).map(|(_, cwd)| cwd.as_path()),
+            cwds.iter()
+                .filter(|(id, _)| sessions.contains_key(*id))
+                .map(|(_, cwd)| cwd.as_path())
+                .chain(preparing.iter().filter_map(|tile| tile.folder.as_deref())),
             dir,
         )
     }
@@ -2283,12 +2359,31 @@ impl PtyRegistry {
         (args, asks)
     }
 
+    /// Quit, before it lists the open chats: no tile starts any more. Waits
+    /// only for one whose child is starting now, until its row is written;
+    /// never for one still being prepared, which then starts nothing.
+    pub fn stop_opening(&self) {
+        self.preparing.leave();
+        drop(self.hold_spawns());
+    }
+
+    /// No spawn's child starts while this is held. `None` when one under way
+    /// is stuck past [`GATE_WAIT`]: the quit goes on, and that child is ended
+    /// as it registers ([`Self::register`]), as `closed` is set by then.
+    fn hold_spawns(&self) -> Option<parking_lot::RwLockWriteGuard<'_, ()>> {
+        let held = self.spawn_gate.try_write_for(GATE_WAIT);
+        if held.is_none() {
+            log::warn!("exit: a process is still starting after {} ms; not waited for", GATE_WAIT.as_millis());
+        }
+        held
+    }
+
     /// Quit only (the exit cleanup: `RunEvent::ExitRequested` or `Exit`): kills every session and closes
     /// the registry for good — every later spawn fails. Never call it to
     /// stop sessions while Ply keeps running; use `kill` per session.
     pub fn kill_all(&self) {
         // Spawns under way register first; later ones see `closed`.
-        let _spawning = self.spawn_gate.write();
+        let _spawning = self.hold_spawns();
         self.connect.shutdown();
         self.inbox_questions.shutdown();
         #[cfg(any(target_os = "macos", windows))]
@@ -2360,7 +2455,8 @@ impl PtyRegistry {
     }
 
     /// 1.180.0 (E4): the working folder of each Claude session Plyloft
-    /// started that still runs (registered, child not reaped), on any
+    /// started that still runs (registered, child not reaped) or whose tile
+    /// is being prepared, on any
     /// account. A Put back reads it beside Claude's own session files
     /// (`safety_copy_commands`). The ended ones are forgotten on the way.
     pub fn claude_session_cwds(&self) -> Vec<std::path::PathBuf> {
@@ -2368,11 +2464,13 @@ impl PtyRegistry {
         let mut cwds = self.claude_cwds.lock();
         cwds.retain(|id, (_, reaped)| sessions.contains_key(id) && !reaped.load(Ordering::SeqCst));
         self.claude_spawned.lock().retain(|id, _| cwds.contains_key(id));
-        cwds.values().map(|(cwd, _)| cwd.clone()).collect()
+        let preparing = self.preparing.uses(|id| cwds.contains_key(id));
+        cwds.values().map(|(cwd, _)| cwd.clone()).chain(preparing.into_iter().filter_map(|tile| tile.claude)).collect()
     }
 
     /// 1.179.0: how many sessions run on Claude account `account` now — a
-    /// session still registered whose child hasn't been reaped. What Remove
+    /// session still registered whose child hasn't been reaped, or a tile
+    /// being prepared. What Remove
     /// is refused on (`ai_accounts::sessions_running_on`). The ended ones are
     /// forgotten on the way.
     pub fn sessions_on_account(&self, account: &str) -> usize {
@@ -2380,6 +2478,7 @@ impl PtyRegistry {
         let mut accounts = self.accounts.lock();
         accounts.retain(|id, (_, reaped)| sessions.contains_key(id) && !reaped.load(Ordering::SeqCst));
         accounts.values().filter(|(on, _)| on == account).count()
+            + self.preparing.uses(|id| accounts.contains_key(id)).iter().filter(|t| t.account.as_deref() == Some(account)).count()
     }
 
     /// Record a spawned child, or — after `kill_all` — kill it.
@@ -2396,6 +2495,11 @@ impl PtyRegistry {
         if guard.contains_key(&id) {
             self.end_whole(session);
             return Err(crate::pty_tile_id::PTY_ID_IN_USE.into());
+        }
+        // Its tile was closed while the child was starting.
+        if self.preparing.is_closed(&id) {
+            self.end_whole(session);
+            return Err(crate::pty_prepare::CLOSED_FIRST.into());
         }
         session.writer.goes_to(&session.master);
         guard.insert(id, session);
@@ -2473,7 +2577,7 @@ impl PtyRegistry {
         session_env(&mut command, &env.path, true, &ports, &managed);
 
         crate::session_mark::put(&mut command, &id);
-        let mut reservation = self.begin_coordination(intent)?;
+        let mut reservation = self.begin_coordination(intent, None)?;
         // GH #124: held from before the child exists until it is
         // registered, so `kill_all` either waits for it and kills it, or it
         // never starts — no child is created after the quit cleanup.
@@ -2687,7 +2791,7 @@ impl PtyRegistry {
         let id = Uuid::new_v4().to_string();
         crate::session_mark::put(&mut command, &id);
         // Not recorded (`SpawnIntent::recorded`), so there is no reservation.
-        let _ = self.begin_coordination(intent)?;
+        let _ = self.begin_coordination(intent, None)?;
         // GH #124: as in `spawn` — no child is created after the quit cleanup.
         let spawning = self.spawn_gate.read();
         if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
@@ -2811,7 +2915,7 @@ impl PtyRegistry {
             .map_err(|e| format!("openpty: {e}"))?;
         let id = Uuid::new_v4().to_string();
         crate::session_mark::put(&mut command, &id);
-        let mut reservation = self.begin_coordination(intent)?;
+        let mut reservation = self.begin_coordination(intent, None)?;
         // GH #124: as in `spawn` — no child is created after the quit cleanup.
         let spawning = self.spawn_gate.read();
         if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
@@ -3007,7 +3111,7 @@ impl PtyRegistry {
 
         let id = Uuid::new_v4().to_string();
         crate::session_mark::put(&mut command, &id);
-        let mut reservation = self.begin_coordination(intent)?;
+        let mut reservation = self.begin_coordination(intent, None)?;
         // GH #124: held from before the child exists until it is
         // registered, so `kill_all` either waits for it and kills it, or it
         // never starts — no child is created after the quit cleanup.

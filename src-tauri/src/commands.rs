@@ -1370,7 +1370,7 @@ pub fn personal_instruction_read(path: String) -> Result<String, String> {
     )
 }
 
-#[tauri::command]
+#[tauri::command(async)] // waits for the records' lock: a tile being opened may hold it
 pub fn coordination_status(
     registry: State<'_, crate::coordination::CoordinationRegistry>,
     workspace_id: String,
@@ -1381,7 +1381,7 @@ pub fn coordination_status(
     Ok(registry.workspace_status(&workspace_id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn coordination_handoff_recent(
     registry: State<'_, crate::coordination::CoordinationRegistry>,
     workspace_id: String,
@@ -1426,11 +1426,31 @@ pub(crate) fn try_target_for(
     }))
 }
 
+/// Opens a tile's terminal, off the window's thread (`pty_prepare`).
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub fn pty_spawn(
+pub async fn pty_spawn(
     app: tauri::AppHandle,
-    registry: State<'_, PtyRegistry>,
+    cmd: String,
+    args: Vec<String>,
+    cwd: Option<String>,
+    workspace_id: Option<String>,
+    cols: u16,
+    rows: u16,
+    try_target: Option<PtyTryArg>,
+    cli: Option<String>,
+    id: Option<String>,
+    account: Option<String>,
+) -> Result<String, String> {
+    crate::pty_prepare::off_the_window(move || {
+        pty_open(app, cmd, args, cwd, workspace_id, cols, rows, try_target, cli, id, account)
+    })
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pty_open(
+    app: tauri::AppHandle,
     cmd: String,
     args: Vec<String>,
     cwd: Option<String>,
@@ -1442,6 +1462,8 @@ pub fn pty_spawn(
     id: Option<String>, // 1.176.0 R7: the id the tile already listens under (`pty_tile_id`)
     account: Option<String>, // 1.179.0: the Claude account asked for (absent: `ai_accounts::for_tile`)
 ) -> Result<String, String> {
+    use tauri::Manager;
+    let registry = app.state::<PtyRegistry>();
     // 1.176.0 R3: a Claude/Codex tile is known by its declared kind and runs
     // the backend's path for it, checked on disk now (`cli_fresh`).
     let (cmd, provider) = crate::cli_fresh::tile_program(cli.as_deref(), cmd)?;
@@ -1544,22 +1566,21 @@ pub fn pty_spawn(
         )),
         _ => None,
     };
-    let id = registry.spawn_tile(app.clone(), &cmd, args, cwd, knowledge_mcp, intent, cols, rows, try_target, id)?;
-    if let Some((kind, ws, dir)) = record {
-        use tauri::Manager;
+    let started = record.map(|(kind, ws, dir)| -> crate::pty_prepare::Started {
+        let app = app.clone();
         // A row not saved never stops the tile: the tile is the member's.
-        match app.path().app_config_dir() {
+        Box::new(move |id| match app.path().app_config_dir() {
             Ok(config_dir) => {
                 if let Err(error) =
-                    crate::terminal_sessions::record_start_on(&config_dir, &ws, &id, kind, &dir, cli_session_id, account)
+                    crate::terminal_sessions::record_start_on(&config_dir, &ws, id, kind, &dir, cli_session_id, account)
                 {
                     log::warn!("terminal sessions: start not saved: {error}");
                 }
             }
             Err(error) => log::warn!("terminal sessions: no config dir: {error}"),
-        }
-    }
-    Ok(id)
+        })
+    });
+    registry.open_tile(app.clone(), &cmd, args, cwd, knowledge_mcp, intent, cols, rows, try_target, id, started)
 }
 
 /// Terminals block P2: a live Claude/Codex tile's title from the CLI's own

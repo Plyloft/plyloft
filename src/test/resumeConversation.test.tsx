@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { TileGrid } from "../components/TileGrid";
 import { useUi } from "../store/uiStore";
+import { resumeConversation } from "../store/resumeConversation";
 import { useTiles } from "../store/tileStore";
 import { useWorkspaces, type Workspace } from "../store/workspaceStore";
 import type { ShellEnvInfo, TerminalConversation } from "../ipc";
@@ -59,6 +60,24 @@ async function openResume(fixtures: Record<string, unknown>) {
   await r.user.click(screen.getByRole("menuitem", { name: /^Resume…/ }));
   return r;
 }
+
+// Its terminal takes a while to be prepared, and the window goes on: until it
+// runs, the records don't know that a tile has the conversation.
+describe("a conversation asked for again while its terminal is prepared", () => {
+  it("is shown, not opened twice", async () => {
+    renderUi(<div />, { fixtures: { terminal_resume_check: { kind: "ready" } } }).tauri.allowUnhandled();
+    act(() => useTiles.setState({ byWorkspace: {} }));
+    const target = { workspaceId: ws.id, cwd: ws.cwd, kind: "claude" as const, cliSessionId: "c-1" };
+    const [first, second] = await Promise.all([resumeConversation(target, env), resumeConversation(target, env)]);
+    expect(first.kind).toBe("opened");
+    expect(second).toEqual({ kind: "shown", tileId: tiles()[0].id });
+    expect(tiles()).toHaveLength(1);
+    // One that never started leaves the way free.
+    act(() => useTiles.getState().setStatus(tiles()[0].id, "crashed"));
+    expect((await resumeConversation(target, env)).kind).toBe("opened");
+    expect((await resumeConversation({ ...target, cliSessionId: "c-2" }, env)).kind).toBe("opened");
+  });
+});
 
 describe("New › Resume…", () => {
   it("collapses only confirmed older Claude copies and keeps selection on the same row", async () => {

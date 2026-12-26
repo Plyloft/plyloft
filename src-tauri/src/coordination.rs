@@ -16,6 +16,9 @@ use std::sync::{Arc, OnceLock};
 use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 
+pub(crate) mod folder_read;
+use folder_read::FolderRead;
+
 pub use ply_collab::{
     Attendance, CapabilityLevel, CoordinationWarning, Enforcement, ExecutionKind, HandoffRecord,
     IdentityPath, ProjectContext, ProjectRelevance, Provider, RetentionClass, SessionRecord,
@@ -289,8 +292,14 @@ impl CoordinationRegistry {
         read(&self.inner.state.lock().sessions)
     }
 
+    #[cfg(test)]
     pub fn reserve(&self, intent: SpawnIntent) -> Result<SpawnReservation, String> {
-        let session_id = self.begin(intent)?;
+        self.reserve_in(intent, None)
+    }
+
+    /// `folder`: what was read ahead of this very start (`folder_read`).
+    pub(crate) fn reserve_in(&self, intent: SpawnIntent, folder: Option<FolderRead>) -> Result<SpawnReservation, String> {
+        let session_id = self.begin_in(intent, folder)?;
         Ok(SpawnReservation {
             registry: self.clone(),
             session_id,
@@ -298,19 +307,29 @@ impl CoordinationRegistry {
         })
     }
 
+    #[cfg(test)]
     pub fn begin(&self, intent: SpawnIntent) -> Result<String, String> {
+        self.begin_in(intent, None)
+    }
+
+    fn begin_in(&self, intent: SpawnIntent, folder: Option<FolderRead>) -> Result<String, String> {
         intent.validate()?;
-        let project = match intent.project {
+        let (project, base_revision) = match intent.project {
             SpawnProject::Project { workspace_id, cwd } => {
-                ProjectRelevance::Project(resolve_project_context(&workspace_id, &cwd)?)
+                // A writer that must be alone in its worktree waits for git as
+                // long as it takes. Where git doesn't start or fails, it goes
+                // on as any other: the folder itself counts as the project.
+                let limit = (intent.enforcement != Enforcement::Exclusive).then_some(folder_read::LIMIT);
+                let read = folder.unwrap_or_else(|| folder_read::read(&workspace_id, &cwd, limit));
+                (ProjectRelevance::Project(read.project?), read.head)
             }
-            SpawnProject::NonProject { reason } => ProjectRelevance::NonProject {
-                reason: bounded(&reason, ERROR_MAX_CHARS),
-            },
+            SpawnProject::NonProject { reason } => (
+                ProjectRelevance::NonProject {
+                    reason: bounded(&reason, ERROR_MAX_CHARS),
+                },
+                None,
+            ),
         };
-        let base_revision = project
-            .project()
-            .and_then(|project| git_head(Path::new(&project.display_cwd)));
         let workspace_id = project
             .project()
             .map(|project| project.workspace_id.clone());
@@ -460,12 +479,28 @@ impl CoordinationRegistry {
         )
     }
 
+    /// The commit its folder is at goes with a session's end. On the window's
+    /// thread (a tile's close) git isn't waited for: the end is marked, and
+    /// the commit joins it when git has said it.
     fn finish_by_pty_as(
         &self,
         pty_id: &str,
         terminal_status: SessionStatus,
         exit_code: Option<i32>,
         error: Option<String>,
+    ) -> Result<(), String> {
+        let at_once = crate::ai_accounts::on_window_thread();
+        self.end_by_pty(pty_id, terminal_status, exit_code, error, git_head, at_once)
+    }
+
+    fn end_by_pty(
+        &self,
+        pty_id: &str,
+        terminal_status: SessionStatus,
+        exit_code: Option<i32>,
+        error: Option<String>,
+        head_of: impl FnOnce(&Path) -> Option<String> + Send + 'static,
+        at_once: bool,
     ) -> Result<(), String> {
         let pty_id_owned = pty_id.to_string();
         let session_snapshot = self
@@ -483,11 +518,13 @@ impl CoordinationRegistry {
             .project
             .project()
             .map(|project| project.workspace_id.clone());
-        let head_revision = session_snapshot
-            .project
-            .project()
-            .and_then(|project| git_head(Path::new(&project.display_cwd)));
-        self.transition(workspace_id, move |state| {
+        let folder = session_snapshot.project.project().map(|project| PathBuf::from(&project.display_cwd));
+        let (head_revision, later) = match folder {
+            Some(folder) if at_once => (None, Some((folder, head_of))),
+            Some(folder) => (head_of(&folder), None),
+            None => (None, None),
+        };
+        self.transition(workspace_id.clone(), move |state| {
             let Some(session) = state
                 .sessions
                 .iter_mut()
@@ -507,6 +544,29 @@ impl CoordinationRegistry {
             session.ended_at = Some(now_millis());
             session.pty_id = None;
             session.process_id = None;
+            Ok(())
+        })?;
+        if let Some((folder, head_of)) = later {
+            let (registry, session_id) = (self.clone(), session_snapshot.id);
+            std::thread::spawn(move || {
+                let Some(head) = head_of(&folder) else { return };
+                if let Err(error) = registry.add_head(workspace_id, &session_id, head) {
+                    log::warn!("coordination: the commit of an ended session wasn't saved: {error}");
+                }
+            });
+        }
+        Ok(())
+    }
+
+    /// To the ended session, and to a handoff already made from it.
+    fn add_head(&self, workspace_id: Option<String>, session_id: &str, head: String) -> Result<(), String> {
+        self.transition(workspace_id, |state| {
+            for handoff in state.handoffs.iter_mut().filter(|h| h.source_session_id == session_id) {
+                handoff.head_revision.get_or_insert_with(|| head.clone());
+            }
+            if let Some(session) = state.sessions.iter_mut().find(|s| s.id == session_id) {
+                session.head_revision.get_or_insert(head);
+            }
             Ok(())
         })
     }
@@ -682,7 +742,9 @@ impl CoordinationRegistry {
                 return Ok(Some(existing));
             }
             state.sessions[index].handoff_id = Some(handoff_id.clone());
-            state.handoffs.push(handoff);
+            // It may have come since `source` was read (`add_head`).
+            let head_revision = handoff.head_revision.or_else(|| state.sessions[index].head_revision.clone());
+            state.handoffs.push(HandoffRecord { head_revision, ..handoff });
             Ok(Some(handoff_id))
         })
     }
@@ -828,6 +890,13 @@ fn resolve_project_context_with_git(
     cwd: &Path,
     git_executable: Option<&str>,
 ) -> Result<ProjectContext, String> {
+    let canonical_cwd = project_folder(workspace_id, cwd)?;
+    let read = git_executable
+        .and_then(|git| git_project(workspace_id, &canonical_cwd, |args| git_capture(git, &canonical_cwd, args, GIT_LIMIT)));
+    Ok(read.unwrap_or_else(|| folder_project(workspace_id, &canonical_cwd)))
+}
+
+fn project_folder(workspace_id: &str, cwd: &Path) -> Result<PathBuf, String> {
     if workspace_id.trim().is_empty() {
         return Err("workspace id is required for a project session".to_string());
     }
@@ -843,41 +912,46 @@ fn resolve_project_context_with_git(
         ));
     }
 
-    if let Some(git) = git_executable {
-        let common = git_capture(git, &canonical_cwd, &["rev-parse", "--git-common-dir"]);
-        let top = git_capture(git, &canonical_cwd, &["rev-parse", "--show-toplevel"]);
-        if let (Some(common), Some(top)) = (common, top) {
-            let common = canonicalize_git_output(&canonical_cwd, &common);
-            let top = canonicalize_git_output(&canonical_cwd, &top);
-            if let (Ok(common), Ok(top)) = (common, top) {
-                return Ok(ProjectContext {
-                    workspace_id: workspace_id.to_string(),
-                    git: true,
-                    project: identity_path(&common),
-                    worktree: identity_path(&top),
-                    display_cwd: canonical_cwd.to_string_lossy().into_owned(),
-                });
-            }
-        }
-    }
+    Ok(canonical_cwd)
+}
 
-    let fallback = identity_path(&canonical_cwd);
-    Ok(ProjectContext {
+/// What git says the folder is. `None`: no repository, or no answer.
+fn git_project(workspace_id: &str, canonical_cwd: &Path, git: impl Fn(&[&str]) -> Option<String>) -> Option<ProjectContext> {
+    let common = git(&["rev-parse", "--git-common-dir"])?;
+    let top = git(&["rev-parse", "--show-toplevel"])?;
+    let common = canonicalize_git_output(canonical_cwd, &common).ok()?;
+    let top = canonicalize_git_output(canonical_cwd, &top).ok()?;
+    Some(ProjectContext {
         workspace_id: workspace_id.to_string(),
-        git: false,
-        project: fallback.clone(),
-        worktree: fallback,
+        git: true,
+        project: identity_path(&common),
+        worktree: identity_path(&top),
         display_cwd: canonical_cwd.to_string_lossy().into_owned(),
     })
 }
 
-fn git_capture(git: &str, cwd: &Path, args: &[&str]) -> Option<String> {
-    let output = crate::platform::new_command(git)
-        .arg("-C")
-        .arg(cwd)
-        .args(args)
-        .output()
-        .ok()?;
+/// The folder by itself, as a project that isn't a repository.
+fn folder_project(workspace_id: &str, folder: &Path) -> ProjectContext {
+    let fallback = identity_path(folder);
+    ProjectContext {
+        workspace_id: workspace_id.to_string(),
+        git: false,
+        project: fallback.clone(),
+        worktree: fallback,
+        display_cwd: folder.to_string_lossy().into_owned(),
+    }
+}
+
+/// Killed past `limit`, and by the exit cleanup.
+fn git_capture(git: &str, cwd: &Path, args: &[&str], limit: std::time::Duration) -> Option<String> {
+    let mut command = crate::platform::new_command(git);
+    command.arg("-C").arg(cwd).args(args);
+    crate::worktrees::run_bounded_output_under(&mut command, limit, &folder_read::GITS)
+        .ok()
+        .and_then(git_answer)
+}
+
+fn git_answer(output: std::process::Output) -> Option<String> {
     if !output.status.success() {
         return None;
     }
@@ -917,9 +991,12 @@ fn comparison_key(path: &str) -> String {
     }
 }
 
+/// For one question to git off the window's thread.
+const GIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 fn git_head(cwd: &Path) -> Option<String> {
     let git = crate::shell_env::try_get()?.working_git()?;
-    git_capture(&git, cwd, &["rev-parse", "HEAD"])
+    git_capture(&git, cwd, &["rev-parse", "HEAD"], GIT_LIMIT)
 }
 
 fn reconcile_startup(state: &mut CoordinationState, now: i64) -> bool {

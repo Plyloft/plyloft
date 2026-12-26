@@ -505,6 +505,13 @@ export function countedFeedRow(
   return e.seenEligible && e.group === "needs_you" && (e.cardId != null || e.seenAt == null);
 }
 
+/** The team library's rows (`skill_needs_ok`) are of no workspace. The backend
+ *  files them under the one active when it reads the feed, so their action has
+ *  a Library to open: counted there, a project with nothing open "needed you". */
+export function ofNoWorkspace(e: { kind?: string }): boolean {
+  return e.kind === "skill_needs_ok";
+}
+
 /** THE count, per workspace: unseen feed attention plus waiting sessions. */
 export function needsYouByWorkspace(
   feed: InboxFeed | null,
@@ -548,7 +555,7 @@ export function attentionCounts(
     // news, working, on hold and scheduled rows never count.
     if (!countedFeedRow(e)) continue;
     needs += 1;
-    byWorkspace[e.workspaceId] = (byWorkspace[e.workspaceId] ?? 0) + 1;
+    if (!ofNoWorkspace(e)) byWorkspace[e.workspaceId] = (byWorkspace[e.workspaceId] ?? 0) + 1;
   }
   for (const s of waiting) {
     // QoL 1.168 (D7): a usage limit is listed, not counted.

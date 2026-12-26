@@ -12,6 +12,7 @@
  */
 import { EDIT_CHOOSE_ACTION, isEditInboxDetail } from "./editConflict.ts";
 import type { InboxEvent, InboxFeed, InboxGroup } from "../ipc";
+import { ofNoWorkspace } from "./needsYou.ts";
 import { USAGE_LIMIT_HEADLINE } from "./sessionBlock.ts";
 import { SESSION_WORDS } from "./deliveryWords.ts";
 import { PAUSED_ON_CLOSE_HEADLINE, SESSION_CLOSED_HEADLINE } from "./cardLifecycle.ts";
@@ -273,7 +274,7 @@ export { BRING_UP_TO_DATE_ACTION };
  *  the team library, not whichever workspace was active. */
 export const TEAM_LIBRARY_CHIP = "Team library";
 export function inboxChipName(ev: Pick<InboxEvent, "kind" | "workspaceName">): string {
-  return ev.kind === "skill_needs_ok" ? TEAM_LIBRARY_CHIP : ev.workspaceName;
+  return ofNoWorkspace(ev) ? TEAM_LIBRARY_CHIP : ev.workspaceName;
 }
 
 /** 1.175.0 B2: the row of an install step waiting for this Mac's OK. */

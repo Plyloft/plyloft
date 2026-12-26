@@ -183,6 +183,26 @@ describe("a tile whose spawn failed", () => {
     expect(written.slice(before).join("\n")).not.toContain("didn't start");
   });
 
+  // The backend prepares a terminal while the window goes on: a tile closed
+  // meanwhile says so at once, by the id it asked for, so nothing starts.
+  it("closes the terminal still being prepared when its tile goes", async () => {
+    const stub = tauri();
+    stub.allowUnhandled();
+    stub.fixture("cli_fresh_check", null);
+    let refuse!: (e: unknown) => void;
+    stub.fixture("pty_spawn", () => new Promise((_, reject) => (refuse = reject)));
+    useTiles.getState().addClaudeTile(ws.id, ws.cwd);
+    act(() => useWorkspaces.setState({ workspaces: [ws], activeId: ws.id }));
+    const view = renderUi(<TileGrid env={env} workspace={ws} />);
+    await waitFor(() => expect(stub.callsOf("pty_spawn")).toHaveLength(1));
+    written.length = 0;
+    view.unmount();
+    expect(stub.callsOf("pty_kill").map((c) => c.args)).toEqual([{ id: stub.callsOf("pty_spawn")[0].args.id }]);
+    refuse("this terminal was closed before it opened");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(written).toEqual([]);
+  });
+
   // R3: a Claude tile is spawned as Claude by its kind; the window's own
   // path is not sent as the program, and a fresh snapshot with another path
   // does not restart it.

@@ -141,6 +141,17 @@ function CodexListening({ peer, state, nodes, busy, act, now = Date.now(), onFoc
   );
 }
 
+/** A link is kept by its two conversations. A chat Plyloft doesn't know yet
+ *  (one still to set up, or by copy and paste) has none to keep it by. */
+function KeptLater({ pair }: { pair: readonly Peer[] }) {
+  if (!pair.some((p) => p.identified === false || p.pending_resume)) return null;
+  return (
+    <p className="ux-connect-panel-hint">
+      After a restart, Plyloft can offer this link again only if both chats have shown Tools ready.
+    </p>
+  );
+}
+
 function PairTitle({ nodes, edge }: { nodes: GraphNode[]; edge: Pair & { both?: boolean } }) {
   return (
     <span className="ux-connect-pair-title">
@@ -336,6 +347,7 @@ function LinkEditor({
           <small title={peer.cwd}>{peer.cwd}</small>
         </div>
       ))}
+      <KeptLater pair={peers} />
       <label htmlFor={`${id}-direction`}>Direction</label>
       <Select
         id={`${id}-direction`}
@@ -481,6 +493,7 @@ function LinkDetails({
         <header>
           <PairTitle nodes={nodes} edge={edge} />
           <h2>{edge.topic}</h2>
+          <KeptLater pair={pair} />
           {trialPair && <p className="ux-connect-panel-hint">Trial session · You decide after reviews. Wake notices are unavailable.</p>}
         </header>
         <dl className="ux-connect-facts">

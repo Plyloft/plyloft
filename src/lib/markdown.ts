@@ -36,6 +36,8 @@ export function renderAgentMarkdown(source: string): string {
     FORBID_ATTR: ["style"],
     RETURN_DOM_FRAGMENT: true,
   });
+  // DOMPurify answers null when nothing could be read: then show nothing.
+  if (!fragment) return "";
   // Images as their words, never fetched.
   for (const img of Array.from(fragment.querySelectorAll("img"))) {
     const alt = img.getAttribute("alt") ?? "";

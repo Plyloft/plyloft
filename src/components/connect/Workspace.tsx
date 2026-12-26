@@ -19,6 +19,7 @@ import { listeningOf, listeningWords, renewable, roleMessage } from "../../lib/c
 import { sendRoleMessage } from "../../store/connectSend";
 import type { NotStarted } from "./Listening";
 import { useWaking } from "./Waking";
+import { useTitledTeam } from "../../store/connectTitles";
 import { wakingOn } from "../../lib/connectWaking";
 import { WINDOWS_BY_HAND, WINDOWS_NO_WAKING, windowsTrial } from "../../lib/connectWindows";
 import { reported, unreadReports, useConnectReports } from "../../store/connectReports";
@@ -48,7 +49,8 @@ export function pending(item: Item) {
 
 export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expandedId?: string) => void,
   readiness?: ReadonlyMap<string, ClaudeChatReadiness>) {
-  const [state, setState] = useState(empty);
+  const [raw, setState] = useState(empty);
+  const state = useTitledTeam(ws, raw);
   const [mode, setMode] = useState<"grid" | "map" | "focus">("grid");
   const [focus, setFocus] = useState<string[]>([]);
   const [selected, select] = useState<string | null>(null);
@@ -187,6 +189,11 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     tiles.filter((t) => t.ptyId && !t.pendingClose && t.status === "running" && !changedChats.includes(t) && switches[t.id]?.closeFailed !== "detached").map((t) => [t.ptyId, t]),
   );
   const peers = state.nodes.filter((n) => live.has(n.pty));
+  // One opened without Connect stays without it until it is opened again.
+  const openAlready = [...live.values()].some((t) => t.kind === "claude" || t.kind === "codex");
+  const firstOn = (chats: string) => openAlready
+    ? "Turn it on, then close and reopen the chats already open."
+    : `Turn it on before you reopen ${chats}.`;
   const names = new Map<string, string | null>();
   for (const peer of peers) {
     if (peer.paused) continue;
@@ -845,8 +852,8 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
       {!enabled && !later && keptLine && <div className="ux-connect-restore" role="region" aria-label="Connect links from last time">
         <div className="ux-connect-restore-head">
           <span>{state.team
-            ? `Connect linked ${state.team.chats.length} chats here last time. Turn it on before you reopen them.`
-            : `Connect kept ${held} ${held === 1 ? "task or proposal" : "tasks and proposals"} from last time. Turn it on before you reopen the chats.`}</span>
+            ? `Connect linked ${state.team.chats.length} chats here last time. ${firstOn("them")}`
+            : `Connect kept ${held} ${held === 1 ? "task or proposal" : "tasks and proposals"} from last time. ${firstOn("the chats")}`}</span>
           <div className="ux-connect-restore-actions">
             <CBtn size="sm" disabled={busy} onClick={() => void pressOff({ op: "enable", enabled: true })}>Turn on Connect</CBtn>
             {!state.team && <ForgetWork busy={busy} onForget={() => pressOff({ op: "forgetWork" })} />}

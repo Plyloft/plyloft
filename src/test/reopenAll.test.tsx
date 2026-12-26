@@ -87,8 +87,8 @@ describe("the Inbox's offer to reopen the sessions of the last quit", () => {
     expect(names()).toEqual(["One"]);
     expect(r.tauri.callsOf("pty_kill")).toHaveLength(0);
     expect(useReopen.getState().byWorkspace.a.map((x) => x.title)).toEqual(["Two"]);
-    // Its record isn't cleared while something of it is still offered.
-    expect(r.tauri.callsOf("terminal_reopen_dismiss")).toHaveLength(0);
+    // Only the one that runs leaves the record.
+    expect(r.tauri.callsOf("terminal_reopen_dismiss").map((c) => c.args)).toEqual([{ workspaceId: "a", rows: ["1"] }]);
     // The one that came back doesn't put the rest away; a new session does.
     up("One", { lastOutputAt: Date.now() });
     expect(useReopen.getState().byWorkspace.a).toHaveLength(1);
@@ -145,6 +145,18 @@ describe("the Inbox's offer to reopen the sessions of the last quit", () => {
     expect(names()).toEqual(["One"]);
     await act(async () => void (await vi.advanceTimersByTimeAsync(1100)));
     expect(names()).toEqual(["One", "Two"]);
+  });
+
+  it("one still being prepared when the line ends stays in the record", async () => {
+    const r = show({ a: [row("1", "One")] }, { fakeTimers: true });
+    const cleared = () => r.tauri.callsOf("terminal_reopen_dismiss").map((c) => c.args);
+    await r.user.click(screen.getByRole("button", { name: /^Reopen it/ }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(UP_WAIT_MS + 1000)));
+    expect(useReopenAll.getState().run).toBeNull();
+    expect(useReopen.getState().byWorkspace.a).toBeUndefined();
+    expect(cleared()).toEqual([]);
+    up("One");
+    expect(cleared()).toEqual([{ workspaceId: "a", rows: ["1"] }]);
   });
 
   it("a Codex session it can't tell stays, to be chosen in Terminals; one that failed is said", async () => {

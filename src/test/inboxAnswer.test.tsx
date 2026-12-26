@@ -308,6 +308,45 @@ describe("Claude's question, answered in the Inbox", () => {
     expect(useInboxQuestions.getState().left).toEqual([]);
   });
 
+  it("doesn't leave the word on an earlier question standing for one declined in the chat", async () => {
+    seedBoard([]);
+    const id = tile();
+    const first = asked("p1");
+    await show([first]);
+    act(() => settleInboxQuestions(first.expiresAt));
+    const status = () => screen.getAllByRole("status").map((e) => e.textContent).join("|");
+    expect(status()).toContain("The question went back to the chat.");
+    // It asks again: what was said is of the question before.
+    const second = asked("p1");
+    waiting = [second];
+    await act(() => readInboxQuestions());
+    expect(status()).not.toContain("went back");
+    // The person goes to the chat and presses Esc there: nothing is claimed.
+    act(() => useTiles.setState((s) => ({ byWorkspace: { ...s.byWorkspace, [BOARD_WS]: { ...s.byWorkspace[BOARD_WS], expandedTileId: id } } })));
+    act(() => useUi.getState().setCenterMode(BOARD_WS, "terminals"));
+    front = true;
+    act(() => settleInboxQuestions());
+    expect(released()).toEqual([first.id, second.id]);
+    expect(status()).not.toContain("went back");
+  });
+
+  it("claims nothing of a question Claude had already withdrawn when it was given back", async () => {
+    seedBoard([]);
+    tile();
+    const q = asked("p1");
+    const r = await show([q]);
+    // Esc in the chat ended it there a moment before.
+    r.tauri.fixture("inbox_question_release", () => {
+      waiting = [];
+      return false;
+    });
+    await r.user.type(screen.getByLabelText(`Another answer: ${colour.question}`), "teal");
+    act(() => settleInboxQuestions(q.expiresAt));
+    await waitFor(() => expect(screen.queryByText(/went back to the chat/)).toBeNull());
+    expect(screen.getByText("“Dark mode”: This question isn't waiting any more. Look in the chat.", { selector: "[role=status]" })).toBeTruthy();
+    expect(screen.getByText(`${colour.question} → teal`)).toBeTruthy();
+  });
+
   it("says that the chat asks it when the setting was turned off meanwhile", async () => {
     seedBoard([]);
     tile();

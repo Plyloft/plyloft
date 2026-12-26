@@ -623,4 +623,16 @@ test("the row shows at most two chips and +N for the rest", () => {
   assert.deepEqual([two.shown.length, two.more], [2, 0]);
 });
 
-console.log(`workspaceStack: ${passed}/25 passed`);
+// 1.189.0 walk: the backend files the team library's rows under the workspace
+// active at that moment, so one with nothing open kept "3 need you".
+test("a team library skill's OK belongs to no workspace of the stack", () => {
+  const ok = (id: string) => event({ id, workspaceId: "a", kind: "skill_needs_ok" });
+  const stack = (events: InboxEvent[]) => workspaceStack({
+    workspaces: [{ id: "a", name: "A" }, { id: "b", name: "B" }],
+    activeId: "b", events, waiting: [], tilesByWorkspace: {}, cardsByWorkspace: {}, now: NOW,
+  });
+  assert.deepEqual(stack([ok("s1"), ok("s2"), ok("s3")]), []);
+  assert.equal(stack([ok("s1"), event({ id: "c", workspaceId: "a" })])[0].needsYou, 1);
+});
+
+console.log(`workspaceStack: ${passed}/27 passed`);

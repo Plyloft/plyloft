@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import type { ShellEnvInfo, TerminalSession } from "../ipc";
+import { terminalReopenDismiss, type ShellEnvInfo, type TerminalSession } from "../ipc";
 import {
   KIND_WORD,
   conversationTitle,
@@ -11,7 +11,7 @@ import {
 import { machineWords } from "../lib/platform";
 import { stillOffered, useReopenAll } from "../store/reopenAll";
 import { resumeConversation } from "../store/resumeConversation";
-import { dismissReopen, restoreReopenPosition, useReopen } from "../store/reopenStore";
+import { clearOnceStarted, dismissReopen, restoreReopenPosition, takeReopen, useReopen } from "../store/reopenStore";
 import { pushToast } from "../store/toastStore";
 import { useTiles } from "../store/tileStore";
 import { CBtn } from "./ux";
@@ -67,8 +67,10 @@ export function useReopenOffer(workspaceId: string, env: ShellEnvInfo | null | u
     setPending(null);
     setChoosing(false);
     if (!layout.current) dismissReopen(workspaceId);
+    // The ones still to choose; the others are open, or opening.
+    else if (pending?.length) void terminalReopenDismiss(workspaceId, pending.map((r) => r.id)).catch(() => {});
     layout.current = null;
-  }, [workspaceId]);
+  }, [workspaceId, pending]);
 
   const busyRef = useRef(false);
   const reopen = useCallback(async () => {
@@ -86,8 +88,11 @@ export function useReopenOffer(workspaceId: string, env: ShellEnvInfo | null | u
     const plan = { rows: before?.rows ?? offered, tileIds: new Map(before?.tileIds) };
     layout.current = plan;
     setPending(offered);
-    // Put away first: a page drawn again meanwhile offers nothing twice.
-    dismissReopen(workspaceId);
+    // Off the page first: one drawn again meanwhile offers nothing twice. The
+    // record lets go of each once its terminal runs: a quit before that has
+    // to offer it again.
+    takeReopen(workspaceId);
+    const gone: string[] = [];
     const failed: { title: string; message: string }[] = [];
     let opened = 0;
     for (const r of todo) {
@@ -104,14 +109,18 @@ export function useReopenOffer(workspaceId: string, env: ShellEnvInfo | null | u
           account: resumeAccountOf(r),
         },
         env,
-      ).catch(() => ({ kind: "failed" as const, message: "Plyloft couldn't open it. Try Resume… for it." }));
-      if (out.kind === "failed") failed.push({ title: conversationTitle(r), message: machineWords(out.message) });
-      else {
+      ).catch(() => ({ kind: "failed" as const, gone: false, message: "Plyloft couldn't open it. Try Resume… for it." }));
+      if (out.kind === "failed") {
+        failed.push({ title: conversationTitle(r), message: machineWords(out.message) });
+        if (out.gone) gone.push(r.id);
+      } else {
+        clearOnceStarted(workspaceId, r.id, out.tileId);
         opened += 1;
         plan.tileIds.set(r.id, out.tileId);
         if (before) restoreReopenPosition(workspaceId, plan.rows.map((row) => plan.tileIds.get(row.id)), out.tileId);
       }
     }
+    if (gone.length > 0) void terminalReopenDismiss(workspaceId, gone).catch(() => {});
     busyRef.current = false;
     setBusy(false);
     if (!missing.length) layout.current = null;
@@ -126,6 +135,7 @@ export function useReopenOffer(workspaceId: string, env: ShellEnvInfo | null | u
   const chosen = (tileId: string) => {
     if (!choice || !plan || plan !== layout.current || plan.tileIds.has(choice.id)) return;
     plan.tileIds.set(choice.id, tileId);
+    clearOnceStarted(workspaceId, choice.id, tileId);
     restoreReopenPosition(workspaceId, plan.rows.map(row => plan.tileIds.get(row.id)), tileId);
     const more = (pending?.length ?? 0) > 1;
     if (!more) layout.current = null;

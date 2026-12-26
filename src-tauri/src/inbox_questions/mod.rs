@@ -331,12 +331,13 @@ impl Hub {
         if got { Ok(said) } else { Err(NOT_CONFIRMED.into()) }
     }
 
-    /// Back to the chat, where Claude asks it.
-    pub fn release(&self, id: &str) {
-        if let Some(held) = self.take(id) {
-            let _ = held.turn.send(Turn::Release);
-        }
+    /// Back to the chat, where Claude asks it. False when it wasn't waiting
+    /// any more: declined there with Esc, for one, and then nothing is asked.
+    pub fn release(&self, id: &str) -> bool {
+        let held = self.take(id);
+        let waited = held.is_some_and(|held| held.turn.send(Turn::Release).is_ok());
         self.changed();
+        waited
     }
 
     fn end(&self, pty: &str) {
@@ -553,8 +554,8 @@ pub async fn inbox_question_answer(
 }
 
 #[tauri::command]
-pub fn inbox_question_release(registry: tauri::State<'_, crate::pty::PtyRegistry>, id: String) {
-    registry.inbox_questions.release(&id);
+pub fn inbox_question_release(registry: tauri::State<'_, crate::pty::PtyRegistry>, id: String) -> bool {
+    registry.inbox_questions.release(&id)
 }
 
 /// What keeps the setting from working now, if anything.

@@ -7,7 +7,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { resetRefs } from "./tree";
 import { dispatch, snapshot } from "./index";
-import { parseChord } from "./input";
+import { isQuitChord } from "../lib/platform";
+import { domKey, parseChord } from "./input";
 import { allArrived, delayStats, numberedLines } from "./perf";
 import { registry, type RegisteredTerm } from "./terminals";
 
@@ -223,6 +224,16 @@ describe("DOM input", () => {
       expect(input).toHaveBeenLastCalledWith(sent, true);
     }
     await expect(dispatch("ui.key", { name: "claude", role: "terminal", keys: "cmd+k" })).rejects.toThrow(/mode trusted/);
+  });
+
+  it("a DOM key says which key it is, as the keyboard does, so the app's own quit shortcut hears it", () => {
+    const seen: KeyboardEvent[] = [];
+    const listen = (e: KeyboardEvent) => void seen.push(e);
+    window.addEventListener("keydown", listen);
+    for (const chord of ["ctrl+shift+q", "3", "/", "enter", "space", "up", "f5", "è"]) domKey(document.body, parseChord(chord, false));
+    window.removeEventListener("keydown", listen);
+    expect(seen.map((e) => e.code)).toEqual(["KeyQ", "Digit3", "Slash", "Enter", "Space", "ArrowUp", "F5", ""]);
+    expect(isQuitChord(seen[0], "windows")).toBe(true);
   });
 
   it("parses key chords", () => {

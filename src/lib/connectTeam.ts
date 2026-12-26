@@ -52,8 +52,9 @@ export const offeredNames = (team: Pick<TeamOffer, "chats">, nodes: readonly Nam
   const node = nodes.find((n) => n.id === chat.id);
   if (node) return `${node.sessionNumber == null ? "" : `#${node.sessionNumber} `}${[node.name, node.account].filter(Boolean).join(" · ")}`;
   if (chat.name) return chat.name;
-  const alike = team.chats.filter((c) => !c.name && !nodes.some((n) => n.id === c.id) && c.provider === chat.provider);
-  return alike.length > 1 ? `${chat.provider} chat ${team.chats.slice(0, i + 1).filter((c) => alike.includes(c)).length}` : `${chat.provider} chat`;
+  const called = (c: typeof chat) => c.title ?? `${c.provider} chat`;
+  const alike = team.chats.filter((c) => !c.name && !nodes.some((n) => n.id === c.id) && called(c) === called(chat));
+  return alike.length > 1 ? `${called(chat)} ${team.chats.slice(0, i + 1).filter((c) => alike.includes(c)).length}` : called(chat);
 });
 
 /** Its chat by name, also when that chat isn't here. */

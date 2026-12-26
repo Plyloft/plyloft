@@ -248,7 +248,7 @@ fn only_the_tools_the_window_shows_count_as_a_change() {
 #[test]
 fn pty_spawn_knows_a_tile_by_its_declared_kind() {
     let commands = include_str!("commands.rs");
-    let body = &commands[commands.find("pub fn pty_spawn(").unwrap()..];
+    let body = &commands[commands.find("fn pty_open(").unwrap()..];
     let body = &body[..body.find("\n}\n").unwrap()];
     assert!(body.contains("crate::cli_fresh::tile_program(cli.as_deref(), cmd)?"), "{body}");
     assert!(!commands.contains("from_cached_command"));

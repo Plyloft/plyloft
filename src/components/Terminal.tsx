@@ -28,6 +28,7 @@ import { useTiles } from "../store/tileStore";
 import { codexStatusCheck } from "../lib/codexStatusCheck";
 import { checkResumedCodex, notifyCodexChange, pendingCliRenameOf } from "../store/tileTitles";
 import { passNameToCli } from "../lib/cliRename";
+import { earlyTyping } from "../lib/earlyTyping";
 import { cliFreshCheck, cliStartVerdict, type TileCli } from "../lib/ptySpawnIpc";
 import { codexStartWaitText } from "../lib/codexUpdateNotice";
 import { useDoctor } from "../store/doctorStore";
@@ -400,6 +401,7 @@ export function Terminal({
     let scrolledInBatch = false;
     // Not a buffer switch's event (xterm 6): `watchContentScroll`.
     const scrollWatch = byScreen ? watchContentScroll(term, () => (scrolledInBatch = true)) : null;
+    const typedEarly = earlyTyping(readinessKind === "shell" && !tryTarget);
     const batcher = createWriteBatcher((data) => {
       scrolledInBatch = false;
       term.write(data, () => {
@@ -1003,6 +1005,7 @@ export function Terminal({
     };
     const handleExit = (code: number | null) => {
       if (!ptyId) return;
+      typedEarly.drop();
       // 1.174.0 E2 (Challenger 1): a scan settling after the exit would
       // read the banner's screen and clear what it ended on.
       if (promptBoxTimer) {
@@ -1047,6 +1050,14 @@ export function Terminal({
           .catch(() => {});
       }
     };
+    // Heard from the first key: the tile shows before its terminal is there
+    // (`lib/earlyTyping`: a shell's keys are kept). xterm's own
+    // replies before the start are nobody's.
+    let sendInput: ((data: string) => void) | null = null;
+    dataDisposable = term.onData((data) => {
+      if (sendInput) sendInput(data);
+      else if (memberInput(data).typed) typedEarly.add(data);
+    });
     const gate = ptyEventGate((ev) => (ev.kind === "data" ? handleData(ev.data) : handleExit(ev.code)));
 
     (async () => {
@@ -1092,8 +1103,8 @@ export function Terminal({
           account: cli === "claude" ? (account ?? null) : null,
         });
         if (cancelled && ptyId) {
+          // The unmount closed it already, by the id asked for.
           gate.close();
-          await ptyKill(ptyId);
           return;
         }
         ptyIdRef.current = ptyId;
@@ -1108,7 +1119,7 @@ export function Terminal({
         scheduleReadinessScan();
 
         const enc = new TextEncoder();
-        dataDisposable = term.onData((data) => {
+        sendInput = (data) => {
           // 1.169.0 (B3): xterm's own replies to the program — a DA1 answer
           // (the bundled ConPTY asks at every start), focus in/out, the
           // colour-scheme and OSC 11 answers, cursor and mouse reports — go
@@ -1152,11 +1163,14 @@ export function Terminal({
             }
           }
           pty?.write(enc.encode(data));
-        });
+        };
         // R7: what came before the spawn returned, in order — after the
         // input path exists, so xterm's replies to a held query (a DA1, a
         // cursor report) reach the program.
         gate.open();
+        // What the person typed into a shell while this was being prepared.
+        const early = typedEarly.take();
+        if (early) sendInput(early);
 
         const refit = () => {
           try {
@@ -1195,6 +1209,7 @@ export function Terminal({
         }
       } catch (e) {
         gate.close();
+        typedEarly.drop();
         // R3 review 3: a superseded effect's term is disposed; its
         // replacement owns the tile.
         if (cancelled) return;
@@ -1223,6 +1238,7 @@ export function Terminal({
     return () => {
       cancelled = true;
       gate.close();
+      typedEarly.drop();
       refitOnRendererChange.current = null;
       pty?.close();
       dictation?.dispose();
@@ -1244,7 +1260,9 @@ export function Terminal({
       stopExit?.();
       if (resizeObserver) resizeObserver.disconnect();
       // Also after its program ended: Connect forgets a chat's links here.
-      if (ptyId) ptyKill(ptyId).catch(() => {});
+      // Asked for and not answered yet: it is still being prepared, and
+      // starts nothing once it is closed (`pty_prepare.rs`).
+      if (ptyId || spawnAt) ptyKill(ptyId ?? wantedId).catch(() => {});
       ptyIdRef.current = null;
       searchAddonRef.current = null;
       termRef.current = null;

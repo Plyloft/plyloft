@@ -1368,6 +1368,9 @@ Claude and Codex keep them, copies nothing, and forgets what it found when
 you close the search. Claude Code removes its own chats after 30 days unless
 you change that in its settings.
 
+Above them, **Terminals sessions** are the ones whose title has your words:
+one row for each conversation, with when it was last used.
+
 **Dropping a file on a session.** Drag a file from Finder (File Explorer on
 Windows) or from Code's file list onto a Claude, Codex or shell session: while
 it is over the session, the session says what the drop will do (*Drop to give
@@ -2420,7 +2423,10 @@ follow the project you're in, not your first card's.
   message** and send it in the chat. It counts once it has answered. A chat
   opened before Connect was on has no Connect tools: close it, then choose
   **New → Resume…** to reopen it. A chat
-  that isn’t open shows the name you gave it with the pencil, if it has one.
+  that isn’t open shows the name you gave it with the pencil, or the title
+  **Terminals** has for it. A link is kept only once Plyloft knows both
+  chats: until they have shown **Tools ready**, the link itself says that it
+  can’t be offered again.
   Links to chats still missing stay on
   offer. Earlier messages and delegations never come back.
   **From last time** lists the tasks: the ones that were open read **To

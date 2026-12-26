@@ -409,9 +409,9 @@ fn no_terminal_starts_in_the_copy_of_a_pull_request_plyloft_only_reviews() {
     }
     // The spawn of every tile asks it, before anything starts.
     let spawn = include_str!("../commands.rs");
-    let body = &spawn[spawn.find("pub fn pty_spawn(").unwrap()..];
+    let body = &spawn[spawn.find("fn pty_open(").unwrap()..];
     let check = body.find("crate::pr_review::refuse_terminal(&app, workspace_id.as_deref(), cwd.as_deref())?").expect("the check");
-    assert!(check < body.find("registry.spawn_tile(").unwrap(), "before the spawn");
+    assert!(check < body.find("registry.open_tile(").unwrap(), "before the spawn");
 }
 
 /// Round 3: the refusal fails closed. With no board (it couldn't be read,

@@ -5,7 +5,7 @@ import { ConnectRestore, TeamRestore } from "../components/connect/Restore";
 import { TileGrid } from "../components/TileGrid";
 import { exchangeWaits, isOutstanding, nextStep, outstanding, summarizeWaits } from "../lib/connectActivity";
 import type { ConnectAction, ConnectState, Edge, Item, Peer, StateBeat, TeamOffer } from "../lib/connectIpc";
-import { approvalLimits, chatState, orchestratorInstructions, taskInstructions } from "../lib/connectTeam";
+import { approvalLimits, chatState, offeredNames, orchestratorInstructions, taskInstructions } from "../lib/connectTeam";
 import { setPlatformForTests } from "../lib/platform";
 import { connectRows, useConnectAttention } from "../store/connectAttention";
 import { useConnectReports } from "../store/connectReports";
@@ -362,6 +362,14 @@ describe("after a restart", () => {
     expect(screen.queryByText(/Claude chat/)).toBeNull();
   });
 
+  it("calls a chat without a name as Terminals does, and numbers only the ones that read the same", () => {
+    const chat = { id: null, provider: "Claude", role: null, orchestrator: false, state: "missing" as const };
+    const names = (...chats: Partial<TeamOffer["chats"][number]>[]) => offeredNames({ chats: chats.map((c) => ({ ...chat, ...c })) }, nodes);
+    expect(names({ title: "Fix the login" }, {})).toEqual(["Fix the login", "Claude chat"]);
+    expect(names({ title: "Fix the login" }, { title: "Fix the login" }, { name: "Lead", title: "x" })).toEqual(["Fix the login 1", "Fix the login 2", "Lead"]);
+    expect(names({}, {})).toEqual(["Claude chat 1", "Claude chat 2"]);
+  });
+
   it("offers the role and the tasks of a Continue on as a press of their own", async () => {
     const tile = { id: "t", ptyId: "pty-a", status: "running" } as never;
     const remember = () => useConnectRestores.setState({ byTile: { t: { workspaceId: "w", offerId: "o", account: null } } } as never);
@@ -405,7 +413,7 @@ describe("in Terminals", () => {
     const sent: (ConnectAction | StateBeat)[] = [];
     const r = renderUi(<TileGrid env={env} workspace={ws} />, {
       fixtures: {
-        terminal_conversations: [], ai_accounts_list: [], tile_screen_block: null,
+        terminal_conversations: [], ai_accounts_list: [], tile_screen_block: null, session_skill_drift: null,
         connect_control: ({ action, version }: { action: ConnectAction | StateBeat; version: number | null }) => {
           if (action.op === "view") return version === state.version ? null : state;
           if (action.op !== "states" && version !== state.version) throw "Connect changed.";
@@ -435,6 +443,20 @@ describe("in Terminals", () => {
     await r.user.click(within(line).getByRole("button", { name: "Turn on Connect" }));
     await waitFor(() => expect(r.sent).toEqual([{ op: "enable", enabled: true }]));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Connect links from last time" })).toBeNull());
+  });
+
+  it("doesn't ask to turn it on before chats that are open again", async () => {
+    const r = mount({ ...room({ team: { ...offer, links: [offer.links[1]] } }), enabled: false, version: 0, nodes: [] });
+    const line = await screen.findByRole("region", { name: "Connect links from last time" });
+    act(() => void useTiles.getState().addShellTile(ws.id, ws.cwd));
+    expect(line.textContent).toContain("Turn it on before you reopen them.");
+    act(() => {
+      const tile = useTiles.getState().addClaudeTile(ws.id, ws.cwd);
+      useTiles.getState().setPtyId(tile.id, "pty-again");
+    });
+    expect(line.textContent).toContain("here last time. Turn it on, then close and reopen the chats already open.");
+    expect(line.textContent).not.toContain("before");
+    expect(r.sent).toEqual([]);
   });
 
   it("says while Connect is off that tasks are kept, or that they could not be read", async () => {

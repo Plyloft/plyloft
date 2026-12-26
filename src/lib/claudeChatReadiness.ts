@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Tile } from "../store/tileStore";
-import { choiceMenuInView } from "./attention";
+import { choiceMenuInView, CLAUDE_BOX_RULE } from "./attention";
 import { tileScreenNow, type TileScreenNow } from "./tileScreen";
 
 /** An observation of the chat opening on this launch. Tool readiness has its
@@ -49,6 +49,18 @@ function setupMenu(screen: Screen): boolean {
     (/\bdark mode\b/i.test(choices) && /\blight mode\b/i.test(choices));
 }
 
+/** The composer with Claude's mode line where its bottom rule was: a frame
+ * that Windows can leave on screen after a slow start, until something redraws
+ * it. It says that the chat opened, nothing more: `boxProof` still reads no
+ * box there, so nothing is typed into it. */
+function modeLineOverBox(screen: Screen): boolean {
+  if (screen.boxDrawn !== false || screen.decision !== false) return false;
+  const [top, input, last] = screen.blockTail.split("\n").slice(-3);
+  return last !== undefined && CLAUDE_BOX_RULE.test(top) &&
+    /^\s*❯(?!\s*\d+\.\s)/.test(input) &&
+    /^\s*[─━]*\s*(?:⏵⏵|⏸)\s+[a-z][a-z ]*\bon\b/i.test(last);
+}
+
 export function claudeChatReadiness(
   tile: Pick<Tile, "status" | "ptyId" | "pendingClose" | "question" | "startFailed">,
   screen: Screen | null,
@@ -66,6 +78,7 @@ export function claudeChatReadiness(
   // An unidentified screen or a half-drawn frame cannot prove it.
   if (screen.boxDrawn === true && screen.decision === false &&
       (screen.readyBox === true || screen.boxMode === true || screen.working === true)) return "available";
+  if (modeLineOverBox(screen)) return "available";
   // After opening, ordinary tool permissions, redraws and command menus do
   // not undo that milestone. It never grants any operation through Connect.
   return "starting";

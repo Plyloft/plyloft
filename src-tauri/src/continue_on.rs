@@ -836,12 +836,11 @@ pub(crate) struct AheadOf<'a> {
     /// (`None`), the one starting left out ([`sessions_on_secondary`]).
     pub others: &'a dyn Fn(Option<&[String]>) -> usize,
     /// The safety copy before its own conversations move into the
-    /// primary's; `None` where none may be made (on the window's thread: it
-    /// blocks). `Err` holds S44, for the log only.
+    /// primary's; `None` where none may be made (for a tile: it blocks). `Err` holds S44, for the log only.
     pub copy: Option<&'a dyn Fn(&[String]) -> Result<(), String>>,
     /// `plans/` and `file-history/` holding items may be linked here, which
-    /// moves each item; false on the window's thread (`pty_spawn` runs
-    /// there): only an absent or empty one is linked.
+    /// moves each item; false for a tile (`ai_accounts::must_not_wait`):
+    /// only an absent or empty one is linked.
     pub move_side: bool,
 }
 
@@ -1006,13 +1005,13 @@ pub(crate) fn share_ahead_of_session<R: Runtime>(
         let of = crate::safety_copies::CopyOf { workspace_id, project_name: &project_name, keys, account: Some(secondary) };
         crate::safety_copy_commands::make_before_continue(&of).map(|_| ())
     };
-    // A copy blocks: never on the window's thread, and only where the list
-    // can name the project.
-    let on_ui = crate::ai_accounts::on_ui_thread();
-    let may_copy = !on_ui && app.is_some() && workspace_id.is_some();
+    // A copy blocks: never for a tile, and only where the list can name the
+    // project.
+    let at_once = crate::ai_accounts::must_not_wait();
+    let may_copy = !at_once && app.is_some() && workspace_id.is_some();
     // Nor a side whose items would each be renamed (on Windows each may be
     // retried for a moment): the launch pass links it.
-    let of = AheadOf { pair, others, copy: may_copy.then_some(copy), move_side: !on_ui };
+    let of = AheadOf { pair, others, copy: may_copy.then_some(copy), move_side: !at_once };
     let started = std::time::Instant::now();
     let done = share_ahead(&of, keys.as_deref());
     if done.side == Ahead::Linked || done.project == Ahead::Linked {
