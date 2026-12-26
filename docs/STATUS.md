@@ -9,6 +9,24 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
+## Unreleased — Connect on Windows, with Codex too
+
+**State.** Not released yet.
+
+**What.**
+- **Codex in Connect on Windows.** A Codex chat gets its Connect tools by itself, whether you installed it with npm or with OpenAI's installer. Codex 0.180.0 asks for no trial.
+- **Wake stopped chats, on Windows too.** In **Team**, off until you allow it, with the same limits as on a Mac.
+
+### In detail
+
+**What.**
+- **Codex from npm.** It runs through `node`, so Plyloft couldn't tell which program asked for the tools, and the chat worked by copy and paste. It now follows the whole way: the terminal's own `node` with Codex's own launcher, the one program that launcher can start, and the tools started by that program. If any of these is another one, or changed after its version was read, the chat goes on by copy and paste.
+- **Waking on Windows.** Plyloft types one fixed sentence, only at an empty prompt. Codex there takes an Enter that comes with pasted text as a new line, so its Enter is sent after the sentence shows in the box, and only if nothing changed meanwhile.
+
+**Known limits.** On Windows: two Codex chats that begin together in one folder can't be told apart, and neither is woken; opened one at a time they are. If something changes between the sentence and its Enter, the sentence stays in Codex's box, unsent, and that wake is spent; **Team** says so. **Wake Claude for reviews** stays on Mac only: Claude there asks for a token that Plyloft doesn't have and doesn't look for. A chat inside WSL, or started through a program Plyloft doesn't know, works by copy and paste. Codex asks once, for a new folder, how to protect your files (its own sandbox): that answer is yours, and until then the chat can't work.
+
+**Verification.** Automated checks on a Mac and in Windows 11 (ARM), with the hostile cases: another program in the terminal, a program put in Codex's place, a second Codex in the same terminal, a script that isn't Codex's, a number used again. Walked in Windows 11 with the real Claude Code 2.1.358 and Codex 0.180.0, from npm and from OpenAI's installer: tools, messages, tasks and reports, a review, `/new`, waking both, closing a chat while it listens and quitting, with nothing left running. Not tried: `/resume` in Codex on Windows, a computer with an Intel processor, a Codex that updates itself while a chat is open, and a listen longer than a minute.
+
 ## v1.189.0 — Sessions open without holding the window
 
 **State.** Not released yet.
