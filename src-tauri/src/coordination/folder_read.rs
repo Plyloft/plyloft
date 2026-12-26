@@ -123,7 +123,11 @@ impl Ahead {
         }
     }
 
+    /// Never a failure: the start reads again.
     fn keep(&self, pty: &str, workspace_id: &str, cwd: &Path, read: FolderRead) {
+        if read.project.is_err() {
+            return;
+        }
         let mut kept = self.0.lock();
         kept.retain(|_, k| k.at.elapsed() < KEPT);
         if kept.len() < MAX_KEPT {

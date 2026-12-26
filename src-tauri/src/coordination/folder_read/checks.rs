@@ -78,9 +78,25 @@ fn nothing_read_ahead_reaches_another_tile() {
     ahead.0.lock().get_mut(&one).unwrap().at = Instant::now().checked_sub(KEPT).unwrap();
     assert!(ahead.take(&one, &here).is_none(), "too old");
     for _ in 0..MAX_KEPT + 5 {
-        ahead.keep(&id(), "w1", dir.path(), FolderRead { project: Err(String::new()), head: None });
+        ahead.keep(&id(), "w1", dir.path(), FolderRead { project: Ok(folder_project("w1", dir.path())), head: None });
     }
     assert_eq!(ahead.0.lock().len(), MAX_KEPT);
+}
+
+/// A folder that couldn't be read then may answer now: the start reads again.
+#[test]
+fn a_failed_read_ahead_isnt_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().join("late");
+    let ahead = Ahead::default();
+    let one = uuid::Uuid::new_v4().to_string();
+    ahead.read(&one, "w1", &cwd);
+    std::fs::create_dir(&cwd).unwrap();
+    let at_start = ahead.take(&one, &tile(&cwd).project);
+    assert!(at_start.is_none());
+    let config = tempfile::tempdir().unwrap();
+    let registry = CoordinationRegistry::new(config.path().into()).unwrap();
+    registry.begin_in(tile(&cwd), at_start).unwrap();
 }
 
 /// The start uses what was read ahead and asks git nothing.
