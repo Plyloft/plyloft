@@ -124,6 +124,135 @@ check_site_guide() {
   fi
 }
 
+# What is installed against package-lock.json. `npm ci` writes
+# node_modules/.package-lock.json, npm's own record of what it installed:
+# comparing the two takes milliseconds and needs no network; `npm ls` takes
+# seconds and fails on harmless things (optional platform packages), `npm ci
+# --dry-run` still resolves. Optional packages, links and bundled ones are
+# skipped, the rest must be at the lockfile's version, with nothing extra. The
+# Tauri packages are read from their own folders too: a record can stay behind
+# what is there. Prints what is wrong; fails when something is.
+installed_modules_problems() {
+  node -e '
+    const fs = require("node:fs");
+    const read = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
+    if (!fs.existsSync("node_modules/.package-lock.json")) {
+      console.log("node_modules is missing or is not installed"); process.exit(1);
+    }
+    const lock = read("package-lock.json").packages || {};
+    const have = read("node_modules/.package-lock.json").packages || {};
+    const problems = [];
+    for (const [key, p] of Object.entries(lock)) {
+      if (key === "" || p.link || p.optional || p.inBundle || p.os || p.cpu) continue;
+      let version = have[key] && have[key].version;
+      if (version && /^node_modules\/@tauri-apps\/[^/]+$/.test(key)) {
+        try { version = read(key + "/package.json").version; } catch { version = undefined; }
+      }
+      if (!version) problems.push("missing: " + key + "@" + p.version);
+      else if (version !== p.version) problems.push(key + ": installed " + version + ", lockfile " + p.version);
+    }
+    for (const key of Object.keys(have)) {
+      if (!lock[key] && !have[key].link) problems.push("not in the lockfile: " + key);
+    }
+    if (problems.length) { console.log(problems.slice(0, 6).join("\n") + (problems.length > 6 ? "\n… and " + (problems.length - 6) + " more" : "")); process.exit(1); }
+  '
+}
+
+# `tauri build` refuses, minutes in, an @tauri-apps package whose major.minor
+# is not its Rust crate's. With node_modules as the lockfile says, that is the
+# two lockfiles disagreeing: another commit's work, not `npm ci`'s.
+TAURI_PAIRS_FIX="npm ci can't fix this: package-lock.json and src-tauri/Cargo.lock disagree. Align them in a commit, push it, then run this again."
+tauri_pairs_problems() {
+  [[ -f src-tauri/Cargo.lock ]] || return 0
+  node -e '
+    const fs = require("node:fs");
+    const crates = new Map();
+    for (const m of fs.readFileSync("src-tauri/Cargo.lock", "utf8").matchAll(/^name = "(tauri|tauri-plugin-[^"]+)"\r?\nversion = "([^"]+)"/gm)) crates.set(m[1], m[2]);
+    const minor = (v) => v.split(".").slice(0, 2).join(".");
+    const problems = [];
+    for (const [key, p] of Object.entries(JSON.parse(fs.readFileSync("package-lock.json", "utf8")).packages || {})) {
+      const name = (key.match(/^node_modules\/@tauri-apps\/(api|plugin-.+)$/) || [])[1];
+      const crate = name === "api" ? "tauri" : name && "tauri-" + name;
+      const rust = crate && crates.get(crate);
+      if (rust && minor(rust) !== minor(p.version)) problems.push("@tauri-apps/" + name + " " + p.version + " (npm), " + crate + " " + rust + " (Rust)");
+    }
+    if (problems.length) { console.log(problems.join("\n")); process.exit(1); }
+  '
+}
+
+# release.sh's own stop, before anything is built.
+check_installed_modules() {
+  local out
+  if ! out="$(installed_modules_problems 2>&1)"; then
+    echo "✗ node_modules does not match package-lock.json:"
+    echo "$out" | sed 's/^/    /'
+    echo "  Fix, then run this again:"
+    echo "    npm ci"
+    echo "  Nothing was built or pushed."
+    return 1
+  fi
+  if ! out="$(tauri_pairs_problems 2>&1)"; then
+    echo "✗ The Tauri packages do not go together, and the build would stop on them:"
+    echo "$out" | sed 's/^/    /'
+    echo "  $TAURI_PAIRS_FIX"
+    echo "  Nothing was built or pushed."
+    return 1
+  fi
+  echo "  ✓ node_modules matches package-lock.json, and the Tauri packages go together"
+}
+
+# Keeps a copy of the site's changed releases.ts, then puts the committed one
+# back. Printed for a person, never run here. A name of its own each time: an
+# earlier copy is never written over. No `#` in what these scripts tell to
+# run: an interactive zsh doesn't take it for a comment.
+site_draft_commands() {
+  echo "cp \"$SITE_REPO/src/data/releases.ts\" \"\$HOME/Desktop/releases-$(date +%Y%m%d-%H%M%S).ts\""
+  echo "git -C \"$SITE_REPO\" checkout -- src/data/releases.ts"
+}
+
+# release.sh's own stop: the site's checkout as its origin has it, with no
+# changelog draft left in it. Both stopped a release late, one after the other,
+# so both are said at once. Reads, fetches, and changes no file.
+check_site_checkout() {
+  local out draft behind on
+  if ! git -C "$SITE_REPO" rev-parse --git-dir >/dev/null 2>&1; then
+    return 0
+  fi
+  if ! git -C "$SITE_REPO" remote get-url origin >/dev/null 2>&1; then
+    echo "  ▸ Skipped the site's checkout: $SITE_REPO has no origin"
+    return 0
+  fi
+  if ! out="$(GIT_TERMINAL_PROMPT=0 git -C "$SITE_REPO" fetch --quiet --no-tags origin \
+    "+refs/heads/$SITE_BRANCH:refs/remotes/origin/$SITE_BRANCH" 2>&1)"; then
+    echo "✗ Could not fetch the site's $SITE_BRANCH:"
+    echo "$out" | sed 's/^/    /'
+    echo "  Nothing was built or pushed."
+    return 1
+  fi
+  draft="$(git -C "$SITE_REPO" status --porcelain -- src/data/releases.ts)"
+  behind="$(git -C "$SITE_REPO" rev-list --count "refs/heads/$SITE_BRANCH..refs/remotes/origin/$SITE_BRANCH" 2>/dev/null || echo "?")"
+  if [[ -z "$draft" && "$behind" == 0 ]]; then
+    echo "  ✓ The site's $SITE_BRANCH has everything on origin/$SITE_BRANCH, and no changelog draft is left in it"
+    return 0
+  fi
+  if [[ -n "$draft" ]]; then
+    echo "✗ $SITE_REPO/src/data/releases.ts has changes that are not committed (the last release leaves its changelog draft there)."
+    echo "  If you still need them, commit them in the site."
+  fi
+  if [[ "$behind" != 0 ]]; then
+    echo "✗ The site's $SITE_BRANCH in $SITE_REPO is $behind commit(s) behind origin/$SITE_BRANCH."
+  fi
+  echo "  Run these one at a time, then run this again:"
+  if [[ -n "$draft" ]]; then site_draft_commands | sed 's/^/    /'; fi
+  if [[ "$behind" != 0 ]]; then
+    on="$(git -C "$SITE_REPO" rev-parse --abbrev-ref HEAD)"
+    [[ "$on" == "$SITE_BRANCH" ]] || echo "    git -C \"$SITE_REPO\" checkout $SITE_BRANCH"
+    echo "    git -C \"$SITE_REPO\" pull --ff-only"
+  fi
+  echo "  Nothing was built or pushed."
+  return 1
+}
+
 # macOS has no `timeout`: the alarm outlives the exec and ends the command.
 bounded() { # seconds, command…
   perl -e 'alarm shift; exec @ARGV or exit 127' "$@"

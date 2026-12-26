@@ -273,6 +273,12 @@ run_pre; expect_fail "versions" "Version files disagree" "tauri.conf.json: 9.8.8
 make_env nm; printf '{"packages":{"node_modules/left-pad":{"version":"1.2.0"},"node_modules/extra":{"version":"1.0.0"}}}\n' >"$APP/node_modules/.package-lock.json"
 run_pre; expect_fail "node_modules" "node_modules does not match package-lock.json" "left-pad: installed 1.2.0, lockfile 1.3.0" "not in the lockfile: node_modules/extra" "Fix: npm ci"
 make_env nonm; rm "$APP/node_modules/.package-lock.json"; run_pre; expect_fail "no node_modules" "Fix: npm ci"
+make_env tauri; printf '{"packages":{"node_modules/@tauri-apps/api":{"version":"2.11.0"}}}\n' | tee "$APP/package-lock.json" >"$APP/node_modules/.package-lock.json"
+mkdir -p "$APP/node_modules/@tauri-apps/api"; echo '{"version":"2.11.0"}' >"$APP/node_modules/@tauri-apps/api/package.json"
+printf '[[package]]\nname = "tauri"\nversion = "2.12.7"\n' >"$APP/src-tauri/Cargo.lock"; run_pre
+expect_fail "tauri apart" "@tauri-apps/api 2.11.0 (npm), tauri 2.12.7 (Rust)" "npm ci can't fix this"
+echo '{"version":"2.10.0"}' >"$APP/node_modules/@tauri-apps/api/package.json"; run_pre
+expect_fail "tauri folder stale" "node_modules/@tauri-apps/api: installed 2.10.0, lockfile 2.11.0" "Fix: npm ci"
 pass "app dirty / off main / behind, version files apart, node_modules stale or absent: each a ✗ with one fix"
 
 # 9. Signing material missing: ✗ each.

@@ -134,12 +134,7 @@ elif guided_mac_release; then
   exit 1
 fi
 
-# node_modules against package-lock.json. `npm ci` writes node_modules/.package-lock.json,
-# npm's own record of what is installed. Comparing its versions with package-lock.json
-# takes milliseconds and needs no network; `npm ls` takes seconds and fails on harmless
-# things (optional platform packages), `npm ci --dry-run` still resolves. Optional
-# packages, links and bundled ones are skipped, the rest must be installed at the
-# lockfile's version, with nothing extra.
+# node_modules against package-lock.json (installed_modules_problems).
 if [[ "$PUBLISH_ONLY" == 1 ]]; then
   note "Reusing signed artifacts. No dependency installation required."
 elif [[ ! -f package-lock.json ]]; then
@@ -147,25 +142,15 @@ elif [[ ! -f package-lock.json ]]; then
 elif [[ ! -f node_modules/.package-lock.json ]]; then
   bad "node_modules is missing or is not installed (no node_modules/.package-lock.json: npm install or npm ci writes it)." "Fix: npm ci"
 else
-  if nm_out="$(node -e '
-    const fs = require("node:fs");
-    const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8")).packages || {};
-    const have = JSON.parse(fs.readFileSync("node_modules/.package-lock.json", "utf8")).packages || {};
-    const problems = [];
-    for (const [key, p] of Object.entries(lock)) {
-      if (key === "" || p.link || p.optional || p.inBundle || p.os || p.cpu) continue;
-      const h = have[key];
-      if (!h) problems.push("missing: " + key + "@" + p.version);
-      else if (h.version !== p.version) problems.push(key + ": installed " + h.version + ", lockfile " + p.version);
-    }
-    for (const key of Object.keys(have)) {
-      if (!lock[key] && !have[key].link) problems.push("not in the lockfile: " + key);
-    }
-    if (problems.length) { console.log(problems.slice(0, 6).join("\n") + (problems.length > 6 ? "\n… and " + (problems.length - 6) + " more" : "")); process.exit(1); }
-  ' 2>&1)"; then
+  if nm_out="$(installed_modules_problems 2>&1)"; then
     ok "node_modules matches package-lock.json"
   else
     bad "node_modules does not match package-lock.json:" "$nm_out" "Fix: npm ci"
+  fi
+  if tauri_out="$(tauri_pairs_problems 2>&1)"; then
+    ok "The Tauri packages in both lockfiles go together"
+  else
+    bad "The Tauri packages do not go together, and the build would stop on them:" "$tauri_out" "$TAURI_PAIRS_FIX"
   fi
 fi
 
@@ -202,8 +187,7 @@ else
   else
     bad "$SITE_DRAFT_REL has uncommitted changes that are not just the automatic draft: somebody may have edited it. It will block the pull." \
       "If you still need them, commit them in the site. If not, save them aside and discard them (two commands, run them one at a time):" \
-      "cp \"$SITE_REPO/$SITE_DRAFT_REL\" \"\$HOME/Desktop/releases.ts.draft\"" \
-      "git -C \"$SITE_REPO\" checkout -- $SITE_DRAFT_REL"
+      "$(site_draft_commands)"
   fi
 
   if fetch_out="$(git -C "$SITE_REPO" fetch --quiet --no-tags "$SOURCE_REMOTE" \
