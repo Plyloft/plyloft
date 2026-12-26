@@ -640,7 +640,7 @@ export function CodexSession({ sessionId, workspaceId, cwd }: Props) {
           id: INITIALIZE_ID,
           method: "initialize",
           params: {
-            clientInfo: { name: "ply", title: "Plyloft", version: "1.188.0" },
+            clientInfo: { name: "ply", title: "Plyloft", version: "1.189.0" },
             capabilities: { experimentalApi: true },
           },
         });

@@ -53,6 +53,28 @@ export const FIRST_HIGHLIGHTS = "1.167.0";
 /** Newest first. Every release from 1.167.0 on has one. */
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
   {
+    version: "1.189.0",
+    date: "2026-12-26",
+    title: "Sessions open without holding the window",
+    points: [
+      {
+        text: "Opening or reopening several sessions no longer holds the window while their terminals get ready. It showed most on a busy Windows computer.",
+      },
+      {
+        text: "If you quit while your sessions are still reopening, the ones that hadn't started are offered again next time.",
+      },
+      {
+        text: "What you type in a shell as soon as it shows is kept, and reaches it once it has started.",
+      },
+      {
+        text: "Search shows one row for each conversation, with when it was last used.",
+      },
+      {
+        text: "After a restart, Connect shows the title of each chat it linked, and says when a link can't be offered again.",
+      },
+    ],
+  },
+  {
     version: "1.188.0",
     date: "2026-12-26",
     title: "Connect on Windows, and search in your past chats",

@@ -9,9 +9,19 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
-## Unreleased
+## v1.189.0 — Sessions open without holding the window
 
-### Small things after 1.188.0
+**State.** Not released yet.
+
+**What.**
+- **Opening sessions.** The window no longer stops while terminals get ready, which showed most on a busy Windows computer.
+- **Quitting while sessions reopen.** The ones that hadn't started are offered again next time.
+- **Shells.** What you type as soon as a shell shows is kept.
+- **Search.** One row for each conversation, with when it was last used.
+- **Connect.** After a restart, links show each chat's title, and say when they can't be offered again.
+- **Libraries.** Updated, with the versions that close known security advisories.
+
+### In detail
 
 **What.**
 - **Links from last time have names.** With a chat you never named, Connect said "Claude chat 1" after a restart, while Terminals and the Inbox had its title. It now shows that title. Connect still saves no title with the links, since one can hold a piece of what you wrote: it asks Terminals' own record each time it draws them. With Connect off, the list is no longer cut at its last line.
@@ -28,11 +38,11 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 **Known limits.** A chat that Terminals has no title for is still "Claude chat". Two chats with the same title are numbered. A conversation renamed between two openings is found by either name, and shown under the one that matches. What you type into a Claude or Codex tile, or a card's **Try it**, before its terminal is there isn't kept: it could answer a question you haven't seen, such as whether to trust the folder. Nor are more than 4,096 characters typed so early into a shell. A chat that takes more than twenty seconds to open counts as working when you quit. Closing a running tile doesn't wait for git, but still saves its record on the window's thread, so a very slow disk can be felt there. A session opened without git's answer isn't warned of others in the same project. A folder that itself doesn't answer (a network disk) can still hold the start of the program. Any Claude or Codex chat open in the project changes Connect's line, not only the ones it linked.
 
-**Verification.** Focused automated checks. On Windows 11 (ARM), in a test program: fourteen folder links took 451 ms with `cmd.exe` and 3 ms now; the whole folder of a Codex chat about 0.6 s before and 0.1 s now. That this was the 1.2 s seen once in the app fits what was measured but isn't proved, and neither is any tie to the 12 seconds of 1.188.0. The height of the list measured in a browser with the app's own styles. The opening off the window's thread: tests on the Mac and in Windows 11 close the tile and quit at each step of a start. Not walked in the app yet.
+**Verification.** Focused automated checks. On Windows 11 (ARM), in a test program: fourteen folder links took 451 ms with `cmd.exe` and 3 ms now; the whole folder of a Codex chat about 0.6 s before and 0.1 s now. That this was the 1.2 s seen once in the app fits what was measured but isn't proved, and neither is any tie to the 12 seconds of 1.188.0. The height of the list measured in a browser with the app's own styles. The opening off the window's thread: tests on the Mac and in Windows 11 close the tile and quit at each step of a start. Walked with the real Claude and Codex on a Mac and in Windows 11: reopening four chats, the longest pause of the window was 51 ms on Windows and under 1 ms on a Mac, and four chats out of four were offered again after quitting at once. On Windows, a space typed in Claude while it started was lost once in three tries; why isn't known. Not tried again: a Windows computer as slow as the one that stopped for 14 seconds, and **Reopen all** from the Inbox with several projects.
 
 ## v1.188.0 — Connect on Windows, and search in your past chats
 
-**State.** Not released yet.
+**State.** Released on 2026-12-26 for Mac and Windows.
 
 **What.**
 - **Connect on Windows.** Two Claude chats exchange messages by themselves, as on a Mac. Off until you turn it on.
