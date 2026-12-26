@@ -89,7 +89,7 @@ pub(crate) struct Room {
     // When each chat was last woken.
     #[serde(skip)]
     woke: HashMap<String, i64>,
-    // Codex chats with an Enter that no Connect call has settled yet.
+    // What was sent in each Codex chat since a Connect call settled it.
     #[serde(skip)]
     typed: HashMap<String, typed::Typed>,
     #[serde(skip)]
@@ -1320,6 +1320,9 @@ impl Hub {
             let peer = peer.clone();
             if peer.provider == "Codex" {
                 room.entered(&peer.id, &enter);
+            }
+            if enter.only_tabs() {
+                continue;
             }
             let mut changed = false;
             if room.standby.get(&peer.id).is_some_and(|s| s.started) {

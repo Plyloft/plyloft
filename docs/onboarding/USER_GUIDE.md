@@ -2336,8 +2336,8 @@ follow the project you're in, not your first card's.
   orchestrator, Plyloft types one fixed sentence there and sends it. It does
   that only at an empty prompt, in the same conversation, and never while a
   chat of the team asks you something. A chat that isn’t free doesn’t hold up
-  the others, and **Team** says why it waits. After you press Enter in a Codex
-  that is working or asking, Plyloft can’t tell which conversation comes next:
+  the others, and **Team** says why it waits. After you send something, or queue
+  it with Tab, in a Codex that is working or asking, Plyloft can’t tell which conversation comes next:
   it wakes that Codex again once you have asked it, at its free prompt, to use
   Connect and it has. Each time uses your plan. It ends with
   the last wake, the time, **Stop**, **Pause all**, muting the orchestrator, a

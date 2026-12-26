@@ -125,7 +125,7 @@ describe("in Terminals", () => {
     gitPath: "/g", gitVersion: "2", ghPath: null, ghVersion: null, supportsStreamJson: true, probeError: null } as ShellEnvInfo;
   const peer = (id: string, provider: string, extra: Partial<Peer> = {}): Peer =>
     ({ id, pty: "pty-" + id, provider, account: null, cwd: "/p", ready: true, capable: true, paused: false, ...extra }) as Peer;
-  function mount(state: ConnectState) {
+  function mount(state: ConnectState, never: string[] = []) {
     resetCopiesListenerForTests();
     useWorkspaces.setState({ workspaces: [ws], activeId: ws.id });
     useUi.getState().setCenterMode(ws.id, "terminals");
@@ -140,6 +140,7 @@ describe("in Terminals", () => {
       connect_control: ({ action, version }: { action: ConnectAction | StateBeat; version: number | null }) => {
         if (action.op === "view") return version === state.version ? null : state;
         sent.push(action);
+        if (never.includes(action.op)) return new Promise(() => {});
         return action.op === "states" ? null : state;
       },
     } });
@@ -161,6 +162,22 @@ describe("in Terminals", () => {
     await r.pass();
     await r.user.click(screen.getByRole("button", { name: "Pause all" }));
     expect(screen.getByText(/Pause all links\?/).textContent!.includes("Plyloft also stops waking chats, until you allow it again.")).toBe(said);
+  });
+
+  it("takes the permission to wake back while another action runs", async () => {
+    const waking = { a: { left: 1, of: 3, until: Date.now() + 1e6, stopped: null } };
+    const edges = [{ id: "e", from: "a", to: "d", both: true, paused: false, topic: "Work", tasksTo: "d", delegate: null }];
+    const r = mount(room({ nodes: [peer("a", "Claude", { orchestrator: true }), peer("d", "Codex")], edges, waking }), ["pause"]);
+    await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
+    await r.pass();
+    await r.user.click(screen.getByRole("button", { name: /^Team/ }));
+    await r.user.click(screen.getByRole("button", { name: "Pause all" }));
+    await r.user.click(screen.getByRole("button", { name: "Confirm pause" }));
+    expect(r.sent[r.sent.length - 1].op).toBe("pause");
+    await r.user.click(screen.getByRole("button", { name: /^Stop waking/ }));
+    expect(r.sent[r.sent.length - 1]).toEqual({ op: "stopWaking", id: "a" });
+    // The first one still runs, and still holds the rest.
+    expect(screen.getByRole("button", { name: "Pause all" })).toHaveProperty("disabled", true);
   });
 });
 

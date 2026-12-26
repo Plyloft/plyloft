@@ -83,9 +83,13 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     return () => { live = false; };
   }, [ws]);
   const act = async (action: ConnectAction) => {
-    if (lock.current) return false;
-    lock.current = true;
-    setBusy(true);
+    // Taking back the permission to wake waits for no other action.
+    const stop = action.op === "stopWaking";
+    if (lock.current && !stop) return false;
+    if (!stop) {
+      lock.current = true;
+      setBusy(true);
+    }
     setError("");
     try {
       const next = await connectControl(ws, action, state.version);
@@ -98,8 +102,10 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
       await refresh();
       return false;
     } finally {
-      setBusy(false);
-      lock.current = false;
+      if (!stop) {
+        setBusy(false);
+        lock.current = false;
+      }
     }
   };
   // Off, nothing polls: chats opened since then have moved the version on.

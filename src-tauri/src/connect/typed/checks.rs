@@ -17,10 +17,22 @@ impl Walk {
     }
     /// An Enter, `ago` milliseconds back.
     fn enter(&self, ago: i64) -> i64 {
+        self.types(ago, b"\r")
+    }
+    fn types(&self, ago: i64, data: &[u8]) -> i64 {
         let at = now() - ago;
-        self.0.sent("pty-d", Enter { at, pasted: false });
-        self.with(|r| *r.enters.get_mut("d").unwrap() = at);
+        self.0.sent("pty-d", Enter { at, before: 0, ..Enter::of(data).unwrap() });
+        self.with(|r| { if let Some(sent) = r.enters.get_mut("d") { *sent = at; } });
         at
+    }
+    /// A first message and its turn, which runs on after its call.
+    fn at_work() -> (Self, i64) {
+        let w = Self::new();
+        let first = w.enter(30_000);
+        w.call(first + 7);
+        assert!(!w.with(|r| r.unsettled("d")), "the control");
+        w.says(ChatState::Working);
+        (w, first)
     }
     /// What the window says of the chats.
     fn says(&self, state: ChatState) {
@@ -116,27 +128,134 @@ fn a_turn_codex_began_by_itself_or_that_can_not_be_placed_proves_nothing() {
     let at = w.enter(10_000);
     for (started, user) in [(at + 7, false), (at - 1, true), (now() + 60_000, true)] {
         w.with(|r| r.typed_checked("d", Some(&Turn { started, user })));
-        assert!(w.with(|r| r.typed.contains_key("d")), "{started} {user}");
+        assert!(w.with(|r| r.unsettled("d")), "{started} {user}");
     }
     // One that says nothing of its turn: only from a prompt known to be free.
     w.with(|r| r.typed_checked("d", None));
     assert_eq!(w.held(), Some("changed"));
 }
 
+/// The turn that runs began before `/new`, but the message behind it doesn't.
+#[test]
+fn what_waits_behind_a_turn_is_never_taken_for_what_came_after_it() {
+    for (first, then) in [
+        (&b"go on\t"[..], Some(&b"/new\r"[..])),
+        (b"\t", Some(b"\r")),
+        (b"go on\r/new\r", None),
+        (b"go on\t/new\t", None),
+        (b"go on\r", Some(b"/new\t")),
+        (b"/new\t", None),
+        (b"/new\r", None),
+    ] {
+        let (w, _) = Walk::at_work();
+        let mut at = w.types(11_000, first);
+        if let Some(then) = then {
+            at = w.types(10_000, then);
+        }
+        w.call(at + 500);
+        assert_eq!(w.held(), Some("changed"), "{first:?} {then:?}");
+        // Once all of it has run, asking it once settles it.
+        let at = w.enter(9_000);
+        w.call(at + 7);
+        assert_eq!(w.held(), None, "{first:?} {then:?}");
+    }
+}
+
+#[test]
+fn a_tab_at_a_free_prompt_completes_a_word() {
+    let (w, _) = Walk::at_work();
+    assert_eq!(w.held(), None);
+    w.types(9_000, b"\t");
+    assert_eq!(w.held(), None);
+    let at = w.types(8_000, b"@fi\t and go\r");
+    w.call(at + 7);
+    assert_eq!(w.held(), None);
+}
+
+/// No Enter was seen before that turn: it began with the chat, or before
+/// Connect was on.
+#[test]
+fn a_turn_whose_start_was_not_seen_still_counts_as_one() {
+    let w = Walk::new();
+    w.call(now() - 30_000);
+    let at = w.enter(10_000);
+    w.call(at + 500);
+    assert_eq!(w.held(), Some("changed"));
+}
+
+#[test]
+fn a_clock_set_back_during_a_turn_proves_nothing() {
+    // In a turn that is known, and in one that isn't.
+    let (w, _) = Walk::at_work();
+    let turn = w.enter(10_000) + 5_000;
+    w.call(turn);
+    assert_eq!(w.held(), Some("changed"));
+    let w = Walk::new();
+    let at = now() - 10_000;
+    w.0.sent("pty-d", Enter { at, before: at + 6_000, sends: 1, tabs: 0 });
+    w.with(|r| *r.enters.get_mut("d").unwrap() = at);
+    w.call(at + 5_000);
+    assert_eq!(w.held(), Some("changed"));
+    // At a free prompt no turn runs, so nothing is dated by the old clock.
+    let at = now() - 5_000;
+    w.0.sent("pty-d", Enter { at, before: now() + 60_000, sends: 1, tabs: 0 });
+    w.with(|r| *r.enters.get_mut("d").unwrap() = at);
+    w.call(at + 7);
+    assert_eq!(w.held(), None);
+}
+
+#[test]
+fn a_clock_set_back_is_noticed_and_a_sleep_or_a_small_step_is_not() {
+    let mut c = Clock::default();
+    assert_eq!([c.look(0, 1_000), c.look(5_000, 6_100), c.look(6_000, 6_950), c.look(7_000, 90_000)], [0; 4]);
+    assert_eq!(c.look(8_000, 61_000), 91_000);
+    assert_eq!(c.look(9_000, 62_000), 91_000);
+}
+
+/// Right after it opens Codex may still be starting its MCP servers, with a
+/// message waiting and a prompt that looks free.
+#[test]
+fn until_its_first_call_a_free_prompt_is_believed_only_after_a_while() {
+    let w = Walk::new();
+    w.enter(9_000);
+    w.says(ChatState::YourTurn);
+    let new = w.enter(5_000); // `/new`
+    w.call(new + 500); // the first one's turn
+    assert_eq!(w.held(), Some("changed"));
+    // It has called now, so a prompt seen free is free.
+    let at = w.enter(4_000);
+    w.call(at + 7);
+    assert_eq!(w.held(), None);
+}
+
 #[test]
 fn only_what_is_sent_counts_and_not_the_lines_of_a_paste() {
-    assert!(Enter::of(b"hello").is_none());
-    assert!(Enter::of(b"\x1b[200~one\x1b[201~").is_none());
-    for (data, pasted) in [
-        (&b"\r"[..], false), (b"\x03", false), (b"x\n", false),
-        (b"\x1b[200~one\ntwo\x1b[201~", true),
-        (b"\x1b[200~one\ntwo\x1b[201~\r", false),
-        (b"\x1b[200~one\x1b[201~\r\x1b[200~\x1b[201~", false),
-        (b"\x1b[200~one\ntwo", false),
-    ] {
-        assert_eq!(Enter::of(data).unwrap().pasted, pasted, "{data:?}");
+    assert!(Enter::of(b"hello").is_none() && Enter::of(b"\x1b[Z").is_none());
+    for paste in [&b"\x1b[200~one\x1b[201~"[..], b"\x1b[200~one\n\ttwo\r\x1b[201~"] {
+        assert!(Enter::of(paste).is_none(), "{paste:?}");
     }
+    for (data, sends, tabs) in [
+        (&b"\r"[..], 1, 0), (b"\x03", 1, 0), (b"x\n", 1, 0), (b"a\rb\r", 2, 0),
+        (b"\t", 0, 1), (b"a\tb\r", 1, 1), (b"a\rb\t", 2, 0),
+        (b"\x1b[200~one\ntwo\x1b[201~\r", 1, 0),
+        (b"\x1b[200~one\x1b[201~\r\x1b[200~\n\x1b[201~", 1, 0),
+        (b"\x1b[200~one\ntwo", 1, 0),
+    ] {
+        let e = Enter::of(data).unwrap();
+        assert_eq!((e.sends, e.tabs), (sends, tabs), "{data:?}");
+    }
+}
+
+/// A Tab is no Enter for anything else that ends when the person sends.
+#[test]
+fn a_tab_ends_no_review() {
     let w = Walk::new();
-    w.0.sent("pty-d", Enter::of(b"\x1b[200~one\ntwo\x1b[201~").unwrap());
-    assert!(w.with(|r| r.typed.is_empty()));
+    w.held(); // the team, and its two-way link
+    w.says(ChatState::Working);
+    w.with(|r| r.post("d".into(), vec!["a".into()], "Question".into(), "rev".into(), true, true).unwrap());
+    let open = || w.with(|r| r.items.iter().find(|x| x.kind != "task").unwrap().open());
+    w.types(0, b"\t");
+    assert!(open());
+    w.types(0, b"\r");
+    assert!(!open());
 }

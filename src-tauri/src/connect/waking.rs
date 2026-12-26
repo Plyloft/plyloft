@@ -173,7 +173,7 @@ impl Room {
             return Some("justWoken");
         }
         // Codex can't be asked which conversation it is in (`typed.rs`).
-        if peer.provider == "Codex" && self.typed.contains_key(to) {
+        if peer.provider == "Codex" && self.unsettled(to) {
             return Some("changed");
         }
         (self.state_of(to, t) != ChatState::YourTurn).then_some("busy")
@@ -215,7 +215,7 @@ impl Room {
         write(&peer.pty)?;
         self.items[i].woken = true;
         if peer.provider == "Codex" {
-            self.entered_at(&to, t);
+            self.entered(&to, &Enter { at: t, before: 0, sends: 1, tabs: 0 });
         }
         // What the window last said of it was before this.
         self.states.remove(&to);

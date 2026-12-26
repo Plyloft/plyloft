@@ -3,45 +3,107 @@
 //! Codex can't be asked, so until then the chat may be in another one.
 //!
 //! What settles it is a call from a turn that began after that Enter: Codex
-//! names the moment with every call. An Enter given while a turn runs goes
-//! into that turn or waits behind it, so with two of them open the turn may
-//! come from the first while the second still waits. Then none settles it
-//! until the prompt was seen free, which means nothing waits any more.
+//! names the moment with every call. What is sent while a turn runs goes into
+//! that turn or waits behind it, so a turn proves something only when nothing
+//! else can be waiting: one thing sent since the prompt was last seen free. A
+//! turn that proved it still runs, so what follows is not alone either. When
+//! in doubt nothing is proved, and the chat isn't woken.
 use super::*;
 
 /// How long the window may take to see that a turn began.
 pub(super) const SETTLE: i64 = 2000;
+/// Until its first Connect call Codex may still be starting its MCP servers,
+/// 10 seconds each by default, with a message waiting behind a free prompt.
+pub(super) const STARTING: i64 = 15_000;
 
 #[derive(Default, Clone)]
 #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 pub(super) struct Typed {
-    /// The last Enter.
+    /// The last thing sent. A turn that proves it began after this.
     at: i64,
-    /// Enters since the prompt was last known to be free, this one included.
+    /// Sent since the prompt was last seen free, the turn that runs included.
     open: u8,
-    /// It was free again after the last one: the next is alone.
+    /// It was seen free after the last one: the next is alone.
     rested: bool,
     /// The last one was given at a prompt known to be free.
     free: bool,
+    /// A Connect call came from this chat, so its servers have started.
+    called: bool,
+    /// A call said which conversation it is in, and nothing was sent since.
+    proved: bool,
 }
 
 /// Bytes on their way to a terminal that send something, or interrupt.
 pub(crate) struct Enter {
     /// Before they were queued, so the turn they start is never older.
-    at: i64,
-    /// One whole paste: its line breaks stay in the box.
-    pasted: bool,
+    pub(super) at: i64,
+    /// What a clock set back said before that: a turn that runs may be dated
+    /// by it.
+    pub(super) before: i64,
+    /// How many times they send.
+    pub(super) sends: u8,
+    /// Tabs before the first of those. At a free prompt they complete a word;
+    /// while Codex works they queue what is in the box.
+    pub(super) tabs: u8,
 }
 impl Enter {
     pub(crate) fn of(data: &[u8]) -> Option<Self> {
-        let sends = data.iter().any(|b| matches!(b, b'\r' | b'\n' | 3));
-        let pasted = data.strip_prefix(b"\x1b[200~").and_then(|d| d.strip_suffix(b"\x1b[201~")).is_some_and(|d| !d.contains(&0x1b));
-        sends.then(|| Self { at: now(), pasted })
+        let (mut sends, mut tabs) = (0u8, 0u8);
+        let mut rest = data;
+        while let Some((&b, next)) = rest.split_first() {
+            // A whole paste stays in the box, line breaks and all.
+            if let Some(paste) = rest.strip_prefix(b"\x1b[200~") {
+                if let Some(end) = paste.windows(6).position(|w| w == b"\x1b[201~") {
+                    rest = &paste[end + 6..];
+                    continue;
+                }
+            }
+            match b {
+                b'\r' | b'\n' | 3 => sends = sends.saturating_add(1),
+                b'\t' if sends == 0 => tabs = tabs.saturating_add(1),
+                b'\t' => sends = sends.saturating_add(1),
+                _ => {}
+            }
+            rest = next;
+        }
+        (sends > 0 || tabs > 0).then(|| Self { at: now(), before: clock_before(), sends, tabs })
+    }
+    /// Only Tabs: nothing for a chat that doesn't queue with them.
+    pub(super) fn only_tabs(&self) -> bool {
+        self.sends == 0
     }
     #[cfg(test)]
     pub(super) fn new() -> Self {
-        Self { at: now(), pasted: false }
+        Self { at: now(), before: 0, sends: 1, tabs: 0 }
     }
+}
+
+/// The clock on the wall against one that never goes back.
+#[derive(Default)]
+struct Clock {
+    ahead: Option<i64>,
+    before: i64,
+}
+impl Clock {
+    /// What the wall said when it was found set back, 0 when it never was.
+    /// Less than a quarter of a second is the clock being kept in time.
+    fn look(&mut self, steady: i64, wall: i64) -> i64 {
+        if let Some(ahead) = self.ahead.filter(|was| wall - steady < was - 250) {
+            self.before = self.before.max(steady + ahead);
+        }
+        self.ahead = Some(wall - steady);
+        self.before
+    }
+}
+/// Looked at with every beat, so the moment it was set back is known.
+pub(super) fn keep_time() {
+    clock_before();
+}
+fn clock_before() -> i64 {
+    static CLOCK: parking_lot::Mutex<Option<(std::time::Instant, Clock)>> = parking_lot::Mutex::new(None);
+    let mut kept = CLOCK.lock();
+    let (start, clock) = kept.get_or_insert_with(|| (std::time::Instant::now(), Clock::default()));
+    clock.look(start.elapsed().as_millis() as i64, now())
 }
 
 /// The turn a call comes from, in Codex's own words (`x-codex-turn-metadata`).
@@ -56,39 +118,49 @@ pub(super) struct Turn {
 
 impl Room {
     pub(super) fn entered(&mut self, id: &str, enter: &Enter) {
-        if enter.pasted {
+        let t = now();
+        let last = self.typed.get(id);
+        // The prompt was seen free and nothing was sent since.
+        let rested = last.is_some_and(|l| l.rested);
+        let free = self.state_of(id, t) == ChatState::YourTurn && (rested || last.is_none());
+        let sent = if free { enter.sends } else { enter.sends.saturating_add(enter.tabs) };
+        if sent == 0 {
             return;
         }
-        self.entered_at(id, enter.at);
-    }
-    pub(super) fn entered_at(&mut self, id: &str, at: i64) {
-        let t = now();
-        let free = self.state_of(id, t) == ChatState::YourTurn;
         let typed = self.typed.entry(id.to_owned()).or_default();
-        typed.open = if free || typed.rested { 1 } else { typed.open.saturating_add(1) };
+        typed.open = if rested { sent } else { typed.open.saturating_add(sent) };
+        typed.at = if free || rested { enter.at } else { enter.at.max(enter.before) };
         typed.rested = false;
+        typed.proved = false;
         typed.free = free;
-        typed.at = at;
         self.enters.insert(id.to_owned(), t);
         self.states.remove(id);
     }
     /// The prompt is free: what was entered has run, whatever it was.
-    pub(super) fn nothing_waits(&mut self, id: &str) {
+    pub(super) fn nothing_waits(&mut self, id: &str, t: i64) {
+        let long_ago = self.enters.get(id).is_none_or(|at| t < *at || t - at >= STARTING);
         if let Some(typed) = self.typed.get_mut(id) {
-            typed.rested = true;
+            typed.rested |= typed.called || long_ago;
         }
     }
     /// A Connect call that named its conversation. A Codex that doesn't say
     /// when its turn began is believed only after an Enter at a free prompt.
     #[cfg(any(test, target_os = "macos"))]
     pub(super) fn typed_checked(&mut self, id: &str, turn: Option<&Turn>) {
-        let known = |typed: &Typed| match turn {
-            Some(turn) => turn.user && typed.open == 1 && turn.started >= typed.at && turn.started <= now(),
-            None => typed.free,
-        };
-        if self.typed.get(id).is_some_and(known) {
-            self.typed.remove(id);
-        }
+        // Nothing seen sent before it: only the turn that runs is open.
+        let typed = self.typed.entry(id.to_owned()).or_insert(Typed { open: 1, proved: true, ..Typed::default() });
+        typed.proved |= typed.open == 1
+            && match turn {
+                Some(turn) => turn.user && turn.started >= typed.at && turn.started <= now(),
+                None => typed.free,
+            };
+        typed.called = true;
+        typed.rested = false;
+    }
+    /// Something was sent that no call has settled.
+    #[cfg(any(test, target_os = "macos"))]
+    pub(super) fn unsettled(&self, id: &str) -> bool {
+        self.typed.get(id).is_some_and(|typed| !typed.proved)
     }
     /// The window may not have seen that Enter yet when it says "your turn".
     pub(super) fn too_soon(&self, id: &str, state: ChatState, t: i64) -> bool {
