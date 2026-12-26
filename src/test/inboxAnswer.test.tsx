@@ -6,6 +6,7 @@ import type { InboxFeed, KanbanCard } from "../ipc";
 import { tileNotifyIdentity } from "../lib/notifyTarget";
 import { answerableFirst, looksAlike, pressTooSoon, shownOfGroup } from "../lib/inboxAnswer";
 import type { AskedNow } from "../lib/inboxQuestionsIpc";
+import { DEFAULT_SETTINGS } from "../lib/settingsShape";
 import { useInboxQuestions } from "../store/askedInInbox";
 import { useBuilder } from "../store/builderStore";
 import { readInboxQuestions, settleInboxQuestions, watchInboxQuestions } from "../store/inboxQuestions";
@@ -37,6 +38,9 @@ beforeEach(() => {
   vi.spyOn(document, "hasFocus").mockImplementation(() => front);
   tauri().fixture("branch_cleanup_pending", []);
   tauri().fixture("inbox_questions_list", () => waiting);
+  const on = structuredClone(DEFAULT_SETTINGS);
+  on.behavior.answerQuestionsInInbox = true;
+  tauri().fixture("settings_get", on);
   tauri().fixture("inbox_question_release", ({ id }: { id?: unknown }) => {
     waiting = waiting.filter((q) => q.id !== id);
     return null;
@@ -106,9 +110,8 @@ describe("Claude's question, answered in the Inbox", () => {
     });
     await r.user.dblClick(send());
     expect(answers()).toEqual([{ id: q.id, ptyId: "p1", answers: [{ choices: [1], other: null }] }]);
-    const just = await screen.findByRole("group", { name: "Just answered" });
-    expect(within(just).getByText("Dark mode")).toBeTruthy();
-    expect(within(just).getByText(`${colour.question} → Blue`)).toBeTruthy();
+    expect(await screen.findByText("Just answered in “Dark mode”")).toBeTruthy();
+    expect(screen.getByText(`${colour.question} → Blue`)).toBeTruthy();
     expect(screen.getByText("“Dark mode” has your answer.").getAttribute("role")).toBe("status");
     // No key, and nothing of it kept.
     expect(r.tauri.callsOf("pty_write")).toHaveLength(0);
@@ -121,7 +124,7 @@ describe("Claude's question, answered in the Inbox", () => {
     tile();
     const r = await show([asked("p1", [fruits, colour])]);
     const group = within(r.needs).getByRole("group", { name: /Claude's question/ });
-    const review = within(group).getByRole("button", { name: "Review your answers" }) as HTMLButtonElement;
+    const review = within(group).getByRole("button", { name: "Review answers" }) as HTMLButtonElement;
     expect(within(group).getAllByRole("checkbox").some((c) => (c as HTMLInputElement).checked)).toBe(false);
     await r.user.click(within(group).getByRole("checkbox", { name: "Apple, red" }));
     expect(review.disabled).toBe(true);
@@ -168,10 +171,11 @@ describe("Claude's question, answered in the Inbox", () => {
     expect([pressTooSoon(1_000, 1_499), pressTooSoon(1_000, 1_500)]).toEqual([true, false]);
   });
 
-  it("says what was answered below every row, so none moves down", async () => {
+  it("says what was answered where the question was, above the rows that need something else", async () => {
     seedBoard([]);
     tile("p1", "First");
     tile("p2", "Second");
+    tile("p3", "Third", { question: "decision" });
     const [a, b] = [asked("p1", [colour], 60_000), asked("p2")];
     const r = await show([a, b]);
     await r.user.click(within(screen.getByRole("group", { name: "Claude's question in “First”" })).getByRole("radio", { name: "Blue" }));
@@ -180,8 +184,11 @@ describe("Claude's question, answered in the Inbox", () => {
       return ["Blue"];
     });
     await r.user.click(screen.getAllByRole("button", { name: "Send to Claude" })[0]);
-    const just = await screen.findByRole("group", { name: "Just answered" });
-    expect(screen.getByRole("group", { name: "Needs you" }).compareDocumentPosition(just) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const just = await within(r.needs).findByText("Just answered in “First”");
+    expect(within(r.needs).getByText(`${colour.question} → Blue`)).toBeTruthy();
+    const second = screen.getByRole("group", { name: "Claude's question in “Second”" });
+    expect(just.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(second.compareDocumentPosition(within(r.needs).getByText(/Third/)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // The keyboard goes on to the next question.
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("group", { name: "Claude's question in “Second”" })));
   });
@@ -237,9 +244,104 @@ describe("Claude's question, answered in the Inbox", () => {
     });
     await r.user.click(send());
     expect(await screen.findByText("Your answer may not have reached Claude", { exact: false })).toBeTruthy();
-    expect(screen.queryByRole("group", { name: "Just answered" })).toBeNull();
+    expect(screen.queryByText(/Just answered/)).toBeNull();
     await waitFor(() => expect(useInboxQuestions.getState().waiting).toHaveLength(0));
     expect(screen.getByText(`${colour.question} → teal`)).toBeTruthy();
+  });
+
+  it("an old question's note never sits under another request, and keeps her words until Dismiss", async () => {
+    seedBoard([]);
+    const id = tile();
+    const q = asked("p1");
+    const r = await show([q]);
+    await r.user.type(screen.getByLabelText(`Another answer: ${colour.question}`), "teal");
+    act(() => settleInboxQuestions(q.expiresAt));
+    // The same chat now asks for a permission.
+    act(() => useTiles.getState().markQuestion("p1", "decision"));
+    const note = await screen.findByRole("group", { name: "Claude's question in “Dark mode”" });
+    expect(note.previousElementSibling).toBeNull();
+    expect(within(note).getByText("“Dark mode”: The question went back to the chat.")).toBeTruthy();
+    expect(within(note).getByText(`${colour.question} → teal`)).toBeTruthy();
+    // Its chat closed: the words are still hers.
+    act(() => useTiles.getState().removeTile(id));
+    act(() => settleInboxQuestions());
+    expect(screen.getByText(`${colour.question} → teal`)).toBeTruthy();
+    await r.user.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(/teal/)).toBeNull();
+  });
+
+  it("a note without her words goes with its chat", async () => {
+    seedBoard([]);
+    const id = tile();
+    const q = asked("p1");
+    await show([q]);
+    act(() => settleInboxQuestions(q.expiresAt));
+    expect(useInboxQuestions.getState().left).toHaveLength(1);
+    act(() => settleInboxQuestions());
+    expect(useInboxQuestions.getState().left).toHaveLength(1);
+    act(() => useTiles.getState().removeTile(id));
+    act(() => settleInboxQuestions());
+    expect(useInboxQuestions.getState().left).toEqual([]);
+  });
+
+  it("says that the chat asks it when the setting was turned off meanwhile", async () => {
+    seedBoard([]);
+    tile();
+    const r = await show([asked("p1")]);
+    await r.user.click(screen.getByRole("radio", { name: "Blue" }));
+    r.tauri.fixture("settings_get", DEFAULT_SETTINGS);
+    waiting = [];
+    await act(() => readInboxQuestions());
+    expect(screen.getByText("The question went back to the chat.", { exact: false, selector: "span" })).toBeTruthy();
+    expect(screen.queryByText(/isn't waiting any more/)).toBeNull();
+    expect(screen.getByText(`${colour.question} → Blue`)).toBeTruthy();
+  });
+
+  it("Answer in the chat works at once on a question that just came, not on one that just moved", async () => {
+    seedBoard([]);
+    tile("p1", "First");
+    tile("p2", "Second");
+    const [a, b] = [asked("p1", [colour], 60_000), asked("p2")];
+    const r = await show([a, b], false);
+    const second = screen.getAllByRole("button", { name: "Answer in the chat" })[1];
+    const moved = vi.spyOn(second, "getBoundingClientRect").mockReturnValue({ top: 340 } as DOMRect);
+    await r.user.click(second);
+    expect(released()).toEqual([]);
+    moved.mockRestore();
+    await r.user.click(screen.getAllByRole("button", { name: "Answer in the chat" })[0]);
+    expect(released()).toEqual([a.id]);
+  });
+
+  it("her own words take as many lines as they need, and Enter sends nothing", async () => {
+    seedBoard([]);
+    tile();
+    const q = asked("p1");
+    const r = await show([q]);
+    const box = screen.getByLabelText(`Another answer: ${colour.question}`);
+    expect(box.tagName).toBe("TEXTAREA");
+    await r.user.type(box, "teal{Enter}or green");
+    expect(answers()).toEqual([]);
+    r.tauri.fixture("inbox_question_answer", () => {
+      waiting = [];
+      return ["teal\nor green"];
+    });
+    await r.user.click(send());
+    expect(answers()[0]).toMatchObject({ answers: [{ choices: [], other: "teal\nor green" }] });
+  });
+
+  it("shows where the keyboard is only to who uses the keyboard", async () => {
+    seedBoard([]);
+    tile();
+    const r = await show([asked("p1", [fruits])]);
+    const group = screen.getByRole("group", { name: /Claude's question/ });
+    await r.user.click(screen.getByRole("checkbox", { name: "Pear" }));
+    await r.user.click(screen.getByRole("button", { name: "Review answers" }));
+    expect(document.activeElement).toBe(group);
+    expect(group.hasAttribute("data-ply-by-pointer")).toBe(true);
+    screen.getByRole("button", { name: "Change" }).focus();
+    await r.user.keyboard("{Enter}");
+    expect(document.activeElement).toBe(group);
+    expect(group.hasAttribute("data-ply-by-pointer")).toBe(false);
   });
 
   it("gives it back to the chat with its button, and opens it", async () => {
@@ -292,7 +394,7 @@ describe("Claude's question, answered in the Inbox", () => {
     pear.focus();
     await r.user.keyboard(" ");
     expect(pear.checked).toBe(true);
-    screen.getByRole("button", { name: "Review your answers" }).focus();
+    screen.getByRole("button", { name: "Review answers" }).focus();
     await r.user.keyboard("{Enter}");
     expect(send()).toBeTruthy();
     act(() => useInboxQuestions.setState({ movedAt: Date.now() }));

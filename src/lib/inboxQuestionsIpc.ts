@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import type { Settings } from "./settingsShape";
 
 // 1.187.0 (`inbox_questions/mod.rs`): Claude's own questions that wait for an
 // answer in the Inbox. The texts come only with the list, never in an event.
@@ -27,6 +28,12 @@ export type GivenAnswer = { choices: number[]; other: string | null };
 /** Reading the list tells the backend that they are shown. */
 export function inboxQuestionsList() {
   return invoke<AskedNow[]>("inbox_questions_list");
+}
+
+/** Whether the person has it on, as the backend holds it now: the window's
+ *  own copy may learn of a change after the questions left. */
+export async function answersInInboxOn(): Promise<boolean> {
+  return (await invoke<Settings | null>("settings_get"))?.behavior?.answerQuestionsInInbox !== false;
 }
 
 /** Resolves with what Claude got, one text a question. */
