@@ -118,7 +118,7 @@ import { builderSessionGone } from "../lib/needsYou";
 import { cardIdOfSessionKey, noChecksSetUp } from "../lib/buildBoth";
 import { builderSessionScreens, type BuilderSessionScreen } from "../lib/builderScreensIpc";
 import { readBuilderScreen } from "../lib/builderScreenState";
-import { builderVerdictCopied } from "../lib/undeliveredIpc";
+import { builderVerdictCopied, builderVerdictTyping } from "../lib/undeliveredIpc";
 import { workSavedToastWords } from "../lib/finishAndCheck";
 import type { ShipMode } from "../lib/shipVia";
 import {
@@ -167,6 +167,10 @@ export interface BuilderRuntime {
   /** CL-11: the last scan found the CLI asking for a decision (an approval):
    *  asking you at once (`deriveTileAttention`). */
   questionInView?: boolean;
+  /** 1.187.0: its Claude's own question waits in the Inbox since then
+   *  (`store/inboxQuestions.ts`): it asks, whatever its screen draws. In
+   *  memory. */
+  askedInInboxAt?: number;
   /** U25: the question on screen when Ship stopped waiting for the draft, for
    *  as long as it stays there and no fix is sent. In memory. */
   draftQuestion?: boolean;
@@ -327,6 +331,8 @@ interface BuilderStore {
     /** 1.174.5: the input row holds text; null when the screen can't say. */
     draft?: boolean | null,
   ) => void;
+  /** The PTYs whose question waits in the Inbox, and since when. */
+  markAskedInInbox: (at: ReadonlyMap<string, number>) => void;
   /** Deliver now if the session is at its prompt, else hold it. */
   inject: (cardId: string, text: string) => void;
   /** SL-5: write `text` into the card's session now if it is at its
@@ -1417,11 +1423,13 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
     set((s) => ({ sentAt: { ...s.sentAt, [cardId]: now } }));
   },
   trustAsking: {},
-  setTrustAsking: (next) => {
+  setTrustAsking: (read) => {
+    const next = beforeItsQuestion(read, get().byCard);
     if (!sameTrustAsking(get().trustAsking, next)) set({ trustAsking: next });
   },
   sessionBlocks: {},
-  setSessionBlocks: (next) => {
+  setSessionBlocks: (read) => {
+    const next = beforeItsQuestion(read, get().byCard);
     if (!sameSessionBlocks(get().sessionBlocks, next)) set({ sessionBlocks: next });
   },
   errorByCard: {},
@@ -1541,12 +1549,32 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
       return { byCard: { ...s.byCard, [cardId]: next } };
     }),
 
+  markAskedInInbox: (at) =>
+    set((s) => {
+      const byCard = { ...s.byCard };
+      let changed = false;
+      for (const [key, rt] of Object.entries(s.byCard)) {
+        const asked = at.get(rt.ptyId);
+        if (rt.askedInInboxAt === asked) continue;
+        changed = true;
+        // Given back or answered: the next scan says what is on screen.
+        byCard[key] = { ...rt, askedInInboxAt: asked, ...(asked != null ? { questionInView: true, turnIdle: false, promptBoxIdle: false } : {}) };
+      }
+      if (!changed) return s;
+      return { byCard, trustAsking: beforeItsQuestion(s.trustAsking, byCard), sessionBlocks: beforeItsQuestion(s.sessionBlocks, byCard) };
+    }),
+
   noteResize: (cardId) => {
     resizedAtByCard.set(cardId, Date.now());
   },
 
   markPromptBox: (cardId, idle, turnIdle = false, questionInView = false, settled = false, escaped = false, overlayOpen = false, turnRunning = false, interrupted = false, draft = false) => {
     promptScanAt.set(cardId, Date.now());
+    if (get().byCard[cardId]?.askedInInboxAt != null) {
+      idle = false;
+      turnIdle = false;
+      questionInView = true;
+    }
     if (turnRunning) {
       // Whatever a Resume may say ends here, on a remount too.
       resumedByCard.delete(cardId);
@@ -2460,6 +2488,14 @@ export async function deliverSelfCheck(cardId: string): Promise<boolean> {
   }
 }
 
+/** 1.187.0: a trust question or a limit still on the screen of a session
+ *  whose own question waits in the Inbox is older than it: not a mark. */
+function beforeItsQuestion<T extends object>(marks: T, byCard: Record<string, BuilderRuntime>): T {
+  const old = Object.keys(marks).filter((key) => byCard[key]?.askedInInboxAt != null && !(marks as TrustAsking)[key].intake);
+  if (old.length === 0) return marks;
+  return Object.fromEntries(Object.entries(marks).filter(([key]) => !old.includes(key))) as T;
+}
+
 /** Cards whose live terminal (`BuilderSession`) is attached now. Only its
  *  scans deliver or complete a self-check; unobserved, the check waits for
  *  Skip or the timeout (GH #111, the owner's conservative rule). */
@@ -2602,7 +2638,13 @@ function verdictDeps(workspaceId: string, cardId: string): VerdictDeliveryDeps {
     // write recorded against the other would look, once the card caught
     // up, like a session that already had a verdict it never got.
     session: () => sessionForMessage(workspaceId, cardId),
-    write: (ptyId, text) => writePaste(ptyId, text),
+    write: writePaste,
+    typing: async (at, on) => {
+      await builderVerdictTyping(workspaceId, cardId, at, on);
+      // The board isn't read again, unless it was read while the mark was on.
+      const shown = cardInWorkspace(useKanban.getState().byWorkspace, workspaceId, cardId)?.builder?.undeliveredVerdict;
+      if (!on && shown?.tried) await useKanban.getState().loadFromDisk(workspaceId, true);
+    },
     ready: (ptyId) => sessionTakesMessage(cardId, ptyId),
     unsent: () => {
       const copied = useBuilder.getState().verdictDelivery[cardId]?.state === "copied";

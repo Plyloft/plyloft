@@ -67,6 +67,7 @@ mod history_search;
 mod inbox;
 mod inbox_eligibility;
 mod inbox_gui_proof;
+mod inbox_questions;
 #[cfg(test)]
 mod inbox_eligibility_ipc_tests;
 mod instruction_files;
@@ -159,6 +160,9 @@ mod log_retention;
 mod mcp_launch;
 mod memory;
 mod machine_cpu;
+mod machine_load;
+mod process_load;
+mod process_table;
 mod memory_facts;
 mod migrate;
 mod my_library;
@@ -350,6 +354,7 @@ fn run_exit_cleanup(app_handle: &tauri::AppHandle, why: &str) {
     // page; that is no freeze, so the watchdog stops probing first.
     // `watchdog::stop()` still ends its thread last.
     watchdog::quitting();
+    machine_load::stop();
     log::info!("exit: {why}; stopping every child process");
     // Before any step below ends a chat: closing one drops its saved links,
     // quitting must not.
@@ -1342,6 +1347,16 @@ pub fn run() {
             ai_accounts::init(&config_dir);
             // Which chats Connect had linked, offered again, never applied.
             app.state::<pty::PtyRegistry>().connect.open_teams(&config_dir);
+            // Claude's own questions in the Inbox, only while the setting is on.
+            {
+                let (settings, window) = (app.handle().clone(), app.handle().clone());
+                app.state::<pty::PtyRegistry>().inbox_questions.wire(
+                    move || settings.try_state::<settings::SettingsStore>().is_some_and(|s| s.answer_questions_in_inbox()),
+                    move || {
+                        let _ = window.emit(inbox_questions::CHANGED, ());
+                    },
+                );
+            }
             // A card's chat: its sessions, killed on quit (`run_exit_cleanup`)
             // and when their card is deleted; idle ones suspended.
             {
@@ -2154,6 +2169,7 @@ pub fn run() {
             // H1 (1.173.0): the window's heartbeat and the main thread are
             // watched; the previous run's marker is read off this thread.
             watchdog::start(app.handle());
+            machine_load::start(app.handle());
 
             log::info!("startup: setup took {} ms", setup_started.elapsed().as_millis());
             Ok(())
@@ -2308,7 +2324,13 @@ pub fn run() {
             chat::chat_attachment_remove,
             compare::compare_tile_answer,
             connect::connect_control,
+            inbox_questions::inbox_questions_list,
+            inbox_questions::inbox_question_answer,
+            inbox_questions::inbox_question_release,
+            inbox_questions::inbox_questions_without_effect,
             connect::facts::connect_team_facts,
+            connect::waking::connect_wake_next,
+            connect::waking::connect_wake,
             connect::proposals::connect_cards_create,
             compare::compare_prepare_paste,
             plan_exchange::plan_exchange_start,
@@ -2418,6 +2440,7 @@ pub fn run() {
             watchdog::watchdog_beat,
             watchdog::watchdog_status,
             watchdog::machine_cpu_percent,
+            machine_load::machine_load,
             check_queue::check_queue_status,
             check_queue::check_start_anyway,
             program_folders::program_folders_check,
@@ -2793,7 +2816,9 @@ pub fn run() {
             commands::builder_verdict_delivered,
             undelivered_checks::builder_checks_delivered,
             undelivered_checks::builder_checks_typing,
+            undelivered_checks::builder_verdict_typing,
             undelivered_checks::builder_verdict_copied,
+            undelivered_checks::builder_verdict_discarded,
             settings_recovery::settings_recovered,
             held_messages::held_messages_load,
             held_messages::held_messages_save,

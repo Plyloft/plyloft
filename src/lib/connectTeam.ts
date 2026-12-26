@@ -1,5 +1,5 @@
 import type { ClaudeChatReadiness } from "./claudeChatReadiness";
-import type { ChatState, ConnectState, Edge, Item, Peer, Proposal } from "./connectIpc";
+import type { ChatState, ConnectState, Edge, Item, Peer, Proposal, TeamOffer } from "./connectIpc";
 import { isWindows } from "./platform";
 import { tileHeaderStatusFor } from "./tileHeaderStatus";
 import { idleWarning, STARTING_MS } from "./tileStatusLine";
@@ -44,6 +44,22 @@ export const proposes = (p: Proposal) => {
   const made = p.cards.filter((c) => c.created).length;
   return `Proposes ${p.cards.length} ${p.cards.length === 1 ? "card" : "cards"}${made ? `, ${made} created` : ""}`;
 };
+
+type Named = { id: string; name: string; account?: string; sessionNumber?: number | null };
+
+/** The chats of the links from last time, each by one name wherever it is
+ *  listed. Two with nothing to tell them apart are numbered. */
+export const offeredNames = (team: Pick<TeamOffer, "chats">, nodes: readonly Named[]) => team.chats.map((chat, i) => {
+  const node = nodes.find((n) => n.id === chat.id);
+  if (node) return `${node.sessionNumber == null ? "" : `#${node.sessionNumber} `}${[node.name, node.account].filter(Boolean).join(" · ")}`;
+  if (chat.name) return chat.name;
+  const alike = team.chats.filter((c) => !c.name && !nodes.some((n) => n.id === c.id) && c.provider === chat.provider);
+  return alike.length > 1 ? `${chat.provider} chat ${team.chats.slice(0, i + 1).filter((c) => alike.includes(c)).length}` : `${chat.provider} chat`;
+});
+
+/** Its chat by name, also when that chat isn't here. */
+export const proposer = (p: Pick<Proposal, "from" | "who">, name: (id: string) => string) =>
+  p.who ? p.who.name ?? `${p.who.provider} chat` : name(p.from);
 
 /** Whether Connect's panel has its Team tab. */
 export const teamShown = (state: ConnectState) => !isWindows() && !state.paused && orchestrators(state).length > 0;

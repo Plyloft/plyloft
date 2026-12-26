@@ -3,6 +3,10 @@ import { OrchestratorSection } from "./Orchestrator";
 import { TaskFactLines, TeamView } from "./Team";
 import { CLOSED_CHAT, openProposals, teamShown } from "../../lib/connectTeam";
 import { reported, unreadReports, useConnectReports } from "../../store/connectReports";
+import { listeningWords, type TeamListening } from "../../lib/connectListening";
+import type { NotStarted } from "./Listening";
+import type { WakeHeld } from "./Waking";
+import { NextStep, type ReviewStart } from "./NextStep";
 import { RuleEditor, WorkDetails, describeRule, validRules } from "./Prerequisites";
 import { Icon } from "../ux/Icon";
 import { linkPaused, type ConnectAction, type ConnectState } from "../../lib/connectIpc";
@@ -38,6 +42,9 @@ type Props = {
   act: (action: ConnectAction) => Promise<boolean>;
   busy: boolean;
   onReview?: (proposal: string) => void;
+  listening?: TeamListening;
+  onListen?: () => Promise<NotStarted>;
+  wakeHeld?: WakeHeld[];
 };
 
 function name(nodes: GraphNode[], id: string) {
@@ -136,9 +143,9 @@ function CodexListening({ peer, state, nodes, busy, act, now = Date.now(), onFoc
 function PairTitle({ nodes, edge }: { nodes: GraphNode[]; edge: Pair & { both?: boolean } }) {
   return (
     <span className="ux-connect-pair-title">
-      <span>{name(nodes, edge.from)}</span>
+      <span title={name(nodes, edge.from)}>{name(nodes, edge.from)}</span>
       <span aria-label={edge.both ? "Both directions" : "To"}>{edge.both ? "↔" : "→"}</span>
-      <span>{name(nodes, edge.to)}</span>
+      <span title={name(nodes, edge.to)}>{name(nodes, edge.to)}</span>
     </span>
   );
 }
@@ -578,10 +585,12 @@ function Compose({
   selected,
   act,
   busy,
-}: Pick<Props, "state" | "nodes" | "selected" | "act" | "busy">) {
+  start,
+  onSent,
+}: Pick<Props, "state" | "nodes" | "selected" | "act" | "busy"> & { start?: ReviewStart; onSent?: () => void }) {
   const id = useId();
   const blank = () => ({ from: selected || "", to: [] as string[], ask: false, text: "", revision: "" });
-  const [form, setForm] = useState(blank);
+  const [form, setForm] = useState<ReturnType<typeof blank>>(() => start ?? blank());
   const { from, to, ask, text, revision } = form;
   function edit(change: Partial<typeof form>) {
     setForm((current) => ({ ...current, ...change }));
@@ -618,6 +627,7 @@ function Compose({
         if (await act({ op: "post", from, to, text: text.trim(), revision: ask ? revision.trim() : "", ask })) {
           // Only reset the submitted draft if it is still the one on screen.
           setForm((current) => current === form ? blank() : current);
+          onSent?.();
         }
       }}
     >
@@ -833,7 +843,8 @@ function ItemCard({
   act,
   onFocus,
   now = Date.now(),
-}: Pick<Props, "state" | "nodes" | "busy" | "act" | "onFocus" | "now" | "reveal"> & {
+  ws,
+}: Pick<Props, "ws" | "state" | "nodes" | "busy" | "act" | "onFocus" | "now" | "reveal"> & {
   item: Item;
   detail?: boolean;
   openDecision?: () => void;
@@ -941,9 +952,9 @@ function ItemCard({
         </span>
       </div>
       <strong className="ux-connect-pair-title">
-        <span>{name(nodes, item.from)}</span>
+        <span title={name(nodes, item.from)}>{name(nodes, item.from)}</span>
         <Icon name="opens" size="sm" label="To" />
-        <span>{item.to.map((id) => name(nodes, id)).join(", ")}</span>
+        <span title={item.to.map((id) => name(nodes, id)).join(", ")}>{item.to.map((id) => name(nodes, id)).join(", ")}</span>
       </strong>
       {item.topic && item.topic !== item.text && (
         <p className="ux-connect-panel-hint">Topic · {item.topic}</p>
@@ -961,6 +972,10 @@ function ItemCard({
       )}
       <WorkDetails item={item} />
       {item.facts && <TaskFactLines facts={item.facts} ended name={(id) => name(nodes, id)} />}
+      {task && item.status === "completed" && (
+        <NextStep ws={ws} state={state} item={item} review={(start, close) =>
+          <Compose state={state} nodes={nodes} selected={start.from} act={act} busy={busy} start={start} onSent={close} />} />
+      )}
       {pending && item.to.map((id) => !item.received.includes(id) && item.notices?.[id] &&
         !item.reviews.some((r) => r.by === id) && (
         <p key={id} className="ux-connect-panel-hint">
@@ -1205,10 +1220,12 @@ export function ConnectPanel(props: Props) {
   const hasTeam = teamShown(state);
   if (view === "team" && !hasTeam) setView("links");
   const unread = useConnectReports((s) => unreadReports(state.items, state.nodes, s.seen).length);
+  const quiet = props.listening ? listeningWords(props.listening) : "";
   const proposed = openProposals(state).length;
   const teamWaits = [
     proposed && `${proposed} ${proposed === 1 ? "proposal" : "proposals"}`,
     unread && `${unread} ${unread === 1 ? "report" : "reports"}`,
+    quiet,
   ].filter(Boolean);
   // A report opened from the team is read, and shown where it is kept.
   const [opened, setOpened] = useState<{ request: string } | null>(null);
@@ -1302,7 +1319,7 @@ export function ConnectPanel(props: Props) {
         </CBtn>
         {hasTeam && (
           <CBtn active={view === "team"} aria-pressed={view === "team"} onClick={() => setView("team")}>
-            Team {teamWaits.length > 0 && <span data-pending aria-label={teamWaits.join(", ")}>{unread + proposed}</span>}
+            Team {teamWaits.length > 0 && <span data-pending aria-label={teamWaits.join(", ")}>{unread + proposed + (quiet ? 1 : 0)}</span>}
           </CBtn>
         )}
       </div>
@@ -1318,7 +1335,8 @@ export function ConnectPanel(props: Props) {
           )}
           {view === "team" ? (
             <TeamView ws={props.ws} shown={props.shown} state={state} nodes={nodes} now={props.now ?? Date.now()}
-              onFocus={props.onFocus} onOpen={openExchange} onReview={props.onReview} />
+              onFocus={props.onFocus} onOpen={openExchange} onReview={props.onReview} listening={props.listening} onListen={props.onListen}
+              act={props.act} busy={props.busy} wakeHeld={props.wakeHeld} />
           ) : view === "links" ? (
             <>
               {nodes.length < 2 && (

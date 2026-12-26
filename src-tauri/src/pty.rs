@@ -626,6 +626,8 @@ fn await_stream_drained(drained_rx: &std::sync::mpsc::Receiver<()>) {
 #[derive(Default)]
 pub struct PtyRegistry {
     pub(crate) connect: crate::connect::Hub,
+    /// 1.187.0: Claude's own questions waiting for an answer in the Inbox.
+    pub(crate) inbox_questions: crate::inbox_questions::Hub,
     #[cfg(target_os = "macos")]
     pub(crate) compatibility: crate::connect::compatibility::Proofs,
     /// Shared with a collected session's wait ([`CollectRun`]), which may
@@ -817,6 +819,8 @@ fn signal_session(sid: i32, members: &HashMap<i32, Vec<i32>>, signal: libc::c_in
 /// the session itself (`setsid`: tmux, screen, a CLI's own daemon).
 #[cfg(unix)]
 fn end_sessions(units: &[EndingSession], grace: Duration) {
+    #[cfg(test)]
+    tests::GRACES.lock().extend(units.iter().map(|u| (u.sid, grace)));
     let mut sids: Vec<i32> = units.iter().map(|u| u.sid).collect();
     sids.sort_unstable();
     sids.dedup();
@@ -1493,6 +1497,7 @@ impl PtyRegistry {
         if self.sessions.lock().contains_key(&id) {
             return Err(crate::pty_tile_id::PTY_ID_IN_USE.into());
         }
+        let (args, mut asks) = self.with_inbox_questions(&id, cmd, args, &intent);
         if try_target.is_some() && intent.execution_kind != crate::coordination::ExecutionKind::ShellTile {
             return Err("a Try session is a shell tile".into());
         }
@@ -1657,6 +1662,9 @@ impl PtyRegistry {
         if let Some(binding) = connect.as_mut() {
             binding.start(process_id);
         }
+        if let Some(asks) = asks.as_mut() {
+            asks.start(process_id);
+        }
         self.note_account(&id, account.as_deref(), claude_cwd, &reaped);
         if let Some(dir) = shell_tile_cwd {
             self.shell_tile_cwds.lock().insert(id.clone(), dir);
@@ -1699,6 +1707,7 @@ impl PtyRegistry {
                 // From here the pid is no longer the child's to signal.
                 reaped.store(true, Ordering::SeqCst);
                 drop(connect);
+                drop(asks);
                 // #378 (P3-b): a tile whose process ended keeps no folder busy.
                 tile_cwds.lock().remove(&id);
                 try_sessions.lock().remove(&id);
@@ -1764,25 +1773,45 @@ impl PtyRegistry {
             let session = guard.get(id).ok_or(PTY_GONE)?;
             (session.writer.input(), session.activity.clone())
         };
-        if automatic_rename && !self.connect.prepare_input(id, false, true) {
+        if automatic_rename && !self.connect.may_rename(id) {
             return Err("connect-rename-deferred".into());
         }
-        let submit = data.contains(&b'\r') || data.contains(&b'\n') || data.contains(&3);
+        let enter = crate::connect::Enter::of(&data);
         input.push(data, kind, written_hook(id, activity), done).map_err(|e| match e.as_str() {
             PTY_BUSY if automatic_rename => "connect-rename-deferred".into(),
             _ => e,
         })?;
         // Only what was accepted is a submission.
-        if submit {
-            self.connect.submitted(id);
+        if let Some(enter) = enter {
+            self.connect.sent(id, enter);
         }
         Ok(())
+    }
+
+    /// Connect's own sentence to a chat of a team. Called under Connect's
+    /// lock, so it only queues, and Connect notes the Enter itself. Refused
+    /// like [`Self::write`] while anything typed there isn't drawn yet.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn queue_wake(&self, id: &str, data: Vec<u8>) -> Result<(), String> {
+        let (input, activity) = {
+            let guard = self.sessions.lock();
+            let session = guard.get(id).ok_or(PTY_GONE)?;
+            (session.writer.input(), session.activity.clone())
+        };
+        input.push(data, InputKind::Own, written_hook(id, activity), Box::new(|_| {}))
     }
 
     /// Terminals block P2: the PTY child's process id (a Claude tile's Claude,
     /// for its `/clear` follow-up).
     pub fn process_id(&self, id: &str) -> Option<u32> {
         self.sessions.lock().get(id).and_then(|s| s.process_id)
+    }
+
+    /// 1.187.0: each running session's id and its child's pid (`machine_load`).
+    pub(crate) fn running_roots(&self) -> Vec<(String, u32)> {
+        let guard = self.sessions.lock();
+        let runs = guard.iter().filter(|(_, s)| !s.reaped.load(Ordering::SeqCst));
+        runs.filter_map(|(id, s)| Some((id.clone(), s.process_id?))).collect()
     }
 
     /// 1.181.0 (Windows walk): every process of session `id` ([`tile_pids_of`]);
@@ -1948,7 +1977,20 @@ impl PtyRegistry {
     }
 
     /// Ends a session no longer (or never) in the registry, without waiting.
-    fn end_whole(&self, #[cfg_attr(unix, allow(unused_mut))] mut session: PtySession) {
+    fn end_whole(&self, session: PtySession) {
+        #[cfg(unix)]
+        self.end_whole_within(session, CLOSE_GRACE);
+        #[cfg(not(unix))]
+        self.end_whole_within(session, Duration::ZERO);
+    }
+
+    /// [`Self::end_whole`] with its grace given (Unix; a Windows Job Object
+    /// ends at once).
+    fn end_whole_within(
+        &self,
+        #[cfg_attr(unix, allow(unused_mut))] mut session: PtySession,
+        #[cfg_attr(not(unix), allow(unused_variables))] grace: Duration,
+    ) {
         session.drop_input();
         // Unix: the session is ended whole (`end_sessions`, with
         // `CLOSE_GRACE`) on a thread of its own — the close never waits for
@@ -1960,7 +2002,7 @@ impl PtyRegistry {
             self.ending.lock().push(unit.clone());
             let ending = Arc::clone(&self.ending);
             thread::spawn(move || {
-                end_sessions(&[unit], CLOSE_GRACE);
+                end_sessions(&[unit], grace);
                 ending.lock().retain(|s| s.sid != sid);
             });
         }
@@ -2220,6 +2262,21 @@ impl PtyRegistry {
         self.closed.load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// 1.187.0: Claude's settings for this session with the hook that hands
+    /// its questions to the Inbox, only while the setting is on; `args`
+    /// unchanged otherwise (`inbox_questions`).
+    fn with_inbox_questions(
+        &self,
+        id: &str,
+        cmd: &str,
+        mut args: Vec<String>,
+        intent: &crate::coordination::SpawnIntent,
+    ) -> (Vec<String>, Option<crate::inbox_questions::Launch>) {
+        let version = shell_env::get().claude_version.clone();
+        let asks = crate::inbox_questions::Launch::prepare(&self.inbox_questions, id, cmd, intent, version.as_deref(), &mut args);
+        (args, asks)
+    }
+
     /// Quit only (the exit cleanup: `RunEvent::ExitRequested` or `Exit`): kills every session and closes
     /// the registry for good — every later spawn fails. Never call it to
     /// stop sessions while Ply keeps running; use `kill` per session.
@@ -2227,6 +2284,7 @@ impl PtyRegistry {
         // Spawns under way register first; later ones see `closed`.
         let _spawning = self.spawn_gate.write();
         self.connect.shutdown();
+        self.inbox_questions.shutdown();
         #[cfg(target_os = "macos")]
         self.compatibility.shutdown();
         let mut guard = self.sessions.lock();
@@ -2371,6 +2429,8 @@ impl PtyRegistry {
         // settings; and the folder a Put back looks for live sessions in.
         let args = crate::claude_theme::account_session_args(cmd, args, &intent);
         let claude_cwd = claude_session_cwd(&intent, cwd.as_deref().map(std::path::PathBuf::from));
+        let id = Uuid::new_v4().to_string();
+        let (args, mut asks) = self.with_inbox_questions(&id, cmd, args, &intent);
         // 1.180.1: see spawn_tile.
         let _starting = self.share_ahead(&intent, claude_cwd.as_deref(), Some(&app));
         let pty_system = pty_system();
@@ -2406,7 +2466,6 @@ impl PtyRegistry {
         let managed: Vec<(String, String)> = injection.env.iter().cloned().chain(account_vars).collect();
         session_env(&mut command, &env.path, true, &ports, &managed);
 
-        let id = Uuid::new_v4().to_string();
         let mut reservation = self.begin_coordination(intent)?;
         // GH #124: held from before the child exists until it is
         // registered, so `kill_all` either waits for it and kills it, or it
@@ -2473,6 +2532,9 @@ impl PtyRegistry {
             Self::fail_coordination(&mut reservation, &error);
             return Err(error);
         }
+        if let Some(asks) = asks.as_mut() {
+            asks.start(process_id);
+        }
         self.note_account(&id, account.as_deref(), claude_cwd, &reaped);
         drop(spawning);
         let tracking = match reservation.take() {
@@ -2505,6 +2567,7 @@ impl PtyRegistry {
                 let exit = child.wait();
                 // From here the pid is no longer the child's to signal.
                 reaped.store(true, Ordering::SeqCst);
+                drop(asks);
                 let code = exit.ok().map(|s| s.exit_code() as i32);
                 await_stream_drained(&drained_rx);
                 drop(codex_home);
@@ -3948,9 +4011,25 @@ mod tests {
         }
     }
 
-    /// Generous: the full gate runs many tests at once.
+    /// The quit gives up sooner than a tile's close.
     #[cfg(unix)]
-    const SLACK: Duration = Duration::from_millis(2500);
+    const _: () = assert!(QUIT_GRACE.as_millis() < CLOSE_GRACE.as_millis());
+
+    /// What these sessions would last if the quit didn't end them: the tests
+    /// below say that the quit did, never how fast this Mac was. A bound of
+    /// `QUIT_GRACE` plus some slack measured the machine: the wait is made of
+    /// short sleeps, and a Mac short of memory stops a process for seconds.
+    #[cfg(unix)]
+    const LEFT_ALONE: Duration = Duration::from_secs(60);
+
+    /// The grace each session was ended with. A clock can't tell the quit's
+    /// from a close's on a Mac that stops for seconds; this can.
+    #[cfg(unix)]
+    pub(super) static GRACES: Mutex<Vec<(i32, Duration)>> = Mutex::new(Vec::new());
+    #[cfg(unix)]
+    fn graces_of(sid: i32) -> Vec<Duration> {
+        GRACES.lock().iter().filter(|(s, _)| *s == sid).map(|(_, g)| *g).collect()
+    }
 
     /// The B walk's ⌘Q: a child that ignores SIGHUP and SIGTERM (as a CLI
     /// still saving its session behaves, for a while) is gone when the quit's
@@ -3963,7 +4042,8 @@ mod tests {
         thread::sleep(Duration::from_millis(300));
         let started = Instant::now();
         registry.kill_all();
-        assert!(started.elapsed() <= QUIT_GRACE + SLACK, "the quit waited {:?}", started.elapsed());
+        assert!(started.elapsed() < LEFT_ALONE / 2, "the quit waited {:?}", started.elapsed());
+        assert_eq!(graces_of(sid), [QUIT_GRACE], "the quit's own grace, not a close's");
         assert!(!left_of(sid, &mut child), "the session outlived the quit");
     }
 
@@ -3990,12 +4070,17 @@ mod tests {
     #[test]
     fn a_session_closed_just_before_the_quit_is_ended_by_it() {
         let registry = PtyRegistry::default();
-        let (mut child, sid) = stubborn(&registry, "closing", "trap '' HUP TERM; /bin/sleep 60");
+        let (mut child, sid) = stubborn(&registry, "closing", "trap '' HUP TERM; /bin/sleep 600");
         thread::sleep(Duration::from_millis(300));
-        registry.kill("closing").unwrap();
+        // A close with all the time in the world: if the session is gone, it
+        // was the quit.
+        let session = registry.sessions.lock().remove("closing").unwrap();
+        registry.end_whole_within(session, LEFT_ALONE * 4);
+        assert!(registry.ending.lock().iter().any(|s| s.sid == sid), "a close under way is listed");
         let started = Instant::now();
         registry.kill_all();
-        assert!(started.elapsed() <= QUIT_GRACE + SLACK);
+        assert!(started.elapsed() < LEFT_ALONE, "the quit waited {:?}", started.elapsed());
+        assert!(graces_of(sid).contains(&QUIT_GRACE), "the quit's own grace: {:?}", graces_of(sid));
         assert!(!left_of(sid, &mut child), "the closing session outlived the quit");
     }
 

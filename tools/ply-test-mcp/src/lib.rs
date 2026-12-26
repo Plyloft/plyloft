@@ -11,6 +11,7 @@
 //! tooling; never bundled.
 
 pub mod dev_plan;
+pub mod identity;
 pub mod readers;
 pub mod server;
 pub mod sock;
@@ -144,7 +145,7 @@ pub fn tools_list() -> Value {
             json!({"target": target.clone(), "sign_in": {"type": "boolean"}}), &[], false),
         tool("app_quit", "Quit Plyloft Test and check that no child process outlived it. via: bridge (default), cmd+q (a real Cmd-Q; Ctrl+Shift+Q on Windows), menu (the app menu's Quit; Mac only). seconds = until the app exited, cleanupSeconds = with the wait for its children. On Windows, msedgewebview2.exe children get 30 s from the app's exit (others 10 s) and are listed in webviewLingering with lingeredSeconds; they are orphans only if still running after the grace. The installed Plyloft and its descendants are never orphans (installedLeftOut lists them when a stale parent pid put them in the tree; installedUnread says why they could not be told apart). On Windows, notChildren lists the links refused because the listed parent started after its child, with stillRunning: normally a stranger with a reused pid, but a clock stepped back looks the same, so read it before calling a quit clean.",
             json!({"via": {"type": "string", "enum": ["bridge", "cmd+q", "menu"]}}), &[], false),
-        tool("app_dev_team_plan", "During a walk: give this instance a Team plan on test-owner/plyloft-test-team, with the dev key. On the Mac, role and login are the instance's. With target windows the VM's one test profile plays either: role is required, login defaults to that role's test account (test-owner, test-user), another login needs its sub; the key stays on the Mac and only the token reaches the VM. Lasts 30 days on that profile; reaches no server. Dev builds only; needs a run past the Sign-in screen.",
+        tool("app_dev_team_plan", "During a walk: give this instance a Team plan on the test team's repository, with the dev key. On the Mac, role and login are the instance's. With target windows the VM's one test profile plays either: role is required, login defaults to that role's test account, another login needs its sub; the key stays on the Mac and only the token reaches the VM. Lasts 30 days on that profile; reaches no server. Dev builds only; needs a run past the Sign-in screen.",
             json!({"role": {"type": "string", "enum": ["owner", "member"], "description": "target windows only"},
                    "login": {"type": "string", "description": "target windows only"},
                    "sub": {"type": "string", "description": "target windows only: the account's number, for a login other than the two test accounts"}}), &[], false),
@@ -153,8 +154,8 @@ pub fn tools_list() -> Value {
             json!({"secs": {"type": "integer"}}), &["secs"], false),
         tool("app_freeze", "H1 watchdog walks: freeze on purpose and return at once. what: window (the page's script busy for secs, like a stuck WebKit content process: the heartbeat stops) | main (the app's main thread asleep for secs). secs 1-150. Then read the log (app_state kind log) for the watchdog's lines. Dev builds only.",
             json!({"what": {"type": "string", "enum": ["window", "main"]}, "secs": {"type": "integer"}}), &["what", "secs"], false),
-        tool("app_perf", "Load walks: action start times the app's main thread and the page's script; stop answers their delays in ms since start (main, js: p50, p95, max; frames: time between frames; visible: false means the window was covered and the page's numbers don't count); lines checks that every numbered line printed by scripts/perf/lines.mjs reached its terminal in order (ok only when there are exactly `expected` runs, required for lines, each whole from line 1; and per run: first, last, missing, outOfOrder, ended). Dev builds only.",
-            json!({"action": {"type": "string", "enum": ["start", "stop", "lines"]}, "expected": {"type": "integer", "description": "lines only: how many generators were started"}}), &["action"], false),
+        tool("app_perf", "Load walks: action start times the app's main thread and the page's script; stop answers their delays in ms since start (main, js: p50, p95, max; frames: time between frames; visible: false means the window was covered and the page's numbers don't count); lines checks that every numbered line printed by scripts/perf/lines.mjs reached its terminal in order (ok only when there are exactly `expected` runs, required for lines, each whole from line 1; and per run: first, last, missing, outOfOrder, ended); load answers what each session makes the computer do (load: cores, busyCores, busy, says, heaviest, plyloft, unplaced, and per session cores, memoryBytes and the names of its heaviest programs) and what reading it costs Plyloft (cost). Dev builds only.",
+            json!({"action": {"type": "string", "enum": ["start", "stop", "lines", "load"]}, "expected": {"type": "integer", "description": "lines only: how many generators were started"}}), &["action"], false),
         tool("builder_inject_block", "UX P-F walks: make the session-block scan report a block for a card's live Builder session (lane a/b for Build with both), so the card, Board and Inbox words can be read without a real usage limit. kind: usageLimit | bypass | trust | none (clears). resetsAt only with usageLimit (as Claude would write it, e.g. 3pm). It sets the detector's result, not the terminal's bytes: say the limit was simulated. Dev builds only; lasts until cleared or the app quits.",
             json!({"card": {"type": "string"}, "lane": {"type": "string", "enum": ["a", "b"]},
                    "kind": {"type": "string", "enum": ["usageLimit", "bypass", "trust", "none"]},
@@ -192,7 +193,7 @@ pub fn tools_list() -> Value {
         tool("native_press", "Press a native control by its ax id from native_snapshot.", json!({"ax": {"type": "integer"}}), &["ax"], false),
         tool("native_menu", "Choose a menu item by its path of titles, e.g. [\"Plyloft Test\", \"Settings…\"].",
             json!({"path": {"type": "array", "items": {"type": "string"}}}), &["path"], false),
-        tool("gh_read", "Read-only GitHub queries: pull requests, runs, branches, issues (issue_list; issue_list_open, the open ones with their authors; issue_view with assignees, labels and comments) sandbox_definition (.atelier/workspace.json), sandbox_collaborators and sandbox_invitations on test-owner/plyloft-ci-sandbox; team_manifest (team.json), team_collaborators and team_invitations of test-owner/plyloft-test-team; team_no_such_user, one fixed login a team walk needs GitHub not to know (its 404 is the answer).",
+        tool("gh_read", "Read-only GitHub queries: pull requests, runs, branches, issues (issue_list; issue_list_open, the open ones with their authors; issue_view with assignees, labels and comments) sandbox_definition (.atelier/workspace.json), sandbox_collaborators and sandbox_invitations on the walks' sandbox repository (plyloft-ci-sandbox); team_manifest (team.json), team_collaborators and team_invitations of the test team's (plyloft-test-team); team_no_such_user, one fixed login a team walk needs GitHub not to know (its 404 is the answer).",
             json!({"query": {"type": "string", "enum": ["pr_list", "pr_view", "pr_checks", "pr_comments", "pr_reviews", "runs", "branches", "issue_list", "issue_list_open", "issue_view", "sandbox_definition", "sandbox_collaborators", "sandbox_invitations", "team_manifest", "team_collaborators", "team_invitations", "team_no_such_user"]},
                    "number": {"type": "integer"}}), &["query"], true),
         tool("gh_accept_invitation", "Team walks only, during a walk: the member accepts its pending invitation to one fixed repository (sandbox = plyloft-ci-sandbox, team = plyloft-test-team). The only write to GitHub outside the app. Says accepted false when nothing is pending.",
@@ -226,6 +227,7 @@ mod tests {
 
     fn server_on(dir: &std::path::Path, target: server::Target, prlctl: &str) -> Server {
         Server::new(Config {
+            who: identity::sample::identity(),
             root: dir.join("root"),
             member_root: dir.join("member-root"),
             member_env: dir.join("member-env"),
@@ -1026,7 +1028,7 @@ mod tests {
     }
 
     fn plan_loaded() -> String {
-        ok(json!({"login": "test-user", "plan": "team", "teamRepo": readers::TEAM_REPO, "teamRole": "member", "exp": 5}))
+        ok(json!({"login": "test-user", "plan": "team", "teamRepo": identity::sample::TEAM_REPO, "teamRole": "member", "exp": 5}))
     }
 
     fn vm_log(dir: &std::path::Path) -> String {
@@ -1056,10 +1058,10 @@ mod tests {
         let log = vm_log(dir.path());
         let payload = sent_payload(&log);
         assert_eq!(payload["teamRole"], "member");
-        assert_eq!(payload["login"], readers::MEMBER_LOGIN);
+        assert_eq!(payload["login"], identity::sample::MEMBER_LOGIN);
         assert_eq!(payload["sub"], "1000002");
         assert_eq!(payload["deviceId"], VM_DEVICE, "minted for the VM's own device");
-        assert_eq!(payload["teamRepo"], readers::TEAM_REPO);
+        assert_eq!(payload["teamRepo"], identity::sample::TEAM_REPO);
         // The key's bytes and path never travel, and the token isn't on prlctl's command line.
         let key = std::fs::read_to_string(dir.path().join("key.pem")).unwrap();
         let body: String = key.lines().filter(|l| !l.starts_with("-----")).collect();
@@ -1138,8 +1140,8 @@ mod tests {
             assert!(bad && why.contains("target windows"), "{why}");
         }
         assert_eq!(
-            server::plan_identity(server::Target::Mac, server::Instance::Member, &json!({})).unwrap(),
-            ("member", readers::MEMBER_LOGIN.to_string(), "1000002".to_string())
+            server::plan_identity(&s.config.who, server::Target::Mac, server::Instance::Member, &json!({})).unwrap(),
+            ("member", identity::sample::MEMBER_LOGIN.to_string(), "1000002".to_string())
         );
     }
 
@@ -1202,7 +1204,7 @@ mod tests {
     fn the_action_log_says_whether_an_invitation_was_accepted() {
         let dir = short_dir();
         let mut s = team_server(dir.path());
-        let repo = readers::TEAM_REPO;
+        let repo = identity::sample::TEAM_REPO;
         std::fs::write(dir.path().join("invitations"), "[]").unwrap();
         call_text(&mut s, "gh_accept_invitation", json!({"repo": "team"}));
         std::fs::write(dir.path().join("invitations"), format!(r#"[{{"id":42,"repository":{{"full_name":"{repo}"}}}}]"#)).unwrap();

@@ -158,7 +158,7 @@ describe("naming an orchestrator", () => {
 
   it("says that a wait ends, and that a normal end is no failure", () => {
     const lead = panel(team(), "a");
-    expect(screen.getByText(/After 35 minutes with nothing new a chat stops listening\. Send its message again/)).toBeTruthy();
+    expect(screen.getByText(/After 35 minutes with nothing new a chat stops listening\. Team says so/)).toBeTruthy();
     lead.unmount();
     panel(team(), "d");
     expect(screen.getByText(/After 35 minutes with nothing new a chat stops listening/)).toBeTruthy();
@@ -435,6 +435,48 @@ describe("in Terminals", () => {
     await r.user.click(within(line).getByRole("button", { name: "Turn on Connect" }));
     await waitFor(() => expect(r.sent).toEqual([{ op: "enable", enabled: true }]));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Connect links from last time" })).toBeNull());
+  });
+
+  it("says while Connect is off that tasks are kept, or that they could not be read", async () => {
+    const kept = { id: "t", from: { id: null, name: null, provider: "Claude" }, to: { id: null, name: null, provider: "Codex" }, text: "Fix it",
+      state: "toResume" as const, received: true, created: 1, at: 1, report: null, facts: null, needs: "chats" as const };
+    mount({ ...room({ before: [kept], trouble: { why: "damaged", file: "kept.json" } }), enabled: false, version: 0, nodes: [] });
+    const line = await screen.findByRole("region", { name: "Connect links from last time" });
+    expect(line.textContent).toContain("Connect kept 1 task or proposal from last time.");
+    expect(screen.getByRole("status", { name: "Tasks from last time" }).textContent).toContain("kept.json");
+  });
+
+  describe("what is kept, with Connect off", () => {
+    const kept = (id: string, state: "toResume" | "completed") => ({ id, from: { id: null, name: null, provider: "Claude" }, to: { id: null, name: null, provider: "Codex" },
+      text: "Fix it", state, received: true, created: 1, at: 1, report: null, facts: null, needs: null });
+    const off = (extra: Partial<ConnectState>) => ({ ...room({ before: [kept("t", "completed")], ...extra }), enabled: false, version: 0, nodes: [] });
+
+    it("says it of finished tasks too, and forgets them only when asked twice", async () => {
+      const r = mount(off({}));
+      const line = await screen.findByRole("region", { name: "Connect links from last time" });
+      expect(line.textContent).toContain("Connect kept 1 task or proposal from last time.");
+      await r.user.click(within(line).getByRole("button", { name: "Forget them" }));
+      expect(r.sent).toEqual([]);
+      const sheet = await screen.findByRole("dialog");
+      expect(sheet.textContent).toMatch(/copy of a damaged file/);
+      expect(sheet.textContent).toMatch(/other projects’ texts/);
+      await r.user.click(within(sheet).getByRole("button", { name: "Forget them" }));
+      await waitFor(() => expect(r.sent).toEqual([{ op: "forgetWork" }]));
+    });
+
+    it("isn't said again once it was put away, and can still be forgotten where Connect is turned on", async () => {
+      const r = mount(off({}));
+      const line = await screen.findByRole("region", { name: "Connect links from last time" });
+      await r.user.click(within(line).getByRole("button", { name: "Not now" }));
+      await waitFor(() => expect(r.sent).toEqual([{ op: "hushWork" }]));
+      r.unmount();
+      const again = mount(off({ hushed: true }));
+      await act(async () => { await new Promise((done) => setTimeout(done, 50)); });
+      expect(screen.queryByRole("region", { name: "Connect links from last time" })).toBeNull();
+      await again.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
+      expect(await screen.findByText(/stay on this computer for up to 30 days/)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Forget them" })).toBeTruthy();
+    });
   });
 
   it("shows nothing on Windows", async () => {

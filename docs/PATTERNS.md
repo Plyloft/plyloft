@@ -972,7 +972,7 @@ paper over.
 ### Cargo.lock sync must read the package name dynamically
 
 Pre-v1.12.2 the lock-rewriter hardcoded `name = "atelier"`. With
-multi-project, this is a footgun — LYRA's lock would never get
+multi-project, this is a footgun — Garden's lock would never get
 synced. v1.12.2 changed `sync_cargo_lock_at` to read
 `[package].name` from the Cargo.toml itself.
 
@@ -1019,7 +1019,7 @@ something durable across resets, store it elsewhere (e.g.,
 
 ## v1.13.x project_config + worktree integration footguns
 
-Captured during the Cycle D LYRA-onboarding walkthrough
+Captured during the Cycle D second-project onboarding walkthrough
 (v1.13.0 → v1.13.1). The first three are real bugs caught by the
 walkthrough; the rest are forward-looking constraints.
 
@@ -1030,7 +1030,7 @@ Pre-v1.13.1, `kanban_card_advance_to_in_progress` hardcoded
 supplied an explicit branch, so every worktree forked from `main`
 regardless of the project_config. For Atelier (target IS main)
 this was a non-issue; for projects with `target_branch: staging`
-(LYRA's case, with staging 69 commits ahead and 3 behind main) it
+(Garden's case, with staging 69 commits ahead and 3 behind main) it
 silently corrupted any squash-merge into staging.
 
 **Rule**: any new code that creates a branch / worktree / ref MUST
@@ -1081,7 +1081,7 @@ strings live near similarly-spelled identifiers (`revision`,
 
 ### `verify_script` was a shell-script path — closed by VerifyKind tagged enum (v1.13.5)
 
-LYRA's verify is `/ppvp` — a Claude Code slash command, not a
+Garden's verify is `/ppvp` — a Claude Code slash command, not a
 shell script. The pre-v1.13.5 `verify_script: Option<String>`
 schema treated it as a workspace-relative path. v1.13.5 replaced
 the field with `verify_pipeline: Option<Vec<VerifyKind>>` where
@@ -1101,7 +1101,7 @@ extend the match arm there with a third variant if needed.
 Pre-v1.13.4 `ReleaseKind` was binary: `Local` (commit + tag
 locally, no push) or `Github` (commit + tag + push to origin +
 intent to also do GitHub Releases API in Phase F's tauri-updater
-pipeline). LYRA wanted "commit + tag + push to origin/staging"
+pipeline). Garden wanted "commit + tag + push to origin/staging"
 — Railway watches the branch and deploys, no Releases API.
 v1.13.4 added `PushOnly` as a third variant doing exactly that.
 
@@ -1431,7 +1431,9 @@ the polling bound. Never hand-write a second stale duration in the error.
 
 ### Plyloft types only into a CLI's free prompt box
 
-Plyloft answers no screen of an AI (1.184.2). Its messages go in with an
+Plyloft answers no screen of an AI (1.184.2). The one exception types nothing:
+the person's own answer to Claude's `AskUserQuestion`, handed over through its
+hook (1.187.0, `inbox_questions`; AGENTS.md). Its messages go in with an
 Enter, and on a screen that asks (folder trust, a permission, a plan) that
 Enter is an answer. So every write Plyloft makes by itself reads the screen
 right then and needs positive proof of the box; a screen it doesn't know is

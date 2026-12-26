@@ -10,7 +10,7 @@ import type {
   ReviewFinding,
   SkillFollowed,
 } from "../ipc.ts";
-import type { CardStatePresentation } from "./cardLifecycle.ts";
+import { CARD_STATE_PRESENTATION, type CardStatePresentation } from "./cardLifecycle.ts";
 import { verdictNeedsSending } from "./verdictDelivery.ts";
 import { modelSentenceWords } from "./roleModels.ts";
 import { deliveryFor, type HandedOverDelivery } from "./handedOverDelivery.ts";
@@ -931,7 +931,13 @@ export interface VerdictOwed {
    *  the PTY; `sending` while the write is under way (1.171.0 C2, K3: the
    *  Builder is getting it); `unrecorded` once it did but the card could not
    *  be told, which is never a reason to write into the Builder again. */
-  delivery: "unsent" | "sending" | "sent" | "unrecorded" | "copied" | "failed";
+  delivery: "unsent" | "sending" | "sent" | "unrecorded" | "copied" | "left" | "discarded" | "failed";
+  /** 1.187.0: it was still to send when Plyloft closed: only a press of the
+   *  person's sends it, in this session or another. */
+  leftOver: boolean;
+  /** 1.187.0: Plyloft had started to type it into the session when it closed,
+   *  or a try of it broke: the Builder may have it. */
+  tried: boolean;
   /** Why the last send failed. */
   deliveryError: string | null;
   /** How many times Ply has tried to record a delivered verdict, and
@@ -960,12 +966,13 @@ function sentence(text: string): string {
  *  status that says it was sent is one of them lying. 1.171.0 C2 (CF10,
  *  CF11, K3): by the AI's name, never a round number; a request for
  *  changes is "the findings", anything else "the review". */
-function verdictWhat(review: BuilderReview, ai: string, had: "no" | "going" | "yes"): string {
+function verdictWhat(review: BuilderReview, ai: string, had: "no" | "maybe" | "going" | "yes"): string {
   const findings = review.status !== "failed" && review.verdict === "changes_requested";
   const what = findings ? "the findings" : "the review";
   // 1.172 A3 (Windows walk 2026-10-27-211141): while the write is under way
   // the line says it is going in — "has" beside "Going to the Builder now"
   // read as a line left over from before.
+  if (had === "maybe") return `${ai} may have ${what} already`;
   return had === "yes" ? `${ai} has ${what}` : had === "going" ? `${ai} is getting ${what}` : `${ai} doesn't have ${what} yet`;
 }
 
@@ -979,9 +986,10 @@ export function verdictShownAsWork(owed: VerdictOwed | null | undefined, review:
   // 1.172.0 E2: Codex's search or message box kept it in a session still
   // open — the person acts there, then presses Send it again (any verdict).
   if (owed.sessionOpen && owed.delivery === "failed" && codexScreenNeedsPress(owed.deliveryError)) return true;
-  if (!owed.findings) return false;
+  // 1.187.0: left over from before a restart: its own block (`UnsentReview`).
+  if (!owed.findings || owed.leftOver) return false;
   if (review.status === "failed" || review.verdict !== "changes_requested") return false;
-  return owed.delivery === "unsent" || owed.delivery === "copied" || owed.delivery === "failed";
+  return owed.delivery === "unsent" || owed.delivery === "copied" || owed.delivery === "discarded" || owed.delivery === "failed";
 }
 
 /** Walk of #386 (step 7): a Builder record no session ever ran in — a pull
@@ -1033,10 +1041,14 @@ export function verdictOwed(
     // 1.186.0: copied before a restart: still the person's to send.
     (builder?.copiedVerdict === owed.at ? { at: owed.at, ptyId: "", state: "copied" as const } : null);
   const ackAttempts = current?.ackAttempts ?? 0;
+  const leftOver = current?.leftOver === true;
   const delivery =
     current == null
-      ? "unsent"
-      : current.state === "failed" || current.state === "copied"
+      ? // 1.187.0: discarded: kept as owed, so nothing says the Builder has it.
+        builder?.discardedVerdict === owed.at
+        ? "discarded"
+        : "unsent"
+      : current.state === "failed" || current.state === "copied" || current.state === "left"
         ? current.state
         : current.state === "sending"
           ? "sending"
@@ -1057,16 +1069,22 @@ export function verdictOwed(
       : delivery === "unrecorded"
         ? ackAttempts < VERDICT_ACK_ATTEMPTS
           ? "Sent to the Builder — Plyloft is still recording that it went."
-          : "Sent to the Builder, but Plyloft could not record that it went: after a restart the card may send it once more."
+          : "Sent to the Builder, but Plyloft could not record that it went: after a restart the card may ask you to send it again."
         : delivery === "copied"
           ? `You copied ${findings ? "them" : "it"} to send ${findings ? "them" : "it"} yourself, so Plyloft won't send ${findings ? "them" : "it"} by itself.`
+        : delivery === "discarded"
+          ? `You discarded ${findings ? "them" : "it"}, so Plyloft won't send ${findings ? "them" : "it"} by itself.`
+        : delivery === "left"
+          ? owed.tried
+            ? `Plyloft closed while ${findings ? "they were" : "it was"} going in, so ${findings ? "they" : "it"} may have arrived already. Send, Copy and Discard are on the card.`
+            : `${findings ? "They were" : "It was"} still to send when Plyloft closed. Send, Copy and Discard are on the card.`
         : delivery === "failed"
           ? // 1.172.0 E2: Codex's transcript search or its message box kept
             // it — what to do there, in the session that is still open.
             (open ? codexScreenHelp(current?.error, current?.retryRequested === true) : null) ??
             (current?.retryRequested === true
             ? `It did not reach the Builder: ${sentence(current.error ?? "the delivery failed")} It goes in when the Builder is done with what it's doing.`
-            : findings
+            : findings || leftOver
               ? `It did not reach the Builder: ${current?.error ?? "the delivery failed"}`
               : // A new session hasn't had it: Resume sends it (no press).
                 `It did not reach the Builder: ${sentence(current?.error ?? "the delivery failed")} It goes in when you Resume the session.`)
@@ -1075,7 +1093,7 @@ export function verdictOwed(
             : "The Builder has not received it. Resume the session and Plyloft sends it.";
   const ai = builder?.vendor === "codex" ? "Codex" : "Claude";
   return {
-    line: delivery === "copied" ? `You copied ${findings ? "the findings" : "the review"}` : sentenceCase(verdictWhat(review, ai, delivery === "sending" ? "going" : delivery === "sent" || delivery === "unrecorded" ? "yes" : "no")),
+    line: delivery === "copied" || delivery === "discarded" ? `You ${delivery} ${findings ? "the findings" : "the review"}` : sentenceCase(verdictWhat(review, ai, delivery === "sending" ? "going" : delivery === "sent" || delivery === "unrecorded" ? "yes" : delivery === "left" && owed.tried ? "maybe" : "no")),
     message,
     findings,
     // 1.171.0 C2 (CF11): only findings are ever sent by a press.
@@ -1086,6 +1104,8 @@ export function verdictOwed(
     sessionOpen: open,
     deliveredPtyId: current?.ptyId ?? null,
     delivery,
+    leftOver,
+    tried: owed.tried === true,
     deliveryError: delivery === "failed" ? current?.error ?? null : null,
     ackAttempts,
     ackAttemptAt: current?.ackAttemptAt ?? null,
@@ -1110,6 +1130,8 @@ export function changesRequestedResultLine(who: string, owed: VerdictOwed | null
   if (!owed || !verdictNeedsSending(owed)) return `${asks}; they went to the Builder session.`;
   if (owed.delivery === "failed") return `${asks}; they did not reach the Builder session.`;
   if (owed.delivery === "copied") return `${asks}; you copied them to send them yourself.`;
+  if (owed.delivery === "discarded") return `${asks}; you discarded them, so the Builder hasn't got them.`;
+  if (owed.delivery === "left" && owed.tried) return `${asks}; they may have reached the Builder already.`;
   return owed.sessionOpen
     ? `${asks}; they have not reached the Builder yet.`
     : `${asks}; they have not reached the Builder, and its session is closed.`;
@@ -1126,6 +1148,15 @@ const NEXT_REVIEW_NOTE =
 const CLOSED_SESSION_NOTE =
   "Resume the session or Start fresh first: the findings go to it, and Finish and check there starts the next review.";
 
+/** 1.187.0: the same for findings left over from before a restart. */
+const CLOSED_SESSION_LEFT_NOTE =
+  "Resume the session or Start fresh first, then send them. Finish and check there starts the next review.";
+
+/** 1.187.0: the same for findings the person discarded, or that may have
+ *  arrived: nothing is said of sending them. */
+const CLOSED_SESSION_FIRST_NOTE =
+  "Resume the session or Start fresh first. Finish and check there starts the next review.";
+
 /** GH #135: the card header on `changes-requested`. The button used to
  *  read `Back to the Builder` and only open the Run step, whether or not
  *  the Builder had the findings. It now says what the press does: it sends
@@ -1138,17 +1169,25 @@ export function changesRequestedPresentation(
 ): CardStatePresentation | null {
   if (state !== "changes-requested") return null;
   if (owed && verdictNeedsSending(owed)) {
+    const persons = owed.delivery === "copied" || owed.delivery === "discarded" || (owed.delivery === "left" && owed.tried);
+    if (persons && !owed.sessionOpen) {
+      // 1.187.0: nothing goes in and nothing is checked before a session is
+      // open, so Resume leads; the press that sends them is back with it.
+      const { actionId, actionLabel, actionTitle } = CARD_STATE_PRESENTATION["session-closed"];
+      const first = owed.delivery === "copied" ? CLOSED_SESSION_LEFT_NOTE : CLOSED_SESSION_FIRST_NOTE;
+      return { label: owed.line, helper: `${owed.status} The Builder's session is closed. ${first}`, tone: "accent", actionId, actionLabel, actionTitle };
+    }
     return {
       label: owed.line,
       actionLabel: owed.sendLabel,
       helper:
-        owed.delivery === "copied"
+        persons
           ? `${owed.status} ${NEXT_REVIEW_NOTE}`
           : owed.delivery === "failed"
           ? `${owed.status}. ${NEXT_REVIEW_NOTE}`
           : owed.sessionOpen
             ? `The Builder has not received them. ${NEXT_REVIEW_NOTE}`
-            : `The Builder has not received them, and its session is closed. ${CLOSED_SESSION_NOTE}`,
+            : `The Builder has not received them, and its session is closed. ${owed.leftOver ? CLOSED_SESSION_LEFT_NOTE : CLOSED_SESSION_NOTE}`,
       actionTitle:
         owed.delivery === "failed"
           ? "Sends them into the Builder session again."

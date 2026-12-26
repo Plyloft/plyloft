@@ -285,6 +285,7 @@ impl Saved {
 impl Hub {
     pub(crate) fn open_teams(&self, config_dir: &Path) {
         self.1.open(config_dir.join(FILE));
+        self.4.open(config_dir.join(work::FILE), &self.0);
     }
     pub(crate) fn forget_workspace(&self, ws: &str) {
         let mut store = self.1 .0.lock();
@@ -292,6 +293,7 @@ impl Hub {
         store.put(ws, None);
         drop(store);
         self.1.retry();
+        self.4.forget(ws);
     }
     /// The store lock is held from the picture to the write, so an older
     /// picture never lands over a newer one. No file is written under the
@@ -350,6 +352,17 @@ impl Action {
 pub(super) struct Offer {
     chats: Vec<OfferChat>,
     links: Vec<OfferLink>,
+    /// Whose proposal of cards that is still here, so it is named alike.
+    pub(super) proposers: HashMap<String, usize>,
+    #[serde(skip)]
+    held: Vec<Chat>,
+}
+impl Offer {
+    /// The same chat among the ones listed.
+    pub(super) fn place(&self, who: &super::work::Who) -> Option<usize> {
+        let id = who.conversation.as_deref()?;
+        self.held.iter().position(|c| c.provider == who.provider && c.conversation == id)
+    }
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -377,9 +390,12 @@ impl Room {
     /// Only the same conversation counts, and only once it is identified:
     /// never a title, a folder or how recent a chat is.
     fn holder(&self, chat: &Chat) -> (&'static str, Option<&Peer>) {
+        self.holder_of(&chat.provider, &chat.conversation)
+    }
+    pub(super) fn holder_of(&self, provider: &str, conversation: &str) -> (&'static str, Option<&Peer>) {
         let mut same = self.nodes.iter().filter(|p| {
-            let is = |id: &Option<String>| id.as_deref() == Some(&chat.conversation);
-            p.provider == chat.provider && p.capable && (is(&p.thread) || is(&p.resume_source))
+            let is = |id: &Option<String>| id.as_deref() == Some(conversation);
+            p.provider == provider && p.capable && (is(&p.thread) || is(&p.resume_source))
         });
         let Some(peer) = same.next() else {
             return ("missing", None);
@@ -442,6 +458,7 @@ impl Room {
                 saved.links.push(Link { held: true, ..link });
             }
         }
+        self.hold_work(key);
         self.ended.insert(pty, ids);
         self.remove(key);
     }
@@ -461,6 +478,7 @@ impl Room {
         if let Some(key) = live {
             self.remove(&key);
         }
+        self.forget_held(&ids);
         if let Some(team) = &mut self.saved {
             team.links
                 .retain(|l| !(l.held && (ids.contains(&l.from) || ids.contains(&l.to))));
@@ -573,6 +591,8 @@ impl Room {
         }
         let place = |id: &str| shown.iter().position(|c| c.conversation == id);
         self.team = Some(Offer {
+            proposers: HashMap::new(),
+            held: shown.iter().map(|c| (*c).clone()).collect(),
             links: team
                 .links
                 .iter()

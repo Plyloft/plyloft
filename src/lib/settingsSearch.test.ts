@@ -45,6 +45,7 @@ import {
   entryOfRowToken,
   indexOfPage,
   indexedFields,
+  hiddenIndexes,
   visibleIndex,
 } from "./settingsIndex.ts";
 import { MAC_FIELDS, fieldById } from "./settingsFields.ts";
@@ -384,6 +385,11 @@ assert.equal(
   nothingFoundLine("team suggests", hiddenTeam[0].entry.absentNote),
   "This repository doesn't share its settings, so there's nothing for the team to suggest.",
 );
+// 1.187.0 (Windows walk): so does a row only the other system has.
+const reasonFor = (query: string, isWindows: boolean) =>
+  hiddenIndexes({ isWindows }).flatMap((index) => searchSettings(query, index)).map((r) => r.entry.absentNote).find(Boolean);
+assert.equal(searchSettings("questions in the Inbox", visibleIndex({ isWindows: true })).length, 0);
+assert.equal(reasonFor("questions in the Inbox", true), "answering in the Inbox is on Mac only for now.");
 assert.equal(conditionHolds("!teamMode", ALL_ON), false);
 assert.equal(conditionHolds("!boardIsGithubBacked", { ...ALL_ON, boardIsGithubBacked: false }), true);
 
@@ -582,6 +588,8 @@ const GUARDED_ROWS: Record<string, { file: string; guards: readonly string[]; pa
     guards: ["{isOwner && (", "{ignoredCount > 0 && ("],
   },
   "Team skills": { file: "DiagnosticsPage.tsx", guards: ["{report.teamSkills && ("] },
+  // 1.187.0: on a Mac only for now.
+  "Answer Claude's questions in the Inbox": { file: "BuildsRunsPage.tsx", guards: ["{isMac() && ("] },
   "When I close the window": { file: "ThisMacPages.tsx", guards: ["{isWindows() && ("] },
 };
 for (const [label, { file, guards, page }] of Object.entries(GUARDED_ROWS)) {
@@ -943,6 +951,8 @@ const PAGES_OF_FILE: Record<string, EntryId[]> = {
   // 1.180.0 (E4): the sheets that section opens (the switch to Main's skills
   // and settings, Safety copies); no setting rows of their own.
   "ClaudeAccountSheets.tsx": [],
+  // 1.187.0: a line under a row of Builds and runs, no row of its own.
+  "InboxAnswersNote.tsx": [],
   // CL-4: the workspace's own models, drawn inside AI and models; 1.174.0
   // (DS4): and the team's suggestions, drawn inside General.
   "WorkspaceModelsSection.tsx": ["claude-codex", "general"],

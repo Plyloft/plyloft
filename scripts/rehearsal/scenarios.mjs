@@ -5,6 +5,8 @@
 import { alive, sleep, until } from "./app.mjs";
 import { endOf, sessionsOf, submittedBy } from "./lib.mjs";
 import { SECOND } from "./sandbox.mjs";
+import { KEPT_SCENARIOS } from "./scenarios-kept.mjs";
+import { TEAM_SCENARIOS } from "./scenarios-team.mjs";
 import { check } from "./ui.mjs";
 
 const SCREENS = ["permission", "trust", "prompt"];
@@ -35,15 +37,6 @@ async function closesSilently(ui, { open, close, what }) {
     ui.say(`${what} on “${screen}”: 0 bytes, the process ended.`);
     await sleep(500);
   }
-}
-
-async function newTile(ui) {
-  await ui.page("Terminals");
-  return ui.newSession(async () => {
-    if (await ui.shows('button "Claude ⌘⇧T"')) return ui.press("Claude ⌘⇧T", "button");
-    await ui.press("New", "button");
-    return ui.press("Claude ⌘⇧T", "menuitem");
-  });
 }
 
 async function quits(app, ui, pids, what) {
@@ -170,7 +163,7 @@ export const SCENARIOS = [
     async run({ ui }) {
       await closesSilently(ui, {
         what: "Close tile",
-        open: () => newTile(ui),
+        open: () => ui.newTile(),
         close: async (screen, { pid }) => {
           await ui.press("Close tile", "button");
           // At a prompt it asks only while it still takes the tile for busy.
@@ -185,7 +178,7 @@ export const SCENARIOS = [
     async run({ app, ui }) {
       for (const screen of SCREENS) {
         if (screen !== SCREENS[0]) await app.start();
-        const tile = await newTile(ui);
+        const tile = await ui.newTile();
         let card;
         if (screen === SCREENS[0]) card = await ui.startBuild("Card A");
         else {
@@ -361,7 +354,7 @@ export const SCENARIOS = [
     about: "Plyloft opens again after a quit with a tile and a Builder open: nothing starts or is typed by itself, and Reopen and Resume bring back the same conversations.",
     async run({ app, ui }) {
       const card = await ui.startBuild("Card A");
-      const tile = await newTile(ui);
+      const tile = await ui.newTile();
       // A conversation with nothing said isn't one to bring back.
       await ui.type("claude 1", "hello there", "terminal", { submit: true });
       await until("the pretend answer", 10, () => submittedBy(ui.log(), tile.pid).length === 1);
@@ -391,7 +384,7 @@ export const SCENARIOS = [
       const said = ["ALPHA-WORDS", "BETA-WORDS", "GAMMA-WORDS"];
       const tiles = [];
       const talk = async (tile, words) => {
-        const session = await newTile(ui);
+        const session = await ui.newTile();
         await ui.type(tile, words, "terminal", { submit: true });
         await until("the pretend answer", 10, () => submittedBy(ui.log(), session.pid).length === 1);
         tiles.push(session);
@@ -460,4 +453,6 @@ export const SCENARIOS = [
       ui.say("Reopen all: the same three conversations, one at a time, 0 bytes in them.");
     },
   },
+  ...KEPT_SCENARIOS,
+  ...TEAM_SCENARIOS,
 ];

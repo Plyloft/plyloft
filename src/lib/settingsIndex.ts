@@ -453,6 +453,16 @@ const ROW_ENTRIES: RowEntry[] = [
     synonyms: ["memories", "notes", "library"],
     fields: ["behavior.injectGlobalMemories"],
   },
+  {
+    // 1.187.0: on a Mac only for now, as what it turns on.
+    page: "claude-codex",
+    label: "Answer Claude's questions in the Inbox",
+    hint: "Off, Claude asks in the chat. On, its questions with choices wait in the Inbox for about 10 minutes, then go back to the chat. Only your own answer is sent. Permissions, plans and sign-ins stay in the chat. For Claude chats opened from now on.",
+    synonyms: ["inbox", "question", "choice", "options", "answer", "ask", "reply"],
+    fields: ["behavior.answerQuestionsInInbox"],
+    when: ["!isWindows"],
+    absentNote: "answering in the Inbox is on Mac only for now.",
+  },
 
   // ── Notifications ────────────────────────────────────────────────────
   {
@@ -1426,6 +1436,16 @@ export function visibleIndex(ctx: Partial<SearchVisibility>): SettingsSearchEntr
       (full.teamMode || !hiddenInSolo(e)) &&
       (e.kind === "page" || !e.when || e.when.every((c) => conditionHolds(c, full))),
   );
+}
+
+/** Where a search that found nothing looks again, for the reason a row isn't
+ *  here: a repository that doesn't share its settings, then the other system
+ *  (a row that only a Mac or only Windows has). */
+export function hiddenIndexes(ctx: Partial<SearchVisibility>): SettingsSearchEntry[][] {
+  return [
+    visibleIndex({ ...ctx, repositorySharesSettings: true }),
+    visibleIndex({ ...ctx, isWindows: !(ctx.isWindows ?? isWindows()) }),
+  ];
 }
 
 /**

@@ -65,6 +65,12 @@ fn note_typing(b: &mut BuilderState, verify_run_id: &str, on: bool) -> bool {
     std::mem::replace(&mut owed.tried, on) != on
 }
 
+/// The same for the review settled at `at` (1.187.0).
+fn note_verdict_typing(b: &mut BuilderState, at: i64, on: bool) -> bool {
+    let Some(owed) = b.undelivered_verdict.as_mut().filter(|v| v.at == at) else { return false };
+    std::mem::replace(&mut owed.tried, on) != on
+}
+
 /// Remember, or take back, that the person copied the review settled at `at`
 /// to send it themselves, so a restart doesn't send it too.
 fn note_copied(b: &mut BuilderState, at: i64, copied: bool) -> bool {
@@ -124,6 +130,18 @@ pub fn builder_checks_typing(
     write(&kanban, &workspace_id, &card_id, |b| note_typing(b, &verify_run_id, on)).map(|_| ())
 }
 
+/// The review settled at `at` starts to go in, or nothing of it was typed.
+#[tauri::command]
+pub fn builder_verdict_typing(
+    kanban: State<'_, KanbanStore>,
+    workspace_id: String,
+    card_id: String,
+    at: i64,
+    on: bool,
+) -> Result<(), String> {
+    write(&kanban, &workspace_id, &card_id, |b| note_verdict_typing(b, at, on)).map(|_| ())
+}
+
 /// The person copied the Reviewer's findings to send them themselves, or
 /// pressed Send after all (`copied: false`).
 #[tauri::command]
@@ -136,6 +154,22 @@ pub fn builder_verdict_copied(
     copied: bool,
 ) -> Result<(), String> {
     if write(&kanban, &workspace_id, &card_id, |b| note_copied(b, at, copied))? {
+        crate::kanban::emit_kanban_changed(&app, &workspace_id);
+    }
+    Ok(())
+}
+
+/// The person discarded the review settled at `at` (1.187.0). It stays owed
+/// on the card, so nothing says the Builder has it; it is never sent by itself.
+#[tauri::command]
+pub fn builder_verdict_discarded(
+    app: AppHandle,
+    kanban: State<'_, KanbanStore>,
+    workspace_id: String,
+    card_id: String,
+    at: i64,
+) -> Result<(), String> {
+    if write(&kanban, &workspace_id, &card_id, |b| b.discarded_verdict.replace(at) != Some(at))? {
         crate::kanban::emit_kanban_changed(&app, &workspace_id);
     }
     Ok(())

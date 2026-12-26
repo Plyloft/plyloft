@@ -17,6 +17,8 @@ export type MenuItem =
       /** Profile names are user text. Preserve them on every platform and
        *  keep focus attached to the same account across a settings refresh. */
       profile?: { id: string; detail: string };
+      /** 1.187.0: the tooltip, for a label the menu cuts. */
+      title?: string;
       /** GH #325: one of a set of choices (a menuitemradio) — true on the
        *  current one, drawn with a check. A current choice is selected, not
        *  disabled: picking it again is allowed. */
@@ -97,7 +99,16 @@ export function MenuList({
   // — measured again from where the stylesheet draws it (`place` back to
   // none and `measure` moved on, one render, still before paint).
   const [measure, setMeasure] = useState(0);
+  // Rows that come or go while it is open too: measured where it already
+  // turned, it would jump back to where it doesn't fit (walk of 1.187.0).
   const rowCount = items.length;
+  const measuredCount = useRef(rowCount);
+  useLayoutEffect(() => {
+    if (measuredCount.current === rowCount) return;
+    measuredCount.current = rowCount;
+    setPlace(null);
+    setMeasure((n) => n + 1);
+  }, [rowCount]);
   useLayoutEffect(() => {
     const menu = ref.current;
     const anchor = menu?.parentElement;
@@ -106,7 +117,7 @@ export function MenuList({
     const box = menu.getBoundingClientRect();
     if (box.width === 0 && box.height === 0) return;
     setPlace(menuPlacement(box, anchor.getBoundingClientRect(), visibleBounds(anchor)));
-  }, [measure, rowCount]);
+  }, [measure]);
   useEffect(() => {
     const view = ref.current?.ownerDocument.defaultView;
     if (!view) return;
@@ -174,6 +185,7 @@ export function MenuList({
         role={item.checked === undefined ? "menuitem" : item.toggle ? "menuitemcheckbox" : "menuitemradio"}
         aria-checked={item.checked}
         disabled={item.disabled}
+        title={item.title}
         className={[
           "ux-menu-item",
           item.danger ? "ux-menu-item--danger" : "",

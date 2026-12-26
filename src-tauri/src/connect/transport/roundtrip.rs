@@ -1,5 +1,6 @@
 //! Synthetic stdio clients of the real sidecar, each in its own Unix session.
 use super::*;
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -24,18 +25,12 @@ struct Client {
 }
 impl Client {
     fn start(hub: &Hub, key: &str, executable: &Path) -> Self {
-        let dir = tempfile::Builder::new()
-            .prefix("ply-connect-test-")
-            .tempdir_in("/private/tmp")
-            .unwrap();
-        let socket = dir.path().join("channel");
-        let listener = UnixListener::bind(&socket).unwrap();
-        listener.set_nonblocking(true).unwrap();
+        let listener = Listener::bind().unwrap();
+        let socket = listener.address().to_owned();
         // Queue an unrelated process first. It must not consume the endpoint.
         let mut unrelated = UnixStream::connect(&socket).unwrap();
         unrelated.set_read_timeout(Some(LIMIT)).unwrap();
         let endpoint = Endpoint {
-            _dir: dir,
             listener,
             executable: executable.to_owned(),
         };
@@ -979,6 +974,13 @@ fn tasked() -> (Hub, String, Option<String>) {
     (hub, key, thread)
 }
 
+/// Closes the CLI's end whole, as a CLI that ends does. Closing only its
+/// writing half can leave the other end's read asleep for good on macOS (a
+/// wake-up the system loses: one time in thousands, with no Plyloft in it).
+fn hang_up(end: UnixStream) {
+    drop(end);
+}
+
 fn receive_once(
     hub: &Hub,
     thread: &Option<String>,
@@ -1002,7 +1004,7 @@ fn receive_once(
     if ack {
         b.write_all(b"ACK\n").unwrap();
     }
-    b.shutdown(std::net::Shutdown::Write).unwrap();
+    hang_up(b);
     let _ = job.join().unwrap();
     serde_json::from_str(&line).unwrap()
 }
@@ -1074,6 +1076,44 @@ fn a_cancel_after_the_handoff_stays_cancelled_and_the_report_says_stop() {
     assert_eq!(r.items[0].status, "cancelled");
     let refused = r.report_task("d", &key, "accepted", "on it").unwrap_err();
     assert!(refused.contains("Stop working"), "{refused}");
+}
+
+#[test]
+fn keep_listening_ends_one_wait_with_plyloft_s_own_words() {
+    let (hub, _, thread) = tasked();
+    hub.0.lock().get_mut("w").unwrap().items.clear();
+    let binding = Binding { hub: hub.clone(), ws: "w".into(), key: "d".into(), pid: 0 };
+    let (a, mut b) = UnixStream::pair().unwrap();
+    b.set_read_timeout(Some(LIMIT)).unwrap();
+    let job = thread::spawn(move || binding.serve_checked(a, |_| Some(())));
+    let mut lines = BufReader::new(b.try_clone().unwrap());
+    for _ in 0..2 {
+        writeln!(b, "{}", json!({"tool":"receive","args":{},"thread":thread})).unwrap();
+        eventually(|| hub.0.lock()["w"].listening.contains("d"));
+        let left = serde_json::to_value(&hub.0.lock()["w"]).unwrap()["waits"]["d"]["until"].as_i64().unwrap() - now();
+        assert!((2_000_000..=2_100_000).contains(&left), "{left}");
+        hub.0.lock().get_mut("w").unwrap().control(Action::KeepListening { ids: vec!["d".into()] }).unwrap();
+        let mut line = String::new();
+        lines.read_line(&mut line).unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply, json!({"ok": true, "text": crate::connect::listening::AGAIN}));
+        b.write_all(b"ACK\n").unwrap();
+        assert!(!hub.0.lock()["w"].listening.contains("d"));
+    }
+    drop(lines);
+    hang_up(b);
+    let _ = job.join().unwrap();
+}
+
+/// `/exit` closes the channel before the process is gone.
+#[test]
+fn a_cli_that_hangs_up_leaves_its_tasks_for_the_next_start() {
+    let (hub, key, _) = tasked();
+    Binding { hub: hub.clone(), ws: "w".into(), key: "d".into(), pid: 0 }.hung_up();
+    hub.ended("w", "d");
+    let rooms = hub.0.lock();
+    assert_eq!(rooms["w"].items[0].status, "cancelled");
+    assert_eq!(rooms["w"].kept.iter().map(|k| k.id.clone()).collect::<Vec<_>>(), [key]);
 }
 
 #[test]
@@ -1187,7 +1227,7 @@ fn read_as(hub: &Hub, key: &str) -> Value {
     let mut line = String::new();
     BufReader::new(&b).read_line(&mut line).unwrap();
     b.write_all(b"ACK\n").unwrap();
-    b.shutdown(std::net::Shutdown::Write).unwrap();
+    hang_up(b);
     let _ = job.join().unwrap();
     let reply: Value = serde_json::from_str(&line).unwrap();
     // The connection ended with the test's client. Bring the chat back.

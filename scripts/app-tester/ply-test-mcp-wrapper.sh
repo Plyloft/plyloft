@@ -12,9 +12,12 @@
 # - The development OAuth app (PLY_WALK_DEV_GITHUB_CLIENT_ID, from walk.env:
 #   walk-config.sh, which build-mcp.sh installs beside this wrapper with a copy
 #   of walk.env) and the dev entitlement key.
+# - Whose the walk is: the two test accounts and the two repositories, also from
+#   walk.env. The server has no name of its own (identity.rs) and refuses to
+#   start without them, or with a repository that isn't one of the two.
 TOOLS="$(dirname "$0")"
 . "$TOOLS/walk-config.sh"
-walk_config_require PLY_WALK_DEV_GITHUB_CLIENT_ID
+walk_config_require PLY_WALK_OWNER_LOGIN PLY_WALK_OWNER_ID PLY_WALK_MEMBER_LOGIN PLY_WALK_MEMBER_ID PLY_WALK_SANDBOX_REPO PLY_WALK_TEAM_REPO PLY_WALK_DEV_GITHUB_CLIENT_ID
 if [ ! -s "$TOOLS/ply-test-app" ]; then
   echo "ply-test-mcp: $TOOLS/ply-test-app is missing; write the path of the Plyloft Test.app to test into it" >&2
   exit 1

@@ -260,6 +260,18 @@ describe("whether the Builder heard it", () => {
     expect(useChecksDelivery.getState().byCard.c1?.state).toBe("failed");
   });
 
+  it("is marked at the next Send when the broken one couldn't be, and a refusal doesn't unmark it", async () => {
+    await broken(card(10));
+    // The broken try's mark never reached the disk.
+    onDisk = { ...onDisk, builder: { ...onDisk.builder!, undeliveredChecks: { ...onDisk.builder!.undeliveredChecks!, tried: false } } };
+    await given(onDisk);
+    const before = typing().length;
+    tauri().fixture("builder_box_write", false);
+    await sendChecksResult(now());
+    expect(typing().slice(before)).toEqual([true]);
+    expect(onDisk.builder!.undeliveredChecks!.tried).toBe(true);
+  });
+
   it("an earlier run's broken write never hides the mark of a newer one", async () => {
     await broken(card(10));
     const newer = card(20);

@@ -645,6 +645,10 @@ pub struct BuilderState {
     /// Another review's `at` makes it moot. Left out of the file while `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copied_verdict: Option<i64>,
+    /// 1.187.0: `BuilderReview.at` of the review the person discarded after a
+    /// restart: Plyloft doesn't send that one. Left out while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discarded_verdict: Option<i64>,
     /// CL-5: every review round the ledger folded for this card, oldest
     /// first — what Activity lists as "Round 2 · Codex · nothing blocking".
     /// Kept on the card because the reviewer records are capped across all
@@ -959,6 +963,11 @@ pub struct UndeliveredVerdict {
     /// `BuilderReview.at` of that review — which verdict this is, so a
     /// delivery of an older one never clears a newer one.
     pub at: i64,
+    /// 1.187.0: Plyloft had started to type it into this session: the Builder
+    /// may have it. Written before the first key, as
+    /// `UndeliveredChecks::tried`. Left out of the file while false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub tried: bool,
 }
 
 /// GH #129: the request for changes a hand-over left unsent.

@@ -7,6 +7,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { programFolders } from "./lib.mjs";
 import { MARKER_FILE } from "./pretend-cli.mjs";
+import { LOGIN, REPO } from "./pretend-gh.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -24,7 +25,7 @@ rm -f "${control}/checks-running-$copy" "${control}/checks-pass-$copy"
 echo "pretend checks passed"
 `;
 
-export function settings(paths) {
+export function settings(paths, { github = false } = {}) {
   return {
     schemaVersion: 1,
     shell: { pathOverride: programFolders(paths.bin), tileShell: null },
@@ -44,17 +45,21 @@ export function settings(paths) {
       level: "guided",
       tutorial: { seenVersion: "99.0.0", seenSections: ["inbox", "terminals", "code", "library", "history", "board", "settings"] },
     },
-    team: { workMode: "solo" },
+    // A GitHub Issues board is the Team plan's (plan.mjs makes a pretend one).
+    team: github ? { workMode: "team", teamRepo: TEAM_REPO, account: LOGIN } : { workMode: "solo" },
     windows: { settings: null, settingsPage: "general", sidebar: { width: 280, collapsed: false } },
   };
 }
 
 export const WORKSPACE = "00000000-0000-4000-8000-000000000001";
+/** The team of a pretend Team plan. Nothing is there: no board needs it. */
+export const TEAM_REPO = "pretend/team";
 /** A second project, for the scenarios that ask for one. */
 export const SECOND = { id: "00000000-0000-4000-8000-000000000002", name: "second project" };
 
-export function workspaces(paths, now, { second = false } = {}) {
-  const one = (id, name, cwd) => ({ id, name, cwd, createdAt: now, lastOpenedAt: now, openFiles: [], activeFile: null, kanbanSyncMode: "local", branchBacklog: { answer: "nothing", at: now } });
+export function workspaces(paths, now, { second = false, github = false } = {}) {
+  const kept = github ? { kanbanSyncMode: "githubIssues", githubOwnerRepo: REPO } : { kanbanSyncMode: "local" };
+  const one = (id, name, cwd) => ({ id, name, cwd, createdAt: now, lastOpenedAt: now, openFiles: [], activeFile: null, ...kept, branchBacklog: { answer: "nothing", at: now } });
   return {
     workspaces: [one(WORKSPACE, "rehearsal", paths.repo), ...(second ? [one(SECOND.id, SECOND.name, paths.secondRepo)] : [])],
     activeWorkspaceId: WORKSPACE,
@@ -89,6 +94,12 @@ export function board(titles, now) {
   };
 }
 
+export const FIRST_ISSUE = "Already on GitHub";
+const firstIssue = (now) => {
+  const at = new Date(now - 3_600_000).toISOString();
+  return { number: 1, title: FIRST_ISSUE, body: "", assignees: [], labels: [], state: "OPEN", stateReason: "", updatedAt: at, createdAt: at, author: { login: LOGIN } };
+};
+
 const writeJson = (path, value) => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
@@ -100,16 +111,31 @@ export function wipe(paths) {
   rmSync(paths.base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
-export function installPretendClis(paths, node = process.execPath) {
+export function installPretendClis(paths, { node = process.execPath, github = false, connect = false } = {}) {
   mkdirSync(paths.bin, { recursive: true });
   mkdirSync(paths.control, { recursive: true });
   writeFileSync(join(paths.base, MARKER_FILE), "Made by scripts/rehearsal; safe to delete.\n");
-  copyFileSync(join(HERE, "pretend-cli.mjs"), join(paths.bin, "pretend-cli.mjs"));
+  for (const file of ["pretend-cli.mjs", "pretend-connect.mjs", "pretend-gh.mjs"]) copyFileSync(join(HERE, file), join(paths.bin, file));
   // A copy of Node's path, not a lookup: Node's folder may hold a real CLI.
-  for (const name of ["claude", "codex"]) {
+  const script = (name, ...run) => {
     const file = join(paths.bin, name);
-    writeFileSync(file, `#!/bin/sh\nexec "${node}" "${paths.bin}/pretend-cli.mjs" ${name} "$@"\n`);
+    writeFileSync(file, `#!/bin/sh\nexec "${node}" ${run.map((r) => `"${r}"`).join(" ")} "$@"\n`);
     chmodSync(file, 0o755);
+  };
+  for (const name of ["claude", "codex"]) {
+    if (connect) buildTile(join(paths.bin, name), { node, script: join(paths.bin, "pretend-cli.mjs"), vendor: name });
+    else script(name, join(paths.bin, "pretend-cli.mjs"), name);
+  }
+  if (github) script("gh", join(paths.bin, "pretend-gh.mjs"));
+}
+
+/** The pretend CLI as a program of its own (pretend-tile.c says why). */
+function buildTile(out, { node, script, vendor }) {
+  const text = (value) => JSON.stringify(value); // A C string, for any path of ours.
+  try {
+    execFileSync("/usr/bin/cc", ["-O1", "-Wall", "-Werror", `-DNODE=${text(node)}`, `-DSCRIPT=${text(script)}`, `-DVENDOR=${text(vendor)}`, "-o", out, join(HERE, "pretend-tile.c")], { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
+  } catch (error) {
+    throw new Error(`a Connect scenario needs Apple's Command Line Tools to build pretend-tile.c: ${error.stderr || error.message}`);
   }
 }
 
@@ -123,13 +149,15 @@ export function git(cwd, args, paths) {
 }
 
 /** Everything a scenario starts from. */
-export function build(paths, { cards = [], screen = "prompt", second = false } = {}) {
+export function build(paths, { cards = [], screen = "prompt", second = false, github = false, connect = false } = {}) {
   wipe(paths);
-  installPretendClis(paths);
+  installPretendClis(paths, { github, connect });
   for (const dir of [paths.claudeConfig, paths.codexHome, paths.profile]) mkdirSync(dir, { recursive: true });
   writeFileSync(join(paths.control, "screen"), screen);
   writeFileSync(paths.log, "");
-  writeFileSync(join(paths.home, ".gitconfig"), "[user]\n\tname = Pretend Person\n\temail = pretend@example.invalid\n[init]\n\tdefaultBranch = main\n");
+  writeFileSync(join(paths.home, ".gitconfig"), "[user]\n\tname = Pretend Person\n\temail = pretend@example.invalid\n[init]\n\tdefaultBranch = main\n" +
+    // git reaches no GitHub: what would go there finds nothing here.
+    `[url "file://${paths.base}/no-github/"]\n\tinsteadOf = https://github.com/\n\tinsteadOf = git@github.com:\n\tinsteadOf = ssh://git@github.com/\n`);
   // Every shell of the run finds the pretend CLIs first, login or not.
   const shell = `export PATH="${programFolders(paths.bin)}"\nPS1='rehearsal %% '\n`;
   for (const file of [".zprofile", ".zshrc", ".bash_profile"]) writeFileSync(join(paths.home, file), shell);
@@ -151,11 +179,13 @@ export function build(paths, { cards = [], screen = "prompt", second = false } =
   writeJson(join(paths.codexHome, "auth.json"), { pretend: true });
 
   const now = Date.now();
-  writeJson(join(paths.profile, "settings.json"), settings(paths));
-  writeJson(join(paths.profile, "workspaces.json"), workspaces(paths, now, { second }));
+  writeJson(join(paths.profile, "settings.json"), settings(paths, { github }));
+  writeJson(join(paths.profile, "workspaces.json"), workspaces(paths, now, { second, github }));
   writeJson(join(paths.profile, "projects", WORKSPACE, "config.json"), projectConfig(now));
   if (second) writeJson(join(paths.profile, "projects", SECOND.id, "config.json"), projectConfig(now));
   writeJson(join(paths.profile, "kanban", "workspaces", `${WORKSPACE}.json`), board(cards, now));
+  // One issue that was there before: no scenario may touch it.
+  if (github) writeJson(join(paths.control, "gh-issues.json"), [firstIssue(now)]);
 }
 
 /** What of a scenario is worth reading afterwards. */

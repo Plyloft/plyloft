@@ -47,7 +47,7 @@ export {
   type TimelineEvent,
 } from "./Screen";
 // GH #277: rows to tick under hairlines (Ship batch).
-export { CheckLine, CheckList, CheckRow } from "./CheckList";
+export { CheckLine, CheckList, CheckRow, ChoiceRow } from "./CheckList";
 // OB-4: a guided procedure's numbered steps and its progress (Setup).
 export { StepList, ProgressBar, type StepItem } from "./Steps";
 export { ListView, type ListColumn, type ListGroup, type ListSort } from "./ListView";

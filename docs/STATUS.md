@@ -9,9 +9,72 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
+## Unreleased — Answer Claude's questions in the Inbox
+
+**Where.** For Mac, for now. Off until you turn it on.
+
+**Why.** The Inbox showed what a session asks, but answering meant opening it.
+
+**What.**
+- **Settings › Cards › AI and models › Answer Claude's questions in the Inbox.** With it on, when Claude asks you to choose, the question and its options are on its row in the Inbox, before the other rows. Choose, or write your own answer, then **Send to Claude**. Several questions, or several choices, are read again before they go.
+- **Only your answer is sent**, to the chat that asked. Nothing is picked or suggested for you. **Just answered** shows for a minute, where the question was, what Claude got, and the chat keeps it.
+- **Answer in the chat** gives the question back to Claude's own menu, at any time. So does going to that chat, from anywhere in Plyloft, and about 10 minutes without an answer. When you are already in the chat, Claude asks there as always.
+- **What you picked or wrote** stays while the question waits. If the question leaves before you send, the Inbox says so in a line of its own, with the chat and the question named, and keeps your words until **Dismiss**.
+- **When it can't work**, for example with an older Claude, the setting says why.
+- **Permissions, plans, folder trust and sign-ins** stay in the chat, as before. Your own Claude hooks keep working.
+
+**Known limits.** On Windows the setting isn't there yet: the check on who may ask needs its own version for Windows, tried on a real PC. Only for Claude 2.1.358 or later, and for chats opened after turning it on. While a question waits, the chat says that it is in Plyloft's Inbox and doesn't show it, until you go to that chat. In a grid of tiles, that is when you click its tile. A question with drawings to compare is asked in the chat. If one of your own hooks also answers that question, Claude may ask in the chat after you answered. Card planning chats and Codex still ask in the chat.
+
+**Verification.** An experiment with the real Claude 2.1.358 in a test folder (2026-12-25): one and several choices, own words, time over, a hook that fails or is stopped, Esc, a resumed and a background session, and the person's own hooks. Automated checks. Walked in the app on a Mac with the real Claude 2.1.358 (2026-12-26), ten steps: one and two questions, own words, every way back to the chat, a double click, a permission, turning it off, quitting and reopening. What it found is fixed and walked again the same day, an answer on three lines included. Not tried: the 10 minutes running out, a narrow window.
+
+## Unreleased — See which session keeps the computer busy
+
+**Where.** For Mac and Windows.
+
+**Why.** With several sessions working, the computer could be full with nothing saying which one to look at: what weighs is often not the AI but the emulator, tests and databases it started.
+
+**What.**
+- **What your sessions use.** The arrow beside **Computer CPU** lists open sessions, Builders and card checks, the heaviest first: about how many cores, how much memory, and the names of the heaviest programs. It counts what each one started, short-lived programs too. Press one to go to it. The same figures are in the tooltip of the session's row. Plyloft's own part has its row, and so does what started in Plyloft without a session that can be named.
+- **The computer is busy.** After a whole minute at 90% or more, one quiet line under **Computer CPU** names the session that uses the most and opens it, if it uses at least one core and a tenth of the computer. Otherwise it says what your sessions use together, or what Plyloft sees them use. It goes when a minute averages under 75%, and for a minute after the session it names ends. Card checks that come and go beside it don't take it away.
+- **Plyloft only tells you.** It stops, slows and reorders nothing. Only names of programs, never what they were started with, and nothing is saved.
+
+**Known limits.** Figures are averages over 20 seconds, a minute while the computer is busy. On Mac, a server whose starter is gone before Plyloft sees it (as `pg_ctl` does) has no session: it is under **Started in Plyloft, session not known**, or in **Everything else** when macOS doesn't say it started here, as when Plyloft itself was opened from a terminal. What a detached program did after the last look before it ended isn't counted. That row relies on two things Apple doesn't document: without them Plyloft says less, never that a session isn't the cause. Programs of another user (`sudo`, `top`) count when they end, all at once, less one core for the time they were seen running, and not at all when that is more than the computer could have done since the last look; their memory doesn't count. On Windows, an app opened from a session counts for it, and a computer with more than 64 logical processors has no figure for the whole computer.
+
+**Verification.** Focused automated checks, some with real processes on a Mac. A look at 1,480 processes takes 5.4 ms, 0.11% of a core at the fastest pace (development build). A pretend server started as `pg_ctl` does used about 45 s of processor time in 45 s: 44.8 are under **Started in Plyloft, session not known**. So are 44.9 of a command a shell left behind with `(command &)`. Work with `ps` and `top` always beside it: 92.3 s told of 92.2. Walked on a Mac with pretend loads (2026-12-26): 3 cores, short-lived programs, detached ones and 1 GB of memory were read right, the line came in about a minute, and a look cost 0.06% of a core. The walk found the open list cut when its rows changed, fixed since for every ⋯ menu. Walked on Windows 11 too, in a virtual machine (2026-12-26): the figures, the line, the press on it, the list while its rows change, and a quit with nothing left; a look cost 0.08 to 0.14% of a core there. Not tried there: long names, a narrow window.
+
+## Unreleased — A team of chats that doesn't lose its work
+
+**What.**
+- **After a restart** (Mac) Connect still has the team's tasks, their reports and the cards the orchestrator proposed. A task that was open reads **To resume**, and only your press gives it again. The orchestrator follows its cards again.
+- **Listening** no longer ends in silence. Connect and the Inbox say it five minutes before and after, and one press starts the whole team again.
+- **Wake stopped chats**, off until you allow it: when a task or a report waits, Plyloft types one fixed sentence in the chat that stopped. You choose how many times and for how long.
+- **From a report to the next step.** Ask for a review with the request already filled in, or run the checks of the card the chat works in.
+
+**Persisted file.** `connect-work.json`, in Plyloft's app data on this Mac: tasks, reports and proposals with conversation IDs, for 30 days and up to 1 MiB. **Forget them** deletes them, also with Connect off, and so does removing the project. A copy of a file that couldn't be read is kept 30 days. Consents, delegations and the permission to wake aren't in it. A file that can't be read is set aside and Connect says so. Migration test: `a_file_from_1_187_0_still_opens`.
+
+**Also fixed.** A chat that confirms a task and ends at once has received it. macOS refuses a time limit on a channel whose other end is gone, though the confirmation is still there to read, and the task read "uncertain" (also in 1.186.0).
+
+**Known limits.** Mac only. Keep listening depends on the chat calling Connect again when Plyloft asks. A Codex chat where something was sent since it last used Connect isn't woken: Plyloft can't tell which conversation it is in. After anything sent while it works or asks (a second message, one queued with Tab, an answered permission), or after a Tab at any moment (at a free prompt Codex 0.180.0 sends plain words with it, and only completes `/new`; a second Tab wasn't tried), it isn't woken until you ask it, at its free prompt, to use Connect. The same can happen right after it opens, when two things are sent within 15 seconds. If its MCP servers take longer than that to start and Codex shows its prompt as free meanwhile, a message still waiting there can be missed: not seen, not ruled out. A message sent in more than one press, such as one with lines added by Shift+Enter, may need asking again. A file saved by a newer Plyloft is left as it is, also by Forget them. An open question in a chat of the team holds every wake, without ending the permission. Checks run only for a card: a chat in another folder is asked for a review, not checked.
+
+**Verification.** Focused automated checks, with no real Claude or Codex: restart with tasks in each state, a damaged, too large and newer file, a wake refused with a question open, text in the box or an unknown state, two chats that wake each other stopping at the number set, a changed conversation, a chat that isn't free beside one that is, a failed read, texts and copies past 30 days, a disk that doesn't answer. Walked with real Claude and Codex on 2026-12-26: the team, its tasks and its proposal came back after a restart and nothing started by itself, one Resume gave the task once, 2 proposed cards made exactly 2, one fixed sentence woke a chat within the limit, text in the box held the wake and Team said why, a pause and a restart ended the permission.
+
+**Fixed after that walk, and walked again the same day** with the real Claude and Codex (after a restart Codex was woken with no message more; a message queued or sent with **Tab** held the wake until Codex used Connect again). After a restart Codex was never woken: the setup message, sent before the links are recreated, counted as something typed at an unknown moment, and asking the chat once wasn't always enough. Codex says when the turn behind each Connect call began, and Plyloft now goes by that (measured with Codex 0.179.0 and 0.180.0 against a pretend model), only when nothing else sent there can still be waiting: a message queued with Tab, two sent at once and a clock set back count too. **Stop** under Wake stopped chats can be pressed while another Connect action runs. A task that arrives no longer refuses **Allow**. Finished tasks from last time are folded and leave the panel its height, names don't break inside a word, the focus of the Team tab isn't cut, the window can't be scrolled up, and one chat has one name in the lists of last time.
+
+## Unreleased — A dependable base for 1.187.0
+
+**What.**
+- **The Reviewer's findings after a restart.** Findings (or an approval) that were still to send to the Builder when Plyloft closed no longer go by themselves: they wait on the card and in the Inbox with **Send**, **Copy** and **Discard**, like any other message that never went in. Discarded ones stay discarded. The Inbox names them also in projects not opened yet. When Plyloft closed while they were going in, the card and the Inbox say that they may have arrived already. **Copy** and **Discard** win over a **Send** that is still looking at the session. Findings that did arrive go to a session started with **Start fresh** by themselves, as before.
+- **A name typed while Settings opens.** What you type in a project's **Name** or **Setup command**, or in an area's **Version files**, as the page is loading or its setup is read again is kept. The page could put the old text back over it. A new card's title typed and sent the moment its field appears makes the card.
+- **The Mac update carries Apple's ticket.** The app inside the automatic update has its own notarisation ticket, as the one in the installer. `release.sh` packs and signs the update again after the ticket is attached, checks it, and stops before publishing if any of it fails. A ticket that Apple hands out late is asked for again for up to 5 minutes, for the installer and for the app; `release-verify.sh` reports an update without it.
+- **For who works on Plyloft.** The walks' test tool reads its accounts and repositories from `walk.env` and doesn't start without them. The rehearsal also plays a team in Connect, a GitHub Issues board where a card is deleted at once, and the smallest window. Three tests that failed on a busy Mac no longer depend on its speed; for one of them git's own maintenance is off, in the tests only: Plyloft leaves it as the person's git has it.
+
+**Known limits.** Findings of a review that ends in this run, and those kept for a Builder that never started, still go by themselves at its empty prompt. That Apple gives the app its ticket at this point of the release is seen only in the first real one.
+
+**Verification.** Automated checks. The Name test failed 3 times in 150 on a busy Mac before the fix and never after; the quit tests pass 20 of 20 on one. The update's repacking was tried with a throwaway key on a copy of the test app: signature, contents and code signature hold. The three new rehearsal scenarios pass in the app, and the GitHub one fails on a build from before the 1.186.0 fix it is for. The findings after a restart are rehearsed in the app too, sent once and discarded, with the review written into the board file as Plyloft leaves it: no Reviewer ran. So is a project's **Name** typed as Settings opens. A quit in the middle of a Send hasn't been walked. The wait for Apple's ticket is tested with a pretend `stapler`.
+
 ## v1.186.0 — Always know what is going on, and nothing gets lost
 
-**State.** Merged on 2026-12-25 (pull request 43). Not released yet.
+**State.** Merged on 2026-12-25 (pull request 43). Released on 2026-12-25 for Mac and Windows.
 
 **What.**
 - **Inbox.** It shows what each session asks, in its own words. **Next one waiting for you** (**⌘⇧D**, **Ctrl+Shift+D** on Windows) takes you to the session that has waited longest, in any project.

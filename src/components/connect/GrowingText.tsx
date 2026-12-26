@@ -13,7 +13,7 @@ export function GrowingText({ value, onChange, ...rest }: Omit<TextareaHTMLAttri
     const el = field.current;
     if (!el) return;
     // Measuring makes it short for a moment. The page stays where it was.
-    const page = el.closest(".ux-sheet-body");
+    const page = el.closest(".ux-sheet-body, .ux-page");
     const at = page?.scrollTop ?? 0;
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;

@@ -36,18 +36,47 @@ pub(super) enum Stage {
     Decided,
 }
 
-/// Memory only, with the link to the cards made from it: after a restart the
-/// cards stay and nobody follows them.
+/// Kept across a restart with its cards' IDs (`work.rs`). It can be decided on
+/// without its chat, which follows the cards again once it is back.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Proposal {
     pub(super) id: String,
     pub(super) from: String,
+    /// Whose it was, while that chat isn't here. `from` is no chat's ID then.
+    #[serde(serialize_with = "named")]
+    pub(super) who: Option<work::Who>,
     pub(super) at: i64,
     pub(super) stage: Stage,
     /// Hidden characters were taken out of its text.
     pub(super) cleaned: bool,
     pub(super) cards: Vec<Draft>,
+}
+
+/// The conversation ID stays in the backend.
+fn named<S: serde::Serializer>(who: &Option<work::Who>, to: S) -> std::result::Result<S::Ok, S::Error> {
+    who.as_ref().map(|w| json!({"name": w.name, "provider": w.provider})).serialize(to)
+}
+impl Proposal {
+    pub(super) fn kept(id: String, who: work::Who, at: i64, stage: Stage, cleaned: bool, cards: Vec<Draft>) -> Self {
+        Self { from: id.clone(), id, who: Some(who), at, stage, cleaned, cards }
+    }
+    pub(super) fn outlive(&mut self, who: work::Who) {
+        self.from.clone_from(&self.id);
+        self.who = Some(who);
+    }
+    pub(super) fn rejoin(&mut self, chat: String) {
+        self.from = chat;
+        self.who = None;
+    }
+}
+/// What a saved card must still be: as this module would have kept it.
+pub(super) fn readable(title: &str, text: &str, area: Option<&str>) -> bool {
+    let same = |s: &str, lines| visible(s, lines) == (s.to_owned(), false);
+    title_of(title).is_ok_and(|(t, cleaned)| t == title && !cleaned)
+        && text.len() <= MAX_TEXT
+        && same(text, true)
+        && area.is_none_or(|a| !a.is_empty() && a.len() <= MAX_AREA && same(a, false))
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -282,12 +311,13 @@ impl Room {
     /// Called at every change: a proposal goes with the chat that made it,
     /// also when that chat only stops being an orchestrator.
     pub(super) fn prune_proposals(&mut self) {
+        self.rejoin_proposals();
         let unverified: Vec<String> = self.nodes.iter().filter(|n| !n.capable).map(|n| n.id.clone()).collect();
         for chat in unverified {
             self.lose_proposal(&chat, true);
         }
         let nodes = &self.nodes;
-        self.proposals.retain(|p| nodes.iter().any(|n| n.id == p.from && n.orchestrator && n.capable));
+        self.proposals.retain(|p| p.who.is_some() || nodes.iter().any(|n| n.id == p.from && n.orchestrator && n.capable));
     }
 
     /// The chat goes with a proposal the person hasn't decided on. They
@@ -343,7 +373,7 @@ impl Room {
         }
         let count = drafts.len();
         self.proposed.push((me.into(), t));
-        self.proposals.push(Proposal { id: id(), from: me.into(), at: t, stage: Stage::Open, cleaned: hidden, cards: drafts });
+        self.proposals.push(Proposal { id: id(), from: me.into(), who: None, at: t, stage: Stage::Open, cleaned: hidden, cards: drafts });
         self.changed();
         Ok(json!({"cards": count, "state": "waitingForUser",
             "scope": "Nothing was created. The user reads the proposal in Plyloft, can change or drop cards, and creates them or not. Creating starts nothing. Don't wait for it and don't propose the same again. Tell the user it is there. cards says later what became of them."}))

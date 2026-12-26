@@ -70,6 +70,8 @@ export interface TaskFacts extends SharedFolder {
   commit: string | null;
   change: "none" | "seen" | "unknown";
   files: number | null;
+  /** How many aren't in that commit. Null: not known. */
+  uncommitted?: number | null;
 }
 
 export interface TeamFacts {
@@ -129,6 +131,8 @@ export interface TeamOffer {
    *  `tasksTo` are places in `chats`. */
   links: { from: number; to: number; both: boolean; topic: string; tasksTo: number | null;
     state: "ready" | "waiting" | "checks" | "paused" }[];
+  /** By proposal: the place in `chats` of the chat that made it. */
+  proposers?: Record<string, number>;
 }
 
 export interface ConnectState {
@@ -137,6 +141,10 @@ export interface ConnectState {
   trials?: Record<string, string>;
   /** A verified receive call is open. An idle session with tools is not listening. */
   listening?: string[];
+  /** By chat: until when it waits, or when its last wait was over. */
+  waits?: Record<string, { until: number | null; ended: number | null; /** Nothing came in 35 minutes. */ ranOut: boolean }>;
+  /** By orchestrator: the person let Plyloft start its team's chats again. */
+  waking?: Record<string, { left: number; of: number; until: number; stopped: "used" | "time" | "paused" | "usageLimit" | "person" | null }>;
   standby?: Record<string, {
     until: number;
     remaining: number;
@@ -152,12 +160,37 @@ export interface ConnectState {
   items: Item[];
   proposals?: Proposal[];
   lost?: LostProposal[];
+  /** Tasks from before the last quit. None of them runs. */
+  before?: KeptTask[];
+  /** The line about it above the terminals was put away. */
+  hushed?: boolean;
+  /** Why some of that isn't here. */
+  trouble?: { why: "damaged" | "partly" | "newer" | "unread"; file: string | null } | null;
 }
 
-/** Cards an orchestrator proposes. Untrusted text, kept in memory only. */
+/** One end of a task from last time. The ID is there while that same
+ *  conversation is open. */
+type KeptEnd = { id: string | null; name: string | null; provider: string; /** Its place in the offered links' `chats`. */ place?: number | null };
+export interface KeptTask {
+  id: string;
+  from: KeptEnd;
+  to: KeptEnd;
+  text: string;
+  state: "toResume" | "completed" | "blocked" | "declined" | "expired" | "uncertain";
+  received: boolean;
+  created: number;
+  at: number;
+  report: string | null;
+  facts: TaskFacts | null;
+  needs: "chats" | "links" | "unknown" | null;
+}
+
+/** Cards an orchestrator proposes. Untrusted text. */
 export interface Proposal {
   id: string;
   from: string;
+  /** Whose it was, while that chat isn't here. */
+  who?: { name: string | null; provider: string } | null;
   at: number;
   /** open: waits for the person. creating: Create was pressed. */
   stage: "open" | "creating" | "decided";
@@ -198,7 +231,13 @@ export type ConnectAction =
   | { op: "wake"; id: string; enabled: boolean }
   | { op: "orchestrate"; id: string; topic: string; links: { id: string; tasks: boolean }[] }
   | { op: "stopOrchestrating" | "dismissProposal"; id: string }
-  | { op: "restoreTeam" | "dismissTeam" }
+  | { op: "restoreTeam" | "dismissTeam" | "dismissTrouble" }
+  | { op: "resumeTask" | "dropTask"; id: string }
+  | { op: "keepListening"; ids: string[] }
+  | { op: "allowWaking"; id: string; wakes: number; hours: number }
+  | { op: "stopWaking"; id: string }
+  | { op: "forgetWork" }
+  | { op: "hushWork" }
   | { op: "enable"; enabled: boolean }
   | { op: "trial"; id: string; version: string }
   | { op: "link"; repeat?: boolean; requirements?: Requirement[]; from: string; to: string; both: boolean; topic: string; delegate: string | null }

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { GoLiveSheet } from "./GoLiveSheet";
 import { NewCardAreaPick, useNewCardArea } from "./CardAreaLine";
 import { RELEASE_UNREAD } from "../lib/projectRelease";
@@ -1485,7 +1485,9 @@ function BoardColumn({
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const headingId = `board-column-${workspaceId}-${column}`;
 
-  useEffect(() => {
+  // Before the field is on screen, never after: it would empty what was typed
+  // in the moment between (1.187.0).
+  useLayoutEffect(() => {
     if (!adding) return;
     committedRef.current = false;
     draftRef.current = restoreRef.current ?? "";

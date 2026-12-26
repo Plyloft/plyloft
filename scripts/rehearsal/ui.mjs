@@ -4,7 +4,7 @@ import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { alive, sleep, until } from "./app.mjs";
 import { CheckFailed } from "./bridge.mjs";
-import { onceInOrder, receivedBy, sessionsOf, submittedBy, writtenTo } from "./lib.mjs";
+import { onceInOrder, outOfReach, receivedBy, sessionsOf, submittedBy, writtenTo } from "./lib.mjs";
 import { git } from "./sandbox.mjs";
 
 export const check = (ok, message, more) => {
@@ -54,11 +54,43 @@ export class Ui {
     this.say(`The app says “${text}”.`);
   }
 
+  /** In a window under 1000 points the sidebar is out of sight until its
+   *  button is pressed, and goes again after a choice in it. */
+  async openSidebar() {
+    const toggle = (await this.tree("Toggle sidebar")).split("\n").find((l) => l.includes('button "Toggle sidebar') && l.includes("(collapsed)"));
+    if (!toggle) return;
+    await this.app.call("ui.click", { ref: /\[ref=(e\d+)\]/.exec(toggle)[1] });
+    await sleep(300);
+  }
+
   async page(name) {
     // An app just started shows no project for a moment, and none of its pages.
-    await until(`${name} in the sidebar`, 15, () => this.shows(`button "${name}`));
+    await until(`${name} in the sidebar`, 15, async () => {
+      await this.openSidebar();
+      return this.shows(`button "${name}`);
+    });
     await this.click(name, "button", 0);
     await sleep(300);
+  }
+
+  /** The first line of the page that has `start`, and `also` after it. */
+  async refOf(start, also = "") {
+    const row = (await this.tree(start)).split("\n").find((l) => l.includes(start) && l.includes(also) && /\[ref=e\d+\]/.test(l));
+    return /\[ref=(e\d+)\]/.exec(row ?? "")?.[1] ?? null;
+  }
+
+  /** Where a control is, brought into view if a scroll can. */
+  async locate(name, role, index) {
+    return this.app.call("ui.locate", { name, role, index });
+  }
+
+  /** A person could press it: whole, inside the window, nothing over it. */
+  async reaches(name, role, index, where) {
+    let why = "it isn't there";
+    await until(`“${name}”`, 10, async () => {
+      why = await this.locate(name, role, index).then(outOfReach, (error) => error.message);
+      return why === null;
+    }, 300).catch(() => check(false, `${where}: “${name}” can't be pressed: ${why}`));
   }
 
   /** The Board's list, from wherever the page is. */
@@ -66,6 +98,10 @@ export class Ui {
     await until("the Board", 10, async () => {
       if (await this.shows('button "New card"')) return true;
       const boards = (await this.tree('button "Board"')).split("\n").filter((l) => l.includes('button "Board"')).length;
+      if (boards === 0) {
+        await this.openSidebar();
+        return false;
+      }
       await this.click("Board", "button", boards - 1);
       await sleep(400);
       return this.shows('button "New card"');
@@ -96,6 +132,16 @@ export class Ui {
       return true;
     });
     await this.waitText(`heading "${title}"`);
+  }
+
+  /** A new Claude tile. */
+  async newTile() {
+    await this.page("Terminals");
+    return this.newSession(async () => {
+      if (await this.shows('button "Claude ⌘⇧T"')) return this.press("Claude ⌘⇧T", "button");
+      await this.press("New", "button");
+      return this.press("Claude ⌘⇧T", "menuitem");
+    });
   }
 
   // ── The pretend sessions ──────────────────────────────────────────────

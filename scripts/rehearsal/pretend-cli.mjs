@@ -19,15 +19,17 @@
 //                   then it draws the screen as it was, as a status line does
 //   log.jsonl       what happened: one JSON object a line, `event` one of
 //                   started, screen, received, submitted, enterAtQuestion,
-//                   ended (`signal`: what ended it), appServer, notASession
+//                   ended (`signal`: what ended it), appServer, notASession,
+//                   connect, connectAnswer, connectEnded (pretend-connect.mjs)
 //
 // Screens. Free prompt: prompt, working, status (a tall status line that looks
 // like a turn or a menu), plainstatus. Questions, where nothing may arrive:
 // trust, permission, plan, unknown; menus without numbers under Claude's empty
 // box: menu, names, second, continue; Codex's Recap: recap, recapcut.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { basename, join, sep } from "node:path";
+import { connectServer, openTools, partOf, play } from "./pretend-connect.mjs";
 
 export const MARKER_FILE = "PRETEND-CLI-ROOT";
 export const VERSIONS = { claude: "2.1.358 (Claude Code)", codex: "codex-cli 0.180.0" };
@@ -152,9 +154,11 @@ function main() {
     process.exit(97);
   }
   const root = env.PLYLOFT_PRETEND_ROOT;
+  // The tile's own process: this one, or pretend-tile.c's above it.
+  const self = Number(env.PLYLOFT_PRETEND_PID) || process.pid;
   const control = join(root, "control");
   const logFile = join(control, "log.jsonl");
-  const log = (event, more = {}) => appendFileSync(logFile, `${JSON.stringify({ at: Date.now(), vendor, pid: process.pid, event, ...more })}\n`);
+  const log = (event, more = {}) => appendFileSync(logFile, `${JSON.stringify({ at: Date.now(), vendor, pid: self, event, ...more })}\n`);
   const read = (name) => { try { return readFileSync(join(control, name), "utf8").trim(); } catch { return ""; } };
   const ms = (name, or) => Number(read(name) || or);
 
@@ -166,7 +170,7 @@ function main() {
     log("notASession", { args: args.slice(0, 4) });
     process.exit(1);
   }
-  session({ vendor, args, log, read, ms, env, root });
+  session({ vendor, args, log, read, ms, env, root, self });
 }
 
 function appServer({ log, ms }) {
@@ -208,9 +212,13 @@ function appServer({ log, ms }) {
 /** How long a session goes on reading once it is told to end. */
 const LAST_READ_MS = 100;
 
-function session({ vendor, args, log, read, ms, env, root }) {
+function session({ vendor, args, log, read, ms, env, root, self }) {
   const parsed = vendor === "claude" ? parseClaudeArgs(args) : { session: "", resumed: false, prompt: "" };
   let transcript = null;
+  // With Connect only: its tools, and the file by which Claude Code says which
+  // conversation a process is in, which Connect asks for.
+  let tools = null;
+  let sessionFile = null;
   if (vendor === "claude") {
     const config = env.CLAUDE_CONFIG_DIR ?? "";
     if (!config || !existsSync(config) || !(realpathSync(config) + sep).startsWith(realpathSync(root) + sep)) {
@@ -222,14 +230,23 @@ function session({ vendor, args, log, read, ms, env, root }) {
     mkdirSync(folder, { recursive: true });
     const file = join(folder, `${parsed.session || randomUUID()}.jsonl`);
     transcript = (entry) => appendFileSync(file, `${JSON.stringify({ sessionId: parsed.session, cwd: process.cwd(), timestamp: new Date().toISOString(), ...entry, uuid: randomUUID() })}\n`);
+    const server = connectServer(args);
+    if (server) {
+      mkdirSync(join(config, "sessions"), { recursive: true });
+      sessionFile = join(config, "sessions", `${self}.json`);
+      writeFileSync(sessionFile, JSON.stringify({ pid: self, sessionId: parsed.session, cwd: process.cwd(), startedAt: Date.now() }));
+      tools = openTools(server, { log });
+    }
   }
-  const wanted = () => read(`screen-${process.pid}`) || read("screen") || "prompt";
+  const wanted = () => read(`screen-${self}`) || read("screen") || "prompt";
   const box = makeBox();
   const said = [];
   let last = null;
   let until = 0;
   let answered = 0;
-  const current = () => (Date.now() < until ? "working" : wanted());
+  // A part in a team is one open turn, as a real chat's is.
+  let playing = false;
+  const current = () => (playing || Date.now() < until ? "working" : wanted());
   let shown = "";
   const draw = () => {
     const width = Math.max(20, process.stdout.columns || 80);
@@ -237,7 +254,7 @@ function session({ vendor, args, log, read, ms, env, root }) {
     process.stdout.write(`\x1b[2J\x1b[H${rows.map((r) => (r.includes("\x1b") ? r : r.slice(0, width - 1))).join("\r\n")}`);
   };
   const look = () => {
-    if (until && Date.now() >= until && answered < said.length) {
+    if (!playing && until && Date.now() >= until && answered < said.length) {
       answered = said.length;
       transcript?.({ type: "assistant", message: { id: `m-${randomUUID()}`, role: "assistant", model: "pretend", content: [{ type: "text", text: `PRETEND claude answer ${answered}.` }], stop_reason: "end_turn", usage: { input_tokens: 3, output_tokens: 4 } } });
       transcript?.({ type: "system", subtype: "turn_duration", durationMs: 5 });
@@ -254,6 +271,12 @@ function session({ vendor, args, log, read, ms, env, root }) {
     log("submitted", { characters: text.length, text });
     transcript?.({ type: "user", promptSource: "typed", message: { role: "user", content: text } });
     until = Date.now() + ms("turn-ms", 300);
+    const part = tools && !playing ? partOf(text) : null;
+    if (!part) return;
+    playing = true;
+    play(part, tools, text)
+      .then(() => log("connectEnded", { part }), (error) => log("connectEnded", { part, error: error.message }))
+      .finally(() => { playing = false; });
   };
   process.stdin.setRawMode(true);
   process.stdout.write("\x1b[?2004h");
@@ -268,6 +291,8 @@ function session({ vendor, args, log, read, ms, env, root }) {
   const end = (signal = null) => {
     if (ending) return;
     ending = true;
+    tools?.close();
+    if (sessionFile) rmSync(sessionFile, { force: true });
     setTimeout(() => {
       log("ended", { signal });
       process.exit(0);

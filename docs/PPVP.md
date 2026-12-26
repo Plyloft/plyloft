@@ -415,7 +415,7 @@ Click the Worktrees right-tab.
 just the dir name), the branch chip, the absolute path, and Reveal
 + Delete buttons. Reveal opens Finder.*
 
-### 4. Parallel cards (LYRA scenario)
+### 4. Parallel cards
 
 Create a second card titled `Worktree smoke test 2`. Drag to
 InProgress.
@@ -506,12 +506,10 @@ the `project_config_*` IPCs, the ship-pipeline config-loading path,
 or the `ProjectConfigPanel` FE component changes.
 
 Run against the installed `/Applications/Plyloft.app` (not
-`tauri dev`). The full LYRA-onboarding sequence (which exercises
-all of these against a real second project) is at
-`/Users/mb/.claude/plans/cycle-d-lyra-walkthrough.md`. The condensed
-Tier 4 sequence below is for narrower changes (e.g., a v1.12.x
+`tauri dev`). The Tier 4 sequence below is for narrower changes (e.g., a v1.12.x
 patch that touches ProjectConfig schema or Ship.rs's config-loading
-path without onboarding a new workspace).
+path); a change to the onboarding itself is walked by adding a second
+real project and shipping from it.
 
 ### 1. Atelier's bootstrap is intact
 
@@ -550,8 +548,7 @@ returns.
 
 ### 4. Per-project ship lock — concurrent ships allowed
 
-Requires a second workspace (use the LYRA walkthrough or any
-other git project).
+Requires a second workspace (any other git project).
 
 - Ship a card on workspace A.
 - Without waiting for A to finish, ship a card on workspace B.
@@ -598,11 +595,8 @@ detection / writer paths, the `kanban_card_advance_to_in_progress`
 worktree-fork-base resolution, or the `ProjectConfigPanel` proposal-
 edit UX changes.
 
-The full LYRA-shape walkthrough lives at
-`/Users/mb/.claude/plans/cycle-d-lyra-walkthrough.md` (9 steps, with
-post-walk findings template). The condensed Tier 4 below is for
-narrower v1.13.x patches that don't need a fresh second-workspace
-onboarding.
+The Tier 4 below is for narrower v1.13.x patches that don't need a
+fresh second-workspace onboarding.
 
 ### 1. Atelier still bootstraps + ships unchanged
 
@@ -685,10 +679,9 @@ Mandatory walkthrough whenever any code under `kanban.rs::ReleaseKind`,
 `ship.rs`'s push step, `project_config.rs::VerifyKind`, or
 `verify.rs::run_pipeline` / `run_config_pipeline` changes.
 
-The full LYRA shape (target_branch=staging + verify_pipeline + ship via
-PushOnly) lives at `/Users/mb/.claude/plans/cycle-d-lyra-walkthrough.md`
-steps 7a + 7b. The condensed Tier 4 below is for narrower v1.13.x
-patches.
+The Tier 4 below is for narrower v1.13.x patches. A wider change is
+walked on a project with target_branch=staging, a verify_pipeline and
+PushOnly.
 
 ### 1. Atelier still verifies + ships unchanged
 

@@ -1996,6 +1996,7 @@ mod tests {
                     dirs.push(path);
                 } else if path.extension().is_some_and(|ext| ext == "rs")
                     && !path.to_string_lossy().ends_with("_tests.rs")
+                    && !path.ends_with("tests.rs")
                 {
                     files.push(path);
                 }

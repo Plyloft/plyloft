@@ -1,5 +1,5 @@
 import { isWindows } from "../../lib/platform";
-import { connectRows, useConnectAttention } from "../../store/connectAttention";
+import { connectRows, LISTENING, useConnectAttention } from "../../store/connectAttention";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Tile } from "../../store/tileStore";
 import { useClaudeAccountRows } from "../../store/claudeAccountsStore";
@@ -13,7 +13,13 @@ import { tileQuestionWords } from "../../lib/tileStatusLine";
 import { useConnectRestores } from "../../store/connectRestore";
 import { useContinueOn } from "../../store/continueOnActions";
 import { ConnectRestore, LostProposals, TeamRestore } from "./Restore";
-import { CLOSED_CHAT, chatState, openProposals, teamShown } from "../../lib/connectTeam";
+import { Earlier, ForgetWork, WorkTrouble } from "./Earlier";
+import { CLOSED_CHAT, chatState, offeredNames, openProposals, proposer, teamShown } from "../../lib/connectTeam";
+import { listeningOf, listeningWords, renewable, roleMessage } from "../../lib/connectListening";
+import { sendRoleMessage } from "../../store/connectSend";
+import type { NotStarted } from "./Listening";
+import { useWaking } from "./Waking";
+import { wakingOn } from "../../lib/connectWaking";
 import { reported, unreadReports, useConnectReports } from "../../store/connectReports";
 import { FocusMessages } from "./StartTeam";
 import { ProposalSheet } from "./Proposal";
@@ -77,9 +83,13 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     return () => { live = false; };
   }, [ws]);
   const act = async (action: ConnectAction) => {
-    if (lock.current) return false;
-    lock.current = true;
-    setBusy(true);
+    // Taking back the permission to wake waits for no other action.
+    const stop = action.op === "stopWaking";
+    if (lock.current && !stop) return false;
+    if (!stop) {
+      lock.current = true;
+      setBusy(true);
+    }
     setError("");
     try {
       const next = await connectControl(ws, action, state.version);
@@ -92,18 +102,20 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
       await refresh();
       return false;
     } finally {
-      setBusy(false);
-      lock.current = false;
+      if (!stop) {
+        setBusy(false);
+        lock.current = false;
+      }
     }
   };
   // Off, nothing polls: chats opened since then have moved the version on.
-  const turnOn = async () => {
+  const pressOff = async (action: ConnectAction) => {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
     try {
       const at = await connectControl(ws, { op: "view" }, null);
-      setState(await connectControl(ws, { op: "enable", enabled: true }, at?.version ?? null));
+      setState(await connectControl(ws, action, at?.version ?? null));
     } catch (e) {
       setError(typeof e === "string" ? e : "Connect could not confirm the change. Check the latest messages.");
       setMode("map");
@@ -113,6 +125,8 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     }
   };
   const visible = mode === "map";
+  const held = (state.before ?? []).length + openProposals(state).length;
+  const keptLine = !!state.team || (held > 0 && !state.hushed);
   const enabled = state.enabled;
   const grid = useCallback(() => {
     setMode("grid");
@@ -211,6 +225,11 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
   const now = useConnectClock(enabled && (liveEdges.some((e) => e.delegate) || Object.keys(state.standby ?? {}).length > 0 ||
     items.some(isOutstanding)));
   const seen = useConnectReports((s) => s.seen);
+  const beat = useConnectClock(enabled && Object.keys(state.waits ?? {}).length > 0, 10_000);
+  const listening = listeningOf({ ...state, nodes: peers, edges: liveEdges }, (id) => {
+    const tile = live.get(peers.find((p) => p.id === id)?.pty ?? "");
+    return tile && chatState(tile, readiness?.get(tile.id), Date.now());
+  }, Math.max(now, beat), seen);
   // Which terminal each chat was in, for one that left: Continue on puts
   // another chat in the same terminal. One the person closed is not said.
   const places = useRef(new Map<string, { tileId: string; label: string; provider: string }>()).current;
@@ -219,7 +238,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
   useEffect(() => () => useConnectAttention.getState().publish(ws, []), [ws]);
   useEffect(() => {
     const store = useConnectAttention.getState();
-    if (!enabled || state.paused || !(items.length || state.proposals?.length || state.lost?.length)) {
+    if (!enabled || state.paused || !(items.length || state.proposals?.length || state.lost?.length || listening.stopped.length || listening.soon.length)) {
       store.publish(ws, []);
       return;
     }
@@ -230,8 +249,8 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
       (state.lost ?? []).flatMap((proposal) => {
         const chat = places.get(proposal.from);
         return chat && tiles.some((t) => t.id === chat.tileId && !t.pendingClose) ? [{ proposal, chat }] : [];
-      })));
-  }, [ws, state, tiles, switches, now, seen]);
+      }), listening));
+  }, [ws, state, tiles, switches, now, seen, beat]);
   const waitingIds = peers
     .filter((p) => state.standby?.[p.id]?.waiting || pendingItems.some((x) => x.from === p.id))
     .map((p) => live.get(p.pty)!.id)
@@ -250,13 +269,17 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
 
   const badges = new Map<string, ConnectTileBadge>();
   const terminals = new Map<string, string>();
-  // Only an orchestrator asks for these words, so without one none leave
-  // the window. The backend forgets each after 20 seconds.
+  // Only an orchestrator asks for these words. Before there is one only a
+  // Codex chat's are told: what is sent to it then, the setup message first,
+  // still has to say which conversation it is in. The backend forgets each
+  // after 20 seconds.
   const states = useRef<() => string>(() => "");
   states.current = () => {
-    if (!enabled || state.paused || isWindows() || !peers.some((p) => p.orchestrator)) return "";
+    if (!enabled || state.paused || isWindows()) return "";
+    const asked = peers.some((p) => p.orchestrator) ? peers : peers.filter((p) => p.provider === "Codex" && p.capable);
+    if (!asked.length) return "";
     const at = Date.now();
-    return JSON.stringify(Object.fromEntries(peers.map((p) => {
+    return JSON.stringify(Object.fromEntries(asked.map((p) => {
       const tile = live.get(p.pty)!;
       return [p.id, chatState(tile, readiness?.get(tile.id), at)];
     })));
@@ -427,7 +450,9 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
   const proposals = openProposals(state);
   const onReview = (id: string) => {
     const proposal = proposals.find((p) => p.id === id);
-    if (proposal) setReview({ proposal, who: peerName(proposal.from) });
+    const at = state.team?.proposers?.[id];
+    const listed = state.team && at != null ? offeredNames(state.team, nodes)[at] : null;
+    if (proposal) setReview({ proposal, who: listed ?? proposer(proposal, peerName) });
   };
   // Opened is read, shown where it is kept.
   const openReport = (id: string) => {
@@ -435,6 +460,35 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     setPanel(true);
     setReveal({ request: id });
     showMessages((n) => n + 1);
+  };
+  const room = useRef(state);
+  room.current = state;
+  const wakeHeld = useWaking(ws, state, () => room.current);
+  // One press for the whole team. A chat still waiting begins its wait again
+  // with nothing typed. Another gets the message the person sent it before,
+  // and only at an empty prompt. One that isn't free is left alone and named.
+  const listenAgain = async (): Promise<NotStarted> => {
+    const team = { ...state, nodes: peers, edges: liveEdges };
+    const at = Date.now();
+    const again = renewable(team, at);
+    const left: NotStarted = [];
+    if (again.length && !(await act({ op: "keepListening", ids: again }))) return left;
+    for (const { id } of listening.stopped) {
+      const peer = peers.find((p) => p.id === id);
+      if (!peer) continue;
+      if (state.items.some((i) => i.kind === "ask" && (isOutstanding(i) || i.relayable) && (i.from === id || i.to.includes(id)))) {
+        left.push({ id, words: "It has a review open. Finish that first." });
+        continue;
+      }
+      const words = await sendRoleMessage(peer.pty, roleMessage(team, id), () => {
+        const now = room.current;
+        const same = now.nodes.find((p) => p.id === id);
+        return now.enabled && !now.paused && same && !same.paused && same.pty === peer.pty && roleMessage(now, id) === roleMessage(team, id)
+          ? null : "Connect changed meanwhile.";
+      });
+      if (words) left.push({ id, words });
+    }
+    return left;
   };
   const target = useConnectAttention((s) => s.target?.ws === ws ? s.target : null);
   useEffect(() => {
@@ -445,6 +499,12 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
       return;
     }
     if (state.lost?.some((p) => p.id === target.request)) {
+      open();
+      return;
+    }
+    if (target.request === LISTENING) {
+      setPanel(true);
+      showTeam((n) => n + 1);
       open();
       return;
     }
@@ -492,6 +552,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     return !tile.pendingClose && (change?.failed || (change?.closeFailed && !peers.some((p) => p.pty === tile.ptyId)));
   }) : [];
   const excluded = enabled ? changedChats.length : 0;
+  const resumable = (state.before ?? []).filter((t) => t.state === "toResume" && !t.needs).length;
   const summary = [
     recover.length ? "Account switch failed" : "",
     attention ? `${attention} for you` : "",
@@ -499,9 +560,11 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     enabled && proposals.length ? `${proposals.length} ${proposals.length === 1 ? "proposal" : "proposals"}` : "",
     overdue ? `${overdue} over 10m` : "",
     enabled && unread.length ? `${unread.length} ${unread.length === 1 ? "report" : "reports"}` : "",
+    listeningWords(listening),
     excluded ? `${excluded} outside Connect` : "",
     hasOffer ? "Restore links" : "",
     enabled && !state.paused && state.team?.links.some((l) => l.state === "ready") ? "Recreate links" : "",
+    enabled && !state.paused && resumable ? `${resumable} to resume` : "",
   ].filter(Boolean);
   const button = (
     <CBtn
@@ -513,7 +576,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
           ? grid
           : () => {
               if (attention || overdue) showFirst();
-              else if ((proposals.length || unread.length) && teamShown(state)) { setPanel(true); showTeam((n) => n + 1); }
+              else if ((proposals.length || unread.length || listening.stopped.length || listening.soon.length) && teamShown(state)) { setPanel(true); showTeam((n) => n + 1); }
               else if (unread.length) openReport(unread[0].id);
               open();
             }
@@ -609,7 +672,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
                       ? isWindows()
                         ? "The previous links are closed. Reopen may ask you to choose this chat. "
                         : "The previous links are closed. Type /status in this terminal. If tabs appear, open Session with the right arrow. "
-                      : "The previous links are closed. Start the new conversation before resuming it. "}
+                      : "The previous links are closed. Send a first message in the new conversation, so that it can be resumed. "}
                   To reconnect, close this terminal when ready, then choose New → Resume… and create new links.
                 </span>
                 <CBtn size="sm" aria-label={`Show terminal${tile.sessionNumber != null ? ` #${tile.sessionNumber}` : ""} · ${tile.label}`}
@@ -627,9 +690,13 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
               : `${tile.label}: the account switch failed. Return to the grid for the account recovery options, then create new links.`}
           </div>
         ))}
+        <div className="ux-connect-notices">
         <ConnectRestore ws={ws} state={state} tiles={tiles} nodes={nodes} act={act} busy={busy} />
         {enabled && <LostProposals state={state} nameOf={lostName} act={act} busy={busy} />}
-        <TeamRestore state={state} nodes={nodes} act={act} busy={busy} />
+        <WorkTrouble state={state} act={act} busy={busy} />
+        <TeamRestore ws={ws} state={state} nodes={nodes} act={act} busy={busy} />
+        {enabled && !state.paused && <Earlier state={state} nodes={nodes} act={act} busy={busy} onReview={onReview} />}
+        </div>
         {error && (
           <div role="alert" className="ux-connect-warning">
             {error}{" "}
@@ -647,7 +714,8 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
           <div className="ux-connect-warning" role="alert">
             {confirm === "disable" ? "Clear links and messages for this workspace?" : "Pause all links?"}{" "}
             Pending exchanges will be cancelled and delegations revoked. Terminal work continues.
-            {confirm === "disable" && !isWindows() && " These links won’t be offered after a restart."}
+            {confirm === "disable" && !isWindows() && " These links and their tasks won’t be offered after a restart."}
+            {confirm === "pause" && wakingOn(state) && " Plyloft also stops waking chats, until you allow it again."}
             <CBtn onClick={() => setConfirm(null)}>Keep working</CBtn>
             <CBtn
               tone="danger"
@@ -687,8 +755,9 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
             <p className="ux-connect-intro-note">
               Agents follow your waiting instructions. A link never grants command permissions.
               Connect forgets messages when you turn it off or quit. Each assistant may keep its own history.
-              {!isWindows() && " After a restart it can offer the same links again."}
+              {!isWindows() && " After a restart it can offer the same links again, and tasks to resume. For that, the texts of tasks, reports and proposed cards stay on this computer for up to 30 days."}
             </p>
+            {(held > 0 || !!state.proposals?.length || !!state.trouble?.file) && <ForgetWork busy={busy} onForget={() => pressOff({ op: "forgetWork" })} />}
             <CBtn tone="accent" disabled={busy} onClick={() => void act({ op: "enable", enabled: true })}>
               Enable Connect here
             </CBtn>
@@ -736,6 +805,9 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
                 act={act}
                 busy={busy}
                 onReview={onReview}
+                listening={listening}
+                onListen={listenAgain}
+                wakeHeld={wakeHeld}
               />
             </div>
           </div>
@@ -755,17 +827,21 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     badges,
     selectTile,
     // Chats reopened before Connect is on come back without its tools.
-    teamLine: !enabled && !visible && !later && state.team ? (
-      <div className="ux-connect-restore" role="region" aria-label="Connect links from last time">
+    teamLine: !visible && (state.trouble || (!enabled && !later && keptLine)) ? (<>
+      <WorkTrouble state={state} act={act} busy={busy} />
+      {!enabled && !later && keptLine && <div className="ux-connect-restore" role="region" aria-label="Connect links from last time">
         <div className="ux-connect-restore-head">
-          <span>Connect linked {state.team.chats.length} chats here last time. Turn it on before you reopen them.</span>
+          <span>{state.team
+            ? `Connect linked ${state.team.chats.length} chats here last time. Turn it on before you reopen them.`
+            : `Connect kept ${held} ${held === 1 ? "task or proposal" : "tasks and proposals"} from last time. Turn it on before you reopen the chats.`}</span>
           <div className="ux-connect-restore-actions">
-            <CBtn size="sm" disabled={busy} onClick={() => void turnOn()}>Turn on Connect</CBtn>
-            <CBtn size="sm" tone="quiet" onClick={() => setLater(true)}>Not now</CBtn>
+            <CBtn size="sm" disabled={busy} onClick={() => void pressOff({ op: "enable", enabled: true })}>Turn on Connect</CBtn>
+            {!state.team && <ForgetWork busy={busy} onForget={() => pressOff({ op: "forgetWork" })} />}
+            <CBtn size="sm" tone="quiet" onClick={() => { setLater(true); if (held > 0 && !state.hushed) void pressOff({ op: "hushWork" }); }}>Not now</CBtn>
           </div>
         </div>
-      </div>
-    ) : null,
+      </div>}
+    </>) : null,
     focusBar: focusing ? (
       <div className="ux-connect-strip">
         <strong>Focus</strong>

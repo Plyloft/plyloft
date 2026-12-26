@@ -219,7 +219,7 @@ pub(crate) struct Parsed {
 /// looked at again first. Reads only; writes nothing but the tile record's
 /// own refresh (the same one the tile title's poll makes).
 #[tauri::command(async)]
-pub fn compare_tile_answer(registry: State<'_, PtyRegistry>, pty_id: String) -> CompareAnswer {
+pub fn compare_tile_answer(registry: State<'_, PtyRegistry>, pty_id: String, quiet: Option<bool>) -> CompareAnswer {
     let pid = registry.process_id(&pty_id);
     let live = crate::terminal_sessions::live_conversation(&pty_id, pid, &CliHomes::real());
     // What the read found, never what it read: no title, no text, no path.
@@ -228,6 +228,10 @@ pub fn compare_tile_answer(registry: State<'_, PtyRegistry>, pty_id: String) -> 
         (l.id.is_some(), l.pid_names_it, l.newer_elsewhere, bytes)
     });
     let out = tile_answer(live);
+    // Asked every few seconds, for hours: Connect's look before a wake.
+    if quiet == Some(true) {
+        return out;
+    }
     log::info!(
         "compare: tile read pid={:?} seen(id, pid_names_it, newer_elsewhere, file_bytes)={:?} -> conversation={:?} turn={:?} kind={:?} chars={:?} earlier={} cut={} plan_file={} plan_pending={} plan_unread={} asks={}",
         pid,

@@ -75,6 +75,39 @@ describe("a ⋯ menu stays in view", () => {
     expect(menu.contains(document.activeElement)).toBe(true);
   });
 
+  // Walk of 1.187.0: "What your sessions use" was opened with one row, three
+  // came, and the list jumped under its arrow, cut to a strip.
+  it("stays above when it gets more rows while it is open", async () => {
+    const anchor = { left: 970, top: 700, width: 30, height: 20 };
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this.classList.contains("ux-more")) return rect(anchor);
+      if (this.getAttribute("data-panel") !== null) return rect({ left: 0, top: 0, width: 1024, height: 768 });
+      if (!this.classList.contains("ux-menu")) return rect({ left: 0, top: 0, width: 0, height: 0 });
+      // Where the menu is really drawn: above once turned, and no higher than it was capped.
+      const full = 100 * this.querySelectorAll(".ux-menu-item").length;
+      const height = Math.min(full, parseFloat((this as HTMLElement).style.maxHeight) || full);
+      const top = this.classList.contains("ux-menu--up") ? anchor.top - 4 - height : anchor.top + anchor.height + 4;
+      return rect({ left: anchor.left + anchor.width - 260, top, width: 260, height });
+    });
+    const list = (labels: string[]) => (
+      <div>
+        <style>{".ux-menu { position: absolute; } [data-panel] { overflow: hidden; }"}</style>
+        <div data-panel="">
+          <MoreMenu items={labels.map((label) => ({ label, onSelect: () => {} }))} label="More for mine" />
+        </div>
+      </div>
+    );
+    const { user, rerender } = renderUi(list(["One"]));
+    await user.click(screen.getByRole("button", { name: "More for mine" }));
+    const menu = screen.getByRole("menu", { name: "More for mine" });
+    expect(menu.classList.contains("ux-menu--up")).toBe(true);
+    rerender(list(["One", "Two", "Three", "Four"]));
+    expect(menu.classList.contains("ux-menu--up")).toBe(true);
+    expect(menu.style.maxHeight).toBe("");
+    rerender(list(["One", "Two", "Three"]));
+    expect(menu.classList.contains("ux-menu--up")).toBe(true);
+  });
+
   it("scrolls inside the room it has when it fits neither below nor above", async () => {
     layout({ left: 0, top: 0, width: 1024, height: 768 }, { left: 970, top: 374, width: 30, height: 20 }, { width: 260, height: 460 });
     const { user } = draw();

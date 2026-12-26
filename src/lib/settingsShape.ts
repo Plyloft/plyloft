@@ -254,6 +254,9 @@ export interface Settings {
      * absent from older settings.json → true (Rust `default_true`).
      */
     notifyOnSessionWaiting: boolean;
+    /** 1.187.0: Claude's multiple-choice questions wait in the Inbox for the
+     *  person's answer (Mac). Default false; absent → false. */
+    answerQuestionsInInbox: boolean;
     /**
      * v0.8.0: optional cap on stored agent runs. Pruned at app startup.
      * Both fields nullable; null = no limit.
@@ -488,6 +491,7 @@ export const DEFAULT_SETTINGS: Settings = {
     externalWriteReloadStrategy: "promptIfDirty",
     notifyOnAgentDone: true,
     notifyOnSessionWaiting: true,
+    answerQuestionsInInbox: false,
     runHistoryRetention: { days: null, maxRuns: null },
     commandBlocksEnabled: false,
     autoResumeSuspended: false,

@@ -440,6 +440,11 @@ body,
   color: var(--fg);
   overflow: hidden;
 }
+/* Hidden, it could still be scrolled by a focus or `scrollIntoView`, and the
+   whole window moved up. */
+#root {
+  overflow: clip;
+}
 
 button {
   font-family: inherit;

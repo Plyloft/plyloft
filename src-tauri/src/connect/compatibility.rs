@@ -83,7 +83,7 @@ pub(crate) struct Proof {
     measured: Instant,
 }
 
-pub(super) fn process_path(pid: u32) -> Option<PathBuf> {
+pub(crate) fn process_path(pid: u32) -> Option<PathBuf> {
     if pid <= 1 || pid > i32::MAX as u32 {
         return None;
     }

@@ -262,6 +262,7 @@ dependencies = [
  "objc2-user-notifications",
  "parking_lot",
  "pdf-extract",
+ "ply-channel",
  "ply-collab",
  "ply-memory",
  "portable-pty",
@@ -3611,6 +3612,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ply-channel"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "tempfile",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "ply-collab"
 version = "0.1.0"
 dependencies = [
@@ -3624,6 +3635,7 @@ name = "ply-mcp"
 version = "0.1.0"
 dependencies = [
  "log",
+ "ply-channel",
  "ply-collab",
  "ply-memory",
  "serde",

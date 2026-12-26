@@ -95,16 +95,46 @@ if [[ "$1 ${2:-}" == "notarytool history" && -n "${NOTARY_FAIL:-}" ]]; then
   exit 1
 fi
 if [[ "$1 ${2:-}" == "stapler validate" && "${STAPLE_INVALID:-0}" == 1 ]]; then exit 65; fi
+# As the real one: the ticket of an app is a file in it.
+# TICKET_LATE: "app 2": the app is refused its first 2 tries.
+if [[ "$1 ${2:-}" == "stapler staple" && "${3##*.}" == "${TICKET_LATE%% *}" ]]; then
+  tries="$(grep -c "stapler staple .*[.]${3##*.}\$" "$CALLS")"
+  (( tries > ${TICKET_LATE##* } )) || { echo "Could not find base64 encoded ticket"; exit 65; }
+fi
+if [[ "$1 ${2:-}" == "stapler staple" && "$3" == *.app ]]; then
+  [[ "${APP_STAPLE_FAILS:-}" != 1 ]] || { echo "Could not find base64 encoded ticket"; exit 65; }
+  echo ticket >"$3/Contents/CodeResources"
+fi
+if [[ "$1 ${2:-}" == "stapler validate" && "$3" == *.app && ! -f "$3/Contents/CodeResources" ]]; then
+  echo "Plyloft.app does not have a ticket stapled to it."; exit 65
+fi
 exit 0'
 stub spctl 'exit 0'
 stub security 'echo "  1) ABCDEF \"$IDENTITY\""'
+# The build packs the update without a ticket, as Tauri does; the signer signs
+# with this test's own throwaway key.
 stub npm '
+case "$*" in
+  "run tauri build "*) rm -f "$BUNDLE/Plyloft.app/Contents/CodeResources"
+    tar -czf "$BUNDLE/Plyloft.app.tar.gz" -C "$BUNDLE" Plyloft.app; sign_update "$BUNDLE/Plyloft.app.tar.gz" ;;
+  "run tauri signer sign "*)
+    [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" && "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" == updater-key-password ]] || { echo "no key"; exit 1; }
+    [[ "$*" == *"--app-version $RELEASED "* ]] || { echo "no version"; exit 1; }
+    [[ "${SIGN_FAILS:-}" != 1 ]] || { echo "failed to decode secret key"; exit 1; }
+    sign_update "${@: -1}" ;;
+esac
 if [[ "${FAKE_ORIGIN:-}" == 1 && "${STALE_OUTPUT:-}" != 1 ]]; then
   b=src-tauri/target/aarch64-apple-darwin/release/bundle
   touch "$b/dmg/Plyloft_${GUIDED_FIXTURE_VERSION}_aarch64.dmg" "$b/macos/Plyloft.app.tar.gz" "$b/macos/Plyloft.app.tar.gz.sig"
 fi
 exit 0'
 export IDENTITY
+sign_update() { # archive: its .sig, made with the throwaway key
+  node "$SCRIPT_DIR/lib/pretend-updater-sign.mjs" sig "$TEST_ROOT/key" "$1" Plyloft.app.tar.gz "$RELEASED" >"$1.sig"
+}
+export -f sign_update
+export SCRIPT_DIR TEST_ROOT
+PUBKEY="$(node "$SCRIPT_DIR/lib/pretend-updater-sign.mjs" pub "$TEST_ROOT/key")"
 
 # ── A throwaway repository root with a fake, already built bundle ─────────
 plist() { # version
@@ -123,9 +153,9 @@ make_root() { # name, archive version
   mkdir -p "$root/scripts" "$bundle/dmg" "$bundle/macos/Plyloft.app/Contents/MacOS"
   cp "$SCRIPT_DIR/release.sh" "$root/scripts/"
   mkdir -p "$root/scripts/lib"
-  cp "$SCRIPT_DIR/lib/release-checks.sh" "$root/scripts/lib/"
+  cp "$SCRIPT_DIR"/lib/{release-checks.sh,update-archive.sh,updater-signature.mjs} "$root/scripts/lib/"
   printf '{"version":"%s"}\n' "$VERSION" >"$root/package.json"
-  printf '{"productName":"Plyloft","version":"%s"}\n' "$VERSION" >"$root/src-tauri/tauri.conf.json"
+  printf '{"productName":"Plyloft","version":"%s","plugins":{"updater":{"pubkey":"%s"}}}\n' "$VERSION" "$PUBKEY" >"$root/src-tauri/tauri.conf.json"
   printf '[package]\nname = "atelier"\nversion = "%s"\n\n[dependencies]\nserde = { version = "1" }\n' \
     "$VERSION" >"$root/src-tauri/Cargo.toml"
   jq -n --arg id "$IDENTITY" '{bundle:{macOS:{signingIdentity:$id}}}' \
@@ -153,8 +183,9 @@ SIDECAR
   printf '#!/usr/bin/env bash\necho "ply-mcp protocol 2"\n' >"$app/Contents/MacOS/ply-mcp"
   chmod +x "$app/Contents/MacOS/ply-mcp"
   plist "$archive_version" >"$app/Contents/Info.plist"
+  echo ticket >"$app/Contents/CodeResources"
   tar -czf "$bundle/macos/Plyloft.app.tar.gz" -C "$bundle/macos" Plyloft.app
-  printf 'untrusted comment: fake\nSIGNATURE\n' >"$bundle/macos/Plyloft.app.tar.gz.sig"
+  RELEASED="$VERSION" sign_update "$bundle/macos/Plyloft.app.tar.gz"
   echo "current" >"$bundle/dmg/Plyloft_${VERSION}_aarch64.dmg"
   # An older DMG left behind, sorting first.
   echo "older" >"$bundle/dmg/Plyloft_1.0.0_aarch64.dmg"
@@ -181,8 +212,9 @@ no_origin_tag() { # root, what
 run_release() { # root, log, args…
   local root="$1" log="$2"; shift 2
   CALLS="$root/calls.log" GH_FAIL_COUNT="$root/gh-fails" \
+    RELEASED="${GUIDED_FIXTURE_VERSION:-$VERSION}" BUNDLE="$root/src-tauri/target/$TARGET/release/bundle/macos" \
     PATH="$FAKE_BIN:$PATH" HOME="$root/home" \
-    PLY_RELEASE_UPLOAD_PAUSE_SECONDS=0 \
+    PLY_RELEASE_UPLOAD_PAUSE_SECONDS=0 PLY_RELEASE_TICKET_PAUSE_SECONDS="${TICKET_PAUSE:-0}" \
     "$root/scripts/release.sh" "$@" >"$log" 2>&1 <<<"${TEST_INPUT-updater-key-password}"
 }
 
@@ -205,7 +237,7 @@ create="$(grep '^gh release create' "$root/calls.log")" || fail "no gh release c
 [[ "$create" == *"Plyloft_${VERSION}_aarch64.dmg"* ]] || fail "create did not upload this version's DMG"
 [[ "$create" == *"Plyloft_1.0.0"* ]] && fail "create picked up the older DMG"
 [[ "$create" == *"Plyloft.app.tar.gz "* && "$create" == *"latest.json"* ]] || fail "create is missing assets: $create"
-jq -e --arg v "$VERSION" '.version == $v and (.platforms["darwin-aarch64"].signature | test("SIGNATURE"))' \
+jq -e --arg v "$VERSION" '.version == $v and (.platforms["darwin-aarch64"].signature | length > 100)' \
   "$root/src-tauri/target/$TARGET/release/bundle/latest.json" >/dev/null || fail "latest.json is wrong"
 pass "--publish-only publishes this version's artifacts without build or notarytool"
 [[ "$(origin_tag "$root")" == "$(head_of "$root")" ]] || fail "v$VERSION was not pushed to origin on HEAD: $(<"$root/out")"
@@ -300,6 +332,80 @@ grep -q "^check-no-release --dist dist --binary .*Plyloft.app/Contents/MacOS/ate
   fail "the full run did not check the build for the app tester's bridge"
 pass "the full run uses this version's DMG and retries the upload"
 
+# 8b. The update a full run publishes has Apple's ticket in it, though Tauri
+#     packed it before Apple answered, and the signature is the new file's.
+update="$root/src-tauri/target/$TARGET/release/bundle/macos/Plyloft.app.tar.gz"
+mkdir "$root/home/unpacked" && tar -xzf "$update" -C "$root/home/unpacked"
+[[ -f "$root/home/unpacked/Plyloft.app/Contents/CodeResources" ]] || fail "the published update has no notarization ticket"
+tar -tzf "$update" | grep -v '^Plyloft.app/' | grep -q . && fail "the update holds something beside Plyloft.app"
+jq -e --rawfile sig "$update.sig" '.platforms["darwin-aarch64"].signature == ($sig | rtrimstr("\n"))' \
+  "$root/src-tauri/target/$TARGET/release/bundle/latest.json" >/dev/null || fail "latest.json has another signature"
+node "$SCRIPT_DIR/lib/updater-signature.mjs" "$root/src-tauri/tauri.conf.json" "$update.sig" "$update" Plyloft.app.tar.gz "$VERSION" ||
+  fail "the update's signature is not its own"
+order="$(grep -nE 'notarytool submit|stapler staple .*Plyloft.app$|tauri signer sign|^gh release create' "$root/calls.log" | cut -d: -f2 | cut -c1-24 | uniq)"
+[[ "$order" == $'xcrun notarytool submit \nxcrun stapler staple /'*$'\nnpm run tauri signer sig\ngh release create v9.8.7' ]] || fail "wrong order: $order"
+grep -Fq "updater-key-password" "$root/calls.log" "$root/out" && fail "the updater key's password was printed"
+ls -A "$root/src-tauri/target/$TARGET/release/bundle/macos" | grep -q '^.update' && fail "the packing left its folder behind"
+pass "the update is packed and signed again after the ticket, before anything is published"
+
+# 8c. Each step of it that fails stops the release before anything is published.
+for why in "APP_STAPLE_FAILS|could not be given its notarisation ticket" "SIGN_FAILS|the updater key didn't sign it: failed to decode"; do
+  root="$(make_root "repack-${why%%|*}")"
+  mkdir -p "$root/home/.tauri" && echo key >"$root/home/.tauri/ply.key"
+  ( export "${why%%|*}=1"; run_release "$root" "$root/out" ) && fail "${why%%|*}: published anyway"
+  grep -Fq "${why#*|}" "$root/out" || fail "${why%%|*}: not said: $(<"$root/out")"
+  grep -Fq "Nothing was published." "$root/out" || fail "${why%%|*}: doesn't say that nothing was published"
+  grep -q '^gh release' "$root/calls.log" && fail "${why%%|*}: reached gh release"
+  no_origin_tag "$root" "${why%%|*}"
+  # What the build left has no ticket, so it can't be published afterwards either.
+  : >"$root/calls.log"
+  run_release "$root" "$root/out" --publish-only && fail "${why%%|*}: --publish-only published the update without a ticket"
+  grep -q '^gh release' "$root/calls.log" && fail "${why%%|*}: --publish-only reached gh release"
+done
+pass "a ticket or a signature that fails stops before publishing, and so does --publish-only after it"
+
+# 8c-bis. A ticket that Apple hands out late is waited for, a few minutes at
+#     most, for the installer and for the app; one that never comes publishes
+#     nothing.
+for late in "dmg" "app"; do
+  root="$(make_root "late-$late")"
+  mkdir -p "$root/home/.tauri" && echo key >"$root/home/.tauri/ply.key"
+  TICKET_LATE="$late 2" run_release "$root" "$root/out" || fail "a late ticket for the $late stopped the release: $(<"$root/out")"
+  [[ "$(grep -c "stapler staple .*[.]$late\$" "$root/calls.log")" == 3 ]] || fail "the $late's ticket was not asked for three times"
+  grep -Fq "Waiting for Apple's ticket for" "$root/out" || fail "the wait is not said: $(<"$root/out")"
+  grep -Fq "Could not find base64 encoded ticket" "$root/out" || fail "stapler's own words are not shown at the first failed try: $(<"$root/out")"
+  grep -q '^gh release create' "$root/calls.log" || fail "not published after the $late's late ticket"
+  root="$(make_root "never-$late")"
+  mkdir -p "$root/home/.tauri" && echo key >"$root/home/.tauri/ply.key"
+  TICKET_LATE="$late 999" run_release "$root" "$root/out" && fail "published without the $late's ticket"
+  [[ "$(grep -c "stapler staple .*[.]$late\$" "$root/calls.log")" == 16 ]] || fail "the wait for the $late's ticket has another bound"
+  grep -Fq "Nothing was published." "$root/out" || fail "never-$late: doesn't say that nothing was published"
+  grep -q '^gh release' "$root/calls.log" && fail "never-$late: reached gh release"
+  no_origin_tag "$root" "never-$late"
+done
+# A clock bounds it too, whatever each try takes.
+root="$(make_root slow-ticket)"
+mkdir -p "$root/home/.tauri" && echo key >"$root/home/.tauri/ply.key"
+( export TICKET_LATE="app 999" TICKET_PAUSE=1 PLY_RELEASE_TICKET_WAIT_SECONDS=2; run_release "$root" "$root/out" ) && fail "slow-ticket: published anyway"
+(( $(grep -c 'stapler staple .*[.]app$' "$root/calls.log") <= 4 )) || fail "the clock did not end the wait"
+pass "a late ticket is waited for, within a bound, and one that never comes publishes nothing"
+
+# 8d. --publish-only: an update without a ticket, or beside another signature.
+root="$(make_root noappticket)"
+rm "$root/src-tauri/target/$TARGET/release/bundle/macos/Plyloft.app/Contents/CodeResources"
+tar -czf "$root/src-tauri/target/$TARGET/release/bundle/macos/Plyloft.app.tar.gz" -C "$root/src-tauri/target/$TARGET/release/bundle/macos" Plyloft.app
+RELEASED="$VERSION" sign_update "$root/src-tauri/target/$TARGET/release/bundle/macos/Plyloft.app.tar.gz"
+run_release "$root" "$root/out" --publish-only && fail "an update without a ticket was published"
+grep -Fq "archive carries no valid notarization ticket" "$root/out" || fail "the missing ticket is not said: $(<"$root/out")"
+grep -q '^gh release' "$root/calls.log" && fail "reached gh release despite the missing ticket"
+root="$(make_root othersig)"
+echo more >>"$root/src-tauri/target/$TARGET/release/bundle/macos/Plyloft.app.tar.gz"
+run_release "$root" "$root/out" --publish-only && fail "an update beside another signature was published"
+grep -Fq "the file isn't the one that was signed" "$root/out" || fail "the wrong signature is not said: $(<"$root/out")"
+grep -q '^gh release' "$root/calls.log" && fail "reached gh release despite the wrong signature"
+no_origin_tag "$root" "a wrong signature"
+pass "--publish-only refuses an update without its ticket or its signature"
+
 # 8b. latest.json keeps the other platforms of the same version only.
 feed() { # file, version — an existing tag's latest.json with a Windows entry
   jq -n --arg v "$2" '{version:$v, notes:"old notes", pub_date:"2020-01-01T00:00:00Z",
@@ -324,7 +430,7 @@ GH_TAG_EXISTS=1 GH_FEED_JSON="$root/feed.json" RELEASE_NOTES="new notes" \
 jq -e --arg v "$VERSION" '
   .version == $v and .notes == "new notes" and .pub_date != "2020-01-01T00:00:00Z"
   and (.platforms | keys == ["darwin-aarch64", "windows-x86_64"])
-  and (.platforms["darwin-aarch64"].signature | test("SIGNATURE"))
+  and (.platforms["darwin-aarch64"].signature | length > 100)
   and (.platforms["darwin-aarch64"].url | endswith("/v" + $v + "/Plyloft.app.tar.gz"))
   and .platforms["windows-x86_64"] == {signature:"WIN-SIG", url:"https://example/Plyloft_x64-setup.exe"}' \
   "$(bundle_json "$root")" >/dev/null ||
@@ -340,7 +446,7 @@ feed "$root/feed.json" "1.0.0"
 GH_TAG_EXISTS=1 GH_FEED_JSON="$root/feed.json" run_release "$root" "$root/out" --publish-only ||
   fail "older-version publish failed: $(<"$root/out")"
 jq -e --arg v "$VERSION" '.version == $v and (.platforms | keys == ["darwin-aarch64"])
-  and (.platforms["darwin-aarch64"].signature | test("SIGNATURE"))' "$(bundle_json "$root")" >/dev/null ||
+  and (.platforms["darwin-aarch64"].signature | length > 100)' "$(bundle_json "$root")" >/dev/null ||
   fail "older version: another version's platform was carried: $(cat "$(bundle_json "$root")")"
 grep -Fq "is version '1.0.0', not $VERSION" "$root/out" || fail "older version not reported: $(<"$root/out")"
 pass "older-version latest.json: darwin-aarch64 only"

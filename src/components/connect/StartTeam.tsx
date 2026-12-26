@@ -14,7 +14,7 @@ type Props = {
 
 /** More side by side leave no room to read a terminal. */
 const TOGETHER = 3;
-export const WAIT = "After 35 minutes with nothing new a chat stops listening. Send its message again to restart it.";
+export const WAIT = "After 35 minutes with nothing new a chat stops listening. Team says so before and after, and one press starts it again.";
 
 /** One word on whether a chat still needs its message. */
 export function readiness(state: ConnectState, node: GraphNode | undefined, id: string): string {

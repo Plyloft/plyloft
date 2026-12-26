@@ -6,6 +6,8 @@ import { githubCardWriteBlocked, TEAM_BOARD_READ_ONLY_MESSAGE } from "../../lib/
 import { useTeamAllowed } from "../../store/accountStore";
 import { currentAreaFor, useAreasFailure, useAreasView } from "../../store/areaStore";
 import { useKanban } from "../../store/kanbanStore";
+import { pushToast } from "../../store/toastStore";
+import { goToCenterMode } from "../../store/uiStore";
 import { useWorkspaces, type Workspace } from "../../store/workspaceStore";
 import { CBtn, CheckLine, Select, Sheet } from "../ux";
 import { GrowingText } from "./GrowingText";
@@ -150,7 +152,10 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
       setMade(result.created);
       const later = issuesLater(result);
       if (!result.failed) {
-        if (!later) return close(true);
+        if (!later) {
+          pushToast({ kind: "info", title: `${cards(result.created.length)} created`, action: { label: "Open the Board", onClick: () => goToCenterMode(ws, "board") } });
+          return close(true);
+        }
         kept.delete(first.id);
         setOver(`${cards(result.created.length)} created. ${later}`);
         return;
@@ -180,6 +185,7 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
       )}
       actions={<>
         <CBtn disabled={creating} onClick={() => close(gone || !!over)}>Close</CBtn>
+        {over && <CBtn onClick={() => { close(true); goToCenterMode(ws, "board"); }}>Open the Board</CBtn>}
         {!over && (
           <CBtn tone="strong" disabled={blocked} onClick={() => void create()}>
             {progress || (done && chosen.length ? `Create the other ${cards(chosen.length)}` : `Create ${cards(chosen.length)}`)}
@@ -251,7 +257,7 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
         })}
       </ol>
       {!over && <p className="ux-connect-panel-hint">
-        {who} can then see how these cards are going, and nothing else on the Board. After Plyloft restarts the cards stay, but the orchestrator no longer follows them.
+        {who} can then see how these cards are going, and nothing else on the Board. After a restart it sees them again once the same conversation is open and is the orchestrator.
       </p>}
     </Sheet>
   );

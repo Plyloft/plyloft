@@ -111,6 +111,7 @@ import { startSignInReads } from "./store/signInReads";
 import { startPrAutoFix } from "./store/prAutoFixStore";
 import { startFixRound } from "./store/fixRoundStore";
 import { startHeldMessages } from "./store/heldMessages";
+import { startInboxQuestions } from "./store/inboxQuestions";
 import { startChecksDelivery } from "./store/checksDelivery";
 import { startSessionStates } from "./store/sessionStates";
 import { startPrDraftEarly } from "./store/prDraftEarlyStore";
@@ -376,6 +377,7 @@ function App() {
     startChecksDelivery();
     startSessionStates();
     void startHeldMessages();
+    void startInboxQuestions();
     startPrDraftEarly();
     startSentToGitHub();
     void startCardGithubWaiting().catch((e) => console.error("startCardGithubWaiting failed:", e));

@@ -29,18 +29,19 @@ fn owed(c: &KanbanCard) -> Option<&str> {
 #[test]
 fn a_card_from_before_loads_and_owes_nothing() {
     let b: BuilderState = serde_json::from_str(OLD_BUILDER).unwrap();
-    assert_eq!((b.undelivered_checks.clone(), b.copied_verdict), (None, None));
+    assert_eq!((b.undelivered_checks.clone(), b.copied_verdict, b.discarded_verdict), (None, None, None));
     // Not written while unset, so an older Plyloft reads the card as before.
     let json = serde_json::to_string(&b).unwrap();
-    assert!(!json.contains("undeliveredChecks") && !json.contains("copiedVerdict"), "{json}");
+    assert!(!json.contains("undeliveredChecks") && !json.contains("copiedVerdict") && !json.contains("discardedVerdict"), "{json}");
 
     let mut c = card(Some("pty-1"));
     record(&mut c, &entry("r1", VerifyStatus::Failed));
     c.builder.as_mut().unwrap().copied_verdict = Some(3);
+    c.builder.as_mut().unwrap().discarded_verdict = Some(4);
     let back: KanbanCard = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
     let b = back.builder.unwrap();
     assert_eq!(b.undelivered_checks, Some(UndeliveredChecks { verify_run_id: "r1".into(), at: 7, tried: false }));
-    assert_eq!(b.copied_verdict, Some(3));
+    assert_eq!((b.copied_verdict, b.discarded_verdict), (Some(3), Some(4)));
 }
 
 #[test]
@@ -92,6 +93,27 @@ fn a_result_being_typed_is_marked_until_it_is_told_or_refused() {
     // A card saved before the mark.
     let old: BuilderState = serde_json::from_str(&before).unwrap();
     assert!(!old.undelivered_checks.unwrap().tried);
+}
+
+/// 1.187.0: a quit while the Reviewer's findings were going in.
+#[test]
+fn a_review_that_started_to_go_in_says_so_after_a_restart() {
+    // A card saved before the mark, as Plyloft 1.186 wrote it.
+    let old = r#"{"vendor":"claude","ptyId":"p","snapshots":[],"undeliveredVerdict":{"snapshotN":2,"at":9}}"#;
+    let mut b: BuilderState = serde_json::from_str(old).unwrap();
+    assert!(!b.undelivered_verdict.as_ref().unwrap().tried);
+    // Not written while unset, so an older Plyloft reads the card as before.
+    let before = serde_json::to_string(&b).unwrap();
+    assert!(before.contains(r#""undeliveredVerdict":{"snapshotN":2,"at":9}"#), "{before}");
+
+    assert!(!note_verdict_typing(&mut b, 8, true), "another review");
+    assert!(note_verdict_typing(&mut b, 9, true));
+    let mut back: BuilderState = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
+    assert!(back.undelivered_verdict.as_ref().unwrap().tried);
+    // Refused by the screen: nothing was typed.
+    assert!(note_verdict_typing(&mut back, 9, false));
+    assert!(!note_verdict_typing(&mut back, 9, false));
+    assert_eq!(serde_json::to_string(&back).unwrap(), before);
 }
 
 #[test]

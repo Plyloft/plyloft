@@ -12,7 +12,8 @@
 //! `ply-test-winhelper` run in the VM by `prlctl exec` (docs/app-tester/
 //! DESIGN.md, "Windows"). Either way: a per-launch token, newline-delimited
 //! JSON, one client at a time. `app.*` methods are answered
-//! here, read-only except `app.quit` (the normal `ExitRequested` path);
+//! here, read-only except `app.quit` (the normal `ExitRequested` path) and
+//! `app.resize` (the main window's size);
 //! `account.devLoadEntitlement` loads a dev-key plan into this test profile;
 //! `ui.*` methods go to the JS agent in the webview (`src/testBridge/`) through
 //! `eval`, and come back as a `test-bridge://reply` event.
@@ -337,6 +338,8 @@ fn handle_line(line: &str, token: &str, app: &AppHandle) -> (Value, bool, bool) 
     let result = match request.method.as_str() {
         "app.info" => Ok(app_info(app)),
         "app.state" => app_state(app, &request.params),
+        // The rehearsal's narrow window. Dev builds only.
+        "app.resize" => app_resize(app, &request.params),
         "app.quit" => return (success(request.id, json!({"quitting": true})), true, true),
         // Skills hub H2 (§12 testability): the background pull's cadence in
         // seconds for a walk; 0 puts the real 10 minutes back. Dev builds only.
@@ -380,6 +383,23 @@ fn handle_line(line: &str, token: &str, app: &AppHandle) -> (Value, bool, bool) 
     (reply, true, false)
 }
 
+/// `{width, height}` in points: the main window's inner size.
+fn app_resize(app: &AppHandle, params: &Value) -> Result<Value, String> {
+    let side = |name: &str| {
+        params
+            .get(name)
+            .and_then(Value::as_f64)
+            .filter(|v| (100.0..=10_000.0).contains(v))
+            .ok_or_else(|| format!("{name} must be a number of points, 100 to 10000"))
+    };
+    let (width, height) = (side("width")?, side("height")?);
+    let window = app.get_webview_window("main").ok_or("there is no main window")?;
+    window
+        .set_size(tauri::LogicalSize::new(width, height))
+        .map_err(|e| e.to_string())?;
+    Ok(json!({ "asked": { "width": width, "height": height } }))
+}
+
 /// `{action: "start" | "stop" | "lines", expected?}`: `stop` answers the delays since
 /// `start` (`main`: the app's main thread; `js` and `frames`: the page);
 /// `lines` checks the numbered lines in every terminal, of `expected` runs.
@@ -401,7 +421,9 @@ fn app_perf(app: &AppHandle, params: &Value) -> Result<Value, String> {
             let expected = params.get("expected").cloned().unwrap_or(Value::Null);
             ui_call(app, "ui.perf", json!({ "action": "lines", "expected": expected }))
         }
-        _ => Err("action must be start, stop or lines".into()),
+        // 1.187.0: what each session makes the computer do, and what looking costs.
+        Some("load") => Ok(crate::machine_load::for_the_test_bridge(app)),
+        _ => Err("action must be start, stop, lines or load".into()),
     }
 }
 

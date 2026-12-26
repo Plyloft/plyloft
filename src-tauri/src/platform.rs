@@ -152,10 +152,43 @@ pub fn git_command_for(program: crate::shell_env::GitProgram) -> Command {
     // for a deep skill. Given through the environment, not `-c`, so no
     // caller's arguments change; a member's own config is never written.
     // Additive: a member's own GIT_CONFIG_COUNT entries are kept.
-    for (key, value) in git_long_paths_env(std::env::var("GIT_CONFIG_COUNT").ok().as_deref()) {
+    let existing = std::env::var("GIT_CONFIG_COUNT").ok();
+    for (key, value) in git_long_paths_env(existing.as_deref()) {
+        command.env(key, value);
+    }
+    #[cfg(test)]
+    for (key, value) in quiet_git_env_after(command_env(&command, "GIT_CONFIG_COUNT").or(existing).as_deref()) {
         command.env(key, value);
     }
     command
+}
+
+#[cfg(test)]
+fn command_env(command: &Command, key: &str) -> Option<String> {
+    command.get_envs().find(|(k, _)| *k == key).and_then(|(_, value)| value)?.to_str().map(str::to_string)
+}
+
+/// Tests only (1.187.0): git tidies a repository by itself after a commit, in
+/// a process it leaves behind (`git maintenance run --auto --detach`). Its
+/// repack moved objects under the next git of a test that commits many times
+/// ("could not parse HEAD"), and wrote into temporary folders being removed.
+/// No test wants it, so every git a test runs has it off, here, once.
+/// Appended after what is there, as [`long_paths_env_after`].
+#[cfg(test)]
+fn quiet_git_env_after(existing: Option<&str>) -> Vec<(String, String)> {
+    let slot = match existing.map(str::trim) {
+        None | Some("") => 0,
+        Some(count) => match count.parse::<usize>() {
+            Ok(count) => count,
+            Err(_) => return Vec::new(),
+        },
+    };
+    let mut env = vec![("GIT_CONFIG_COUNT".to_string(), (slot + 2).to_string())];
+    for (at, (key, value)) in [("maintenance.auto", "false"), ("gc.auto", "0")].into_iter().enumerate() {
+        env.push((format!("GIT_CONFIG_KEY_{}", slot + at), key.to_string()));
+        env.push((format!("GIT_CONFIG_VALUE_{}", slot + at), value.to_string()));
+    }
+    env
 }
 
 /// The environment that turns `core.longpaths` on for one git call —
@@ -387,6 +420,14 @@ pub fn terminate_group(pgid: Pgid, grace: std::time::Duration) {
 #[cfg(windows)]
 pub fn group_pids(pgid: Pgid) -> Option<Vec<u32>> {
     jobs::pids(pgid as u32)
+}
+
+/// Every process in `pgid`'s job, GUI apps included, and the processor time
+/// (ns) of all the job ever held, the ended ones included. `None` without a
+/// job: its tree is then found by parent (`process_load`).
+#[cfg(windows)]
+pub fn group_load(pgid: Pgid) -> Option<(Vec<u32>, u64)> {
+    jobs::load(pgid as u32)
 }
 
 /// App exit: terminate every group still registered — a backstop behind
@@ -806,6 +847,16 @@ mod jobs {
         Some(pids)
     }
 
+    pub(super) fn load(pid: u32) -> Option<(Vec<u32>, u64)> {
+        let groups = groups();
+        let Some(Entry::Live(Group { job: Some(job), .. })) = groups.get(&pid) else {
+            return None;
+        };
+        let info = accounting(job.0)?;
+        let ticks = info.TotalUserTime.saturating_add(info.TotalKernelTime).max(0) as u64;
+        Some((job_pids(job.0)?, ticks.saturating_mul(100)))
+    }
+
     /// Every pid in the group's job, spared GUI apps included.
     #[cfg(test)]
     pub(super) fn listed(pid: u32) -> Option<Vec<u32>> {
@@ -816,6 +867,10 @@ mod jobs {
     }
 
     fn active_processes(job: HANDLE) -> Option<u32> {
+        accounting(job).map(|info| info.ActiveProcesses)
+    }
+
+    fn accounting(job: HANDLE) -> Option<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION> {
         let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
         // SAFETY: the struct and its size match the information class.
         let ok = unsafe {
@@ -827,7 +882,7 @@ mod jobs {
                 std::ptr::null_mut(),
             )
         } != 0;
-        ok.then_some(info.ActiveProcesses)
+        ok.then_some(info)
     }
 
     fn job_pids(job: HANDLE) -> Option<Vec<u32>> {
@@ -1264,6 +1319,22 @@ pub(crate) mod process_tests {
         watched.assert_all_exit(Duration::from_secs(10), "kill_group");
         let _ = child.wait();
         assert_eq!(group_pids(pgid), None, "a killed group is unregistered");
+    }
+
+    /// 1.187.0: what a session's short-lived processes used stays counted
+    /// once they ended.
+    #[test]
+    fn a_jobs_time_keeps_the_processes_that_ended() {
+        let mut child = spawn_group("(for /L %i in (1,1,12) do @cmd /c exit) & ping -n 30 127.0.0.1 >nul");
+        let pgid = child.id() as Pgid;
+        tree_of(pgid);
+        let (pids, ns) = group_load(pgid).expect("a job");
+        let system = crate::process_table::System::new();
+        let running: u64 = pids.iter().filter_map(|p| crate::process_table::Processes::usage(&system, *p)).map(|u| u.own).sum();
+        assert!(ns > running, "the job's {ns} ns hold more than the {running} of those that run: {pids:?}");
+        kill_group(pgid);
+        let _ = child.wait();
+        assert_eq!(group_load(pgid), None, "gone with its session");
     }
 
     #[test]
@@ -2006,20 +2077,37 @@ mod tests {
                 .and_then(|(_, value)| value)
                 .and_then(|v| v.to_str().map(str::to_string))
         };
+        let slot: usize = std::env::var("GIT_CONFIG_COUNT")
+            .ok()
+            .and_then(|count| count.trim().parse().ok())
+            .unwrap_or(0);
+        // Under test, `quiet_git_env_after` adds its two after these.
         if cfg!(windows) {
-            let slot: usize = std::env::var("GIT_CONFIG_COUNT")
-                .ok()
-                .and_then(|count| count.trim().parse().ok())
-                .unwrap_or(0);
-            assert_eq!(env("GIT_CONFIG_COUNT"), Some((slot + 1).to_string()));
+            assert_eq!(env("GIT_CONFIG_COUNT"), Some((slot + 3).to_string()));
             assert_eq!(env(&format!("GIT_CONFIG_KEY_{slot}")).as_deref(), Some("core.longpaths"));
             assert_eq!(env(&format!("GIT_CONFIG_VALUE_{slot}")).as_deref(), Some("true"));
         } else {
-            assert!(env("GIT_CONFIG_COUNT").is_none());
+            assert_eq!(env("GIT_CONFIG_COUNT"), Some((slot + 2).to_string()));
             assert!(git_long_paths_env(None).is_empty());
             assert!(git_long_paths_env(Some("2")).is_empty());
         }
         assert_eq!(command.get_args().count(), 0, "no argument is added");
+    }
+
+    /// 1.187.0: the git a test runs never tidies its repository in the
+    /// background, and keeps the entries that were there before.
+    #[test]
+    fn no_git_a_test_runs_tidies_in_the_background() {
+        let read = |key: &str| {
+            let out = git_command().args(["config", "--get", key]).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        assert_eq!(read("maintenance.auto"), "false");
+        assert_eq!(read("gc.auto"), "0");
+        let after = quiet_git_env_after(Some("1"));
+        assert!(after.contains(&("GIT_CONFIG_COUNT".to_string(), "3".to_string())));
+        assert!(after.iter().all(|(key, _)| key != "GIT_CONFIG_KEY_0"));
+        assert!(quiet_git_env_after(Some("lots")).is_empty());
     }
 
     /// Challenger (H3a): long paths take the slot after a member's own

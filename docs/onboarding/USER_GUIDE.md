@@ -1524,7 +1524,8 @@ the message isn't lost: the card shows it, and the **Inbox** says so. Press **Se
 Builder is at its prompt, **Copy** to paste it yourself, or **Discard**.
 Plyloft never sends it by itself. When it can't tell whether the message
 arrived, it says so: look at the session before you send it again. The result
-of the checks works the same way.
+of the checks works the same way, and so do the Reviewer's findings that were
+still to send when Plyloft closed.
 
 **Done and the archive.** A card reaches **Done** when it ships; dragging a
 card onto Done doesn't move it ("Done fills when a card ships"). To put a
@@ -2077,7 +2078,11 @@ follow the project you're in, not your first card's.
   you** (**⌘⇧D** / **Ctrl+Shift+D**) opens the session that has waited longest, then the
   cards, and after
   a while away the page starts with what happened meanwhile. **News** sits below and **Clear the
-  news** clears it on its own.
+  news** clears it on its own. On a Mac, **Settings › Cards › AI and models ›
+  Answer Claude's questions in the Inbox** (off at first) puts Claude's
+  questions with choices on their row: choose, then **Send to Claude**. **Answer
+  in the chat**, or going to that chat, gives one back to it. Permissions, plans
+  and sign-ins stay in the chat.
 <!-- tour:inbox.every-project -->
 - **One Inbox for every project**: each row names its project, and the number
   beside **Inbox** counts what needs you, the same number as **Needs you**
@@ -2135,6 +2140,20 @@ follow the project you're in, not your first card's.
   waiting before you start another build or test suite. Connect agents can
   read the same percentage. Plyloft leaves the choice of when to start to
   you and your agents.
+- **What your sessions use**: the arrow beside **Computer CPU** lists your
+  open sessions and card checks, the heaviest first, with about how many of
+  this computer's cores and how much memory each one uses, counting the
+  programs it started, and the names of the heaviest. Press one to go to it.
+  A session's tooltip in the sidebar says the same. When the computer has
+  been full for a minute, a line there says **The computer is busy** and
+  which session uses the most, if one stands out.
+  On a Mac, Plyloft can lose track of a program that a session leaves
+  running on its own, such as a database server started by a test. It is
+  then under **Started in Plyloft, session not known**, or, when macOS
+  doesn't say where it started, in **Everything else**. So a low figure
+  doesn't prove that a session has nothing to do with the load.
+  Plyloft only tells you: it never stops or slows anything. The names
+  aren't saved.
 - **Card checks wait their turn.** The checks Plyloft runs on a card share
   one line for all your workspaces: one card at a time to start with.
   **Settings › Cards › AI and models › Card checks at once** changes the
@@ -2276,8 +2295,13 @@ follow the project you're in, not your first card's.
   the bar above them. Then send **Copy orchestrator message** in the
   orchestrator. A chat that takes tasks waits for them
   in an open turn, which uses your plan. After 35 minutes with nothing new it
-  stops listening and says so. That is a normal end: send the same message
-  again to restart it, in the orchestrator too. Its own permission prompts
+  stops listening. That is a normal end. **Waits for you**, the **Connect**
+  button and the Inbox say it five minutes before and after. **Keep
+  listening** starts the waits again with nothing typed. **Start listening**
+  types each chat’s own message again and sends it, for the whole team at
+  once, only where the prompt is empty. A chat it leaves alone is named, with
+  the reason. **Not now** puts it away. A Codex in **timed listening** keeps
+  the end of its own window: prepare it again in **Links**. Its own permission prompts
   still apply, and you answer them in its terminal.
   The orchestrator sees whether each linked chat is working, on your turn,
   asking you something or at its usage limit. It gets that one word, never
@@ -2306,6 +2330,25 @@ follow the project you're in, not your first card's.
   opened in Plyloft are counted as sharing a folder. **Not known** means
   that Plyloft couldn’t read it. The orchestrator can read the same facts,
   without the folder’s path. They don’t prove that the work is right.
+- **Wake stopped chats**, in **Team**, is off until you allow it. Choose how
+  many times (3, 6 or 12) and for how long (1, 4 or 8 hours), then **Allow**.
+  When a task waits for a chat that stopped, or a report waits for the
+  orchestrator, Plyloft types one fixed sentence there and sends it. It does
+  that only at an empty prompt, in the same conversation, and never while a
+  chat of the team asks you something. A chat that isn’t free doesn’t hold up
+  the others, and **Team** says why it waits. After you send something in a Codex
+  that is working or asking, or press Tab in a Codex at any moment, Plyloft
+  can’t tell which conversation comes next: it wakes that Codex again once you have asked it, at its free prompt, to use
+  Connect and it has. Each wake uses your plan, and a task and its report can
+  take two. It ends with
+  the last wake, the time, **Stop**, **Pause all**, muting the orchestrator, a
+  chat at its usage limit, the last link to a chat that takes tasks, or when
+  Plyloft quits. Another chat you mute isn’t woken. Only you can allow it again.
+- **After a report.** Under a task reported completed in **Messages**, **Ask
+  for a review** opens a review request already filled in. Check it and send
+  it yourself. The commit is filled in only when it holds all of the work;
+  otherwise it says so, and you ask the chat to commit first. **Run the checks** is there when the chat works in a card’s own
+  copy. Plyloft runs checks only for a card, so otherwise ask the chat.
 - **Cards for the Board.** Ask the orchestrator to split work into cards. It
   proposes up to 10 at a time, and nothing is created yet: **Waits for you**
   and the Inbox say **Proposes 3 cards**. Choose **Review**, read each text,
@@ -2322,7 +2365,9 @@ follow the project you're in, not your first card's.
   more, the Inbox and Connect say that the cards weren’t created. Ask the
   orchestrator again. The orchestrator can then read how
   these cards are going, and no others on the Board. After Plyloft restarts
-  the cards stay, but the orchestrator no longer follows them.
+  a proposal you hadn’t decided on is still there to review, and the
+  orchestrator follows its cards again once the same conversation is open and
+  is the orchestrator.
 - **Messages** lists each task with its state: queued, received, working on
   it, reported completed or blocked, or declined. States and reports are the
   chat’s own word, so check the work that matters. **Cancel task** closes a
@@ -2344,7 +2389,19 @@ follow the project you're in, not your first card's.
   message** and send it in the chat. It counts once it has answered. A chat
   that isn’t open shows the name you gave it with the pencil, if it has one.
   Links to chats still missing stay on
-  offer. Earlier messages, tasks and delegations never come back. A paused
+  offer. Earlier messages and delegations never come back.
+  **From last time** lists the tasks: the ones that were open read **To
+  resume**, with the last thing the chat said. The finished ones are folded
+  under them. Nothing is sent again by
+  itself. **Resume** needs both chats open and their link recreated. It gives
+  the task to the same chat once more and says that it may have begun already.
+  **The texts of tasks, reports and proposed cards stay on this computer for
+  up to 30 days**, in Plyloft’s app data, never in your project. **Forget
+  them**, above the terminals or where you turn Connect on, deletes them at
+  once, also with Connect off. So does removing the project from Plyloft.
+  **Not now** puts the line above the terminals away for good, until you use
+  Connect here again. If the file can’t be read, Plyloft says so and keeps a
+  copy for 30 days; your links aren’t affected. A paused
   link and one with GitHub prerequisites are named but not recreated: create
   them again yourself. What you take back stays taken back, also in the links
   still on offer. Closing or restarting a chat’s terminal while Plyloft is open
