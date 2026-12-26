@@ -144,6 +144,9 @@ export interface Tile {
   command?: string;
   args?: string[];
   startedAt: number;
+  /** When its terminal was there, in this run only: a tile can wait its turn
+   *  to open well after `startedAt`. */
+  openedAt?: number;
   status: TileStatus;
   /** When user closes a tile, we wait for the matching exit event before fully removing. */
   pendingClose: boolean;
@@ -698,7 +701,7 @@ export const useTiles = create<TileStore>((set, get) => ({
         const idx = ws.tiles.findIndex((t) => t.id === tileId);
         if (idx >= 0) {
           const updated = [...ws.tiles];
-          updated[idx] = { ...updated[idx], ptyId };
+          updated[idx] = { ...updated[idx], ptyId, openedAt: Date.now() };
           next[wsId] = { ...ws, tiles: updated };
           break;
         }

@@ -88,9 +88,10 @@ export function sessionQuitState(
 /** A chat that is only opening: its header still says Starting…
  *  (`tileStatusLine`), no turn shows on its screen, nothing was sent to it
  *  and it was opened with no prompt of its own. A quit loses no turn there,
- *  and offers the chat again next time, so it isn't counted. */
-function onlyOpening(t: Parameters<typeof sessionQuitState>[0] & { args?: string[]; submittedAt?: number }, now: number): boolean {
-  if ((t.kind !== "claude" && t.kind !== "codex") || now - t.startedAt >= STARTING_MS) return false;
+ *  and offers the chat again next time, so it isn't counted. The time runs
+ *  from its terminal, which can come late (`openedAt`). */
+function onlyOpening(t: Parameters<typeof sessionQuitState>[0] & { args?: string[]; submittedAt?: number; openedAt?: number }, now: number): boolean {
+  if ((t.kind !== "claude" && t.kind !== "codex") || now - (t.openedAt ?? t.startedAt) >= STARTING_MS) return false;
   if (t.submittedAt != null || t.readiness?.running || t.readiness?.background) return false;
   if ((t.readiness?.leftReadyAt ?? t.startedAt) > t.startedAt) return false;
   const args = t.args ?? [];
