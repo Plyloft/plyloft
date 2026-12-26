@@ -9,6 +9,19 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
+## Unreleased
+
+### Small things after 1.188.0
+
+**What.**
+- **Links from last time have names.** With a chat you never named, Connect said "Claude chat 1" after a restart, while Terminals and the Inbox had its title. It now shows that title. Connect still saves no title with the links, since one can hold a piece of what you wrote: it asks Terminals' own record each time it draws them. With Connect off, the list is no longer cut at its last line.
+- **One row for a conversation in search.** A chat opened six times was six rows under **Terminals sessions**, with no date. It is one row now, as it was used last, and says when.
+- **What the Inbox says of a question you declined in the chat.** To a screen reader it could go on saying that the question went back to the chat, about an earlier one. What was said now goes when that chat asks again or its question leaves, and a question Claude had already withdrawn is never said to have gone back.
+
+**Known limits.** A chat that Terminals has no title for is still "Claude chat". Two chats with the same title are numbered. A conversation renamed between two openings is found by either name, and shown under the one that matches.
+
+**Verification.** Focused automated checks. The height of the list measured in a browser with the app's own styles. Not walked in the app yet.
+
 ## v1.188.0 — Connect on Windows, and search in your past chats
 
 **State.** Not released yet.
