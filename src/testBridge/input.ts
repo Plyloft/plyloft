@@ -143,9 +143,34 @@ export function terminalSequence(chord: Chord): string {
   throw new Error(`no terminal sequence for "${chord.key}"`);
 }
 
+const PUNCTUATION_CODES: Record<string, string> = {
+  " ": "Space",
+  "-": "Minus",
+  "=": "Equal",
+  "[": "BracketLeft",
+  "]": "BracketRight",
+  "\\": "Backslash",
+  ";": "Semicolon",
+  "'": "Quote",
+  "`": "Backquote",
+  ",": "Comma",
+  ".": "Period",
+  "/": "Slash",
+};
+
+/** The physical key (`KeyboardEvent.code`) of a chord on a US keyboard; ""
+ *  for a character that has none there. Named keys are called the same. */
+function codeOf(chord: Chord): string {
+  if (chord.code) return chord.code;
+  if (/^[a-z]$/i.test(chord.key)) return `Key${chord.key.toUpperCase()}`;
+  if (/^\d$/.test(chord.key)) return `Digit${chord.key}`;
+  return chord.key.length === 1 ? (PUNCTUATION_CODES[chord.key] ?? "") : chord.key;
+}
+
 export function domKey(target: Element, chord: Chord): void {
   const init = {
     key: chord.key,
+    code: codeOf(chord),
     metaKey: chord.meta,
     ctrlKey: chord.ctrl,
     altKey: chord.alt,
