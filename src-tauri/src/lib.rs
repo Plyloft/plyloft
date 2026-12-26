@@ -188,6 +188,7 @@ mod proposals;
 mod prompts;
 mod pty;
 mod pty_commands;
+mod pty_folder;
 mod pty_io;
 mod pty_prepare;
 mod pty_typed;

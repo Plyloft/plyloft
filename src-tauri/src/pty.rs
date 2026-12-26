@@ -1657,10 +1657,9 @@ impl PtyRegistry {
             }
         }
         time.done("last checks");
-        let mut child = match pair.slave.spawn_command(command) {
+        let mut child = match crate::pty_folder::start(pair.slave.as_ref(), command) {
             Ok(child) => child,
             Err(error) => {
-                let error = format!("spawn: {error}");
                 Self::fail_coordination(&mut reservation, &error);
                 return Err(error);
             }
@@ -2589,10 +2588,9 @@ impl PtyRegistry {
             Self::fail_coordination(&mut reservation, PTY_REGISTRY_CLOSED);
             return Err(PTY_REGISTRY_CLOSED.into());
         }
-        let mut child = match pair.slave.spawn_command(command) {
+        let mut child = match crate::pty_folder::start(pair.slave.as_ref(), command) {
             Ok(child) => child,
             Err(error) => {
-                let error = format!("spawn: {error}");
                 Self::fail_coordination(&mut reservation, &error);
                 return Err(error);
             }
@@ -2800,7 +2798,7 @@ impl PtyRegistry {
         if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(PTY_REGISTRY_CLOSED.into());
         }
-        let mut child = pair.slave.spawn_command(command).map_err(|e| format!("spawn: {e}"))?;
+        let mut child = crate::pty_folder::start(pair.slave.as_ref(), command)?;
         let process_id = child.process_id();
         let mut killer = session_killer(child.as_ref());
         drop(pair.slave);
@@ -2925,10 +2923,9 @@ impl PtyRegistry {
             Self::fail_coordination(&mut reservation, PTY_REGISTRY_CLOSED);
             return Err(PTY_REGISTRY_CLOSED.into());
         }
-        let mut child = match pair.slave.spawn_command(command) {
+        let mut child = match crate::pty_folder::start(pair.slave.as_ref(), command) {
             Ok(child) => child,
             Err(error) => {
-                let error = format!("spawn: {error}");
                 Self::fail_coordination(&mut reservation, &error);
                 return Err(error);
             }
@@ -3123,10 +3120,9 @@ impl PtyRegistry {
             Self::fail_coordination(&mut reservation, PTY_REGISTRY_CLOSED);
             return Err(PTY_REGISTRY_CLOSED.into());
         }
-        let child = match pair.slave.spawn_command(command) {
+        let child = match crate::pty_folder::start(pair.slave.as_ref(), command) {
             Ok(child) => child,
             Err(error) => {
-                let error = format!("spawn: {error}");
                 Self::fail_coordination(&mut reservation, &error);
                 return Err(error);
             }
