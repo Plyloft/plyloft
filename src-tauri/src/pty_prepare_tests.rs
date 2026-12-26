@@ -228,3 +228,19 @@ fn tiles_open_one_at_a_time_in_order_off_the_callers_thread() {
     assert_eq!(broken, Err(NOT_OPENED.into()));
     assert_eq!(tauri::async_runtime::block_on(off_the_window(|| Ok(4))), Ok(4));
 }
+
+#[test]
+fn a_stuck_one_gives_its_turn_to_the_next() {
+    let line = Arc::new(tauri::async_runtime::Mutex::new(()));
+    let (free, stuck) = std::sync::mpsc::channel::<()>();
+    let first = tauri::async_runtime::spawn(in_line(line.clone(), Duration::from_millis(300), move || {
+        stuck.recv().unwrap();
+        Ok(1)
+    }));
+    wait_for("the first has its turn", || line.try_lock().is_err());
+    let asked = Instant::now();
+    assert_eq!(tauri::async_runtime::block_on(in_line(line, Duration::from_secs(60), || Ok(2))), Ok(2));
+    assert!(asked.elapsed() > Duration::from_millis(100), "it did wait");
+    free.send(()).unwrap();
+    assert_eq!(tauri::async_runtime::block_on(first).unwrap(), Ok(1));
+}

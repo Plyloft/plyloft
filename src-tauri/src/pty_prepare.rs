@@ -10,12 +10,15 @@
 //!   registered, recorded, with its session row (`PtyRegistry::stop_opening`);
 //! - its folder and its account count as in use meanwhile, as they do once
 //!   it runs;
-//! - one tile at a time ([`off_the_window`]), as before.
+//! - one tile at a time ([`off_the_window`]), as before, for as long as the
+//!   one under way isn't stuck. The order is for the disk's sake: Builders
+//!   and agents start beside tiles, so nothing relies on it.
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 /// Its tile was closed first. Seen by nobody: the tile is gone.
 pub(crate) const CLOSED_FIRST: &str = "this terminal was closed before it opened";
@@ -152,14 +155,35 @@ impl Drop for BeingPrepared<'_> {
 }
 
 /// Runs a tile's `open` on a thread that may block, one at a time in the
-/// order they came. The window's thread never waits for that turn. What a
+/// order they came, but none waits more than [`TURN`] for the one under way.
+/// The window's thread never waits for that turn. What a
 /// start on the window's thread leaves for later (a second account's sharing
 /// change) it still leaves for later (`ai_accounts::without_waiting`).
 pub(crate) async fn off_the_window<T: Send + 'static>(
     open: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    static TURN: OnceLock<tauri::async_runtime::Mutex<()>> = OnceLock::new();
-    let _turn = TURN.get_or_init(Default::default).lock().await;
+    static LINE: OnceLock<Arc<tauri::async_runtime::Mutex<()>>> = OnceLock::new();
+    in_line(LINE.get_or_init(Default::default).clone(), TURN, open).await
+}
+
+async fn in_line<T: Send + 'static>(
+    line: Arc<tauri::async_runtime::Mutex<()>>,
+    limit: Duration,
+    open: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let turn = line.lock_owned().await;
+    let (done, over) = std::sync::mpsc::channel::<()>();
+    // The turn goes on when the opening ends, or without it when it is stuck.
+    std::thread::spawn(move || {
+        let _turn = turn;
+        if over.recv_timeout(limit) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            log::warn!("terminal: one is still being prepared after {} s; the next goes on", limit.as_secs());
+        }
+    });
+    let open = move || {
+        let _done = done;
+        open()
+    };
     tauri::async_runtime::spawn_blocking(move || crate::ai_accounts::without_waiting(open))
         .await
         .unwrap_or_else(|error| {
@@ -170,4 +194,7 @@ pub(crate) async fn off_the_window<T: Send + 'static>(
 
 #[cfg(test)]
 #[path = "pty_prepare_tests.rs"]
+/// How long a tile that is being prepared makes the others wait.
+const TURN: Duration = Duration::from_secs(20);
+
 mod tests;
