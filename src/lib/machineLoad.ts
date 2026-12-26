@@ -191,7 +191,7 @@ export function busySign(load: MachineLoad | null, named: readonly NamedLoad[]):
     }
     case "others":
       return sign(
-        "Your sessions, as far as Plyloft can see",
+        "What Plyloft sees your sessions use",
         all,
         "The rest comes from other programs, or from ones a session started that Plyloft can't follow.",
       );
