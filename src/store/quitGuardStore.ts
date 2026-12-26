@@ -85,6 +85,21 @@ export function sessionQuitState(
   return "working";
 }
 
+/** A chat that is only opening: its header still says Starting…
+ *  (`tileStatusLine`), no turn shows on its screen, nothing was sent to it
+ *  and it was opened with no prompt of its own. A quit loses no turn there,
+ *  and offers the chat again next time, so it isn't counted. */
+function onlyOpening(t: Parameters<typeof sessionQuitState>[0] & { args?: string[]; submittedAt?: number }, now: number): boolean {
+  if ((t.kind !== "claude" && t.kind !== "codex") || now - t.startedAt >= STARTING_MS) return false;
+  if (t.submittedAt != null || t.readiness?.running || t.readiness?.background) return false;
+  if ((t.readiness?.leftReadyAt ?? t.startedAt) > t.startedAt) return false;
+  const args = t.args ?? [];
+  if (args.length === 0) return true;
+  return t.kind === "claude"
+    ? args.length === 2 && args[0] === "--resume"
+    : args[0] === "resume" && (args.length === 2 || (args.length === 4 && args[2] === "-C"));
+}
+
 /** 1.181.0 (Compare item 3): which of `sessionQuitState`'s reasons made a
  *  tile count as working — states only, never a screen's text, a title or a
  *  path: `chat` (a Codex chat's session busy), `attention` (no scan yet:
@@ -160,7 +175,7 @@ export function workingNow(now = Date.now(), opts: { unsure?: boolean } = {}): R
   const placed = Object.entries(useTiles.getState().byWorkspace).flatMap(([ws, w]) => w.tiles.map((t) => ({ ws, t })));
   const tiles = placed.map((p) => p.t);
   const states = tiles.map((t) => sessionQuitState(t, now));
-  const workingTiles = tiles.filter((_, i) => states[i] === "working");
+  const workingTiles = tiles.filter((t, i) => states[i] === "working" && !onlyOpening(t, now));
   lastTilesWhy = workingTiles.map((t) => `tile ${t.id} ${t.kind} ${sessionWorkingWhy(t)}`).join("; ");
   let waiting = states.filter((s) => s === "waiting").length;
   const tileLimited = (t: (typeof tiles)[number]) => (t as { question?: string | null }).question === "usageLimit";
