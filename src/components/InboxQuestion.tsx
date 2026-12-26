@@ -1,4 +1,4 @@
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { answerWords, isAnswered, pressTooSoon } from "../lib/inboxAnswer";
 import { maskSecrets } from "../lib/maskSecrets";
 import type { AskedNow, AskedQuestion, GivenAnswer } from "../lib/inboxQuestionsIpc";
@@ -66,7 +66,10 @@ function useStandsStill<T extends HTMLElement>() {
   const place = useRef<{ top: number; since: number; moved: boolean } | null>(null);
   const moved = useCallback(() => {
     const el = ref.current;
-    if (!el) return;
+    if (!el) {
+      place.current = null;
+      return;
+    }
     const page = el.closest(".ux-page-column");
     const top = Math.round(el.getBoundingClientRect().top - (page?.getBoundingClientRect().top ?? 0));
     if (place.current?.top !== top) place.current = { top, since: Date.now(), moved: place.current != null };
@@ -223,25 +226,18 @@ function QuestionFields({
   );
 }
 
-/** Gives this question back to its chat and opens it. It sends nothing, so a
- *  question that just came takes the press at once; one that just moved under
- *  the pointer doesn't: the press was meant for another. */
-export function AnswerInTheChat({ asked, open, ...rest }: { asked: AskedNow; open?: () => void; "aria-describedby"?: string; "data-ply-rule"?: string }) {
+/** The press of a row's ANSWER_IN_THE_CHAT: gives this question back to its
+ *  chat and opens it. It sends nothing, so a question that just came takes the
+ *  press at once; one that just moved under the pointer doesn't: the press was
+ *  meant for another. The row writes the button itself, as every row does. */
+export function useAnswerInTheChat(asked: AskedNow | undefined, open?: () => void) {
   const { ref, justMoved } = useStandsStill<HTMLButtonElement>();
-  return (
-    <CBtn
-      {...rest}
-      ref={ref}
-      size="sm"
-      onClick={(e) => {
-        if (e.detail !== 0 && justMoved()) return;
-        answerInTheChat(asked);
-        open?.();
-      }}
-    >
-      {ANSWER_IN_THE_CHAT}
-    </CBtn>
-  );
+  const onClick = (e: MouseEvent<HTMLButtonElement>) => {
+    if (!asked || (e.detail !== 0 && justMoved())) return;
+    answerInTheChat(asked);
+    open?.();
+  };
+  return { ref, onClick };
 }
 
 /** A question that left without an answer, and what the person had written.

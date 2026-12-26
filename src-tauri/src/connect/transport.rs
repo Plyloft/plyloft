@@ -450,13 +450,21 @@ impl Binding {
             let key = pending.as_ref().or(receiving.as_ref());
             stream.set_nonblocking(false)?;
             let ack = sent.and_then(|_| {
-                stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+                // macOS sets no limit on a channel whose other end is gone, but
+                // still gives what that end wrote. Then only what is there is
+                // read, without waiting: a CLI may confirm and end at once.
+                if stream.set_read_timeout(Some(Duration::from_secs(5))).is_err() {
+                    stream.set_nonblocking(true)?;
+                }
                 let mut ack = [0; 4];
                 reader.read_exact(&mut ack)?;
                 if &ack != b"ACK\n" {
                     return Err(std::io::ErrorKind::InvalidData.into());
                 }
-                stream.set_read_timeout(None)
+                // Refused in the same case: the next read finds the end, or
+                // stops at the limit left in place.
+                let _ = stream.set_read_timeout(None);
+                Ok(())
             });
             if delivered {
                 if let Some(room) = self.hub.0.lock().get_mut(&self.ws) {

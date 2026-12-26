@@ -974,6 +974,13 @@ fn tasked() -> (Hub, String, Option<String>) {
     (hub, key, thread)
 }
 
+/// Closes the CLI's end whole, as a CLI that ends does. Closing only its
+/// writing half can leave the other end's read asleep for good on macOS (a
+/// wake-up the system loses: one time in thousands, with no Plyloft in it).
+fn hang_up(end: UnixStream) {
+    drop(end);
+}
+
 fn receive_once(
     hub: &Hub,
     thread: &Option<String>,
@@ -997,7 +1004,7 @@ fn receive_once(
     if ack {
         b.write_all(b"ACK\n").unwrap();
     }
-    b.shutdown(std::net::Shutdown::Write).unwrap();
+    hang_up(b);
     let _ = job.join().unwrap();
     serde_json::from_str(&line).unwrap()
 }
@@ -1093,7 +1100,8 @@ fn keep_listening_ends_one_wait_with_plyloft_s_own_words() {
         b.write_all(b"ACK\n").unwrap();
         assert!(!hub.0.lock()["w"].listening.contains("d"));
     }
-    b.shutdown(std::net::Shutdown::Write).unwrap();
+    drop(lines);
+    hang_up(b);
     let _ = job.join().unwrap();
 }
 
@@ -1219,7 +1227,7 @@ fn read_as(hub: &Hub, key: &str) -> Value {
     let mut line = String::new();
     BufReader::new(&b).read_line(&mut line).unwrap();
     b.write_all(b"ACK\n").unwrap();
-    b.shutdown(std::net::Shutdown::Write).unwrap();
+    hang_up(b);
     let _ = job.join().unwrap();
     let reply: Value = serde_json::from_str(&line).unwrap();
     // The connection ended with the test's client. Bring the chat back.
