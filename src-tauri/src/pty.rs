@@ -628,7 +628,7 @@ pub struct PtyRegistry {
     pub(crate) connect: crate::connect::Hub,
     /// 1.187.0: Claude's own questions waiting for an answer in the Inbox.
     pub(crate) inbox_questions: crate::inbox_questions::Hub,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) compatibility: crate::connect::compatibility::Proofs,
     /// Shared with a collected session's wait ([`CollectRun`]), which may
     /// run on its own thread (an Agent's oneshot run) and ends its session
@@ -1484,6 +1484,7 @@ impl PtyRegistry {
         try_target: Option<crate::try_session::TryTarget>,
         requested_id: Option<String>,
     ) -> Result<String, String> {
+        let mut time = crate::spawn_time::SpawnTime::begin();
         intent.validate()?;
         // 1.179.0: refused before anything starts when the account's folder
         // can't be told.
@@ -1515,6 +1516,7 @@ impl PtyRegistry {
             target,
             cwd: cwd.clone().map(std::path::PathBuf::from),
         });
+        time.done("checks");
         let pty_system = pty_system();
         let pair = pty_system
             .openpty(PtySize {
@@ -1525,6 +1527,7 @@ impl PtyRegistry {
             })
             .map_err(|e| format!("openpty: {e}"))?;
 
+        time.done("terminal");
         let env = shell_env::get();
         // The session's own directory: a Builder's worktree, not the checkout
         // its context names.
@@ -1534,7 +1537,7 @@ impl PtyRegistry {
             cwd.as_deref().map(std::path::Path::new),
             true,
         )?;
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         let proof = match (&intent.project, intent.execution_kind, intent.provider) {
             (crate::coordination::SpawnProject::Project { workspace_id, .. }, crate::coordination::ExecutionKind::ProviderTile, provider)
                 if self.connect.enabled(workspace_id) => {
@@ -1544,13 +1547,13 @@ impl PtyRegistry {
                     crate::coordination::Provider::Codex => Some(Cli::Codex),
                     _ => None,
                 };
-                cli.and_then(|cli| self.compatibility.take(workspace_id, cli, &id, cmd, &env.path))
+                cli.and_then(|cli| self.compatibility.take(workspace_id, cli, &id, cmd, &env.path, cwd.as_deref()))
             }
             _ => None,
         };
         let mut connect = crate::connect::Launch::prepare(
             &self.connect, &id, &intent, &mut injection.args,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             proof,
         );
         // A card worktree's port block (`worktree_ports`): empty elsewhere.
@@ -1577,6 +1580,7 @@ impl PtyRegistry {
         let managed: Vec<(String, String)> = injection.env.iter().cloned().chain(account_vars).collect();
         session_env(&mut command, &env.path, true, &ports, &managed);
 
+        crate::session_mark::put(&mut command, &id);
         let mut reservation = self.begin_coordination(intent)?;
         // GH #124: held from before the child exists until it is
         // registered, so `kill_all` either waits for it and kills it, or it
@@ -1586,7 +1590,7 @@ impl PtyRegistry {
             Self::fail_coordination(&mut reservation, PTY_REGISTRY_CLOSED);
             return Err(PTY_REGISTRY_CLOSED.into());
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         if let Some(binding) = connect.as_mut() {
             let path = command.get_env("PATH").and_then(std::ffi::OsStr::to_str).unwrap_or_default();
             if let Some(original) = binding.validate_before_spawn(cmd, path) {
@@ -1601,6 +1605,7 @@ impl PtyRegistry {
                 }
             }
         }
+        time.done("settings");
         let mut child = match pair.slave.spawn_command(command) {
             Ok(child) => child,
             Err(error) => {
@@ -1609,6 +1614,7 @@ impl PtyRegistry {
                 return Err(error);
             }
         };
+        time.done("program");
         let process_id = child.process_id();
         let mut killer = session_killer(child.as_ref());
 
@@ -2285,7 +2291,7 @@ impl PtyRegistry {
         let _spawning = self.spawn_gate.write();
         self.connect.shutdown();
         self.inbox_questions.shutdown();
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         self.compatibility.shutdown();
         let mut guard = self.sessions.lock();
         // GH #124: under the same lock `register` checks, so a child is
@@ -2466,6 +2472,7 @@ impl PtyRegistry {
         let managed: Vec<(String, String)> = injection.env.iter().cloned().chain(account_vars).collect();
         session_env(&mut command, &env.path, true, &ports, &managed);
 
+        crate::session_mark::put(&mut command, &id);
         let mut reservation = self.begin_coordination(intent)?;
         // GH #124: held from before the child exists until it is
         // registered, so `kill_all` either waits for it and kills it, or it
@@ -2678,6 +2685,7 @@ impl PtyRegistry {
             .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
             .map_err(|e| format!("openpty: {e}"))?;
         let id = Uuid::new_v4().to_string();
+        crate::session_mark::put(&mut command, &id);
         // Not recorded (`SpawnIntent::recorded`), so there is no reservation.
         let _ = self.begin_coordination(intent)?;
         // GH #124: as in `spawn` — no child is created after the quit cleanup.
@@ -2802,6 +2810,7 @@ impl PtyRegistry {
             })
             .map_err(|e| format!("openpty: {e}"))?;
         let id = Uuid::new_v4().to_string();
+        crate::session_mark::put(&mut command, &id);
         let mut reservation = self.begin_coordination(intent)?;
         // GH #124: as in `spawn` — no child is created after the quit cleanup.
         let spawning = self.spawn_gate.read();
@@ -2997,6 +3006,7 @@ impl PtyRegistry {
         }
 
         let id = Uuid::new_v4().to_string();
+        crate::session_mark::put(&mut command, &id);
         let mut reservation = self.begin_coordination(intent)?;
         // GH #124: held from before the child exists until it is
         // registered, so `kill_all` either waits for it and kills it, or it

@@ -85,6 +85,12 @@ touching live state; an implementation request does not authorize resetting it.
   logged, never persisted. With two pairs, the shortcut and every write act on the
   pair the member is in, and *Include my question* adds only the member's
   own words from the same in-memory read, never logged or persisted.
+- The search in past chats (⌘⇧H; `conversation_search`, `ConversationHits`;
+  owner, 2026-12-26) reads the CLIs' own conversation files at search time,
+  read only, and copies nothing: no index, no cache file, no log line with the
+  words typed or found. Only what the person or the AI wrote is searched, only
+  in Plyloft's projects, excerpts are masked (`maskSecrets`), and the results
+  are dropped when the search closes. Everything stays on the computer.
 - The one exception to "Plyloft answers no screen of an AI" (owner,
   2026-12-25, 1.187.0, `inbox_questions`, off by default): it may hand Claude
   the answer the person chose to Claude's own multiple-choice question

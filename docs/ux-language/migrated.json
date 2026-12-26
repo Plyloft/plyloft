@@ -166,6 +166,7 @@
     "src/components/AreaNotice.tsx": 10,
     "src/components/AreaPicker.tsx": 4,
     "src/components/BoardEmptyHero.tsx": 8,
+    "src/components/ConversationHits.tsx": 12,
     "src/components/CopiesView.tsx": 7,
     "src/components/CopyTileMark.tsx": 5,
     "src/components/DeliveryPathLine.tsx": 2,

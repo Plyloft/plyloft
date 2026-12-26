@@ -11,7 +11,6 @@ import { cardIdOfSessionKey, laneKey } from "../lib/buildBoth";
 import { builderWaitingKey } from "../lib/builderWaiting";
 import { answerWords, isAnswered, looksAlike, NOT_WAITING, WENT_BACK } from "../lib/inboxAnswer";
 import { liveSessionPty } from "../lib/needsYou";
-import { isMac } from "../lib/platform";
 import {
   answersInInboxOn,
   inboxQuestionAnswer,
@@ -61,6 +60,36 @@ export function askedOf(session: string | undefined, waiting: readonly AskedNow[
   if (!session || waiting.length === 0) return null;
   const pty = ptyOfSession(session);
   return (pty && waiting.find((q) => q.ptyId === pty)) || null;
+}
+
+/** What a chat or a card is called now; null once it isn't here any more. */
+function nameNow(pty: string): string | null {
+  for (const board of Object.values(useTiles.getState().byWorkspace)) {
+    const tile = board?.tiles.find((t) => t.ptyId === pty);
+    if (tile) return tile.label;
+  }
+  for (const board of Object.values(useKanban.getState().byWorkspace)) {
+    const card = board?.cards.find((c) => c.builder?.ptyId === pty || c.buildBoth?.lanes.some((l) => l.ptyId === pty));
+    if (card) return card.title;
+  }
+  return null;
+}
+
+/** What is said of a question goes by its chat's name of now, and by its last
+ *  one after it closed. */
+function renameNotes(): void {
+  const renamed = <T extends { ptyId: string; name: string }>(notes: T[]): T[] => {
+    const next = notes.map((n) => {
+      const name = nameNow(n.ptyId);
+      return name && name !== n.name ? { ...n, name } : n;
+    });
+    return next.some((n, i) => n !== notes[i]) ? next : notes;
+  };
+  const s = useInboxQuestions.getState();
+  const left = renamed(s.left);
+  const answered = renamed(s.answered);
+  const said = s.said && renamed([s.said])[0];
+  if (left !== s.left || answered !== s.answered || said !== s.said) useInboxQuestions.setState({ left, answered, said });
 }
 
 type Place = { session: string; name: string };
@@ -133,7 +162,7 @@ function setWaiting(list: AskedNow[], how: { byPerson?: boolean; line?: string; 
     const back = givenBack.has(q.id) || Date.now() >= q.expiresAt - 1_000 || (how.turnedOff && running(q.ptyId));
     const line = how.line ?? (back ? WENT_BACK : NOT_WAITING);
     left.push({ id: q.id, ptyId: q.ptyId, askedAt: q.askedAt, name: place.name, line, written });
-    said = `“${place.name}”: ${line}`;
+    said = { ptyId: q.ptyId, name: place.name, rest: `: ${line}` };
     if (written.length === 0) window.setTimeout(() => forgetLeft(q.id), ANSWERED_SHOWN_MS);
   }
   useInboxQuestions.setState({
@@ -178,6 +207,7 @@ function releaseLookedAt(): void {
 /** Each second while one waits: gone past its time, no longer on a row, or
  *  its chat in front of the person, it goes back. */
 export function settleInboxQuestions(now = Date.now()): void {
+  renameNotes();
   // A chat that ended takes along what was said of it, never the person's words.
   for (const l of useInboxQuestions.getState().left) if (l.written.length === 0 && !running(l.ptyId)) forgetLeft(l.id);
   const { waiting } = useInboxQuestions.getState();
@@ -215,10 +245,10 @@ export async function answerInInbox(q: AskedNow, name: string, answers: GivenAns
   try {
     const said = await inboxQuestionAnswer(q.id, q.ptyId, answers);
     const lines = q.questions.map((x, i) => ({ question: x.question, answer: said[i] ?? "" }));
-    const done: JustAnswered = { id: q.id, name, askedAt: q.askedAt, lines };
+    const done: JustAnswered = { id: q.id, ptyId: q.ptyId, name, askedAt: q.askedAt, lines };
     useInboxQuestions.setState((s) => {
       const { [q.id]: _sent, ...drafts } = s.drafts;
-      return { answered: [...s.answered, done], drafts, waiting: s.waiting.filter((w) => w.id !== q.id), movedAt: Date.now(), said: `“${name}” has your answer.` };
+      return { answered: [...s.answered, done], drafts, waiting: s.waiting.filter((w) => w.id !== q.id), movedAt: Date.now(), said: { ptyId: q.ptyId, name, rest: " has your answer." } };
     });
     placeOf.delete(q.id);
     mark();
@@ -284,9 +314,9 @@ export function watchInboxQuestions(): () => void {
 }
 
 let started = false;
-/** Started once, at launch (`App.tsx`). Mac only for now, as the backend. */
+/** Started once, at launch (`App.tsx`). */
 export async function startInboxQuestions(): Promise<void> {
-  if (started || !isMac()) return;
+  if (started) return;
   started = true;
   const again = () => void readInboxQuestions().catch(() => {});
   await onInboxQuestionsChanged(again);

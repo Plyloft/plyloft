@@ -152,7 +152,7 @@ describe("after a relaunch", () => {
     await waitFor(() => expect(tiles()).toHaveLength(2));
     expect(tiles().map((t) => [t.kind, t.args, t.label])).toEqual([
       ["claude", ["--resume", "c-1"], "Dark mode"],
-      ["codex", ["resume", "x-1"], "Cache tests"],
+      ["codex", ["resume", "x-1", "-C", tiles()[1].cwd], "Cache tests"],
     ]);
     expect(r.tauri.callsOf("terminal_reopen_dismiss").map((c) => c.args)).toEqual([{ workspaceId: ws.id }]);
     expect(screen.queryByRole("region", { name: "Sessions open when Plyloft quit" })).toBeNull();

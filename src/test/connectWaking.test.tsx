@@ -114,7 +114,7 @@ describe("the permission", () => {
   it("is off until the press, with a number of wakes and hours, and can be stopped", async () => {
     const send = vi.fn(async () => true);
     const row = (waking?: NonNullable<ConnectState["waking"]>[string]) =>
-      <ul><WakingRow lead="a" who="#1 Plan" waking={waking} name={(id) => "Chat " + id} held={[{ lead: "a", to: "d", words: "It isn’t at a free prompt." }, { lead: "z", to: "y", words: "Another team’s." }]} act={send} /></ul>;
+      <ul><WakingRow lead="a" who="#1 Plan" waking={waking} name={(id) => "Chat " + id} held={[{ lead: "a", to: "d", words: "It isn’t at a free prompt.", why: "busy" }, { lead: "z", to: "y", words: "Another team’s.", why: null }]} act={send} /></ul>;
     const r = renderUi(row());
     expect(screen.getByText("Off")).toBeTruthy();
     expect(send).not.toHaveBeenCalled();
@@ -132,7 +132,7 @@ describe("the permission", () => {
   });
 });
 
-it("says how a Codex whose conversation isn't known can be woken again", () => {
-  expect(HELD.changed).toMatch(/free prompt.*use Connect.*can be woken again/);
-  expect(HELD.changed).not.toMatch(/was sent/);
+it("says why a Codex whose conversation isn't known isn't woken, and leaves what to do to the Team list", () => {
+  expect(HELD.changed).toMatch(/can’t tell which conversation/);
+  expect(HELD.changed).not.toMatch(/ask|send|use Connect/i);
 });

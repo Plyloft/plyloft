@@ -388,8 +388,10 @@ assert.equal(
 // 1.187.0 (Windows walk): so does a row only the other system has.
 const reasonFor = (query: string, isWindows: boolean) =>
   hiddenIndexes({ isWindows }).flatMap((index) => searchSettings(query, index)).map((r) => r.entry.absentNote).find(Boolean);
-assert.equal(searchSettings("questions in the Inbox", visibleIndex({ isWindows: true })).length, 0);
-assert.equal(reasonFor("questions in the Inbox", true), "answering in the Inbox is on Mac only for now.");
+assert.equal(searchSettings("when I close the window", visibleIndex({ isWindows: false })).length, 0);
+assert.match(reasonFor("when I close the window", false) ?? "", /^only Windows asks what closing the window does/);
+// 1.188.0: answering in the Inbox is on both.
+assert.ok(searchSettings("questions in the Inbox", visibleIndex({ isWindows: true })).length > 0);
 assert.equal(conditionHolds("!teamMode", ALL_ON), false);
 assert.equal(conditionHolds("!boardIsGithubBacked", { ...ALL_ON, boardIsGithubBacked: false }), true);
 
@@ -588,8 +590,6 @@ const GUARDED_ROWS: Record<string, { file: string; guards: readonly string[]; pa
     guards: ["{isOwner && (", "{ignoredCount > 0 && ("],
   },
   "Team skills": { file: "DiagnosticsPage.tsx", guards: ["{report.teamSkills && ("] },
-  // 1.187.0: on a Mac only for now.
-  "Answer Claude's questions in the Inbox": { file: "BuildsRunsPage.tsx", guards: ["{isMac() && ("] },
   "When I close the window": { file: "ThisMacPages.tsx", guards: ["{isWindows() && ("] },
 };
 for (const [label, { file, guards, page }] of Object.entries(GUARDED_ROWS)) {

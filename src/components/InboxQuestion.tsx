@@ -312,7 +312,7 @@ export function InboxQuestionsSaid() {
   const said = useInboxQuestions((s) => s.said);
   return (
     <p className="ux-sr-only" role="status">
-      {said}
+      {said && `“${said.name}”${said.rest}`}
     </p>
   );
 }

@@ -109,7 +109,7 @@ pub const PLYLOFT_MESSAGES: &[(&str, &str)] = &[
 /// What the member wrote after one of those messages, on one line (often
 /// nothing); `None` when the text isn't one. Claude Code 2.1.358 wraps a
 /// paste in `<pasted_content id="…">`.
-fn after_plyloft_message(text: &str) -> Option<String> {
+pub(crate) fn after_plyloft_message(text: &str) -> Option<String> {
     let one: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let (body, pasted) = match one.strip_prefix("<pasted_content").and_then(|t| t.split_once('>')) {
         Some((_, body)) => (body.trim_start(), true),

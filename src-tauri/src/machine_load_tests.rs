@@ -85,6 +85,15 @@ fn each_session_says_its_cores_memory_and_programs() {
     assert_eq!(load.sessions[0].programs, ["program 100"]);
 }
 
+/// On Windows: a tenth of a second each, so no look has a name for them.
+#[test]
+fn work_with_no_name_is_said_in_words_and_none_is_not() {
+    use crate::process_load::ENDED;
+    let program = |name: &str, work| Program { name: name.into(), work, memory: 0 };
+    assert_eq!(heaviest(vec![program("node", S), program(ENDED, 9 * S)], 5 * S), [ENDED, "node"]);
+    assert_eq!(heaviest(vec![program("node", S), program(ENDED, S / 10)], 5 * S), ["node"]);
+}
+
 #[test]
 fn a_peak_is_not_a_busy_computer() {
     let mut s = Scene::new(&[("a", 100)]);

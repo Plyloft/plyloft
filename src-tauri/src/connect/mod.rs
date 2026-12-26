@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
+mod caller;
+#[cfg(any(target_os = "macos", windows))]
 pub(crate) mod compatibility;
 mod launch;
 mod listening;
@@ -28,14 +30,22 @@ use restore::RestoreOffer;
 use team::{ChatState, Member, TaskReport};
 #[cfg(test)]
 mod tests;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod transport;
 #[cfg(target_os = "macos")]
-pub(crate) use {compatibility::process_path, ply_channel::peer_pid};
+pub(crate) use {caller::process_path, ply_channel::peer_pid};
+#[cfg(windows)]
+pub(crate) use caller::{is_started_by, is_tiles, read_helper_ahead, Helper};
 #[cfg(target_os = "macos")]
 mod wake;
 
 pub(crate) use launch::Launch;
+/// Whether a chat can have the Connect tools on this system.
+const TOOLS: bool = cfg!(any(target_os = "macos", windows));
+/// Whether a stopped chat can be started again (`waking`, and `wake` through
+/// Claude's own mailbox). Not on Windows: that the prompt there is empty has
+/// not been proved.
+const WAKES: bool = cfg!(target_os = "macos");
 type Result<T> = std::result::Result<T, String>;
 fn id() -> String {
     Uuid::new_v4().to_string()
@@ -70,6 +80,10 @@ pub(crate) struct Hub(
 pub(crate) struct Room {
     enabled: bool,
     trials: HashMap<String, String>,
+    // On the window's copy alone, while Connect is off: whose installed
+    // version would ask for a trial.
+    #[serde(rename = "asksTrial")]
+    asks_trial: Vec<&'static str>,
     paused: bool,
     version: u64,
     // The version at which the team itself last changed, and what it was.
@@ -104,6 +118,9 @@ pub(crate) struct Room {
     // Conversations of the tiles whose CLI ended by itself, by PTY.
     #[serde(skip)]
     ended: HashMap<String, Vec<String>>,
+    /// Terminals whose Claude went on to another conversation (`/clear`,
+    /// `/resume`): it runs, outside Connect.
+    left: HashSet<String>,
     #[serde(skip)]
     states: HashMap<String, (ChatState, i64)>,
     proposals: Vec<proposals::Proposal>,
@@ -139,6 +156,8 @@ struct Peer {
     trial: bool,
     #[serde(rename = "trialAvailable")]
     trial_available: bool,
+    // Its CLI runs through another program (Windows): by hand until it ends.
+    launcher: bool,
     capable: bool,
     ready: bool,
     paused: bool,
@@ -238,7 +257,7 @@ struct Item {
     // A task closed by the person's own choice in the window. False when a
     // chat ended or time ran out: Plyloft can't say who or what did that.
     #[serde(skip)]
-    #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(not(any(test, target_os = "macos", windows)), allow(dead_code))]
     by_person: bool,
     // The person queued it again after a restart: the chat may have begun.
     resumed: bool,
@@ -464,7 +483,7 @@ impl Room {
             bell.ring();
         }
     }
-    #[cfg(any(test, target_os = "macos"))]
+    #[cfg(any(test, target_os = "macos", windows))]
     fn acknowledge_decision(&mut self, key: &str) {
         for edge in &mut self.edges {
             if edge.in_flight.as_deref() == Some(key) {
@@ -848,7 +867,7 @@ impl Room {
             Action::View => return Ok(()),
             Action::Trial { id, version } => {
                 let p = self.active(&id)?;
-                if !cfg!(target_os = "macos") || !p.trial_available || p.capable
+                if !TOOLS || !p.trial_available || p.capable
                     || p.version.as_ref() != Some(&version)
                     || !trial_candidate(&p.provider, &version)
                 {
@@ -932,7 +951,7 @@ impl Room {
                 if enabled {
                     let a = self.active(&edge.from)?;
                     let b = self.active(&edge.to)?;
-                    if !cfg!(target_os = "macos")
+                    if !WAKES
                         || a.trial || b.trial
                         || !edge.both
                         || edge.paused
@@ -1177,20 +1196,46 @@ impl Room {
 // Only newer patches in families already measured with the same transport.
 // Strict canonical decimal components exclude prereleases and ambiguous output.
 fn trial_candidate(provider: &str, version: &str) -> bool {
+    can_try(provider, version, cfg!(windows))
+}
+/// On Windows from the first patch a Mac measured: that says the CLI can do
+/// it, not that it does there. One proved there goes in the list of
+/// `transport`, which is read first.
+fn can_try(provider: &str, version: &str, windows: bool) -> bool {
     let Some((family, patch)) = version.rsplit_once('.') else { return false; };
     let Ok(n) = patch.parse::<u32>() else { return false; };
     n.to_string() == patch && match (provider, family) {
-        ("Claude", "2.1") => n > 353,
-        ("Codex", "0.179" | "0.180") => n > 0,
+        ("Claude", "2.1") => n > 353 || (windows && n == 353),
+        ("Codex", "0.178") => windows && n == 0,
+        ("Codex", "0.179" | "0.180") => n > 0 || windows,
         _ => false,
     }
 }
+/// One that goes through `node` is by hand, and asks nothing.
+#[cfg(windows)]
+fn asks_trial(env: &crate::shell_env::ShellEnv) -> Vec<&'static str> {
+    let asks = |provider: &str, path: &Option<String>, version: &Option<String>| {
+        let Some((path, (a, b, c))) = path.as_ref().zip(version.as_deref().and_then(crate::shell_env::parse_semver)) else {
+            return false;
+        };
+        let version = format!("{a}.{b}.{c}");
+        trial_candidate(provider, &version)
+            && !transport::compatible(provider, Some(&version))
+            && matches!(crate::platform::launch_argv(path, &env.path).as_slice(),
+                [program] if std::path::Path::new(program).extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")))
+    };
+    [("Claude", &env.claude_path, &env.claude_version), ("Codex", &env.codex_path, &env.codex_version)]
+        .into_iter()
+        .filter(|(provider, path, version)| asks(provider, path, version))
+        .map(|(provider, ..)| provider)
+        .collect()
+}
 impl Hub {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn enabled(&self, ws: &str) -> bool {
         self.0.lock().get(ws).is_some_and(|r| r.enabled)
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     fn trial_allowed(&self, ws: &str, provider: &str, version: &str) -> bool {
         self.0.lock().get(ws).is_some_and(|r| r.enabled
             && r.trials.get(provider).is_some_and(|v| v == version))
@@ -1230,7 +1275,8 @@ impl Hub {
         room.expire(now());
         room.settle_team();
         room.settle_work();
-        let view = room.clone();
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let mut view = room.clone();
         if heard {
             // One file for all of them: said once.
             for other in rooms.values_mut().filter(|r| r.trouble.is_some()) {
@@ -1239,6 +1285,10 @@ impl Hub {
             }
         }
         drop(rooms);
+        #[cfg(windows)]
+        if let Some(env) = crate::shell_env::try_get().filter(|_| !view.enabled) {
+            view.asks_trial = asks_trial(&env);
+        }
         if heard {
             self.4.dismiss_trouble();
         }
@@ -1351,7 +1401,7 @@ impl Hub {
     /// Whether this Claude chat is still in the conversation known here. Its
     /// file can be half written, so a failed read is tried again, and then
     /// refuses without a word on the chat: only another ID takes it out.
-    #[cfg(any(test, target_os = "macos"))]
+    #[cfg(any(test, target_os = "macos", windows))]
     fn still_in(&self, peer: &Peer, current: impl Fn() -> Option<String>) -> Result<()> {
         let again = |n| {
             if n > 0 {
@@ -1377,11 +1427,20 @@ impl Hub {
                 (Some(key), Some(id)) => {
                     if !room.observe_claude(&key, account, id) {
                         room.forget_chat(pty);
+                        room.left.insert(pty.into());
                     }
                 }
                 // No conversation to name: the CLI may only be ending.
                 (Some(key), None) => room.set_aside(&key),
-                (None, Some(id)) if room.ended_elsewhere(pty, id) => return room.forget_chat(pty),
+                // It hadn't ended after all.
+                (None, Some(id)) if room.ended.contains_key(pty) => {
+                    if room.left.insert(pty.into()) {
+                        room.changed();
+                    }
+                    if room.ended_elsewhere(pty, id) {
+                        return room.forget_chat(pty);
+                    }
+                }
                 (None, _) => {}
             }
             room.version != before
@@ -1400,7 +1459,10 @@ impl Hub {
     /// the tile of a CLI that already ended goes (its terminal unmounts).
     /// A quit calls `quitting` before it ends any chat.
     pub(crate) fn end(&self, pty: &str) {
-        self.each_room(|room| room.forget_chat(pty));
+        self.each_room(|room| {
+            room.left.remove(pty);
+            room.forget_chat(pty)
+        });
     }
     /// The CLI's process is gone. The person closed nothing.
     fn ended(&self, ws: &str, key: &str) {

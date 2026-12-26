@@ -6,10 +6,11 @@ import type { InboxFeed, KanbanCard } from "../ipc";
 import { tileNotifyIdentity } from "../lib/notifyTarget";
 import { answerableFirst, looksAlike, pressTooSoon, shownOfGroup } from "../lib/inboxAnswer";
 import type { AskedNow } from "../lib/inboxQuestionsIpc";
+import { setPlatformForTests } from "../lib/platform";
 import { DEFAULT_SETTINGS } from "../lib/settingsShape";
 import { useInboxQuestions } from "../store/askedInInbox";
 import { useBuilder } from "../store/builderStore";
-import { readInboxQuestions, settleInboxQuestions, watchInboxQuestions } from "../store/inboxQuestions";
+import { readInboxQuestions, settleInboxQuestions, startInboxQuestions, watchInboxQuestions } from "../store/inboxQuestions";
 import { needsYouNow } from "../store/needsYouNow";
 import { openNotifyTarget } from "../store/notifyTargetOpen";
 import { openWaitingSession } from "../store/openWaitingSession";
@@ -268,6 +269,29 @@ describe("Claude's question, answered in the Inbox", () => {
     expect(screen.getByText(`${colour.question} → teal`)).toBeTruthy();
     await r.user.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText(/teal/)).toBeNull();
+  });
+
+  it("names the chat as it is called now, and by its last name once it closed", async () => {
+    seedBoard([]);
+    const id = tile();
+    const q = asked("p1");
+    const r = await show([q]);
+    await r.user.type(screen.getByLabelText(`Another answer: ${colour.question}`), "teal");
+    act(() => settleInboxQuestions(q.expiresAt));
+    expect(screen.getByText("“Dark mode”: The question went back to the chat.", { selector: ".ux-inbox-answered" })).toBeTruthy();
+    act(() => useTiles.setState((s) => ({
+      byWorkspace: { ...s.byWorkspace, [BOARD_WS]: { ...s.byWorkspace[BOARD_WS], tiles: s.byWorkspace[BOARD_WS].tiles.map((t) => ({ ...t, label: "Night colours" })) } },
+    })));
+    act(() => settleInboxQuestions());
+    expect(screen.getByRole("group", { name: "Claude's question in “Night colours”" })).toBeTruthy();
+    expect(screen.getByText("“Night colours”: The question went back to the chat.", { selector: ".ux-inbox-answered" })).toBeTruthy();
+    expect(screen.getByText("Not sent. You had:")).toBeTruthy();
+    // The line for screen readers too.
+    expect(screen.getAllByRole("status").map((e) => e.textContent)).toContain("“Night colours”: The question went back to the chat.");
+    expect(screen.queryByText(/“Dark mode”/)).toBeNull();
+    act(() => useTiles.getState().removeTile(id));
+    act(() => settleInboxQuestions());
+    expect(useInboxQuestions.getState().left.map((l) => l.name)).toEqual(["Night colours"]);
   });
 
   it("a note without her words goes with its chat", async () => {
@@ -582,4 +606,19 @@ describe("the setting says when it has no effect", () => {
     r.rerender(<InboxAnswersNote on={false} />);
     expect(screen.queryByText(/2\.1\.300/)).toBeNull();
   });
+});
+
+// 1.188.0: the window read the list on a Mac only, so on Windows every
+// question went back to its chat after five seconds.
+it("on Windows too, the window reads the questions from the start", async () => {
+  setPlatformForTests("windows");
+  try {
+    seedBoard([]);
+    tile();
+    waiting = [asked("p1")];
+    await act(() => startInboxQuestions());
+    await waitFor(() => expect(useInboxQuestions.getState().waiting.map((q) => q.ptyId)).toEqual(["p1"]));
+  } finally {
+    setPlatformForTests(null);
+  }
 });

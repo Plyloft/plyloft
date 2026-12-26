@@ -8,7 +8,6 @@
 //! and no error, since the question would be in it.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
@@ -30,7 +29,7 @@ fn carry(input: impl Read, mut output: impl Write, socket: &Path, wait: Duration
     }
     // On one line, whatever way Claude wrote it.
     let asked: serde_json::Value = serde_json::from_slice(&text).ok()?;
-    let mut stream = UnixStream::connect(socket).ok()?;
+    let mut stream = ply_channel::connect(socket).ok()?;
     stream.set_read_timeout(Some(wait)).ok()?;
     stream.set_write_timeout(Some(Duration::from_secs(5))).ok()?;
     stream.write_all(format!("{asked}\n").as_bytes()).ok()?;
@@ -48,18 +47,28 @@ fn carry(input: impl Read, mut output: impl Write, socket: &Path, wait: Duration
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::net::UnixListener;
 
     fn with(reply: &'static [u8], input: &str) -> (String, String, Vec<u8>) {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("s");
-        let listener = UnixListener::bind(&path).unwrap();
+        let listener = ply_channel::Listener::bind().unwrap();
+        let path = listener.address().to_owned();
         let far = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
+            let mut stream = loop {
+                match listener.accept() {
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(5)),
+                    other => break other.unwrap(),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
             let mut asked = String::new();
             BufReader::new(stream.try_clone().unwrap()).read_line(&mut asked).unwrap();
             stream.write_all(reply).unwrap();
+            #[cfg(unix)]
             stream.shutdown(std::net::Shutdown::Write).unwrap();
+            // A pipe has no half of its own to close.
+            #[cfg(windows)]
+            if !reply.ends_with(b"\n") {
+                return (asked, Vec::new());
+            }
             let mut ack = Vec::new();
             let _ = stream.read_to_end(&mut ack);
             (asked, ack)

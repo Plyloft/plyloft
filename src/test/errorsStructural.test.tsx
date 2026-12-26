@@ -320,7 +320,7 @@ describe("the review's fixes", () => {
 
   it("⌘K History: a failed sessions read joins the line with one full stop", async () => {
     renderUi(<HistoryResults query="a" onClose={() => {}} />, {
-      fixtures: { terminal_sessions_history_all: () => Promise.reject(new Error("boom")), history_search_cancel: null },
+      fixtures: { terminal_sessions_history_all: () => Promise.reject(new Error("boom")), history_search_cancel: null, conversation_search_cancel: null },
     });
     expect(
       await screen.findByText("Type at least two characters. Plyloft couldn't read your Terminals sessions, so they weren't searched."),

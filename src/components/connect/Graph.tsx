@@ -46,6 +46,8 @@ export type LinkPreview = Pick<GraphEdge, "from" | "to" | "both">;
 type Props = {
   preview?: LinkPreview | null;
   nodes: GraphNode[];
+  /** Open chats that left Connect. */
+  outside?: number;
   edges: GraphEdge[];
   selected: string | null;
   selectedEdge: string | null;
@@ -422,6 +424,7 @@ function waitingText(
 export function ConnectGraph({
   preview,
   nodes,
+  outside,
   edges,
   selected,
   selectedEdge,
@@ -1191,8 +1194,9 @@ export function ConnectGraph({
         {!nodes.length && (
           <div className="ux-connect-graph-empty">
             <Icon name="terminals" />
-            <strong>No sessions yet</strong>
-            <span>Open a Claude or Codex session to start connecting.</span>
+            <strong>{outside ? "No sessions in Connect" : "No sessions yet"}</strong>
+            <span>{outside ? "The open ones are outside it: the line above says how to bring them back."
+              : "Open a Claude or Codex session to start connecting."}</span>
           </div>
         )}
       </div>

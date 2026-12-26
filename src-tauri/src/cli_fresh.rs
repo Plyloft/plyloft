@@ -394,7 +394,7 @@ pub(crate) fn tile_program(
 /// (when one is needed) may wait for the login shell. Fails with
 /// [`unavailable`] when the tool isn't there even after it.
 #[tauri::command]
-pub async fn cli_fresh_check(tool: String, workspace_id: Option<String>, pty_id: Option<String>, app: tauri::AppHandle) -> Result<(), String> {
+pub async fn cli_fresh_check(tool: String, workspace_id: Option<String>, pty_id: Option<String>, cwd: Option<String>, app: tauri::AppHandle) -> Result<(), String> {
     let cli = Cli::from_id(&tool).ok_or_else(|| format!("unknown tool `{tool}`"))?;
     tauri::async_runtime::spawn_blocking(move || {
         waiting(|| {
@@ -402,16 +402,20 @@ pub async fn cli_fresh_check(tool: String, workspace_id: Option<String>, pty_id:
             let was = cli.path(&seen).map(str::to_string);
             let fresh = fresh_env(cli, seen, TILE_CHECK);
             let program = program_in(cli, &fresh, was.as_deref(), usable, nearby(cli))?;
-            #[cfg(target_os = "macos")]
+            #[cfg(windows)]
+            if pty_id.is_some() {
+                crate::connect::read_helper_ahead();
+            }
+            #[cfg(any(target_os = "macos", windows))]
             if let (Some(ws), Some(pty)) = (workspace_id.as_deref(), pty_id.as_deref()) {
                 use tauri::Manager;
                 let registry = app.state::<crate::pty::PtyRegistry>();
                 if registry.connect.enabled(ws) {
-                    registry.compatibility.check(ws, cli, pty, &program, &fresh.env.path);
+                    registry.compatibility.check(ws, cli, pty, &program, &fresh.env.path, cwd.as_deref());
                 }
             }
-            #[cfg(not(target_os = "macos"))]
-            let _ = (program, workspace_id, pty_id, app);
+            #[cfg(not(any(target_os = "macos", windows)))]
+            let _ = (program, workspace_id, pty_id, cwd, app);
             Ok(())
         })
     })

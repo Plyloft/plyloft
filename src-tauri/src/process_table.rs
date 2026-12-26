@@ -1,8 +1,17 @@
 //! What the system says of the processes that run now, for `process_load.rs`:
 //! parents, processor time, memory and short names. No child process, no
-//! arguments, no environment. A path is read only where a program's file name
-//! is its version, and only the program's folder name is kept, and to know a
-//! helper macOS runs for Plyloft's window.
+//! arguments. A path is read only where a program's file name is its version,
+//! and only the program's folder name is kept, and to know a helper macOS runs
+//! for Plyloft's window.
+//!
+//! An environment is looked at only for Plyloft's own mark (`session_mark.rs`),
+//! and only of this user's programs left with the system, with what is under
+//! one that hides its own. Where macOS says what started in Plyloft, of those
+//! alone. Where it can't (Plyloft was opened from a terminal), the person's
+//! other programs are looked at too: once if they were there first, and again
+//! only while one that came later hides its own (`process_load::Strays::sort`).
+
+use crate::session_mark::Told;
 
 /// One line of the list of every process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +76,10 @@ pub trait Processes {
     fn service(&self, _pid: u32) -> bool {
         false
     }
+    /// Plyloft's own mark in its environment, and nothing else of it (macOS).
+    fn mark(&self, _pid: u32) -> Told {
+        Told::Unmarked
+    }
 }
 
 /// A program's short name as people know it: no `.exe`, nothing invisible.
@@ -104,7 +117,8 @@ fn is_service(path: &str) -> bool {
 
 #[cfg(target_os = "macos")]
 mod os {
-    use super::{is_service, is_version, named_by_folder, tidy, Listed, Origin, Processes, Usage};
+    use super::{is_service, is_version, named_by_folder, tidy, Listed, Origin, Processes, Told, Usage};
+    use std::cell::RefCell;
     use std::mem::{size_of, MaybeUninit};
 
     /// The two reads Apple doesn't document, kept together. Each can go with
@@ -177,6 +191,9 @@ mod os {
         /// for itself. Started from a terminal the terminal is, with all it
         /// ever started, and that says nothing.
         app: Option<u32>,
+        /// Where an environment is put for as long as its mark is looked for;
+        /// zeros at any other time.
+        room: RefCell<Vec<u8>>,
     }
 
     impl System {
@@ -196,7 +213,7 @@ mod os {
             };
             let me = std::process::id();
             let app = undocumented::responsible(me).filter(|app| *app == me);
-            Self { uid, scale: (u64::from(base.numer.max(1)), u64::from(base.denom.max(1))), app }
+            Self { uid, scale: (u64::from(base.numer.max(1)), u64::from(base.denom.max(1))), app, room: RefCell::default() }
         }
 
         fn ns(&self, ticks: u64) -> u64 {
@@ -286,6 +303,39 @@ mod os {
 
         fn service(&self, pid: u32) -> bool {
             path_of(pid).is_some_and(|path| is_service(&path))
+        }
+
+        fn mark(&self, pid: u32) -> Told {
+            let mut room = self.room.borrow_mut();
+            if room.is_empty() {
+                // As long as arguments and environment can be together.
+                // SAFETY: only reads a limit.
+                let most = unsafe { libc::sysconf(libc::_SC_ARG_MAX) };
+                room.resize(usize::try_from(most).unwrap_or(0).clamp(256 * 1024, 4 * 1024 * 1024), 0);
+            }
+            let mut of = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::c_int];
+            let mut len = room.len();
+            // SAFETY: three numbers, and a buffer with room for `len` bytes.
+            let rc = unsafe { libc::sysctl(of.as_mut_ptr(), 3, room.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) };
+            let len = len.min(room.len());
+            let told = if rc == 0 { crate::session_mark::read_in(&room[..len]) } else { Told::Hidden };
+            wipe(&mut room[..len]);
+            told
+        }
+    }
+
+    /// In a way the compiler can't leave out.
+    fn wipe(bytes: &mut [u8]) {
+        for byte in bytes {
+            // SAFETY: a byte of the slice.
+            unsafe { std::ptr::write_volatile(byte, 0) };
+        }
+    }
+
+    #[cfg(test)]
+    impl System {
+        pub fn holds_nothing(&self) -> bool {
+            self.room.borrow().iter().all(|byte| *byte == 0)
         }
     }
 

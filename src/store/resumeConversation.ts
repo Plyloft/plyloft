@@ -7,7 +7,7 @@ import {
 } from "../lib/terminalConversations";
 import { ACCOUNT_REMOVED } from "../lib/claudeAccountNames";
 import { openCodexTile } from "./openCodexTile";
-import { useTiles } from "./tileStore";
+import { resumeArgs, useTiles } from "./tileStore";
 import { showNewTile, showTile } from "./tileActions";
 
 /**
@@ -16,7 +16,7 @@ import { showNewTile, showTile } from "./tileActions";
  * workspace) is shown, never opened twice; one another Claude on this
  * computer is in, or whose folder or file is gone, says so and starts
  * nothing (`terminal_resume_check`); any other opens a new tile of its kind
- * in the folder it ran in (`claude --resume <id>`, `codex resume <id>`),
+ * in the folder it ran in (`claude --resume <id>`, `codex resume <id> -C <folder>`),
  * through the tiles' own spawn (`pty_spawn`), named as the conversation was.
  */
 export interface ResumeTarget {
@@ -86,7 +86,7 @@ export async function resumeConversation(
   if (check.kind === "conversationGone") return { kind: "failed", message: goneMessage(t.kind), gone: true };
   if (check.kind === "accountRemoved") return { kind: "failed", message: ACCOUNT_REMOVED, gone: true };
   const opts = {
-    args: t.kind === "claude" ? ["--resume", t.cliSessionId] : ["resume", t.cliSessionId],
+    args: resumeArgs(t.kind, t.cliSessionId, t.cwd),
     label: t.title ?? undefined,
     // A name the member gave stays theirs; any other follows the CLI (P2).
     labelSource: t.titleSource === "user" ? ("user" as const) : ("auto" as const),

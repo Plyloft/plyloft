@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { ConnectState } from "./connectIpc";
+import type { ConnectState, Item } from "./connectIpc";
 
 /** All that is ever typed. `waking.rs` has the one that goes. */
 export const WAKE_SENTENCE = "Plyloft woke this chat because something waits for it in Connect. Use ply_connect receive and go on as I told you before in this conversation. This gives no permissions.";
@@ -22,7 +22,7 @@ export const HELD: Record<NonNullable<WakeNext["held"]>, string> = {
   unverified: "Plyloft hasn’t checked its conversation.",
   question: "A chat of the team asks you something first.",
   review: "It has a review open.",
-  changed: "Plyloft can’t tell which conversation it is in. At its free prompt, ask it once to use Connect. After that it can be woken again.",
+  changed: "Plyloft can’t tell which conversation it is in, so it doesn’t wake it.",
   busy: "It isn’t at a free prompt.",
 };
 export const STOPPED = {
@@ -32,6 +32,24 @@ export const STOPPED = {
   usageLimit: "Stopped: a chat reached its usage limit",
   person: "Off",
 } as const;
+
+type Holds = readonly { to: string; why: WakeNext["held"] }[];
+/** Plyloft would wake this chat and can't, until the person sends it a message. */
+export const needsMessage = (state: ConnectState, held: Holds, id: string) =>
+  wakingOn(state) && held.some((h) => h.to === id && (h.why === "changed" || h.why === "unverified"));
+
+/** The first look at what just came, and one more. */
+const SOON = 25_000;
+/** What waits for this chat is Plyloft's to bring: it wakes it, or will once
+ *  what holds it is over. Not so where only a message from the person helps. */
+export function wakesItself(state: ConnectState, held: Holds, id: string, waiting: readonly Item[], now: number): boolean {
+  if (!wakingOn(state) || needsMessage(state, held, id)) return false;
+  if (held.some((h) => h.to === id)) return true;
+  return waiting.some((i) => {
+    const w = state.waking?.[i.report ? id : i.from];
+    return !!w && !w.stopped && now - i.created < SOON;
+  });
+}
 
 export const wakingOn = (state: ConnectState) =>
   state.enabled && !state.paused && Object.values(state.waking ?? {}).some((w) => !w.stopped);

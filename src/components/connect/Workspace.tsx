@@ -20,6 +20,7 @@ import { sendRoleMessage } from "../../store/connectSend";
 import type { NotStarted } from "./Listening";
 import { useWaking } from "./Waking";
 import { wakingOn } from "../../lib/connectWaking";
+import { WINDOWS_BY_HAND, WINDOWS_NO_WAKING, windowsTrial } from "../../lib/connectWindows";
 import { reported, unreadReports, useConnectReports } from "../../store/connectReports";
 import { FocusMessages } from "./StartTeam";
 import { ProposalSheet } from "./Proposal";
@@ -75,7 +76,6 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
   // fails. Connect stays off until the person turns it on.
   const [later, setLater] = useState(false);
   useEffect(() => {
-    if (isWindows()) return;
     let live = true;
     connectControl(ws, { op: "view" }, null)
       .then((next) => { if (live && next && !next.enabled) setState((s) => (next.version >= s.version ? next : s)); })
@@ -275,7 +275,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
   // after 20 seconds.
   const states = useRef<() => string>(() => "");
   states.current = () => {
-    if (!enabled || state.paused || isWindows()) return "";
+    if (!enabled || state.paused) return "";
     const asked = peers.some((p) => p.orchestrator) ? peers : peers.filter((p) => p.provider === "Codex" && p.capable);
     if (!asked.length) return "";
     const at = Date.now();
@@ -551,7 +551,12 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     const change = switches[tile.id];
     return !tile.pendingClose && (change?.failed || (change?.closeFailed && !peers.some((p) => p.pty === tile.ptyId)));
   }) : [];
-  const excluded = enabled ? changedChats.length : 0;
+  // Claude's, as the backend saw it leave.
+  const leftChats = tiles.filter((t) => t.kind === "claude" && t.ptyId && state.left?.includes(t.ptyId) &&
+    !t.pendingClose && t.status === "running" && !recover.includes(t));
+  const outside = enabled ? [...changedChats, ...leftChats] : [];
+  const excluded = outside.length;
+  const outsideKind = !leftChats.length ? "Codex " : !changedChats.length ? "Claude " : "";
   const resumable = (state.before ?? []).filter((t) => t.state === "toResume" && !t.needs).length;
   const summary = [
     recover.length ? "Account switch failed" : "",
@@ -657,12 +662,17 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
         {excluded > 0 && (
           <details className="ux-connect-excluded">
             <summary>
-              <strong>{excluded} Codex {excluded === 1 ? "session" : "sessions"} outside Connect</strong>
-              <span>{changedChats.map((t) => t.sessionNumber == null ? t.label : `#${t.sessionNumber} ${t.label}`).join(" · ")}</span>
+              <strong>{excluded} {outsideKind}{excluded === 1 ? "session" : "sessions"} outside Connect</strong>
+              <span>{outside.map((t) => t.sessionNumber == null ? t.label : `#${t.sessionNumber} ${t.label}`).join(" · ")}</span>
             </summary>
-            {changedChats.map((tile) => (
+            {outside.map((tile) => (
               <div key={tile.id} className="ux-connect-excluded-row">
                 <span>
+                  {tile.kind === "claude" ? <>
+                    {`Claude changed conversations in ${tile.label}. The previous links are closed. `}
+                    To reconnect, close this terminal when ready, then choose New → Resume… and create new links. If
+                    nothing was said in the new conversation yet, open another chat with New.
+                  </> : <>
                   {tile.connectResumePty === tile.ptyId
                     ? `Codex resume selected in ${tile.label}. `
                     : `Codex changed conversations in ${tile.label}. `}
@@ -674,6 +684,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
                         : "The previous links are closed. Type /status in this terminal. If tabs appear, open Session with the right arrow. "
                       : "The previous links are closed. Send a first message in the new conversation, so that it can be resumed. "}
                   To reconnect, close this terminal when ready, then choose New → Resume… and create new links.
+                  </>}
                 </span>
                 <CBtn size="sm" aria-label={`Show terminal${tile.sessionNumber != null ? ` #${tile.sessionNumber}` : ""} · ${tile.label}`}
                   onClick={() => { grid(); showGrid(tile.id); }}>
@@ -714,7 +725,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
           <div className="ux-connect-warning" role="alert">
             {confirm === "disable" ? "Clear links and messages for this workspace?" : "Pause all links?"}{" "}
             Pending exchanges will be cancelled and delegations revoked. Terminal work continues.
-            {confirm === "disable" && !isWindows() && " These links and their tasks won’t be offered after a restart."}
+            {confirm === "disable" && " These links and their tasks won’t be offered after a restart."}
             {confirm === "pause" && wakingOn(state) && " Plyloft also stops waking chats, until you allow it again."}
             <CBtn onClick={() => setConfirm(null)}>Keep working</CBtn>
             <CBtn
@@ -741,30 +752,31 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
         )}
         {!enabled ? (
           <div className="ux-connect-intro">
-            <h2>Connect your terminals</h2>
-            <p>Let chats exchange updates and ask each other for reviews in this workspace.</p>
-            <ol>
-              {isWindows() ? (
-                <li><strong>Open two chats</strong> with New. You copy each message and paste it in the other chat.</li>
-              ) : (<>
+            <div className="ux-connect-intro-body">
+              <h2>Connect your terminals</h2>
+              <p>Let chats exchange updates and ask each other for reviews in this workspace.</p>
+              <ol>
                 <li><strong>Open two chats</strong> with New after enabling Connect. Chats already open stay in manual mode.</li>
                 <li><strong>Select each chat</strong> on the canvas. Follow its setup instructions until both show Tools ready.</li>
-              </>)}
-              <li><strong>Drag + to the other chat.</strong> Choose a topic, direction and who can approve. Save the link.</li>
-            </ol>
-            <p className="ux-connect-intro-note">
-              Agents follow your waiting instructions. A link never grants command permissions.
-              Connect forgets messages when you turn it off or quit. Each assistant may keep its own history.
-              {!isWindows() && " After a restart it can offer the same links again, and tasks to resume. For that, the texts of tasks, reports and proposed cards stay on this computer for up to 30 days."}
-            </p>
-            {(held > 0 || !!state.proposals?.length || !!state.trouble?.file) && <ForgetWork busy={busy} onForget={() => pressOff({ op: "forgetWork" })} />}
-            <CBtn tone="accent" disabled={busy} onClick={() => void act({ op: "enable", enabled: true })}>
-              Enable Connect here
-            </CBtn>
-            <p className="ux-connect-intro-note">{isWindows()
-              ? "Automatic exchange between chats is only available on Mac."
-              : "Connect tools need a compatible version of Claude Code or Codex on Mac. Select a manual chat on the canvas to see its version and options."}</p>
-            <p className="ux-connect-one-off"><strong>Sharing one answer?</strong> Use Compare to select or edit a reply before passing it between Claude and Codex. No link needed.</p>
+                <li><strong>Drag + to the other chat.</strong> Choose a topic, direction and who can approve. Save the link.</li>
+              </ol>
+              <p className="ux-connect-intro-note">
+                Agents follow your waiting instructions. A link never grants command permissions.
+                Connect forgets messages when you turn it off or quit. Each assistant may keep its own history.
+                {" After a restart it can offer the same links again, and tasks to resume. For that, the texts of tasks, reports and proposed cards stay on this computer for up to 30 days."}
+              </p>
+              {(held > 0 || !!state.proposals?.length || !!state.trouble?.file) && <ForgetWork busy={busy} onForget={() => pressOff({ op: "forgetWork" })} />}
+              {isWindows() && (
+                <p className="ux-connect-intro-note">
+                  <strong>On Windows.</strong> {windowsTrial(state.asksTrial)}{WINDOWS_BY_HAND} {WINDOWS_NO_WAKING}
+                </p>
+              )}
+              <CBtn tone="accent" disabled={busy} onClick={() => void act({ op: "enable", enabled: true })}>
+                Enable Connect here
+              </CBtn>
+              <p className="ux-connect-intro-note">{`Connect tools need a compatible version of Claude Code or Codex${isWindows() ? "" : " on Mac"}. Select a manual chat on the canvas to see its version and options.`}</p>
+              <p className="ux-connect-one-off"><strong>Sharing one answer?</strong> Use Compare to select or edit a reply before passing it between Claude and Codex. No link needed.</p>
+            </div>
           </div>
         ) : (
           <div className="ux-connect-body">
@@ -772,6 +784,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
               <ConnectGraph
                 preview={preview}
                 nodes={nodes}
+                outside={excluded}
                 edges={edges}
                 selected={selectedNode}
                 selectedEdge={edge}

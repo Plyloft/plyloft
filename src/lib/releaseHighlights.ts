@@ -53,6 +53,26 @@ export const FIRST_HIGHLIGHTS = "1.167.0";
 /** Newest first. Every release from 1.167.0 on has one. */
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
   {
+    version: "1.188.0",
+    date: "2026-12-26",
+    title: "Connect on Windows, and search in your past chats",
+    points: [
+      {
+        text: "Search (⌘⇧H, Ctrl+Shift+H on Windows) now finds a past Claude or Codex chat by what was said in it. Press it to go to its session or resume it. Plyloft copies nothing and saves nothing of what it reads.",
+      },
+      {
+        text: "On Windows, two Claude chats in Connect can now exchange messages by themselves. Connect is off until you turn it on.",
+      },
+      {
+        text: "On Windows too, you can answer from the Inbox when Claude asks you to choose. Off until you turn it on.",
+        action: { nav: { settings: "claude-codex" } },
+      },
+      {
+        text: "When a Claude chat leaves Connect after /clear or /resume, the canvas says which one and how to bring it back.",
+      },
+    ],
+  },
+  {
     version: "1.187.0",
     date: "2026-12-26",
     title: "Answer from the Inbox, and teams that keep their work",

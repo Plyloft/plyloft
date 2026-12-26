@@ -291,11 +291,10 @@ fn a_repository_inside_that_already_differed_is_not_called_unchanged() {
 
 #[test]
 fn reading_runs_no_program_the_repository_names() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = repo();
     let (ran, hook) = (dir.path().join(".git/ran"), dir.path().join(".git/monitor"));
     std::fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", ran.display())).unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::platform::set_mode(&hook, 0o755).unwrap();
     run(dir.path(), &["config", "core.fsmonitor", &hook.to_string_lossy()]);
     assert!(matches!(read(dir.path(), until()), Reading::Git(_)));
     assert!(!ran.exists());

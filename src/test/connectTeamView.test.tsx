@@ -6,6 +6,7 @@ import { TeamView } from "../components/connect/Team";
 import { chatFactWords, sharedWords, taskFactWords } from "../lib/connectFacts";
 import type { ChatFacts, ConnectState, Edge, Item, Peer, TaskFacts, TeamFacts } from "../lib/connectIpc";
 import { taskInstructions } from "../lib/connectTeam";
+import { HELD, type WakeNext } from "../lib/connectWaking";
 import { setPlatformForTests } from "../lib/platform";
 import { waitingWords } from "../lib/needsYou";
 import { connectReminders, connectRows, CONNECT_DELAY } from "../store/connectAttention";
@@ -77,15 +78,17 @@ describe("facts in words", () => {
 });
 
 describe("the Team view", () => {
-  it("is there only with an orchestrator, and never on Windows", () => {
+  it("is there only with an orchestrator, on Windows too, where no chat is woken", async () => {
     const show = (state: ConnectState) => renderUi(<ConnectPanel state={state} nodes={nodes} selected={null} selectedEdge={null} draft={null}
       busy={false} act={vi.fn()} onSelect={vi.fn()} onEdge={vi.fn()} onDraft={vi.fn()} onFocus={vi.fn()} />);
     const none = show(team({ nodes: ["a", "d", "f", "g"].map((id) => peer(id)), edges: [] }));
     expect(screen.queryByRole("button", { name: /^Team/ })).toBeNull();
     none.unmount();
     setPlatformForTests("windows");
-    show(team());
-    expect(screen.queryByRole("button", { name: /^Team/ })).toBeNull();
+    const { user } = show(team());
+    await user.click(screen.getByRole("button", { name: /^Team/ }));
+    expect(screen.getByText(/^Plyloft can’t wake a stopped chat on Windows yet\./)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Allow waking/ })).toBeNull();
   });
 
   it("shows each chat's task, its state, since when and what Plyloft read", async () => {
@@ -183,6 +186,45 @@ describe("the Team view", () => {
     expect(await show({})).toContain(row);
     expect(await show({ listening: ["a"] })).not.toContain(row);
     expect(await show({}, nodes.map((n) => (n.id === "a" ? { ...n, chat: "working" as const } : n)))).not.toContain(row);
+  });
+
+  it("gives one advice for a task that waits, and none where Plyloft wakes the chat itself", () => {
+    const ADVICE = "TestsHas a task waiting and isn’t listening. Send it the tasks messageOpen chat";
+    const waking = { a: { left: 3, of: 3, until: 9 * HOUR, stopped: null } };
+    const show = (extra: Partial<ConnectState>, why?: WakeNext["held"], chat?: GraphNode["chat"], now = HOUR) => {
+      const held = why === undefined ? [] : [{ lead: "a", to: "d", why, words: why ? HELD[why] : "Something is typed there." }];
+      const r = renderUi(<TeamView nodes={nodes.map((n) => (n.id === "d" ? { ...n, chat } : n))} now={now} onFocus={vi.fn()} onOpen={vi.fn()} act={vi.fn(async () => true)}
+        state={team({ items: [task("1", "d", "sent")], ...extra })} wakeHeld={held} />);
+      const said = waits().queryAllByRole("listitem").map((li) => li.textContent);
+      const all = document.body.textContent ?? "";
+      r.unmount();
+      return { said, all };
+    };
+    expect(show({}).said).toEqual([ADVICE]);
+    expect(show({}, undefined, "working").said).toEqual([]);
+    // Only a message from the person helps, and there is one of them.
+    for (const why of ["changed", "unverified"] as const) {
+      const { said, all } = show({ waking }, why, "yourTurn");
+      expect(said).toEqual([ADVICE]);
+      expect(all).toContain(`Something waits for Tests. ${HELD[why]}`);
+      expect(all).not.toMatch(/ask it once/);
+    }
+    for (const why of ["busy", "question", "review", "closed", null] as const) expect(show({ waking }, why).said).toEqual([]);
+    // It has one task already, and another waits: the same message.
+    const both = { items: [task("2", "d", "sent"), task("1", "d", "accepted", { received: ["d"] })] };
+    const OPEN = "TestsAt its prompt with a task still openOpen chat";
+    for (const why of ["changed", "unverified"] as const) {
+      expect(show({ ...both, waking }, why, "yourTurn").said).toEqual([ADVICE]);
+      expect(show({ ...both, waking }, why, "working").said).toEqual([]);
+      // Nothing new waits for it.
+      expect(show({ items: [both.items[1]], waking }, why, "yourTurn").said).toEqual([OPEN]);
+    }
+    expect(show({ ...both, waking }, "busy", "yourTurn").said).toEqual([OPEN]);
+    expect(show(both, undefined, "yourTurn").said).toEqual([OPEN]);
+    // About to be woken; woken once, and still waiting.
+    expect(show({ waking }, undefined, "yourTurn", 10_000).said).toEqual([]);
+    expect(show({ waking }, undefined, "yourTurn", 60_000).said).toEqual([ADVICE]);
+    expect(show({ waking: { a: { ...waking.a, stopped: "time" } } }, undefined, "yourTurn", 10_000).said).toEqual([ADVICE]);
   });
 
   it("names its number and its buttons as they read", async () => {

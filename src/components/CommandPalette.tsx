@@ -946,7 +946,7 @@ export function CommandPalette({
       <div className="palette-empty">Open a workspace to search its files.</div>
     );
   } else if (scope === "history") {
-    body = <HistoryResults query={query} onClose={onClose} />;
+    body = <HistoryResults query={query} env={env} onClose={onClose} />;
   } else if (scope === "files" && !activeWs) {
     body = <div className="palette-empty">Open a workspace to find its files.</div>;
   } else if (scope === "files" && files.error) {

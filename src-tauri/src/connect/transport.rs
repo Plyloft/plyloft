@@ -1,8 +1,9 @@
-//! One local, process-bound channel per opted-in interactive terminal on macOS.
+//! One local, process-bound channel per opted-in interactive terminal.
 //! Agent input is always advisory. No capability to approve a CLI prompt.
 use super::*;
 use crate::terminal_sessions as sessions;
-use ply_channel::{disconnected, peer_pid, Listener, Stream};
+use super::caller::Helper;
+use ply_channel::{disconnected, Listener, Stream};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -10,7 +11,37 @@ use std::time::{Duration, Instant};
 
 pub(super) struct Endpoint {
     listener: Listener,
-    executable: PathBuf,
+    helper: Helper,
+}
+const CHANGED: &str = "Conversation changed. Open a new connected terminal.";
+
+/// The other end has what was written.
+fn confirmed(stream: &Stream, reader: &mut BufReader<Stream>) -> std::io::Result<()> {
+    // macOS sets no limit on a channel whose other end is gone, but still
+    // gives what that end wrote. Then only what is there is read, without
+    // waiting: a CLI may confirm and end at once.
+    if stream.set_read_timeout(Some(Duration::from_secs(5))).is_err() {
+        stream.set_nonblocking(true)?;
+    }
+    let mut ack = [0; 4];
+    reader.read_exact(&mut ack)?;
+    if &ack != b"ACK\n" {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    // Refused in the same case: the next read finds the end, or stops at the
+    // limit left in place.
+    let _ = stream.set_read_timeout(None);
+    Ok(())
+}
+
+/// Who came to a chat's channel.
+enum Caller {
+    Its,
+    Stranger,
+    /// Plyloft's helper in this terminal, from another program than the one
+    /// whose version was read.
+    #[cfg_attr(not(any(test, windows)), allow(dead_code))]
+    Launcher,
 }
 fn add_config(node: &Peer, args: &mut Vec<String>, bin: &Path, socket: &Path) -> Option<()> {
     let cmd = bin.to_str()?;
@@ -46,13 +77,15 @@ fn add_config(node: &Peer, args: &mut Vec<String>, bin: &Path, socket: &Path) ->
 }
 // These are the provider versions measured with per-launch MCP, progress
 // and conversation metadata. Unknown versions retain manual communication.
-fn compatible(provider: &str, version: Option<&str>) -> bool {
-    matches!(
-        (provider, version),
-        ("Claude", Some("2.1.353" | "2.1.358"))
-            | ("Codex", Some("0.178.0" | "0.179.0" | "0.180.0"))
-    )
+pub(super) fn compatible(provider: &str, version: Option<&str>) -> bool {
+    version.is_some_and(|v| MEASURED.iter().any(|(p, all)| *p == provider && all.contains(&v)))
 }
+#[cfg(target_os = "macos")]
+const MEASURED: &[(&str, &[&str])] = &[("Claude", &["2.1.353", "2.1.358"]), ("Codex", &["0.178.0", "0.179.0", "0.180.0"])];
+/// Its own list: a version goes in only after a real run on Windows. The
+/// others go through the trial, those measured on a Mac too.
+#[cfg(windows)]
+const MEASURED: &[(&str, &[&str])] = &[("Claude", &["2.1.358"])];
 impl Endpoint {
     pub(super) fn prepare(node: &mut Peer, args: &mut Vec<String>, version: Option<&str>, allow_trial: bool) -> Option<Self> {
         node.version = version.map(str::to_owned);
@@ -61,10 +94,10 @@ impl Endpoint {
             node.trial_available = trial_candidate(&node.provider, version?);
             if !node.trial_available || !allow_trial { return None; }
         }
-        let executable = crate::mcp_launch::resolve_and_validate_sidecar()
-            .ok()?
-            .canonicalize()
-            .ok()?;
+        // Without the `\\?\` form on Windows: it goes in the CLI's settings.
+        let helper = Helper::at(
+            crate::platform::canonicalize(crate::mcp_launch::resolve_and_validate_sidecar().ok()?).ok()?,
+        )?;
         let listener = Listener::bind().ok()?;
         node.thread = if node.provider == "Claude" {
             if args.iter().any(|a| a == "--fork-session") {
@@ -82,47 +115,48 @@ impl Endpoint {
         } else {
             sessions::codex_resumed_session(args)
         };
-        add_config(node, args, &executable, listener.address())?;
+        add_config(node, args, helper.path(), listener.address())?;
         node.trial = trial;
         node.trial_available = false;
         node.capable = true;
         Some(Self {
             listener,
-            executable,
+            helper,
         })
     }
-    pub(super) fn start(self, hub: Hub, ws: String, key: String, pid: u32) {
-        let _ = std::thread::Builder::new()
+    /// `cli`, on Windows: the program that has to have started the helper.
+    pub(super) fn start(self, hub: Hub, ws: String, key: String, pid: u32, #[cfg(windows)] cli: Option<PathBuf>, #[cfg(windows)] again: Option<super::compatibility::Proof>) {
+        let binding = Binding { hub: hub.clone(), ws: ws.clone(), key: key.clone(), pid };
+        let started = std::thread::Builder::new()
             .name("connect".into())
             .spawn(move || {
-                let binding = Binding { hub, ws, key, pid };
-                // A lazy server may start only when its first tool is selected.
-                while binding.exists() {
-                    match self.listener.accept() {
-                        Ok(stream) if peer_is_sidecar(&stream, pid, &self.executable) => {
-                            drop(self);
-                            let _ = binding.serve(stream);
-                            binding.hung_up();
-                            return;
-                        }
-                        Ok(_) => continue,
-                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                            std::thread::sleep(Duration::from_millis(200))
-                        }
-                        Err(_) => break,
+                // Here, not where the terminal opens: it can take seconds.
+                #[cfg(windows)]
+                if again.is_some_and(|proof| !proof.still_holds()) {
+                    return binding.by_hand(false);
+                }
+                let who = |stream: &Stream| {
+                    #[cfg(windows)]
+                    if cli.as_deref().is_some_and(|cli| super::caller::is_tiles_from(stream, pid, &self.helper, cli)) {
+                        return Caller::Its;
                     }
+                    let ours = super::caller::is_tiles(stream, pid, &self.helper);
+                    #[cfg(windows)]
+                    if ours && cli.is_some() {
+                        return Caller::Launcher;
+                    }
+                    if ours { Caller::Its } else { Caller::Stranger }
+                };
+                if let Some(stream) = binding.first(|| self.listener.accept(), who) {
+                    drop(self);
+                    let _ = binding.serve(stream);
+                    binding.hung_up();
                 }
             });
+        if started.is_err() {
+            Binding { hub, ws, key, pid }.hung_up();
+        }
     }
-}
-fn peer_is_sidecar(stream: &Stream, root: u32, path: &Path) -> bool {
-    let Some(pid) = peer_pid(stream) else {
-        return false;
-    };
-    if root <= 1 || !crate::pty::tile_pids_of(root).contains(&pid) {
-        return false;
-    }
-    super::compatibility::process_path(pid).as_deref() == Some(path)
 }
 
 #[derive(Deserialize)]
@@ -187,6 +221,7 @@ impl Room {
 
 /// Replies are written without waiting, so the socket has to hold one whole.
 /// Longer text is shortened: a reply cut half way would end Connect for the chat.
+#[cfg(target_os = "macos")]
 const SOCKET: usize = 64 * 1024;
 const MAX_REPLY: usize = 48 * 1024;
 /// The largest call is a proposal of cards, escaped.
@@ -283,6 +318,45 @@ impl Binding {
             }
         }
     }
+    /// The first caller that is the tile's own. A lazy server may start only
+    /// when its first tool is selected. When nobody can come any more, the
+    /// chat says so: its tools are off. So does one whose own helper came from
+    /// a launcher: it would wait for good.
+    fn first(&self, accept: impl Fn() -> std::io::Result<Stream>, who: impl Fn(&Stream) -> Caller) -> Option<Stream> {
+        while self.exists() {
+            match accept() {
+                Ok(stream) => match who(&stream) {
+                    Caller::Its => return Some(stream),
+                    Caller::Stranger => continue,
+                    Caller::Launcher => {
+                        self.by_hand(true);
+                        break;
+                    }
+                },
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(200))
+                }
+                Err(_) => {
+                    self.hung_up();
+                    break;
+                }
+            }
+        }
+        None
+    }
+    /// The chat goes on by hand, not paused: its version isn't known, for one
+    /// because its CLI came from a launcher.
+    fn by_hand(&self, launcher: bool) {
+        if let Some(room) = self.hub.0.lock().get_mut(&self.ws) {
+            room.hold_work(&self.key);
+            room.invalidate(&self.key);
+            if let Some(p) = room.nodes.iter_mut().find(|p| p.id == self.key) {
+                super::launch::retract(p, false);
+                p.launcher = launcher;
+                room.changed();
+            }
+        }
+    }
     /// The other end is gone, most often because the CLI ended: nobody chose
     /// to give up what the chat had in hand.
     fn hung_up(&self) {
@@ -302,13 +376,25 @@ impl Binding {
         validate: impl Fn(&str) -> Option<()>,
     ) -> std::io::Result<()> {
         stream.set_nonblocking(false)?;
+        // The Windows pipe is made with room for one.
+        #[cfg(target_os = "macos")]
         socket2::SockRef::from(&stream).set_send_buffer_size(SOCKET)?;
         let mut reader = BufReader::new(stream.try_clone()?);
+        // What the call that found the chat out of Connect was told.
+        let mut said = None;
         loop {
             let mut data = Vec::new();
             reader.by_ref().take(MAX_CALL).read_until(b'\n', &mut data)?;
-            if data.last() != Some(&b'\n') || !self.exists() {
+            if data.last() != Some(&b'\n') {
                 return Ok(());
+            }
+            // Out of Connect: this call goes nowhere, and says why as long as
+            // the CLI asks.
+            if !self.exists() {
+                let Some(text) = self.moved_on().or_else(|| said.clone()) else { return Ok(()) };
+                stream.write_all(format!("{}\n", json!({"ok":false,"text":text})).as_bytes())?;
+                confirmed(&stream, &mut reader)?;
+                continue;
             }
             let Ok(call) = serde_json::from_slice::<Call>(&data) else {
                 return Ok(());
@@ -318,6 +404,7 @@ impl Binding {
             let began = Instant::now();
             let (sent, delivered) = loop {
                 let result = self.execute(&call, &stream, &mut pending, &mut receiving, began);
+                said = result.as_ref().err().filter(|_| !self.exists()).cloned();
                 let mut response = match result {
                     Ok(text) => json!({"ok":true,"text":text}),
                     Err(text) => json!({"ok":false,"text":text}),
@@ -445,27 +532,12 @@ impl Binding {
                 if response.to_string().len() > MAX_REPLY && !delivered {
                     response = json!({"ok":false,"text":"Too much to list at once. Tell the user this chat has too many links in Connect."});
                 }
-                break (writeln!(stream, "{response}"), delivered);
+                // In one piece: a pipe counts every write.
+                break (stream.write_all(format!("{response}\n").as_bytes()), delivered);
             };
             let key = pending.as_ref().or(receiving.as_ref());
             stream.set_nonblocking(false)?;
-            let ack = sent.and_then(|_| {
-                // macOS sets no limit on a channel whose other end is gone, but
-                // still gives what that end wrote. Then only what is there is
-                // read, without waiting: a CLI may confirm and end at once.
-                if stream.set_read_timeout(Some(Duration::from_secs(5))).is_err() {
-                    stream.set_nonblocking(true)?;
-                }
-                let mut ack = [0; 4];
-                reader.read_exact(&mut ack)?;
-                if &ack != b"ACK\n" {
-                    return Err(std::io::ErrorKind::InvalidData.into());
-                }
-                // Refused in the same case: the next read finds the end, or
-                // stops at the limit left in place.
-                let _ = stream.set_read_timeout(None);
-                Ok(())
-            });
+            let ack = sent.and_then(|_| confirmed(&stream, &mut reader));
             if delivered {
                 if let Some(room) = self.hub.0.lock().get_mut(&self.ws) {
                     if let Some(x) = room.items.iter_mut().find(|x| Some(&x.id) == key) {
@@ -493,6 +565,14 @@ impl Binding {
             }
             ack?;
         }
+    }
+
+    /// The chat was taken out of the room while Connect is on: it went on to
+    /// another conversation. Nothing else takes a live one out.
+    fn moved_on(&self) -> Option<String> {
+        let rooms = self.hub.0.lock();
+        let room = rooms.get(&self.ws)?;
+        (room.enabled && room.peer(&self.key).is_err()).then(|| CHANGED.into())
     }
 
     fn validate(&self, id: &str) -> Option<()> {
@@ -545,7 +625,7 @@ impl Binding {
             .filter(|s| Uuid::parse_str(s).is_ok())
             .ok_or("Cannot verify this conversation. Check the terminal in Connect.")?;
         if !peer.pending_resume && peer.thread.as_ref().is_some_and(|existing| *existing != id) {
-            return Err("Conversation changed. Open a new connected terminal.".into());
+            return Err(CHANGED.into());
         }
         Ok(id)
     }
@@ -700,8 +780,11 @@ impl Binding {
                             if !ask {
                                 return Ok(format!("Queued {key}. No delivery confirmation yet."));
                             }
-                            let targets = room.wake_targets(&key);
                             *pending = Some(key.clone());
+                            // Claude's own mailbox: macOS only (`wake`).
+                            #[cfg(target_os = "macos")]
+                            let targets = room.wake_targets(&key);
+                            #[cfg(target_os = "macos")]
                             if !targets.is_empty() {
                                 drop(rooms);
                                 for target in targets {
@@ -827,3 +910,5 @@ impl Binding {
 
 #[cfg(test)]
 mod roundtrip;
+#[cfg(all(test, windows))]
+mod tile;

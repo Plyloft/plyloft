@@ -1,18 +1,16 @@
 use ply_mcp::{parse_launch_args, serve, PROTOCOL_VERSION, SERVER_NAME, SERVER_VERSION};
 use std::io::{self, BufReader};
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod ask;
-// On Windows only its tests, over the named pipe: nothing there starts it.
-#[cfg(any(target_os = "macos", all(test, windows)))]
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(any(target_os = "macos", windows))]
 mod connect;
 
 const USAGE: &str = "\
 Usage: ply-mcp --config-dir <absolute-path> \
 [--workspace-id <id>] [--project-cwd <absolute-path>]\n       \
-ply-mcp --connect <absolute-socket-path> (macOS)\n       \
-ply-mcp --ask <absolute-socket-path> (macOS)";
+ply-mcp --connect <absolute channel path> (macOS, Windows)\n       \
+ply-mcp --ask <absolute channel path> (macOS, Windows)";
 
 struct StderrLogger;
 
@@ -53,7 +51,7 @@ fn main() {
     // Claude's hook for a question answered in the Inbox: it never fails, so
     // that the question is asked in the chat instead.
     if arguments.first().map(String::as_str) == Some("--ask") {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         if let [_, socket] = arguments.as_slice() {
             ask::run(std::path::Path::new(socket));
         }
@@ -85,13 +83,13 @@ fn main() {
 
 fn run_connect(arguments: &[String]) -> Result<(), String> {
     let [path] = arguments else {
-        return Err("--connect requires one absolute socket path".into());
+        return Err("--connect requires one absolute channel path".into());
     };
     if !std::path::Path::new(path).is_absolute() {
-        return Err("--connect requires an absolute socket path".into());
+        return Err("--connect requires an absolute channel path".into());
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     return connect::run(std::path::Path::new(path));
-    #[cfg(not(target_os = "macos"))]
-    return Err("Connect is available only on macOS".into());
+    #[cfg(not(any(target_os = "macos", windows)))]
+    return Err("Connect is available only on macOS and Windows".into());
 }

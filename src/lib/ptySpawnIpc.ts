@@ -49,8 +49,8 @@ export function ptySpawn(opts: {
  *  disk, looked for again once when it fails (the window is then sent the
  *  fresh snapshot). Rejects with the typed error `lib/cliUnavailable.ts`
  *  reads when the CLI isn't there even after that. */
-export function cliFreshCheck(tool: TileCli, workspaceId?: string, ptyId?: string) {
-  return invoke<void>("cli_fresh_check", { tool, workspaceId, ptyId });
+export function cliFreshCheck(tool: TileCli, workspaceId?: string, ptyId?: string, cwd?: string) {
+  return invoke<void>("cli_fresh_check", { tool, workspaceId, ptyId, cwd });
 }
 
 /** 1.176.0 R7: a tile's CLI ended at once — does the tool start? The

@@ -578,6 +578,7 @@ fn copies_end_after_thirty_days_and_only_ours() {
     let _hub = hub(&dir, None);
     wait("the old copy is still there", || !old.exists());
     assert!(young.exists() && folder.exists() && not_ours.iter().all(|p| p.exists()));
+    #[cfg(unix)]
     assert!(dir.path().join("connect-work.json.unreadable-3").symlink_metadata().is_ok());
 }
 

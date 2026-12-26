@@ -72,7 +72,7 @@ export function NextStep({ ws, state, item, review }: {
   const [start, setStart] = useState<ReviewStart | null>(null);
   const cards = useKanban((s) => (ws ? s.byWorkspace[ws]?.cards : undefined));
   const worker = state.nodes.find((p) => p.id === item.to[0]);
-  if (!worker || isWindows()) return null;
+  if (!worker) return null;
   const card = cardOf(cards ?? [], worker.cwd);
   const ready = reviewOf(state, item);
   return (

@@ -28,13 +28,13 @@ function up(label: string, over: object = { ptyId: `p-${label}`, promptBoxIdle: 
     })),
   );
 }
-function show(offers: Record<string, TerminalSession[]>, options: { fakeTimers?: boolean; check?: unknown } = {}) {
+function show(offers: Record<string, TerminalSession[]>, options: { fakeTimers?: boolean; check?: unknown; connect?: (a: { workspaceId: string }) => object } = {}) {
   act(() => {
     useReopen.setState({ byWorkspace: offers, since: Date.now() - 5 });
   });
   const r = renderUi(<ReopenAllOffer />, {
     fakeTimers: options.fakeTimers,
-    fixtures: { terminal_resume_check: (options.check ?? { kind: "ready" }) as never, terminal_reopen_dismiss: null },
+    fixtures: { terminal_resume_check: (options.check ?? { kind: "ready" }) as never, terminal_reopen_dismiss: null, connect_control: (options.connect ?? null) as never },
   });
   r.tauri.allowUnhandled();
   return r;
@@ -158,6 +158,14 @@ describe("the Inbox's offer to reopen the sessions of the last quit", () => {
     expect(r.tauri.callsOf("terminal_reopen_dismiss").map((c) => c.args)).toEqual([{ workspaceId: "a", rows: ["1"] }]);
     await r.user.click(screen.getByRole("button", { name: /^Choose in Terminals/ }));
     expect(useUi.getState().centerMode.a).toBe("terminals");
+  });
+
+  it("says to turn Connect on first where it linked the chats", async () => {
+    const r = show({ a: [row("1", "One")], b: [row("3", "Three")] }, { connect: ({ workspaceId }) =>
+      ({ enabled: false, team: workspaceId === "a" ? { chats: [], links: [] } : null }) });
+    expect(await screen.findByText("Linked with Connect last time: turn it on in Terminals before you reopen")).toBeTruthy();
+    expect(r.tauri.callsOf("connect_control").map((c) => c.args.action)).toEqual([{ op: "view" }, { op: "view" }]);
+    expect(names()).toEqual([]);
   });
 
   it("Not now puts every project's away", async () => {

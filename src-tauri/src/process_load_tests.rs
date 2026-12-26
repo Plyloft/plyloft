@@ -1,5 +1,6 @@
 use super::*;
 use crate::process_table::Origin;
+use crate::session_mark;
 use std::cell::RefCell;
 
 const S: u64 = 1_000_000_000;
@@ -13,6 +14,8 @@ struct Fake {
     /// `None`: the system doesn't say who answers for a process.
     ours: Option<HashSet<u32>>,
     services: HashSet<u32>,
+    marks: HashMap<u32, Told>,
+    asked: RefCell<Vec<u32>>,
 }
 
 impl Processes for Fake {
@@ -39,6 +42,10 @@ impl Processes for Fake {
     }
     fn service(&self, pid: u32) -> bool {
         self.services.contains(&pid)
+    }
+    fn mark(&self, pid: u32) -> Told {
+        self.asked.borrow_mut().push(pid);
+        self.marks.get(&pid).copied().unwrap_or(Told::Unmarked)
     }
 }
 
@@ -80,7 +87,9 @@ impl Scene {
         let table = Table::of(self.fake.list());
         let around = Around { system: &self.fake, table: &table, before: self.before.as_ref(), own_groups: &[0, 1, 10], own_pid: 10, since: 5 * S, most: 50 * S };
         let mut claimed = HashSet::new();
-        let look = self.tree.look(100, &around, &mut claimed);
+        self.strays.sort(&around);
+        let marked = self.strays.marked(session_mark::of("it"));
+        let look = self.tree.look(100, &marked, &around, &mut claimed);
         self.apart = self.strays.look(&around, &claimed);
         self.before = Some(table.pids());
         look
@@ -262,6 +271,63 @@ fn a_server_whose_starter_nobody_saw_is_counted_apart() {
     assert_eq!((s.apart.0.work, s.apart.1.work), (0, 4 * S), "with what it waited for");
 }
 
+/// The same, with the mark of the session it started in.
+#[test]
+fn a_server_with_the_mark_is_its_sessions() {
+    let mut s = Scene::new();
+    let mark = Told::Mark(session_mark::of("it"));
+    s.fake.ours = Some(HashSet::from([300, 310, 320, 330, 340, 400]));
+    s.fake.services = HashSet::from([400]);
+    s.fake.marks = HashMap::from([
+        (300, mark), (301, mark), (310, Told::Mark(session_mark::of("ended"))), (320, Told::Hidden), (321, mark), (340, Told::Hidden), (400, mark), (500, mark),
+    ]);
+    s.put(400, 1, 400, 400, "com.apple.WebKit.WebContent", 2, 0, 0);
+    s.put(500, 1, 500, 500, "firefox", 2, 0, 0);
+    s.look();
+    s.put(300, 1, 300, 300, "postgres", 8, 4 * S, 0);
+    s.put(301, 300, 301, 301, "psql", 8, S, 0);
+    // The mark of one that ended, a `sh` that hides its own above a server
+    // that shows it, one without, and one that hides it with nothing under it.
+    s.put(310, 1, 310, 310, "redis", 8, 8 * S, 0);
+    s.put(320, 1, 320, 320, "sh", 8, 0, 0);
+    s.put(321, 320, 321, 321, "node", 8, 2 * S, 0);
+    s.put(330, 1, 330, 330, "java", 8, 16 * S, 0);
+    s.put(340, 1, 340, 340, "perl", 8, 32 * S, 0);
+    assert_eq!(s.look().unwrap().work, 7 * S);
+    assert_eq!(s.apart.1.work, 56 * S);
+    assert!(!s.has(400) && !s.has(500), "the window's own, and what isn't from here");
+    let mut asked = std::mem::take(&mut *s.fake.asked.borrow_mut());
+    asked.sort_unstable();
+    assert_eq!(asked, [300, 310, 320, 321, 330, 340], "nobody else, and none under one that says");
+    // It becomes the server: only the one that hides its own is asked again.
+    s.fake.marks.insert(340, mark);
+    s.used(340, S, 0);
+    s.used(300, 2 * S, 0);
+    s.look();
+    assert_eq!(*s.fake.asked.borrow(), [340]);
+    assert!(s.has(340));
+    s.used(340, S, 0);
+    assert_eq!(s.look().unwrap().work, S);
+    assert_eq!(*s.fake.asked.borrow(), [340]);
+}
+
+/// Plyloft was opened from a terminal, so macOS says nothing of who started
+/// what: the mark does, and all that was there before is asked only once.
+#[test]
+fn the_mark_is_enough_without_the_systems_word() {
+    let mut s = Scene::new();
+    s.fake.marks = HashMap::from([(300, Told::Hidden), (500, Told::Hidden)]);
+    s.put(500, 1, 500, 500, "loginwindow", 2, 0, 0);
+    s.look();
+    s.put(300, 1, 300, 300, "sh", 8, 0, 0);
+    s.look();
+    s.fake.marks.insert(300, Told::Mark(session_mark::of("it")));
+    s.look();
+    s.used(300, 3 * S, 0);
+    assert_eq!(s.look().unwrap().work, 3 * S);
+    assert_eq!(*s.fake.asked.borrow(), [500, 300, 300]);
+}
+
 /// `(cmd &)`, `nohup cmd &`: macOS says "started by the system" of one that
 /// starts its program after its parent ended.
 #[test]
@@ -353,6 +419,13 @@ fn a_job_says_the_time_of_all_it_held() {
     let look = s.look().unwrap();
     assert_eq!(look.work, 9 * S);
     assert_eq!(look.programs.iter().find(|p| p.name == "node").unwrap().work, 2 * S);
+    // Seven seconds of programs that came and went, or ended before they
+    // could be asked: said in words, and nothing is when there are none.
+    assert_eq!(look.programs.iter().find(|p| p.name == ENDED).unwrap().work, 7 * S);
+    s.fake.job = Some((vec![100, 101, 999], 50 * S));
+    s.used(101, S, 0);
+    let look = s.look().unwrap();
+    assert_eq!(look.programs.iter().find(|p| p.name == ENDED).unwrap().work, 0);
 }
 
 /// The real system: a shell that runs short-lived busy children, and one left
@@ -377,7 +450,7 @@ fn real_short_lived_and_detached_processes_are_counted() {
     let mut look = |before: Option<&HashSet<u32>>, tree: &mut Tree| {
         let table = Table::of(system.list());
         let around = Around { system: &system, table: &table, before, own_groups: &own, own_pid: std::process::id(), since: 0, most: u64::MAX };
-        let look = tree.look(root, &around, &mut HashSet::new());
+        let look = tree.look(root, &[], &around, &mut HashSet::new());
         (look, table.pids())
     };
     let (first, pids) = look(None, &mut tree);
@@ -397,6 +470,67 @@ fn real_short_lived_and_detached_processes_are_counted() {
     assert!(then.work > 100_000_000, "{then:?}");
     let sleeping = tree.seen.values().filter(|p| p.ppid == 1).count();
     assert_eq!(sleeping, 1, "the one left behind is still its: {:?}", tree.seen);
+}
+
+/// The program the next test leaves behind: this one, whose environment macOS
+/// shows, as it does a server's and not `sleep`'s.
+#[cfg(target_os = "macos")]
+#[test]
+fn sleeps_when_asked() {
+    if std::env::var_os("PLY_TEST_LEFT_BEHIND").is_some() {
+        std::thread::sleep(std::time::Duration::from_secs(20));
+    }
+}
+
+/// The real system: a server left behind twice over, in a group and a
+/// terminal session of its own, seen for the first time after its starter
+/// ended. Once started as it is, once by an `sh` that stays above it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_real_server_left_behind_is_known_by_its_mark() {
+    use crate::process_table::{own_groups, System};
+    use std::os::unix::process::CommandExt;
+    let me = std::env::current_exe().unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut marked = portable_pty::CommandBuilder::new("x");
+    session_mark::put(&mut marked, &id);
+    let mark = marked.get_env(session_mark::NAME).unwrap().to_owned();
+    let mut cmd = crate::platform::new_command("/usr/bin/perl");
+    // `setsid` in a child whose parent ends: as a daemon does it.
+    cmd.args(["-MPOSIX", "-e", "for my $sh (0, 1) { if (!fork) { POSIX::setsid(); exit if fork; my @run = ($ARGV[0], '--exact', 'process_load::tests::sleeps_when_asked', '--nocapture'); exec($sh ? ('/bin/sh', '-c', '\"$@\"; true', 'sh', @run) : @run); } } wait; wait; sleep 20;"]);
+    cmd.arg(&me).env(session_mark::NAME, mark).env("PLY_TEST_LEFT_BEHIND", "1");
+    cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).process_group(0);
+    let mut child = cmd.spawn().unwrap();
+    let root = child.id();
+    let mut system = System::new();
+    let own = own_groups();
+    let name = |system: &System, pid: u32| system.name(pid).unwrap_or_default();
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let (mut tree, mut strays) = (Tree::default(), Strays::default());
+    let left = loop {
+        let table = Table::of(system.list());
+        let around = Around { system: &system, table: &table, before: None, own_groups: &own, own_pid: std::process::id(), since: 0, most: u64::MAX };
+        strays.sort(&around);
+        let marked = strays.marked(session_mark::of(&id));
+        let above_one = marked.iter().any(|pid| table.children.contains_key(pid));
+        if (marked.len() == 2 && above_one) || std::time::Instant::now() > limit {
+            tree.look(root, &marked, &around, &mut HashSet::new());
+            break marked;
+        }
+        // Each is asked again: here all were there before the first look.
+        strays = Strays::default();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    let has: Vec<(u32, String)> = tree.seen.keys().map(|pid| (*pid, name(&system, *pid))).collect();
+    crate::platform::kill_group(root as crate::platform::Pgid);
+    let _ = child.wait();
+    for (pid, _) in has.iter().filter(|(pid, _)| *pid != root) {
+        // SAFETY: only what this test started, by its own mark.
+        unsafe { libc::kill(*pid as i32, libc::SIGKILL) };
+    }
+    assert_eq!(left.len(), 2, "{has:?}");
+    assert_eq!(has.len(), 4, "the session, a server, an sh and its server: {has:?}");
+    assert!(system.holds_nothing());
 }
 
 #[cfg(target_os = "macos")]

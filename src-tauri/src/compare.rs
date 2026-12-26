@@ -1098,6 +1098,15 @@ pub(crate) fn codex_tail(bytes: &[u8], whole: bool) -> Parsed {
     Parsed { turn, found, earlier, last_entry_ms: None, planning: None, prompt_ms: None, plan_waits: false, plan_answered: false, plan_refused_ms: None, plan_unread: false, asks, newest_asks: None }
 }
 
+/// 1.188.0 (search in past chats): the words the member typed in a refusal
+/// menu, from the refusal Claude wrote for them; `None` when it has none.
+pub(crate) fn refusal_feedback(refusal: &str) -> Option<String> {
+    match asks::refusal_words(refusal) {
+        asks::RefusalWords::Feedback(words) => Some(words),
+        _ => None,
+    }
+}
+
 // ── The text to paste ────────────────────────────────────────────────────
 
 /// The pieces the window composed, in its own words (no English here).

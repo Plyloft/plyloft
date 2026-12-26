@@ -234,7 +234,7 @@ dependencies = [
 
 [[package]]
 name = "atelier"
-version = "1.187.0"
+version = "1.188.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -252,6 +252,7 @@ dependencies = [
  "keyring",
  "libc",
  "log",
+ "memchr",
  "notify",
  "notify-debouncer-full",
  "objc2 0.5.2",
@@ -267,6 +268,7 @@ dependencies = [
  "ply-memory",
  "portable-pty",
  "quick-xml 0.37.5",
+ "regex",
  "reqwest",
  "rustls",
  "same-file",
@@ -289,6 +291,7 @@ dependencies = [
  "tauri-plugin-window-state",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
+ "unicode-normalization",
  "uuid",
  "vt100",
  "walkdir",

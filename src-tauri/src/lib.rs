@@ -94,6 +94,7 @@ mod claude_share;
 mod safety_copies;
 mod safety_copy_commands;
 mod continue_on;
+mod conversation_search;
 mod builder_continue_on;
 mod claude_auth;
 mod keychain_lock;
@@ -163,6 +164,8 @@ mod machine_cpu;
 mod machine_load;
 mod process_load;
 mod process_table;
+mod session_mark;
+mod spawn_time;
 mod memory_facts;
 mod migrate;
 mod my_library;
@@ -1140,6 +1143,7 @@ fn window_set_attention(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    session_mark::forget_inherited();
     // Windows: before any PTY spawn, so a tile's Ctrl+C interrupts its
     // command whichever way Ply was launched (platform.rs).
     #[cfg(windows)]
@@ -1909,6 +1913,8 @@ pub fn run() {
             app.manage(history_search::HistorySearchRegistry::new(
                 config_dir.clone(),
             ));
+            // 1.188.0: the search in past chats, beside it.
+            app.manage(conversation_search::ConversationSearch::default());
 
             // v1.2.0: custom swarm templates + per-workspace role bindings.
             // Both stores are additive — T1 just constructs and manages them;
@@ -2393,6 +2399,8 @@ pub fn run() {
             commands::search_cancel,
             commands::history_search_start,
             commands::history_search_cancel,
+            conversation_search::conversation_search_start,
+            conversation_search::conversation_search_cancel,
             commands::ripgrep_available,
             commands::settings_get,
             model_catalog::model_catalog_get,

@@ -189,7 +189,7 @@ describe("naming an orchestrator", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Choose chats…" }));
   });
 
-  it("is never offered on Windows, to a muted chat or without tools", () => {
+  it("is offered on Windows too, never to a muted chat or without tools", () => {
     for (const change of [{ capable: false }, { paused: true }, { pending_resume: true }]) {
       const r = panel(room({ nodes: [peer("a", change), peer("d")] }), "a");
       expect(screen.queryByText("Make this the orchestrator")).toBeNull();
@@ -197,7 +197,7 @@ describe("naming an orchestrator", () => {
     }
     setPlatformForTests("windows");
     panel(room(), "a");
-    expect(screen.queryByText(/orchestrator/i)).toBeNull();
+    expect(screen.getByText("Make this the orchestrator")).toBeTruthy();
   });
 
   it("marks the card in words, short enough for a small card", () => {
@@ -346,12 +346,12 @@ describe("after a restart", () => {
       const hint = screen.getByText(/For each chat not checked yet: select it on the canvas/);
       const list = screen.getByRole("list", { name: "Chats" });
       expect(hint.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(screen.queryByText(/Reopen a missing conversation/)).toBeNull();
+      expect(screen.queryByText(/to reopen a missing conversation/)).toBeNull();
       r.unmount();
     }
     show(offer.chats);
     expect(screen.queryByText(/not checked yet:/)).toBeNull();
-    const hint = screen.getByText(/Reopen a missing conversation/);
+    const hint = screen.getByText("Choose New → Resume… to reopen a missing conversation. If it is open without Connect, close it first.");
     expect(hint.compareDocumentPosition(screen.getByRole("list", { name: "Chats" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -479,12 +479,30 @@ describe("in Terminals", () => {
     });
   });
 
-  it("shows nothing on Windows", async () => {
+  it("on Windows speaks of a trial only for a version not proved there", async () => {
+    setPlatformForTests("windows");
+    for (const [asksTrial, words] of [
+      [["Claude"], /your version of Claude Code\. In each workspace it asks you to try it, again after every restart/],
+      [["Claude", "Codex"], /Claude Code and Codex\. In each workspace it asks you to try them/],
+    ] as const) {
+      const r = mount({ ...room({}), enabled: false, version: 0, nodes: [], asksTrial: [...asksTrial] });
+      await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
+      expect((await screen.findByText("On Windows.")).closest("p")!.textContent).toMatch(words);
+      r.unmount();
+    }
+  });
+
+  it("shows it on Windows too, and says above the button what isn’t there", async () => {
     setPlatformForTests("windows");
     const r = mount({ ...room({ team: offer }), enabled: false, version: 0, nodes: [] });
-    await act(async () => { await new Promise((done) => setTimeout(done, 50)); });
-    expect(screen.queryByRole("region", { name: "Connect links from last time" })).toBeNull();
-    expect(r.tauri.callsOf("connect_control")).toEqual([]);
+    expect(await screen.findByRole("region", { name: "Connect links from last time" })).toBeTruthy();
+    await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
+    const limits = (await screen.findByText("On Windows.")).closest("p")!;
+    expect(limits.textContent).toContain("Plyloft can’t wake a stopped chat on Windows yet.");
+    expect(limits.textContent).toMatch(/^On Windows\. A Codex installed with npm/);
+    expect(limits.textContent).not.toMatch(/proved/); // the version is, here
+    const enable = screen.getByRole("button", { name: "Enable Connect here" });
+    expect(limits.compareDocumentPosition(enable) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("tells the backend closed words, and only while there is an orchestrator", async () => {

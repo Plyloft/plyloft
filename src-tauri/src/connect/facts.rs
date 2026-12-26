@@ -5,8 +5,8 @@
 //!
 //! No git and no file is read under the room lock or on the window's thread.
 //! Every read has a deadline, and what isn't certain is "not known".
-// The orchestrator is Mac only, so elsewhere no task is ever compared.
-#![cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+// Connect is on Mac and Windows only, so elsewhere no task is ever compared.
+#![cfg_attr(not(any(test, target_os = "macos", windows)), allow(dead_code))]
 
 use super::*;
 use crate::coordination::CoordinationRegistry;
@@ -485,7 +485,7 @@ pub(crate) async fn connect_team_facts(
         .map_err(|e| e.to_string())
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", windows)))]
 pub(super) fn long_for_tests() -> TaskFacts {
     let long = "\"".repeat(MAX_NAME);
     TaskFacts {
@@ -499,5 +499,5 @@ pub(super) fn long_for_tests() -> TaskFacts {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", windows)))]
 mod checks;

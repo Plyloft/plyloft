@@ -88,9 +88,9 @@ export function TeamRestore({ ws, state, nodes, act, busy }: Omit<Props, "ws" | 
       </div>
       {/* What to do comes before the lists, so a long one never hides it. */}
       <span className="ux-connect-restore-note">Until you recreate them, these chats don’t talk. Earlier messages and delegations don’t come back.{state.before?.some((t) => t.state === "toResume") && " Tasks wait for you to resume them."}</span>
-      {!state.enabled && <span className="ux-connect-restore-note">Enable Connect first, then {closed > 0 ? `go back to the grid and choose ${reopenButtonWords(closed)}.` : "reopen the chats with New → Resume…."}</span>}
+      {!state.enabled && <span className="ux-connect-restore-note">Enable Connect first, then {closed > 0 ? `go back to the grid and choose ${reopenButtonWords(closed)}.` : "close each of these chats if it is open and choose New → Resume… to reopen it."}</span>}
       {state.enabled && has("missing") && (
-        <span className="ux-connect-restore-note">{closed > 0 ? `Go back to the grid and choose ${reopenButtonWords(closed)}.` : "Reopen a missing conversation with New → Resume… while Connect is on."} A chat opened before Connect was on has to be closed and resumed.</span>
+        <span className="ux-connect-restore-note">{closed > 0 ? `Go back to the grid and choose ${reopenButtonWords(closed)}.` : "Choose New → Resume… to reopen a missing conversation."} If it is open without Connect, close it first.</span>
       )}
       {state.enabled && has("unverified") && (
         <span className="ux-connect-restore-note">For each chat not checked yet: select it on the canvas, choose Copy setup message and send it in the chat. Connect can then check its conversation.</span>

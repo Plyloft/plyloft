@@ -119,21 +119,7 @@ pub(crate) fn rollouts_for_folders(
     if folders.is_empty() {
         return Vec::new();
     }
-    let wants: Vec<PathBuf> = folders.iter().map(|f| normalized(f)).collect();
-    // One folder whose name can't be a needle turns the prefilter off.
-    let mut needles: Vec<String> = Vec::new();
-    for (folder, want) in folders.iter().zip(&wants) {
-        let mine = folder_needles(folder, want);
-        if mine.is_empty() {
-            needles.clear();
-            break;
-        }
-        for n in mine {
-            if !needles.contains(&n) {
-                needles.push(n);
-            }
-        }
-    }
+    let matcher = RolloutFolders::new(folders);
     let floor = since.filter(|s| *s > 0).map(|s| s - STARTED_TOLERANCE_MS);
     let mut files = Vec::new();
     collect_rollouts(root, &mut files, 0);
@@ -143,11 +129,45 @@ pub(crate) fn rollouts_for_folders(
             let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("");
             floor.is_none_or(|f| !started_before(name, f))
         })
-        .filter_map(|file| session_in_any(&file, &wants, &needles).map(|(id, started, at)| (started, id, file, at)))
+        .filter_map(|file| matcher.session_in(&file).map(|(id, started, at)| (started, id, file, at)))
         .filter(|(started, _, _, _)| floor.is_none_or(|f| *started >= f))
         .collect();
     out.sort_by(|a, b| b.0.cmp(&a.0));
     out
+}
+
+/// 1.188.0 (search in past chats): the folders a rollout may have run in,
+/// ready to be matched one file at a time ([`rollouts_for_folders`]'s rule).
+pub(crate) struct RolloutFolders {
+    wants: Vec<PathBuf>,
+    needles: Vec<String>,
+}
+
+impl RolloutFolders {
+    pub(crate) fn new(folders: &[PathBuf]) -> Self {
+        let wants: Vec<PathBuf> = folders.iter().map(|f| normalized(f)).collect();
+        // One folder whose name can't be a needle turns the prefilter off.
+        let mut needles: Vec<String> = Vec::new();
+        for (folder, want) in folders.iter().zip(&wants) {
+            let mine = folder_needles(folder, want);
+            if mine.is_empty() {
+                needles.clear();
+                break;
+            }
+            for n in mine {
+                if !needles.contains(&n) {
+                    needles.push(n);
+                }
+            }
+        }
+        RolloutFolders { wants, needles }
+    }
+
+    /// The session's id, its start and the folder's place in the list, for
+    /// an interactive session that ran in one of them.
+    pub(crate) fn session_in(&self, file: &Path) -> Option<(String, i64, usize)> {
+        session_in_any(file, &self.wants, &self.needles)
+    }
 }
 
 /// Terminals block P5: every transcript, read once, for many "is this

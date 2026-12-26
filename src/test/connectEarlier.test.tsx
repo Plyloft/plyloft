@@ -32,6 +32,13 @@ describe("what is left of the last time", () => {
     expect(screen.queryByRole("region")).toBeNull();
   });
 
+  it("sends no setup message to a chat that has no tools", () => {
+    const manual = { id: "d", pty: "p", account: null, cwd: "/x", provider: "Codex", ready: false, capable: false, paused: false };
+    show(room({ nodes: [manual], before: [task("closed", { needs: "chats" })] }));
+    expect(row("Task closed").getByText(/Open without Connect\? Close it, then choose New → Resume… to reopen it/)).toBeTruthy();
+    expect(screen.queryByText(/setup message/)).toBeNull();
+  });
+
   it("resumes one task on its own press, and says what is missing first", async () => {
     const { p, user } = show(room({ before: [
       task("done", { state: "completed", report: "It works" }), task("ready"),

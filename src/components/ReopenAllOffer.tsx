@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { TerminalSession } from "../ipc";
+import { connectControl } from "../lib/connectIpc";
 import { INBOX_GROUP_CAP } from "../lib/inboxView";
 import { conversationTitle, reopenButtonWords, reopenList, reopenNames } from "../lib/terminalConversations";
 import { useDoctor } from "../store/doctorStore";
@@ -37,6 +38,21 @@ export function ReopenAllOffer() {
       .filter((p) => p.rows.length > 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `running` is what the tiles say
   }, [workspaces, offers, env, running, run?.queue]);
+  // Connect is off after a restart, and a chat reopened before it is on has
+  // no tools: said here too, where the press is.
+  const [linked, setLinked] = useState<ReadonlySet<string>>(new Set());
+  const ids = projects.map((p) => p.id).join("|");
+  useEffect(() => {
+    let live = true;
+    const read = async (id: string) => {
+      const state = await connectControl(id, { op: "view" }, null).catch(() => null);
+      return state && !state.enabled && state.team ? id : null;
+    };
+    void Promise.all(ids ? ids.split("|").map(read) : []).then((found) => {
+      if (live) setLinked(new Set(found.filter((id): id is string => !!id)));
+    });
+    return () => { live = false; };
+  }, [ids]);
   if (projects.length === 0) return null;
 
   const known = (rows: readonly TerminalSession[]) => rows.filter((r) => r.cliSessionId).length;
@@ -92,9 +108,12 @@ export function ReopenAllOffer() {
                 </span>
               }
               hint={
-                p.rows.length === 1 && n === 1 ? undefined : (
+                (p.rows.length > 1 || n !== 1 || linked.has(p.id)) && (
                   <span className="ux-inbox-detail" title={reopenList(p.rows)}>
-                    {n === 0 ? "Plyloft can't tell which Codex conversation this was" : reopenNames(p.rows)}
+                    {[
+                      n === 0 ? "Plyloft can't tell which Codex conversation this was" : p.rows.length > 1 ? reopenNames(p.rows) : "",
+                      linked.has(p.id) ? "Linked with Connect last time: turn it on in Terminals before you reopen" : "",
+                    ].filter(Boolean).join(" · ")}
                   </span>
                 )
               }

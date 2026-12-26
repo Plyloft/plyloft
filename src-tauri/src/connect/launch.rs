@@ -6,11 +6,11 @@ pub(crate) struct Launch {
     hub: Hub,
     ws: String,
     key: String,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     listener: Option<super::transport::Endpoint>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     proof: Option<super::compatibility::Proof>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     original_args: Option<Vec<String>>,
 }
 impl Drop for Launch {
@@ -19,8 +19,8 @@ impl Drop for Launch {
     }
 }
 
-#[cfg(target_os = "macos")]
-fn retract(node: &mut Peer, keep_version: bool) {
+#[cfg(any(target_os = "macos", windows))]
+pub(super) fn retract(node: &mut Peer, keep_version: bool) {
     node.capable = false;
     node.ready = false;
     node.trial = false;
@@ -36,7 +36,7 @@ fn retract(node: &mut Peer, keep_version: bool) {
         .is_some_and(|v| trial_candidate(&node.provider, v));
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn permitted(room: &Room, node: &Peer) -> bool {
     room.enabled
         && (!node.trial
@@ -52,7 +52,7 @@ impl Launch {
         pty: &str,
         intent: &SpawnIntent,
         args: &mut Vec<String>,
-        #[cfg(target_os = "macos")] proof: Option<super::compatibility::Proof>,
+        #[cfg(any(target_os = "macos", windows))] proof: Option<super::compatibility::Proof>,
     ) -> Option<Self> {
         let SpawnProject::Project {
             workspace_id: ws,
@@ -81,6 +81,7 @@ impl Launch {
             version: None,
             trial: false,
             trial_available: false,
+            launcher: false,
             paused: false,
             ready: false,
             orchestrator: false,
@@ -91,7 +92,7 @@ impl Launch {
             pending_resume: false,
             resume_source: None,
         };
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         let (mut listener, mut original_args) = if hub.enabled(ws) && proof.is_some() {
             let original = args.clone();
             let version = proof.as_ref().map(|p| p.version());
@@ -108,18 +109,18 @@ impl Launch {
         } else {
             (None, None)
         };
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         let _ = args;
         let mut rooms = hub.0.lock();
         let room = rooms.entry(ws.clone()).or_default();
         if room.nodes.iter().any(|p| p.pty == pty) {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             if let Some(original) = original_args.take() {
                 *args = original;
             }
             return None;
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         if !permitted(room, &node) {
             listener = None;
             if let Some(original) = original_args.take() {
@@ -133,11 +134,11 @@ impl Launch {
             hub: hub.clone(),
             ws: ws.clone(),
             key,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             listener,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             original_args,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             proof,
         })
     }
@@ -145,8 +146,17 @@ impl Launch {
     /// Check once more at the spawn, after configuration and coordination
     /// work. If the file or permission changed, discard the socket and
     /// return the normal tile's argv so no Connect MCP is injected.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn validate_before_spawn(&mut self, cmd: &str, path: &str) -> Option<Vec<String>> {
+        #[cfg(windows)]
+        if self.proof.is_none() && super::compatibility::through_another(cmd) {
+            if let Some(room) = self.hub.0.lock().get_mut(&self.ws) {
+                if let Some(node) = room.nodes.iter_mut().find(|p| p.id == self.key) {
+                    node.launcher = true;
+                    room.changed();
+                }
+            }
+        }
         let valid = self.proof.as_ref()?.valid_for(cmd, path);
         let mut rooms = self.hub.0.lock();
         if let Some(room) = rooms.get_mut(&self.ws) {
@@ -167,7 +177,7 @@ impl Launch {
     }
 
     pub(crate) fn start(&mut self, pid: Option<u32>) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         {
             self.original_args = None;
             let proof = self.proof.take();
@@ -187,14 +197,22 @@ impl Launch {
             {
                 room.nodes[i].pid = Some(pid);
                 drop(rooms);
-                listener.start(self.hub.clone(), self.ws.clone(), self.key.clone(), pid);
+                listener.start(self.hub.clone(), self.ws.clone(), self.key.clone(), pid,
+                    // Seen with the real Claude, and with npm's Codex: under
+                    // `node.exe`, its native `codex.exe` starts the helper. A
+                    // native Codex alone wasn't there to be seen.
+                    #[cfg(windows)]
+                    proof.as_ref().map(|p| p.program()),
+                    #[cfg(windows)]
+                    proof.filter(|p| p.touched()),
+                );
             } else {
                 let enabled = room.enabled;
                 retract(&mut room.nodes[i], enabled);
                 room.changed();
             }
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         let _ = pid;
     }
 }

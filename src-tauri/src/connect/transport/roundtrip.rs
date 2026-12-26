@@ -1,10 +1,17 @@
-//! Synthetic stdio clients of the real sidecar, each in its own Unix session.
+//! Synthetic stdio clients of the real sidecar, each in its own terminal
+//! session (a Unix session, or a tile's group on Windows).
 use super::*;
-use std::os::unix::net::UnixStream;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread::{self, JoinHandle};
+
+/// Plyloft's end, then the CLI's.
+fn pair() -> (Stream, Stream) {
+    let (client, served) = ply_channel::pair().unwrap();
+    (served, client)
+}
 
 const LIMIT: Duration = Duration::from_secs(10);
 
@@ -28,33 +35,47 @@ impl Client {
         let listener = Listener::bind().unwrap();
         let socket = listener.address().to_owned();
         // Queue an unrelated process first. It must not consume the endpoint.
-        let mut unrelated = UnixStream::connect(&socket).unwrap();
+        let unrelated = ply_channel::connect(&socket).unwrap();
         unrelated.set_read_timeout(Some(LIMIT)).unwrap();
         let endpoint = Endpoint {
             listener,
-            executable: executable.to_owned(),
+            helper: Helper::at(executable.to_owned()).unwrap(),
         };
         // The real CLI leads the terminal session, with the server in a
         // separate child. The fixed shell command only forwards argv.
-        let mut command = crate::platform::new_command("/bin/sh");
+        #[cfg(unix)]
+        let mut command = {
+            let mut command = crate::platform::new_command("/bin/sh");
+            command.args(["-c", r#""$@"; rc=$?; exit "$rc""#, "synthetic-client"]).arg(executable);
+            // SAFETY: setsid is async-signal-safe and the child becomes the session leader.
+            unsafe {
+                command.pre_exec(|| {
+                    if libc::setsid() == -1 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+            command
+        };
+        #[cfg(windows)]
+        let mut command = {
+            let mut command = crate::platform::new_command("cmd.exe");
+            command.args(["/d", "/c"]).arg(executable);
+            command
+        };
         command
-            .args(["-c", r#""$@"; rc=$?; exit "$rc""#, "synthetic-client"])
-            .arg(executable)
             .arg("--connect")
             .arg(socket)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        // SAFETY: setsid is async-signal-safe and the child becomes the session leader.
-        unsafe {
-            command.pre_exec(|| {
-                if libc::setsid() == -1 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
         let mut child = command.spawn().unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            crate::platform::adopt_tile(child.id(), child.as_raw_handle());
+        }
         let input = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
         let (sender, output) = mpsc::channel();
@@ -75,9 +96,14 @@ impl Client {
             thread: id(),
             seq: 0,
         };
-        endpoint.start(hub.clone(), "test".into(), key.into(), client.child.id());
+        endpoint.start(hub.clone(), "test".into(), key.into(), client.child.id(),
+            #[cfg(windows)]
+            crate::connect::caller::process_path(client.child.id()),
+            #[cfg(windows)]
+            None,
+        );
         assert_eq!(
-            unrelated.read(&mut [0; 1]).unwrap(),
+            (&unrelated).read(&mut [0; 1]).unwrap(),
             0,
             "unrelated socket was not rejected"
         );
@@ -142,9 +168,8 @@ fn data(result: Value) -> Value {
 fn real_sidecars_roundtrip_and_disconnect() {
     let executable = PathBuf::from(
         std::env::var_os("PLY_CONNECT_TEST_SIDECAR").expect("set PLY_CONNECT_TEST_SIDECAR"),
-    )
-    .canonicalize()
-    .unwrap();
+    );
+    let executable = crate::platform::canonicalize(executable).unwrap();
     let cwd = std::env::current_dir().unwrap();
     let revision = crate::worktrees::head_sha(&cwd).unwrap();
     let owner = TestHub(Hub::default());
@@ -155,7 +180,7 @@ fn real_sidecars_roundtrip_and_disconnect() {
     };
     for key in ["d", "f", "c"] {
         room.nodes.push(Peer {
-            version: None, trial: false, trial_available: false,
+            version: None, trial: false, trial_available: false, launcher: false,
             name: None,
             role: None,
             id: key.into(),
@@ -521,7 +546,7 @@ fn real_sidecars_roundtrip_and_disconnect() {
 #[test]
 fn launch_injection_preserves_accounts_knowledge_and_codex_resume() {
     let mut peer = Peer {
-            version: None, trial: false, trial_available: false,
+            version: None, trial: false, trial_available: false, launcher: false,
         name: None,
         role: None,
         id: id(),
@@ -561,7 +586,21 @@ fn launch_injection_preserves_accounts_knowledge_and_codex_resume() {
     );
     assert_eq!(peer.account.as_deref(), Some("other"));
     assert!(add_config(&peer, &mut args, bin, channel).is_none());
+    // A pipe's name and a Windows path come out of both as they went in.
+    let (bin, channel) = (Path::new(r"C:\Users\A B\ply-mcp.exe"), Path::new(r"\\.\pipe\plyloft-connect-8-0"));
+    let as_given = |command: &str, args: &Value| assert_eq!((command, args), (bin.to_str().unwrap(), &json!(["--connect", channel])));
+    let mut windows = vec!["--session-id".to_owned(), id(), "--mcp-config".into(), config.to_string()];
+    add_config(&peer, &mut windows, bin, channel).unwrap();
+    let value: Value = serde_json::from_str(&windows[3]).unwrap();
+    let server = &value["mcpServers"]["ply_connect"];
+    as_given(server["command"].as_str().unwrap(), &server["args"]);
     peer.provider = "Codex".into();
+    let mut windows = vec!["--no-daemon".to_owned()];
+    add_config(&peer, &mut windows, bin, channel).unwrap();
+    let toml: toml::Table = [&windows[1], &windows[3], &windows[5]].map(String::as_str).join("\n").parse().unwrap();
+    let server = &toml["mcp_servers"]["ply_connect"];
+    as_given(server["command"].as_str().unwrap(), &serde_json::to_value(&server["args"]).unwrap());
+    let (bin, channel) = (Path::new("/test dir/ply-mcp"), Path::new("/local/channel"));
     let mut args = vec!["resume".to_owned(), id()];
     assert!(add_config(&peer, &mut args, bin, channel).is_none());
     args.insert(0, "--no-daemon".into());
@@ -579,7 +618,7 @@ fn a_missing_cli_flush_ack_is_uncertain_and_never_replayed() {
     };
     for k in ["a", "b"] {
         r.nodes.push(Peer {
-            version: None, trial: false, trial_available: false,
+            version: None, trial: false, trial_available: false, launcher: false,
             name: None,
             role: None,
             id: k.into(),
@@ -625,7 +664,7 @@ fn a_missing_cli_flush_ack_is_uncertain_and_never_replayed() {
         key: "b".into(),
         pid: 0,
     };
-    let (a, mut b) = UnixStream::pair().unwrap();
+    let (a, mut b) = pair();
     b.set_read_timeout(Some(LIMIT)).unwrap();
     let job = thread::spawn(move || binding.serve(a));
     writeln!(b, "{}", json!({"tool":"receive","args":{},"thread":thread})).unwrap();
@@ -646,6 +685,18 @@ fn a_missing_cli_flush_ack_is_uncertain_and_never_replayed() {
     assert!(rooms["w"].items[0].received.is_empty());
 }
 
+/// Only a real run there puts a version in; until then they are tried.
+#[cfg(windows)]
+#[test]
+fn only_a_version_run_on_windows_is_taken_for_proved_there() {
+    assert!(compatible("Claude", Some("2.1.358")));
+    for (provider, version) in [("Claude", "2.1.353"), ("Claude", "2.1.359"), ("Codex", "0.180.0")] {
+        assert!(!compatible(provider, Some(version)));
+        assert!(trial_candidate(provider, version));
+    }
+}
+
+#[cfg(target_os = "macos")]
 #[test]
 fn unmeasured_cli_builds_keep_manual_relay() {
     assert!(compatible("Codex", Some("0.178.0")));
@@ -676,7 +727,7 @@ fn takeover_during_validation_keeps_the_same_ask_waiting_for_a_human() {
         key: "d".into(),
         pid: 0,
     };
-    let (a, mut b) = UnixStream::pair().unwrap();
+    let (a, mut b) = pair();
     let (tx, rx) = mpsc::channel();
     let job = thread::spawn(move || {
         binding.serve_checked(a, |id| {
@@ -771,7 +822,7 @@ fn stop_during_standby_validation_leaves_note_for_explicit_pickup() {
         key: "d".into(),
         pid: 0,
     };
-    let (a, mut b) = UnixStream::pair().unwrap();
+    let (a, mut b) = pair();
     b.set_read_timeout(Some(LIMIT)).unwrap();
     let job = thread::spawn(move || {
         binding.serve_checked(a, |_| {
@@ -836,7 +887,7 @@ fn manual_opinion_during_pickup_does_not_cancel_the_group() {
         key: "f".into(),
         pid: 0,
     };
-    let (a, mut b) = UnixStream::pair().unwrap();
+    let (a, mut b) = pair();
     b.set_read_timeout(Some(LIMIT)).unwrap();
     let job = thread::spawn(move || {
         binding.serve_checked(a, |id| {
@@ -913,7 +964,7 @@ fn disappearing_worktree_stops_the_approved_handoff() {
         key: "d".into(),
         pid: 0,
     };
-    let (a, mut b) = UnixStream::pair().unwrap();
+    let (a, mut b) = pair();
     b.set_read_timeout(Some(LIMIT)).unwrap();
     let job = thread::spawn(move || {
         binding.serve_checked(a, |id| {
@@ -977,7 +1028,7 @@ fn tasked() -> (Hub, String, Option<String>) {
 /// Closes the CLI's end whole, as a CLI that ends does. Closing only its
 /// writing half can leave the other end's read asleep for good on macOS (a
 /// wake-up the system loses: one time in thousands, with no Plyloft in it).
-fn hang_up(end: UnixStream) {
+fn hang_up(end: Stream) {
     drop(end);
 }
 
@@ -989,7 +1040,7 @@ fn receive_once(
     ack: bool,
 ) -> Value {
     let binding = Binding { hub: hub.clone(), ws: "w".into(), key: "d".into(), pid: 0 };
-    let (a, mut b) = UnixStream::pair().unwrap();
+    let (a, mut b) = pair();
     b.set_read_timeout(Some(LIMIT)).unwrap();
     let job = thread::spawn(move || {
         binding.serve_checked(a, |id| {
@@ -1083,7 +1134,7 @@ fn keep_listening_ends_one_wait_with_plyloft_s_own_words() {
     let (hub, _, thread) = tasked();
     hub.0.lock().get_mut("w").unwrap().items.clear();
     let binding = Binding { hub: hub.clone(), ws: "w".into(), key: "d".into(), pid: 0 };
-    let (a, mut b) = UnixStream::pair().unwrap();
+    let (a, mut b) = pair();
     b.set_read_timeout(Some(LIMIT)).unwrap();
     let job = thread::spawn(move || binding.serve_checked(a, |_| Some(())));
     let mut lines = BufReader::new(b.try_clone().unwrap());
@@ -1121,9 +1172,8 @@ fn a_cli_that_hangs_up_leaves_its_tasks_for_the_next_start() {
 fn real_sidecars_assign_report_and_follow_a_task() {
     let executable = PathBuf::from(
         std::env::var_os("PLY_CONNECT_TEST_SIDECAR").expect("set PLY_CONNECT_TEST_SIDECAR"),
-    )
-    .canonicalize()
-    .unwrap();
+    );
+    let executable = crate::platform::canonicalize(executable).unwrap();
     let owner = TestHub(Hub::default());
     let hub = &owner.0;
     let mut room = crate::connect::tests::fixture();
@@ -1206,7 +1256,8 @@ fn real_sidecars_assign_report_and_follow_a_task() {
 
 #[test]
 fn a_large_reply_is_written_whole_without_waiting() {
-    let (a, mut b) = UnixStream::pair().unwrap();
+    let (a, mut b) = pair();
+    #[cfg(target_os = "macos")]
     socket2::SockRef::from(&a).set_send_buffer_size(SOCKET).unwrap();
     a.set_nonblocking(true).unwrap();
     writeln!(&a, "{}", "x".repeat(MAX_REPLY)).unwrap();
@@ -1220,7 +1271,7 @@ fn a_large_reply_is_written_whole_without_waiting() {
 fn read_as(hub: &Hub, key: &str) -> Value {
     let thread = hub.0.lock()["w"].peer(key).unwrap().thread.clone();
     let binding = Binding { hub: hub.clone(), ws: "w".into(), key: key.into(), pid: 0 };
-    let (a, mut b) = UnixStream::pair().unwrap();
+    let (a, mut b) = pair();
     b.set_read_timeout(Some(LIMIT)).unwrap();
     let job = thread::spawn(move || binding.serve_checked(a, |_| Some(())));
     writeln!(b, "{}", json!({"tool":"receive","args":{},"thread":thread})).unwrap();
@@ -1310,4 +1361,95 @@ fn sixteen_long_opinions_fit_one_reply() {
         item.reviews.iter_mut().for_each(|r| r.text = "fine".into());
         assert!(!item.advisory_result(&room.nodes).contains("shortened"));
     }
+}
+
+/// Nobody can come any more: the chat doesn't go on saying it has its tools.
+#[test]
+fn a_channel_that_breaks_before_anybody_came_is_given_up() {
+    let hub = Hub::default();
+    hub.0.lock().insert("test".into(), crate::connect::tests::fixture());
+    let binding = |key: &str| Binding { hub: hub.clone(), ws: "test".into(), key: key.into(), pid: std::process::id() };
+    let capable = |key: &str| hub.0.lock()["test"].peer(key).unwrap().capable;
+    let refused = || Err(std::io::Error::other("broken"));
+    // One turned away and a quiet moment are not that.
+    let mut turns = [Some(pair().1), None].into_iter();
+    let turns = std::cell::RefCell::new(&mut turns);
+    let accept = || match turns.borrow_mut().next() {
+        Some(Some(stream)) => Ok(stream),
+        Some(None) => {
+            assert!(capable("d"));
+            Err(std::io::ErrorKind::WouldBlock.into())
+        }
+        None => refused(),
+    };
+    assert!(binding("d").first(accept, |_| Caller::Stranger).is_none());
+    assert!(!capable("d") && capable("a"));
+    let found = std::cell::Cell::new(Some(pair().1));
+    assert!(binding("a").first(|| found.take().map_or_else(refused, Ok), |_| Caller::Its).is_some());
+    assert!(capable("a"));
+}
+
+#[test]
+fn a_chat_from_a_launcher_loses_its_tools_and_says_why() {
+    let hub = Hub::default();
+    hub.0.lock().insert("test".into(), crate::connect::tests::fixture());
+    let binding = Binding { hub: hub.clone(), ws: "test".into(), key: "d".into(), pid: std::process::id() };
+    assert!(binding.first(|| Ok(pair().1), |_| Caller::Launcher).is_none());
+    let rooms = hub.0.lock();
+    let chat = rooms["test"].peer("d").unwrap();
+    // By hand, not paused: its messages can still be copied.
+    assert!(chat.launcher && !chat.capable && !chat.ready && !chat.paused);
+    assert!(!rooms["test"].peer("a").unwrap().launcher);
+    assert_eq!(serde_json::to_value(chat).unwrap()["launcher"], true);
+}
+
+#[test]
+fn a_call_after_the_chat_left_says_so_every_time() {
+    let hub = Hub::default();
+    hub.0.lock().insert("test".into(), crate::connect::tests::fixture());
+    let (mut client, server) = pair();
+    let binding = Binding { hub: hub.clone(), ws: "test".into(), key: "a".into(), pid: std::process::id() };
+    let served = thread::spawn(move || binding.serve(server));
+    let mut answers = BufReader::new(client.try_clone().unwrap());
+    let mut ask = |client: &mut Stream| {
+        client.write_all(b"{\"tool\":\"receive\",\"args\":{},\"thread\":null}\n").unwrap();
+        let mut line = String::new();
+        answers.read_line(&mut line).unwrap();
+        client.write_all(b"ACK\n").unwrap();
+        line
+    };
+    hub.followed("pty-a", None, Some(&id()));
+    for _ in 0..3 {
+        let said: Value = serde_json::from_str(&ask(&mut client)).unwrap();
+        assert_eq!(said, json!({"ok":false,"text":"Conversation changed. Open a new connected terminal."}));
+    }
+    // Turned off: nothing is known of the chat, and the channel ends.
+    hub.0.lock().get_mut("test").unwrap().enabled = false;
+    client.write_all(b"{\"tool\":\"receive\",\"args\":{},\"thread\":null}\n").unwrap();
+    served.join().unwrap().unwrap();
+}
+
+#[test]
+fn once_the_chat_moved_on_an_older_error_is_not_repeated() {
+    let hub = Hub::default();
+    hub.0.lock().insert("test".into(), crate::connect::tests::fixture());
+    let (mut client, server) = pair();
+    let binding = Binding { hub: hub.clone(), ws: "test".into(), key: "d".into(), pid: std::process::id() };
+    let served = thread::spawn(move || binding.serve(server));
+    let mut answers = BufReader::new(client.try_clone().unwrap());
+    let mut ask = |client: &mut Stream| {
+        client.write_all(b"{\"tool\":\"receive\",\"args\":{},\"thread\":null}\n").unwrap();
+        let mut line = String::new();
+        answers.read_line(&mut line).unwrap();
+        client.write_all(b"ACK\n").unwrap();
+        serde_json::from_str::<Value>(&line).unwrap()["text"].as_str().unwrap().to_owned()
+    };
+    for _ in 0..2 {
+        assert!(ask(&mut client).starts_with("Cannot verify this conversation."));
+    }
+    hub.retire_codex("pty-d");
+    assert_eq!(ask(&mut client), CHANGED);
+    drop(answers);
+    drop(client);
+    served.join().unwrap().unwrap();
 }

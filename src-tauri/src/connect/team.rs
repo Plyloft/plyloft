@@ -2,14 +2,14 @@
 //! chats take tasks from it, a coarse state of those chats, and the tasks.
 //! The mark opens no route by itself and no task is ever a permission.
 use super::*;
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(any(test, target_os = "macos", windows))]
 use progress::Progress;
 
 const TEAM_LIMIT: usize = 16;
 const OPEN_PER_CHAT: usize = 5;
 const OPEN_PER_ORCHESTRATOR: usize = 20;
 /// A collected task may be worked on this long before it closes by itself.
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(any(test, target_os = "macos", windows))]
 const WORK_MS: i64 = 4 * 60 * 60 * 1000;
 const STATE_MS: i64 = 20_000;
 
@@ -90,8 +90,8 @@ impl Room {
     /// Every choice is checked before anything changes. Existing links keep
     /// their identity, direction, topic, delegation and pause.
     pub(super) fn orchestrate(&mut self, key: &str, topic: &str, links: Vec<Member>) -> Result<()> {
-        if !cfg!(target_os = "macos") {
-            return Err("An orchestrator needs Connect tools, available on macOS.".into());
+        if !TOOLS {
+            return Err("An orchestrator needs Connect tools.".into());
         }
         let topic = clean(topic, 180)?;
         if topic.chars().any(char::is_control) {
@@ -140,6 +140,9 @@ impl Room {
                 });
             let takes = link.tasks.then_some(link.id);
             if self.edges[i].tasks_to != takes {
+                if let Some(new) = &takes {
+                    self.forget_ended_wait(new);
+                }
                 // Leave a task route the other way round (two orchestrators
                 // linked to each other) unless this choice replaces it.
                 if takes.is_some() || self.edges[i].tasks_to.as_deref() != Some(key) {
@@ -147,6 +150,9 @@ impl Room {
                     self.edges[i].tasks_to = takes;
                 }
             }
+        }
+        if !self.peer(key)?.orchestrator {
+            self.forget_ended_wait(key);
         }
         if let Some(p) = self.nodes.iter_mut().find(|p| p.id == key) {
             p.orchestrator = true;
@@ -250,7 +256,7 @@ impl Room {
     }
 }
 
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(any(test, target_os = "macos", windows))]
 impl Room {
     /// One task per chat, each with its own ID and state. All or none.
     pub(super) fn assign(
@@ -422,5 +428,5 @@ impl Room {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", windows)))]
 mod checks;

@@ -1,6 +1,5 @@
 import type { ConnectState } from "./connectIpc";
 import { isListening, openTasksOf, orchestratorInstructions, taskInstructions, taskOpen, teamOf } from "./connectTeam";
-import { isWindows } from "./platform";
 
 /** How long before the end the person hears of it. */
 export const SOON = 5 * 60_000;
@@ -23,7 +22,7 @@ export const stoppedKey = (s: { id: string; at: number }) => `listening:${s.id}:
  *  person's own message. `chat` is the word the tile's header gives. */
 export function listeningOf(state: ConnectState, chat: (id: string) => string | undefined, now: number,
   seen: ReadonlySet<string> = new Set()): TeamListening {
-  if (isWindows() || !state.enabled || state.paused) return NOT_LISTENING;
+  if (!state.enabled || state.paused) return NOT_LISTENING;
   const all: TeamListening = { soon: [], stopped: [] };
   for (const p of teamOf(state)) {
     const wait = state.waits?.[p.id];

@@ -742,7 +742,7 @@ describe("Repair: no prompt is sent again; unseen changes wait; a gap before Don
 
   it("a tile that opened with a prompt reopens without it, in its conversation", async () => {
     const tile = await reopened(true);
-    expect(tile.args).toEqual(["resume", "s9"]);
+    expect(tile.args).toEqual(["resume", "s9", "-C", tile.cwd]);
     expect(JSON.stringify(tile.args)).not.toContain("Build the thing");
   });
 

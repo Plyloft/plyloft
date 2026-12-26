@@ -11,6 +11,8 @@ export interface Peer {
   version?: string | null;
   trial?: boolean;
   trialAvailable?: boolean;
+  /** Its CLI runs through another program (Windows): no tools, by hand. */
+  launcher?: boolean;
   ready: boolean;
   pending_resume?: boolean;
   capable: boolean;
@@ -139,6 +141,10 @@ export interface ConnectState {
   team?: TeamOffer | null;
   restores?: RestoreOffer[];
   trials?: Record<string, string>;
+  /** While Connect is off: whose installed version would need a trial. */
+  asksTrial?: string[];
+  /** Terminals whose Claude went on to another conversation: outside Connect. */
+  left?: string[];
   /** A verified receive call is open. An idle session with tools is not listening. */
   listening?: string[];
   /** By chat: until when it waits, or when its last wait was over. */

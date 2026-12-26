@@ -673,7 +673,7 @@ export const useRepair = create<RepairState>((set, get) => {
         // nothing else (`restartTile`). A tile's other arguments can hold the
         // prompt it opened with, which a repair must never send again; with no
         // id the tile opens fresh, with none of them.
-        const args = c.cliSessionId ? resumeArgs(c.kind, c.cliSessionId) : undefined;
+        const args = c.cliSessionId ? resumeArgs(c.kind, c.cliSessionId, c.cwd) : undefined;
         const opts = {
           label: c.label,
           labelSource: c.labelSource,

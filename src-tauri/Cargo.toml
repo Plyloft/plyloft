@@ -1,6 +1,6 @@
 [package]
 name = "atelier"
-version = "1.187.0"
+version = "1.188.0"
 description = "Personal Mac workspace shell"
 license = "MIT"
 authors = ["matteo"]
@@ -35,6 +35,13 @@ portable-pty = "0.8"
 # portable-pty, same version.
 anyhow = "1"
 parking_lot = "0.12"
+# 1.188.0, search in past chats (conversation_search): finding lines and
+# words in gigabytes of transcripts, and accents taken off for the match.
+# Both already in the tree, same versions.
+memchr = "2"
+# What is still open where a very long message is cut (secret_open.rs).
+regex = "1"
+unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 log = "0.4"
 notify = "6"
@@ -138,7 +145,12 @@ windows-sys = { version = "0.61", features = [
   # H1 (1.173.0): the watchdog's memory facts — this process's working set
   # (K32GetProcessMemoryInfo; GlobalMemoryStatusEx is SystemInformation's).
   "Win32_System_ProcessStatus",
+  # Connect's proof of a CLI: a file by its disk and its number there.
+  "Win32_Storage_FileSystem",
   "Win32_System_Threading",
+  # Which program started Claude's hook, asked of the hook's own handle.
+  "Win32_System_Kernel",
+  "Wdk_System_Threading",
   # H1 round 1: QueryUnbiasedInterruptTime, a clock that stops while the PC
   # sleeps, so the watchdog tells sleep from a starved Plyloft.
   "Win32_System_WindowsProgramming",
@@ -172,6 +184,8 @@ windows = { version = "0.62", features = [
   "Win32_UI_WindowsAndMessaging",
 ] }
 windows-core = "0.62"
+# The local channel Connect's tools use, a named pipe here.
+ply-channel = { path = "crates/ply-channel" }
 
 [target.'cfg(unix)'.dependencies]
 # Signal a whole process group when abandoning a spawned updater: killing the
@@ -179,7 +193,7 @@ windows-core = "0.62"
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# The local channel Connect's tools use. Not for Windows yet.
+# The local channel Connect's tools use.
 ply-channel = { path = "crates/ply-channel" }
 # Nonblocking local Connect notification, same version as Windows.
 socket2 = "0.6"

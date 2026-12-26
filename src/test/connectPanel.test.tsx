@@ -855,32 +855,47 @@ describe("Connect version trials", () => {
     expect(p.onFocus).not.toHaveBeenCalled();
   });
 
-  it("on Windows says it works by copy and paste, and asks for no other chat or version", () => {
+  it("on Windows offers the trial as on a Mac, and says which chats stay by hand", async () => {
     setPlatformForTests("windows");
     try {
-      const p = props({ state: manual("0.179.2", true) });
-      renderUi(<ConnectPanel {...p} />);
-      expect(screen.getByText(/On Windows, Connect works by copy and paste/)).toBeTruthy();
-      expect(screen.queryByText(/open another chat|Open a supported chat/)).toBeNull();
-      expect(screen.queryByText(/Tools ready ·/)).toBeNull();
-      expect(screen.queryByRole("button", { name: "Try this version…" })).toBeNull();
+      const p = props({ state: manual("2.1.358", true) });
+      const { user, rerender } = renderUi(<ConnectPanel {...p} />);
+      expect(screen.queryByText(/WSL/)).toBeNull(); // its version is known
+      await user.click(screen.getByRole("button", { name: "Try this version…" }));
+      await user.click(screen.getByRole("button", { name: "Confirm trial" }));
+      expect(p.act).toHaveBeenCalledExactlyOnceWith({ op: "trial", id: "d", version: "2.1.358" });
+      rerender(<ConnectPanel {...p} state={manual(null, false)} />);
+      expect(screen.getByText(/opened without Connect\. Close it when ready, then choose New → Resume… to reopen it with Connect\./)).toBeTruthy();
+      expect(screen.getByText(/Tools ready ·/)).toBeTruthy();
     } finally {
       setPlatformForTests(null);
     }
   });
 
-  it("on Windows the Links help and a new message promise no automatic exchange", async () => {
+  it("says only what is true of a chat that runs through another program: no remedy, no trial", () => {
+    const through = (provider: string, version: string | null) => {
+      const s = manual(version, true);
+      return { ...s, trials: { [provider]: "2.1.358" }, nodes: s.nodes.map((n) => (n.id === "d" ? { ...n, provider, launcher: true } : n)) };
+    };
+    const { rerender } = renderUi(<ConnectPanel {...props({ state: through("Claude", "2.1.358") })} />);
+    expect(screen.getByText("This chat works by copy and paste. It starts Claude through another program, so Plyloft can’t tell which version runs.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try this version…" })).toBeNull();
+    rerender(<ConnectPanel {...props({ state: through("Codex", null) })} />);
+    expect(screen.getByText("This chat works by copy and paste.")).toBeTruthy();
+    expect(screen.queryByText(/with New|New →|without Connect/)).toBeNull();
+  });
+
+  it("on Windows never offers to wake Claude, and the Links help says so", async () => {
     setPlatformForTests("windows");
     try {
       const { user, rerender } = renderUi(<ConnectPanel {...props({ selected: null, state: { ...state, edges: [], items: [] } })} />);
       const links = screen.queryByRole("tab", { name: /Links/ }) ?? screen.queryByRole("button", { name: /^Links/ });
       if (links) await user.click(links);
-      expect(screen.getByText(/Copy each message and paste it in the other chat\./)).toBeTruthy();
-      expect(screen.queryByText(/Listening means|Wake Claude/)).toBeNull();
+      expect(screen.getByText(/Listening means.*Plyloft can’t wake a stopped chat on Windows yet\./)).toBeTruthy();
+      expect(screen.queryByText(/Wake Claude/)).toBeNull();
       rerender(<ConnectPanel {...props()} />);
       await user.click(screen.getByRole("button", { name: /^Messages/ }));
-      expect(screen.getByText(/After posting, copy the message and paste it in the other chat/)).toBeTruthy();
-      expect(screen.queryByText(/with their Connect tools/)).toBeNull();
+      expect(screen.getByText(/with their Connect tools/)).toBeTruthy();
     } finally {
       setPlatformForTests(null);
     }
@@ -889,7 +904,7 @@ describe("Connect version trials", () => {
   it("explains unknown or ineligible versions and offers no trial for them", () => {
     const p = props({ state: manual(null, false) });
     const { rerender } = renderUi(<ConnectPanel {...p} />);
-    expect(screen.getByText(/version was not verified/)).toBeTruthy();
+    expect(screen.getByText(/opened without Connect/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Try this version…" })).toBeNull();
     rerender(<ConnectPanel {...p} state={manual("1.0.0", false)} />);
     expect(screen.getByText(/Connect tools are unavailable for this Codex 1.0.0 chat/)).toBeTruthy();

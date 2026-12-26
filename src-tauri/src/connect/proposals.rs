@@ -2,8 +2,8 @@
 //! memory only, until the person reads it, edits it and presses Create. Only
 //! that press makes a card, the way any new card is made, and nothing starts.
 //! The orchestrator then reads fixed words about those cards and no others.
-// The orchestrator is Mac only, so elsewhere nothing is ever proposed.
-#![cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+// Connect is on Mac and Windows only, so elsewhere nothing is ever proposed.
+#![cfg_attr(not(any(test, target_os = "macos", windows)), allow(dead_code))]
 
 use super::*;
 use crate::kanban::KanbanCard;
@@ -639,5 +639,5 @@ pub(crate) async fn connect_cards_create(
     .map_err(|_| "Creating stopped. Check the Board, then open the proposal again.".to_string())?
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", windows)))]
 mod checks;

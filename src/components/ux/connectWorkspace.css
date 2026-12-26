@@ -69,12 +69,18 @@
   color: inherit;
 }
 .ux-connect-intro {
-  margin: auto;
+  /* As wide as the page, so the scroll bar is at its edge. */
+  margin: auto 0;
   overflow: auto;
-  width: min(570px, 96%);
+  width: 100%;
+  box-sizing: border-box;
   padding: var(--space-xl);
   font-size: var(--text-md);
   line-height: 1.55;
+}
+.ux-connect-intro-body {
+  max-width: 520px;
+  margin: 0 auto;
 }
 .ux-connect-intro p {
   margin: var(--space-md) 0 var(--space-lg);

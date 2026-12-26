@@ -145,7 +145,7 @@ describe("a tile whose spawn failed", () => {
       const tile = useTiles.getState().byWorkspace[ws.id]?.tiles[0];
       expect(tile?.status).toBe("crashed");
     });
-    expect(stub.callsOf("cli_fresh_check")[0]?.args).toEqual({ tool: "claude", workspaceId: ws.id, ptyId: expect.any(String) });
+    expect(stub.callsOf("cli_fresh_check")[0]?.args).toEqual({ tool: "claude", workspaceId: ws.id, ptyId: expect.any(String), cwd: ws.cwd });
     expect(stub.callsOf("pty_spawn")).toHaveLength(0);
     const text = written.join("\n");
     expect(text).toContain("This session didn't start.");
