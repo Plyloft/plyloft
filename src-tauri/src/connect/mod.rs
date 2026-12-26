@@ -19,6 +19,8 @@ mod restore;
 mod standby;
 mod team;
 mod topology;
+mod typed;
+pub(crate) use typed::Enter;
 pub(crate) mod waking;
 mod work;
 use evidence::{Evidence, Requirement};
@@ -70,6 +72,9 @@ pub(crate) struct Room {
     trials: HashMap<String, String>,
     paused: bool,
     version: u64,
+    // The version at which the team itself last changed, and what it was.
+    #[serde(skip)]
+    shaped: (u64, u64),
     nodes: Vec<Peer>,
     edges: Vec<Edge>,
     items: Vec<Item>,
@@ -84,10 +89,9 @@ pub(crate) struct Room {
     // When each chat was last woken.
     #[serde(skip)]
     woke: HashMap<String, i64>,
-    // Codex chats with an Enter that no Connect call has followed yet. True:
-    // it may still wait behind a turn.
+    // Codex chats with an Enter that no Connect call has settled yet.
     #[serde(skip)]
-    typed: HashMap<String, bool>,
+    typed: HashMap<String, typed::Typed>,
     #[serde(skip)]
     enters: HashMap<String, i64>,
     standby: HashMap<String, standby::Standby>,
@@ -455,6 +459,7 @@ impl Room {
         self.prune_proposals();
         self.prune_waking();
         self.version += 1;
+        self.note_team();
         if let Some(bell) = &self.bell {
             bell.ring();
         }
@@ -1213,7 +1218,7 @@ impl Hub {
             }
         }
         room.expire(now());
-        if !matches!(action, Action::View | Action::States { .. }) && Some(room.version) != version {
+        if !matches!(action, Action::View | Action::States { .. }) && Some(room.version) != version && !room.same_team(&action, version) {
             return Err("Connect changed. Check the latest state before trying again.".into());
         }
         // The file it names goes too.
@@ -1269,14 +1274,25 @@ impl Hub {
     // A submit or interrupt during an outstanding ask may replace the task
     // even if the CLI keeps the same conversation ID. Never parse or retain
     // terminal input. A reviewer can still initiate receive in a new turn.
+    #[cfg(test)]
     pub(crate) fn submitted(&self, pty: &str) {
-        self.prepare_input(pty, true, false);
+        self.input(pty, Some(Enter::new()), false);
+    }
+    pub(crate) fn sent(&self, pty: &str, enter: Enter) {
+        self.input(pty, Some(enter), false);
     }
 
     // The automatic flag can only refuse a write. Recheck both the name
     // and its delayed Enter against the live room, under the same lock as
     // invalidation. An ordinary keyboard write never waits for a decision.
-    pub(crate) fn prepare_input(&self, pty: &str, submit: bool, automatic_rename: bool) -> bool {
+    pub(crate) fn may_rename(&self, pty: &str) -> bool {
+        self.input(pty, None, true)
+    }
+    #[cfg(test)]
+    fn prepare_input(&self, pty: &str, submit: bool, automatic_rename: bool) -> bool {
+        self.input(pty, submit.then(Enter::new), automatic_rename)
+    }
+    fn input(&self, pty: &str, enter: Option<Enter>, automatic_rename: bool) -> bool {
         let mut rooms = self.0.lock();
         if automatic_rename {
             for room in rooms.values_mut().filter(|r| r.enabled) {
@@ -1293,9 +1309,7 @@ impl Hub {
                 }
             }
         }
-        if !submit {
-            return true;
-        }
+        let Some(enter) = enter else { return true };
         for room in rooms.values_mut() {
             if !room.enabled {
                 continue;
@@ -1305,7 +1319,7 @@ impl Hub {
             };
             let peer = peer.clone();
             if peer.provider == "Codex" {
-                room.entered(&peer.id, now());
+                room.entered(&peer.id, &enter);
             }
             let mut changed = false;
             if room.standby.get(&peer.id).is_some_and(|s| s.started) {

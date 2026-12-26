@@ -25,6 +25,21 @@
   width: min(380px, 44%);
   background: var(--raised);
   overflow: auto;
+  /* Holds what is placed inside it (a button's spoken words): placed on the
+     canvas instead, they made the whole window scroll. */
+  position: relative;
+}
+/* Everything said above the canvas shares one part of the height, and
+   scrolls there: the canvas and the panel keep more than half. */
+.ux-connect-notices {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 40%;
+  overflow: auto;
+  position: relative;
+}
+.ux-connect-notices > .ux-connect-restore {
+  max-height: none;
 }
 .ux-connect-strip,
 .ux-connect-warning {

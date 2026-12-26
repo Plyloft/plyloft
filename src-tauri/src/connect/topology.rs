@@ -352,6 +352,17 @@ impl Action {
 pub(super) struct Offer {
     chats: Vec<OfferChat>,
     links: Vec<OfferLink>,
+    /// Whose proposal of cards that is still here, so it is named alike.
+    pub(super) proposers: HashMap<String, usize>,
+    #[serde(skip)]
+    held: Vec<Chat>,
+}
+impl Offer {
+    /// The same chat among the ones listed.
+    pub(super) fn place(&self, who: &super::work::Who) -> Option<usize> {
+        let id = who.conversation.as_deref()?;
+        self.held.iter().position(|c| c.provider == who.provider && c.conversation == id)
+    }
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -580,6 +591,8 @@ impl Room {
         }
         let place = |id: &str| shown.iter().position(|c| c.conversation == id);
         self.team = Some(Offer {
+            proposers: HashMap::new(),
+            held: shown.iter().map(|c| (*c).clone()).collect(),
             links: team
                 .links
                 .iter()

@@ -101,7 +101,7 @@ fn whatever_is_not_provably_free_is_refused() {
         ("busy", |r| beat(r, "d", ChatState::Unknown)),
         ("busy", |r| { r.states.remove("d"); }),
         ("busy", |r| { r.states.insert("d".into(), (ChatState::YourTurn, now() - 25_000)); }),
-        ("changed", |r| { r.typed.insert("d".into(), false); }),
+        ("changed", |r| { r.typed.insert("d".into(), Default::default()); }),
         ("unverified", |r| r.nodes.iter_mut().find(|p| p.id == "d").unwrap().ready = false),
         ("unverified", |r| r.nodes.iter_mut().find(|p| p.id == "d").unwrap().trial = true),
         ("", |r| { r.listening.insert("d".into()); }),
@@ -166,7 +166,7 @@ fn an_enter_in_codex_counts_until_its_next_connect_call() {
     hub.0.lock().insert("w".into(), r);
     hub.submitted("pty-d");
     assert_eq!(hub.wake_next("w")[0].held, Some("changed"));
-    hub.0.lock().get_mut("w").unwrap().typed_checked("d"); // what a checked call does
+    hub.0.lock().get_mut("w").unwrap().typed_checked("d", None); // what a checked call does
     free(hub.0.lock().get_mut("w").unwrap());
     hub.wake("w", &key, "d", |_| panic!("Codex has no such file"), |_| Ok(())).unwrap();
     assert!(hub.0.lock()["w"].typed.contains_key("d"), "the wake is an Enter too");
@@ -352,19 +352,19 @@ fn an_enter_that_may_be_waiting_in_codex_is_not_settled_by_the_turn_that_runs() 
             None => { r.states.remove("d"); }
         });
         hub.submitted("pty-d");
-        with(&|r| { r.typed_checked("d"); free(r) });
+        with(&|r| { r.typed_checked("d", None); free(r) });
         assert_eq!(held(), Some("changed"), "{state:?}");
         // An Enter at a free prompt starts a turn, and its first call says
         // where that went.
         hub.submitted("pty-d");
         assert_eq!(held(), Some("changed"), "no call has followed it yet");
-        with(&|r| { r.typed_checked("d"); free(r) });
+        with(&|r| { r.typed_checked("d", None); free(r) });
         assert_eq!(held(), None, "{state:?}");
     }
     // Two in a row: the second one came while the first was being answered.
     hub.submitted("pty-d");
     hub.submitted("pty-d");
-    with(&|r| { r.typed_checked("d"); free(r) });
+    with(&|r| { r.typed_checked("d", None); free(r) });
     assert_eq!(held(), Some("changed"));
     assert!(hub.wake("w", &key, "d", |_| None, |_| panic!("not proven")).is_err());
 }
@@ -379,7 +379,7 @@ fn a_your_turn_said_right_after_an_enter_in_codex_is_not_believed() {
     let states = || HashMap::from([("d".to_string(), ChatState::YourTurn), ("b".to_string(), ChatState::YourTurn)]);
     r.set_states(states());
     assert_eq!((r.state_of("d", now()), r.state_of("b", now())), (ChatState::Unknown, ChatState::YourTurn));
-    *r.enters.get_mut("d").unwrap() -= SETTLE;
+    *r.enters.get_mut("d").unwrap() -= typed::SETTLE;
     r.set_states(states());
     assert_eq!(r.state_of("d", now()), ChatState::YourTurn);
 }
@@ -399,4 +399,49 @@ fn only_another_conversation_takes_a_chat_out() {
     assert_eq!(version(), was);
     assert!(hub.still_in(&peer, || Some(id())).is_err());
     assert!(hub.0.lock()["w"].peer("b").is_err());
+}
+
+/// Allow pressed on what the window showed a moment ago.
+#[test]
+fn a_task_that_arrives_does_not_refuse_the_permission_and_another_team_does() {
+    let room = team();
+    let seen = room.version;
+    let press = |change: &dyn Fn(&mut Room)| {
+        let hub = Hub::default();
+        let mut r = room.clone();
+        r.loaded = true;
+        change(&mut r);
+        assert!(r.version > seen);
+        hub.0.lock().insert("w".into(), r);
+        hub.apply("w", Action::AllowWaking { id: "a".into(), wakes: 3, hours: 1 }, Some(seen)).map(|r| r.waking["a"].left)
+    };
+    assert_eq!(press(&|r| { give(r, "d", "Fix it"); }), Ok(3));
+    assert_eq!(press(&|r| {
+        let key = give(r, "d", "Fix it");
+        Room::task_received(r.items.iter_mut().find(|x| x.id == key).unwrap());
+        r.report_task("d", &key, "accepted", "On it").unwrap();
+    }), Ok(3));
+    let changes: [fn(&mut Room); 5] = [
+        |r| { let id = r.edges[0].id.clone(); r.control(Action::Unlink { id }).unwrap() },
+        |r| r.control(Action::Pause { id: "b".into(), paused: true }).unwrap(),
+        |r| { r.control(Action::Pause { id: "*".into(), paused: true }).unwrap(); r.control(Action::Pause { id: "*".into(), paused: false }).unwrap() },
+        |r| r.remove("b"),
+        |r| r.control(Action::Orchestrate { id: "b".into(), topic: "Two".into(), links: vec![Member { id: "f".into(), tasks: true }] }).unwrap(),
+    ];
+    for (n, change) in changes.into_iter().enumerate() {
+        assert!(press(&change).unwrap_err().contains("Connect changed"), "{n}");
+    }
+}
+
+#[test]
+fn the_permission_is_taken_back_whatever_arrived_meanwhile() {
+    let hub = Hub::default();
+    let mut r = team();
+    r.loaded = true;
+    allow(&mut r, 3);
+    let seen = r.version;
+    give(&mut r, "d", "Fix it");
+    hub.0.lock().insert("w".into(), r);
+    let r = hub.apply("w", Action::StopWaking { id: "a".into() }, Some(seen)).unwrap();
+    assert_eq!(r.waking["a"].stopped, Some("person"));
 }

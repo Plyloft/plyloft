@@ -166,6 +166,8 @@ struct End {
     id: Option<String>,
     name: Option<String>,
     provider: String,
+    /// Its place in the list of the links from last time.
+    place: Option<usize>,
 }
 
 fn word(state: &str) -> Option<&'static str> {
@@ -784,6 +786,7 @@ impl Room {
             id: peer.map(|p| p.id.clone()),
             name: who.name.clone(),
             provider: who.provider.clone(),
+            place: self.team.as_ref().and_then(|t| t.place(who)),
         };
         self.before = self
             .kept
@@ -806,6 +809,10 @@ impl Room {
                 }
             })
             .collect();
+        if let Some(team) = &mut self.team {
+            let of = |p: &proposals::Proposal| Some((p.id.clone(), team.place(p.who.as_ref()?)?));
+            team.proposers = self.proposals.iter().filter_map(of).collect();
+        }
     }
 
     /// The person's press, and the only way a task of last time is queued

@@ -120,6 +120,10 @@
   background: transparent;
   font-size: var(--text-md);
 }
+/* The panel's edge cuts what is drawn outside the last tab. */
+.ux-connect-tabs > .cbtn:focus-visible {
+  outline-offset: calc(-1 * var(--focus-w));
+}
 .ux-connect-tabs > .cbtn.is-active {
   color: var(--fg);
   font-weight: 600;
@@ -356,8 +360,11 @@
   flex-direction: row;
   color: var(--warn);
 }
+/* A name goes to the next line whole, breaks at its spaces, and one word too
+   long for the row is cut. */
 .ux-connect-pair-title {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-xs);
   align-items: center;
   min-width: 0;
@@ -366,7 +373,10 @@
 }
 .ux-connect-pair-title span {
   min-width: 0;
-  overflow-wrap: anywhere;
+  max-width: 100%;
+  overflow: hidden;
+  overflow-wrap: normal;
+  text-overflow: ellipsis;
 }
 .ux-connect-pair-title svg {
   flex: 0 0 auto;
