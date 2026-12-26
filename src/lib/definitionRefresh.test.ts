@@ -64,7 +64,7 @@ it("a change of areas names each area", () => {
         label: "Areas",
         value: [
           { id: "app", name: "App", path: "" },
-          { id: "site", name: "", path: "lyrappc-astro" },
+          { id: "site", name: "", path: "lark-astro" },
         ],
       },
     ],

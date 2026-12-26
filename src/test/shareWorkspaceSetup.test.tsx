@@ -8,7 +8,7 @@ import { shareWorkspaceSetup } from "../components/AdoptionBanner";
 import { useToasts } from "../store/toastStore";
 
 const WS = "ws-share";
-const status = { boardRepo: "me/board", githubRepo: "me/lyra" };
+const status = { boardRepo: "me/board", githubRepo: "me/lark" };
 
 function allToasts() {
   const s = useToasts.getState();

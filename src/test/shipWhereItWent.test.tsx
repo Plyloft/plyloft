@@ -18,11 +18,11 @@ import { BOARD_WS, boardCard, seedBoard } from "./boardFixtures";
 import { act, fireEvent, renderUi, screen, tauri, waitFor, within } from "./render";
 
 const WS = BOARD_WS;
-const ROOT = "/r/lyra";
+const ROOT = "/r/lark";
 
 function withWorkspace() {
   useWorkspaces.setState({
-    workspaces: [{ id: WS, name: "lyra", cwd: ROOT, createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null }],
+    workspaces: [{ id: WS, name: "lark", cwd: ROOT, createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null }],
     activeId: WS,
   });
 }
@@ -54,7 +54,7 @@ async function shipWith(
     branchName: "plyloft/card-c1",
     worktreeBase: base,
   } as Partial<KanbanCard>);
-  act(() => seedBoard([card], { name: "lyra", cwd: ROOT }));
+  act(() => seedBoard([card], { name: "lark", cwd: ROOT }));
   let runner: ((mode: "merge_live" | "pr") => Promise<void>) | null = null;
   const r = renderUi(
     <OutcomeScreen workspaceId={WS} card={card} onShipReady={(run) => (runner = run as typeof runner)} />,
@@ -75,7 +75,7 @@ async function shipWith(
 const merged = (over: Partial<ShipOutcome> = {}): ShipOutcome =>
   ({ kind: "local_merge", merged: true, conflictingPaths: [], fellBack: false, ...over }) as ShipOutcome;
 
-const githubBase = { commit: "a".repeat(40), refName: "origin/trunk", source: "origin", originSlug: "o/lyra" } as const;
+const githubBase = { commit: "a".repeat(40), refName: "origin/trunk", source: "origin", originSlug: "o/lark" } as const;
 const plainBase = { commit: "a".repeat(40), refName: "origin/main", source: "origin" } as const;
 
 describe("the Shipped toast says where the change went", () => {
@@ -150,7 +150,7 @@ describe("a ship the project folder's changes stopped", () => {
       branchName: "plyloft/card-c1",
       worktreeBase: plainBase,
     } as Partial<KanbanCard>);
-    act(() => seedBoard([card], { name: "lyra", cwd: ROOT }));
+    act(() => seedBoard([card], { name: "lark", cwd: ROOT }));
     let runner: ((mode: "merge_live" | "pr") => Promise<void>) | null = null;
     const dirty = 'PLY_TARGET_DIRTY_V1:{"totalCount":3,"paths":["a.txt","b.txt","c.txt"],"truncated":false}';
     const changes = {
@@ -260,14 +260,14 @@ describe("the receipt of a local ship", () => {
   }
 
   it("on a project on GitHub, says it isn't on GitHub yet — the toast's words", async () => {
-    const history = renderReceipt({ hasOrigin: true, defaultBranch: "main", githubRepo: "o/lyra" });
+    const history = renderReceipt({ hasOrigin: true, defaultBranch: "main", githubRepo: "o/lark" });
     expect(await within(history).findByText("Only on this Mac — not on GitHub")).toBeTruthy();
     // The toast for the same ship says the same thing.
     expect(localShipLine("main", true)).toContain("only on this Mac");
   });
 
   it("1.175.0 F3 (R13): shipped here before the project was put on GitHub — it went with main, so not 'not on GitHub'", async () => {
-    const history = renderReceipt({ hasOrigin: true, defaultBranch: "main", githubRepo: "o/lyra" }, {}, ["abc"]);
+    const history = renderReceipt({ hasOrigin: true, defaultBranch: "main", githubRepo: "o/lark" }, {}, ["abc"]);
     await waitFor(() => expect(tauri().callsOf("put_on_github_sent").length).toBeGreaterThan(0));
     await waitFor(() => expect(within(history).getByText("On this Mac")).toBeTruthy());
     expect(within(history).queryByText(/not on GitHub/)).toBeNull();
@@ -275,7 +275,7 @@ describe("the receipt of a local ship", () => {
 
   it("on Windows, On this PC", async () => {
     setPlatformForTests("windows");
-    const history = renderReceipt({ hasOrigin: true, defaultBranch: "main", githubRepo: "o/lyra" });
+    const history = renderReceipt({ hasOrigin: true, defaultBranch: "main", githubRepo: "o/lark" });
     expect(await within(history).findByText("Only on this PC — not on GitHub")).toBeTruthy();
   });
 
@@ -289,7 +289,7 @@ describe("the receipt of a local ship", () => {
 
   it("a GitHub release's receipt says tagged and pushed — never a release Plyloft made", async () => {
     const history = renderReceipt(
-      { hasOrigin: true, defaultBranch: "main", githubRepo: "o/lyra" },
+      { hasOrigin: true, defaultBranch: "main", githubRepo: "o/lark" },
       { shipHistory: [{ commitSha: "abc", shippedVersion: "1.2.0", releaseKind: "github", shippedAt: Date.now() }] },
     );
     expect(within(history).getByText("Tagged and pushed")).toBeTruthy();
@@ -304,7 +304,7 @@ describe("a pull request's result opens it on GitHub", () => {
       columnId: "complete",
       lastRunStatus: "success",
       reviewStatus: "merged",
-      prUrl: "https://github.com/o/lyra/pull/9",
+      prUrl: "https://github.com/o/lark/pull/9",
       worktreePath: "/tmp/wt/c1",
       ...over,
     } as Partial<KanbanCard>);
@@ -318,10 +318,10 @@ describe("a pull request's result opens it on GitHub", () => {
     r.tauri.allowUnhandled();
     const open = screen.getByRole("button", { name: "Open on GitHub" });
     // The link is still there to copy, behind Details.
-    expect(screen.getByText("https://github.com/o/lyra/pull/9")).toBeTruthy();
+    expect(screen.getByText("https://github.com/o/lark/pull/9")).toBeTruthy();
     fireEvent.click(open);
     await waitFor(() => expect(tauri().callsOf("open_web_link")).toHaveLength(1));
-    expect(tauri().callsOf("open_web_link")[0].args.url).toBe("https://github.com/o/lyra/pull/9");
+    expect(tauri().callsOf("open_web_link")[0].args.url).toBe("https://github.com/o/lark/pull/9");
   });
 
   it("once read back, the result leaves Open on GitHub to Shipping's pull request block", () => {
@@ -332,7 +332,7 @@ describe("a pull request's result opens it on GitHub", () => {
     });
     r.tauri.allowUnhandled();
     expect(screen.queryByRole("button", { name: "Open on GitHub" })).toBeNull();
-    expect(screen.getByText("https://github.com/o/lyra/pull/9")).toBeTruthy();
+    expect(screen.getByText("https://github.com/o/lark/pull/9")).toBeTruthy();
   });
 
   it("the Shipping section of a pull request never read back keeps Copy; Open is the result's", async () => {
@@ -356,7 +356,7 @@ describe("a pull request's result opens it on GitHub", () => {
     withWorkspace();
     const pr = { number: 9, state: "merged", checks: [], checkedAt: 1 } as unknown as KanbanCard["pr"];
     const card = prCard({ pr, branchName: "plyloft/card-c1" });
-    act(() => seedBoard([card], { name: "lyra", cwd: ROOT }));
+    act(() => seedBoard([card], { name: "lark", cwd: ROOT }));
     useUi.setState({ selectedCardId: { [WS]: card.id }, centerMode: { [WS]: "board" } });
     const r = renderUi(<CardDetailPanel workspaceId={WS} />, {
       fixtures: { ...outcomeFixtures(true), kanban_load: [card], open_web_link: null },
@@ -369,14 +369,14 @@ describe("a pull request's result opens it on GitHub", () => {
   it("the whole card page has one Open on GitHub, and Technical details opens it beside Copy", async () => {
     withWorkspace();
     const card = prCard({ pr: null, branchName: "plyloft/card-c1" });
-    act(() => seedBoard([card], { name: "lyra", cwd: ROOT }));
+    act(() => seedBoard([card], { name: "lark", cwd: ROOT }));
     useUi.setState({ selectedCardId: { [WS]: card.id }, centerMode: { [WS]: "board" } });
     const r = renderUi(<CardDetailPanel workspaceId={WS} />, {
       fixtures: {
         ...outcomeFixtures(true),
         kanban_load: [card],
         open_web_link: null,
-        project_local_origin: { hasOrigin: true, defaultBranch: "main", githubRepo: "o/lyra" },
+        project_local_origin: { hasOrigin: true, defaultBranch: "main", githubRepo: "o/lark" },
       },
     });
     r.tauri.allowUnhandled();
@@ -386,7 +386,7 @@ describe("a pull request's result opens it on GitHub", () => {
     const details = within(screen.getByText("Technical").closest("details")!);
     fireEvent.click(details.getByRole("button", { name: "Open the pull request on GitHub", hidden: true }));
     await waitFor(() => expect(tauri().callsOf("open_web_link")).toHaveLength(1));
-    expect(tauri().callsOf("open_web_link")[0].args.url).toBe("https://github.com/o/lyra/pull/9");
+    expect(tauri().callsOf("open_web_link")[0].args.url).toBe("https://github.com/o/lark/pull/9");
     expect(details.getByRole("button", { name: "Copy the pull request link", hidden: true })).toBeTruthy();
   });
 });

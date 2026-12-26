@@ -73,8 +73,8 @@ function test(name: string, fn: () => void | Promise<void>) {
 }
 
 const insp = (over: Partial<ProjectInspection>): ProjectInspection => ({
-  path: "/Users/me/code/lyra",
-  name: "lyra",
+  path: "/Users/me/code/lark",
+  name: "lark",
   outcome: "ready",
   refused: null,
   refusedWords: null,
@@ -119,9 +119,9 @@ test("step 7: the folder is ~/Projects on the Mac and %USERPROFILE%\\Projects on
   assert.equal(folderShown("~/Projects", true), "%USERPROFILE%\\Projects");
   assert.equal(folderShown("~/dev/work", true), "%USERPROFILE%\\dev\\work");
   assert.equal(folderShown("D:\\code", true), "D:\\code");
-  assert.equal(inFolder("~/Projects", "lyra", false), "~/Projects/lyra");
-  assert.equal(inFolder("~/Projects", "lyra", true), "%USERPROFILE%\\Projects\\lyra");
-  assert.equal(inFolder("D:\\code\\", "lyra", true), "D:\\code\\lyra");
+  assert.equal(inFolder("~/Projects", "lark", false), "~/Projects/lark");
+  assert.equal(inFolder("~/Projects", "lark", true), "%USERPROFILE%\\Projects\\lark");
+  assert.equal(inFolder("D:\\code\\", "lark", true), "D:\\code\\lark");
 });
 
 test("step 7: iCloud Drive and OneDrive get the warning; other folders don't", () => {
@@ -167,7 +167,7 @@ test("step 8: three ways; From GitHub waits for GitHub", () => {
 
 test("8a ready: a Git project on its branch → Add to Plyloft", () => {
   const v = folderView(insp({}));
-  assert.equal(v.title, "“lyra” is a Git project on branch main.");
+  assert.equal(v.title, "“lark” is a Git project on branch main.");
   assert.deepEqual(v.primary, { label: "Add to Plyloft", action: "add" });
   assert.deepEqual(v.notes, []);
 });
@@ -225,7 +225,7 @@ test("8a save-work sheet: one commit on the folder's branch, here only, no defau
   // Only the new ones get a .gitignore line; Git's own keep their version.
   assert.deepEqual(untrackedLeaveOut(work, initialLeaveOut(work)), [".env", "node_modules/"]);
   const sheet = saveWorkSheet(work, ["/.env", "/node_modules/"], [".env", "node_modules/"]);
-  assert.equal(sheet.title, "Save your current work in “lyra”?");
+  assert.equal(sheet.title, "Save your current work in “lark”?");
   assert.equal(
     sheet.lede,
     "Plyloft saves the folder's changes in Git as one commit on my-work, in this folder only. Your files stay as they are, the branch stays my-work, and nothing is uploaded.",
@@ -272,16 +272,16 @@ test("8a shared definition: says it brings its own settings", () => {
 
 test("8a already in Plyloft → Open it", () => {
   const v = folderView(
-    insp({ outcome: "already-in-ply", existingWorkspace: { id: "w1", name: "lyra", cwd: "/x" } }),
+    insp({ outcome: "already-in-ply", existingWorkspace: { id: "w1", name: "lark", cwd: "/x" } }),
   );
-  assert.equal(v.title, "“lyra” is already in Plyloft.");
+  assert.equal(v.title, "“lark” is already in Plyloft.");
   assert.deepEqual(v.primary, { label: "Open it", action: "open" });
 });
 
 test("8a not a repo → Make it a Git project, the list, the sheet with git init", () => {
   const i = insp({ outcome: "not-a-repo", git: { kind: "not-repo" }, branches: [], toSave: summary, ignoreLines: ["node_modules/", ".env"] });
   const v = folderView(i);
-  assert.equal(v.title, "Make “lyra” a Git project?");
+  assert.equal(v.title, "Make “lark” a Git project?");
   assert.equal(
     v.text,
     "Plyloft will start Git here and save everything in the folder as the first version. Nothing is uploaded.",
@@ -302,12 +302,12 @@ test("8a not a repo → Make it a Git project, the list, the sheet with git init
 test("8a no commits → the same list and sheet, without git init", () => {
   const i = insp({ outcome: "no-commits", git: { kind: "unborn", branch: "main" }, branches: [], toSave: summary });
   const v = folderView(i);
-  assert.equal(v.title, "“lyra” has no saved version yet.");
+  assert.equal(v.title, "“lark” has no saved version yet.");
   assert.equal(v.text, "Plyloft will save everything in the folder as the first commit.");
   assert.deepEqual(v.primary, { label: "Save and add", action: "save" });
   const sheet = saveSheet(i, []);
   assert.ok(!sheet.commands.includes("git init -b main"));
-  assert.equal(sheet.title, "Save “lyra”'s first version?");
+  assert.equal(sheet.title, "Save “lark”'s first version?");
 });
 
 test("8a detached HEAD → which branch, main preselected, the folder not switched", () => {
@@ -318,7 +318,7 @@ test("8a detached HEAD → which branch, main preselected, the folder not switch
     suggestedBranch: "main",
   });
   const v = folderView(i);
-  assert.equal(v.title, "“lyra” isn't on a branch right now.");
+  assert.equal(v.title, "“lark” isn't on a branch right now.");
   assert.equal(v.text, "Cards start from a branch and are merged back into it. Which one?");
   assert.ok(v.asksBranch);
   assert.ok(v.notes.includes("Plyloft doesn't switch your folder's branch."));
@@ -419,9 +419,9 @@ test("8a no git identity: the first commit is blocked with Go to Git and your na
 // ── 8b ───────────────────────────────────────────────────────────────────
 
 const repo = (over: Partial<ProjectRepoEntry>): ProjectRepoEntry => ({
-  nameWithOwner: "me/lyra",
+  nameWithOwner: "me/lark",
   owner: "me",
-  name: "lyra",
+  name: "lark",
   description: null,
   isPrivate: true,
   isEmpty: false,
@@ -450,7 +450,7 @@ test("8b the picker groups Yours · each organisation · Shared with you · Your
     repoGroups(repos, "billing").map((g) => [g.label, g.repos.map((r) => r.nameWithOwner)]),
     [["acme", ["acme/api"]]],
   );
-  assert.deepEqual(repoGroups(repos, "LYRA")[0].repos.map((r) => r.name), ["lyra"]);
+  assert.deepEqual(repoGroups(repos, "LARK")[0].repos.map((r) => r.name), ["lark"]);
   assert.equal(FILTER_AFTER, 12);
 });
 
@@ -463,10 +463,10 @@ test("8b the size line: empty, small, about, and over 1 GB", () => {
     "It's 2.4 GB, so this may take a while.",
   );
   assert.equal(cloneSizeLine({ isEmpty: null, diskUsageKb: null }), null);
-  const sheet = cloneSheet(repo({}), "~/Projects/lyra");
-  assert.equal(sheet.title, "Get “lyra”?");
-  assert.equal(sheet.lede, "Plyloft will download it into ~/Projects/lyra.");
-  assert.equal(sheet.command, "gh repo clone me/lyra ~/Projects/lyra -- --progress");
+  const sheet = cloneSheet(repo({}), "~/Projects/lark");
+  assert.equal(sheet.title, "Get “lark”?");
+  assert.equal(sheet.lede, "Plyloft will download it into ~/Projects/lark.");
+  assert.equal(sheet.command, "gh repo clone me/lark ~/Projects/lark -- --progress");
 });
 
 test("8b updated line", () => {
@@ -477,8 +477,8 @@ test("8b updated line", () => {
 });
 
 const result = (over: Partial<ProjectCloneResult>): ProjectCloneResult => ({
-  path: "/Users/me/Projects/lyra",
-  repo: "me/lyra",
+  path: "/Users/me/Projects/lark",
+  repo: "me/lark",
   cloned: true,
   empty: false,
   branch: "main",
@@ -499,13 +499,13 @@ test("8b a clone's end: add, empty, the branch question, failed", () => {
 });
 
 test("8b failures: auth (one account → Fix sign-in; several → another account), SSO, offline, cancelled", () => {
-  const auth = result({ cloned: false, failure: { kind: "auth", words: "GitHub didn't let this account download lyra.", ssoOrg: null } });
+  const auth = result({ cloned: false, failure: { kind: "auth", words: "GitHub didn't let this account download lark.", ssoOrg: null } });
   assert.deepEqual(cloneFailureView(auth, false), {
-    text: "GitHub didn't let this account download lyra.",
+    text: "GitHub didn't let this account download lark.",
     action: { id: "fix-sign-in", label: "Fix sign-in" },
   });
   assert.deepEqual(cloneFailureView(auth, true), {
-    text: "GitHub didn't let this account download lyra. Try with another account.",
+    text: "GitHub didn't let this account download lark. Try with another account.",
     action: null,
   });
   const sso = result({ cloned: false, failure: { kind: "sso", words: "Your organization …", ssoOrg: "acme" } });

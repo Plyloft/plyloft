@@ -22,10 +22,10 @@ afterEach(() => void vi.restoreAllMocks());
 
 const NOW = Date.now();
 
-const lyra: Workspace = {
+const lark: Workspace = {
   id: "l",
-  name: "Lyra",
-  cwd: "/Users/someone/code/lyra",
+  name: "Lark",
+  cwd: "/Users/someone/code/lark",
   createdAt: 1,
   lastOpenedAt: 1,
   openFiles: [],
@@ -35,7 +35,7 @@ const lyra: Workspace = {
 function ev(over: Partial<InboxEvent> & Pick<InboxEvent, "id" | "kind" | "group">): InboxEvent {
   return {
     workspaceId: "l",
-    workspaceName: "Lyra",
+    workspaceName: "Lark",
     cardId: "c1",
     runId: null,
     title: "A card",
@@ -53,13 +53,13 @@ function feedOf(events: InboxEvent[]): InboxFeed {
     generatedAt: NOW,
     windowDays: 28,
     events,
-    costRollup: [{ workspaceId: "l", workspaceName: "Lyra", totalUsd: 12.5, weeklyUsd: [0, 0, 0, 12.5] }],
+    costRollup: [{ workspaceId: "l", workspaceName: "Lark", totalUsd: 12.5, weeklyUsd: [0, 0, 0, 12.5] }],
     eligibilityProof: {} as InboxFeed["eligibilityProof"],
   };
 }
 
 function seedWorkspace() {
-  act(() => useWorkspaces.setState({ workspaces: [lyra], activeId: "l" }));
+  act(() => useWorkspaces.setState({ workspaces: [lark], activeId: "l" }));
 }
 
 describe("the Inbox page", () => {
@@ -97,7 +97,7 @@ describe("the Inbox page", () => {
     expect(screen.queryByText("Shipped card")).toBeNull();
     expect(screen.queryByText(/\$12\.50/)).toBeNull();
     // The workspace is a chip on the row.
-    expect(within(needs).getAllByText("Lyra")).toHaveLength(3);
+    expect(within(needs).getAllByText("Lark")).toHaveLength(3);
   });
 
   // 1.175.0 (D3): a card whose issue changed on GitHub and here asks which
@@ -359,13 +359,13 @@ describe("Inbox row details (N19)", () => {
 // QoL 14.2 (F7): a pull request someone asked this member to review.
 describe("a review-requested pull request's row", () => {
   const prEv = ev({
-    id: "pr:o/lyra#7",
+    id: "pr:o/lark#7",
     kind: "pr_review",
     group: "needs_you",
     cardId: null,
     title: "Fix the login",
     detail: "PR #7 · ana",
-    url: "https://github.com/o/lyra/pull/7",
+    url: "https://github.com/o/lark/pull/7",
     at: NOW - 3 * 3_600_000,
   });
 
@@ -386,7 +386,7 @@ describe("a review-requested pull request's row", () => {
     const menu = screen.getByRole("menu");
     expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Open on GitHub", "Copy link"]);
     await user.click(within(menu).getByRole("menuitem", { name: "Open on GitHub" }));
-    await waitFor(() => expect(t.callsOf("open_web_link")[0]?.args).toEqual({ url: "https://github.com/o/lyra/pull/7" }));
+    await waitFor(() => expect(t.callsOf("open_web_link")[0]?.args).toEqual({ url: "https://github.com/o/lark/pull/7" }));
     // The review: the Board's Review a pull request sheet, with #7 picked.
     await user.click(within(row).getByRole("button", { name: "Have it reviewed" }));
     expect(useBoard.getState().prReviewAsk).toEqual({ workspaceId: "l", number: 7, at: expect.any(Number) });
@@ -400,7 +400,7 @@ describe("a review-requested pull request's row", () => {
         byWorkspace: {
           l: {
             loaded: true,
-            cards: [{ id: "card-pr7", workspaceId: "l", title: "Review: Fix the login", archived: false, prReview: { repo: "O/Lyra", number: 7 } } as never],
+            cards: [{ id: "card-pr7", workspaceId: "l", title: "Review: Fix the login", archived: false, prReview: { repo: "O/Lark", number: 7 } } as never],
           },
         } as never,
       }),
@@ -418,7 +418,7 @@ describe("a review-requested pull request's row", () => {
 // — its row's Merge is the card's own Merge (`card_pr_merge`), with the same
 // refusals, said in a toast.
 describe("a green pull request's row", () => {
-  const URL = "https://github.com/o/lyra/pull/108";
+  const URL = "https://github.com/o/lark/pull/108";
   const prCard = (pr: Record<string, unknown> = {}) => ({
     id: "c1",
     workspaceId: "l",
@@ -614,7 +614,7 @@ describe("a green pull request's row", () => {
 // G5: a card merged on GitHub whose project folder stayed behind asks to
 // bring this computer up to date — the card's own press, said in a toast.
 describe("a merged card's Bring this Mac up to date row", () => {
-  const URL = "https://github.com/o/lyra/pull/108";
+  const URL = "https://github.com/o/lark/pull/108";
   const merged = {
     id: "c1",
     workspaceId: "l",

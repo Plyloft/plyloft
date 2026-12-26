@@ -21,7 +21,7 @@ struct Fixture {
     config: PathBuf,
     astra: PathBuf,
     notes: PathBuf,
-    lyra: PathBuf,
+    lark: PathBuf,
     vega: PathBuf,
     ids: std::collections::BTreeMap<&'static str, String>,
 }
@@ -81,7 +81,7 @@ fn fixture(policy: PlanCase) -> Fixture {
     let notes = repo(temp.path(), "notes");
     write(&notes, &format!(".claude/skills/{SKILL}/SKILL.md"), &skill_text("n1"));
     commit_all(&notes, "n1");
-    let lyra = repo(temp.path(), "lyra");
+    let lark = repo(temp.path(), "lark");
     let vega = repo(temp.path(), "vega");
     let plain = temp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
@@ -92,7 +92,7 @@ fn fixture(policy: PlanCase) -> Fixture {
         ("astra", "Astra", &astra),
         ("astra2", "astra-2", &astra2),
         ("notes", "Notes", &notes),
-        ("lyra", "Lyra", &lyra),
+        ("lark", "Lark", &lark),
         ("vega", "Vega", &vega),
         ("plain", "Plain", &plain),
     ] {
@@ -121,7 +121,7 @@ fn fixture(policy: PlanCase) -> Fixture {
         .build(mock_context(noop_assets()))
         .unwrap();
     let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
-    Fixture { _temp: temp, app, webview, config, astra, notes, lyra, vega, ids }
+    Fixture { _temp: temp, app, webview, config, astra, notes, lark, vega, ids }
 }
 
 fn invoke(f: &Fixture, command: &str, body: serde_json::Value) -> Result<serde_json::Value, serde_json::Value> {
@@ -168,7 +168,7 @@ fn kanban(f: &Fixture) -> tauri::State<'_, crate::kanban::KanbanStore> {
 /// Ship's local merge, as far as these tests need it.
 fn land(f: &Fixture, key: &str, card: &serde_json::Value) {
     let dir = match key {
-        "lyra" => &f.lyra,
+        "lark" => &f.lark,
         "vega" => &f.vega,
         other => panic!("no checkout {other}"),
     };
@@ -189,7 +189,7 @@ fn changed(card: &serde_json::Value) -> Vec<String> {
 }
 
 /// Tier 4 (H8) steps 1–2 and 5, as far as code can walk them: Copy from
-/// Astra to Lyra and Vega on Free makes two skill cards — the copies and a
+/// Astra to Lark and Vega on Free makes two skill cards — the copies and a
 /// committed link record naming Astra's repository — with the checkouts
 /// untouched; the picker refuses Astra's second checkout;
 /// once landed both read up to date; a copy to a workspace already linked is
@@ -203,11 +203,11 @@ fn copy_to_two_workspaces_makes_two_cards_with_a_committed_link() {
     assert!(picker["localReason"].is_null(), "{picker}");
     let target = |name: &str| picker["targets"].as_array().unwrap().iter().find(|t| t["name"] == name).cloned().unwrap();
     assert!(picker["targets"].as_array().unwrap().iter().all(|t| t["name"] != "Astra"), "never itself");
-    assert_eq!(target("Lyra")["target"]["kind"], "ready");
+    assert_eq!(target("Lark")["target"]["kind"], "ready");
     assert_eq!(target("astra-2")["target"]["why"], "astra-2 is the same repository as Astra.");
     assert!(target("Plain")["target"]["why"].as_str().unwrap().contains("isn't a git repository"));
 
-    let made = copy_to(&f, "astra", &["lyra", "vega"], None).unwrap();
+    let made = copy_to(&f, "astra", &["lark", "vega"], None).unwrap();
     let cards = made["cards"].as_array().unwrap();
     assert_eq!(cards.len(), 2, "{made}");
     for copied in cards {
@@ -228,7 +228,7 @@ fn copy_to_two_workspaces_makes_two_cards_with_a_committed_link() {
         let notes = card["notes"].as_str().unwrap();
         assert!(notes.contains("from their next session"), "{notes}");
     }
-    assert!(!f.lyra.join(".claude/skills").exists(), "the checkout is never written");
+    assert!(!f.lark.join(".claude/skills").exists(), "the checkout is never written");
     // The link record names the repository and commit, no machine path.
     let wt = PathBuf::from(cards[0]["card"]["worktreePath"].as_str().unwrap());
     let record: serde_json::Value =
@@ -238,12 +238,12 @@ fn copy_to_two_workspaces_makes_two_cards_with_a_committed_link() {
     assert!(record["origin"].get("workspaceId").is_none(), "{record}");
 
     // On its way: a second copy there is refused with why.
-    let again = copy_to(&f, "astra", &["lyra"], None).unwrap_err();
+    let again = copy_to(&f, "astra", &["lark"], None).unwrap_err();
     assert!(again.as_str().unwrap().contains("already on its way"), "{again}");
 
-    land(&f, "lyra", &cards[0]["card"]);
+    land(&f, "lark", &cards[0]["card"]);
     land(&f, "vega", &cards[1]["card"]);
-    for key in ["lyra", "vega"] {
+    for key in ["lark", "vega"] {
         let rows = links(&f, key);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["state"], "upToDate", "{rows:?}");
@@ -251,49 +251,49 @@ fn copy_to_two_workspaces_makes_two_cards_with_a_committed_link() {
         assert_eq!(rows[0]["local"], false);
     }
     // R5 AC 4: already linked to the same origin.
-    let twice = copy_to(&f, "astra", &["lyra"], None).unwrap_err();
-    assert_eq!(twice, "Lyra already has it, linked to Astra.");
+    let twice = copy_to(&f, "astra", &["lark"], None).unwrap_err();
+    assert_eq!(twice, "Lark already has it, linked to Astra.");
 }
 
 /// R5 AC 2 and the Challenger edge: an uncommitted edit in Astra changes
-/// nothing; once committed, Lyra and Vega say Update available; Update
+/// nothing; once committed, Lark and Vega say Update available; Update
 /// is a card from Astra whose diff is v1 → v2, and up to date once it lands;
 /// no card refresh, no proposal to Astra.
 #[test]
 fn an_edit_committed_in_the_origin_makes_the_copies_update_available() {
     let f = fixture(PlanCase::Free);
-    let made = copy_to(&f, "astra", &["lyra", "vega"], None).unwrap();
+    let made = copy_to(&f, "astra", &["lark", "vega"], None).unwrap();
     let cards = made["cards"].as_array().unwrap().clone();
     // Refresh card: a copy ships the version it copied.
     let refresh = invoke(
         &f,
         "skills_hub_card_refresh",
-        serde_json::json!({ "workspaceId": f.ids["lyra"], "cardId": cards[0]["card"]["id"] }),
+        serde_json::json!({ "workspaceId": f.ids["lark"], "cardId": cards[0]["card"]["id"] }),
     )
     .unwrap_err();
     assert!(refresh.as_str().unwrap().contains("ships the version it copied"), "{refresh}");
-    land(&f, "lyra", &cards[0]["card"]);
+    land(&f, "lark", &cards[0]["card"]);
     land(&f, "vega", &cards[1]["card"]);
 
     write(&f.astra, &format!(".claude/skills/{SKILL}/SKILL.md"), &skill_text("v2"));
-    assert_eq!(links(&f, "lyra")[0]["state"], "upToDate", "an uncommitted edit is not upstream");
+    assert_eq!(links(&f, "lark")[0]["state"], "upToDate", "an uncommitted edit is not upstream");
     write(&f.astra, &format!(".agents/skills/{SKILL}/SKILL.md"), &skill_text("v2"));
     commit_all(&f.astra, "v2");
-    for key in ["lyra", "vega"] {
+    for key in ["lark", "vega"] {
         assert_eq!(links(&f, key)[0]["state"], "updateAvailable", "{key}");
     }
-    let compare = invoke(&f, "skills_hub_compare", serde_json::json!({ "workspaceId": f.ids["lyra"], "skill": SKILL })).unwrap();
+    let compare = invoke(&f, "skills_hub_compare", serde_json::json!({ "workspaceId": f.ids["lark"], "skill": SKILL })).unwrap();
     assert!(compare["right"]["text"].as_str().unwrap().contains("v2"), "{compare}");
     assert_eq!(compare["right"]["label"], "Astra");
 
-    let card = invoke(&f, "skills_hub_update", serde_json::json!({ "workspaceId": f.ids["lyra"], "skill": SKILL })).unwrap();
+    let card = invoke(&f, "skills_hub_update", serde_json::json!({ "workspaceId": f.ids["lark"], "skill": SKILL })).unwrap();
     assert_eq!(card["title"], format!("Skill: update {SKILL} from Astra"));
     assert_eq!(card["kind"]["verb"], "update");
     let wt = PathBuf::from(card["worktreePath"].as_str().unwrap());
     let diff = git(&wt, &["diff", "HEAD~1", "HEAD", "--", &format!(".claude/skills/{SKILL}/SKILL.md")]);
     assert!(diff.contains("-description: Deploy notes, v1.") && diff.contains("+description: Deploy notes, v2."), "{diff}");
-    land(&f, "lyra", &card);
-    assert_eq!(links(&f, "lyra")[0]["state"], "upToDate");
+    land(&f, "lark", &card);
+    assert_eq!(links(&f, "lark")[0]["state"], "upToDate");
     assert_eq!(links(&f, "vega")[0]["state"], "updateAvailable");
 
     // Propose mine upstream is not a pull request into Astra.
@@ -317,32 +317,32 @@ fn a_copy_of_a_local_only_workspace_is_linked_on_this_mac() {
     assert!(picker["localReason"].as_str().unwrap().contains("Notes has no GitHub repository"), "{picker}");
     assert_eq!((picker["claude"].as_bool(), picker["codex"].as_bool()), (Some(true), Some(false)), "Claude only at Notes");
 
-    let made = copy_to(&f, "notes", &["lyra", "vega"], None).unwrap();
+    let made = copy_to(&f, "notes", &["lark", "vega"], None).unwrap();
     let cards = made["cards"].as_array().unwrap().clone();
     let card = &cards[0]["card"];
     assert_eq!(card["kind"]["localLink"], true);
     assert_eq!(changed(card), [format!(".claude/skills/{SKILL}/SKILL.md")], "the copy alone, no record");
     let state = crate::skills_hub_state::load(&f.config);
-    assert!(state.local_links[&f.ids["lyra"]][SKILL].pending);
-    assert!(links(&f, "lyra").is_empty(), "not shown before its card lands");
-    land(&f, "lyra", card);
-    let rows = links(&f, "lyra");
+    assert!(state.local_links[&f.ids["lark"]][SKILL].pending);
+    assert!(links(&f, "lark").is_empty(), "not shown before its card lands");
+    land(&f, "lark", card);
+    let rows = links(&f, "lark");
     assert_eq!((rows[0]["state"].as_str(), rows[0]["local"].as_bool()), (Some("upToDate"), Some(true)));
     assert_eq!(rows[0]["originWords"], "Notes");
-    assert!(!crate::skills_hub_state::load(&f.config).local_links[&f.ids["lyra"]][SKILL].pending);
+    assert!(!crate::skills_hub_state::load(&f.config).local_links[&f.ids["lark"]][SKILL].pending);
 
     write(&f.notes, &format!(".claude/skills/{SKILL}/SKILL.md"), &skill_text("n2"));
     commit_all(&f.notes, "n2");
-    assert_eq!(links(&f, "lyra")[0]["state"], "updateAvailable");
-    let update = invoke(&f, "skills_hub_update", serde_json::json!({ "workspaceId": f.ids["lyra"], "skill": SKILL })).unwrap();
+    assert_eq!(links(&f, "lark")[0]["state"], "updateAvailable");
+    let update = invoke(&f, "skills_hub_update", serde_json::json!({ "workspaceId": f.ids["lark"], "skill": SKILL })).unwrap();
     assert_eq!(update["kind"]["localLink"], true);
-    assert!(crate::skills_hub_state::load(&f.config).local_links[&f.ids["lyra"]][SKILL].next.is_some());
-    assert_eq!(links(&f, "lyra")[0]["state"], "updateAvailable", "until the update lands");
-    land(&f, "lyra", &update);
-    assert_eq!(links(&f, "lyra")[0]["state"], "upToDate");
-    assert!(crate::skills_hub_state::load(&f.config).local_links[&f.ids["lyra"]][SKILL].next.is_none());
+    assert!(crate::skills_hub_state::load(&f.config).local_links[&f.ids["lark"]][SKILL].next.is_some());
+    assert_eq!(links(&f, "lark")[0]["state"], "updateAvailable", "until the update lands");
+    land(&f, "lark", &update);
+    assert_eq!(links(&f, "lark")[0]["state"], "upToDate");
+    assert!(crate::skills_hub_state::load(&f.config).local_links[&f.ids["lark"]][SKILL].next.is_none());
     // A decision card would commit a record its origin can't be named in.
-    let keep = invoke(&f, "skills_hub_keep_mine", serde_json::json!({ "workspaceId": f.ids["lyra"], "skill": SKILL })).unwrap_err();
+    let keep = invoke(&f, "skills_hub_keep_mine", serde_json::json!({ "workspaceId": f.ids["lark"], "skill": SKILL })).unwrap_err();
     assert!(keep.as_str().unwrap().contains("link is kept on"), "{keep}");
 
     // Vega's card deleted before it shipped: its link is forgotten.
@@ -363,16 +363,16 @@ fn a_copy_that_brings_a_script_asks_first() {
     write(&f.astra, &format!(".claude/skills/{SKILL}/scripts/check.sh"), "#!/bin/sh\necho ok\n");
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     commit_all(&f.astra, "script");
-    let refused = copy_to(&f, "astra", &["lyra"], None).unwrap_err();
+    let refused = copy_to(&f, "astra", &["lark"], None).unwrap_err();
     assert!(refused.as_str().unwrap().contains(crate::skill_card::SCRIPTS_WAIT_MARKER), "{refused}");
-    assert!(kanban(&f).load(&f.ids["lyra"]).unwrap().is_empty(), "no card without the OK");
+    assert!(kanban(&f).load(&f.ids["lark"]).unwrap().is_empty(), "no card without the OK");
     let review = invoke(&f, "skills_hub_copy_review", serde_json::json!({ "from": from(&f, "astra") })).unwrap();
     assert_eq!(review["files"][0]["path"], "scripts/check.sh");
     assert_eq!(review["files"][0]["kind"], "script");
     let ok: Vec<String> = serde_json::from_value(review["scriptsIds"].clone()).unwrap();
-    let wrong = copy_to(&f, "astra", &["lyra"], Some(vec!["other".into()])).unwrap_err();
+    let wrong = copy_to(&f, "astra", &["lark"], Some(vec!["other".into()])).unwrap_err();
     assert!(wrong.as_str().unwrap().contains("changed in Astra while you were reading it"), "{wrong}");
-    let made = copy_to(&f, "astra", &["lyra"], Some(ok)).unwrap();
+    let made = copy_to(&f, "astra", &["lark"], Some(ok)).unwrap();
     let wt = PathBuf::from(made["cards"][0]["card"]["worktreePath"].as_str().unwrap());
     let mode = git(&wt, &["ls-tree", "HEAD", &format!(".claude/skills/{SKILL}/scripts/check.sh")]);
     assert!(mode.starts_with("100755"), "{mode}");
@@ -384,18 +384,18 @@ fn a_copy_that_brings_a_script_asks_first() {
 #[test]
 fn a_different_copy_of_the_name_is_replaced_only_when_chosen() {
     let f = fixture(PlanCase::Free);
-    write(&f.lyra, &format!(".claude/skills/{SKILL}/SKILL.md"), &skill_text("lyra's own"));
-    commit_all(&f.lyra, "own");
+    write(&f.lark, &format!(".claude/skills/{SKILL}/SKILL.md"), &skill_text("lark's own"));
+    commit_all(&f.lark, "own");
     let picker = invoke(&f, "skills_hub_copy_targets", serde_json::json!({ "from": from(&f, "astra") })).unwrap();
-    let lyra = picker["targets"].as_array().unwrap().iter().find(|t| t["name"] == "Lyra").cloned().unwrap();
-    assert_eq!(lyra["target"]["kind"], "replace");
-    let refused = copy_to(&f, "astra", &["lyra"], None).unwrap_err();
+    let lark = picker["targets"].as_array().unwrap().iter().find(|t| t["name"] == "Lark").cloned().unwrap();
+    assert_eq!(lark["target"]["kind"], "replace");
+    let refused = copy_to(&f, "astra", &["lark"], None).unwrap_err();
     assert!(refused.as_str().unwrap().contains("Choose to replace it first"), "{refused}");
-    let body = serde_json::json!({ "from": from(&f, "astra"), "workspaceIds": [f.ids["lyra"]], "replace": [f.ids["lyra"]] });
+    let body = serde_json::json!({ "from": from(&f, "astra"), "workspaceIds": [f.ids["lark"]], "replace": [f.ids["lark"]] });
     let made = invoke(&f, "skills_hub_copy_to", body).unwrap();
     let card = &made["cards"][0]["card"];
-    land(&f, "lyra", card);
-    assert_eq!(links(&f, "lyra")[0]["state"], "upToDate");
+    land(&f, "lark", card);
+    assert_eq!(links(&f, "lark")[0]["state"], "upToDate");
 }
 
 /// Copy to… stays free on every plan: none of its commands calls the team
@@ -412,19 +412,19 @@ fn copy_to_is_free_for_every_member() {
 #[test]
 fn a_local_copy_already_there_is_linked_at_once_with_no_card() {
     let f = fixture(PlanCase::Free);
-    write(&f.lyra, &format!(".claude/skills/{SKILL}/SKILL.md"), &skill_text("n1"));
-    commit_all(&f.lyra, "the same copy, by hand");
+    write(&f.lark, &format!(".claude/skills/{SKILL}/SKILL.md"), &skill_text("n1"));
+    commit_all(&f.lark, "the same copy, by hand");
     let picker = invoke(&f, "skills_hub_copy_targets", serde_json::json!({ "from": from(&f, "notes") })).unwrap();
-    let lyra = picker["targets"].as_array().unwrap().iter().find(|t| t["name"] == "Lyra").cloned().unwrap();
-    assert_eq!(lyra["target"]["kind"], "linkHere", "{picker}");
-    let made = copy_to(&f, "notes", &["lyra"], None).unwrap();
+    let lark = picker["targets"].as_array().unwrap().iter().find(|t| t["name"] == "Lark").cloned().unwrap();
+    assert_eq!(lark["target"]["kind"], "linkHere", "{picker}");
+    let made = copy_to(&f, "notes", &["lark"], None).unwrap();
     assert!(made["cards"].as_array().unwrap().is_empty(), "{made}");
-    assert_eq!(made["linked"][0]["name"], "Lyra");
-    assert!(kanban(&f).load(&f.ids["lyra"]).unwrap().is_empty(), "no card");
-    let rows = links(&f, "lyra");
+    assert_eq!(made["linked"][0]["name"], "Lark");
+    assert!(kanban(&f).load(&f.ids["lark"]).unwrap().is_empty(), "no card");
+    let rows = links(&f, "lark");
     assert_eq!((rows[0]["state"].as_str(), rows[0]["local"].as_bool()), (Some("upToDate"), Some(true)), "{rows:?}");
-    let again = copy_to(&f, "notes", &["lyra"], None).unwrap_err();
-    assert_eq!(again, "Lyra already has it, linked to Notes.");
+    let again = copy_to(&f, "notes", &["lark"], None).unwrap_err();
+    assert_eq!(again, "Lark already has it, linked to Notes.");
 }
 
 /// Challenger (H8): a workspace removed from Plyloft takes its links kept on
@@ -433,12 +433,12 @@ fn a_local_copy_already_there_is_linked_at_once_with_no_card() {
 #[test]
 fn removing_a_workspace_forgets_its_local_links_and_keeps_the_origin_name() {
     let f = fixture(PlanCase::Free);
-    let made = copy_to(&f, "notes", &["lyra", "vega"], None).unwrap();
+    let made = copy_to(&f, "notes", &["lark", "vega"], None).unwrap();
     let cards = made["cards"].as_array().unwrap().clone();
-    land(&f, "lyra", &cards[0]["card"]);
-    // The origin goes: Lyra's row still says Notes, not available.
+    land(&f, "lark", &cards[0]["card"]);
+    // The origin goes: Lark's row still says Notes, not available.
     f.app.state::<crate::workspace::WorkspaceStore>().delete(&f.ids["notes"]).unwrap();
-    let rows = links(&f, "lyra");
+    let rows = links(&f, "lark");
     assert_eq!(rows[0]["originWords"], "Notes", "{rows:?}");
     assert_eq!(rows[0]["state"], "notAvailable", "{rows:?}");
     // The destination goes: what this Mac kept for it goes too.
@@ -446,7 +446,7 @@ fn removing_a_workspace_forgets_its_local_links_and_keeps_the_origin_name() {
     crate::skills_hub_state::forget_workspace(&f.config, &f.ids["vega"], 1).unwrap();
     let state = crate::skills_hub_state::load(&f.config);
     assert!(!state.local_links.contains_key(&f.ids["vega"]));
-    assert!(state.local_links.contains_key(&f.ids["lyra"]), "another workspace's are kept");
+    assert!(state.local_links.contains_key(&f.ids["lark"]), "another workspace's are kept");
     // workspace_delete calls it (source-pinned: its States are many).
     let delete = include_str!("commands.rs").split_once("pub fn workspace_delete(").unwrap().1;
     assert!(delete.split_once("\n}\n").unwrap().0.contains("skills_hub_state::forget_workspace("));
@@ -459,21 +459,21 @@ fn removing_a_workspace_forgets_its_local_links_and_keeps_the_origin_name() {
 #[test]
 fn an_origin_on_another_branch_never_reads_as_removed() {
     let f = fixture(PlanCase::Free);
-    let made = copy_to(&f, "astra", &["lyra"], None).unwrap();
-    land(&f, "lyra", &made["cards"][0]["card"]);
-    assert_eq!(links(&f, "lyra")[0]["state"], "upToDate");
+    let made = copy_to(&f, "astra", &["lark"], None).unwrap();
+    land(&f, "lark", &made["cards"][0]["card"]);
+    assert_eq!(links(&f, "lark")[0]["state"], "upToDate");
     git(&f.astra, &["checkout", "-q", "-b", "spike"]);
     git(&f.astra, &["rm", "-r", "-q", ".claude/skills", ".agents/skills"]);
     git(&f.astra, &["commit", "-q", "-m", "drop it on a spike"]);
-    assert_eq!(links(&f, "lyra")[0]["state"], "notAvailable", "a branch is not a removal");
+    assert_eq!(links(&f, "lark")[0]["state"], "notAvailable", "a branch is not a removal");
     git(&f.astra, &["checkout", "-q", "--detach", "HEAD"]);
-    assert_eq!(links(&f, "lyra")[0]["state"], "notAvailable", "nor is a detached HEAD");
+    assert_eq!(links(&f, "lark")[0]["state"], "notAvailable", "nor is a detached HEAD");
     git(&f.astra, &["checkout", "-q", "main"]);
-    assert_eq!(links(&f, "lyra")[0]["state"], "upToDate");
+    assert_eq!(links(&f, "lark")[0]["state"], "upToDate");
     // On its target branch, a committed removal is one (R8, kind workspace).
     git(&f.astra, &["rm", "-r", "-q", ".claude/skills", ".agents/skills"]);
     git(&f.astra, &["commit", "-q", "-m", "drop it"]);
-    assert_eq!(links(&f, "lyra")[0]["state"], "removed");
+    assert_eq!(links(&f, "lark")[0]["state"], "removed");
 }
 
 /// Mac walk (H8): with Astra's repository in two checkouts here — astra-2 a
@@ -489,16 +489,16 @@ fn two_checkouts_of_the_origin_name_the_one_copied_from() {
     assert_eq!(store.snapshot().workspaces.iter().position(|w| w.name == "astra-2") < store.snapshot().workspaces.iter().position(|w| w.name == "Astra"), true);
     let body = serde_json::json!({
         "from": { "kind": "workspace", "workspaceId": astra.id, "skill": SKILL },
-        "workspaceIds": [f.ids["lyra"]],
+        "workspaceIds": [f.ids["lark"]],
     });
     let made = invoke(&f, "skills_hub_copy_to", body).unwrap();
-    land(&f, "lyra", &made["cards"][0]["card"]);
+    land(&f, "lark", &made["cards"][0]["card"]);
     assert_eq!(crate::skills_hub_state::load(&f.config).copy_origins["acme/astra"], astra.id);
-    assert_eq!(links(&f, "lyra")[0]["originWords"], "Astra", "the workspace it was copied from");
+    assert_eq!(links(&f, "lark")[0]["originWords"], "Astra", "the workspace it was copied from");
     // Without that record (another Mac's copy): the repository's own
     // checkout on its target branch, not the worktree listed first.
     crate::skills_hub_state::update(&f.config, 1, |state| state.copy_origins.clear()).unwrap();
-    assert_eq!(links(&f, "lyra")[0]["originWords"], "Astra");
+    assert_eq!(links(&f, "lark")[0]["originWords"], "Astra");
     // Removing Astra forgets the record.
     crate::skills_hub_state::update(&f.config, 2, |state| {
         state.copy_origins.insert("acme/astra".into(), astra.id.clone());

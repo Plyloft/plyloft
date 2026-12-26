@@ -59,7 +59,7 @@ function round(patch: Partial<NiRound> = {}): NiRound {
     endedAt: Date.now() - 12 * 60_000,
     areaName: "",
     approaches: ["simplify"],
-    lookAt: "https://www.lyrappc.com",
+    lookAt: "https://www.lark.example",
     proposer: "claude",
     second: "codex",
     oneAi: false,
@@ -136,7 +136,7 @@ function niRow(workspaceId: string, area: string) {
     // A5: the ideas row is News.
     group: "news" as const,
     workspaceId,
-    workspaceName: "Lyra",
+    workspaceName: "Lark",
     cardId: null,
     runId: null,
     title: "Next improvement: 2 ideas",
@@ -344,7 +344,7 @@ describe("A6 (D2c): shown by itself after this person's first shipped card", () 
       ideas: [],
       setAside: [],
       phases: [
-        { id: "look", state: "done", words: "Claude looked at 9 pages of www.lyrappc.com" },
+        { id: "look", state: "done", words: "Claude looked at 9 pages of www.lark.example" },
         { id: "read", state: "now", words: "reading the code" },
         { id: "second", state: "todo", words: "a second opinion" },
       ],
@@ -358,7 +358,7 @@ describe("A6 (D2c): shown by itself after this person's first shipped card", () 
     expect(r.tauri.callsOf("ni_round_start")[0].args).toEqual({ workspaceId: BOARD_WS, area: null });
     expect(await screen.findByText("Preparing proposals")).toBeTruthy();
     expect(screen.getByText("Simplify · 4 min")).toBeTruthy();
-    expect(screen.getByText(/Claude looked at 9 pages of www\.lyrappc\.com/).textContent).toBe("Done · Claude looked at 9 pages of www.lyrappc.com");
+    expect(screen.getByText(/Claude looked at 9 pages of www\.lark\.example/).textContent).toBe("Done · Claude looked at 9 pages of www.lark.example");
     expect(screen.getByText(/reading the code/).textContent).toBe("Now · reading the code");
     expect(screen.queryByText(/a second opinion/)).toBeNull();
     await r.user.click(screen.getByRole("button", { name: "Stop" }));

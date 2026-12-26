@@ -85,7 +85,7 @@ describe("the workspace switcher", () => {
   });
 
   it("offers a search field past five workspaces; Enter opens the first match", async () => {
-    const names = ["alpha", "beta", "gamma", "delta", "epsilon", "lyra"];
+    const names = ["alpha", "beta", "gamma", "delta", "epsilon", "lark"];
     const r = await renderWith(
       names.map((n, i) => ws(n, n, i)),
       "alpha",
@@ -93,13 +93,13 @@ describe("the workspace switcher", () => {
     const pop = await open(r);
     const field = within(pop).getByRole("textbox", { name: "Find a workspace" });
     expect(document.activeElement).toBe(field);
-    await r.user.type(field, "ly");
+    await r.user.type(field, "la");
     const rows = within(pop)
       .getAllByRole("button")
       .filter((b) => b.classList.contains("shell-switcher-item") && !b.classList.contains("shell-switcher-new"));
-    expect(rows.map((b) => b.getAttribute("aria-label"))).toEqual(["lyra"]);
+    expect(rows.map((b) => b.getAttribute("aria-label"))).toEqual(["lark"]);
     await r.user.keyboard("{Enter}");
-    expect(useWorkspaces.getState().activeId).toBe("lyra");
+    expect(useWorkspaces.getState().activeId).toBe("lark");
   });
 
   it("removes a workspace only from its ⋯, after a confirmation", async () => {
@@ -333,14 +333,14 @@ describe("two workspaces with the same name", () => {
   it("each shows its folder from the home folder; a unique name shows none", async () => {
     const twinA = { ...ws("a", "sandbox monorepo", 30), cwd: "/Users/someone/code/sandbox-monorepo" };
     const twinB = { ...ws("b", "sandbox monorepo", 20), cwd: "/Users/someone/Desktop/sandbox-monorepo" };
-    const r = await renderWith([twinA, twinB, ws("c", "lyra", 10)], "c");
+    const r = await renderWith([twinA, twinB, ws("c", "lark", 10)], "c");
     tauri().fixture("plugin:path|resolve_directory", "/Users/someone");
     const pop = await open(r);
     await waitFor(() =>
       expect(items(pop).map((b) => b.getAttribute("aria-label"))).toEqual([
         "sandbox monorepo, in ~/code/sandbox-monorepo",
         "sandbox monorepo, in ~/Desktop/sandbox-monorepo",
-        "lyra",
+        "lark",
       ]),
     );
     const [a, b, c] = items(pop);

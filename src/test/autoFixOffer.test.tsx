@@ -32,7 +32,7 @@ const card = (patch: Partial<KanbanCard> = {}): KanbanCard =>
 
 function seed(c: KanbanCard, ws: Record<string, unknown> = {}) {
   useKanban.setState({ byWorkspace: { [WS]: { cards: [c], loaded: true } } } as never);
-  useWorkspaces.setState({ workspaces: [{ id: WS, name: "lyra", cwd: "/tmp/lyra", ...ws }] } as never);
+  useWorkspaces.setState({ workspaces: [{ id: WS, name: "lark", cwd: "/tmp/lark", ...ws }] } as never);
 }
 
 beforeEach(() => {

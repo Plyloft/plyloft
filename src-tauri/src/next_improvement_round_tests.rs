@@ -10,7 +10,7 @@ use std::sync::atomic::AtomicBool;
 
 fn direction() -> Direction {
     Direction {
-        audience: "PPC agencies evaluating Lyra".into(),
+        audience: "PPC agencies evaluating Lark".into(),
         better: "They start a trial without help.".into(),
         avoid: "Pop-ups, countdowns.".into(),
         look_at: "https://www.example.com".into(),
@@ -155,7 +155,7 @@ fn what_each_side_is_told() {
     };
     let text = proposer_text(&round, &direction(), Path::new("/copy"), "site", &[]);
     assert!(text.starts_with("Next improvement, round 2 for Site."));
-    assert!(text.contains("For whom: PPC agencies evaluating Lyra"));
+    assert!(text.contains("For whom: PPC agencies evaluating Lark"));
     assert!(text.contains("Each idea must remove more than it adds."));
     assert!(text.contains("Where to look at it: https://www.example.com"));
     assert!(text.contains(&format!("The code: {} (a read-only copy of main at 0123456789)", Path::new("/copy").join("site").display())));
@@ -185,21 +185,21 @@ fn the_phases_read_as_the_mockup_s_lines() {
     let mut round = Round {
         proposer: ChatVendor::Claude,
         second: ChatVendor::Codex,
-        look_at: "https://www.lyrappc.com".into(),
-        folder: "lyrappc-astro".into(),
+        look_at: "https://www.lark.example".into(),
+        folder: "lark-astro".into(),
         rejected_count: 5,
         status: RoundStatus::Running,
         ..Round::default()
     };
-    round.looked.pages = vec!["https://lyrappc.com/".into(), "https://www.lyrappc.com/pricing".into(), "https://other.dev/".into()];
+    round.looked.pages = vec!["https://lark.example/".into(), "https://www.lark.example/pricing".into(), "https://other.dev/".into()];
     let now = phases_for(&round, Some(Stage::Proposer), 0);
-    assert_eq!(now[0].words, "Claude is looking at www.lyrappc.com (2 pages so far)");
+    assert_eq!(now[0].words, "Claude is looking at www.lark.example (2 pages so far)");
     assert_eq!(now[0].state, PhaseState::Now);
-    assert_eq!(now[1].words, "Reading lyrappc-astro/ and the 5 ideas you said not to propose again");
+    assert_eq!(now[1].words, "Reading lark-astro/ and the 5 ideas you said not to propose again");
     assert_eq!(now[2].state, PhaseState::Todo);
     let second = phases_for(&round, Some(Stage::Second), 5);
-    assert_eq!(second[0].words, "Claude looked at 2 pages of www.lyrappc.com");
-    assert_eq!(second[1].words, "Read lyrappc-astro/ and the 5 ideas you said not to propose again");
+    assert_eq!(second[0].words, "Claude looked at 2 pages of www.lark.example");
+    assert_eq!(second[1].words, "Read lark-astro/ and the 5 ideas you said not to propose again");
     assert_eq!(second[2].words, "Codex is giving a second opinion on 5 ideas");
     round.status = RoundStatus::Ready;
     round.one_ai = true;
@@ -1647,11 +1647,11 @@ fn a_change_is_checked_with_the_rounds_approaches() {
 #[test]
 fn each_side_reads_the_direction_on_one_line_and_the_second_opinion_its_address() {
     let mut dir = direction();
-    dir.audience = "PPC agencies\n\n  evaluating   Lyra".into();
+    dir.audience = "PPC agencies\n\n  evaluating   Lark".into();
     dir.rejected = vec![rejected(&format!("Line one\nline two {}", "x".repeat(200)))];
     let round = Round { look_at: "https://www.example.com".into(), approaches: vec!["polish".into()], ..Round::default() };
     let text = proposer_text(&round, &dir, Path::new("/copy"), "", &[]);
-    assert!(text.contains("For whom: PPC agencies evaluating Lyra\n"));
+    assert!(text.contains("For whom: PPC agencies evaluating Lark\n"));
     let line = text.lines().find(|l| l.starts_with("- \"Line one line two")).unwrap();
     assert!(line.chars().count() <= TITLE_LINE_CAP + 4 && line.ends_with("…\""), "{line}");
     let ideas = parse_proposal(&proposal(&["A"])).unwrap().ideas;

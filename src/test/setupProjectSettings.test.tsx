@@ -1,4 +1,4 @@
-// OB-13 (ONBOARDING_SPEC §5 step 9): Setup's "How Plyloft builds “lyra”",
+// OB-13 (ONBOARDING_SPEC §5 step 9): Setup's "How Plyloft builds “lark”",
 // rendered inside Setup against the stubbed backend — the facts in plain
 // words with the "none yet" sentences, `Looks right` saving through
 // `project_config_set` (no sheet) and moving on, the quiet `Change` form
@@ -21,10 +21,10 @@ afterEach(() => {
   act(() => useSetup.setState({ open: false, step: null }));
 });
 
-const lyra: Workspace = {
-  id: "ws-lyra",
-  name: "lyra",
-  cwd: "/Users/me/Projects/lyra",
+const lark: Workspace = {
+  id: "ws-lark",
+  name: "lark",
+  cwd: "/Users/me/Projects/lark",
   createdAt: 1,
   lastOpenedAt: 1,
   openFiles: [],
@@ -88,7 +88,7 @@ async function openStep(o: Opts = {}) {
     onboarding: { ...DEFAULT_SETTINGS.onboarding, level: o.level ?? "guided" },
     projects: { ...DEFAULT_SETTINGS.projects, folder: "~/Projects" },
   };
-  const list = o.workspaces ?? [lyra];
+  const list = o.workspaces ?? [lark];
   const saved = new Map<string, ProjectConfig>((o.configured ?? []).map((id) => [id, config()]));
   act(() => {
     useSettings.setState({ settings, loaded: true });
@@ -151,7 +151,7 @@ const fact = (label: string) => {
 describe("Step 9: a project read for the first time", () => {
   it("shows the facts in plain words — an empty project's none-yet sentences — and Looks right saves and moves on", async () => {
     const { user, saved } = await openStep();
-    await waitFor(() => expect(stepTitle()).toBe("How Plyloft builds “lyra”"));
+    await waitFor(() => expect(stepTitle()).toBe("How Plyloft builds “lark”"));
     await waitFor(() =>
       expect(content().textContent).toContain("Plyloft looked at your project. Check that this sounds right."),
     );
@@ -169,10 +169,10 @@ describe("Step 9: a project read for the first time", () => {
     await user.click(await footerButton("Looks right"));
     await waitFor(() => expect(tauri().callsOf("project_config_set")).toHaveLength(1));
     const call = tauri().callsOf("project_config_set")[0].args as { workspaceId: string; config: ProjectConfig };
-    expect(call.workspaceId).toBe("ws-lyra");
+    expect(call.workspaceId).toBe("ws-lark");
     expect(call.config.targetBranch).toBe("main");
     expect(call.config.verifyPipeline).toBeNull();
-    expect(saved.has("ws-lyra")).toBe(true);
+    expect(saved.has("ws-lark")).toBe(true);
     expect(screen.queryByRole("dialog", { name: /sheet/i })).toBeNull();
     await waitFor(() => expect(stepTitle()).toBe("Plyloft is ready"));
     // The list is read again: step 9 is done.
@@ -199,11 +199,11 @@ describe("Step 9: a project read for the first time", () => {
   });
 
   it("passes the branch step 8 kept for a detached HEAD", async () => {
-    act(() => useFirstProject.getState().setTargetBranch("ws-lyra", "release"));
+    act(() => useFirstProject.getState().setTargetBranch("ws-lark", "release"));
     await openStep({ view: reading({ config: config({ targetBranch: "release" }), branchFrom: "chosen" }) });
     await waitFor(() => expect(tauri().callsOf("project_detect_for_setup").length).toBeGreaterThan(0));
     expect(tauri().callsOf("project_detect_for_setup")[0].args).toEqual({
-      workspaceId: "ws-lyra",
+      workspaceId: "ws-lark",
       chosenBranch: "release",
     });
     await waitFor(() => expect(fact("Cards start from")).toContain("release. Each card"));
@@ -241,7 +241,7 @@ describe("Step 9: a project read for the first time", () => {
     const { user } = await openStep({ saveFails: "disk full" });
     await user.click(await footerButton("Looks right"));
     await waitFor(() => expect(content().textContent).toContain("Plyloft couldn't save these settings."));
-    expect(stepTitle()).toBe("How Plyloft builds “lyra”");
+    expect(stepTitle()).toBe("How Plyloft builds “lark”");
   });
 });
 
@@ -258,7 +258,7 @@ describe("Step 9: no branch to use asks (C10)", () => {
         headBranch: null,
       }),
     });
-    await waitFor(() => expect(content().textContent).toContain("“lyra” isn't on a branch right now."));
+    await waitFor(() => expect(content().textContent).toContain("“lark” isn't on a branch right now."));
     expect(content().textContent).toContain("Cards start from a branch and are merged back into it. Which one?");
     const select = within(content()).getByRole("combobox", { name: "Cards start from" }) as HTMLSelectElement;
     expect(select.value).toBe("master");
@@ -277,7 +277,7 @@ describe("Step 9: settings that are already there", () => {
   it("a shared definition is read-only and done: no Change, Continue writes nothing", async () => {
     const { user } = await openStep({
       view: reading({ state: "shared", readOnly: true, config: config({ verifyPipeline: VERIFY }) }),
-      configured: ["ws-lyra"],
+      configured: ["ws-lark"],
     });
     await waitFor(() => expect(content().textContent).toContain("This project's settings come from its repository."));
     expect(fact("Checks before shipping")).toBe("scripts/verify.sh runs before a card can ship.");
@@ -297,7 +297,7 @@ describe("Step 9: settings that are already there", () => {
     const before = tauri().callsOf("project_detect_for_setup").length;
     await waitFor(() => expect(tauri().listeners("workspace-definition://refreshed")).toBeGreaterThan(0));
     tauri().fixture("project_detect_for_setup", reading({ state: "shared", readOnly: true, config: config() }));
-    act(() => tauri().emit("workspace-definition://refreshed", { workspaceId: "ws-lyra" }));
+    act(() => tauri().emit("workspace-definition://refreshed", { workspaceId: "ws-lark" }));
     await waitFor(() => expect(tauri().callsOf("project_detect_for_setup").length).toBeGreaterThan(before));
     await waitFor(() => expect(fact("Cards start from")).toContain("main. Each card"));
   });
@@ -305,9 +305,9 @@ describe("Step 9: settings that are already there", () => {
   it("a saved config is done, shows its facts, and Change turns the primary into Save", async () => {
     const { user } = await openStep({
       view: reading({ state: "existing", branches: ["main", "dev"], config: config() }),
-      configured: ["ws-lyra"],
+      configured: ["ws-lark"],
     });
-    await waitFor(() => expect(content().textContent).toContain("These are the settings Plyloft has for “lyra”."));
+    await waitFor(() => expect(content().textContent).toContain("These are the settings Plyloft has for “lark”."));
     await waitFor(() =>
       expect(within(stepList()).getByRole("button", { name: /Project settings/ }).textContent).toContain("Done"),
     );
@@ -325,7 +325,7 @@ describe("Step 9: before there is a project to set up", () => {
     const { user } = await openStep({ view: reading({ state: "noCommit", config: null, branches: [] }) });
     await waitFor(() =>
       expect(content().textContent).toContain(
-        "“lyra” has no saved version yet, so cards have nothing to start from. Save its first version in First project.",
+        "“lark” has no saved version yet, so cards have nothing to start from. Save its first version in First project.",
       ),
     );
     await user.click(await footerButton("Go to First project"));
@@ -349,9 +349,9 @@ describe("Just the essentials: the Project settings row", () => {
     await user.click(await footerButton("Back"));
     const row = (label: string) =>
       screen.getByText(label, { selector: ".ux-row-label, .ux-row-label *" }).closest(".ux-row") as HTMLElement;
-    await waitFor(() => expect(within(row("Project settings")).getByText("“lyra” isn't set up for builds yet")).toBeTruthy());
+    await waitFor(() => expect(within(row("Project settings")).getByText("“lark” isn't set up for builds yet")).toBeTruthy());
     await user.click(within(row("Project settings")).getByRole("button", { name: "Set up" }));
-    await waitFor(() => expect(stepTitle()).toBe("How Plyloft builds “lyra”"));
+    await waitFor(() => expect(stepTitle()).toBe("How Plyloft builds “lark”"));
   });
 });
 
@@ -365,7 +365,7 @@ describe("Step 9: how Plyloft will start your app", () => {
     await waitFor(() => expect(content().textContent).toContain('Plyloft will start your app with "npm run dev".'));
     await user.click(await footerButton("Looks right"));
     await waitFor(() => expect(tauri().callsOf("project_try_command_save")).toHaveLength(1));
-    expect(tauri().callsOf("project_try_command_save")[0].args).toEqual({ workspaceId: "ws-lyra", command: "npm run dev" });
+    expect(tauri().callsOf("project_try_command_save")[0].args).toEqual({ workspaceId: "ws-lark", command: "npm run dev" });
     // The settings went in first: the command is kept with them.
     const order = tauri().calls.map((c) => c.cmd).filter((c) => c === "project_config_set" || c === "project_try_command_save");
     expect(order).toEqual(["project_config_set", "project_try_command_save"]);
@@ -380,13 +380,13 @@ describe("Step 9: how Plyloft will start your app", () => {
     await waitFor(() => expect(content().textContent).toContain('Plyloft will start your app with "pnpm run dev".'));
     await user.click(await footerButton("Looks right"));
     await waitFor(() => expect(tauri().callsOf("project_try_command_save")).toHaveLength(1));
-    expect(tauri().callsOf("project_try_command_save")[0].args).toEqual({ workspaceId: "ws-lyra", command: "pnpm run dev" });
+    expect(tauri().callsOf("project_try_command_save")[0].args).toEqual({ workspaceId: "ws-lark", command: "pnpm run dev" });
   });
 
   it("an empty Done clears the command instead of falling back to the suggestion", async () => {
     const { user } = await openStep({
       view: reading({ state: "existing" }),
-      configured: ["ws-lyra"],
+      configured: ["ws-lark"],
       tryView: tryView({ command: "npm run dev", hasConfig: true, detection: NPM_DEV }),
     });
     await user.click(await waitFor(() => within(content()).getByRole("button", { name: "Change how your app starts" })));
@@ -396,7 +396,7 @@ describe("Step 9: how Plyloft will start your app", () => {
     expect(content().textContent).not.toContain('with "npm run dev"');
     await user.click(await footerButton("Save"));
     await waitFor(() => expect(tauri().callsOf("project_try_command_save")).toHaveLength(1));
-    expect(tauri().callsOf("project_try_command_save")[0].args).toEqual({ workspaceId: "ws-lyra", command: null });
+    expect(tauri().callsOf("project_try_command_save")[0].args).toEqual({ workspaceId: "ws-lark", command: null });
   });
 
   it("a start command that fails after the settings saved says which part failed, and stays", async () => {
@@ -405,9 +405,9 @@ describe("Step 9: how Plyloft will start your app", () => {
     await waitFor(() =>
       expect(content().textContent).toContain("Plyloft saved the build settings, but not how your app starts."),
     );
-    expect(saved.has("ws-lyra")).toBe(true);
+    expect(saved.has("ws-lark")).toBe(true);
     expect(content().textContent).not.toContain("Plyloft couldn't save these settings.");
-    expect(stepTitle()).toBe("How Plyloft builds “lyra”");
+    expect(stepTitle()).toBe("How Plyloft builds “lark”");
   });
 
   it("a plain website keeps Change beside its sentence; Type it in is only where nothing was found", async () => {
@@ -432,7 +432,7 @@ describe("Step 9: how Plyloft will start your app", () => {
   it("on a saved config a suggestion waits for Use this, which turns the primary into Save", async () => {
     const { user } = await openStep({
       view: reading({ state: "existing" }),
-      configured: ["ws-lyra"],
+      configured: ["ws-lark"],
       tryView: tryView({ hasConfig: true, detection: NPM_DEV }),
     });
     await waitFor(() => expect(content().textContent).toContain('Plyloft found how your app starts: "npm run dev".'));
@@ -440,7 +440,7 @@ describe("Step 9: how Plyloft will start your app", () => {
     await user.click(within(content()).getByRole("button", { name: "Use this" }));
     await user.click(await footerButton("Save"));
     await waitFor(() => expect(tauri().callsOf("project_try_command_save")).toHaveLength(1));
-    expect(tauri().callsOf("project_try_command_save")[0].args).toEqual({ workspaceId: "ws-lyra", command: "npm run dev" });
+    expect(tauri().callsOf("project_try_command_save")[0].args).toEqual({ workspaceId: "ws-lark", command: "npm run dev" });
   });
 
   it("a shared definition shows the repository's command and offers no change", async () => {

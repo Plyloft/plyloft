@@ -1986,20 +1986,20 @@ fn a_tile_that_follows_claude_s_copy_of_its_conversation_keeps_its_title_whateve
 
     // The owner's case: the name came by itself, from the first message.
     let first = record_start(config.path(), "ws", "pty-k", SessionKind::Claude, "/p", Some("s-1".into())).unwrap();
-    write(&projects.join("s-1.jsonl"), &[claude_line("/p", "filone 1 - Lyra PPC")]);
+    write(&projects.join("s-1.jsonl"), &[claude_line("/p", "filone 1 - Lark PPC")]);
     let v = refresh_title("pty-k", Some(4242), &homes).unwrap();
-    assert_eq!((v.title.as_deref(), v.title_source), (Some("Filone 1 - Lyra PPC"), Some(TitleSource::FirstMessage)));
+    assert_eq!((v.title.as_deref(), v.title_source), (Some("Filone 1 - Lark PPC"), Some(TitleSource::FirstMessage)));
     // Continue on: Claude goes on in a copy that starts with its summary.
     now_in("s-2");
     write(&projects.join("s-2.jsonl"), &[summary_line("/p")]);
     let v = refresh_title("pty-k", Some(4242), &homes).unwrap();
     assert!(v.followed && !v.conversation_named);
     assert_ne!(v.row_id, first);
-    assert_eq!((v.title.as_deref(), v.title_source), (Some("Filone 1 - Lyra PPC"), Some(TitleSource::FirstMessage)));
+    assert_eq!((v.title.as_deref(), v.title_source), (Some("Filone 1 - Lark PPC"), Some(TitleSource::FirstMessage)));
     // The member writes on in the copy: still the same name.
     write(&projects.join("s-2.jsonl"), &[summary_line("/p"), claude_line("/p", "now the campaign report")]);
     let v = refresh_title("pty-k", Some(4242), &homes).unwrap();
-    assert_eq!(v.title.as_deref(), Some("Filone 1 - Lyra PPC"));
+    assert_eq!(v.title.as_deref(), Some("Filone 1 - Lark PPC"));
     // And back, and again: a copy of the copy, even with Claude's own title.
     now_in("s-3");
     write(&projects.join("s-3.jsonl"), &[
@@ -2008,23 +2008,23 @@ fn a_tile_that_follows_claude_s_copy_of_its_conversation_keeps_its_title_whateve
     ]);
     let v = refresh_title("pty-k", Some(4242), &homes).unwrap();
     assert!(v.followed);
-    assert_eq!(v.title.as_deref(), Some("Filone 1 - Lyra PPC"));
+    assert_eq!(v.title.as_deref(), Some("Filone 1 - Lark PPC"));
     now_in("s-4");
     write(&projects.join("s-4.jsonl"), &[summary_line("/p")]);
-    assert_eq!(refresh_title("pty-k", Some(4242), &homes).unwrap().title.as_deref(), Some("Filone 1 - Lyra PPC"));
+    assert_eq!(refresh_title("pty-k", Some(4242), &homes).unwrap().title.as_deref(), Some("Filone 1 - Lark PPC"));
     // A tile resumed on the copy (Resume…, History, the next Continue on)
     // starts with that name.
     record_start(config.path(), "ws", "pty-r", SessionKind::Claude, "/p", Some("s-4".into())).unwrap();
     let resumed = list(config.path(), "ws").into_iter().find(|s| s.row.pty_id.as_deref() == Some("pty-r")).unwrap();
-    assert_eq!(resumed.row.title.as_deref(), Some("Filone 1 - Lyra PPC"));
+    assert_eq!(resumed.row.title.as_deref(), Some("Filone 1 - Lark PPC"));
     record_end("pty-r");
     // A name the member gives inside Claude still wins.
     write(&projects.join("s-4.jsonl"), &[
         summary_line("/p"),
-        json!({"type": "custom-title", "sessionId": "s-4", "customTitle": "Lyra PPC, phase 2"}),
+        json!({"type": "custom-title", "sessionId": "s-4", "customTitle": "Lark PPC, phase 2"}),
     ]);
     let v = refresh_title("pty-k", Some(4242), &homes).unwrap();
-    assert_eq!((v.title.as_deref(), v.title_source), (Some("Lyra PPC, phase 2"), Some(TitleSource::User)));
+    assert_eq!((v.title.as_deref(), v.title_source), (Some("Lark PPC, phase 2"), Some(TitleSource::User)));
     reset_for_tests();
 }
 
@@ -2155,7 +2155,7 @@ fn resume_lists_claude_s_copy_under_the_name_its_tile_kept() {
     let dir = claude.path().join("projects").join(claude_project_key(&cwd));
 
     record_start(config.path(), "ws", "pty-l", SessionKind::Claude, &cwd, Some("k-orig".into())).unwrap();
-    write(&dir.join("k-orig.jsonl"), &[claude_line(&cwd, "filone 1 - Lyra PPC")]);
+    write(&dir.join("k-orig.jsonl"), &[claude_line(&cwd, "filone 1 - Lark PPC")]);
     refresh_title("pty-l", Some(4242), &homes).unwrap();
     // Continue on: the copy, with nothing of the member's yet.
     write(&claude.path().join("sessions/4242.json"), &[json!({"pid": 4242, "sessionId": "k-copy"})]);
@@ -2166,14 +2166,14 @@ fn resume_lists_claude_s_copy_under_the_name_its_tile_kept() {
 
     let listed = conversations(config.path(), "ws", &folder, &homes);
     let copy = listed.iter().find(|c| c.cli_session_id == "k-copy").expect("the copy is listed");
-    assert_eq!(copy.title.as_deref(), Some("Filone 1 - Lyra PPC"));
+    assert_eq!(copy.title.as_deref(), Some("Filone 1 - Lark PPC"));
     assert!(copy.live);
     assert!(listed.iter().all(|c| c.cli_session_id != "k-stray"), "never under the summary's words");
     assert!(listed.iter().all(|c| !c.title.as_deref().unwrap_or_default().starts_with("This session is being continued")));
     // History names the copy's row the same.
     let rows = list(config.path(), "ws");
     let row = rows.iter().find(|s| s.row.cli_session_id.as_deref() == Some("k-copy")).unwrap();
-    assert_eq!(row.row.title.as_deref(), Some("Filone 1 - Lyra PPC"));
+    assert_eq!(row.row.title.as_deref(), Some("Filone 1 - Lark PPC"));
     reset_for_tests();
 }
 

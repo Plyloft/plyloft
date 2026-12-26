@@ -67,16 +67,16 @@ const GH001 = [
   "remote: error: See https://gh.io/lfs for more information.",
   "remote: error: File assets/demo.mp4 is 123.45 MB; this exceeds GitHub's file size limit of 100.00 MB",
   "remote: error: GH001: Large files detected. You may want to try Git Large File Storage - https://git-lfs.github.com.",
-  "To github.com:o/lyra.git",
+  "To github.com:o/lark.git",
   " ! [remote rejected] card/x -> card/x (pre-receive hook declined)",
-  "error: failed to push some refs to 'github.com:o/lyra.git'",
+  "error: failed to push some refs to 'github.com:o/lark.git'",
 ].join("\n");
 const GH006 = [
   "remote: error: GH006: Protected branch update failed for refs/heads/main.",
   "remote: error: Changes must be made through a pull request.",
-  "To https://github.com/o/lyra.git",
+  "To https://github.com/o/lark.git",
   " ! [remote rejected] main -> main (protected branch hook declined)",
-  "error: failed to push some refs to 'https://github.com/o/lyra.git'",
+  "error: failed to push some refs to 'https://github.com/o/lark.git'",
 ].join("\n");
 const GH013 = "remote: error: GH013: Repository rule violations found for refs/heads/card/x.\nremote: - Cannot update this protected ref.";
 // GH013 is also secret scanning's push protection (GitHub's own text).
@@ -93,32 +93,32 @@ const GH013_SECRET = [
   "remote:        locations:",
   "remote:          - commit: 8a1c0f3e2b",
   "remote:            path: config/dev.env:3",
-  "To https://github.com/o/lyra.git",
+  "To https://github.com/o/lark.git",
   " ! [remote rejected] card/x -> card/x (push declined due to repository rule violations)",
-  "error: failed to push some refs to 'https://github.com/o/lyra.git'",
+  "error: failed to push some refs to 'https://github.com/o/lark.git'",
 ].join("\n");
 const RATE_LIMIT = [
   "opening the pull request failed: HTTP 403: API rate limit exceeded for user ID 123. (https://api.github.com/graphql)",
   "remote: You have exceeded a secondary rate limit. Please wait a few minutes before you try again. (HTTP 403)",
 ];
 const NO_ACCESS = [
-  "remote: Permission to o/lyra.git denied to bob.\nfatal: unable to access 'https://github.com/o/lyra.git/': The requested URL returned error: 403",
+  "remote: Permission to o/lark.git denied to bob.\nfatal: unable to access 'https://github.com/o/lark.git/': The requested URL returned error: 403",
   "GraphQL: Resource not accessible by personal access token (createPullRequest) — gh pr create",
-  "HTTP 403: Must have admin rights to Repository. (https://api.github.com/repos/o/lyra/pulls/9/merge)",
+  "HTTP 403: Must have admin rights to Repository. (https://api.github.com/repos/o/lark/pulls/9/merge)",
 ];
 const NON_FF = [
-  "To https://github.com/o/lyra.git",
+  "To https://github.com/o/lark.git",
   " ! [rejected]        card/x -> card/x (non-fast-forward)",
-  "error: failed to push some refs to 'https://github.com/o/lyra.git'",
+  "error: failed to push some refs to 'https://github.com/o/lark.git'",
   "hint: Updates were rejected because the tip of your current branch is behind",
 ].join("\n");
-const FETCH_FIRST = " ! [rejected]        card/x -> card/x (fetch first)\nerror: failed to push some refs to 'git@github.com:o/lyra.git'";
-const STALE = "To github.com:o/lyra.git\n ! [rejected]        card/x -> card/x (stale info)\nerror: failed to push some refs";
+const FETCH_FIRST = " ! [rejected]        card/x -> card/x (fetch first)\nerror: failed to push some refs to 'git@github.com:o/lark.git'";
+const STALE = "To github.com:o/lark.git\n ! [rejected]        card/x -> card/x (stale info)\nerror: failed to push some refs";
 // Without a GitHub name, a rejected push reads as GitHub's on a GitHub press only.
 assert.equal(githubCause(" ! [rejected] card/x -> card/x (stale info)"), null);
 assert.equal(githubCause(" ! [rejected] card/x -> card/x (stale info)", { github: true }), "moved");
 const SIGN_IN = [
-  "remote: Invalid username or token. Password authentication is not supported for Git operations.\nfatal: Authentication failed for 'https://github.com/o/lyra.git/'",
+  "remote: Invalid username or token. Password authentication is not supported for Git operations.\nfatal: Authentication failed for 'https://github.com/o/lark.git/'",
   "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
   "opening the pull request failed: HTTP 401: Bad credentials (https://api.github.com/graphql)",
   "To get started with GitHub CLI, please run:  gh auth login",

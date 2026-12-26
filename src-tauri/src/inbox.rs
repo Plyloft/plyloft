@@ -3843,7 +3843,7 @@ mod tests {
         // the app actually has.
         let store = WorkspaceStore::new(temp.path().to_path_buf()).unwrap();
         let first = store
-            .create("LYRA - Jun 2025".into(), temp.path().to_string_lossy().into_owned())
+            .create("LARK - Web 2025".into(), temp.path().to_string_lossy().into_owned())
             .unwrap();
         let second = store
             .create("Ply".into(), temp.path().to_string_lossy().into_owned())
@@ -3880,7 +3880,7 @@ mod tests {
         assert_eq!(rows[0].title, "A suggested skill change is waiting — deploy");
         assert_eq!(
             rows[0].detail.as_deref(),
-            Some("After card #88 · LYRA - Jun 2025")
+            Some("After card #88 · LARK - Web 2025")
         );
         assert_eq!(rows[0].card_id.as_deref(), Some("card-88"));
         assert!(rows[0].seen_eligible, "it is a notification, not status");
@@ -4863,7 +4863,7 @@ mod tests {
         let project = temp.path().join("project");
         std::fs::create_dir_all(&project).unwrap();
         let workspaces = WorkspaceStore::new(config.clone()).unwrap();
-        let ws = workspaces.create("Lyra".into(), project.to_string_lossy().into_owned()).unwrap();
+        let ws = workspaces.create("Lark".into(), project.to_string_lossy().into_owned()).unwrap();
         let kanban = KanbanStore::new(config.clone()).unwrap();
         let now = chrono::Utc::now().timestamp_millis();
         let mut gone = mk_card("gone", &ws.id);
@@ -4924,7 +4924,7 @@ mod tests {
         let project = temp.path().join("project");
         std::fs::create_dir_all(&project).unwrap();
         let workspaces = WorkspaceStore::new(config.clone()).unwrap();
-        let ws = workspaces.create("Lyra".into(), project.to_string_lossy().into_owned()).unwrap();
+        let ws = workspaces.create("Lark".into(), project.to_string_lossy().into_owned()).unwrap();
         let kanban = KanbanStore::new(config.clone()).unwrap();
         let now = chrono::Utc::now().timestamp_millis();
         let mut open = mk_card("open", &ws.id);
@@ -4979,7 +4979,7 @@ mod tests {
             .unwrap(),
         );
         built.last_run_status = Some(LastRunStatus::Running);
-        let rows = deleted_card_activity_rows(&ws.id, "Lyra", &[crate::kanban::history_of_deleted(&built, now)], now - activity_window_ms());
+        let rows = deleted_card_activity_rows(&ws.id, "Lark", &[crate::kanban::history_of_deleted(&built, now)], now - activity_window_ms());
         assert_eq!(rows.iter().map(|r| (r.id.as_str(), r.state.as_str())).collect::<Vec<_>>(), [("build:built", "built")]);
     }
 
@@ -5079,7 +5079,7 @@ mod tests {
     fn b2_an_install_step_waiting_for_the_ok_is_a_needs_you_row() {
         let root = tempfile::tempdir().unwrap();
         let ws: crate::workspace::Workspace = serde_json::from_value(serde_json::json!({
-            "id": "ws-1", "name": "Lyra", "cwd": "/tmp/lyra", "createdAt": 0, "lastOpenedAt": 0
+            "id": "ws-1", "name": "Lark", "cwd": "/tmp/lark", "createdAt": 0, "lastOpenedAt": 0
         }))
         .unwrap();
         let dir = root.path().join("ws-1");
@@ -5124,7 +5124,7 @@ mod tests {
     fn c3_a_held_shared_setting_is_a_needs_you_row() {
         let root = tempfile::tempdir().unwrap();
         let ws: crate::workspace::Workspace = serde_json::from_value(serde_json::json!({
-            "id": "ws-1", "name": "Lyra", "cwd": "/tmp/lyra", "createdAt": 0, "lastOpenedAt": 0
+            "id": "ws-1", "name": "Lark", "cwd": "/tmp/lark", "createdAt": 0, "lastOpenedAt": 0
         }))
         .unwrap();
         let dir = root.path().join("ws-1");
@@ -5141,7 +5141,7 @@ mod tests {
                         "changedAt": 1_700_000_000
                     }
                 },
-                "name": { "value": "Lyra 2", "base": "Lyra" }
+                "name": { "value": "Lark 2", "base": "Lark" }
             }
         });
         let path = dir.join(crate::shared_config::QUEUE_FILENAME);
@@ -5167,7 +5167,7 @@ mod tests {
     fn e1_a_direction_field_both_sides_changed_is_the_same_needs_you_row() {
         let root = tempfile::tempdir().unwrap();
         let ws: crate::workspace::Workspace = serde_json::from_value(serde_json::json!({
-            "id": "ws-1", "name": "Lyra", "cwd": "/tmp/lyra", "createdAt": 0, "lastOpenedAt": 0
+            "id": "ws-1", "name": "Lark", "cwd": "/tmp/lark", "createdAt": 0, "lastOpenedAt": 0
         }))
         .unwrap();
         let dir = root.path().join("ws-1");
@@ -5196,7 +5196,7 @@ mod tests {
         use crate::next_improvement::round::{self, Idea, Round, RoundFile, RoundStatus};
         let root = tempfile::tempdir().unwrap();
         let ws: crate::workspace::Workspace = serde_json::from_value(serde_json::json!({
-            "id": "ws-1", "name": "Lyra", "cwd": "/tmp/lyra", "createdAt": 0, "lastOpenedAt": 0
+            "id": "ws-1", "name": "Lark", "cwd": "/tmp/lark", "createdAt": 0, "lastOpenedAt": 0
         }))
         .unwrap();
         let idea = |id: &str| Idea { id: id.to_string(), title: format!("Idea {id}"), ..Idea::default() };

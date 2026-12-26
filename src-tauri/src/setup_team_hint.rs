@@ -111,7 +111,7 @@ mod tests {
             login: "octocat".into(),
             teams: teams
                 .iter()
-                .map(|r| DetectedTeam { repo: (*r).into(), name: "Lyra".into(), owner: None, current: false })
+                .map(|r| DetectedTeam { repo: (*r).into(), name: "Lark".into(), owner: None, current: false })
                 .collect(),
             scanned: teams.len(),
             truncated: false,
@@ -145,22 +145,22 @@ mod tests {
         }
     }
 
-    const TEAM_JSON: &str = r#"{"schemaVersion":1,"name":"Lyra","members":[{"login":"lyra-owner","owner":true}],"workspaces":[]}"#;
+    const TEAM_JSON: &str = r#"{"schemaVersion":1,"name":"Lark","members":[{"login":"lark-owner","owner":true}],"workspaces":[]}"#;
 
     #[test]
     fn only_an_invitation_to_a_plyloft_teams_repository_counts() {
         let gh = Manifests(HashMap::from([
-            ("lyra/team".to_string(), Ok(Some(TEAM_JSON.as_bytes().to_vec()))),
+            ("lark/team".to_string(), Ok(Some(TEAM_JSON.as_bytes().to_vec()))),
             ("friend/website".to_string(), Ok(None)),
             ("other/broken".to_string(), Ok(Some(b"not json".to_vec()))),
             ("private/team".to_string(), Err("HTTP 404: Not Found".to_string())),
         ]));
         let list = vec![
-            invitation(1, "lyra/team", false),
+            invitation(1, "lark/team", false),
             invitation(2, "friend/website", false),
             invitation(3, "other/broken", false),
             invitation(4, "private/team", false),
-            invitation(5, "lyra/team", true),
+            invitation(5, "lark/team", true),
         ];
         let far = std::time::Instant::now() + std::time::Duration::from_secs(30);
         assert_eq!(team_invitations(&gh, "octocat", &list, far), 1, "an unrelated repository, an unreadable one and an expired invitation say nothing");
@@ -171,10 +171,10 @@ mod tests {
 
     #[test]
     fn a_team_listing_the_account_and_a_waiting_invitation_are_both_counted() {
-        let hint = hint_from("octocat", &detection(&["lyra/team"], None), Ok(1));
+        let hint = hint_from("octocat", &detection(&["lark/team"], None), Ok(1));
         assert_eq!(
             hint,
-            TeamHint { read: true, login: "octocat".into(), teams: vec!["lyra/team".into()], invitations: 1, problem: None }
+            TeamHint { read: true, login: "octocat".into(), teams: vec!["lark/team".into()], invitations: 1, problem: None }
         );
     }
 
@@ -189,15 +189,15 @@ mod tests {
     #[test]
     fn one_read_failing_keeps_the_other_and_names_the_problem() {
         let refused = JoinProblem::new(ProblemKind::SignedOut, "Connect GitHub first.");
-        let hint = hint_from("octocat", &detection(&["lyra/team"], Some(refused)), Ok(1));
+        let hint = hint_from("octocat", &detection(&["lark/team"], Some(refused)), Ok(1));
         assert!(hint.read, "the invitations answered");
         assert!(hint.teams.is_empty(), "a detection that stopped on a problem isn't trusted");
         assert_eq!(hint.invitations, 1);
         assert_eq!(hint.problem.as_deref(), Some("Connect GitHub first."));
 
-        let hint = hint_from("octocat", &detection(&["lyra/team"], None), Err("gh: connect: network is unreachable"));
+        let hint = hint_from("octocat", &detection(&["lark/team"], None), Err("gh: connect: network is unreachable"));
         assert!(hint.read);
-        assert_eq!(hint.teams, vec!["lyra/team".to_string()]);
+        assert_eq!(hint.teams, vec!["lark/team".to_string()]);
         assert_eq!(hint.invitations, 0);
         assert_eq!(hint.problem.as_deref(), Some("gh: connect: network is unreachable"));
     }

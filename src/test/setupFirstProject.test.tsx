@@ -83,8 +83,8 @@ const status = (accounts: GithubAccount[]): GithubStatus => ({
 });
 
 const insp = (over: Partial<ProjectInspection>): ProjectInspection => ({
-  path: "/Users/me/code/lyra",
-  name: "lyra",
+  path: "/Users/me/code/lark",
+  name: "lark",
   outcome: "ready",
   refused: null,
   refusedWords: null,
@@ -112,9 +112,9 @@ const insp = (over: Partial<ProjectInspection>): ProjectInspection => ({
 const summary = { files: 1240, bytes: 18 * 1024 * 1024, complete: true, huge: false, topLevel: [] };
 
 const repo = (over: Partial<ProjectRepoEntry>): ProjectRepoEntry => ({
-  nameWithOwner: "me/lyra",
+  nameWithOwner: "me/lark",
   owner: "me",
-  name: "lyra",
+  name: "lark",
   description: null,
   isPrivate: true,
   isEmpty: false,
@@ -340,12 +340,12 @@ const CLONE_RUN: SetupStarted = {
   runId: "run-c",
   actionId: "project.clone",
   ptyId: "pty-c",
-  display: "gh repo clone me/lyra /Users/me/Projects/lyra -- --progress",
+  display: "gh repo clone me/lark /Users/me/Projects/lark -- --progress",
   watch: { kind: "cloned" },
 };
 const cloneDone = (over: Partial<ProjectCloneResult>): ProjectCloneResult => ({
-  path: "/Users/me/Projects/lyra",
-  repo: "me/lyra",
+  path: "/Users/me/Projects/lark",
+  repo: "me/lark",
   cloned: true,
   empty: false,
   branch: "main",
@@ -517,34 +517,34 @@ describe("F2: the Projects folder row", () => {
 
   it("From GitHub: the row above the list; the sheet names the folder; the first download saves it", async () => {
     const { user } = await openStep({ github: status([acct("me", true)]), repos: [repo({})] });
-    tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/dev/work/lyra" });
+    tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/dev/work/lark" });
     await chooseWay(user, /From GitHub/);
     await waitFor(() => expect(rowOf("Projects folder").textContent).toContain("~/Projects"));
     picked("/Users/me/dev/work");
     await user.click(within(rowOf("Projects folder")).getByRole("button", { name: "Change…" }));
     await waitFor(() => expect(rowOf("Projects folder").textContent).toContain("~/dev/work"));
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    const sheet = screen.getByRole("dialog", { name: "Get “lyra”?" });
-    expect(sheet.textContent).toContain("Plyloft will download it into ~/dev/work/lyra.");
+    const sheet = screen.getByRole("dialog", { name: "Get “lark”?" });
+    expect(sheet.textContent).toContain("Plyloft will download it into ~/dev/work/lark.");
     expect(folderWrites()).toEqual([]);
     await user.click(within(sheet).getByRole("button", { name: "Get it" }));
     await waitFor(() => expect(tauri().callsOf("project_clone")).toHaveLength(1));
     // F2 round 2: the clone goes into the folder made for it; the setting
     // waits for the clone to land.
-    expect(tauri().callsOf("project_clone")[0].args).toMatchObject({ repo: "me/lyra", destParent: "/Users/me/dev/work" });
+    expect(tauri().callsOf("project_clone")[0].args).toMatchObject({ repo: "me/lark", destParent: "/Users/me/dev/work" });
     const order = tauri().calls.map((c) => c.cmd);
     expect(order.indexOf("projects_folder_create")).toBeLessThan(order.indexOf("project_clone"));
     expect(folderWrites()).toEqual([]);
-    emit({ runId: "run-c", phase: "done", outcome: "succeeded", exitCode: 0, clone: cloneDone({ path: "/Users/me/dev/work/lyra" }) });
+    emit({ runId: "run-c", phase: "done", outcome: "succeeded", exitCode: 0, clone: cloneDone({ path: "/Users/me/dev/work/lark" }) });
     await waitFor(() => expect(useSettings.getState().settings.projects?.folder).toBe("~/dev/work"));
   });
 
   it("From GitHub: a download that fails or is stopped saves nothing", async () => {
     const { user } = await openStep({ github: status([acct("me", true)]), repos: [repo({})] });
-    tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lyra" });
+    tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lark" });
     await chooseWay(user, /From GitHub/);
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Get “lyra”?" })).getByRole("button", { name: "Get it" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
     await waitFor(() => expect(tauri().callsOf("project_clone")).toHaveLength(1));
     expect(tauri().callsOf("project_clone")[0].args).toMatchObject({ destParent: null });
     emit({
@@ -610,14 +610,14 @@ describe("Setup step 8a, a folder on this Mac", () => {
   });
 
   it("a Git project on a branch → Add to Plyloft → workspace_create, Setup's active workspace, step done", async () => {
-    const { user } = await openStep({ inspect: { "/Users/me/code/lyra": insp({}) } });
+    const { user } = await openStep({ inspect: { "/Users/me/code/lark": insp({}) } });
     await chooseWay(user, /A folder on this Mac/);
-    picked("/Users/me/code/lyra");
+    picked("/Users/me/code/lark");
     await user.click(await footerButton("Choose a folder"));
-    await waitFor(() => expect(content().textContent).toContain("“lyra” is a Git project on branch main."));
+    await waitFor(() => expect(content().textContent).toContain("“lark” is a Git project on branch main."));
     await user.click(await footerButton("Add to Plyloft"));
-    await waitFor(() => expect(content().textContent).toContain("“lyra” is in Plyloft."));
-    expect(tauri().callsOf("workspace_create")[0].args).toEqual({ cwd: "/Users/me/code/lyra", name: "lyra" });
+    await waitFor(() => expect(content().textContent).toContain("“lark” is in Plyloft."));
+    expect(tauri().callsOf("workspace_create")[0].args).toEqual({ cwd: "/Users/me/code/lark", name: "lark" });
     expect(useWorkspaces.getState().activeId).toBe("new-1");
     expect(tauri().callsOf("workspace_set_github_account")).toHaveLength(0);
     await waitFor(() =>
@@ -630,19 +630,19 @@ describe("Setup step 8a, a folder on this Mac", () => {
   it("1.175.0 F3: no origin, GitHub connected — Also keep a private copy on GitHub, off; ticked, Add asks first", async () => {
     const { user } = await openStep({
       github: status([acct("octocat", true)]),
-      inspect: { "/Users/me/code/lyra": insp({ hasOrigin: false, githubName: "lyra" }) },
+      inspect: { "/Users/me/code/lark": insp({ hasOrigin: false, githubName: "lark" }) },
     });
     await chooseWay(user, /A folder on this Mac/);
-    picked("/Users/me/code/lyra");
+    picked("/Users/me/code/lark");
     await user.click(await footerButton("Choose a folder"));
     const tick = await within(content()).findByRole("checkbox", { name: /Also keep a private copy on GitHub/ });
     expect((tick as HTMLInputElement).checked).toBe(false);
     expect(content().textContent).toContain(
-      "This project is only on this Mac. Creates the private repository octocat/lyra and sends it main, so cards ship as pull requests.",
+      "This project is only on this Mac. Creates the private repository octocat/lark and sends it main, so cards ship as pull requests.",
     );
     await user.click(tick);
     await user.click(await footerButton("Add to Plyloft"));
-    const sheet = await screen.findByRole("dialog", { name: "Add “lyra” and put it on GitHub?" });
+    const sheet = await screen.findByRole("dialog", { name: "Add “lark” and put it on GitHub?" });
     await waitFor(() => expect(document.activeElement).toBe(within(sheet).getByRole("button", { name: "Cancel" })));
     expect(tauri().callsOf("workspace_create")).toHaveLength(0);
     await user.click(within(sheet).getByRole("button", { name: "Add and put it on GitHub" }));
@@ -651,8 +651,8 @@ describe("Setup step 8a, a folder on this Mac", () => {
     await waitFor(() =>
       expect(usePutOnGithub.getState().asked).toEqual({
         workspaceId: "new-1",
-        project: "lyra",
-        start: { login: "octocat", name: "lyra" },
+        project: "lark",
+        start: { login: "octocat", name: "lark" },
       }),
     );
     act(() => usePutOnGithub.setState({ asked: null }));
@@ -661,10 +661,10 @@ describe("Setup step 8a, a folder on this Mac", () => {
   it("1.175.0 F3: unticked, Add adds it as before — nothing asked of GitHub", async () => {
     const { user } = await openStep({
       github: status([acct("octocat", true)]),
-      inspect: { "/Users/me/code/lyra": insp({ hasOrigin: false, githubName: "lyra" }) },
+      inspect: { "/Users/me/code/lark": insp({ hasOrigin: false, githubName: "lark" }) },
     });
     await chooseWay(user, /A folder on this Mac/);
-    picked("/Users/me/code/lyra");
+    picked("/Users/me/code/lark");
     await user.click(await footerButton("Choose a folder"));
     await within(content()).findByRole("checkbox", { name: /Also keep a private copy on GitHub/ });
     await user.click(await footerButton("Add to Plyloft"));
@@ -675,28 +675,28 @@ describe("Setup step 8a, a folder on this Mac", () => {
   it("1.175.0 F3: GitHub not connected — no tick, says where to put it on GitHub later", async () => {
     const { user } = await openStep({
       inspect: {
-        "/Users/me/code/lyra": insp({ hasOrigin: false, githubName: "lyra" }),
+        "/Users/me/code/lark": insp({ hasOrigin: false, githubName: "lark" }),
       },
     });
     await chooseWay(user, /A folder on this Mac/);
-    picked("/Users/me/code/lyra");
+    picked("/Users/me/code/lark");
     await user.click(await footerButton("Choose a folder"));
     await waitFor(() => expect(content().textContent).toContain("connect GitHub in Settings › Setup and account › Setup"));
     expect(within(content()).queryByRole("checkbox", { name: /private copy on GitHub/ })).toBeNull();
   });
 
   it("already in Plyloft → Open it makes it Setup's active workspace, nothing registered", async () => {
-    const existing = ws("w9", "lyra", "/Users/me/code/lyra");
+    const existing = ws("w9", "lark", "/Users/me/code/lark");
     const { user } = await openStep({
       workspaces: [ws("w1", "atlas", "/a"), existing],
       inspect: {
-        "/Users/me/code/lyra": insp({ outcome: "already-in-ply", existingWorkspace: { id: "w9", name: "lyra", cwd: "/Users/me/code/lyra" } }),
+        "/Users/me/code/lark": insp({ outcome: "already-in-ply", existingWorkspace: { id: "w9", name: "lark", cwd: "/Users/me/code/lark" } }),
       },
     });
     await chooseWay(user, /A folder on this Mac/);
-    picked("/Users/me/code/lyra");
+    picked("/Users/me/code/lark");
     await user.click(await footerButton("Choose a folder"));
-    await waitFor(() => expect(content().textContent).toContain("“lyra” is already in Plyloft."));
+    await waitFor(() => expect(content().textContent).toContain("“lark” is already in Plyloft."));
     await user.click(await footerButton("Open it"));
     await waitFor(() => expect(useWorkspaces.getState().activeId).toBe("w9"));
     expect(tauri().callsOf("workspace_create")).toHaveLength(0);
@@ -712,16 +712,16 @@ describe("Setup step 8a, a folder on this Mac", () => {
       largeFiles: [{ path: "media/intro.mov", bytes: 80 * 1024 * 1024 }],
       secrets: [{ path: "deploy.pem", bytes: 20 }],
     });
-    const { user } = await openStep({ inspect: { "/Users/me/code/lyra": folder } });
+    const { user } = await openStep({ inspect: { "/Users/me/code/lark": folder } });
     await chooseWay(user, /A folder on this Mac/);
-    picked("/Users/me/code/lyra");
+    picked("/Users/me/code/lark");
     await user.click(await footerButton("Choose a folder"));
-    await waitFor(() => expect(content().textContent).toContain("Make “lyra” a Git project?"));
+    await waitFor(() => expect(content().textContent).toContain("Make “lark” a Git project?"));
     expect(content().textContent).toContain(
       "Plyloft will start Git here and save everything in the folder as the first version. Nothing is uploaded.",
     );
     await user.click(await footerButton("Start Git and add"));
-    const sheet = screen.getByRole("dialog", { name: "Make “lyra” a Git project?" });
+    const sheet = screen.getByRole("dialog", { name: "Make “lark” a Git project?" });
     expect(sheet.textContent).toContain(
       "1 240 files, 18 MB. Plyloft adds a .gitignore that leaves out node_modules, build output and .env files.",
     );
@@ -733,7 +733,7 @@ describe("Setup step 8a, a folder on this Mac", () => {
     expect(sheet.textContent).toContain('git commit -m "chore: first commit"');
     await waitFor(() => expect(sheet.textContent).toContain("/media/intro.mov"));
     expect(tauri().callsOf("project_ignore_plan")[0].args).toEqual({
-      path: "/Users/me/code/lyra",
+      path: "/Users/me/code/lark",
       secrets: ["deploy.pem"],
       leaveOut: ["media/intro.mov", "deploy.pem"],
     });
@@ -746,10 +746,10 @@ describe("Setup step 8a, a folder on this Mac", () => {
     await user.click(within(sheet).getByRole("button", { name: "Start Git and add" }));
     await waitFor(() => expect(tauri().callsOf("project_init")).toHaveLength(1));
     expect(tauri().callsOf("project_init")[0].args).toEqual({
-      path: "/Users/me/code/lyra",
+      path: "/Users/me/code/lark",
       choices: { leaveOut: ["media/intro.mov"], acceptIncomplete: false },
     });
-    await waitFor(() => expect(tauri().callsOf("workspace_create")[0].args).toEqual({ cwd: "/Users/me/code/lyra", name: "lyra" }));
+    await waitFor(() => expect(tauri().callsOf("workspace_create")[0].args).toEqual({ cwd: "/Users/me/code/lark", name: "lark" }));
   });
 
   it("huge and counted only in part: the warning, what will be saved, and Save it anyway before it can go", async () => {
@@ -761,13 +761,13 @@ describe("Setup step 8a, a folder on this Mac", () => {
       toSave: { files: 50000, bytes: 3 * 1024 ** 3, complete: false, huge: true, topLevel: [{ name: "assets", isDir: true, files: 48000, bytes: 3 * 1024 ** 3 }] },
       scanWarning: warn,
     });
-    const { user } = await openStep({ inspect: { "/Users/me/code/lyra": folder } });
+    const { user } = await openStep({ inspect: { "/Users/me/code/lark": folder } });
     await chooseWay(user, /A folder on this Mac/);
-    picked("/Users/me/code/lyra");
+    picked("/Users/me/code/lark");
     await user.click(await footerButton("Choose a folder"));
-    await waitFor(() => expect(content().textContent).toContain("“lyra” has no saved version yet."));
+    await waitFor(() => expect(content().textContent).toContain("“lark” has no saved version yet."));
     await user.click(await footerButton("Save and add"));
-    const sheet = screen.getByRole("dialog", { name: "Save “lyra”'s first version?" });
+    const sheet = screen.getByRole("dialog", { name: "Save “lark”'s first version?" });
     expect(sheet.textContent).toContain("That's a lot to save in one go. Check the list of what's left out before continuing.");
     expect(sheet.textContent).toContain(warn);
     expect(sheet.textContent).not.toContain("git init -b main");
@@ -788,11 +788,11 @@ describe("Setup step 8a, a folder on this Mac", () => {
       branches: ["feature", "main", "master"],
       suggestedBranch: "main",
     });
-    const { user } = await openStep({ inspect: { "/Users/me/code/lyra": folder } });
+    const { user } = await openStep({ inspect: { "/Users/me/code/lark": folder } });
     await chooseWay(user, /A folder on this Mac/);
-    picked("/Users/me/code/lyra");
+    picked("/Users/me/code/lark");
     await user.click(await footerButton("Choose a folder"));
-    await waitFor(() => expect(content().textContent).toContain("“lyra” isn't on a branch right now."));
+    await waitFor(() => expect(content().textContent).toContain("“lark” isn't on a branch right now."));
     expect(content().textContent).toContain("Cards start from a branch and are merged back into it. Which one?");
     const select = within(content()).getByRole("combobox", { name: "Cards start from" }) as HTMLSelectElement;
     expect(select.value).toBe("main");
@@ -842,9 +842,9 @@ describe("Setup step 8a, a folder on this Mac", () => {
 
   it("no git identity: the first commit waits, with Go to Git and your name", async () => {
     const folder = insp({ outcome: "not-a-repo", git: { kind: "not-repo" }, toSave: summary, needsIdentity: true, identityReady: false });
-    const { user } = await openStep({ inspect: { "/Users/me/code/lyra": folder } });
+    const { user } = await openStep({ inspect: { "/Users/me/code/lark": folder } });
     await chooseWay(user, /A folder on this Mac/);
-    picked("/Users/me/code/lyra");
+    picked("/Users/me/code/lark");
     await user.click(await footerButton("Choose a folder"));
     await waitFor(() => expect(content().textContent).toContain("Git needs your name and email"));
     expect(((await footerButton("Start Git and add")) as HTMLButtonElement).disabled).toBe(true);
@@ -854,13 +854,13 @@ describe("Setup step 8a, a folder on this Mac", () => {
 
   // 1.171.0 D3 (FR-5): changes not saved in Git are asked about first.
   it("changes not saved in Git: Leave my changes in the folder (the default) adds it as it is and says so; the account is asked", async () => {
-    const folder = insp({ uncommittedChanges: true, uncommittedFiles: 12, githubOrigin: "work/lyra", sharedDefinition: true });
+    const folder = insp({ uncommittedChanges: true, uncommittedFiles: 12, githubOrigin: "work/lark", sharedDefinition: true });
     const { user } = await openStep({
       github: status([acct("me", true), acct("work")]),
-      inspect: { "/Users/me/code/lyra": folder },
+      inspect: { "/Users/me/code/lark": folder },
     });
     await chooseWay(user, /A folder on this Mac/);
-    picked("/Users/me/code/lyra");
+    picked("/Users/me/code/lark");
     await user.click(await footerButton("Choose a folder"));
     await waitFor(() =>
       expect(content().textContent).toContain(
@@ -901,18 +901,18 @@ describe("Setup step 8a, a folder on this Mac", () => {
       workFiles: ["math.js", "todo.md", "src/a.js"],
     };
     const { user } = await openStep({
-      inspect: { "/Users/me/code/lyra": folder },
-      inspectWork: { "/Users/me/code/lyra": work },
+      inspect: { "/Users/me/code/lark": folder },
+      inspectWork: { "/Users/me/code/lark": work },
     });
     await chooseWay(user, /A folder on this Mac/);
-    picked("/Users/me/code/lyra");
+    picked("/Users/me/code/lark");
     await user.click(await footerButton("Choose a folder"));
     await waitFor(() => expect(content().textContent).toContain("aren't saved in Git yet (3 files or folders)"));
     expect(content().textContent).toContain("One commit in this folder only. Nothing is uploaded.");
     await user.click(within(content()).getByRole("radio", { name: /Save them as a commit on my-work first/ }));
     // Cancel: nothing is written.
     await user.click(await footerButton("Save and add"));
-    let sheet = await screen.findByRole("dialog", { name: "Save your current work in “lyra”?" });
+    let sheet = await screen.findByRole("dialog", { name: "Save your current work in “lark”?" });
     expect(within(sheet).getByText(/one commit on my-work, in this folder only/)).toBeTruthy();
     // A likely secret and a package folder start left out; only lines for
     // them are added, never the first commit's defaults.
@@ -929,13 +929,13 @@ describe("Setup step 8a, a folder on this Mac", () => {
     expect(tauri().callsOf("workspace_create")).toHaveLength(0);
     // The sheet's own Save and add: one save, the secret left out, then added.
     await user.click(await footerButton("Save and add"));
-    sheet = await screen.findByRole("dialog", { name: "Save your current work in “lyra”?" });
+    sheet = await screen.findByRole("dialog", { name: "Save your current work in “lark”?" });
     const go = within(sheet).getByRole("button", { name: "Save and add" });
     await waitFor(() => expect((go as HTMLButtonElement).disabled).toBe(false));
     await user.click(go);
     await waitFor(() => expect(tauri().callsOf("project_save_work")).toHaveLength(1));
     expect(tauri().callsOf("project_save_work")[0].args).toEqual({
-      path: "/Users/me/code/lyra",
+      path: "/Users/me/code/lark",
       choices: { leaveOut: [".env", "node_modules/"], acceptIncomplete: false },
     });
     expect(tauri().callsOf("project_init")).toHaveLength(0);
@@ -948,9 +948,9 @@ describe("Setup step 8a, a folder on this Mac", () => {
       uncommittedFiles: 2,
       workBlocked: "Git is in the middle of combining changes in this folder, so Plyloft won't save them now. Finish that first, or start from the last saved version.",
     });
-    const { user } = await openStep({ inspect: { "/Users/me/code/lyra": folder } });
+    const { user } = await openStep({ inspect: { "/Users/me/code/lark": folder } });
     await chooseWay(user, /A folder on this Mac/);
-    picked("/Users/me/code/lyra");
+    picked("/Users/me/code/lark");
     await user.click(await footerButton("Choose a folder"));
     await waitFor(() => expect(content().textContent).toContain("in the middle of combining changes"));
     expect(within(content()).queryByRole("radio", { name: /Save them as a commit/ })).toBeNull();
@@ -962,17 +962,17 @@ describe("Setup step 8a, a folder on this Mac", () => {
   it("a save its project's check refused says so in plain words, Git's output under Details", async () => {
     const folder = insp({ uncommittedChanges: true, uncommittedFiles: 1 });
     const { user } = await openStep({
-      inspect: { "/Users/me/code/lyra": folder },
-      inspectWork: { "/Users/me/code/lyra": { ...folder, toSave: { ...summary, files: 1, bytes: 1024 } } },
+      inspect: { "/Users/me/code/lark": folder },
+      inspectWork: { "/Users/me/code/lark": { ...folder, toSave: { ...summary, files: 1, bytes: 1024 } } },
       saveWorkFails:
         "Your project's check before saving refused it, so nothing was saved. A check that tidies files may have changed some of them.\n\nlint: 3 problems",
     });
     await chooseWay(user, /A folder on this Mac/);
-    picked("/Users/me/code/lyra");
+    picked("/Users/me/code/lark");
     await user.click(await footerButton("Choose a folder"));
     await user.click(await waitFor(() => within(content()).getByRole("radio", { name: /Save them as a commit on main first/ })));
     await user.click(await footerButton("Save and add"));
-    const sheet = await screen.findByRole("dialog", { name: "Save your current work in “lyra”?" });
+    const sheet = await screen.findByRole("dialog", { name: "Save your current work in “lark”?" });
     const go = within(sheet).getByRole("button", { name: "Save and add" });
     await waitFor(() => expect((go as HTMLButtonElement).disabled).toBe(false));
     await user.click(go);
@@ -983,18 +983,18 @@ describe("Setup step 8a, a folder on this Mac", () => {
   });
 
   it("a first commit in a folder with a github.com origin asks the account too, and stores it", async () => {
-    const folder = insp({ outcome: "no-commits", git: { kind: "unborn", branch: "main" }, branches: [], toSave: summary, githubOrigin: "work/lyra" });
+    const folder = insp({ outcome: "no-commits", git: { kind: "unborn", branch: "main" }, branches: [], toSave: summary, githubOrigin: "work/lark" });
     const { user } = await openStep({
       github: status([acct("me", true), acct("work")]),
-      inspect: { "/Users/me/code/lyra": folder },
+      inspect: { "/Users/me/code/lark": folder },
     });
     await chooseWay(user, /A folder on this Mac/);
-    picked("/Users/me/code/lyra");
+    picked("/Users/me/code/lark");
     await user.click(await footerButton("Choose a folder"));
-    await waitFor(() => expect(content().textContent).toContain("“lyra” has no saved version yet."));
+    await waitFor(() => expect(content().textContent).toContain("“lark” has no saved version yet."));
     await user.selectOptions(within(content()).getByRole("combobox", { name: "GitHub account" }), "work");
     await user.click(await footerButton("Save and add"));
-    const sheet = screen.getByRole("dialog", { name: "Save “lyra”'s first version?" });
+    const sheet = screen.getByRole("dialog", { name: "Save “lark”'s first version?" });
     const go = within(sheet).getByRole("button", { name: "Save and add" });
     await waitFor(() => expect((go as HTMLButtonElement).disabled).toBe(false));
     await user.click(go);
@@ -1004,10 +1004,10 @@ describe("Setup step 8a, a folder on this Mac", () => {
   it("one GitHub account: the account isn't asked", async () => {
     const { user } = await openStep({
       github: status([acct("me", true)]),
-      inspect: { "/Users/me/code/lyra": insp({ githubOrigin: "me/lyra" }) },
+      inspect: { "/Users/me/code/lark": insp({ githubOrigin: "me/lark" }) },
     });
     await chooseWay(user, /A folder on this Mac/);
-    picked("/Users/me/code/lyra");
+    picked("/Users/me/code/lark");
     await user.click(await footerButton("Choose a folder"));
     await waitFor(() => expect(content().textContent).toContain("is a Git project"));
     expect(within(content()).queryByRole("combobox", { name: "GitHub account" })).toBeNull();
@@ -1058,40 +1058,40 @@ describe("Setup step 8b, from GitHub", () => {
     expect(content().textContent).toContain("me/r12");
   });
 
-  it("Get “lyra”? → the clone in the guided terminal → done: registered with its account", async () => {
+  it("Get “lark”? → the clone in the guided terminal → done: registered with its account", async () => {
     const { user } = await openStep({
       github: several,
       repos: [repo({ diskUsageKb: Math.round(2.4 * 1024 * 1024) })],
     });
     tauri().fixture("project_clone", () => {
       tauri().emit("setup://progress", { runId: "run-c", actionId: "project.clone", ptyId: "pty-c", phase: "running", outcome: null, exitCode: null, reprobed: false, tail: [] });
-      return { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lyra" };
+      return { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lark" };
     });
     await chooseWay(user, /From GitHub/);
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    const sheet = screen.getByRole("dialog", { name: "Get “lyra”?" });
-    expect(sheet.textContent).toContain("Plyloft will download it into ~/Projects/lyra.");
+    const sheet = screen.getByRole("dialog", { name: "Get “lark”?" });
+    expect(sheet.textContent).toContain("Plyloft will download it into ~/Projects/lark.");
     expect(sheet.textContent).toContain("It's 2.4 GB, so this may take a while.");
-    expect(sheet.textContent).toContain("gh repo clone me/lyra ~/Projects/lyra -- --progress");
+    expect(sheet.textContent).toContain("gh repo clone me/lark ~/Projects/lark -- --progress");
     await user.click(within(sheet).getByRole("button", { name: "Get it" }));
     await waitFor(() => expect(tauri().callsOf("project_clone")).toHaveLength(1));
-    expect(tauri().callsOf("project_clone")[0].args).toMatchObject({ repo: "me/lyra", account: "me", destParent: null });
+    expect(tauri().callsOf("project_clone")[0].args).toMatchObject({ repo: "me/lark", account: "me", destParent: null });
     expect(await screen.findByText("Downloading from GitHub… You can cancel at any time.")).toBeTruthy();
     expect(((await footerButton("Add to Plyloft")) as HTMLButtonElement).disabled).toBe(true);
     emit({ runId: "run-c", phase: "done", outcome: "succeeded", exitCode: 0, clone: cloneDone({}) });
     await waitFor(() => expect(tauri().callsOf("workspace_create")).toHaveLength(1));
-    expect(tauri().callsOf("workspace_create")[0].args).toEqual({ cwd: "/Users/me/Projects/lyra", name: "lyra" });
+    expect(tauri().callsOf("workspace_create")[0].args).toEqual({ cwd: "/Users/me/Projects/lark", name: "lark" });
     await waitFor(() => expect(tauri().callsOf("workspace_set_github_account")[0]?.args).toEqual({ id: "new-1", login: "me" }));
     expect(useWorkspaces.getState().activeId).toBe("new-1");
-    await waitFor(() => expect(content().textContent).toContain("“lyra” is in Plyloft."));
+    await waitFor(() => expect(content().textContent).toContain("“lark” is in Plyloft."));
   });
 
   it("while the clone runs the way can't change", async () => {
     const { user } = await openStep({ github: status([acct("me", true)]), repos: [repo({})] });
-    tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lyra" });
+    tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lark" });
     await chooseWay(user, /From GitHub/);
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Get “lyra”?" })).getByRole("button", { name: "Get it" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
     await waitFor(() =>
       expect((within(content()).getByRole("radio", { name: /A new, empty project/ }) as HTMLInputElement).disabled).toBe(true),
     );
@@ -1106,18 +1106,18 @@ describe("Setup step 8b, from GitHub", () => {
     const { user } = await openStep({ github: status([acct("me", true)]), repos: [repo({})] });
     tauri().fixture("project_clone", ({ destParent }: Record<string, unknown>) =>
       destParent
-        ? { kind: "started", run: CLONE_RUN, path: "/Volumes/Work/lyra" }
-        : { kind: "destination-exists", path: "/Users/me/Projects/lyra", name: "lyra", words: "There's already a folder called “lyra” in Projects." },
+        ? { kind: "started", run: CLONE_RUN, path: "/Volumes/Work/lark" }
+        : { kind: "destination-exists", path: "/Users/me/Projects/lark", name: "lark", words: "There's already a folder called “lark” in Projects." },
     );
     await chooseWay(user, /From GitHub/);
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Get “lyra”?" })).getByRole("button", { name: "Get it" }));
-    await waitFor(() => expect(content().textContent).toContain("There's already a folder called “lyra” in Projects."));
+    await user.click(within(screen.getByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
+    await waitFor(() => expect(content().textContent).toContain("There's already a folder called “lark” in Projects."));
     picked("/Volumes/Work");
     await user.click(within(content()).getByRole("button", { name: "Put it somewhere else" }));
-    const sheet = await screen.findByRole("dialog", { name: "Get “lyra”?" });
-    expect(sheet.textContent).toContain("Plyloft will download it into /Volumes/Work/lyra.");
-    expect(sheet.textContent).toContain("gh repo clone me/lyra /Volumes/Work/lyra -- --progress");
+    const sheet = await screen.findByRole("dialog", { name: "Get “lark”?" });
+    expect(sheet.textContent).toContain("Plyloft will download it into /Volumes/Work/lark.");
+    expect(sheet.textContent).toContain("gh repo clone me/lark /Volumes/Work/lark -- --progress");
     await user.click(within(sheet).getByRole("button", { name: "Get it" }));
     await waitFor(() => expect(tauri().callsOf("project_clone")).toHaveLength(2));
     expect(tauri().callsOf("project_clone")[1].args).toMatchObject({ destParent: "/Volumes/Work" });
@@ -1128,8 +1128,8 @@ describe("Setup step 8b, from GitHub", () => {
       clone: cloneDone({ cloned: false, failure: { kind: "offline", words: "The download stopped. Nothing was added to Plyloft.", ssoOrg: null } }),
     });
     await user.click(await within(content()).findByRole("button", { name: "Try again" }));
-    const again = await screen.findByRole("dialog", { name: "Get “lyra”?" });
-    expect(again.textContent).toContain("Plyloft will download it into /Volumes/Work/lyra.");
+    const again = await screen.findByRole("dialog", { name: "Get “lark”?" });
+    expect(again.textContent).toContain("Plyloft will download it into /Volumes/Work/lark.");
     await user.click(within(again).getByRole("button", { name: "Get it" }));
     await waitFor(() => expect(tauri().callsOf("project_clone")).toHaveLength(3));
     expect(tauri().callsOf("project_clone")[2].args).toMatchObject({ destParent: "/Volumes/Work" });
@@ -1137,10 +1137,10 @@ describe("Setup step 8b, from GitHub", () => {
 
   it("Cancel stops the clone; nothing is added", async () => {
     const { user } = await openStep({ github: status([acct("me", true)]), repos: [repo({})] });
-    tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lyra" });
+    tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lark" });
     await chooseWay(user, /From GitHub/);
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Get “lyra”?" })).getByRole("button", { name: "Get it" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
     await user.click(await within(content()).findByRole("button", { name: "Cancel" }));
     expect(tauri().callsOf("setup_stop")[0].args).toEqual({ runId: "run-c" });
     emit({
@@ -1157,38 +1157,38 @@ describe("Setup step 8b, from GitHub", () => {
     const { user } = await openStep({
       github: status([acct("me", true)]),
       repos: [repo({})],
-      inspect: { "/Users/me/Projects/lyra": insp({ path: "/Users/me/Projects/lyra" }) },
+      inspect: { "/Users/me/Projects/lark": insp({ path: "/Users/me/Projects/lark" }) },
     });
     tauri().fixture("project_clone", {
       kind: "destination-exists",
-      path: "/Users/me/Projects/lyra",
-      name: "lyra",
-      words: "There's already a folder called “lyra” in Projects.",
+      path: "/Users/me/Projects/lark",
+      name: "lark",
+      words: "There's already a folder called “lark” in Projects.",
     });
     await chooseWay(user, /From GitHub/);
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Get “lyra”?" })).getByRole("button", { name: "Get it" }));
-    await waitFor(() => expect(content().textContent).toContain("There's already a folder called “lyra” in Projects."));
+    await user.click(within(screen.getByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
+    await waitFor(() => expect(content().textContent).toContain("There's already a folder called “lark” in Projects."));
     await user.click(within(content()).getByRole("button", { name: "Add that folder instead" }));
-    await waitFor(() => expect(content().textContent).toContain("“lyra” is a Git project on branch main."));
-    expect(tauri().callsOf("project_inspect").some((c) => c.args.path === "/Users/me/Projects/lyra")).toBe(true);
+    await waitFor(() => expect(content().textContent).toContain("“lark” is a Git project on branch main."));
+    expect(tauri().callsOf("project_inspect").some((c) => c.args.path === "/Users/me/Projects/lark")).toBe(true);
   });
 
   it("already in Plyloft elsewhere → Open it", async () => {
     const { user } = await openStep({
       github: status([acct("me", true)]),
       repos: [repo({})],
-      workspaces: [ws("w5", "lyra", "/Users/me/work/lyra")],
+      workspaces: [ws("w5", "lark", "/Users/me/work/lark")],
     });
     tauri().fixture("project_clone", {
       kind: "already-in-ply",
-      workspace: { id: "w5", name: "lyra", cwd: "/Users/me/work/lyra" },
-      words: "lyra is already in Plyloft, at ~/work/lyra.",
+      workspace: { id: "w5", name: "lark", cwd: "/Users/me/work/lark" },
+      words: "lark is already in Plyloft, at ~/work/lark.",
     });
     await chooseWay(user, /From GitHub/);
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Get “lyra”?" })).getByRole("button", { name: "Get it" }));
-    await waitFor(() => expect(content().textContent).toContain("lyra is already in Plyloft, at ~/work/lyra."));
+    await user.click(within(screen.getByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
+    await waitFor(() => expect(content().textContent).toContain("lark is already in Plyloft, at ~/work/lark."));
     await user.click(await footerButton("Open it"));
     await waitFor(() => expect(last(tauri().callsOf("workspace_set_active"))?.args).toEqual({ id: "w5" }));
     expect(tauri().callsOf("workspace_create")).toHaveLength(0);
@@ -1196,33 +1196,33 @@ describe("Setup step 8b, from GitHub", () => {
 
   it("empty on GitHub → Make the first commit (sheet with Details) or Keep it empty", async () => {
     const { user } = await openStep({ github: status([acct("me", true)]), repos: [repo({ isEmpty: true, diskUsageKb: 0 })] });
-    tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lyra" });
+    tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lark" });
     await chooseWay(user, /From GitHub/);
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    const sheet = screen.getByRole("dialog", { name: "Get “lyra”?" });
+    const sheet = screen.getByRole("dialog", { name: "Get “lark”?" });
     expect(sheet.textContent).toContain("It's empty on GitHub.");
     await user.click(within(sheet).getByRole("button", { name: "Get it" }));
     await waitFor(() => expect(tauri().callsOf("project_clone")).toHaveLength(1));
     emit({ runId: "run-c", phase: "done", outcome: "succeeded", exitCode: 0, clone: cloneDone({ empty: true }) });
-    await waitFor(() => expect(content().textContent).toContain("“lyra” is empty on GitHub."));
+    await waitFor(() => expect(content().textContent).toContain("“lark” is empty on GitHub."));
     expect(content().textContent).toContain(
       "Plyloft will add a README and save it as the first commit, then send it to GitHub so both have the same start.",
     );
     expect(tauri().callsOf("workspace_create")).toHaveLength(0);
     await user.click(await footerButton("Make the first commit"));
-    const push = screen.getByRole("dialog", { name: "Make “lyra”'s first commit?" });
+    const push = screen.getByRole("dialog", { name: "Make “lark”'s first commit?" });
     expect(push.textContent).toContain("git push -u origin main");
     await user.click(within(push).getByRole("button", { name: "Make the first commit" }));
-    await waitFor(() => expect(tauri().callsOf("project_first_commit_push")[0]?.args).toEqual({ path: "/Users/me/Projects/lyra", account: null }));
+    await waitFor(() => expect(tauri().callsOf("project_first_commit_push")[0]?.args).toEqual({ path: "/Users/me/Projects/lark", account: null }));
     await waitFor(() => expect(tauri().callsOf("workspace_create")).toHaveLength(1));
   });
 
   it("empty → Keep it empty registers it without a commit", async () => {
     const { user } = await openStep({ github: status([acct("me", true)]), repos: [repo({ isEmpty: true })] });
-    tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lyra" });
+    tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lark" });
     await chooseWay(user, /From GitHub/);
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Get “lyra”?" })).getByRole("button", { name: "Get it" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
     await waitFor(() => expect(tauri().callsOf("project_clone")).toHaveLength(1));
     emit({ runId: "run-c", phase: "done", outcome: "succeeded", exitCode: 0, clone: cloneDone({ empty: true }) });
     await user.click(await within(content()).findByRole("button", { name: "Keep it empty" }));
@@ -1234,45 +1234,45 @@ describe("Setup step 8b, from GitHub", () => {
     const failed = cloneDone({
       cloned: false,
       removedPartial: true,
-      failure: { kind: "auth", words: "GitHub didn't let this account download lyra.", ssoOrg: null },
+      failure: { kind: "auth", words: "GitHub didn't let this account download lark.", ssoOrg: null },
     });
     const { user } = await openStep({ github: status([acct("me", true)]), repos: [repo({})] });
-    tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lyra" });
+    tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lark" });
     await chooseWay(user, /From GitHub/);
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Get “lyra”?" })).getByRole("button", { name: "Get it" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
     await waitFor(() => expect(tauri().callsOf("project_clone")).toHaveLength(1));
     emit({ runId: "run-c", phase: "done", outcome: "failed", exitCode: 1, clone: failed });
-    await waitFor(() => expect(content().textContent).toContain("GitHub didn't let this account download lyra."));
+    await waitFor(() => expect(content().textContent).toContain("GitHub didn't let this account download lark."));
     await user.click(within(content()).getByRole("button", { name: "Fix sign-in" }));
     await waitFor(() => expect(stepTitle()).toBe("Connect GitHub for your projects"));
   });
 
   it("auth failure with several accounts says to try another one", async () => {
     const { user } = await openStep({ github: several, repos: [repo({})] });
-    tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lyra" });
+    tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lark" });
     await chooseWay(user, /From GitHub/);
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Get “lyra”?" })).getByRole("button", { name: "Get it" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
     await waitFor(() => expect(tauri().callsOf("project_clone")).toHaveLength(1));
     emit({
       runId: "run-c",
       phase: "done",
       outcome: "failed",
-      clone: cloneDone({ cloned: false, failure: { kind: "auth", words: "GitHub didn't let this account download lyra.", ssoOrg: null } }),
+      clone: cloneDone({ cloned: false, failure: { kind: "auth", words: "GitHub didn't let this account download lark.", ssoOrg: null } }),
     });
     await waitFor(() =>
-      expect(content().textContent).toContain("GitHub didn't let this account download lyra. Try with another account."),
+      expect(content().textContent).toContain("GitHub didn't let this account download lark. Try with another account."),
     );
     expect(within(content()).queryByRole("button", { name: "Fix sign-in" })).toBeNull();
   });
 
   it("leaving the step while the clone runs asks first: Stop the download?", async () => {
     const { user } = await openStep({ github: status([acct("me", true)]), repos: [repo({})] });
-    tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lyra" });
+    tauri().fixture("project_clone", { kind: "started", run: CLONE_RUN, path: "/Users/me/Projects/lark" });
     await chooseWay(user, /From GitHub/);
     await user.click(await within(content()).findByRole("button", { name: "Get" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Get “lyra”?" })).getByRole("button", { name: "Get it" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Get “lark”?" })).getByRole("button", { name: "Get it" }));
     await waitFor(() => expect(tauri().callsOf("project_clone")).toHaveLength(1));
     await user.click(within(stepList()).getByRole("button", { name: /Ready/ }));
     const ask = screen.getByRole("dialog", { name: "Stop the download?" });
@@ -1422,7 +1422,7 @@ describe("Add a project, outside Setup", () => {
       sheet: true,
       workspaces: [ws("w1", "atlas", "/a")],
       github: status([acct("me", true)]),
-      inspect: { "/Users/me/code/lyra": insp({}) },
+      inspect: { "/Users/me/code/lark": insp({}) },
     });
     expect(sheet().textContent).toContain("A folder on this Mac, one from GitHub, or a new one.");
     expect(within(sheet()).getByRole("radio", { name: /A folder on this Mac/ })).toBeTruthy();
@@ -1431,18 +1431,18 @@ describe("Add a project, outside Setup", () => {
     // Nothing to open yet: no disabled "Open its Board" before a way.
     expect(within(sheet()).queryByRole("button", { name: "Open its Board" })).toBeNull();
     await user.click(within(sheet()).getByRole("radio", { name: /A folder on this Mac/ }));
-    picked("/Users/me/code/lyra");
+    picked("/Users/me/code/lark");
     await user.click(await sheetButton("Choose a folder"));
-    await waitFor(() => expect(sheet().textContent).toContain("“lyra” is a Git project on branch main."));
+    await waitFor(() => expect(sheet().textContent).toContain("“lark” is a Git project on branch main."));
     // Its plain build settings are read after (autoSetUp, best effort).
     tauri().allowUnhandled();
     await user.click(await sheetButton("Add to Plyloft"));
     // 1.174.0 C16 (NIW-6): no step after Add to Plyloft — the sheet closes
     // onto the Board, and a toast says it is in.
     await waitFor(() => expect(useAddProject.getState().open).toBe(false));
-    expect(tauri().callsOf("workspace_create")[0].args).toEqual({ cwd: "/Users/me/code/lyra", name: "lyra" });
+    expect(tauri().callsOf("workspace_create")[0].args).toEqual({ cwd: "/Users/me/code/lark", name: "lark" });
     expect(screen.queryByRole("button", { name: "Open its Board" })).toBeNull();
-    expect(useToasts.getState().recent.some((t) => t.title === "lyra is in Plyloft.")).toBe(true);
+    expect(useToasts.getState().recent.some((t) => t.title === "lark is in Plyloft.")).toBe(true);
     await waitFor(() => expect(useWorkspaces.getState().activeId).toBe("new-1"));
     await waitFor(() => expect(useUi.getState().centerMode["new-1"]).toBe("board"));
     // Its plain build settings are read for it (autoSetUp), as the old
@@ -1465,11 +1465,11 @@ describe("Add a project, outside Setup", () => {
         sheet: true,
         workspaces: [ws("w1", "atlas", "/a")],
         github: status([acct("me", true)]),
-        inspect: { "/Users/me/code/lyra": insp({}) },
+        inspect: { "/Users/me/code/lark": insp({}) },
       });
       tauri().allowUnhandled();
       await user.click(within(sheet()).getByRole("radio", { name: /A folder on this Mac/ }));
-      picked("/Users/me/code/lyra");
+      picked("/Users/me/code/lark");
       await user.click(await sheetButton("Choose a folder"));
       await user.click(await sheetButton("Add to Plyloft"));
       await waitFor(() => expect(useAddProject.getState().open).toBe(false));
@@ -1526,11 +1526,11 @@ describe("Add a project, outside Setup", () => {
       sheet: true,
       workspaces: [ws("w1", "atlas", "/a")],
       github: status([acct("me", true)]),
-      inspect: { "/Users/me/code/lyra": insp({ uncommittedChanges: true, uncommittedFiles: 2 }) },
+      inspect: { "/Users/me/code/lark": insp({ uncommittedChanges: true, uncommittedFiles: 2 }) },
     });
     tauri().allowUnhandled();
     await user.click(within(sheet()).getByRole("radio", { name: /A folder on this Mac/ }));
-    picked("/Users/me/code/lyra");
+    picked("/Users/me/code/lark");
     await user.click(await sheetButton("Choose a folder"));
     const leave = await waitFor(() => within(sheet()).getByRole("radio", { name: /Leave my changes in the folder/ }));
     expect(leave.getAttribute("aria-checked")).toBe("true");
@@ -1539,7 +1539,7 @@ describe("Add a project, outside Setup", () => {
     expect(tauri().callsOf("project_inspect_work")).toHaveLength(0);
     expect(tauri().callsOf("project_save_work")).toHaveLength(0);
     await waitFor(() => expect(useUi.getState().centerMode["new-1"]).toBe("board"));
-    const told = useToasts.getState().recent.find((t) => t.title === "lyra is in Plyloft.");
+    const told = useToasts.getState().recent.find((t) => t.title === "lark is in Plyloft.");
     expect(told?.body).toBe(
       "Cards start from the last saved version. The changes in 2 files or folders stay in the folder, and cards won't have them.",
     );
@@ -1553,7 +1553,7 @@ describe("Add a project, outside Setup", () => {
       sheet: true,
       workspaces: [ws("w1", "atlas", "/a")],
       github: status([acct("me", true)]),
-      inspect: { "/Users/me/code/lyra": insp({}) },
+      inspect: { "/Users/me/code/lark": insp({}) },
     });
     tauri().fixture("workspace_definition_get", null);
     tauri().fixture("project_local_origin", { hasOrigin: false, defaultBranch: null });
@@ -1572,7 +1572,7 @@ describe("Add a project, outside Setup", () => {
     tauri().allowUnhandled();
     expect(sheet().textContent).toContain("You already have 1 project in Plyloft.");
     await user.click(within(sheet()).getByRole("radio", { name: /A folder on this Mac/ }));
-    picked("/Users/me/code/lyra");
+    picked("/Users/me/code/lark");
     await user.click(await sheetButton("Choose a folder"));
     await user.click(await sheetButton("Add to Plyloft"));
     await waitFor(() => expect(useAddProject.getState().open).toBe(false));
@@ -1585,7 +1585,7 @@ describe("Add a project, outside Setup", () => {
         t.body === "Cards start from feature and are merged back into it. Change it in Settings › Cards › Shipping.",
       )).toBe(true),
     );
-    const told = useToasts.getState().toasts.find((t) => t.title === "“lyra” is set up for builds");
+    const told = useToasts.getState().toasts.find((t) => t.title === "“lark” is set up for builds");
     expect(told?.action?.label).toBe("Change");
   });
 

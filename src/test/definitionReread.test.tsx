@@ -51,10 +51,10 @@ const OFFLINE = "fatal: unable to access: could not resolve host: github.com";
 function workspace(board: "local" | "githubIssues") {
   return {
     id: WS,
-    name: "lyra",
-    cwd: "/r/lyra",
+    name: "lark",
+    cwd: "/r/lark",
     kanbanSyncMode: board,
-    githubOwnerRepo: board === "local" ? null : "boss/lyra",
+    githubOwnerRepo: board === "local" ? null : "boss/lark",
   };
 }
 
@@ -75,8 +75,8 @@ function adoption(repoBoard: "local" | "githubIssues"): AdoptionStatus {
     action: { kind: "none" },
     repoBoard,
     hasDefinition: true,
-    githubRepo: "boss/lyra",
-    boardRepo: "boss/lyra",
+    githubRepo: "boss/lark",
+    boardRepo: "boss/lark",
   } as unknown as AdoptionStatus;
 }
 
@@ -221,7 +221,7 @@ describe("reading a project's definition", () => {
   it("a read that didn't run (the folder is gone) only logs", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     tauri().fixture("workspace_definition_refresh", () => {
-      throw new Error("/r/lyra is missing");
+      throw new Error("/r/lark is missing");
     });
     let outcome: unknown;
     await act(async () => {
@@ -326,7 +326,7 @@ describe("Settings › Team › Read it again", () => {
     seed();
     const r = team({
       workspace_definition_refresh: () => {
-        throw new Error("/r/lyra is missing");
+        throw new Error("/r/lark is missing");
       },
     });
     await screen.findByText("Read just now");
@@ -465,7 +465,7 @@ describe("Settings › Project opening", () => {
       r.tauri.emit(REFRESHED, report(BOARD_CHANGE));
     });
     read.finish();
-    expect(await screen.findByText(/On GitHub Issues · boss\/lyra/)).toBeTruthy();
+    expect(await screen.findByText(/On GitHub Issues · boss\/lark/)).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole("button", { name: "Reading…" })).toBeNull());
     expect(screen.queryByRole("button", { name: "Move to GitHub Issues" })).toBeNull();
     expect(screen.queryByText(/This repository's board is Local/)).toBeNull();
@@ -569,12 +569,12 @@ describe("Settings › Project opening", () => {
     });
     const name = (await screen.findByRole("textbox", { name: "Name" })) as HTMLInputElement;
     await r.user.clear(name);
-    await r.user.type(name, "Lyra web");
+    await r.user.type(name, "Lark web");
     act(() => r.tauri.emit(REFRESHED, report()));
     read.finish();
     await act(async () => {});
     await waitFor(() => expect(screen.queryByRole("button", { name: "Reading…" })).toBeNull());
-    expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Lyra web");
+    expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Lark web");
   });
 
   describe("when the project starts or stops sharing under someone typing", () => {
@@ -604,24 +604,24 @@ describe("Settings › Project opening", () => {
       const name = (await screen.findByRole("textbox", { name: "Name" })) as HTMLInputElement;
       expect(bar()).toBeNull();
       await r.user.clear(name);
-      await r.user.type(name, "Lyra web");
+      await r.user.type(name, "Lark web");
 
       // The shared definition arrives, with another Name.
-      view = definition("Team Lyra");
+      view = definition("Team Lark");
       act(() => r.tauri.emit(REFRESHED, report()));
       await screen.findAllByText(/shared with the project/);
-      expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Lyra web");
+      expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Lark web");
 
       await r.user.tab();
       await waitFor(() => expect(bar()).not.toBeNull());
-      expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Lyra web");
+      expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Lark web");
       // Nothing published by itself.
       expect(r.tauri.callsOf("workspace_definition_save")).toHaveLength(0);
     });
 
     it("losing it keeps the drafted Name, saved on this Mac", async () => {
       seed();
-      let view: unknown = definition("Team Lyra");
+      let view: unknown = definition("Team Lark");
       const r = openSettings("general", {
         workspace_adoption_status: () => adoption("local"),
         workspace_definition_refresh: () => report(),
@@ -636,18 +636,18 @@ describe("Settings › Project opening", () => {
       await screen.findAllByText(/shared with the project/);
       const name = (await screen.findByRole("textbox", { name: "Name" })) as HTMLInputElement;
       await r.user.clear(name);
-      await r.user.type(name, "Lyra web");
+      await r.user.type(name, "Lark web");
       await waitFor(() => expect(bar()).not.toBeNull());
 
       view = null;
       act(() => r.tauri.emit(REFRESHED, report({ hasDefinition: false })));
       await waitFor(() => expect(bar()).toBeNull());
-      expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Lyra web");
+      expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Lark web");
       await waitFor(() => expect(r.tauri.callsOf("workspace_rename")).toHaveLength(1));
-      expect(r.tauri.callsOf("workspace_rename")[0].args).toMatchObject({ name: "Lyra web" });
+      expect(r.tauri.callsOf("workspace_rename")[0].args).toMatchObject({ name: "Lark web" });
       // And once the page has read back what the save left.
       await act(() => new Promise((ok) => setTimeout(ok, 50)));
-      expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Lyra web");
+      expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Lark web");
     });
   });
 });
@@ -697,7 +697,7 @@ describe("a Project page stays current while it is open", () => {
     side.move();
     await settle(DEFINITION_PAGE_READ_EVERY_MS);
     await settle();
-    expect(screen.getByText(/On GitHub Issues · boss\/lyra/)).toBeTruthy();
+    expect(screen.getByText(/On GitHub Issues · boss\/lark/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Move to GitHub Issues" })).toBeNull();
     expect(screen.queryByText(/This repository's board is Local/)).toBeNull();
   });
@@ -717,7 +717,7 @@ describe("a Project page stays current while it is open", () => {
     await settle();
     await settle();
     expect(reads().length).toBe(before + 1);
-    expect(screen.getByText(/On GitHub Issues · boss\/lyra/)).toBeTruthy();
+    expect(screen.getByText(/On GitHub Issues · boss\/lark/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Move to GitHub Issues" })).toBeNull();
   });
 
@@ -735,7 +735,7 @@ describe("a Project page stays current while it is open", () => {
     await settle(DEFINITION_REREAD_MIN_MS);
     await settle();
     expect(reads().length).toBe(before + 1);
-    expect(screen.getByText(/On GitHub Issues · boss\/lyra/)).toBeTruthy();
+    expect(screen.getByText(/On GitHub Issues · boss\/lark/)).toBeTruthy();
   });
 
   it("behind another app it waits; coming back reads once, then every minute", async () => {
@@ -887,12 +887,12 @@ describe("a Project page stays current while it is open", () => {
     const name = screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
     name.focus();
     await r.user.clear(name);
-    await r.user.type(name, "Lyra web");
+    await r.user.type(name, "Lark web");
     await settle(DEFINITION_PAGE_READ_EVERY_MS);
     await settle();
     const after = screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
     expect(after).toBe(name);
-    expect(after.value).toBe("Lyra web");
+    expect(after.value).toBe("Lark web");
     expect(document.activeElement).toBe(name);
   });
 });
@@ -1060,8 +1060,8 @@ describe("what a Project page reads, and when it holds", () => {
 
   it("a read-only member's unchanged read costs no definition read and no status", async () => {
     const view = {
-      cache: { schemaVersion: 1, definition: { schemaVersion: 1, name: "lyra", board: "local" }, branch: "main", pending: {} },
-      effective: { schemaVersion: 1, name: "lyra", board: "local" },
+      cache: { schemaVersion: 1, definition: { schemaVersion: 1, name: "lark", board: "local" }, branch: "main", pending: {} },
+      effective: { schemaVersion: 1, name: "lark", board: "local" },
       defaultBranch: "main",
       queue: { fields: {} },
       readOnly: true,
@@ -1275,7 +1275,7 @@ describe("the other moves read first too", () => {
       { fixtures: { ...list, ...fixtures } as never },
     );
     await r.user.click(screen.getByRole("button", { name: "Choose a repository" }));
-    await r.user.type(await screen.findByRole("textbox", { name: "Repository" }), "boss/lyra");
+    await r.user.type(await screen.findByRole("textbox", { name: "Repository" }), "boss/lark");
     return r;
   }
 
@@ -1317,7 +1317,7 @@ describe("the other moves read first too", () => {
     await waitFor(() => expect(r.tauri.callsOf("workspace_set_kanban_sync_mode")).toHaveLength(1));
     expect(r.tauri.callsOf("workspace_set_kanban_sync_mode")[0].args).toMatchObject({
       mode: "githubIssues",
-      repo: "boss/lyra",
+      repo: "boss/lark",
     });
   });
 
@@ -1360,7 +1360,7 @@ describe("the other moves read first too", () => {
   it("Move back, and nothing moved: it goes ahead", async () => {
     const r = moveBack({
       workspace_definition_refresh: () => report(),
-      workspace_adoption_status: () => ({ action: { kind: "none" }, hasDefinition: false, githubRepo: "boss/lyra", boardRepo: "boss/lyra" }),
+      workspace_adoption_status: () => ({ action: { kind: "none" }, hasDefinition: false, githubRepo: "boss/lark", boardRepo: "boss/lark" }),
       workspace_set_kanban_sync_mode: () => 0,
     });
     await r.user.click(screen.getByRole("button", { name: "Move the board back to this Mac" }));
@@ -1500,7 +1500,7 @@ describe("the repository question, when a late read finds the board has moved", 
     );
     await waitFor(() => expect(useSettingsFlow.getState().flow).toBeNull());
     expect(screen.queryByText("Which repository holds the cards?")).toBeNull();
-    expect(screen.getByText(/On GitHub Issues · boss\/lyra/)).toBeTruthy();
+    expect(screen.getByText(/On GitHub Issues · boss\/lark/)).toBeTruthy();
   });
 
   it("stays while nothing has moved", async () => {

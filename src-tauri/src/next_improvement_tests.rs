@@ -39,8 +39,8 @@ impl Fixture {
         git(&other, &["config", "user.email", "other@example.com"]);
         git(&other, &["checkout", "-q", "-b", "main"]);
         std::fs::create_dir_all(other.join(".atelier")).unwrap();
-        std::fs::write(other.join(".atelier/workspace.json"), "{\"schemaVersion\":1,\"name\":\"LYRA\"}\n").unwrap();
-        std::fs::write(other.join("README.md"), "# Lyra\n\n[![ci](https://img.shields.io/x.svg)](https://github.com/o/lyra)\n\nLyra helps PPC agencies audit Google Ads accounts. It runs nightly.\n\nWebsite: https://www.lyrappc.com\n").unwrap();
+        std::fs::write(other.join(".atelier/workspace.json"), "{\"schemaVersion\":1,\"name\":\"LARK\"}\n").unwrap();
+        std::fs::write(other.join("README.md"), "# Lark\n\n[![ci](https://img.shields.io/x.svg)](https://github.com/o/lark)\n\nLark helps PPC agencies audit Google Ads accounts. It runs nightly.\n\nWebsite: https://www.lark.example\n").unwrap();
         git(&other, &["add", "."]);
         git(&other, &["commit", "-q", "-m", "init"]);
         git(&other, &["push", "-q", "origin", "main"]);
@@ -61,7 +61,7 @@ impl Fixture {
     /// The workspace shares its definition on `main`.
     fn share(&self) {
         let mut cache = DefinitionCache::empty();
-        cache.definition = Some(parse_definition(b"{\"schemaVersion\":1,\"name\":\"LYRA\"}").unwrap());
+        cache.definition = Some(parse_definition(b"{\"schemaVersion\":1,\"name\":\"LARK\"}").unwrap());
         cache.branch = Some("main".into());
         save_cache(&self.store, WS, &cache).unwrap();
     }
@@ -107,10 +107,10 @@ impl Fixture {
 
 fn mine() -> Direction {
     Direction {
-        audience: "PPC agencies evaluating Lyra.".into(),
+        audience: "PPC agencies evaluating Lark.".into(),
         better: "They start a trial without help.".into(),
         avoid: "Pop-ups.".into(),
-        look_at: "https://www.lyrappc.com".into(),
+        look_at: "https://www.lark.example".into(),
         approaches: vec!["simplify".into(), "fix".into()],
         proposer: Some("claude".into()),
         ..Direction::default()
@@ -205,7 +205,7 @@ fn save_trims_caps_and_refuses_what_it_cannot_use() {
     assert_eq!(n.approaches, vec!["fix"]);
     let n = normalized_for_save(Direction { approaches: Vec::new(), ..mine() }).unwrap();
     assert_eq!(n.approaches, ["polish"], "no approach chosen: Polish");
-    let err = normalized_for_save(Direction { look_at: "lyrappc.com".into(), ..mine() }).unwrap_err();
+    let err = normalized_for_save(Direction { look_at: "lark.example".into(), ..mine() }).unwrap_err();
     assert!(err.contains("web address"), "{err}");
     let err = normalized_for_save(Direction { proposer: Some("gemini".into()), ..mine() }).unwrap_err();
     assert!(err.contains("Claude or Codex"), "{err}");
@@ -233,7 +233,7 @@ fn saving_publishes_only_the_direction_file_and_never_touches_the_checkout() {
 
     let v = fx.view();
     assert!(v.exists && v.shared && !v.read_only && v.pending.is_none());
-    assert_eq!(v.direction.audience, "PPC agencies evaluating Lyra.");
+    assert_eq!(v.direction.audience, "PPC agencies evaluating Lark.");
     assert!(v.draft.is_none(), "no draft once a direction exists");
 }
 
@@ -526,13 +526,13 @@ impl PullRequests for std::sync::Arc<StubPrs> {
             return Err(e);
         }
         self.made.lock().unwrap().push(head.into());
-        Ok("https://github.com/o/lyra/pull/7".into())
+        Ok("https://github.com/o/lark/pull/7".into())
     }
     fn for_branch(&self, _git: &Plumbing, head: &str) -> Result<Option<(PrState, String, Option<String>)>, String> {
         self.looked.lock().unwrap().push(head.into());
         let state = self.state.lock().unwrap().unwrap_or(PrState::Open);
         let base = Some(self.found_base.lock().unwrap().clone().unwrap_or_else(|| "main".into()));
-        Ok(self.made.lock().unwrap().iter().any(|h| h == head).then(|| (state, "https://github.com/o/lyra/pull/7".to_string(), base)))
+        Ok(self.made.lock().unwrap().iter().any(|h| h == head).then(|| (state, "https://github.com/o/lark/pull/7".to_string(), base)))
     }
 }
 
@@ -1572,12 +1572,12 @@ fn the_view_drafts_from_the_branch_while_there_is_no_direction() {
     // C9 (P14): For whom stays empty; the README's words are a suggestion.
     assert_eq!(draft.direction.audience, "");
     assert_eq!(
-        draft.audience.unwrap().text, "Lyra helps PPC agencies audit Google Ads accounts.",
+        draft.audience.unwrap().text, "Lark helps PPC agencies audit Google Ads accounts.",
         "the branch's README, not the dirty checkout"
     );
     // NIW-2: the README's address is suggested, not filled in.
     assert_eq!(draft.direction.look_at, "");
-    assert_eq!(v.look_at_hint.unwrap().url, "https://www.lyrappc.com");
+    assert_eq!(v.look_at_hint.unwrap().url, "https://www.lark.example");
     assert_eq!(draft.from, [DraftSource::Readme]);
     // NIW-1: the save goes to the cards' branch, said before the press.
     assert_eq!(v.saves_to.as_deref(), Some("main"));
@@ -1589,16 +1589,16 @@ fn the_view_drafts_from_the_branch_while_there_is_no_direction() {
 
 #[test]
 fn the_draft_reads_the_projects_own_words() {
-    let readme = "---\ntitle: x\n---\n# Lyra\n\n<p align=\"center\"><img src=\"logo.png\"></p>\n\n[![build](https://img.shields.io/b.svg)](https://github.com/o/l)\n\n> **Lyra** is for [PPC agencies](https://lyra.dev/agencies) and in-house marketers. More text here.\n\nSee https://docs.rs/x and the live site: https://www.lyrappc.com.\n";
+    let readme = "---\ntitle: x\n---\n# Lark\n\n<p align=\"center\"><img src=\"logo.png\"></p>\n\n[![build](https://img.shields.io/b.svg)](https://github.com/o/l)\n\n> **Lark** is for [PPC agencies](https://lark.dev/agencies) and in-house marketers. More text here.\n\nSee https://docs.rs/x and the live site: https://www.lark.example.\n";
     let d = draft(&DraftInputs { readme: Some(readme), ..Default::default() });
     assert_eq!(d.direction.audience, "", "C9: For whom is never filled in");
     assert_eq!(
         d.audience.clone().unwrap(),
-        AudienceHint { text: "Lyra is for PPC agencies and in-house marketers.".into(), source: DraftSource::Readme }
+        AudienceHint { text: "Lark is for PPC agencies and in-house marketers.".into(), source: DraftSource::Readme }
     );
     assert_eq!(d.direction.look_at, "", "C9: a README's address is only suggested");
     let hint = d.look_at.clone().unwrap();
-    assert_eq!((hint.url.as_str(), hint.source), ("https://www.lyrappc.com", LookAtSource::Readme), "the line that names the site wins");
+    assert_eq!((hint.url.as_str(), hint.source), ("https://www.lark.example", LookAtSource::Readme), "the line that names the site wins");
     assert_eq!(d.direction.avoid, DEFAULT_AVOID);
     assert_eq!(d.direction.approaches, ["polish"]);
     assert_eq!(d.direction.proposer, None);
@@ -1624,12 +1624,12 @@ fn the_draft_reads_the_projects_own_words() {
     // Settings › Areas, then Railway, win over the files.
     let d = draft(&DraftInputs {
         package_json: Some(package),
-        railway: Some("https://lyra.up.railway.app"),
-        area_look_at: Some("https://www.lyrappc.com"),
+        railway: Some("https://lark-example.up.railway.app"),
+        area_look_at: Some("https://www.lark.example"),
         ..Default::default()
     });
     assert_eq!(d.look_at.unwrap().source, LookAtSource::Area);
-    let d = draft(&DraftInputs { package_json: Some(package), railway: Some("https://lyra.up.railway.app"), ..Default::default() });
+    let d = draft(&DraftInputs { package_json: Some(package), railway: Some("https://lark-example.up.railway.app"), ..Default::default() });
     assert_eq!(d.look_at.unwrap().source, LookAtSource::Railway);
 
     let empty = draft(&DraftInputs::default());
@@ -1671,22 +1671,22 @@ fn a_readme_address_is_cleaned_and_an_api_is_not_the_product() {
         readme_address("Base URL: `https://api.plyloft.com/v1`\n\nVisit the site: https://plyloft.com\n").as_deref(),
         Some("https://plyloft.com")
     );
-    assert_eq!(readme_address("Try **https://lyrappc.com**!").as_deref(), Some("https://lyrappc.com"));
-    assert_eq!(readme_address("See _https://lyrappc.com/pricing_ for plans").as_deref(), Some("https://lyrappc.com/pricing"));
-    assert_eq!(readme_address("Call `https://lyrappc.com/v2/items` from your code."), None);
-    assert_eq!(readme_address("Docs at https://lyrappc.com/docs/v1-launch").as_deref(), Some("https://lyrappc.com/docs/v1-launch"));
+    assert_eq!(readme_address("Try **https://lark.example**!").as_deref(), Some("https://lark.example"));
+    assert_eq!(readme_address("See _https://lark.example/pricing_ for plans").as_deref(), Some("https://lark.example/pricing"));
+    assert_eq!(readme_address("Call `https://lark.example/v2/items` from your code."), None);
+    assert_eq!(readme_address("Docs at https://lark.example/docs/v1-launch").as_deref(), Some("https://lark.example/docs/v1-launch"));
     // Round 1: `_` and `*` inside an address stay; a backtick still ends it.
     assert_eq!(
-        readme_address("Start at https://lyrappc.com/getting_started today").as_deref(),
-        Some("https://lyrappc.com/getting_started")
+        readme_address("Start at https://lark.example/getting_started today").as_deref(),
+        Some("https://lark.example/getting_started")
     );
-    assert_eq!(readme_address("See `https://lyrappc.com/pricing` for plans").as_deref(), Some("https://lyrappc.com/pricing"));
+    assert_eq!(readme_address("See `https://lark.example/pricing` for plans").as_deref(), Some("https://lark.example/pricing"));
     // A version is an API's only first, or after `api`; the query is not the path.
-    assert_eq!(readme_address("The site: https://lyrappc.com/v2"), None);
-    assert_eq!(readme_address("The site: https://lyrappc.com/api/v1/items"), None);
-    assert_eq!(readme_address("The site: https://lyrappc.com/docs/v2").as_deref(), Some("https://lyrappc.com/docs/v2"));
-    assert_eq!(readme_address("The site: https://lyrappc.com/blog?tag=v1").as_deref(), Some("https://lyrappc.com/blog?tag=v1"));
-    assert_eq!(readme_address("The site: https://lyrappc.com/pricing#v1").as_deref(), Some("https://lyrappc.com/pricing#v1"));
+    assert_eq!(readme_address("The site: https://lark.example/v2"), None);
+    assert_eq!(readme_address("The site: https://lark.example/api/v1/items"), None);
+    assert_eq!(readme_address("The site: https://lark.example/docs/v2").as_deref(), Some("https://lark.example/docs/v2"));
+    assert_eq!(readme_address("The site: https://lark.example/blog?tag=v1").as_deref(), Some("https://lark.example/blog?tag=v1"));
+    assert_eq!(readme_address("The site: https://lark.example/pricing#v1").as_deref(), Some("https://lark.example/pricing#v1"));
 }
 
 /// C9 round 1 (owner): GitHub's answers on whether the branch takes a pull
@@ -1718,12 +1718,12 @@ fn railway_gives_the_address_of_the_service_that_builds_the_area() {
         ..Default::default()
     };
     let services = vec![
-        service("production", Some("api"), "api.lyra.com", true),
-        service("staging", Some("site"), "staging.lyrappc.com", true),
-        service("production", Some("site"), "www.lyrappc.com", true),
+        service("production", Some("api"), "api.lark.com", true),
+        service("staging", Some("site"), "staging.lark.example", true),
+        service("production", Some("site"), "www.lark.example", true),
         service("production", None, "other.com", false),
     ];
-    assert_eq!(railway_address(&services, "site").as_deref(), Some("https://www.lyrappc.com"));
+    assert_eq!(railway_address(&services, "site").as_deref(), Some("https://www.lark.example"));
     assert_eq!(railway_address(&services, "docs"), None);
     assert_eq!(
         railway_address(&[service("production", None, "https://app.com", true)], "").as_deref(),
@@ -1759,12 +1759,12 @@ fn the_same_person_is_known_case_aside_and_a_dashed_key_can_be_answered() {
     let mut entry = queue.areas.remove("default").unwrap();
     let conflict = entry.conflicts.remove("better").unwrap();
     entry.conflicts.insert("tone-of-voice".into(), FieldConflict { theirs: Value::from("warm"), ..conflict });
-    queue.areas.insert("lyra-site".into(), entry);
+    queue.areas.insert("lark-site".into(), entry);
     save_queue(&fx.store, WS, &queue).unwrap();
     let q = setting_conflicts_in(&fx.store.workspace_dir(WS)).remove(0);
-    assert_eq!(q.field, "ni-lyra-site-tone-of-voice");
-    assert_eq!(resolve(&fx.store, WS, &q.field, false, &shown_of(&q)).unwrap().as_deref(), Some("lyra-site"));
-    assert!(load_queue(&fx.store, WS).areas["lyra-site"].conflicts.is_empty());
+    assert_eq!(q.field, "ni-lark-site-tone-of-voice");
+    assert_eq!(resolve(&fx.store, WS, &q.field, false, &shown_of(&q)).unwrap().as_deref(), Some("lark-site"));
+    assert!(load_queue(&fx.store, WS).areas["lark-site"].conflicts.is_empty());
     drop(channel);
 }
 

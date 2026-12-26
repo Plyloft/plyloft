@@ -11,7 +11,7 @@ import { act, nextFrame, renderUi, screen, waitFor } from "./render";
 function open(fixtures: Record<string, unknown> = {}) {
   return renderUi(
     <WorkspaceTemplateModal
-      workspaceLabel="Lyra"
+      workspaceLabel="Lark"
       claudeAvailable
       onConfirm={() => {}}
       onCancel={() => {}}
@@ -58,7 +58,7 @@ describe("the layout sheet's words (GH #326)", () => {
     open();
     const dialog = screen.getByRole("dialog");
     expect(dialog.textContent).toContain("Several sessions at once");
-    expect(dialog.textContent).toContain("Opens these sessions in Lyra, next to the ones already running.");
+    expect(dialog.textContent).toContain("Opens these sessions in Lark, next to the ones already running.");
     expect(dialog.textContent).not.toMatch(/already added|canceling changes nothing|\bsh \+/);
     const add = screen.getByRole("button", { name: /New template/ });
     expect(add.textContent).toBe("New template");
@@ -86,7 +86,7 @@ describe("a custom template's delete", () => {
     };
     const { user, tauri } = renderUi(
       <WorkspaceTemplateModal
-        workspaceLabel="Lyra"
+        workspaceLabel="Lark"
         claudeAvailable
         onConfirm={onConfirm}
         onCancel={() => {}}

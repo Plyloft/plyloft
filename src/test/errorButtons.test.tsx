@@ -20,7 +20,7 @@ import type { DirEntry } from "../types";
 
 const WS = "ws-1";
 const seedWs = () =>
-  act(() => useWorkspaces.setState({ workspaces: [{ id: WS, name: "lyra", cwd: "/p" }] as never, activeId: WS }));
+  act(() => useWorkspaces.setState({ workspaces: [{ id: WS, name: "lark", cwd: "/p" }] as never, activeId: WS }));
 
 describe("retryCanHelp", () => {
   it("is false for a folder that isn't there, true for anything that may differ next time", () => {
@@ -399,7 +399,7 @@ describe("the palette's Claude binary toast", () => {
     const { useAgents } = await import("../store/agentStore");
     tauri().allowUnhandled();
     act(() => {
-      useWorkspaces.setState({ workspaces: [{ id: "l", name: "Lyra", cwd: "/p" }] as never, activeId: "l" });
+      useWorkspaces.setState({ workspaces: [{ id: "l", name: "Lark", cwd: "/p" }] as never, activeId: "l" });
       useSettings.setState((s) => ({ settings: { ...s.settings, shell: { ...s.settings.shell, pathOverride: folders ? "/opt/bin" : null } } }));
       useAgents.setState({ byWorkspace: { l: { cwd: "/p", agents: [{ id: "a1", name: "Scout", description: "", runtimeMode: "x" }], runs: [], loading: false, error: null, selectedRunId: null } } } as never);
     });

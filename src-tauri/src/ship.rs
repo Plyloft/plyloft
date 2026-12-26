@@ -41,7 +41,7 @@ use crate::worktrees::ShipError;
 
 /// v1.12.4 (Cycle C): per-project concurrent-ship lock. Pre-v1.12.4
 /// the lock was a single boolean — only one ship at a time across the
-/// entire app. With multi-project workspaces (LYRA + Atelier + …),
+/// entire app. With multi-project workspaces (LARK + Atelier + …),
 /// each project ships through an independent pipeline; serializing
 /// across projects was over-restrictive. Now: same-workspace ships
 /// still serialize; different-workspace ships can run concurrently.
@@ -539,7 +539,7 @@ fn resolve_atelier_repo_root(cwd: &str) -> Result<PathBuf, String> {
 /// v1.12.2 (Cycle C): resolve the git toplevel for any workspace cwd.
 /// Replaces the Atelier-specific marker check used by `ship_audit`'s
 /// global pre-flight; per-card / per-batch ships use this so any
-/// workspace whose cwd is inside a git repo can ship (LYRA, etc.).
+/// workspace whose cwd is inside a git repo can ship (LARK, etc.).
 /// `ship_audit` keeps the marker-based path because today's audit
 /// surface is global and Atelier-shape only.
 pub(crate) fn resolve_workspace_repo_root(cwd: &str) -> Result<PathBuf, String> {
@@ -1898,7 +1898,7 @@ pub fn ship_card<R: tauri::Runtime>(
     // the project ships at commit + tag — no build/install step. For
     // Atelier the bootstrap config provides "scripts/install-local.sh"
     // and the legacy detached-spawn behavior (Bug A + Bug G) is
-    // preserved. For LYRA-or-other projects the user's config decides.
+    // preserved. For LARK-or-other projects the user's config decides.
     let install_log = if let Some(held) = install_held(project_config, &req.workspace_id, &release_tag, config.install_script.as_deref()) {
         held
     } else if let Some(rel_script) = config.install_script.as_deref() {
@@ -5368,7 +5368,7 @@ fn write_pyproject_version_at(path: &Path, version: &str) -> Result<(), String> 
 /// writer. Rewrites the first occurrence of
 /// `<variable_name>\s*=\s*"<old>"` to use the supplied version.
 /// Handles top-level assignments AND keyword arguments inside
-/// function calls — captures LYRA's
+/// function calls — captures LARK's
 /// `FastAPI(version="...")` pattern.
 ///
 /// Word boundaries (via `find_var_in_text`) prevent matching
@@ -6157,16 +6157,16 @@ version = "1.9.2"
     }
 
     /// v1.12.2: rewrites work for any package name — non-Atelier
-    /// projects (LYRA etc.) get the same Cargo.lock sync without
+    /// projects (LARK etc.) get the same Cargo.lock sync without
     /// per-project hardcoded knowledge.
     #[test]
     fn rewrite_lock_supports_arbitrary_package_name() {
         let body = r#"[[package]]
-name = "lyra"
+name = "lark"
 version = "0.5.0"
 "#;
-        let out = rewrite_lock_package_version(body, "lyra", "0.5.1").unwrap();
-        assert!(out.contains("name = \"lyra\"\nversion = \"0.5.1\""));
+        let out = rewrite_lock_package_version(body, "lark", "0.5.1").unwrap();
+        assert!(out.contains("name = \"lark\"\nversion = \"0.5.1\""));
     }
 
     /// v1.12.2: read_cargo_package_name pulls `[package].name` from
@@ -6194,10 +6194,10 @@ version = "0.5.0"
         let mut f = std::fs::File::create(&path).unwrap();
         writeln!(
             f,
-            "[package]\nname = \"lyra-core\"\nversion = \"0.5.0\""
+            "[package]\nname = \"lark-core\"\nversion = \"0.5.0\""
         )
         .unwrap();
-        assert_eq!(read_cargo_package_name(&path).unwrap(), "lyra-core");
+        assert_eq!(read_cargo_package_name(&path).unwrap(), "lark-core");
     }
 
     #[test]

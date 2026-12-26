@@ -201,7 +201,7 @@ describe("K3 on a plain website (TU-7 Mac walk)", () => {
     startTutorialSubscription();
     await view.user.click(await screen.findByRole("button", { name: /^Code and the preview/ }));
     await waitFor(() =>
-      expect(currentRow()?.textContent).toContain("Lyra is a plain website, so there is nothing to start. Open its index.html in your browser to see it."),
+      expect(currentRow()?.textContent).toContain("Lark is a plain website, so there is nothing to start. Open its index.html in your browser to see it."),
     );
     expect(currentRow()?.textContent).not.toContain("starts your app");
     expect(within(currentRow()!).queryByRole("button", { name: "Skip this step" })).toBeNull();
@@ -213,7 +213,7 @@ describe("K3 on a plain website (TU-7 Mac walk)", () => {
 
 describe("an optional chapter follows the active workspace (§9)", () => {
   it("Take me there opens the active workspace's Library, never the tour card's workspace", async () => {
-    // The tour card is in lyra; the person is in vega.
+    // The tour card is in lark; the person is in vega.
     seed(loopDone(), { active: OTHER.id });
     const { user } = renderTour();
     await user.click(await screen.findByRole("button", { name: /^Library/ }));

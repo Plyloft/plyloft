@@ -26,7 +26,7 @@ vi.mock("../components/OutcomeScreen", () => ({
 
 const TEAMMATES_PR: LinkedPullRequest = {
   number: 23,
-  url: "https://github.com/o/lyra/pull/23",
+  url: "https://github.com/o/lark/pull/23",
   state: "open",
   draft: false,
   author: "test-user",
@@ -44,7 +44,7 @@ function open(
   } as never);
   setTeamAllowed(allowed);
   useIdentity.setState({ githubLogin: login, githubLoginAt: Date.now() });
-  seedBoard([card], { kanbanSyncMode: "githubIssues", githubOwnerRepo: "o/lyra" } as never);
+  seedBoard([card], { kanbanSyncMode: "githubIssues", githubOwnerRepo: "o/lark" } as never);
   useUi.setState({ selectedCardId: { [BOARD_WS]: card.id }, centerMode: { [BOARD_WS]: "board" } });
   useBuilder.setState({ byCard: {}, vendorPref: {}, trustAsking: {} });
   const view = renderUi(<CardDetailPanel workspaceId={BOARD_WS} />, {
@@ -87,7 +87,7 @@ describe("a teammate's issue and pull request on the card (N14)", () => {
     });
     act(() => link.click());
     await waitFor(() =>
-      expect(view.tauri.callsOf("open_web_link")[0]?.args).toEqual({ url: "https://github.com/o/lyra/pull/23" }),
+      expect(view.tauri.callsOf("open_web_link")[0]?.args).toEqual({ url: "https://github.com/o/lark/pull/23" }),
     );
   });
 

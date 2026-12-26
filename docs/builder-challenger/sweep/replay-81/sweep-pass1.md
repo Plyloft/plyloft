@@ -70,5 +70,5 @@ CHANGES_REQUESTED
 
 - Read-only review of all pass-1 changes plus relevant callers and persistence/sync implementations. No builds, tests, or UI actions were run.
 - The documented PPVP and Rust-test results were not independently verified.
-- The required LYRA/Climbr two-Mac Tier 4 walkthrough remains explicitly unperformed.
+- The required two-Mac (Lark and a second project) Tier 4 walkthrough remains explicitly unperformed.
 - Pass 2 still needs its separate review; contextual inspection here does not replace it.

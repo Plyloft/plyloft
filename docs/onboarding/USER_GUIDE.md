@@ -360,8 +360,8 @@ opens on your Projects folder (or your home folder when there is none yet).
     bigger project instead.
   - If the project isn't on GitHub yet and GitHub is connected, **Also keep a
     private copy on GitHub** (off unless you tick it) names the repository it
-    would create, for example `octocat/lyra`, and the branch it sends. Ticked,
-    **Add to Plyloft** asks "Add “lyra” and put it on GitHub?" first; the copy
+    would create, for example `octocat/lark`, and the branch it sends. Ticked,
+    **Add to Plyloft** asks "Add “lark” and put it on GitHub?" first; the copy
     is made the same way as **Put it on GitHub…** (see How Ship it ships). If
     GitHub isn't connected, it says where to do it later.
   - If the folder has changes that aren't saved in Git yet, Plyloft asks
@@ -696,7 +696,7 @@ tour runs on it, the tour does the explaining and the **Guide** box stays
 hidden. It
 needs your AI and a project first; until then the button says what is
 missing. If you skipped step 8, Plyloft reads how your project builds and
-says what it will use ("Plyloft will build “lyra” from main, with no checks
+says what it will use ("Plyloft will build “lark” from main, with no checks
 yet. **Change**"); the button saves that and makes the card. If it can't
 read it, it says so, with **Set it up**.
 
@@ -772,7 +772,7 @@ anything; while it sends, **Stop** ends it. A file over 100 MB stops it
 before anything is created, because GitHub refuses such files; a name you
 already use creates nothing. If sending stops or fails, the repository stays
 on GitHub, empty, and **Send it again** tries again. When it's done, a notice
-says "“lyra” is on GitHub" with **Open on GitHub**, and from then on Ship it
+says "“lark” is on GitHub" with **Open on GitHub**, and from then on Ship it
 opens a pull request for each card. Cards you shipped on this Mac before went
 to GitHub with that branch, so their history no longer says they aren't on
 GitHub. A project whose copy is somewhere other than GitHub isn't offered
@@ -1782,7 +1782,7 @@ setup.** with **Share it…** (or **Kept on this Mac only.** when there is
 nowhere to share), the bar says "1 change · stays on this Mac until you
 share this project's setup", and **Save** keeps the list on this Mac. Each
 area is one row ("site/ · cards go to main · releases tagged site-v1.2.3
-(last) · www.lyrappc.com", or "no release tagged yet; its tags will start
+(last) · www.lark.example", or "no release tagged yet; its tags will start
 with site-v" before its first release) with **Edit…**, which opens its own page: its **Name**,
 its **Folder** (empty: the whole project except the other areas' folders),
 where its **Cards go to** (a branch of the project; the project's own
@@ -3040,7 +3040,7 @@ Share page says the others will be asked.
 
 **A message says a board, or the project list, couldn't be read.**
 Plyloft keeps the damaged file and never writes over it. For a board ("The
-board of lyra couldn't be read"), it opens the last saved copy: anything
+board of lark couldn't be read"), it opens the last saved copy: anything
 changed after that copy was saved isn't in it. Plyloft's own **Merge when
 checks pass** is turned off on the cards that had it on (the message's
 Details say on how many; turn it on again where you want it), and on a board of GitHub

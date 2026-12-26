@@ -63,8 +63,8 @@ vi.mock("@xterm/addon-webgl", () => ({
 
 const ws: Workspace = {
   id: "w1",
-  name: "Lyra",
-  cwd: "/Users/someone/code/lyra",
+  name: "Lark",
+  cwd: "/Users/someone/code/lark",
   createdAt: 1,
   lastOpenedAt: 1,
   openFiles: [],

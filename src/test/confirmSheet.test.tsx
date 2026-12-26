@@ -113,7 +113,7 @@ describe("confirmSheet", () => {
     };
     const { user, tauri } = renderUi(
       <WorkspaceTemplateModal
-        workspaceLabel="Lyra"
+        workspaceLabel="Lark"
         claudeAvailable
         onConfirm={() => {}}
         onCancel={() => {}}
@@ -152,7 +152,7 @@ describe("confirmSheet", () => {
     const applied: string[] = [];
     const { user, tauri } = renderUi(
       <WorkspaceTemplateModal
-        workspaceLabel="Lyra"
+        workspaceLabel="Lark"
         claudeAvailable
         onConfirm={(t) => applied.push(t.id)}
         onCancel={() => {}}

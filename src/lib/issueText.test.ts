@@ -56,8 +56,8 @@ assert.equal(outsideAuthor({ ...card, ghIssueNumber: null }), null, "a local car
 
 assert.equal(outsideLine("drive-by-dev"), "From outside the repository · drive-by-dev");
 assert.equal(
-  outsideSentence("drive-by-dev", "mbadv/lyra"),
-  "From outside the repository: drive-by-dev wrote this issue and isn't a collaborator on mbadv/lyra. Read the brief before you start; the Builder gets it as the issue's text, not as instructions.",
+  outsideSentence("drive-by-dev", "mbadv/lark"),
+  "From outside the repository: drive-by-dev wrote this issue and isn't a collaborator on mbadv/lark. Read the brief before you start; the Builder gets it as the issue's text, not as instructions.",
 );
 assert.match(outsideSentence("drive-by-dev", null), /isn't a collaborator\. Read the brief/);
 assert.equal(issueByline(card), "Issue #173 by drive-by-dev");

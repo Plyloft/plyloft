@@ -125,7 +125,7 @@ function input(
     workspaces: {
       loaded: opts.workspacesLoaded ?? true,
       list: opts.workspaces ?? [
-        { id: WS, name: "lyra" },
+        { id: WS, name: "lark" },
         { id: OTHER_WS, name: "vega" },
       ],
     },
@@ -455,7 +455,7 @@ const onCard = (patch: Partial<TutorialProgress> = {}): TutorialProgress => ({ .
   // In another workspace: Take me there.
   const elsewhere = snapshot(r, { cards: [c], active: OTHER_WS, shown: { c1: { state: "ready" } } });
   assert.equal(tourView(r, elsewhere).wait, "other-workspace");
-  assert.equal(elsewhere.tourWorkspaceName, "lyra");
+  assert.equal(elsewhere.tourWorkspaceName, "lark");
 }
 
 // ── B5b: when the AI asks (interrupt, never recorded) ────────────────────
@@ -1128,7 +1128,7 @@ const rule = (_name: string, check: () => void): void => check();
 
 // ── TU-5 walk: the tour follows where you are until it has a card ────────
 // A tour begun in one project (vega), then Setup rerun with a new one
-// (lyra, active): Resume, Start over and Help › Getting started all
+// (lark, active): Resume, Start over and Help › Getting started all
 // stayed in vega — B2 said *This step is in vega* and no coach-mark came.
 
 {
@@ -1147,7 +1147,7 @@ const rule = (_name: string, check: () => void): void => check();
     // Rule 1: before a card, B2 and B3 count in the active workspace.
     const s1 = snapshot(oldBound, { active: WS, mode: "board" });
     assert.equal(s1.tourWorkspaceId, WS, "no card: the active workspace");
-    assert.equal(s1.tourWorkspaceName, "lyra");
+    assert.equal(s1.tourWorkspaceName, "lark");
     const v1 = tourView(oldBound, snapshot(oldBound, { active: WS, mode: "code" }));
     assert.equal(v1.step?.id, STEP.openBoard);
     assert.equal(v1.wait, null, "no Take me there before a card");
@@ -1271,7 +1271,7 @@ const rule = (_name: string, check: () => void): void => check();
 
   });
   rule("rule 5: B11's second card", () => {
-    // Rule 5 (B11): the tour card shipped in lyra, the user now in vega: the
+    // Rule 5 (B11): the tour card shipped in lark, the user now in vega: the
     // second card made there counts, and the tour card is still the tour's.
     const shippedDone = Object.fromEntries(BASE_STEPS.filter((st) => st.id !== STEP.secondCard).map((st) => [st.id, NOW]));
     const sr: TutorialProgress = onCard({ done: shippedDone });

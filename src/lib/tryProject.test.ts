@@ -17,7 +17,7 @@ import {
 } from "./tryProject.ts";
 
 // ── The words ─────────────────────────────────────────────────────────
-assert.equal(tryInProjectLabel("lyra"), "Try it in lyra");
+assert.equal(tryInProjectLabel("lark"), "Try it in lark");
 assert.equal(tryInProjectLabel("  "), "Try it in your project");
 
 // ── Offered after a local merge only ──────────────────────────────────
@@ -82,15 +82,15 @@ const runs: Record<string, TryRun | undefined> = {
   [key("other", "c1")]: running("http://localhost:41050/"),
 };
 assert.deepEqual(
-  tryPreviewChoices(runs, "ws", "lyra", titleOf).map((c) => [c.label, c.address]),
+  tryPreviewChoices(runs, "ws", "lark", titleOf).map((c) => [c.label, c.address]),
   [
-    ["Preview lyra · localhost:5173", "http://localhost:5173/"],
+    ["Preview lark · localhost:5173", "http://localhost:5173/"],
     ["Preview Banner (b) · 127.0.0.1:41013", "http://127.0.0.1:41013/app"],
     ["Preview Dark mode · localhost:41000", "http://localhost:41000/"],
   ],
   "the project's first, then the cards' by title; only running, loadable, this workspace's",
 );
-assert.deepEqual(tryPreviewChoices({}, "ws", "lyra", titleOf), []);
+assert.deepEqual(tryPreviewChoices({}, "ws", "lark", titleOf), []);
 
 // The ports other live Try sessions' addresses are on.
 assert.deepEqual(

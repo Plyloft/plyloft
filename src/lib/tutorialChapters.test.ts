@@ -85,7 +85,7 @@ function snapshot(record: TutorialProgress | null, o: Opts = {}): TutorialSnapsh
     workspaces: {
       loaded: true,
       list: o.workspaces ?? [
-        { id: WS, name: "lyra" },
+        { id: WS, name: "lark" },
         { id: OTHER_WS, name: "vega" },
       ],
     },
@@ -377,13 +377,13 @@ for (const chapter of OPTIONAL) {
 // ── An optional step follows the active workspace (§9) ───────────────────
 
 {
-  // The tour card in lyra, the person in vega: a base step says where; an
+  // The tour card in lark, the person in vega: a base step says where; an
   // optional chapter's step is where they are.
   const r: TutorialProgress = { ...withTourCard(started, WS, "c1"), done: baseDone.done, skipped: baseDone.skipped };
   const inVega = snapshot(r, { active: OTHER_WS, mode: "board" });
   const view = tourView(r, inVega, { chapter: "inbox-history" });
   assert.equal(view.step?.id, OPT.inbox);
-  assert.equal(view.wait, null, "never This step is in lyra");
+  assert.equal(view.wait, null, "never This step is in lark");
   const inVegaInbox = snapshot(r, { active: OTHER_WS, mode: "inbox" });
   assert.equal(observeTour(r, inVegaInbox, NOW, { chapter: "inbox-history", before: inVega })?.done?.[OPT.inbox], NOW, "the Inbox where you are");
   // No workspace at all: a place in a workspace waits on one; All skills doesn't.
@@ -493,7 +493,7 @@ for (const chapter of OPTIONAL) {
       level: "guided",
       workMode: "solo",
       plan: null,
-      workspaces: { loaded: true, list: [{ id: WS, name: "lyra" }] },
+      workspaces: { loaded: true, list: [{ id: WS, name: "lark" }] },
       activeWorkspaceId: WS,
       mode: "board",
       overlays: { allSkills: false, shipBatch: false, settings: false },
@@ -510,7 +510,7 @@ for (const chapter of OPTIONAL) {
 {
   const blank: HereFacts = snapshot(started).here;
   assert.deepEqual(blank, {
-    workspaceName: "lyra",
+    workspaceName: "lark",
     tiles: {},
     libraryPage: null,
     previewOpen: false,
@@ -538,7 +538,7 @@ for (const chapter of OPTIONAL) {
       level: "guided",
       workMode: "solo",
       plan: null,
-      workspaces: { loaded: true, list: [{ id: WS, name: "lyra" }] },
+      workspaces: { loaded: true, list: [{ id: WS, name: "lark" }] },
       activeWorkspaceId: WS,
       mode,
       overlays: { allSkills: false, shipBatch: false, settings: false },
@@ -576,7 +576,7 @@ for (const chapter of OPTIONAL) {
   const k3 = pv.rows.find((row) => row.step.id === OPT.codeTryProject)!;
   assert.equal(k3.status, "current");
   assert.equal(k3.step.kind, "explain", "nothing to start: done by Next");
-  assert.equal(k3.copy.body, TRY_PROJECT_STATIC_BODY.replace("{project}", "lyra"));
+  assert.equal(k3.copy.body, TRY_PROJECT_STATIC_BODY.replace("{project}", "lark"));
   assert.match(k3.copy.body, /Open its index\.html in your browser to see it\.$/);
   assert.doesNotMatch(k3.copy.body, /starts your app|Try it in/, "never says Try it starts it");
   assert.equal(k3.copy.why, undefined, "no Skip advice: Next is the way on");
@@ -590,7 +590,7 @@ for (const chapter of OPTIONAL) {
   // An app with a start command: K3 as before.
   const app = panelView(r, snapshot(baseDone, { mode: "code" }), { chapter: "code" }).rows.find((row) => row.step.id === OPT.codeTryProject)!;
   assert.equal(app.step.kind, "action");
-  assert.match(app.copy.body, /Try it in lyra, on the Ship receipt/);
+  assert.match(app.copy.body, /Try it in lark, on the Ship receipt/);
 }
 
 // ── TU-7 walks 3: the words name the real places ─────────────────────────

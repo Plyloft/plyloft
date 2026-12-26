@@ -108,7 +108,7 @@ function input(
     workspaces: {
       loaded: true,
       list: [
-        { id: WS, name: "lyra" },
+        { id: WS, name: "lark" },
         { id: OTHER_WS, name: "vega" },
       ],
     },
@@ -413,7 +413,7 @@ const eq = <T>(a: T, b: T, why: string) => {
 
 {
   const r = doneUpTo(STEP.tryIt);
-  const changed = card("c1", { notes: LONG_BRIEF, worktreePath: "/tmp/lyra-c1", ...built });
+  const changed = card("c1", { notes: LONG_BRIEF, worktreePath: "/tmp/lark-c1", ...built });
   const ready: Shown = { state: "ready-to-ship", primary: "ship", shipMode: "merge_live" };
   const at = (opts: Parameters<typeof input>[1], rec = r) => panelView(rec, snapshot(rec, { cards: [changed], shown: { c1: ready }, ...opts }));
   const plain = at({});
@@ -477,7 +477,7 @@ const eq = <T>(a: T, b: T, why: string) => {
   ok(ownLoop.finished?.body.endsWith("Plyloft merges it when the checks pass — keep Plyloft open."), "Plyloft merges it");
   // {workspace} is filled.
   const elsewhere = panelView(r, { ...snapshot(r, { cards: [c1], shown: { c1: { state: "ready-to-ship", primary: "ship" } } }), activeWorkspaceId: OTHER_WS });
-  eq(elsewhere.waitLine, "This step is in lyra", "{workspace} is the tour card's");
+  eq(elsewhere.waitLine, "This step is in lark", "{workspace} is the tour card's");
 }
 
 // ── B11: the checklist ticks itself; then quiet ──────────────────────────
@@ -583,7 +583,7 @@ const eq = <T>(a: T, b: T, why: string) => {
 // the fallback, where it applies, says to open the page, not to start it.
 {
   const r = doneUpTo(STEP.tryIt);
-  const changed = card("c1", { notes: LONG_BRIEF, worktreePath: "/tmp/lyra-c1", ...built });
+  const changed = card("c1", { notes: LONG_BRIEF, worktreePath: "/tmp/lark-c1", ...built });
   const ready: Shown = { state: "ready-to-ship", primary: "ship", shipMode: "merge_live" };
   const key = cardKey(WS, "c1");
   const opened = { cards: [changed], shown: { c1: ready }, trySheetSeen: new Set([key]), tryOpened: new Set([key]), staticSites: new Set([key]) };
@@ -607,7 +607,7 @@ const eq = <T>(a: T, b: T, why: string) => {
 // 3: a card step while its card's page is not on screen — Take me there to
 // it (B4–B10, B5b), whatever it waits on.
 {
-  const c1 = card("c1", { notes: LONG_BRIEF, worktreePath: "/tmp/lyra-c1", ...built });
+  const c1 = card("c1", { notes: LONG_BRIEF, worktreePath: "/tmp/lark-c1", ...built });
   const cases: [string, Shown][] = [
     [STEP.brief, { state: "draft" }],
     [STEP.startBuild, { state: "ready", primary: "start-build" }],
@@ -739,7 +739,7 @@ const eq = <T>(a: T, b: T, why: string) => {
   const elsewhere = panelView(r, buildTutorialSnapshot({ ...unloaded, guidedBoard: { workspaceId: WS, cards: [] } }));
   eq(elsewhere.b3?.continueWith?.label, CONTINUE_GUIDED_GENERIC, "C3: another board's read: still the general words");
   // The guided card's project removed from the list: gone, the safe example.
-  const removed = panelView(r, buildTutorialSnapshot({ ...unloaded, workspaces: { loaded: true, list: [{ id: WS, name: "lyra" }] } }));
+  const removed = panelView(r, buildTutorialSnapshot({ ...unloaded, workspaces: { loaded: true, list: [{ id: WS, name: "lark" }] } }));
   eq(removed.b3?.continueWith ?? null, null, "C3: its project removed: not offered");
   eq(removed.b3?.safeExample, SAFE_EXAMPLE_LINK, "C3: its project removed: the safe example");
 }

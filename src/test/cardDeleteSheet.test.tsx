@@ -115,7 +115,7 @@ describe("the Delete card sheet", () => {
       fixtures: {
         kanban_card_worktree_state: {
           disposition: "ask",
-          path: "/Users/someone/code/lyra/.atelier-worktrees/fx-checks-failed",
+          path: "/Users/someone/code/lark/.atelier-worktrees/fx-checks-failed",
           branch: "atelier/card-fx",
           dirtyFiles: 3,
           unpushedCommits: 2,
@@ -191,7 +191,7 @@ describe("the Delete card sheet", () => {
       fixtures: {
         kanban_card_worktree_state: {
           disposition: "ask",
-          path: "/Users/someone/code/lyra/.atelier-worktrees/fx-checks-failed",
+          path: "/Users/someone/code/lark/.atelier-worktrees/fx-checks-failed",
           branch: "atelier/card-fx",
           dirtyFiles: 0,
           unpushedCommits: 1,

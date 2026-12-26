@@ -75,7 +75,7 @@ describe("Ready to ship where no pull request can be opened (1.169.1 walk)", () 
       { ...base, hasRemote: false },
       {
         setup_github_status: () => ({ accounts: [{ login: "octocat", active: true, state: "signed-in", scopes: null }] }),
-        put_on_github_preview: () => ({ branch: "main", commits: 42, unsavedFiles: 3, name: "lyra" }),
+        put_on_github_preview: () => ({ branch: "main", commits: 42, unsavedFiles: 3, name: "lark" }),
       },
     );
     const press = await within(now()!).findByRole("button", { name: "Put it on GitHub…" });

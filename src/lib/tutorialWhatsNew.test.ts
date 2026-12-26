@@ -73,7 +73,7 @@ assert.equal(needsNewInstallStamp({ seenVersion: "1.167.0" }, null), false, "sta
   assert.match(text, /and 1 from a newer version/);
   assert.match(text, /Where the tour is: 4 of 10 done, on base\.brief/);
   // Never an id, a step id this build doesn't know, a name or a path.
-  for (const secret of ["ws-secret", "card-secret", "future.step-name", "/Users", "Lyra"]) {
+  for (const secret of ["ws-secret", "card-secret", "future.step-name", "/Users", "Lark"]) {
     assert.ok(!text.includes(secret), `no ${secret} in the report`);
   }
   const win = tutorialReport(null, { version: "1.167.0", platform: "windows", level: null, workMode: null, plan: null });

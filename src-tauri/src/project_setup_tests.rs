@@ -155,10 +155,10 @@ fn ws(id: &str, cwd: &Path) -> WorkspaceRef {
 #[test]
 fn a_repo_with_a_commit_on_a_branch_is_ready_to_add() {
     let w = World::new();
-    let d = w.repo("home/code/lyra");
+    let d = w.repo("home/code/lark");
     let r = inspect(&d, &w.ctx(vec![])).unwrap();
     assert_eq!(r.outcome, InspectOutcome::Ready);
-    assert_eq!(r.name, "lyra");
+    assert_eq!(r.name, "lark");
     assert!(matches!(&r.git, GitState::Branch { branch, .. } if branch == "main"));
     assert_eq!(r.branches, vec!["main".to_string()]);
     assert!(r.identity_ready && !r.needs_identity);
@@ -170,9 +170,9 @@ fn a_repo_with_a_commit_on_a_branch_is_ready_to_add() {
 #[test]
 fn a_folder_already_in_ply_is_found_by_its_canonical_path() {
     let w = World::new();
-    let d = w.repo("home/code/lyra");
+    let d = w.repo("home/code/lark");
     // Registered through a path that only canonicalises to the same folder.
-    let roundabout = d.join("..").join("lyra");
+    let roundabout = d.join("..").join("lark");
     let r = inspect(&d, &w.ctx(vec![ws("w1", &roundabout)])).unwrap();
     assert_eq!(r.outcome, InspectOutcome::AlreadyInPly);
     assert_eq!(r.existing_workspace.unwrap().id, "w1");
@@ -188,9 +188,9 @@ fn a_folder_already_in_ply_is_found_by_its_canonical_path() {
 #[test]
 fn a_folder_that_isnt_a_repo_is_offered_git_and_init_makes_the_first_commit() {
     let w = World::new();
-    let d = w.dir("home/code/lyra");
+    let d = w.dir("home/code/lark");
     write(&d.join("src/main.rs"), "fn main() {}");
-    write(&d.join("README.md"), "# lyra");
+    write(&d.join("README.md"), "# lark");
     write(&d.join("node_modules/x/index.js"), "junk");
     write(&d.join("build/out.o"), "junk");
     let r = inspect(&d, &w.ctx(vec![])).unwrap();
@@ -222,7 +222,7 @@ fn a_folder_that_isnt_a_repo_is_offered_git_and_init_makes_the_first_commit() {
 #[test]
 fn a_repo_without_commits_gets_its_first_commit_without_git_init() {
     let w = World::new();
-    let d = w.dir("home/code/lyra");
+    let d = w.dir("home/code/lark");
     w.git(&d, &["init", "-q", "-b", "trunk"]);
     write(&d.join("app.py"), "print(1)");
     // A .gitignore of the user's own: kept, Ply's lines appended.
@@ -250,7 +250,7 @@ fn a_repo_without_commits_gets_its_first_commit_without_git_init() {
 #[test]
 fn a_detached_head_asks_which_branch_and_suggests_main() {
     let w = World::new();
-    let d = w.repo("home/code/lyra");
+    let d = w.repo("home/code/lark");
     w.git(&d, &["checkout", "-q", "-b", "feature"]);
     fs::write(d.join("b.txt"), "b").unwrap();
     w.git(&d, &["add", "-A"]);
@@ -272,7 +272,7 @@ fn an_unborn_head_beside_branches_with_commits_asks_which_branch() {
     // Spec 8b's last row (the default branch has no commits, others do),
     // seen in a folder.
     let w = World::new();
-    let d = w.repo("home/code/lyra");
+    let d = w.repo("home/code/lark");
     w.git(&d, &["branch", "-q", "-m", "main", "dev"]);
     w.git(&d, &["checkout", "-q", "--orphan", "main"]);
     let r = inspect(&d, &w.ctx(vec![])).unwrap();
@@ -285,7 +285,7 @@ fn an_unborn_head_beside_branches_with_commits_asks_which_branch() {
 fn a_folder_inside_another_repo_names_it_and_is_never_made_a_nested_repo() {
     let w = World::new();
     let mono = w.repo("home/code/monorepo");
-    let sub = w.dir("home/code/monorepo/packages/lyra");
+    let sub = w.dir("home/code/monorepo/packages/lark");
     write(&sub.join("x.txt"), "x");
     let r = inspect(&sub, &w.ctx(vec![ws("m", &mono)])).unwrap();
     assert_eq!(r.outcome, InspectOutcome::InsideAnotherRepo);
@@ -310,7 +310,7 @@ fn a_folder_inside_another_repo_names_it_and_is_never_made_a_nested_repo() {
 fn a_home_folder_kept_in_git_doesnt_make_every_folder_inside_another_repo() {
     let w = World::new();
     w.git(&w.home(), &["init", "-q", "-b", "main"]);
-    let d = w.dir("home/code/lyra");
+    let d = w.dir("home/code/lark");
     write(&d.join("x.txt"), "x");
     let r = inspect(&d, &w.ctx(vec![])).unwrap();
     assert_eq!(r.outcome, InspectOutcome::NotARepo);
@@ -470,7 +470,7 @@ fn likely_secrets_are_left_out_and_an_unticked_env_file_is_kept_in() {
 #[test]
 fn init_takes_only_files_the_scan_found_and_leaves_the_folder_as_it_was() {
     let w = World::new();
-    let d = w.dir("home/code/lyra");
+    let d = w.dir("home/code/lark");
     write(&d.join("a.txt"), "a");
     for bad in ["../../etc/passwd", "a.txt", "nope.pem", "*"] {
         let e = init(
@@ -501,14 +501,14 @@ fn a_failed_first_commit_puts_the_folder_back() {
     let w = World::new();
     w.failing_hooks();
     // Not a repo: the .git Ply made and the .gitignore it wrote go.
-    let d = w.dir("home/code/lyra");
+    let d = w.dir("home/code/lark");
     write(&d.join("a.txt"), "a");
     assert!(init(&d, &InitChoices::default(), &w.ctx(vec![])).is_err());
     assert!(!d.join(".git").exists());
     assert!(!d.join(".gitignore").exists());
     assert!(d.join("a.txt").exists());
     // No commits yet: the user's .gitignore is restored, the index unstaged.
-    let d2 = w.dir("home/code/lyra2");
+    let d2 = w.dir("home/code/lark2");
     w.git(&d2, &["init", "-q", "-b", "main"]);
     write(&d2.join(".gitignore"), "*.log\n");
     write(&d2.join("b.txt"), "b");
@@ -524,12 +524,12 @@ fn a_failed_first_commit_puts_the_folder_back() {
 #[test]
 fn uncommitted_changes_in_a_repo_with_commits_are_only_a_hint() {
     let w = World::new();
-    let d = w.repo("home/code/lyra");
+    let d = w.repo("home/code/lark");
     fs::write(d.join("a.txt"), "changed").unwrap();
     let r = inspect(&d, &w.ctx(vec![])).unwrap();
     assert_eq!(r.outcome, InspectOutcome::Ready);
     assert!(r.uncommitted_changes);
-    let d2 = w.repo("home/code/lyra2");
+    let d2 = w.repo("home/code/lark2");
     write(&d2.join("new.txt"), "n");
     assert!(inspect(&d2, &w.ctx(vec![])).unwrap().uncommitted_changes);
 }
@@ -552,7 +552,7 @@ fn the_work_sheet_names_at_most_twenty_files_and_never_the_ones_left_out() {
 #[test]
 fn uncommitted_files_are_counted_and_looking_never_commits() {
     let w = World::new();
-    let d = w.repo("home/code/lyra");
+    let d = w.repo("home/code/lark");
     assert_eq!(inspect(&d, &w.ctx(vec![])).unwrap().uncommitted_files, 0);
     fs::write(d.join("a.txt"), "changed").unwrap();
     write(&d.join("src/new.js"), "n");
@@ -584,7 +584,7 @@ fn saving_the_work_commits_it_on_the_current_branch_and_pushes_nothing() {
     let w = World::new();
     let remote = w.dir("home/remote.git");
     w.git(&remote, &["init", "-q", "--bare"]);
-    let d = w.repo("home/code/lyra");
+    let d = w.repo("home/code/lark");
     w.git(&d, &["remote", "add", "origin", &remote.to_string_lossy()]);
     w.git(&d, &["push", "-q", "origin", "main"]);
     w.git(&d, &["checkout", "-q", "-b", "my-work"]);
@@ -634,7 +634,7 @@ fn saving_the_work_commits_it_on_the_current_branch_and_pushes_nothing() {
 #[test]
 fn a_tracked_secret_left_out_keeps_its_saved_version() {
     let w = World::new();
-    let d = w.repo("home/code/lyra");
+    let d = w.repo("home/code/lark");
     write(&d.join("certs/tls.key"), "old");
     w.git(&d, &["add", "-A"]);
     w.git(&d, &["commit", "-q", "-m", "key"]);
@@ -653,7 +653,7 @@ fn a_tracked_secret_left_out_keeps_its_saved_version() {
     assert_eq!(fs::read_to_string(d.join("certs/tls.key")).unwrap(), "new");
     // Only that secret changed and its ignore line is already there:
     // everything is left out, so nothing is made.
-    let d2 = w.repo("home/code/lyra2");
+    let d2 = w.repo("home/code/lark2");
     let mut ignore = INIT_IGNORE.join("\n");
     ignore.push_str("\n/server.pem\n");
     write(&d2.join(".gitignore"), &ignore);
@@ -676,7 +676,7 @@ fn a_tracked_secret_left_out_keeps_its_saved_version() {
 #[test]
 fn saving_the_work_needs_a_branch_an_identity_and_known_files() {
     let w = World::new();
-    let d = w.repo("home/code/lyra");
+    let d = w.repo("home/code/lark");
     fs::write(d.join("a.txt"), "changed").unwrap();
     let e = save_work(
         &d,
@@ -708,7 +708,7 @@ fn saving_the_work_needs_a_branch_an_identity_and_known_files() {
 #[test]
 fn a_failed_save_puts_the_index_and_gitignore_back() {
     let w = World::new();
-    let d = w.repo("home/code/lyra");
+    let d = w.repo("home/code/lark");
     write(&d.join(".gitignore"), "*.log\n");
     w.git(&d, &["add", ".gitignore"]);
     w.git(&d, &["commit", "-q", "-m", "ignore"]);
@@ -730,7 +730,7 @@ fn a_failed_save_puts_the_index_and_gitignore_back() {
 #[test]
 fn a_tracked_build_file_is_saved_and_new_build_folders_are_named() {
     let w = World::new();
-    let d = w.repo("home/code/lyra");
+    let d = w.repo("home/code/lark");
     write(&d.join("build/keep.txt"), "old");
     w.git(&d, &["add", "-A"]);
     w.git(&d, &["commit", "-q", "-m", "build"]);
@@ -751,7 +751,7 @@ fn a_tracked_build_file_is_saved_and_new_build_folders_are_named() {
 #[test]
 fn a_merge_in_progress_or_unresolved_files_are_never_saved() {
     let w = World::new();
-    let d = w.repo("home/code/lyra");
+    let d = w.repo("home/code/lark");
     w.git(&d, &["checkout", "-q", "-b", "other"]);
     fs::write(d.join("a.txt"), "theirs").unwrap();
     w.git(&d, &["commit", "-qam", "theirs"]);
@@ -768,7 +768,7 @@ fn a_merge_in_progress_or_unresolved_files_are_never_saved() {
     assert_eq!(w.git(&d, &["rev-parse", "HEAD"]), head);
     assert!(w.git_ok(&d, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]));
     // A plain change is not blocked.
-    let d2 = w.repo("home/code/lyra2");
+    let d2 = w.repo("home/code/lark2");
     fs::write(d2.join("a.txt"), "changed").unwrap();
     assert_eq!(inspect(&d2, &w.ctx(vec![])).unwrap().work_blocked, None);
 }
@@ -776,7 +776,7 @@ fn a_merge_in_progress_or_unresolved_files_are_never_saved() {
 #[test]
 fn a_project_inside_the_folder_is_named_and_never_saved() {
     let w = World::new();
-    let d = w.repo("home/code/lyra");
+    let d = w.repo("home/code/lark");
     let inner = d.join("vendor/lib");
     fs::create_dir_all(&inner).unwrap();
     w.git(&inner, &["init", "-q", "-b", "main"]);
@@ -802,7 +802,7 @@ fn gitlink_paths_are_read_from_the_raw_diff() {
 #[test]
 fn a_shared_definition_is_reported() {
     let w = World::new();
-    let d = w.repo("home/code/lyra");
+    let d = w.repo("home/code/lark");
     assert!(!inspect(&d, &w.ctx(vec![])).unwrap().shared_definition);
     write(&d.join(".atelier/workspace.json"), "{}");
     assert!(inspect(&d, &w.ctx(vec![])).unwrap().shared_definition);
@@ -850,11 +850,11 @@ fn home_root_system_and_the_projects_folder_are_refused() {
         assert_eq!(mac(system), Some(RefusedFolder::System), "{system}");
     }
     for fine in [
-        "/Users/ann/Projects/lyra",
+        "/Users/ann/Projects/lark",
         "/Users/ann/code",
-        "/Volumes/Work/lyra",
+        "/Volumes/Work/lark",
         "/private/var/folders/xy/T/tmp1",
-        "/opt/src/lyra",
+        "/opt/src/lark",
     ] {
         assert_eq!(mac(fine), None, "{fine}");
     }
@@ -878,15 +878,15 @@ fn home_root_system_and_the_projects_folder_are_refused() {
     assert_eq!(win(r"C:\Program Files\Git"), Some(RefusedFolder::System));
     assert_eq!(win(r"C:\ProgramData"), Some(RefusedFolder::System));
     assert_eq!(win(r"\\?\C:\Windows"), Some(RefusedFolder::System));
-    assert_eq!(win(r"C:\Users\Ann\Projects\lyra"), None);
-    assert_eq!(win(r"D:\code\lyra"), None);
+    assert_eq!(win(r"C:\Users\Ann\Projects\lark"), None);
+    assert_eq!(win(r"D:\code\lark"), None);
 }
 
 #[test]
 fn no_git_identity_blocks_the_first_commit_and_writes_nothing() {
     let w = World::new();
     w.set_identity(false);
-    let d = w.dir("home/code/lyra");
+    let d = w.dir("home/code/lark");
     write(&d.join("a.txt"), "a");
     let r = inspect(&d, &w.ctx(vec![])).unwrap();
     assert_eq!(r.outcome, InspectOutcome::NotARepo);
@@ -898,7 +898,7 @@ fn no_git_identity_blocks_the_first_commit_and_writes_nothing() {
     assert!(!d.join(".git").exists() && !d.join(".gitignore").exists());
     // A repository with commits needs no identity to be added.
     w.set_identity(true);
-    let d2 = w.repo("home/code/lyra2");
+    let d2 = w.repo("home/code/lark2");
     w.set_identity(false);
     let r = inspect(&d2, &w.ctx(vec![])).unwrap();
     assert_eq!(r.outcome, InspectOutcome::Ready);
@@ -908,14 +908,14 @@ fn no_git_identity_blocks_the_first_commit_and_writes_nothing() {
 #[test]
 fn a_github_origin_is_named_for_the_account_question() {
     let w = World::new();
-    let d = w.repo("home/code/lyra");
+    let d = w.repo("home/code/lark");
     w.git(
         &d,
-        &["remote", "add", "origin", "https://github.com/Octo-Cat/Lyra.git"],
+        &["remote", "add", "origin", "https://github.com/Octo-Cat/Lark.git"],
     );
     assert_eq!(
         inspect(&d, &w.ctx(vec![])).unwrap().github_origin.as_deref(),
-        Some("Octo-Cat/Lyra")
+        Some("Octo-Cat/Lark")
     );
     w.git(&d, &["remote", "set-url", "origin", "https://gitlab.com/o/r.git"]);
     assert_eq!(inspect(&d, &w.ctx(vec![])).unwrap().github_origin, None);
@@ -924,10 +924,10 @@ fn a_github_origin_is_named_for_the_account_question() {
 #[test]
 fn f3_the_inspection_says_whether_there_is_an_origin_and_the_name_github_would_get() {
     let w = World::new();
-    let d = w.repo("home/code/Lyra Notes");
+    let d = w.repo("home/code/Lark Notes");
     let r = inspect(&d, &w.ctx(vec![])).unwrap();
     assert!(!r.has_origin);
-    assert_eq!(r.github_name.as_deref(), Some("lyra-notes"));
+    assert_eq!(r.github_name.as_deref(), Some("lark-notes"));
     // Any origin, GitHub's or another host's: no tick, no name.
     w.git(&d, &["remote", "add", "origin", "https://gitlab.com/o/r.git"]);
     let r = inspect(&d, &w.ctx(vec![])).unwrap();
@@ -1033,8 +1033,8 @@ fn branches_are_suggested_main_then_master_then_the_most_recent() {
 fn paths_are_shown_under_the_home_folder_with_a_tilde() {
     let home = Path::new("/Users/ann");
     assert_eq!(
-        display_path(Path::new("/Users/ann/Projects/lyra"), Some(home)),
-        "~/Projects/lyra"
+        display_path(Path::new("/Users/ann/Projects/lark"), Some(home)),
+        "~/Projects/lark"
     );
     assert_eq!(display_path(home, Some(home)), "~");
     assert_eq!(display_path(Path::new("/opt/x"), Some(home)), "/opt/x");
@@ -1123,21 +1123,21 @@ fn a_new_projects_folder_that_exists_is_used_when_empty_and_refused_with_files()
     let out = create_new(&new_request("Empty one"), &w.projects(), &tools, None, None).unwrap();
     assert!(matches!(out, NewProjectOutcome::Created { .. }), "{out:?}");
     // With files: "Add that folder instead"; nothing written.
-    write(&w.projects().join("lyra/notes.txt"), "mine");
-    let out = create_new(&new_request("Lyra"), &w.projects(), &tools, None, None).unwrap();
+    write(&w.projects().join("lark/notes.txt"), "mine");
+    let out = create_new(&new_request("Lark"), &w.projects(), &tools, None, None).unwrap();
     match out {
         NewProjectOutcome::FolderHasFiles { path, slug, words } => {
-            assert_eq!(slug, "lyra");
-            assert_eq!(PathBuf::from(path), w.projects().join("lyra"));
+            assert_eq!(slug, "lark");
+            assert_eq!(PathBuf::from(path), w.projects().join("lark"));
             assert_eq!(
                 words,
-                "There's already a folder called “lyra” with files in it."
+                "There's already a folder called “lark” with files in it."
             );
         }
         other => panic!("{other:?}"),
     }
-    assert!(!w.projects().join("lyra/.git").exists());
-    assert!(!w.projects().join("lyra/README.md").exists());
+    assert!(!w.projects().join("lark/.git").exists());
+    assert!(!w.projects().join("lark/README.md").exists());
     // A file with that name: refused.
     write(&w.projects().join("notes"), "x");
     assert!(matches!(
@@ -1366,7 +1366,7 @@ fn gh_repo_list_and_user_repos_are_read_into_one_shape() {
     assert_eq!(list[1].description, None);
     assert!(parse_repo_list("not json", RepoGroupKind::Yours, "x").is_err());
 
-    let rest = r#"[{"full_name":"Boss/lyra","private":true,"size":0,"updated_at":"2026-09-21T00:00:00Z","default_branch":"main","owner":{"type":"User"}},
+    let rest = r#"[{"full_name":"Boss/lark","private":true,"size":0,"updated_at":"2026-09-21T00:00:00Z","default_branch":"main","owner":{"type":"User"}},
       {"full_name":"acme/api","private":true,"size":10,"owner":{"type":"Organization"}},
       {"full_name":"main-acct/atelier","private":true,"owner":{"type":"User"}}]"#;
     let shared = parse_user_repos(rest, "main-acct").unwrap();
@@ -1382,12 +1382,12 @@ fn gh_repo_list_and_user_repos_are_read_into_one_shape() {
 fn the_sources_merge_once_each_with_the_team_first_and_workspaces_marked() {
     let yours = parse_repo_list(REPO_LIST_JSON, RepoGroupKind::Yours, "main-acct").unwrap();
     let shared = parse_user_repos(
-        r#"[{"full_name":"MAIN-ACCT/atelier","owner":{"type":"User"}},{"full_name":"boss/lyra","owner":{"type":"User"}}]"#,
+        r#"[{"full_name":"MAIN-ACCT/atelier","owner":{"type":"User"}},{"full_name":"boss/lark","owner":{"type":"User"}}]"#,
         "main-acct",
     )
     .unwrap();
     let team = vec![
-        "boss/lyra".to_string(),
+        "boss/lark".to_string(),
         "acme/not-listed".to_string(),
         "bad".to_string(),
     ];
@@ -1405,7 +1405,7 @@ fn the_sources_merge_once_each_with_the_team_first_and_workspaces_marked() {
         names,
         vec![
             ("acme/not-listed", RepoGroupKind::Team),
-            ("boss/lyra", RepoGroupKind::Team),
+            ("boss/lark", RepoGroupKind::Team),
             ("main-acct/empty", RepoGroupKind::Yours),
             ("main-acct/atelier", RepoGroupKind::Yours),
         ]
@@ -1437,7 +1437,7 @@ fn the_list_asks_gh_for_yours_each_organisation_and_shared_repositories() {
   printf 'acme\nlocked\n'
   ;;
 "api user/repos?affiliation=collaborator,organization_member&per_page=100&page=1")
-  echo '[{{"full_name":"boss/lyra","private":true,"owner":{{"type":"User"}}}}]'
+  echo '[{{"full_name":"boss/lark","private":true,"owner":{{"type":"User"}}}}]'
   ;;"#,
         yours = REPO_LIST_JSON.replace('\n', " ")
     );
@@ -1451,7 +1451,7 @@ fn the_list_asks_gh_for_yours_each_organisation_and_shared_repositories() {
         .collect();
     assert_eq!(
         names,
-        vec!["main-acct/empty", "main-acct/atelier", "acme/api", "boss/lyra"],
+        vec!["main-acct/empty", "main-acct/atelier", "acme/api", "boss/lark"],
         "{:?}",
         list.errors
     );
@@ -1500,9 +1500,9 @@ fn clone_failures_are_read_from_the_last_lines() {
     assert_eq!(t("fatal: early EOF"), CloneFailureKind::Offline);
     assert_eq!(t("something else"), CloneFailureKind::Other);
 
-    let auth = clone_failure(CloneFailureKind::Auth, "acme/lyra");
-    assert_eq!(auth.words, "GitHub didn't let this account download lyra.");
-    let sso = clone_failure(CloneFailureKind::Sso, "acme/lyra");
+    let auth = clone_failure(CloneFailureKind::Auth, "acme/lark");
+    assert_eq!(auth.words, "GitHub didn't let this account download lark.");
+    let sso = clone_failure(CloneFailureKind::Sso, "acme/lark");
     assert_eq!(
         sso.words,
         "Your organization “acme” needs you to authorize the GitHub CLI for single sign-on."
@@ -1554,35 +1554,35 @@ fn a_clone_that_exits_with_an_error_fails_even_with_a_git_folder() {
 fn a_clone_is_refused_when_the_destination_exists_or_the_repo_is_already_in_ply() {
     let w = World::new();
     let home = w.home();
-    let clear = clone_preflight("acme/lyra", &w.projects(), &[], Some(&home)).unwrap();
+    let clear = clone_preflight("acme/lark", &w.projects(), &[], Some(&home)).unwrap();
     assert_eq!(
         clear,
         ClonePreflight::Clear {
-            path: w.projects().join("lyra").to_string_lossy().into_owned(),
-            display_path: "~/Projects/lyra".into()
+            path: w.projects().join("lark").to_string_lossy().into_owned(),
+            display_path: "~/Projects/lark".into()
         }
     );
-    fs::create_dir_all(w.projects().join("lyra")).unwrap();
-    match clone_preflight("acme/lyra", &w.projects(), &[], Some(&home)).unwrap() {
+    fs::create_dir_all(w.projects().join("lark")).unwrap();
+    match clone_preflight("acme/lark", &w.projects(), &[], Some(&home)).unwrap() {
         ClonePreflight::DestinationExists { words, name, .. } => {
-            assert_eq!(name, "lyra");
+            assert_eq!(name, "lark");
             assert_eq!(
                 words,
-                "There's already a folder called “lyra” in Projects."
+                "There's already a folder called “lark” in Projects."
             );
         }
         other => panic!("{other:?}"),
     }
-    let elsewhere = w.repo("home/work/lyra");
-    let origins = vec![(ws("w9", &elsewhere), "ACME/Lyra".to_string())];
-    match clone_preflight("acme/lyra", &w.projects(), &origins, Some(&home)).unwrap() {
+    let elsewhere = w.repo("home/work/lark");
+    let origins = vec![(ws("w9", &elsewhere), "ACME/Lark".to_string())];
+    match clone_preflight("acme/lark", &w.projects(), &origins, Some(&home)).unwrap() {
         ClonePreflight::AlreadyInPly { workspace, words } => {
             assert_eq!(workspace.id, "w9");
-            assert_eq!(words, "lyra is already in Plyloft, at ~/work/lyra.");
+            assert_eq!(words, "lark is already in Plyloft, at ~/work/lark.");
         }
         other => panic!("{other:?}"),
     }
-    for bad in ["lyra", "a/b/c", "../x", "a/..", "o/r;rm -rf ~", ""] {
+    for bad in ["lark", "a/b/c", "../x", "a/..", "o/r;rm -rf ~", ""] {
         assert!(
             clone_preflight(bad, &w.projects(), &[], None).is_err(),
             "{bad}"
@@ -1672,16 +1672,16 @@ fn a_finished_clone_is_read_empty_or_not_and_a_failed_one_leaves_no_folder() {
 fn an_empty_clone_gets_a_readme_first_commit_and_push_to_main() {
     let w = World::new();
     let tools = w.tools(None);
-    let remote = bare(&w, "lyra", None);
+    let remote = bare(&w, "lark", None);
     w.git(
         &w.projects(),
-        &["clone", "-q", &remote.to_string_lossy(), "lyra"],
+        &["clone", "-q", &remote.to_string_lossy(), "lark"],
     );
-    let d = w.projects().join("lyra");
+    let d = w.projects().join("lark");
     let done = first_commit_push(&d, &tools, None).unwrap();
     assert!(done.pushed, "{:?}", done.words);
     assert_eq!(done.branch, "main");
-    assert_eq!(fs::read_to_string(d.join("README.md")).unwrap(), "# lyra\n");
+    assert_eq!(fs::read_to_string(d.join("README.md")).unwrap(), "# lark\n");
     assert_eq!(w.git(&d, &["log", "-1", "--format=%s"]), "chore: first commit");
     // GitHub (the bare remote) has the same start.
     assert_eq!(w.git(&remote, &["rev-parse", "main"]), done.commit);
@@ -1791,9 +1791,9 @@ fn the_first_pushs_hooks_see_no_github_token() {
         gh: None,
         path: base.path.clone(),
     };
-    let remote = bare(&w, "lyra", None);
-    w.git(&w.projects(), &["clone", "-q", &remote.to_string_lossy(), "lyra"]);
-    let d = w.projects().join("lyra");
+    let remote = bare(&w, "lark", None);
+    w.git(&w.projects(), &["clone", "-q", &remote.to_string_lossy(), "lark"]);
+    let d = w.projects().join("lark");
     let hooks = w.dir("push-hooks");
     let seen = w.root.join("hook-env");
     let hook = hooks.join("pre-push");
@@ -1822,8 +1822,8 @@ fn the_token_never_shows_in_debug_redacted_text_or_the_clone_plan() {
     );
     let plan = clone_plan(
         "/bin/gh",
-        "acme/lyra",
-        Path::new("/p/lyra"),
+        "acme/lark",
+        Path::new("/p/lark"),
         Some(token),
         None,
     );
@@ -1838,8 +1838,8 @@ fn the_token_never_shows_in_debug_redacted_text_or_the_clone_plan() {
             "/bin/gh",
             "repo",
             "clone",
-            "acme/lyra",
-            "/p/lyra",
+            "acme/lark",
+            "/p/lark",
             "--",
             "--progress"
         ]
@@ -1853,7 +1853,7 @@ fn the_token_never_shows_in_debug_redacted_text_or_the_clone_plan() {
 fn a_workspaces_github_account_is_set_and_cleared() {
     let dir = tempfile::tempdir().unwrap();
     let store = crate::workspace::WorkspaceStore::new(dir.path().to_path_buf()).unwrap();
-    let created = store.create("lyra".into(), "/tmp/lyra".into()).unwrap();
+    let created = store.create("lark".into(), "/tmp/lark".into()).unwrap();
     store
         .set_github_account(&created.id, Some(" work-acct ".into()))
         .unwrap();
@@ -2016,7 +2016,7 @@ mod live {
     fn a_clone_runs_in_the_guided_terminal_and_its_end_says_what_it_got() {
         let h = Harness::new();
         let w = World::new();
-        let remote = bare(&w, "lyra", Some("main"));
+        let remote = bare(&w, "lark", Some("main"));
         let bin = w.dir("bin");
         let gh = clone_gh(
             &bin,
@@ -2026,8 +2026,8 @@ mod live {
             ),
         );
         let token = GhToken::new(STUB_TOKEN.into());
-        let (run_id, path) = started(h.start(&gh, "acme/lyra", &w.projects(), token).unwrap());
-        assert_eq!(path, w.projects().join("lyra"));
+        let (run_id, path) = started(h.start(&gh, "acme/lark", &w.projects(), token).unwrap());
+        assert_eq!(path, w.projects().join("lark"));
         let done = h.done(&run_id);
         assert_eq!(done.outcome, Some(Outcome::Succeeded), "{:?}", done.tail);
         assert_eq!(done.action_id, "project.clone");
@@ -2058,7 +2058,7 @@ mod live {
             "mkdir -p \"$4/.git\"; echo \"remote: Repository not found. $GH_TOKEN\" >&2; exit 128",
         );
         let token = GhToken::new(STUB_TOKEN.into());
-        let (run_id, path) = started(h.start(&gh, "acme/lyra", &w.projects(), token).unwrap());
+        let (run_id, path) = started(h.start(&gh, "acme/lark", &w.projects(), token).unwrap());
         let done = h.done(&run_id);
         assert_eq!(done.outcome, Some(Outcome::Failed));
         let clone = done.clone.clone().unwrap();
@@ -2100,7 +2100,7 @@ mod live {
         }
         assert!(w.projects().join("taken").is_dir());
 
-        let (run_id, path) = started(h.start(&gh, "acme/lyra", &w.projects(), None).unwrap());
+        let (run_id, path) = started(h.start(&gh, "acme/lark", &w.projects(), None).unwrap());
         wait_for(&path.join(".git/x"));
         // One run at a time: a second clone is refused and makes nothing.
         let e = h
@@ -2135,7 +2135,7 @@ mod live {
 #[test]
 fn a_staged_file_left_out_is_taken_out_of_the_index() {
     let w = World::new();
-    let d = w.dir("home/code/lyra");
+    let d = w.dir("home/code/lark");
     w.git(&d, &["init", "-q", "-b", "main"]);
     write(&d.join("server.pem"), "secret");
     write(&d.join("app.py"), "print(1)");
@@ -2159,7 +2159,7 @@ fn a_staged_file_left_out_is_taken_out_of_the_index() {
 #[test]
 fn a_gitignore_that_isnt_utf8_text_is_never_rewritten() {
     let w = World::new();
-    let d = w.dir("home/code/lyra");
+    let d = w.dir("home/code/lark");
     write(&d.join("a.txt"), "a");
     // UTF-16 with a byte-order mark.
     let utf16: Vec<u8> = [0xFF, 0xFE]
@@ -2179,7 +2179,7 @@ fn a_gitignore_that_isnt_utf8_text_is_never_rewritten() {
 #[test]
 fn a_linked_gitignore_is_left_as_a_link() {
     let w = World::new();
-    let d = w.dir("home/code/lyra");
+    let d = w.dir("home/code/lark");
     write(&d.join("a.txt"), "a");
     let shared = w.root.join("shared-ignore");
     fs::write(&shared, "*.log\n").unwrap();
@@ -2201,13 +2201,13 @@ fn a_failure_after_the_write_keeps_an_edit_made_meanwhile() {
     // The hook edits .gitignore (someone else's change), then fails.
     w.pre_commit("echo mine >> .gitignore\nexit 1\n");
     // Plyloft created it: an edited file isn't deleted.
-    let d = w.dir("home/code/lyra");
+    let d = w.dir("home/code/lark");
     write(&d.join("a.txt"), "a");
     assert!(init(&d, &InitChoices::default(), &w.ctx(vec![])).is_err());
     let text = fs::read_to_string(d.join(".gitignore")).unwrap();
     assert!(text.starts_with(IGNORE_HEADER) && text.ends_with("mine\n"), "{text}");
     // Plyloft appended: the edited file isn't cut back.
-    let d2 = w.dir("home/code/lyra2");
+    let d2 = w.dir("home/code/lark2");
     write(&d2.join("a.txt"), "a");
     write(&d2.join(".gitignore"), "*.log\n");
     assert!(init(&d2, &InitChoices::default(), &w.ctx(vec![])).is_err());
@@ -2215,7 +2215,7 @@ fn a_failure_after_the_write_keeps_an_edit_made_meanwhile() {
     assert!(text.starts_with("*.log\n") && text.ends_with("mine\n"), "{text}");
     // Without an edit, the append is taken back exactly.
     w.failing_hooks();
-    let d3 = w.dir("home/code/lyra3");
+    let d3 = w.dir("home/code/lark3");
     write(&d3.join("a.txt"), "a");
     write(&d3.join(".gitignore"), "*.log");
     assert!(init(&d3, &InitChoices::default(), &w.ctx(vec![])).is_err());
@@ -2226,9 +2226,9 @@ fn a_failure_after_the_write_keeps_an_edit_made_meanwhile() {
 fn the_first_push_refuses_a_folder_with_more_than_the_download() {
     let w = World::new();
     let tools = w.tools(None);
-    let remote = bare(&w, "lyra", None);
-    w.git(&w.projects(), &["clone", "-q", &remote.to_string_lossy(), "lyra"]);
-    let d = w.projects().join("lyra");
+    let remote = bare(&w, "lark", None);
+    w.git(&w.projects(), &["clone", "-q", &remote.to_string_lossy(), "lark"]);
+    let d = w.projects().join("lark");
     write(&d.join("notes.txt"), "mine");
     let e = first_commit_push(&d, &tools, None).unwrap_err();
     assert!(e.contains("files besides the download"), "{e}");
@@ -2253,7 +2253,7 @@ fn the_first_push_refuses_a_folder_with_more_than_the_download() {
 #[test]
 fn a_secret_whose_name_a_gitignore_cant_hold_stops_the_first_commit() {
     let w = World::new();
-    let d = w.dir("home/code/lyra");
+    let d = w.dir("home/code/lark");
     write(&d.join("a.txt"), "a");
     write(&d.join("odd\nname.pem"), "secret");
     let r = inspect(&d, &w.ctx(vec![])).unwrap();
@@ -2265,7 +2265,7 @@ fn a_secret_whose_name_a_gitignore_cant_hold_stops_the_first_commit() {
     assert!(!d.join(".git").exists());
     // Not UTF-8, in a repository's listing.
     use std::os::unix::ffi::OsStrExt;
-    let d2 = w.dir("home/code/lyra2");
+    let d2 = w.dir("home/code/lark2");
     w.git(&d2, &["init", "-q", "-b", "main"]);
     let name = std::ffi::OsStr::from_bytes(b"k\xffy.key");
     if fs::write(d2.join(name), "secret").is_ok() {
@@ -2360,8 +2360,8 @@ fn disk_and_share_roots_are_refused_and_so_are_bad_places_for_new_projects() {
     assert_eq!(win(r"\\server\share\"), Some(RefusedFolder::Volume));
     assert_eq!(win(r"\\server"), Some(RefusedFolder::Volume));
     assert_eq!(win(r"\\?\UNC\server\share"), Some(RefusedFolder::Volume));
-    assert_eq!(win(r"\\server\share\lyra"), None);
-    assert_eq!(win(r"\\?\UNC\server\share\lyra"), None);
+    assert_eq!(win(r"\\server\share\lark"), None);
+    assert_eq!(win(r"\\?\UNC\server\share\lark"), None);
 
     let w = World::new();
     let tools = w.tools(None);
@@ -2371,28 +2371,28 @@ fn disk_and_share_roots_are_refused_and_so_are_bad_places_for_new_projects() {
         assert!(p.place_refused && p.problem.is_some(), "{p:?}");
         let p = new_preview("My app", Path::new("/usr"), &tools, None);
         assert!(p.place_refused, "{p:?}");
-        assert!(clone_preflight("acme/lyra", Path::new("/"), &[], None).is_err());
-        assert!(clone_preflight("acme/lyra", Path::new("/System"), &[], None).is_err());
+        assert!(clone_preflight("acme/lark", Path::new("/"), &[], None).is_err());
+        assert!(clone_preflight("acme/lark", Path::new("/System"), &[], None).is_err());
     }
     // The folder holding the home folders is refused as a parent (like
     // /Users); the home folder is a fine parent; the home folder itself or
     // the projects folder as the thing made is refused.
     let home = w.home();
-    assert!(new_preview("Lyra", &w.root, &tools, Some(&home)).place_refused);
-    assert!(!new_preview("Lyra", &home, &tools, Some(&home)).place_refused);
+    assert!(new_preview("Lark", &w.root, &tools, Some(&home)).place_refused);
+    assert!(!new_preview("Lark", &home, &tools, Some(&home)).place_refused);
     let out = create_new(&new_request("Home"), &w.root, &tools, Some(&home), None).unwrap();
     assert!(matches!(out, NewProjectOutcome::Refused { .. }), "{out:?}");
     assert!(!home.join(".git").exists());
     assert!(targets_projects_folder("Projects", &home, &w.projects()));
     assert!(targets_projects_folder(" projects ", &home, &w.projects()));
-    assert!(!targets_projects_folder("Lyra", &home, &w.projects()));
+    assert!(!targets_projects_folder("Lark", &home, &w.projects()));
 }
 
 #[cfg(unix)]
 #[test]
 fn a_partial_download_that_cant_be_removed_is_marked_for_next_time() {
     let w = World::new();
-    let dest = w.dir("home/Projects/lyra");
+    let dest = w.dir("home/Projects/lark");
     write(&dest.join(".git/locked/obj"), "x");
     let locked = dest.join(".git/locked");
     crate::platform::set_mode(&locked, 0o555).unwrap();
@@ -2402,7 +2402,7 @@ fn a_partial_download_that_cant_be_removed_is_marked_for_next_time() {
     assert!(dest.join(PARTIAL_MARKER).exists());
     let r = inspect(&dest, &w.ctx(vec![])).unwrap();
     assert!(r.partial_download);
-    match clone_preflight("acme/lyra", &w.projects(), &[], None).unwrap() {
+    match clone_preflight("acme/lark", &w.projects(), &[], None).unwrap() {
         ClonePreflight::DestinationExists { words, .. } => {
             assert!(words.contains("partial download"), "{words}")
         }
@@ -2490,9 +2490,9 @@ fn a_half_written_gitignore_is_taken_back_and_nothing_else() {
 fn the_first_push_wants_a_plain_readme_and_ignores_os_files() {
     let w = World::new();
     let tools = w.tools(None);
-    let remote = bare(&w, "lyra", None);
-    w.git(&w.projects(), &["clone", "-q", &remote.to_string_lossy(), "lyra"]);
-    let d = w.projects().join("lyra");
+    let remote = bare(&w, "lark", None);
+    w.git(&w.projects(), &["clone", "-q", &remote.to_string_lossy(), "lark"]);
+    let d = w.projects().join("lark");
     // A README.md that is a folder: refused, nothing committed or pushed.
     fs::create_dir(d.join("README.md")).unwrap();
     let e = first_commit_push(&d, &tools, None).unwrap_err();
@@ -2520,7 +2520,7 @@ fn projects_folder_look_counts_git_projects_directly_inside() {
     assert_eq!(missing.projects, 0);
 
     let folder = root.join("Projects");
-    fs::create_dir_all(folder.join("lyra/.git")).unwrap();
+    fs::create_dir_all(folder.join("lark/.git")).unwrap();
     fs::create_dir_all(folder.join("atlas")).unwrap();
     fs::write(folder.join("atlas/.git"), "gitdir: elsewhere").unwrap(); // a worktree's .git file
     fs::create_dir_all(folder.join("notes")).unwrap();

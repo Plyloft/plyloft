@@ -165,7 +165,7 @@ describe("a board that couldn't be read (item 4a)", () => {
 
 describe("silent failures that changed what is on screen (item 5)", () => {
   it("the Release sheet says when the project folder's check couldn't be read", async () => {
-    useWorkspaces.setState({ workspaces: [{ id: "ws-1", name: "lyra", cwd: "/tmp/ply-test" }] as never, activeId: "ws-1" });
+    useWorkspaces.setState({ workspaces: [{ id: "ws-1", name: "lark", cwd: "/tmp/ply-test" }] as never, activeId: "ws-1" });
     useKanban.setState({ byWorkspace: { "ws-1": { cards: [], loaded: true } } } as never);
     renderUi(<ReleaseSheet ask={{ workspaceId: "ws-1", areaId: null }} onClose={() => {}} />, {
       fixtures: { ...releaseFixtures(relScope()), ship_audit: () => Promise.reject(new Error("git: not a repository")) },
@@ -234,7 +234,7 @@ describe("silent failures that changed what is on screen (item 5)", () => {
 
   it("How to start your app: a failed read has a Try again that can be pressed", async () => {
     let fail = true;
-    const r = renderUi(<TryCommandRow workspaceId="ws-1" project="lyra" draft={{ frozen: false, repo: { pending: null, reload: async () => {} } } as never} />, {
+    const r = renderUi(<TryCommandRow workspaceId="ws-1" project="lark" draft={{ frozen: false, repo: { pending: null, reload: async () => {} } } as never} />, {
       fixtures: {
         project_try_command_get: () => {
           if (fail) throw new Error("git: not a repository");

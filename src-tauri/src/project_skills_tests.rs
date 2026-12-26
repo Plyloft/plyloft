@@ -1136,10 +1136,10 @@ fn a_promoted_block_scalar_description_reaches_the_library() {
     let repo = TempDir::new().unwrap();
     write(
         &repo.path().join(CLAUDE_ROOT).join("deploy").join("SKILL.md"),
-        "---\nname: deploy\ndescription: >-\n  Full deploy pipeline for Lyra staging.\n  Pushes to staging.\n---\n\nDeploy.\n",
+        "---\nname: deploy\ndescription: >-\n  Full deploy pipeline for Lark staging.\n  Pushes to staging.\n---\n\nDeploy.\n",
     );
     let found = read_project_skills(repo.path());
-    assert_eq!(found.skills[0].description, "Full deploy pipeline for Lyra staging. Pushes to staging.");
+    assert_eq!(found.skills[0].description, "Full deploy pipeline for Lark staging. Pushes to staging.");
 
     promote(&clone, repo.path(), "deploy", false).expect("promote");
 
@@ -1148,7 +1148,7 @@ fn a_promoted_block_scalar_description_reaches_the_library() {
     assert_eq!(library.skills.len(), 1, "{:?}", library.skills);
     assert_eq!(
         library.skills[0].description,
-        "Full deploy pipeline for Lyra staging. Pushes to staging."
+        "Full deploy pipeline for Lark staging. Pushes to staging."
     );
 }
 

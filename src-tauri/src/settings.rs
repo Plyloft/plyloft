@@ -3214,34 +3214,34 @@ mod tests {
     /// switch sides, and survive a stale frontend save.
     #[test]
     fn board_offer_answers_load_from_older_files_and_are_backend_owned() {
-        let older = br#"{ "schemaVersion": 1, "sharing": { "notOnThisMac": ["owner/lyra"] } }"#;
+        let older = br#"{ "schemaVersion": 1, "sharing": { "notOnThisMac": ["owner/lark"] } }"#;
         let parsed: Settings = serde_json::from_slice(older).expect("parse");
         assert!(parsed.sharing.github_board_moved.is_empty());
         assert!(parsed.sharing.github_board_kept_local.is_empty());
         let json = serde_json::to_value(&parsed).unwrap();
-        assert_eq!(json["sharing"], serde_json::json!({ "notOnThisMac": ["owner/lyra"] }));
+        assert_eq!(json["sharing"], serde_json::json!({ "notOnThisMac": ["owner/lark"] }));
 
         let dir = tempfile::tempdir().unwrap();
         let store = SettingsStore::new(dir.path().to_path_buf()).unwrap();
         let stale = store.snapshot();
-        store.set_board_choice("owner/lyra", false).unwrap();
-        assert_eq!(store.snapshot().sharing.github_board_kept_local, vec!["owner/lyra"]);
-        // Keys compare lowercase (P3-4): a hand-written "Owner/Lyra" is the
+        store.set_board_choice("owner/lark", false).unwrap();
+        assert_eq!(store.snapshot().sharing.github_board_kept_local, vec!["owner/lark"]);
+        // Keys compare lowercase (P3-4): a hand-written "Owner/Lark" is the
         // same repository and goes when the other answer is recorded.
         let mut mixed = store.snapshot();
-        mixed.sharing.github_board_kept_local = vec!["Owner/Lyra".into()];
+        mixed.sharing.github_board_kept_local = vec!["Owner/Lark".into()];
         std::fs::write(
             dir.path().join(SETTINGS_FILE),
             serde_json::to_vec(&mixed).unwrap(),
         )
         .unwrap();
         let store = SettingsStore::new(dir.path().to_path_buf()).unwrap();
-        store.set_board_choice("OWNER/lyra", true).unwrap();
+        store.set_board_choice("OWNER/lark", true).unwrap();
         let saved = store.replace(stale).unwrap();
-        assert_eq!(saved.sharing.github_board_moved, vec!["owner/lyra"]);
+        assert_eq!(saved.sharing.github_board_moved, vec!["owner/lark"]);
         assert!(saved.sharing.github_board_kept_local.is_empty());
         let reopened = SettingsStore::new(dir.path().to_path_buf()).unwrap().snapshot();
-        assert_eq!(reopened.sharing.github_board_moved, vec!["owner/lyra"]);
+        assert_eq!(reopened.sharing.github_board_moved, vec!["owner/lark"]);
     }
 
     /// GH #81 Tier 2: a settings.json written before adoption loads with no
@@ -3256,11 +3256,11 @@ mod tests {
         assert!(parsed.sharing.not_on_this_mac.is_empty());
         assert_eq!(parsed.team.ignored_repos, vec!["owner/scratch".to_string()]);
 
-        let declined = br#"{ "schemaVersion": 1, "sharing": { "notOnThisMac": ["owner/lyra"] } }"#;
+        let declined = br#"{ "schemaVersion": 1, "sharing": { "notOnThisMac": ["owner/lark"] } }"#;
         let parsed: Settings = serde_json::from_slice(declined).expect("parse");
-        assert_eq!(parsed.sharing.not_on_this_mac, vec!["owner/lyra".to_string()]);
+        assert_eq!(parsed.sharing.not_on_this_mac, vec!["owner/lark".to_string()]);
         let json = serde_json::to_string(&parsed).expect("serialize");
-        assert!(json.contains(r#""notOnThisMac":["owner/lyra"]"#));
+        assert!(json.contains(r#""notOnThisMac":["owner/lark"]"#));
     }
 
     /// UX language card 1 Tier 2: a settings.json written before the
@@ -3271,13 +3271,13 @@ mod tests {
         let legacy = br#"{
             "schemaVersion": 1,
             "appearance": { "theme": "dark", "accent": "cyan" },
-            "sharing": { "notOnThisMac": ["owner/lyra"] }
+            "sharing": { "notOnThisMac": ["owner/lark"] }
         }"#;
         let parsed: Settings = serde_json::from_slice(legacy).expect("parse");
         assert_eq!(parsed.windows, WindowSizes::default());
         assert_eq!(parsed.windows.settings, None);
         assert_eq!(parsed.appearance.accent, AccentPreset::Cyan);
-        assert_eq!(parsed.sharing.not_on_this_mac, vec!["owner/lyra".to_string()]);
+        assert_eq!(parsed.sharing.not_on_this_mac, vec!["owner/lark".to_string()]);
 
         let sized = br#"{ "schemaVersion": 1, "windows": { "settings": { "width": 960, "height": 700 } } }"#;
         let parsed: Settings = serde_json::from_slice(sized).expect("parse");
@@ -3404,7 +3404,7 @@ mod tests {
             "schemaVersion": 1,
             "appearance": { "theme": "dark", "accent": "cyan" },
             "windows": { "settings": { "width": 960, "height": 700 } },
-            "sharing": { "notOnThisMac": ["owner/lyra"] }
+            "sharing": { "notOnThisMac": ["owner/lark"] }
         }"#;
         let parsed: Settings = serde_json::from_slice(pre_card).expect("parse");
         assert_eq!(parsed.library, LibrarySettings::default());
@@ -3414,7 +3414,7 @@ mod tests {
             parsed.windows.settings,
             Some(SurfaceSize { width: 960, height: 700 })
         );
-        assert_eq!(parsed.sharing.not_on_this_mac, vec!["owner/lyra".to_string()]);
+        assert_eq!(parsed.sharing.not_on_this_mac, vec!["owner/lark".to_string()]);
         assert_eq!(parsed.appearance.accent, AccentPreset::Cyan);
 
         let silenced = br#"{

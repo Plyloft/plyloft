@@ -206,7 +206,7 @@ impl World for Fake {
 fn press(from: Option<&str>, to: Option<&str>) -> ContinueRequest {
     ContinueRequest {
         workspace_id: "ws1".into(),
-        cwd: "/Users/someone/code/lyra".into(),
+        cwd: "/Users/someone/code/lark".into(),
         pty_id: Some("pty-a".into()),
         conversation_id: Some("conv-old".into()),
         from: from.map(str::to_string),
@@ -910,7 +910,7 @@ fn a_transcript_whose_last_line_was_cut_short_is_left_as_it_is_and_the_switch_go
     // Plyloft never edits a transcript: a last line cut short (Claude stopped
     // mid-write) is Claude's own to read at `--resume`.
     let claude = tempfile::tempdir().unwrap();
-    let transcript = claude.path().join("projects").join("-Users-someone-code-lyra").join("conv-1.jsonl");
+    let transcript = claude.path().join("projects").join("-Users-someone-code-lark").join("conv-1.jsonl");
     std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
     let bytes = b"{\"type\":\"user\",\"message\":{\"content\":\"hi\"}}\n{\"type\":\"assistant\",\"mess";
     std::fs::write(&transcript, bytes).unwrap();
@@ -993,7 +993,7 @@ impl Dirs {
     }
 }
 
-const KEY: &str = "-Users-someone-code-lyra";
+const KEY: &str = "-Users-someone-code-lark";
 
 fn the_key() -> Vec<String> {
     vec![KEY.to_string()]

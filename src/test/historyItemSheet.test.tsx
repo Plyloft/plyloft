@@ -37,10 +37,10 @@ vi.mock("@xterm/xterm", () => {
 });
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} dispose() {} } }));
 
-const lyra: Workspace = {
+const lark: Workspace = {
   id: "l",
-  name: "Lyra",
-  cwd: "/code/lyra",
+  name: "Lark",
+  cwd: "/code/lark",
   createdAt: 1,
   lastOpenedAt: 1,
   openFiles: [],
@@ -68,7 +68,7 @@ const RUN = {
   totalCostUsd: 2.5,
 } as unknown as AgentRun;
 
-function open(target: Parameters<ReturnType<typeof useUi.getState>["openHistorySheet"]>[0], workspaces = [lyra]) {
+function open(target: Parameters<ReturnType<typeof useUi.getState>["openHistorySheet"]>[0], workspaces = [lark]) {
   act(() => {
     useWorkspaces.setState({ workspaces, activeId: workspaces[0]?.id ?? null });
     useUi.getState().openHistorySheet(target);

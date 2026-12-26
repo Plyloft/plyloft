@@ -937,14 +937,14 @@ describe("Setup step 6, joined", () => {
   it("U31: a project whose folder is gone can be got again, and opens", async () => {
     tauri().allowUnhandled();
     const gone = ws("mb-adv/app", { registered: true, cloned: false });
-    const lyra = { id: "w-app", name: "app", cwd: "/p/app", createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null };
+    const lark = { id: "w-app", name: "app", cwd: "/p/app", createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null };
     const { user } = await openStep({
       settings: { team: { ...DEFAULT_SETTINGS.team, workMode: "team", teamRepo: TEAM }, projects: { ...DEFAULT_SETTINGS.projects, folder: "~/Projects" } },
       team: () => joinedStatus({ workspaces: [gone] }),
       fixtures: {
         team_join_workspace_invites: { accepted: [], failed: [], pending: [] },
         team_workspace_add: { repo: "mb-adv/app", path: "/p/app", name: "app", cloned: true, registered: false, membershipFromCache: false },
-        workspace_list: { workspaces: [lyra], activeId: null },
+        workspace_list: { workspaces: [lark], activeId: null },
         workspace_set_active: null,
         workspace_cwd_exists: true,
       },
@@ -1005,8 +1005,8 @@ describe("Setup step 6, joined", () => {
   });
 
   it("U7: Get 2 projects opens the first of them", async () => {
-    const lyra = { id: "w-app", name: "app", cwd: "/p/app", createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null };
-    const site = { ...lyra, id: "w-site", name: "site", cwd: "/p/site" };
+    const lark = { id: "w-app", name: "app", cwd: "/p/app", createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null };
+    const site = { ...lark, id: "w-site", name: "site", cwd: "/p/site" };
     let adds = 0;
     tauri().allowUnhandled();
     const { user } = await openStep({
@@ -1019,7 +1019,7 @@ describe("Setup step 6, joined", () => {
           const name = String(repo).split("/")[1];
           return { repo, path: `/p/${name}`, name, cloned: true, registered: true, membershipFromCache: false };
         },
-        workspace_list: () => ({ workspaces: adds > 0 ? [lyra, site] : [], activeId: null }),
+        workspace_list: () => ({ workspaces: adds > 0 ? [lark, site] : [], activeId: null }),
         workspace_set_active: null,
         workspace_cwd_exists: true,
         team_invite_code: { code: "ply-join:mb-adv/ply-team", message: "m" },

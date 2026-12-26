@@ -165,7 +165,7 @@ assert.equal(consequenceOf("releaseKind", "push_only"), "Release… starts with 
 const service = (over: Partial<RailwayService>): RailwayService => ({
   environment: "production",
   name: "svc",
-  repo: "acme/lyra",
+  repo: "acme/lark",
   branch: "main",
   rootDirectory: null,
   watchPatterns: [],
@@ -174,14 +174,14 @@ const service = (over: Partial<RailwayService>): RailwayService => ({
   ...over,
 } as RailwayService);
 const map = (services: RailwayService[], files: string[] = []): DeployMap => ({
-  repo: "acme/lyra",
-  railway: { state: "ok", project: "lyra", services, message: null, readAt: 0 },
+  repo: "acme/lark",
+  railway: { state: "ok", project: "lark", services, message: null, readAt: 0 },
   workflows: files.map((file) => ({ file, name: file, push: null, pullRequest: null, pullRequestTarget: null, jobs: [] })),
 });
 assert.equal(goLiveSummary({ kind: "reading" }, 0), GO_LIVE_READING);
 assert.equal(
-  goLiveSummary({ kind: "read", map: map([service({ domains: ["www.lyrappc.com"] }), service({ name: "app", domains: ["app.lyrappc.com"] }), service({ name: "other", thisRepository: false, domains: ["x.com"] })]) }, 3 * 60_000),
-  "www.lyrappc.com and app.lyrappc.com · read from Railway 3 min ago",
+  goLiveSummary({ kind: "read", map: map([service({ domains: ["www.lark.example"] }), service({ name: "app", domains: ["app.lark.example"] }), service({ name: "other", thisRepository: false, domains: ["x.com"] })]) }, 3 * 60_000),
+  "www.lark.example and app.lark.example · read from Railway 3 min ago",
 );
 assert.equal(goLiveSummary({ kind: "read", map: map([service({ name: "worker" })]) }, 0), "The worker service · read from Railway just now");
 assert.equal(goLiveSummary({ kind: "read", map: map([], ["ci.yml"]) }, 0), "GitHub runs checks from ci.yml");

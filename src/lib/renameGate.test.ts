@@ -33,7 +33,7 @@ assert.equal(renameMayType(false, [{ ch: " ", plain: true }]), false, "no chevro
 assert.equal(renameMayType(false, row("")), false, "nothing visible, yet the text said not empty");
 
 // Names: no control character reaches the PTY.
-assert.equal(typableName("Lyra PPC"), "Lyra PPC");
+assert.equal(typableName("Lark PPC"), "Lark PPC");
 assert.equal(typableName("\u001b[31mRed\u001b[0m work"), "Red work", "colour sequences gone");
 assert.equal(typableName("stop\u0003 here\u007f"), "stop here", "Ctrl-C and DEL gone");
 assert.equal(typableName("a\tb\r\nc"), "a b c", "tabs and line ends are spaces");

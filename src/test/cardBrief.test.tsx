@@ -113,7 +113,7 @@ describe("the card's brief saves itself (walk F19)", () => {
     setTeamAllowed(true);
     const view = open([boardCard("g1", { ghIssueNumber: 62 } as Partial<KanbanCard>)], 0, {
       kanbanSyncMode: "githubIssues",
-      githubOwnerRepo: "o/lyra",
+      githubOwnerRepo: "o/lark",
     } as never);
     expect(brief().disabled).toBe(false);
     fireEvent.change(brief(), { target: { value: "Synced once" } });

@@ -3,7 +3,7 @@
 // The account (only when gh lists several, OB-7b), then the repositories it
 // can get (`project_repo_list`) grouped Yours · each organisation · Shared
 // with you · Your team, with a filter above 12 rows. Choosing one asks
-// "Get “lyra”?" with its size, and the clone runs in the guided terminal as
+// "Get “lark”?" with its size, and the clone runs in the guided terminal as
 // `project.clone` (progress visible, Cancel removes the partial folder). Its
 // end comes on the final `setup://progress` event's `clone`: added; empty on
 // GitHub (Make the first commit · Keep it empty); only other branches have

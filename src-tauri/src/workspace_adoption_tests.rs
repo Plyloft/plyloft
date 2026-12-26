@@ -122,12 +122,12 @@ impl Fixture {
         let dir = tempfile::tempdir().unwrap();
         let project = cwd
             .map(Path::to_path_buf)
-            .unwrap_or_else(|| dir.path().join("lyra"));
+            .unwrap_or_else(|| dir.path().join("lark"));
         std::fs::create_dir_all(&project).unwrap();
         let workspaces = WorkspaceStore::new(dir.path().join("config")).unwrap();
         let configs = ProjectConfigStore::new(dir.path().join("config")).unwrap();
         let ws = workspaces
-            .create("LYRA".into(), project.to_string_lossy().into_owned())
+            .create("LARK".into(), project.to_string_lossy().into_owned())
             .unwrap();
         // The shared Name fills it in, as for a folder-named workspace.
         workspaces.set_name_chosen(&ws.id, Some(false)).unwrap();
@@ -163,7 +163,7 @@ impl Fixture {
 
 fn facts() -> AdoptionFacts {
     AdoptionFacts {
-        github_repo: Some("o/lyra".into()),
+        github_repo: Some("o/lark".into()),
         repo_has_file: false,
         repo_has_own_file: false,
         cache: None,
@@ -216,7 +216,7 @@ fn a_board_unlocked_only_by_the_free_beta_is_offered_not_moved() {
             asked.action,
             AdoptionAction::OfferBoard { local_cards: 5, cards_only }
         );
-        assert_eq!(asked.board_repo.as_deref(), Some("o/lyra"));
+        assert_eq!(asked.board_repo.as_deref(), Some("o/lark"));
         // "Keep it on this Mac": not offered again on the board, but said —
         // Settings › Board keeps the press that moves it after all.
         let kept = decide(&AdoptionFacts {
@@ -283,10 +283,10 @@ fn a_refresh_runs_the_board_only_on_the_matching_team_plan() {
     use crate::license::{LicenseStore, PlanCase};
     use tauri::Manager;
     let temp = tempfile::tempdir().unwrap();
-    let repo = temp.path().join("lyra");
+    let repo = temp.path().join("lark");
     std::fs::create_dir_all(&repo).unwrap();
     crate::git::run(&repo, &["init", "-q", "-b", "main"]).unwrap();
-    crate::git::run(&repo, &["remote", "add", "origin", "https://github.com/o/lyra.git"]).unwrap();
+    crate::git::run(&repo, &["remote", "add", "origin", "https://github.com/o/lark.git"]).unwrap();
     for case in PlanCase::ALL {
         let config = temp.path().join(format!("{case:?}"));
         let app = tauri::test::mock_builder()
@@ -295,7 +295,7 @@ fn a_refresh_runs_the_board_only_on_the_matching_team_plan() {
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
         assert_eq!(github_board_runs_here(app.handle(), &repo), case.team_allowed(), "{case:?}");
-        app.state::<crate::settings::SettingsStore>().set_board_choice("o/lyra", false).unwrap();
+        app.state::<crate::settings::SettingsStore>().set_board_choice("o/lark", false).unwrap();
         assert_eq!(github_board_runs_here(app.handle(), &repo), case.team_allowed(), "{case:?}: kept");
     }
     let keyed = temp.path().join("keyed");
@@ -311,10 +311,10 @@ fn cache_with(board: KanbanSyncMode, source: DefinitionSource) -> DefinitionCach
     let mut cache = DefinitionCache::empty();
     cache.definition = Some(WorkspaceDefinition {
         schema_version: 1,
-        name: "LYRA".into(),
+        name: "LARK".into(),
         accent_color: None,
         board,
-        github_owner_repo: Some("o/lyra".into()),
+        github_owner_repo: Some("o/lark".into()),
         integration_branch: None,
         version_files: None,
         install_script: None,
@@ -343,7 +343,7 @@ fn the_question_is_asked_for_a_github_repo_without_a_definition() {
     let status = decide(&facts());
     assert_eq!(status.action, AdoptionAction::Ask);
     assert!(!status.has_definition);
-    assert_eq!(status.github_repo.as_deref(), Some("o/lyra"));
+    assert_eq!(status.github_repo.as_deref(), Some("o/lark"));
 }
 
 #[test]
@@ -360,14 +360,14 @@ fn a_repo_without_a_github_remote_is_never_asked() {
     assert_eq!(github_repo_at(dir.path()), None);
     git(
         dir.path(),
-        &["remote", "add", "origin", "git@gitlab.com:o/lyra.git"],
+        &["remote", "add", "origin", "git@gitlab.com:o/lark.git"],
     );
     assert_eq!(github_repo_at(dir.path()), None);
     git(
         dir.path(),
-        &["remote", "set-url", "origin", "git@github.com:o/lyra.git"],
+        &["remote", "set-url", "origin", "git@github.com:o/lark.git"],
     );
-    assert_eq!(github_repo_at(dir.path()).as_deref(), Some("o/lyra"));
+    assert_eq!(github_repo_at(dir.path()).as_deref(), Some("o/lark"));
 }
 
 #[test]
@@ -408,14 +408,14 @@ fn the_question_is_never_asked_with_a_definition_present() {
 
 #[test]
 fn not_on_this_mac_is_remembered_per_mac_and_repo() {
-    let declined = vec!["o/lyra".to_string()];
-    assert!(is_declined(&declined, "O/Lyra"));
+    let declined = vec!["o/lark".to_string()];
+    assert!(is_declined(&declined, "O/Lark"));
     assert!(
-        !is_declined(&declined, "o/climbr"),
+        !is_declined(&declined, "o/cedar"),
         "another repo is still asked"
     );
     let status = decide(&AdoptionFacts {
-        declined: is_declined(&declined, "o/lyra"),
+        declined: is_declined(&declined, "o/lark"),
         ..facts()
     });
     assert_eq!(status.action, AdoptionAction::None);
@@ -425,12 +425,12 @@ fn not_on_this_mac_is_remembered_per_mac_and_repo() {
     let dir = tempfile::tempdir().unwrap();
     let store = crate::settings::SettingsStore::new(dir.path().to_path_buf()).unwrap();
     let mut next = store.snapshot();
-    next.sharing.not_on_this_mac.push(repo_key("O/Lyra"));
+    next.sharing.not_on_this_mac.push(repo_key("O/Lark"));
     store.replace(next).unwrap();
     let relaunched = crate::settings::SettingsStore::new(dir.path().to_path_buf()).unwrap();
     assert_eq!(
         relaunched.snapshot().sharing.not_on_this_mac,
-        vec!["o/lyra"]
+        vec!["o/lark"]
     );
 
     // Another Mac (fresh settings) is asked.
@@ -438,7 +438,7 @@ fn not_on_this_mac_is_remembered_per_mac_and_repo() {
     let other = crate::settings::SettingsStore::new(other.path().to_path_buf()).unwrap();
     assert!(!is_declined(
         &other.snapshot().sharing.not_on_this_mac,
-        "o/lyra"
+        "o/lark"
     ));
 }
 
@@ -586,21 +586,21 @@ fn a_board_held_for_the_licence_switches_once_the_licence_arrives() {
     );
     assert_eq!(
         decide(&licensed).board_repo.as_deref(),
-        Some("o/lyra"),
+        Some("o/lark"),
         "origin when unnamed"
     );
     // The definition's issue repository differs from origin: the switch and
     // the migration use it, never origin.
     let elsewhere = AdoptionFacts {
-        effective_repo: Some("o/lyra-issues".into()),
+        effective_repo: Some("o/lark-issues".into()),
         ..licensed
     };
     let status = decide(&elsewhere);
-    assert_eq!(status.board_repo.as_deref(), Some("o/lyra-issues"));
-    assert_eq!(status.github_repo.as_deref(), Some("o/lyra"));
+    assert_eq!(status.board_repo.as_deref(), Some("o/lark-issues"));
+    assert_eq!(status.github_repo.as_deref(), Some("o/lark"));
     assert_eq!(
         serde_json::to_value(&status).unwrap()["boardRepo"],
-        serde_json::json!("o/lyra-issues")
+        serde_json::json!("o/lark-issues")
     );
 }
 
@@ -654,11 +654,11 @@ fn the_seed_takes_this_macs_config_and_a_named_integration_branch() {
     cfg.try_command = Some("python3 manage.py runserver".into());
     let repo = FakeRepo::new("main");
     repo.put("staging", "pyproject.toml", "[project]\n");
-    let seed = seed_definition(&f.ws(), Some(&cfg), &Default::default(), "o/lyra", &repo);
-    assert_eq!(seed.name, "LYRA");
+    let seed = seed_definition(&f.ws(), Some(&cfg), &Default::default(), "o/lark", &repo);
+    assert_eq!(seed.name, "LARK");
     assert_eq!(seed.accent_color.as_deref(), Some("#0ea5e9"));
     assert_eq!(seed.board, KanbanSyncMode::GitHubIssues);
-    assert_eq!(seed.github_owner_repo.as_deref(), Some("o/lyra"));
+    assert_eq!(seed.github_owner_repo.as_deref(), Some("o/lark"));
     assert_eq!(seed.integration_branch.as_deref(), Some("staging"));
     assert_eq!(
         seed.version_files.as_ref().unwrap(),
@@ -681,7 +681,7 @@ fn the_seed_detects_the_default_branch_and_version_files() {
     repo.put("main", "pyproject.toml", "[project]\n");
     repo.put("feature", "Cargo.toml", "[package]\n");
     // No local config at all.
-    let seed = seed_definition(&f.ws(), None, &Default::default(), "o/climbr", &repo);
+    let seed = seed_definition(&f.ws(), None, &Default::default(), "o/cedar", &repo);
     assert_eq!(seed.integration_branch, None, "absent = the default branch");
     assert_eq!(seed.try_command, None, "no config, no start command in the seed itself");
     let paths: Vec<_> = seed
@@ -698,7 +698,7 @@ fn the_seed_detects_the_default_branch_and_version_files() {
         ]
     );
     // A local config naming the default branch doesn't pin it.
-    let seed = seed_definition(&f.ws(), Some(&config("main")), &Default::default(), "o/climbr", &repo);
+    let seed = seed_definition(&f.ws(), Some(&config("main")), &Default::default(), "o/cedar", &repo);
     assert_eq!(seed.integration_branch, None);
     assert!(seed.has_project());
     assert_eq!(seed.verify_pipeline, None);
@@ -719,11 +719,11 @@ fn the_seed_takes_the_review_settings_kept_without_a_config() {
             sentence: "Every lookup names its remote.".into(),
         }],
     };
-    let seed = seed_definition(&f.ws(), None, &review, "o/climbr", &repo);
+    let seed = seed_definition(&f.ws(), None, &review, "o/cedar", &repo);
     assert_eq!(seed.self_check, Some(false));
     assert_eq!(seed.review_checklist, Some(review.review_checklist.clone()));
     // Nothing kept anywhere: the switch is on and there are no classes.
-    let seed = seed_definition(&f.ws(), None, &Default::default(), "o/climbr", &repo);
+    let seed = seed_definition(&f.ws(), None, &Default::default(), "o/cedar", &repo);
     assert_eq!(seed.self_check, Some(true));
     assert_eq!(seed.review_checklist, Some(Vec::new()));
 }
@@ -827,7 +827,7 @@ fn a_legacy_file_only_on_another_branch_is_found_and_belongs_there() {
     repo.put(
         "staging",
         LEGACY_PATH,
-        r#"{ "name": "LYRA", "kanbanSyncMode": "local" }"#,
+        r#"{ "name": "LARK", "kanbanSyncMode": "local" }"#,
     );
     assert!(repo_has_file(&repo, None), "no question for the newcomer");
     let report = refresh_with(&f.stores(), &repo, &f.ws_id, RefreshMoment::Open).unwrap();
@@ -864,19 +864,19 @@ fn a_missing_status_label_is_created_by_the_next_sync() {
 
     crate::github::take_test_gh_invocations();
     crate::github::set_test_gh_responses(vec![
-        Err("failed to update https://github.com/o/lyra/issues/4: 'status:in-progress' not found".into()),
+        Err("failed to update https://github.com/o/lark/issues/4: 'status:in-progress' not found".into()),
         Ok(String::new()),
         Ok(String::new()),
         Ok(String::new()),
         Ok(String::new()),
         Ok(r#"[{"number":4,"title":"Doing","body":"<!-- atelier:notes -->\nbrief\n<!-- /atelier:notes -->\n","assignees":[],"labels":[{"name":"status:in-progress"}],"state":"OPEN","updatedAt":""}]"#.into()),
     ]);
-    crate::github_sync::reconcile(&store, "ws", "o/lyra", None, &Default::default()).unwrap();
+    crate::github_sync::reconcile(&store, "ws", "o/lark", None, &Default::default()).unwrap();
     let calls = crate::github::take_test_gh_invocations();
     crate::github::clear_test_gh_responses();
     let joined: Vec<String> = calls.iter().map(|c| c.join(" ")).collect();
     assert!(
-        joined[1].starts_with("label create status:todo --repo o/lyra"),
+        joined[1].starts_with("label create status:todo --repo o/lark"),
         "{joined:?}"
     );
     assert!(
@@ -884,7 +884,7 @@ fn a_missing_status_label_is_created_by_the_next_sync() {
         "{joined:?}"
     );
     assert!(
-        joined[4].starts_with("issue edit 4 --repo o/lyra --add-label status:in-progress"),
+        joined[4].starts_with("issue edit 4 --repo o/lark --add-label status:in-progress"),
         "{joined:?}"
     );
     let card = store.get_card("ws", "doing").unwrap();
@@ -911,7 +911,7 @@ fn a_reconcile_retry_of_a_failed_migration_keeps_the_card_status() {
         .unwrap();
     // The migration's create failed: the card waits for Sync.
     crate::github::set_test_gh_responses(vec![Err("offline".into())]);
-    let summary = crate::github_sync::push_local(&store, "ws", "o/lyra", &Default::default()).unwrap();
+    let summary = crate::github_sync::push_local(&store, "ws", "o/lark", &Default::default()).unwrap();
     assert_eq!(summary.failed, 1);
     assert!(store.get_card("ws", "done").unwrap().sync_pending);
 
@@ -922,18 +922,18 @@ fn a_reconcile_retry_of_a_failed_migration_keeps_the_card_status() {
     crate::github::set_test_gh_responses(vec![
         Ok("[]".into()),
         Ok("[]".into()),
-        Ok("https://github.com/o/lyra/issues/9".into()),
+        Ok("https://github.com/o/lark/issues/9".into()),
         Ok(String::new()),
         Ok(r#"[{"number":9,"title":"Shipped","body":"<!-- atelier:notes -->\nbrief\n<!-- /atelier:notes -->\n","assignees":[],"labels":[{"name":"status:done"}],"state":"OPEN","updatedAt":""}]"#.into()),
     ]);
-    crate::github_sync::reconcile(&store, "ws", "o/lyra", None, &Default::default()).unwrap();
+    crate::github_sync::reconcile(&store, "ws", "o/lark", None, &Default::default()).unwrap();
     let calls = crate::github::take_test_gh_invocations();
     crate::github::clear_test_gh_responses();
     assert!(calls[..2].iter().all(|c| c.join(" ").starts_with("issue list")), "{calls:?}");
     assert_eq!(calls.iter().filter(|c| c.join(" ").starts_with("issue create")).count(), 1);
     let labels = calls[3].join(" ");
     assert!(
-        labels.starts_with("issue edit 9 --repo o/lyra --add-label status:done"),
+        labels.starts_with("issue edit 9 --repo o/lark --add-label status:done"),
         "{calls:?}"
     );
     let card = store.get_card("ws", "done").unwrap();
@@ -992,12 +992,12 @@ fn local_cards_become_issues_with_their_brief_and_status_labels() {
     crate::github::take_test_gh_invocations();
     crate::github::take_test_gh_stdin();
     crate::github::set_test_gh_responses(vec![
-        Ok("https://github.com/o/lyra/issues/11".into()),
+        Ok("https://github.com/o/lark/issues/11".into()),
         Ok(String::new()),
-        Ok("https://github.com/o/lyra/issues/12".into()),
+        Ok("https://github.com/o/lark/issues/12".into()),
         Ok(String::new()),
     ]);
-    let summary = crate::github_sync::push_local(&store, "ws", "o/lyra", &Default::default()).unwrap();
+    let summary = crate::github_sync::push_local(&store, "ws", "o/lark", &Default::default()).unwrap();
     let calls = crate::github::take_test_gh_invocations();
     let fed = crate::github::take_test_gh_stdin();
     crate::github::clear_test_gh_responses();
@@ -1006,7 +1006,7 @@ fn local_cards_become_issues_with_their_brief_and_status_labels() {
     assert_eq!(summary.failed, 0);
     assert_eq!(calls.len(), 4, "{calls:?}");
     let create = &calls[0];
-    assert_eq!(&create[..4], ["issue", "create", "--repo", "o/lyra"]);
+    assert_eq!(&create[..4], ["issue", "create", "--repo", "o/lark"]);
     // 1.175.0 D4 (TM-9): the body goes to gh on stdin, never as an argument.
     assert_eq!(&create[create.len() - 2..], ["--body-file", "-"], "{create:?}");
     assert_eq!(fed.len(), 2, "one body for each issue created: {fed:?}");
@@ -1017,7 +1017,7 @@ fn local_cards_become_issues_with_their_brief_and_status_labels() {
     );
     let labels = calls[1].join(" ");
     assert!(
-        labels.starts_with("issue edit 11 --repo o/lyra --add-label status:todo"),
+        labels.starts_with("issue edit 11 --repo o/lark --add-label status:todo"),
         "{labels}"
     );
     let labels = calls[3].join(" ");
@@ -1098,8 +1098,8 @@ fn an_edit_made_while_its_issue_was_created_stays_pending() {
             Ok(())
         })
         .unwrap();
-    crate::github_sync::stamp_pushed(&store, "o/lyra", "ws", &uploaded_edited, 21).unwrap();
-    crate::github_sync::stamp_pushed(&store, "o/lyra", "ws", &uploaded_untouched, 22).unwrap();
+    crate::github_sync::stamp_pushed(&store, "o/lark", "ws", &uploaded_edited, 21).unwrap();
+    crate::github_sync::stamp_pushed(&store, "o/lark", "ws", &uploaded_untouched, 22).unwrap();
     let edited = store.get_card("ws", "edited").unwrap();
     assert_eq!(edited.gh_issue_number, Some(21));
     assert!(edited.sync_pending, "the next Sync pushes the new brief");
@@ -1123,13 +1123,13 @@ fn an_edit_made_while_its_issue_was_created_stays_pending() {
         // TM-5: no open issue for these cards, so the closed ones are read.
         Ok(r#"[]"#.into()),
     ]);
-    crate::github_sync::reconcile(&store, "ws", "o/lyra", None, &Default::default()).unwrap();
+    crate::github_sync::reconcile(&store, "ws", "o/lark", None, &Default::default()).unwrap();
     let calls = crate::github::take_test_gh_invocations();
     let fed = crate::github::take_test_gh_stdin();
     crate::github::clear_test_gh_responses();
     assert!(calls[0].join(" ").starts_with("issue view 21"), "{calls:?}");
     let edit = calls[1].join(" ");
-    assert!(edit.starts_with("issue edit 21 --repo o/lyra"), "{calls:?}");
+    assert!(edit.starts_with("issue edit 21 --repo o/lark"), "{calls:?}");
     // 1.175.0 D4 (TM-9): the new brief goes to gh on stdin.
     assert!(edit.ends_with("--body-file -"), "{edit}");
     assert!(!edit.contains("--title"), "{edit}");
@@ -1171,16 +1171,16 @@ fn a_card_deleted_while_its_issue_was_created_closes_the_issue() {
     crate::github::take_test_gh_invocations();
     crate::github::set_test_gh_responses(vec![Ok(String::new())]);
     assert!(!crate::github_sync::settle_pushed(
-        &store, "o/lyra", "ws", &uploaded, 31
+        &store, "o/lark", "ws", &uploaded, 31
     ));
     let calls = crate::github::take_test_gh_invocations();
     crate::github::clear_test_gh_responses();
     assert_eq!(calls.len(), 1, "{calls:?}");
-    assert_eq!(calls[0].join(" "), "issue close 31 --repo o/lyra");
+    assert_eq!(calls[0].join(" "), "issue close 31 --repo o/lark");
     // The rest of the batch goes on.
     let kept = store.get_card("ws", "kept").unwrap();
     assert!(crate::github_sync::settle_pushed(
-        &store, "o/lyra", "ws", &kept, 32
+        &store, "o/lark", "ws", &kept, 32
     ));
     assert_eq!(
         store.get_card("ws", "kept").unwrap().gh_issue_number,
@@ -1207,7 +1207,7 @@ fn a_stamped_card_is_never_deleted_locally_and_a_deleted_one_is_never_stamped() 
     // Stamp first, delete after: the delete refuses the GitHub card.
     let uploaded = store.get_card("ws", "stamped").unwrap();
     assert!(crate::github_sync::settle_pushed(
-        &store, "o/lyra", "ws", &uploaded, 41
+        &store, "o/lark", "ws", &uploaded, 41
     ));
     assert!(!store.delete_card_without_issue("ws", "stamped").unwrap());
     assert_eq!(
@@ -1220,12 +1220,12 @@ fn a_stamped_card_is_never_deleted_locally_and_a_deleted_one_is_never_stamped() 
     crate::github::take_test_gh_invocations();
     crate::github::set_test_gh_responses(vec![Ok(String::new())]);
     assert!(!crate::github_sync::settle_pushed(
-        &store, "o/lyra", "ws", &uploaded, 42
+        &store, "o/lark", "ws", &uploaded, 42
     ));
     let calls = crate::github::take_test_gh_invocations();
     crate::github::clear_test_gh_responses();
     assert_eq!(calls.len(), 1, "{calls:?}");
-    assert_eq!(calls[0].join(" "), "issue close 42 --repo o/lyra");
+    assert_eq!(calls[0].join(" "), "issue close 42 --repo o/lark");
     assert!(store.get_card("ws", "deleted").is_err());
 }
 
@@ -1250,7 +1250,7 @@ fn a_failed_close_of_an_orphan_issue_restores_the_card_with_it() {
     store.delete_card("ws", "gone").unwrap();
     crate::github::set_test_gh_responses(vec![Err("error connecting to api.github.com".into())]);
     assert!(crate::github_sync::settle_pushed(
-        &store, "o/lyra", "ws", &uploaded, 33
+        &store, "o/lark", "ws", &uploaded, 33
     ));
     crate::github::clear_test_gh_responses();
     let back = store.get_card("ws", "gone").unwrap();
@@ -1320,7 +1320,7 @@ fn branch_discovery_sees_every_branch_of_origin() {
     std::fs::create_dir_all(seed.join(".atelier")).unwrap();
     std::fs::write(
         seed.join(DEFINITION_PATH),
-        r#"{ "name": "LYRA", "integrationBranch": "staging" }"#,
+        r#"{ "name": "LARK", "integrationBranch": "staging" }"#,
     )
     .unwrap();
     git(&seed, &["add", "."]);
@@ -1363,19 +1363,19 @@ fn share_keeps_the_issue_repository_of_a_board_already_on_github_issues() {
         .set_kanban_sync(
             &f.ws_id,
             KanbanSyncMode::GitHubIssues,
-            Some("o/lyra-issues".into()),
+            Some("o/lark-issues".into()),
         )
         .unwrap();
     let repo = FakeRepo::new("main");
-    let seed = seed_definition(&f.ws(), None, &Default::default(), "o/lyra", &repo);
-    assert_eq!(seed.github_owner_repo.as_deref(), Some("o/lyra-issues"));
+    let seed = seed_definition(&f.ws(), None, &Default::default(), "o/lark", &repo);
+    assert_eq!(seed.github_owner_repo.as_deref(), Some("o/lark-issues"));
     // A Local board takes origin.
     let g = Fixture::new(None);
     g.workspaces
         .set_kanban_sync(&g.ws_id, KanbanSyncMode::Local, None)
         .unwrap();
-    let seed = seed_definition(&g.ws(), None, &Default::default(), "o/lyra", &repo);
-    assert_eq!(seed.github_owner_repo.as_deref(), Some("o/lyra"));
+    let seed = seed_definition(&g.ws(), None, &Default::default(), "o/lark", &repo);
+    assert_eq!(seed.github_owner_repo.as_deref(), Some("o/lark"));
 }
 
 #[test]
@@ -1443,7 +1443,7 @@ fn an_unreadable_definition_found_by_discovery_is_reported() {
     repo.put(
         "staging",
         DEFINITION_PATH,
-        "{ \"name\": \"LYRA\",\n  \"board\": oops }",
+        "{ \"name\": \"LARK\",\n  \"board\": oops }",
     );
     assert!(repo_has_file(&repo, None));
     let report = refresh_with(&f.stores(), &repo, &f.ws_id, RefreshMoment::Open).unwrap();
@@ -1456,7 +1456,7 @@ fn an_unreadable_definition_found_by_discovery_is_reported() {
     repo.put(
         "release",
         DEFINITION_PATH,
-        r#"{ "name": "LYRA", "integrationBranch": "release" }"#,
+        r#"{ "name": "LARK", "integrationBranch": "release" }"#,
     );
     let g = Fixture::new(None);
     let report = refresh_with(&g.stores(), &repo, &g.ws_id, RefreshMoment::Open).unwrap();
@@ -1486,7 +1486,7 @@ fn an_unreadable_legacy_file_found_by_discovery_is_reported() {
 
 #[test]
 fn a_definition_only_on_a_deleted_branch_is_never_adopted() {
-    let (dir, work) = lyra();
+    let (dir, work) = lark();
     let origin = dir.path().join("origin.git");
     // The only definition lives on a branch that is later deleted on origin.
     let seed = dir.path().join("seed");
@@ -1494,7 +1494,7 @@ fn a_definition_only_on_a_deleted_branch_is_never_adopted() {
     std::fs::create_dir_all(seed.join(".atelier")).unwrap();
     std::fs::write(
         seed.join(DEFINITION_PATH),
-        r#"{ "name": "Old", "board": "githubIssues", "githubOwnerRepo": "o/lyra", "integrationBranch": "old-setup" }"#,
+        r#"{ "name": "Old", "board": "githubIssues", "githubOwnerRepo": "o/lark", "integrationBranch": "old-setup" }"#,
     )
     .unwrap();
     git(&seed, &["add", "-f", "."]);
@@ -1550,10 +1550,10 @@ fn a_failed_label_push_is_retried_on_the_next_sync() {
         )
         .unwrap();
     crate::github::set_test_gh_responses(vec![
-        Ok("https://github.com/o/lyra/issues/3".into()),
+        Ok("https://github.com/o/lark/issues/3".into()),
         Err("error connecting to api.github.com".into()),
     ]);
-    let summary = crate::github_sync::push_local(&store, "ws", "o/lyra", &Default::default()).unwrap();
+    let summary = crate::github_sync::push_local(&store, "ws", "o/lark", &Default::default()).unwrap();
     crate::github::clear_test_gh_responses();
     assert_eq!(summary.pushed, 1);
     let card = store.get_card("ws", "a").unwrap();
@@ -1571,14 +1571,14 @@ fn an_unlicensed_mac_keeps_a_local_board_and_publishes_no_board_edit() {
     repo.put(
         "main",
         DEFINITION_PATH,
-        r##"{ "schemaVersion": 1, "name": "LYRA", "accentColor": "#0ea5e9", "board": "githubIssues", "githubOwnerRepo": "o/lyra" }"##,
+        r##"{ "schemaVersion": 1, "name": "LARK", "accentColor": "#0ea5e9", "board": "githubIssues", "githubOwnerRepo": "o/lark" }"##,
     );
     let report = refresh_with(&f.stores(), &repo, &f.ws_id, RefreshMoment::Open).unwrap();
     assert!(report.has_definition);
     assert!(report.changes.is_empty(), "{:?}", report.changes);
     assert_eq!(f.ws().kanban_sync_mode, KanbanSyncMode::Local);
     // An unrelated local edit doesn't publish the local board over the team's.
-    f.workspaces.rename(&f.ws_id, "Lyra".into()).unwrap();
+    f.workspaces.rename(&f.ws_id, "Lark".into()).unwrap();
     let view = crate::workspace_definition::record_local_edit(&f.stores(), &repo, &f.ws_id, false)
         .unwrap()
         .unwrap();
@@ -1638,13 +1638,13 @@ fn facts_of(f: &Fixture) -> AdoptionFacts {
 fn a_committed_local_board_wins_over_this_macs_record_and_is_never_published() {
     let f = Fixture::new(None);
     f.workspaces
-        .set_kanban_sync(&f.ws_id, KanbanSyncMode::GitHubIssues, Some("o/lyra".into()))
+        .set_kanban_sync(&f.ws_id, KanbanSyncMode::GitHubIssues, Some("o/lark".into()))
         .unwrap();
     let repo = FakeRepo::new("main");
     repo.put(
         "main",
         DEFINITION_PATH,
-        r##"{ "schemaVersion": 1, "name": "LYRA", "accentColor": "#0ea5e9", "board": "local" }"##,
+        r##"{ "schemaVersion": 1, "name": "LARK", "accentColor": "#0ea5e9", "board": "local" }"##,
     );
     let report = refresh_with(&f.stores(), &repo, &f.ws_id, RefreshMoment::Open).unwrap();
     assert!(report.changes.iter().any(|c| c.field == "board"), "{:?}", report.changes);
@@ -1668,7 +1668,7 @@ fn a_committed_local_board_wins_over_this_macs_record_and_is_never_published() {
     // The person's own switch (Settings › Board's press) is an
     // edit: queued and published as before.
     f.workspaces
-        .set_kanban_sync(&f.ws_id, KanbanSyncMode::GitHubIssues, Some("o/lyra".into()))
+        .set_kanban_sync(&f.ws_id, KanbanSyncMode::GitHubIssues, Some("o/lark".into()))
         .unwrap();
     let view = crate::workspace_definition::record_local_edit(&f.stores(), &repo, &f.ws_id, false)
         .unwrap()
@@ -1705,7 +1705,7 @@ fn a_queue_from_before_r14_loads_unchanged_and_keeps_its_board() {
           "board": { "value": "githubIssues", "base": "local", "baseCommit": "cd54912",
                      "queuedAt": 1761487081000, "attempts": 0, "lastError": null,
                      "pullRequest": null },
-          "githubOwnerRepo": { "value": "o/lyra", "base": null, "baseCommit": "cd54912",
+          "githubOwnerRepo": { "value": "o/lark", "base": null, "baseCommit": "cd54912",
                      "queuedAt": 1761487081000, "attempts": 0, "lastError": null,
                      "pullRequest": null } },
         "lastError": null, "lastOffline": false, "createPullRequest": null,
@@ -1740,10 +1740,10 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
-/// LYRA: a GitHub origin (rewritten to a local bare repo) with `main` and
+/// LARK: a GitHub origin (rewritten to a local bare repo) with `main` and
 /// `staging`, `.atelier/` ignored whole, and the user's clone on `staging`
 /// with uncommitted work.
-fn lyra() -> (tempfile::TempDir, std::path::PathBuf) {
+fn lark() -> (tempfile::TempDir, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::create_dir_all(root.join("origin.git")).unwrap();
@@ -1771,7 +1771,7 @@ fn lyra() -> (tempfile::TempDir, std::path::PathBuf) {
     git(&work, &["config", "user.email", "m@example.com"]);
     git(&work, &["checkout", "-q", "staging"]);
     std::fs::write(work.join("pyproject.toml"), "dirty\n").unwrap();
-    let url = "https://github.com/o/lyra.git";
+    let url = "https://github.com/o/lark.git";
     let bare = root.join("origin.git").display().to_string();
     git(&work, &["config", &format!("url.{bare}.insteadOf"), url]);
     git(&work, &["remote", "set-url", "origin", url]);
@@ -1780,7 +1780,7 @@ fn lyra() -> (tempfile::TempDir, std::path::PathBuf) {
 
 #[test]
 fn share_publishes_the_definition_and_the_gitignore_fix_in_one_commit() {
-    let (dir, work) = lyra();
+    let (dir, work) = lark();
     let origin = dir.path().join("origin.git");
     let f = Fixture::new(Some(&work));
     let mut cfg = config("staging");
@@ -1789,20 +1789,20 @@ fn share_publishes_the_definition_and_the_gitignore_fix_in_one_commit() {
     }]);
     f.configs.set(&f.ws_id, cfg).unwrap();
     let repo = crate::workspace_definition::GitRepo { cwd: work.clone() };
-    assert_eq!(github_repo_at(&work).as_deref(), Some("o/lyra"));
+    assert_eq!(github_repo_at(&work).as_deref(), Some("o/lark"));
     // A newcomer's clone, made before the Share: its origin refs go stale.
     git(dir.path(), &["clone", "-q", "origin.git", "newcomer"]);
     let newcomer = dir.path().join("newcomer");
     let staging_before = git(&origin, &["rev-parse", "staging"]);
     let status_before = git(&work, &["status", "--porcelain"]);
 
-    let outcome = share(&f.stores(), &repo, &f.ws_id, "o/lyra", 5).unwrap();
+    let outcome = share(&f.stores(), &repo, &f.ws_id, "o/lark", 5).unwrap();
     assert!(!outcome.already_shared);
     assert_eq!(outcome.board, KanbanSyncMode::GitHubIssues);
     assert_eq!(outcome.local_cards, 5);
     assert_eq!(outcome.board_held, None);
     assert_eq!(f.ws().kanban_sync_mode, KanbanSyncMode::GitHubIssues);
-    assert_eq!(f.ws().github_owner_repo.as_deref(), Some("o/lyra"));
+    assert_eq!(f.ws().github_owner_repo.as_deref(), Some("o/lark"));
     let cache = load_cache(&f.configs, &f.ws_id).unwrap();
     assert_eq!(cache.source, DefinitionSource::Seeded);
     assert!(cache.pending.is_empty());
@@ -1846,9 +1846,9 @@ fn share_publishes_the_definition_and_the_gitignore_fix_in_one_commit() {
     assert_eq!(format!("{gitignore}\n"), format!("__pycache__/\n{CARVED}"));
     let text = git(&origin, &["show", &format!("staging:{DEFINITION_PATH}")]);
     let def = crate::workspace_definition::parse_definition(text.as_bytes()).unwrap();
-    assert_eq!(def.name, "LYRA");
+    assert_eq!(def.name, "LARK");
     assert_eq!(def.board, KanbanSyncMode::GitHubIssues);
-    assert_eq!(def.github_owner_repo.as_deref(), Some("o/lyra"));
+    assert_eq!(def.github_owner_repo.as_deref(), Some("o/lark"));
     assert_eq!(def.integration_branch.as_deref(), Some("staging"));
     assert_eq!(
         def.version_files
@@ -1875,7 +1875,7 @@ fn share_publishes_the_definition_and_the_gitignore_fix_in_one_commit() {
     let cache = load_cache(&f.configs, &f.ws_id).unwrap();
     assert_eq!(cache.source, DefinitionSource::Repo);
     assert!(load_queue(&f.configs, &f.ws_id).is_empty());
-    let again = share(&f.stores(), &repo, &f.ws_id, "o/lyra", 0).unwrap();
+    let again = share(&f.stores(), &repo, &f.ws_id, "o/lark", 0).unwrap();
     assert!(again.already_shared);
     assert_eq!(
         git(&origin, &["rev-list", "--count", "staging"]),
@@ -1927,7 +1927,7 @@ fn share_publishes_the_definition_and_the_gitignore_fix_in_one_commit() {
 
 #[test]
 fn share_while_origin_is_unreachable_seeds_nothing() {
-    let (dir, work) = lyra();
+    let (dir, work) = lark();
     // Another Mac already shared on staging; this clone hasn't fetched it.
     git(dir.path(), &["clone", "-q", "origin.git", "other"]);
     let other = dir.path().join("other");
@@ -1937,7 +1937,7 @@ fn share_while_origin_is_unreachable_seeds_nothing() {
     std::fs::create_dir_all(other.join(".atelier")).unwrap();
     std::fs::write(
         other.join(DEFINITION_PATH),
-        r#"{ "name": "LYRA", "board": "githubIssues", "githubOwnerRepo": "o/lyra", "integrationBranch": "staging" }"#,
+        r#"{ "name": "LARK", "board": "githubIssues", "githubOwnerRepo": "o/lark", "integrationBranch": "staging" }"#,
     )
     .unwrap();
     git(&other, &["add", "-f", DEFINITION_PATH]);
@@ -1951,7 +1951,7 @@ fn share_while_origin_is_unreachable_seeds_nothing() {
         &work,
         &["remote", "set-url", "origin", "/nonexistent/origin.git"],
     );
-    let refused = share(&f.stores(), &repo, &f.ws_id, "o/lyra", 0).unwrap_err();
+    let refused = share(&f.stores(), &repo, &f.ws_id, "o/lark", 0).unwrap_err();
     assert!(refused.contains("couldn't reach origin"), "{refused}");
     assert!(load_cache(&f.configs, &f.ws_id).is_none(), "nothing seeded");
     assert!(
@@ -1965,7 +1965,7 @@ fn share_while_origin_is_unreachable_seeds_nothing() {
 
     // Back online: Share finds the existing definition instead.
     git(&work, &["remote", "set-url", "origin", &url]);
-    let outcome = share(&f.stores(), &repo, &f.ws_id, "o/lyra", 0).unwrap();
+    let outcome = share(&f.stores(), &repo, &f.ws_id, "o/lark", 0).unwrap();
     assert!(outcome.already_shared);
     assert!(load_queue(&f.configs, &f.ws_id).is_empty());
     let origin = dir.path().join("origin.git");
@@ -1985,7 +1985,7 @@ fn share_refuses_over_an_unreadable_definition_and_keeps_its_diagnostic() {
     let f = Fixture::new(None);
     let repo = FakeRepo::new("main");
     repo.put("staging", DEFINITION_PATH, "{ \"name\": ");
-    let refused = share(&f.stores(), &repo, &f.ws_id, "o/lyra", 0).unwrap_err();
+    let refused = share(&f.stores(), &repo, &f.ws_id, "o/lark", 0).unwrap_err();
     assert!(
         refused.contains("already has .atelier/workspace.json"),
         "{refused}"
@@ -1999,11 +1999,11 @@ fn share_refuses_over_an_unreadable_definition_and_keeps_its_diagnostic() {
 
 #[test]
 fn share_online_with_a_config_branch_missing_on_origin_still_seeds() {
-    let (_dir, work) = lyra();
+    let (_dir, work) = lark();
     let f = Fixture::new(Some(&work));
     f.configs.set(&f.ws_id, config("no-such-branch")).unwrap();
     let repo = crate::workspace_definition::GitRepo { cwd: work.clone() };
-    let outcome = share(&f.stores(), &repo, &f.ws_id, "o/lyra", 0).unwrap();
+    let outcome = share(&f.stores(), &repo, &f.ws_id, "o/lark", 0).unwrap();
     assert!(!outcome.already_shared);
     assert_eq!(
         load_cache(&f.configs, &f.ws_id).unwrap().source,
@@ -2013,11 +2013,11 @@ fn share_online_with_a_config_branch_missing_on_origin_still_seeds() {
 
 #[test]
 fn share_on_an_unlicensed_mac_publishes_github_issues_and_keeps_the_board_local() {
-    let (_dir, work) = lyra();
+    let (_dir, work) = lark();
     let mut f = Fixture::new(Some(&work));
     f.allowed = false;
     let repo = crate::workspace_definition::GitRepo { cwd: work.clone() };
-    let outcome = share(&f.stores(), &repo, &f.ws_id, "o/lyra", 2).unwrap();
+    let outcome = share(&f.stores(), &repo, &f.ws_id, "o/lark", 2).unwrap();
     assert_eq!(outcome.board, KanbanSyncMode::Local);
     assert!(outcome.board_held.unwrap().contains("licence"));
     assert_eq!(f.ws().kanban_sync_mode, KanbanSyncMode::Local);
@@ -2030,7 +2030,7 @@ fn share_on_an_unlicensed_mac_publishes_github_issues_and_keeps_the_board_local(
 }
 
 
-/// A repository whose origin is `https://github.com/o/lyra.git`, a workspace
+/// A repository whose origin is `https://github.com/o/lark.git`, a workspace
 /// on it, and a mock app with the stores `app_status` and a refresh read —
 /// no key, under `policy`.
 fn free_app(
@@ -2049,15 +2049,15 @@ fn free_app_with(
     with_definition: bool,
     bare: Option<&Path>,
 ) -> (tauri::App<tauri::test::MockRuntime>, String) {
-    let repo = temp.join("lyra");
+    let repo = temp.join("lark");
     std::fs::create_dir_all(&repo).unwrap();
     let git = |args: &[&str]| crate::git::run(&repo, args).unwrap();
     git(&["init", "-q", "-b", "main"]);
-    git(&["remote", "add", "origin", "https://github.com/o/lyra.git"]);
+    git(&["remote", "add", "origin", "https://github.com/o/lark.git"]);
     match bare {
         Some(bare) => {
             let key = format!("url.{}.insteadOf", bare.display());
-            git(&["config", &key, "https://github.com/o/lyra.git"]);
+            git(&["config", &key, "https://github.com/o/lark.git"]);
             git(&["config", "user.email", "t@ply.invalid"]);
             git(&["config", "user.name", "T"]);
             git(&["commit", "-q", "--allow-empty", "-m", "init"]);
@@ -2070,7 +2070,7 @@ fn free_app_with(
     let config = temp.join("config");
     let workspaces = WorkspaceStore::new(config.clone()).unwrap();
     let ws = workspaces
-        .create("LYRA".into(), repo.to_string_lossy().into_owned())
+        .create("LARK".into(), repo.to_string_lossy().into_owned())
         .unwrap();
     workspaces.set_name_chosen(&ws.id, Some(false)).unwrap();
     let configs = ProjectConfigStore::new(config.clone()).unwrap();
@@ -2193,7 +2193,7 @@ fn a_setup_on_another_feature_branch_is_asked_about_not_adopted() {
     let report = refresh_with(&f.stores(), &repo, &f.ws_id, RefreshMoment::Open).unwrap();
     assert!(!report.has_definition, "{report:?}");
     assert!(report.changes.is_empty());
-    assert_eq!(f.ws().name, "LYRA", "the folder keeps its own name");
+    assert_eq!(f.ws().name, "LARK", "the folder keeps its own name");
     assert!(f.configs.get(&f.ws_id).is_none(), "no target branch taken from it");
     let cache = load_cache(&f.configs, &f.ws_id).expect("the offer is kept");
     assert!(cache.definition.is_none());
@@ -2251,7 +2251,7 @@ fn a_setup_on_another_feature_branch_is_asked_about_not_adopted() {
     });
     assert_eq!(status.action, AdoptionAction::None);
     assert_eq!(status.kept_own_setup.as_deref(), Some("walk-1170-rel"), "Settings keeps the way back");
-    assert_eq!(f.ws().name, "LYRA");
+    assert_eq!(f.ws().name, "LARK");
 }
 
 #[test]
@@ -2286,7 +2286,7 @@ fn use_it_adopts_the_setup_found_on_another_branch() {
 /// `staging`'s, read directly or through a branch carrying its file.
 #[test]
 fn the_teams_integration_branch_is_still_adopted_without_a_question() {
-    let staging = r#"{ "schemaVersion": 1, "name": "LYRA team", "board": "local", "integrationBranch": "staging" }"#;
+    let staging = r#"{ "schemaVersion": 1, "name": "LARK team", "board": "local", "integrationBranch": "staging" }"#;
     let f = Fixture::new(None);
     let repo = FakeRepo::new("main").on("main");
     repo.put("staging", DEFINITION_PATH, staging);
@@ -2394,7 +2394,7 @@ fn the_walks_cache_asks_about_the_setup_found_elsewhere() {
 /// a conversion or a board move (and no GitHub access check).
 #[test]
 fn solo_status_says_only_a_setup_found_elsewhere() {
-    let repo = Some("o/lyra".to_string());
+    let repo = Some("o/lark".to_string());
     assert_eq!(solo_status(repo.clone(), None).action, AdoptionAction::None, "no Share question");
     for source in [DefinitionSource::Legacy, DefinitionSource::Repo] {
         let cache = cache_with(KanbanSyncMode::Local, source);
@@ -2432,7 +2432,7 @@ fn solo_status_says_only_a_setup_found_elsewhere() {
 // ── 1.172.0 (B1): one candidate on the default branch ─────────────────
 
 const STAGING: &str =
-    r#"{ "schemaVersion": 1, "name": "LYRA team", "board": "local", "integrationBranch": "staging" }"#;
+    r#"{ "schemaVersion": 1, "name": "LARK team", "board": "local", "integrationBranch": "staging" }"#;
 
 /// A fresh clone on main takes the one shared setup there is without a
 /// word (GH #81's team case, card branches carrying staging's file count as
@@ -2456,7 +2456,7 @@ fn a_fresh_clone_on_main_adopts_silently_only_one_candidate() {
     repo.put("walk-1170-rel", DEFINITION_PATH, WALK_REL);
     let report = refresh_with(&g.stores(), &repo, &g.ws_id, RefreshMoment::Open).unwrap();
     assert!(!report.has_definition, "{report:?}");
-    assert_eq!(g.ws().name, "LYRA", "nothing adopted");
+    assert_eq!(g.ws().name, "LARK", "nothing adopted");
     let found = load_cache(&g.configs, &g.ws_id).unwrap().found_elsewhere.unwrap();
     let mut named = vec![found.branch.clone()];
     named.extend(found.others.clone());
@@ -2573,12 +2573,12 @@ fn a_found_elsewhere_from_before_others_loads_unchanged() {
 /// seeds, and the refresh after it keeps it here.
 #[test]
 fn share_carries_this_mac_s_default_release_kind() {
-    let (_dir, work) = lyra();
+    let (_dir, work) = lark();
     let f = Fixture::new(Some(&work));
     f.configs.set(&f.ws_id, config("staging")).unwrap();
     crate::areas::set_local_release_kind(&f.configs, &f.ws_id, Some(crate::kanban::ReleaseKind::PushOnly)).unwrap();
     let repo = crate::workspace_definition::GitRepo { cwd: work.clone() };
-    share(&f.stores(), &repo, &f.ws_id, "o/lyra", 0).unwrap();
+    share(&f.stores(), &repo, &f.ws_id, "o/lark", 0).unwrap();
     let cache = load_cache(&f.configs, &f.ws_id).unwrap();
     assert_eq!(cache.definition.unwrap().release_kind.as_deref(), Some("push_only"));
     assert_eq!(crate::areas::load_release_kind(&f.configs, &f.ws_id).as_deref(), Some("push_only"));
@@ -2600,7 +2600,7 @@ fn c10_ids(list: Vec<crate::areas::AreaDef>) -> Vec<String> {
 /// aside, and writes nothing; its Share writes nothing either.
 #[test]
 fn c10_share_carries_the_areas_kept_here_in_its_one_commit() {
-    let (dir, work) = lyra();
+    let (dir, work) = lark();
     let origin = dir.path().join("origin.git");
     let f = Fixture::new(Some(&work));
     f.configs.set(&f.ws_id, config("staging")).unwrap();
@@ -2609,7 +2609,7 @@ fn c10_share_carries_the_areas_kept_here_in_its_one_commit() {
     let repo = crate::workspace_definition::GitRepo { cwd: work.clone() };
     let before = git(&origin, &["rev-list", "--count", "staging"]);
 
-    let outcome = share(&f.stores(), &repo, &f.ws_id, "o/lyra", 0).unwrap();
+    let outcome = share(&f.stores(), &repo, &f.ws_id, "o/lark", 0).unwrap();
     assert!(!outcome.already_shared && !outcome.areas_shared);
     assert!(crate::areas::kept_here(&f.configs, &f.ws_id).is_none(), "the repository's from now on");
     assert!(crate::areas::set_aside(&f.configs, &f.ws_id).is_none());
@@ -2641,7 +2641,7 @@ fn c10_share_carries_the_areas_kept_here_in_its_one_commit() {
     assert_eq!(c10_ids(crate::areas::for_workspace(&g.configs, &g.ws_id)), ["app", "site"], "the repository's");
     let aside = crate::areas::set_aside(&g.configs, &g.ws_id).expect("its own set aside");
     assert_eq!(c10_ids(aside.areas), ["app", "web"]);
-    let again = share(&g.stores(), &repo, &g.ws_id, "o/lyra", 0).unwrap();
+    let again = share(&g.stores(), &repo, &g.ws_id, "o/lark", 0).unwrap();
     assert!(again.already_shared && !again.areas_shared, "the repository has areas: the Board asks");
     assert!(load_queue(&g.configs, &g.ws_id).is_empty());
     assert_eq!(git(&origin, &["rev-parse", "staging"]), shared_at, "nothing written");
@@ -2651,11 +2651,11 @@ fn c10_share_carries_the_areas_kept_here_in_its_one_commit() {
 /// Share takes the areas kept here to it, as its edit.
 #[test]
 fn c10_share_after_someone_shared_without_areas_brings_the_kept_ones() {
-    let (_dir, work) = lyra();
+    let (_dir, work) = lark();
     let f = Fixture::new(Some(&work));
     f.configs.set(&f.ws_id, config("staging")).unwrap();
     let repo = crate::workspace_definition::GitRepo { cwd: work.clone() };
-    share(&f.stores(), &repo, &f.ws_id, "o/lyra", 0).unwrap();
+    share(&f.stores(), &repo, &f.ws_id, "o/lark", 0).unwrap();
     let publisher = GitPublisher { device: None, git: Plumbing { cwd: work.clone() }, gh: None };
     publish_pending(&f.stores(), &repo, &publisher, &f.ws_id).unwrap().unwrap();
 
@@ -2666,7 +2666,7 @@ fn c10_share_after_someone_shared_without_areas_brings_the_kept_ones() {
         &c10_list(r#"[{ "id": "app", "name": "App", "path": "" }, { "id": "site", "name": "Site", "path": "site" }]"#),
     )
     .unwrap();
-    let outcome = share(&g.stores(), &repo, &g.ws_id, "o/lyra", 0).unwrap();
+    let outcome = share(&g.stores(), &repo, &g.ws_id, "o/lark", 0).unwrap();
     assert!(outcome.already_shared && outcome.areas_shared);
     assert!(crate::areas::set_aside(&g.configs, &g.ws_id).is_none(), "answered by the press");
     let queue = load_queue(&g.configs, &g.ws_id);
@@ -2772,12 +2772,12 @@ fn c1_the_shared_setup_row_says_shared_its_pending_changes_and_a_waiting_removal
     assert_eq!(unreadable.and_then(|u| u.line), Some(4));
     f.queue.removal_pull_request = Some(crate::shared_config::PullRequest {
         number: 231,
-        url: "https://github.com/o/lyra/pull/231".into(),
+        url: "https://github.com/o/lark/pull/231".into(),
         branch: "atelier/config-stop-sharing-7".into(),
         head: None,
     });
     let Some(SharedSetup::Shared { pull_request, .. }) = decide(&f).shared_setup else { panic!("shared") };
-    assert_eq!(pull_request, Some(SetupPullRequest { number: 231, url: "https://github.com/o/lyra/pull/231".into() }));
+    assert_eq!(pull_request, Some(SetupPullRequest { number: 231, url: "https://github.com/o/lark/pull/231".into() }));
     // Read-only.
     cache.write_access.record_permission(false);
     f.cache = Some(cache.clone());
@@ -2790,8 +2790,8 @@ fn c1_the_shared_setup_row_says_shared_its_pending_changes_and_a_waiting_removal
         assert_eq!(decide(&f).shared_setup, None);
     }
     // Solo mode: sharing is not its subject.
-    assert_eq!(solo_status(Some("o/lyra".into()), Some(&removed_cache(&[]))).shared_setup, None);
-    assert_eq!(solo_status(Some("o/lyra".into()), Some(&removed_cache(&[]))).action, AdoptionAction::None);
+    assert_eq!(solo_status(Some("o/lark".into()), Some(&removed_cache(&[]))).shared_setup, None);
+    assert_eq!(solo_status(Some("o/lark".into()), Some(&removed_cache(&[]))).action, AdoptionAction::None);
 }
 
 /// The status as the frontend reads it (`src/lib/adoption.ts`).
@@ -2810,7 +2810,7 @@ fn c1_the_status_serializes_as_the_frontend_reads_it() {
     );
     // A status from before (no row) still reads.
     let old: AdoptionStatus = serde_json::from_str(
-        r#"{ "githubRepo": "o/lyra", "hasDefinition": false, "action": { "kind": "ask" } }"#,
+        r#"{ "githubRepo": "o/lark", "hasDefinition": false, "action": { "kind": "ask" } }"#,
     )
     .unwrap();
     assert_eq!(old.shared_setup, None);
@@ -2889,7 +2889,7 @@ fn c2_a_declined_conversion_is_said_once_on_the_board_and_stays_in_settings() {
     assert_eq!(decide(&f).action, AdoptionAction::None);
 
     // Solo mode asks and says nothing of it.
-    assert_eq!(solo_status(Some("o/lyra".into()), Some(&cache)).action, AdoptionAction::None);
+    assert_eq!(solo_status(Some("o/lark".into()), Some(&cache)).action, AdoptionAction::None);
 }
 
 /// WALKFIX-3 (item 3): a Share waiting in its pull request keeps the row.
@@ -2902,7 +2902,7 @@ fn walkfix3_a_share_waiting_in_its_pull_request_keeps_the_shared_setup_row() {
     assert_eq!(decide(&f).shared_setup, None, "pushing: nothing to say yet");
     f.queue.create_pull_request = Some(crate::shared_config::PullRequest {
         number: 224,
-        url: "https://github.com/o/lyra/pull/224".into(),
+        url: "https://github.com/o/lark/pull/224".into(),
         branch: "atelier/config-definition-7".into(),
         head: None,
     });
@@ -2910,7 +2910,7 @@ fn walkfix3_a_share_waiting_in_its_pull_request_keeps_the_shared_setup_row() {
         decide(&f).shared_setup,
         Some(SharedSetup::Waiting {
             branch: "w1175-int".into(),
-            pull_request: SetupPullRequest { number: 224, url: "https://github.com/o/lyra/pull/224".into() },
+            pull_request: SetupPullRequest { number: 224, url: "https://github.com/o/lark/pull/224".into() },
             read_only: false,
         })
     );

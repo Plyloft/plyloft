@@ -31,7 +31,7 @@ function row(over: Partial<ActivityRow> & Pick<ActivityRow, "id" | "title" | "st
     kind: "run",
     detail: "",
     workspaceId: "l",
-    workspaceName: "Lyra",
+    workspaceName: "Lark",
     cardId: null,
     runId: null,
     at: NOW - 2 * 3_600_000,
@@ -82,7 +82,7 @@ function cells(table: HTMLElement): string[][] {
 }
 
 function setup(feed: ActivityFeed = FEED) {
-  act(() => useWorkspaces.setState({ workspaces: [ws("l", "Lyra"), ws("s", "Site")], activeId: "l" }));
+  act(() => useWorkspaces.setState({ workspaces: [ws("l", "Lark"), ws("s", "Site")], activeId: "l" }));
   return renderUi(<ActivityView />, {
     fixtures: { activity_feed: feedFor(feed), terminal_sessions_history_all: NO_SESSIONS },
   });
@@ -105,9 +105,9 @@ describe("the History page", () => {
       "When",
     ]);
     expect(cells(table)).toEqual([
-      ["Fix login redirect", "Lyra", "Built · 3 rounds", "2h"],
-      ["Nightly sweep", "Lyra", "Failed", "2h"],
-      ["Swarm on search", "Lyra", "Hit the step limit", "2h"],
+      ["Fix login redirect", "Lark", "Built · 3 rounds", "2h"],
+      ["Nightly sweep", "Lark", "Failed", "2h"],
+      ["Swarm on search", "Lark", "Hit the step limit", "2h"],
     ]);
     await waitFor(() =>
       expect(tabLabels()).toEqual(["Runs 3", "Ships 1", "Checks 2", "Sessions 0", "Discussions 1"]),
@@ -138,7 +138,7 @@ describe("the History page", () => {
     await screen.findByRole("table", { name: "Runs" });
     await r.user.click(within(tabs()).getByRole("button", { name: "Ships 1" }));
     const ships = await screen.findByRole("table", { name: "Ships" });
-    expect(cells(ships)).toEqual([["Fix login redirect", "Lyra", "Shipped · 2 times", "2h"]]);
+    expect(cells(ships)).toEqual([["Fix login redirect", "Lark", "Shipped · 2 times", "2h"]]);
     expect(within(ships).queryByText("No checks set up")).toBeNull();
 
     await r.user.click(within(tabs()).getByRole("button", { name: "Checks 2" }));
@@ -193,7 +193,7 @@ describe("the History page", () => {
       tabTotals: { ...FEED.tabTotals, runs: 4 },
     });
     const table = await screen.findByRole("table", { name: "Runs" });
-    expect(cells(table)[0]).toEqual(["Add a dark mode toggle · card deleted", "Lyra", "Built · 2 rounds", "2h"]);
+    expect(cells(table)[0]).toEqual(["Add a dark mode toggle · card deleted", "Lark", "Built · 2 rounds", "2h"]);
     // Not a button: nothing to open.
     expect(within(table).queryByRole("button", { name: /Add a dark mode toggle/ })).toBeNull();
     // Still counted: the rounds happened.
@@ -202,7 +202,7 @@ describe("the History page", () => {
 
   it("reads again when a board changes while it is open, once per burst (1.168.1 A4 walk)", async () => {
     let feed: ActivityFeed = FEED;
-    act(() => useWorkspaces.setState({ workspaces: [ws("l", "Lyra"), ws("s", "Site")], activeId: "l" }));
+    act(() => useWorkspaces.setState({ workspaces: [ws("l", "Lark"), ws("s", "Site")], activeId: "l" }));
     renderUi(<ActivityView />, {
       fakeTimers: true,
       fixtures: { activity_feed: () => feed, terminal_sessions_history_all: NO_SESSIONS },

@@ -1659,7 +1659,7 @@ pub fn run() {
             // v1.12.0 (Cycle C): per-workspace project_config store.
             // Bootstraps Atelier-shaped workspaces with the hardcoded
             // defaults so v1.12.x ships zero behavior change. Future
-            // workspaces (LYRA etc.) materialize their config via the
+            // workspaces (LARK etc.) materialize their config via the
             // setup-agent flow that lands in v1.12.1.
             let project_config_store =
                 project_config::ProjectConfigStore::new(config_dir.clone())

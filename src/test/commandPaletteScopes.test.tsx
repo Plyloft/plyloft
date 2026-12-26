@@ -8,10 +8,10 @@ import { useWorkspaces, type Workspace } from "../store/workspaceStore";
 import { useUi } from "../store/uiStore";
 import { act, fireEvent, nextFrame, renderUi, screen, tauri, waitFor, within } from "./render";
 
-const lyra: Workspace = {
+const lark: Workspace = {
   id: "l",
-  name: "Lyra",
-  cwd: "/Users/someone/code/lyra",
+  name: "Lark",
+  cwd: "/Users/someone/code/lark",
   createdAt: 1,
   lastOpenedAt: 1,
   openFiles: [],
@@ -29,7 +29,7 @@ async function renderPalette(scope: "commands" | "files" | "text" | "history" = 
   tauri().fixture("search_cancel", null);
   tauri().fixture("history_search_start", null);
   tauri().fixture("history_search_cancel", null);
-  act(() => useWorkspaces.setState({ workspaces: [lyra], activeId: "l" }));
+  act(() => useWorkspaces.setState({ workspaces: [lark], activeId: "l" }));
   const r = renderUi(
     <CommandPalette activeWorkspaceId="l" claudeAvailable onOpenInstalledSelfCheck={() => {}} />,
   );
@@ -158,7 +158,7 @@ describe("⌘K", () => {
     expect(useUi.getState().palette.open).toBe(false);
     await waitFor(() =>
       expect(tauri().callsOf("fs_read_text_file")[0]?.args).toEqual({
-        path: "/Users/someone/code/lyra/docs/RELEASING.md",
+        path: "/Users/someone/code/lark/docs/RELEASING.md",
       }),
     );
     expect(useUi.getState().centerMode.l).toBe("code");
@@ -220,7 +220,7 @@ describe("⌘K", () => {
     const r = await renderPalette();
     act(() =>
       useWorkspaces.setState({
-        workspaces: [lyra, { ...lyra, id: "v", name: "Vega", cwd: "/Users/someone/code/vega" }],
+        workspaces: [lark, { ...lark, id: "v", name: "Vega", cwd: "/Users/someone/code/vega" }],
       }),
     );
     await nextFrame();
@@ -279,7 +279,7 @@ describe("⌘K", () => {
     act(() => {
       tauri().emit("search://result", {
         workspaceId: "l",
-        path: "/Users/someone/code/lyra/scripts/ship.sh",
+        path: "/Users/someone/code/lark/scripts/ship.sh",
         lineNumber: 3,
         lineText: "echo ship",
       });

@@ -56,7 +56,7 @@ afterEach(() => {
 function tile(ptyId = "p1", label = "Dark mode", more: object = {}): string {
   let id = "";
   act(() => {
-    id = useTiles.getState().addClaudeTile(BOARD_WS, "/Users/someone/code/lyra", { args: [] }).id;
+    id = useTiles.getState().addClaudeTile(BOARD_WS, "/Users/someone/code/lark", { args: [] }).id;
     useTiles.setState((s) => ({
       byWorkspace: {
         ...s.byWorkspace,

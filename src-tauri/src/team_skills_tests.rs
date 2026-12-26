@@ -735,7 +735,7 @@ fn frontmatter_matches_what_the_clis_accept() {
     assert!(none.contains("no frontmatter"), "{none}");
 }
 
-/// Found on LYRA: every one of its skills writes the description as a block
+/// Found on LARK: every one of its skills writes the description as a block
 /// scalar, and Ply showed the indicator (`>-`) in its place.
 #[test]
 fn block_scalar_descriptions_take_their_indented_lines() {
@@ -810,12 +810,12 @@ fn block_scalar_descriptions_take_their_indented_lines() {
 #[test]
 fn a_plain_description_continued_on_indented_lines_is_joined() {
     let parsed = parse_skill_frontmatter(
-        "---\ndescription: Full deploy pipeline for Lyra staging.\n  Checks frontend build freshness,\n  rebuilds if needed.\nname: deploy\n---\n",
+        "---\ndescription: Full deploy pipeline for Lark staging.\n  Checks frontend build freshness,\n  rebuilds if needed.\nname: deploy\n---\n",
     )
     .unwrap();
     assert_eq!(
         parsed.description.as_deref(),
-        Some("Full deploy pipeline for Lyra staging. Checks frontend build freshness, rebuilds if needed.")
+        Some("Full deploy pipeline for Lark staging. Checks frontend build freshness, rebuilds if needed.")
     );
     assert_eq!(parsed.name.as_deref(), Some("deploy"));
 

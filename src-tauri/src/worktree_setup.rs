@@ -1038,7 +1038,7 @@ mod project_folder_gone_tests {
         assert_eq!(super::project_folder_refusal(&store, &plain_ws.id).as_deref(), Some(PLAIN_LOCAL));
 
         for ws in [&gone_ws, &plain_ws] {
-            store.set_kanban_sync(&ws.id, KanbanSyncMode::GitHubIssues, Some("o/lyra".into())).unwrap();
+            store.set_kanban_sync(&ws.id, KanbanSyncMode::GitHubIssues, Some("o/lark".into())).unwrap();
         }
         assert_eq!(super::project_folder_refusal(&store, &gone_ws.id).as_deref(), Some(MOVED_GITHUB));
         assert_eq!(super::project_folder_refusal(&store, &plain_ws.id).as_deref(), Some(PLAIN_GITHUB));

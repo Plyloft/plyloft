@@ -16,9 +16,9 @@ import { useWorkspaces } from "../store/workspaceStore";
 const NOW = Math.floor(Date.now() / 1000);
 
 const status = (patch: Partial<AdoptionStatus>): AdoptionStatus => ({
-  githubRepo: "mbadv/lyra",
+  githubRepo: "mbadv/lark",
   hasDefinition: true,
-  boardRepo: "mbadv/lyra",
+  boardRepo: "mbadv/lark",
   action: { kind: "none" },
   ...patch,
 });
@@ -55,7 +55,7 @@ describe("Settings › Project › General: the Shared setup row (C1)", () => {
     row(SHARED);
     expect(
       await screen.findByText(
-        "This project's setup is shared: .atelier/workspace.json on staging, in mbadv/lyra. Everyone who opens this repository gets it, and a change published from one computer reaches the others.",
+        "This project's setup is shared: .atelier/workspace.json on staging, in mbadv/lark. Everyone who opens this repository gets it, and a change published from one computer reaches the others.",
       ),
     ).toBeTruthy();
     const button = screen.getByRole("button", { name: "Stop sharing…" });
@@ -111,7 +111,7 @@ describe("Settings › Project › General: the Shared setup row (C1)", () => {
 
   it("a refused push says it waits in a pull request, with the way to open it", async () => {
     const r = row(SHARED, false, {
-      workspace_stop_sharing: () => ({ kind: "pullRequest", branch: "staging", number: 231, url: "https://github.com/mbadv/lyra/pull/231" }),
+      workspace_stop_sharing: () => ({ kind: "pullRequest", branch: "staging", number: 231, url: "https://github.com/mbadv/lark/pull/231" }),
       workspace_definition_open_pull_request: () => null,
     });
     await r.user.click(await screen.findByRole("button", { name: "Stop sharing…" }));
@@ -143,7 +143,7 @@ describe("Settings › Project › General: the Shared setup row (C1)", () => {
 
   it("waiting for the removal's pull request: still shared, one button that opens it", async () => {
     const r = row(
-      { ...SHARED, pullRequest: { number: 231, url: "https://github.com/mbadv/lyra/pull/231" } },
+      { ...SHARED, pullRequest: { number: 231, url: "https://github.com/mbadv/lark/pull/231" } },
       false,
       { workspace_definition_open_pull_request: () => null },
     );
@@ -162,7 +162,7 @@ describe("Settings › Project › General: the Shared setup row (C1)", () => {
     row({ ...SHARED, readOnly: true });
     expect(
       await screen.findByText(
-        "This project's setup is shared: .atelier/workspace.json on staging, in mbadv/lyra. Stopping needs write access to mbadv/lyra. Ask example-teammate.",
+        "This project's setup is shared: .atelier/workspace.json on staging, in mbadv/lark. Stopping needs write access to mbadv/lark. Ask example-teammate.",
       ),
     ).toBeTruthy();
     expect(screen.queryByRole("button")).toBeNull();
@@ -172,7 +172,7 @@ describe("Settings › Project › General: the Shared setup row (C1)", () => {
     row(SHARED, true);
     expect(
       await screen.findByText(
-        "This project's setup is shared: .atelier/workspace.json on staging, in mbadv/lyra. Can't be stopped while offline — Plyloft needs the repository.",
+        "This project's setup is shared: .atelier/workspace.json on staging, in mbadv/lark. Can't be stopped while offline — Plyloft needs the repository.",
       ),
     ).toBeTruthy();
     expect((screen.getByRole("button", { name: "Stop sharing…" }) as HTMLButtonElement).disabled).toBe(true);
@@ -191,7 +191,7 @@ describe("Settings › Project › General: the Shared setup row (C1)", () => {
     const sheet = await screen.findByRole("dialog", { name: "Share this project's setup again?" });
     expect(
       within(sheet).getByText(
-        "example-teammate stopped sharing it 2 h ago. Sharing again commits .atelier/workspace.json to mbadv/lyra with this Mac's name, color and project settings, for everyone who opens the repository.",
+        "example-teammate stopped sharing it 2 h ago. Sharing again commits .atelier/workspace.json to mbadv/lark with this Mac's name, color and project settings, for everyone who opens the repository.",
       ),
     ).toBeTruthy();
     await nextFrame();

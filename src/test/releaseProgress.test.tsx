@@ -19,7 +19,7 @@ import { relAudit, relScope, releaseFixtures } from "./releaseFixtures";
 const WS = "ws-1";
 
 function seed() {
-  useWorkspaces.setState({ workspaces: [{ id: WS, name: "lyra", cwd: "/tmp/ply-test" }] as never, activeId: WS });
+  useWorkspaces.setState({ workspaces: [{ id: WS, name: "lark", cwd: "/tmp/ply-test" }] as never, activeId: WS });
   useKanban.setState({ byWorkspace: { [WS]: { cards: [], loaded: true } } } as never);
   setPlanGates(PRO_GATES);
 }
@@ -212,7 +212,7 @@ describe("the Release sheet following a release (DR4)", () => {
       },
     });
     openSheet();
-    const sheet = await screen.findByRole("dialog", { name: "Release lyra" });
+    const sheet = await screen.findByRole("dialog", { name: "Release lark" });
     await r.user.click(await within(sheet).findByRole("radio", { name: /On this Mac only/ }));
     const press = within(sheet).getByRole("button", { name: "Release v3.0.2" }) as HTMLButtonElement;
     await waitFor(() => expect(press.disabled).toBe(false));
@@ -265,7 +265,7 @@ describe("the Release sheet following a release (DR4)", () => {
     });
     openSheet();
     expect(await screen.findByRole("dialog", { name: "Releasing v3.0.2" })).toBeTruthy();
-    expect(screen.queryByRole("dialog", { name: /^Release lyra|^Release$/ })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: /^Release lark|^Release$/ })).toBeNull();
   });
 
   // Re-walk (Mac): a record at Tagged is released — the title says so.

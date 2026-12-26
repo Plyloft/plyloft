@@ -58,11 +58,11 @@ describe("F3 walk (R13): a land here GitHub has since", () => {
     // Put it on GitHub sends it: read again.
     tauri().fixture("put_on_github_sent", ["a1"]);
     // (Send it again into the same repository counts as a put too.)
-    putDone(WS, "octocat/lyra");
+    putDone(WS, "octocat/lark");
     await waitFor(() => expect(useSentToGitHub.getState().byWorkspace[WS]?.has("a1")).toBe(true));
     expect(tauri().callsOf("put_on_github_sent").length).toBe(before + 1);
     // Send it again into the same repository: read again too.
-    putDone(WS, "octocat/lyra");
+    putDone(WS, "octocat/lark");
     await waitFor(() => expect(tauri().callsOf("put_on_github_sent").length).toBe(before + 2));
   });
 

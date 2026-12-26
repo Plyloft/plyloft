@@ -10,8 +10,8 @@ export const BOARD_WS = "ws-1";
 
 export const boardWorkspace: Workspace = {
   id: BOARD_WS,
-  name: "Lyra",
-  cwd: "/Users/someone/code/lyra",
+  name: "Lark",
+  cwd: "/Users/someone/code/lark",
   createdAt: 1,
   lastOpenedAt: 1,
   openFiles: [],

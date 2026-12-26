@@ -34,7 +34,7 @@ function eq(actual: unknown, expected: unknown, msg = ""): void {
 
 const definition: WorkspaceDefinition = {
   schemaVersion: 1,
-  name: "LYRA",
+  name: "LARK",
   board: "local",
   integrationBranch: "staging",
   versionFiles: [],
@@ -50,7 +50,7 @@ const base: Values = {
   cachePaths: null,
   selfCheck: true,
   reviewChecklist: null,
-  name: "LYRA",
+  name: "LARK",
   accentColor: null,
 };
 
@@ -287,7 +287,7 @@ console.log(`publishDraft.test.ts: ${passed} passed`);
   });
   eq(out.integrationBranch, "staging", "what it was changed from, not the repository's value now");
   eq(out.sharedBuildCache, true, "no base recorded: the definition's value");
-  eq(out.name, "LYRA", "a field not sent is untouched");
+  eq(out.name, "LARK", "a field not sent is untouched");
   // A field sent at the value in use is no change, and takes no base.
   eq(withBases(definition as unknown as Record<string, unknown>, BUILD_FIELDS, values, { integrationBranch: "release" }, { integrationBranch: "staging" }).integrationBranch, "staging");
 }

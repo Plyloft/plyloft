@@ -36,7 +36,7 @@ const SEP_16 = Date.UTC(2026, 8, 16, 10, 0, 0) / 1000;
 test("permission read → fields read-only with the explanation line", () => {
   const view = {
     readOnly: true,
-    effective: { name: "LYRA" },
+    effective: { name: "LARK" },
     provenance: { verifyPipeline: { author: "test-owner", changedAt: SEP_16 } },
     cache: { author: "someone-else" },
   };
@@ -53,7 +53,7 @@ test("permission read → fields read-only with the explanation line", () => {
 });
 
 test("permission write → editable, no line", () => {
-  const view = { readOnly: false, effective: { name: "LYRA" }, provenance: {}, cache: { author: "a" } };
+  const view = { readOnly: false, effective: { name: "LARK" }, provenance: {}, cache: { author: "a" } };
   assert.equal(definitionEditable(view), true);
   assert.equal(readOnlyLine(view, "name"), null);
   assert.equal(formatDay(SEP_16), "16 Sep 2026");
@@ -63,7 +63,7 @@ const state = (over: Partial<LibraryStateLike> = {}): LibraryStateLike => ({
   shared: true,
   branch: "staging",
   readOnly: false,
-  repository: "o/lyra",
+  repository: "o/lark",
   pending: [],
   branchSkills: [],
   ...over,
@@ -72,7 +72,7 @@ const state = (over: Partial<LibraryStateLike> = {}): LibraryStateLike => ({
 test("Shared · Project explains write access to a read-only collaborator", () => {
   const ro = sharedProjectNote(state({ readOnly: true }));
   assert.equal(ro.canWrite, false);
-  assert.match(ro.line!, /needs write access to o\/lyra/);
+  assert.match(ro.line!, /needs write access to o\/lark/);
   const rw = sharedProjectNote(state());
   assert.equal(rw.canWrite, true);
   assert.match(rw.line!, /committed to staging/);
@@ -453,7 +453,7 @@ test("skill row actions", () => {
   assert.equal(skillShareAction(s, "local", true).remove, false);
   assert.match(
     skillShareAction(state({ readOnly: true }), "local", true).disabledReason!,
-    /write access to o\/lyra/,
+    /write access to o\/lark/,
   );
 });
 

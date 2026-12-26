@@ -5700,9 +5700,9 @@ mod tests {
         // Put together at run time: no secret-shaped string in this file.
         let token = ["gh", "p_", &"aB3dE6gH9jK2".repeat(3)].concat();
         let secret = "aB3dE6gH9jK2mN5pQ8sT1vW4yZ7caB3d";
-        let copy = std::path::Path::new("/Users/matteo/code/lyra/.plyloft-worktrees/card-abc");
+        let copy = std::path::Path::new("/Users/matteo/code/lark/.plyloft-worktrees/card-abc");
         let notes = format!(
-            "## Findings\n1. `/Users/matteo/code/lyra/.plyloft-worktrees/card-abc/src/app.js:3` hard-codes `{token}`.\n2. `.env` has SESSION_SECRET={secret}; it also read /Users/matteo/.npmrc.\n3. `const API_KEY = process.env.API_KEY` is fine."
+            "## Findings\n1. `/Users/matteo/code/lark/.plyloft-worktrees/card-abc/src/app.js:3` hard-codes `{token}`.\n2. `.env` has SESSION_SECRET={secret}; it also read /Users/matteo/.npmrc.\n3. `const API_KEY = process.env.API_KEY` is fine."
         );
         let review = BuilderReview {
             snapshot_n: 2,
@@ -5774,9 +5774,9 @@ mod tests {
     #[test]
     fn the_dismissal_line_is_filtered_where_the_pull_request_body_takes_it() {
         let token = ["gh", "p_", &"aB3dE6gH9jK2".repeat(3)].concat();
-        let copy = std::path::Path::new("/Users/matteo/code/lyra/.plyloft-worktrees/card-abc");
+        let copy = std::path::Path::new("/Users/matteo/code/lark/.plyloft-worktrees/card-abc");
         let line = format!(
-            "Reviewer findings dismissed as not a real issue: F1 (P1 — Hard-coded token {token} in /Users/matteo/code/lyra/.plyloft-worktrees/card-abc/config.js) by matteo: \"a test fixture\"."
+            "Reviewer findings dismissed as not a real issue: F1 (P1 — Hard-coded token {token} in /Users/matteo/code/lark/.plyloft-worktrees/card-abc/config.js) by matteo: \"a test fixture\"."
         );
         let posted = line_for_github(&line, copy);
         assert_eq!(

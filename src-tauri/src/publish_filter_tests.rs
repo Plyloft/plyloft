@@ -219,19 +219,19 @@ fn a_text_with_nothing_to_remove_is_byte_identical() {
 /// behind `~`. Nothing is counted as removed.
 #[test]
 fn a_home_path_is_made_anonymous_and_stays_readable() {
-    let copy = PathBuf::from("/Users/matteo/code/lyra/.plyloft-worktrees/card-abc");
+    let copy = PathBuf::from("/Users/matteo/code/lark/.plyloft-worktrees/card-abc");
     let project: [&Path; 1] = [copy.as_path()];
     for (text, expected) in [
-        ("`/Users/matteo/code/lyra/.plyloft-worktrees/card-abc/src/app.js:12` reads the file", "`src/app.js:12` reads the file"),
-        ("in /Users/matteo/code/lyra/.plyloft-worktrees/card-abc/src/lib/x.ts and", "in src/lib/x.ts and"),
-        ("cwd: /Users/matteo/code/lyra/.plyloft-worktrees/card-abc", "cwd: ."),
-        ("cd /Users/matteo/code/lyra/.plyloft-worktrees/card-abc/ && npm test", "cd . && npm test"),
+        ("`/Users/matteo/code/lark/.plyloft-worktrees/card-abc/src/app.js:12` reads the file", "`src/app.js:12` reads the file"),
+        ("in /Users/matteo/code/lark/.plyloft-worktrees/card-abc/src/lib/x.ts and", "in src/lib/x.ts and"),
+        ("cwd: /Users/matteo/code/lark/.plyloft-worktrees/card-abc", "cwd: ."),
+        ("cd /Users/matteo/code/lark/.plyloft-worktrees/card-abc/ && npm test", "cd . && npm test"),
         // Another copy with a longer name is not this one: it keeps its tail behind `~`.
-        ("/Users/matteo/code/lyra/.plyloft-worktrees/card-abc-2/a.rs", "~/code/lyra/.plyloft-worktrees/card-abc-2/a.rs"),
+        ("/Users/matteo/code/lark/.plyloft-worktrees/card-abc-2/a.rs", "~/code/lark/.plyloft-worktrees/card-abc-2/a.rs"),
         ("It also read /Users/matteo/.ssh/config and /Users/matteo/Library/Application Support/x.json.", "It also read ~/.ssh/config and ~/Library/Application Support/x.json."),
         ("HOME=/Users/matteo", "HOME=~"),
         ("(/home/marta/projects/site/index.html)", "(~/projects/site/index.html)"),
-        ("C:\\Users\\Matteo\\code\\lyra\\src\\app.js", "~\\code\\lyra\\src\\app.js"),
+        ("C:\\Users\\Matteo\\code\\lark\\src\\app.js", "~\\code\\lark\\src\\app.js"),
         ("\"C:\\\\Users\\\\Matteo\\\\AppData\\\\Roaming\\\\x.json\"", "\"~\\\\AppData\\\\Roaming\\\\x.json\""),
         ("D:/Users/matteo/code/x", "~/code/x"),
         ("file:///Users/matteo/code/x.html", "file://~/code/x.html"),
@@ -255,15 +255,15 @@ fn a_home_path_is_made_anonymous_and_stays_readable() {
         assert_eq!(in_project(kept, &project).text, kept, "{kept}");
     }
     // On Windows the copy's own path, with either separator and in any case.
-    let copy = PathBuf::from("C:\\Users\\Matteo\\code\\lyra\\.plyloft-worktrees\\card-abc");
+    let copy = PathBuf::from("C:\\Users\\Matteo\\code\\lark\\.plyloft-worktrees\\card-abc");
     let project: [&Path; 1] = [copy.as_path()];
     for (text, expected) in [
-        ("see C:\\Users\\Matteo\\code\\lyra\\.plyloft-worktrees\\card-abc\\src\\app.js", "see src\\app.js"),
-        ("see C:/Users/Matteo/code/lyra/.plyloft-worktrees/card-abc/src/app.js", "see src/app.js"),
-        ("see c:\\users\\matteo\\code\\lyra\\.plyloft-worktrees\\card-abc\\src\\app.js", "see src\\app.js"),
-        ("see \\\\?\\C:\\Users\\Matteo\\code\\lyra\\.plyloft-worktrees\\card-abc\\src\\app.js", "see src\\app.js"),
-        ("see /c/Users/Matteo/code/lyra/.plyloft-worktrees/card-abc/src/app.js", "see src/app.js"),
-        ("see /mnt/c/Users/Matteo/code/lyra/.plyloft-worktrees/card-abc/src/app.js", "see src/app.js"),
+        ("see C:\\Users\\Matteo\\code\\lark\\.plyloft-worktrees\\card-abc\\src\\app.js", "see src\\app.js"),
+        ("see C:/Users/Matteo/code/lark/.plyloft-worktrees/card-abc/src/app.js", "see src/app.js"),
+        ("see c:\\users\\matteo\\code\\lark\\.plyloft-worktrees\\card-abc\\src\\app.js", "see src\\app.js"),
+        ("see \\\\?\\C:\\Users\\Matteo\\code\\lark\\.plyloft-worktrees\\card-abc\\src\\app.js", "see src\\app.js"),
+        ("see /c/Users/Matteo/code/lark/.plyloft-worktrees/card-abc/src/app.js", "see src/app.js"),
+        ("see /mnt/c/Users/Matteo/code/lark/.plyloft-worktrees/card-abc/src/app.js", "see src/app.js"),
     ] {
         assert_eq!(in_project(text, &project).text, expected, "{text}");
     }

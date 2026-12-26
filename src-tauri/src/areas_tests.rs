@@ -13,20 +13,20 @@ fn file(path: &str) -> VersionFileEntry {
 
 /// The two products of the walk's sandbox: the app at the root, the site in
 /// its folder (mockup scene 3).
-fn lyra() -> Vec<AreaDef> {
+fn lark() -> Vec<AreaDef> {
     vec![
         AreaDef {
             target_branch: Some("staging".into()),
             version_files: Some(vec![file("frontend/package.json"), file("main.py")]),
-            look_at: Some("https://lyra-jun-2025-staging.up.railway.app".into()),
+            look_at: Some("https://lark-web-2025-staging.up.railway.app".into()),
             ..area("app", "/")
         },
         AreaDef {
             name: "Site".into(),
             target_branch: Some("main".into()),
-            version_files: Some(vec![file("lyrappc-astro/package.json")]),
-            look_at: Some("https://www.lyrappc.com".into()),
-            ..area("site", "lyrappc-astro/")
+            version_files: Some(vec![file("lark-astro/package.json")]),
+            look_at: Some("https://www.lark.example".into()),
+            ..area("site", "lark-astro/")
         },
     ]
 }
@@ -45,8 +45,8 @@ fn folders_normalize_to_one_form() {
         ("/", ""),
         ("./", ""),
         (".", ""),
-        ("lyrappc-astro/", "lyrappc-astro"),
-        ("/lyrappc-astro", "lyrappc-astro"),
+        ("lark-astro/", "lark-astro"),
+        ("/lark-astro", "lark-astro"),
         ("./apps//site/", "apps/site"),
         ("apps\\site", "apps/site"),
         (" apps/site ", "apps/site"),
@@ -58,7 +58,7 @@ fn folders_normalize_to_one_form() {
 
 #[test]
 fn the_sandbox_s_two_areas_pass_the_rules() {
-    let found = check(&lyra());
+    let found = check(&lark());
     assert!(found.ok(), "{found:?}");
     assert!(found.warnings.is_empty(), "{found:?}");
     assert!(found.ok() && AreaCheck::default().ok());
@@ -105,10 +105,10 @@ fn a_folder_outside_the_repository_is_refused() {
 
 #[test]
 fn labels_default_to_area_id_and_must_differ() {
-    let resolved = resolve(&lyra(), "develop");
+    let resolved = resolve(&lark(), "develop");
     assert_eq!(resolved[0].label, "area:app");
     assert_eq!(resolved[1].label, "area:site");
-    let mut list = lyra();
+    let mut list = lark();
     list[1].label = Some("area:app".into());
     let found = check(&list);
     assert!(found.errors.iter().any(|p| p.field == "label"), "{found:?}");
@@ -121,11 +121,11 @@ fn labels_default_to_area_id_and_must_differ() {
 /// reordering the list never retags (Challenger 3).
 #[test]
 fn an_explicit_tag_prefix_wins_and_the_default_is_decision_4() {
-    let resolved = resolve(&lyra(), "develop");
+    let resolved = resolve(&lark(), "develop");
     assert_eq!((resolved[0].tag_prefix.as_str(), resolved[0].first), ("", true));
     assert_eq!((resolved[1].tag_prefix.as_str(), resolved[1].first), ("site-", false));
 
-    let mut list = lyra();
+    let mut list = lark();
     list[1].tag_prefix = Some("web/".into());
     assert_eq!(resolve(&list, "develop")[1].tag_prefix, "web/");
     assert!(check(&list).ok());
@@ -173,18 +173,18 @@ fn a_release_tag_reads_back_strictly() {
 
 #[test]
 fn version_files_outside_the_folder_warn_and_do_not_refuse() {
-    let mut list = lyra();
-    list[1].version_files = Some(vec![file("lyrappc-astro/package.json"), file("frontend/package.json")]);
+    let mut list = lark();
+    list[1].version_files = Some(vec![file("lark-astro/package.json"), file("frontend/package.json")]);
     // The app's (root) version file inside the site's folder is outside too.
-    list[0].version_files = Some(vec![file("main.py"), file("lyrappc-astro/x.json")]);
+    list[0].version_files = Some(vec![file("main.py"), file("lark-astro/x.json")]);
     let found = check(&list);
     assert!(found.ok(), "warnings only: {found:?}");
     let words: Vec<_> = found.warnings.iter().map(|p| p.message.as_str()).collect();
     assert_eq!(
         words,
         vec![
-            "lyrappc-astro/x.json is outside APP's folder (the whole repository).",
-            "frontend/package.json is outside Site's folder (lyrappc-astro/).",
+            "lark-astro/x.json is outside APP's folder (the whole repository).",
+            "frontend/package.json is outside Site's folder (lark-astro/).",
         ]
     );
     // An area after the first without files of its own would bump the workspace's.
@@ -198,13 +198,13 @@ fn check_warns(list: &[AreaDef], id: &str, words: &str) -> bool {
 
 #[test]
 fn the_longest_folder_wins_else_the_root_else_none() {
-    let list = lyra();
-    assert_eq!(area_of_path(&list, "lyrappc-astro/src/pages/index.astro").as_deref(), Some("site"));
-    assert_eq!(area_of_path(&list, "lyrappc-astro").as_deref(), Some("site"));
-    assert_eq!(area_of_path(&list, "lyrappc-astro-old/x").as_deref(), Some("app"));
+    let list = lark();
+    assert_eq!(area_of_path(&list, "lark-astro/src/pages/index.astro").as_deref(), Some("site"));
+    assert_eq!(area_of_path(&list, "lark-astro").as_deref(), Some("site"));
+    assert_eq!(area_of_path(&list, "lark-astro-old/x").as_deref(), Some("app"));
     assert_eq!(area_of_path(&list, "AGENTS.md").as_deref(), Some("app"));
     assert_eq!(area_of_path(&list, "./frontend/src/App.tsx").as_deref(), Some("app"));
-    assert_eq!(area_of_path(&list, "lyrappc-astro\\src\\x.ts").as_deref(), Some("site"), "Windows separators");
+    assert_eq!(area_of_path(&list, "lark-astro\\src\\x.ts").as_deref(), Some("site"), "Windows separators");
     // Longest of folders that hold it (a list `check` would refuse, still answered).
     let nested = vec![area("web", "web"), area("blog", "web/blog")];
     assert_eq!(area_of_path(&nested, "web/blog/post.md").as_deref(), Some("blog"));
@@ -218,18 +218,18 @@ fn the_longest_folder_wins_else_the_root_else_none() {
 #[test]
 fn an_area_s_config_takes_its_branch_and_files_and_falls_back_to_the_workspace() {
     let cfg = config();
-    let AreaConfig::Area { area, config: site } = resolve_config(&cfg, &lyra(), Some("site")) else {
+    let AreaConfig::Area { area, config: site } = resolve_config(&cfg, &lark(), Some("site")) else {
         panic!("the site is an area");
     };
     assert_eq!(site.target_branch, "main");
-    assert_eq!(site.version_files, vec![file("lyrappc-astro/package.json")]);
+    assert_eq!(site.version_files, vec![file("lark-astro/package.json")]);
     assert_eq!((area.id.as_str(), area.tag_prefix.as_str(), area.branch.as_str()), ("site", "site-", "main"));
     // Everything else is the workspace's.
     assert_eq!(site.install_script, cfg.install_script);
     assert_eq!(site.verify_pipeline, cfg.verify_pipeline);
 
     // An area without values of its own takes the workspace's.
-    let mut list = lyra();
+    let mut list = lark();
     list[0].target_branch = None;
     list[0].version_files = None;
     let app = resolve_config(&cfg, &list, Some("app"));
@@ -241,12 +241,12 @@ fn an_area_s_config_takes_its_branch_and_files_and_falls_back_to_the_workspace()
 
     // No id: the workspace's config exactly, tagged vX.Y.Z.
     for id in [None, Some(""), Some("  ")] {
-        let out = resolve_config(&cfg, &lyra(), id);
+        let out = resolve_config(&cfg, &lark(), id);
         assert_eq!(out, AreaConfig::Implicit { config: cfg.clone() }, "{id:?}");
         assert_eq!(out.tag_prefix(), Some(""));
     }
     // An id the list doesn't hold is said, never read as the workspace's.
-    let gone = resolve_config(&cfg, &lyra(), Some("gone"));
+    let gone = resolve_config(&cfg, &lark(), Some("gone"));
     assert_eq!(gone, AreaConfig::Unknown { id: "gone".into() });
     assert_eq!((gone.config(), gone.tag_prefix()), (None, None));
     assert_eq!(resolve_config(&cfg, &[], Some("site")), AreaConfig::Unknown { id: "site".into() });
@@ -261,7 +261,7 @@ fn an_area_reads_with_only_id_and_keeps_keys_it_does_not_know() {
     let back = serde_json::to_value(&def).unwrap();
     assert_eq!(back, serde_json::json!({ "id": "site", "name": "", "path": "", "futureKey": { "x": 1 } }));
     // camelCase on disk.
-    let text = serde_json::to_string(&lyra()[1]).unwrap();
+    let text = serde_json::to_string(&lark()[1]).unwrap();
     for key in ["\"targetBranch\"", "\"versionFiles\"", "\"lookAt\""] {
         assert!(text.contains(key), "{key} in {text}");
     }
@@ -273,18 +273,18 @@ fn normalizing_trims_and_drops_empty_texts() {
     let raw = AreaDef {
         id: " site ".into(),
         name: " Site ".into(),
-        path: "./lyrappc-astro/".into(),
+        path: "./lark-astro/".into(),
         target_branch: Some(" ".into()),
         tag_prefix: Some(" ".into()),
         label: Some("".into()),
-        look_at: Some(" https://www.lyrappc.com ".into()),
+        look_at: Some(" https://www.lark.example ".into()),
         ..Default::default()
     };
     let n = raw.normalized();
-    assert_eq!((n.id.as_str(), n.name.as_str(), n.path.as_str()), ("site", "Site", "lyrappc-astro"));
+    assert_eq!((n.id.as_str(), n.name.as_str(), n.path.as_str()), ("site", "Site", "lark-astro"));
     assert_eq!((n.target_branch, n.label), (None, None));
     assert_eq!(n.tag_prefix.as_deref(), Some(""), "an explicit empty prefix stays");
-    assert_eq!(n.look_at.as_deref(), Some("https://www.lyrappc.com"));
+    assert_eq!(n.look_at.as_deref(), Some("https://www.lark.example"));
 }
 
 // ── This Mac's copy ────────────────────────────────────────────────────
@@ -299,15 +299,15 @@ fn store() -> (tempfile::TempDir, ProjectConfigStore) {
 fn the_store_round_trips_atomically_and_keeps_unknown_keys() {
     let (_dir, store) = store();
     assert!(load(&store, "ws").is_empty(), "no file: no areas");
-    save(&store, "ws", &lyra()).unwrap();
-    assert_eq!(load(&store, "ws"), normalized(&lyra()));
+    save(&store, "ws", &lark()).unwrap();
+    assert_eq!(load(&store, "ws"), normalized(&lark()));
     let file = path(&store, "ws");
     assert!(!file.with_file_name("areas.json.atelier-tmp").exists());
     // A key from a newer Plyloft survives a save here.
     let mut raw: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     raw["later"] = Value::from(1);
     std::fs::write(&file, serde_json::to_vec(&raw).unwrap()).unwrap();
-    save(&store, "ws", &lyra()[..1]).unwrap();
+    save(&store, "ws", &lark()[..1]).unwrap();
     let raw: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     assert_eq!(raw["later"], 1);
     assert_eq!(raw["schemaVersion"], 1);
@@ -343,7 +343,7 @@ fn an_areas_file_without_its_fields_loads_as_none() {
 #[test]
 fn only_a_shared_workspace_has_areas() {
     let (_dir, store) = store();
-    save(&store, "ws", &lyra()).unwrap();
+    save(&store, "ws", &lark()).unwrap();
     assert!(for_workspace(&store, "ws").is_empty(), "a leftover file decides nothing");
     assert_eq!(view(&store, "ws", ""), AreasView::default());
     crate::team_models::share_for_test(&store, "ws", false);
@@ -351,7 +351,7 @@ fn only_a_shared_workspace_has_areas() {
     let v = view(&store, "ws", "");
     assert!(v.shared && !v.read_only && v.check.ok());
     assert_eq!(v.areas.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), vec!["APP", "Site"]);
-    assert_eq!(v.defined, normalized(&lyra()));
+    assert_eq!(v.defined, normalized(&lark()));
     crate::team_models::share_for_test(&store, "ws", true);
     assert!(view(&store, "ws", "").read_only);
 }
@@ -367,7 +367,7 @@ fn config_for_reads_the_store_and_the_workspace_config() {
     assert_eq!(plain, AreaConfig::Implicit { config: store.get("ws").unwrap() }, "no areas: the workspace's");
     assert!(matches!(crate::project_config::config_for(&store, "ws", Some("site")), Some(AreaConfig::Unknown { .. })));
     crate::team_models::share_for_test(&store, "ws", false);
-    save(&store, "ws", &lyra()).unwrap();
+    save(&store, "ws", &lark()).unwrap();
     let site = crate::project_config::config_for(&store, "ws", Some("site")).unwrap();
     assert_eq!((site.config().unwrap().target_branch.as_str(), site.tag_prefix()), ("main", Some("site-")));
     let none = crate::project_config::config_for(&store, "ws", None).unwrap();
@@ -393,7 +393,7 @@ fn reserved_ids_labels_branches_addresses_and_shares_are_refused() {
     );
 
     let labelled = |label: &str| {
-        let mut list = lyra();
+        let mut list = lark();
         list[1].label = Some(label.into());
         check(&list)
     };
@@ -406,7 +406,7 @@ fn reserved_ids_labels_branches_addresses_and_shares_are_refused() {
     }
 
     let branched = |branch: &str| {
-        let mut list = lyra();
+        let mut list = lark();
         list[1].target_branch = Some(branch.into());
         check(&list)
     };
@@ -418,12 +418,12 @@ fn reserved_ids_labels_branches_addresses_and_shares_are_refused() {
     }
 
     let looked = |url: &str| {
-        let mut list = lyra();
+        let mut list = lark();
         list[1].look_at = Some(url.into());
         check(&list)
     };
     assert!(looked("http://localhost:4321").ok());
-    for bad in ["www.lyrappc.com", "file:///etc", "javascript:alert(1)", "https://"] {
+    for bad in ["www.lark.example", "file:///etc", "javascript:alert(1)", "https://"] {
         assert!(looked(bad).errors.iter().any(|p| p.field == "lookAt"), "{bad}");
     }
 
@@ -451,8 +451,8 @@ fn version_files_are_read_from_the_workspace_s_folder() {
 /// Challenger 10: the words a change of the areas reads as.
 #[test]
 fn a_change_names_the_areas_that_changed() {
-    let before = serde_json::to_value(lyra()).unwrap();
-    let mut list = lyra();
+    let before = serde_json::to_value(lark()).unwrap();
+    let mut list = lark();
     list[1].target_branch = Some("staging".into());
     let after = serde_json::to_value(&list).unwrap();
     assert_eq!(change_words(&before, &after).as_deref(), Some("Site changed"));
@@ -460,7 +460,7 @@ fn a_change_names_the_areas_that_changed() {
     let both = serde_json::to_value(&list).unwrap();
     assert_eq!(change_words(&before, &both).as_deref(), Some("APP and Site changed"));
     // Added, removed or renamed: no such words (the lists of names say it).
-    assert_eq!(change_words(&before, &serde_json::to_value(&lyra()[..1]).unwrap()), None);
+    assert_eq!(change_words(&before, &serde_json::to_value(&lark()[..1]).unwrap()), None);
     assert_eq!(change_words(&Value::Null, &after), None);
     assert_eq!(change_words(&before, &before), None);
 }
@@ -477,7 +477,7 @@ fn a_list_that_breaks_the_rules_reads_as_invalid_and_writes_back_as_it_was() {
     let odd = AreasField::from_value(Value::from("site"));
     assert!(odd.problem().unwrap().contains("aren't a list"));
     assert_eq!(serde_json::to_value(&odd).unwrap(), Value::from("site"));
-    let good = AreasField::from_value(serde_json::to_value(lyra()).unwrap());
+    let good = AreasField::from_value(serde_json::to_value(lark()).unwrap());
     assert_eq!(good.valid().map(<[AreaDef]>::len), Some(2));
 }
 
@@ -499,7 +499,7 @@ fn a_broken_list_is_kept_as_a_value_whatever_its_key_order() {
 fn the_workspace_s_folder_is_asked_for_only_when_version_files_need_it() {
     let (_dir, store) = store();
     crate::team_models::share_for_test(&store, "ws", false);
-    let mut list = lyra();
+    let mut list = lark();
     for a in &mut list {
         a.version_files = None;
     }
@@ -510,7 +510,7 @@ fn the_workspace_s_folder_is_asked_for_only_when_version_files_need_it() {
         String::new()
     });
     assert!(!asked.get(), "no version files: no git");
-    save(&store, "ws", &lyra()).unwrap();
+    save(&store, "ws", &lark()).unwrap();
     view_with(&store, "ws", || {
         asked.set(true);
         String::new()
@@ -544,7 +544,7 @@ fn an_area_s_release_kind_round_trips_and_a_later_one_is_kept_as_written() {
     assert_eq!(serde_json::to_value(&later).unwrap()[0]["releaseKind"], "deploy_preview");
     assert!(matches!(AreasField::from_value(serde_json::to_value(&later).unwrap()), AreasField::Valid(_)));
     // Absent stays absent.
-    let text = serde_json::to_string(&lyra()[1]).unwrap();
+    let text = serde_json::to_string(&lark()[1]).unwrap();
     assert!(!text.contains("releaseKind"), "{text}");
 }
 
@@ -562,7 +562,7 @@ fn the_workspace_s_release_kind_lives_beside_the_areas() {
     assert_eq!(load_release_kind(&store, "ws"), None);
     save_release_kind(&store, "ws", kind("github")).unwrap();
     assert_eq!(load(&store, "ws")[0].path, "web", "the areas stay");
-    save(&store, "ws", &lyra()).unwrap();
+    save(&store, "ws", &lark()).unwrap();
     assert_eq!(load_release_kind(&store, "ws"), kind("github"), "the kind stays");
     let raw: Value = serde_json::from_slice(&std::fs::read(path(&store, "ws")).unwrap()).unwrap();
     assert_eq!(raw["releaseKind"], "github");
@@ -620,7 +620,7 @@ fn c10_an_areas_file_from_1_173_loads_as_the_repository_s() {
     assert!(for_workspace(&store, "ws").is_empty(), "not shared, not saved here: decides nothing");
     assert!(kept_here(&store, "ws").is_none());
     assert!(!view(&store, "ws", "").kept_here);
-    save(&store, "ws", &lyra()).unwrap();
+    save(&store, "ws", &lark()).unwrap();
     let raw: Value = serde_json::from_slice(&std::fs::read(path(&store, "ws")).unwrap()).unwrap();
     assert!(raw.get("source").is_none() && raw.get("setAside").is_none(), "{raw}");
     assert_eq!(raw["releaseKind"], "github", "the kind stays");
@@ -638,9 +638,9 @@ fn c10_an_areas_file_from_1_173_loads_as_the_repository_s() {
 fn c10_unshared_the_areas_saved_here_decide() {
     let (_dir, store) = store();
     store.set("ws", config()).unwrap();
-    save_local(&store, "ws", &lyra()).unwrap();
-    assert_eq!(for_workspace(&store, "ws"), normalized(&lyra()));
-    assert_eq!(kept_here(&store, "ws"), Some(normalized(&lyra())));
+    save_local(&store, "ws", &lark()).unwrap();
+    assert_eq!(for_workspace(&store, "ws"), normalized(&lark()));
+    assert_eq!(kept_here(&store, "ws"), Some(normalized(&lark())));
     let raw: Value = serde_json::from_slice(&std::fs::read(path(&store, "ws")).unwrap()).unwrap();
     assert_eq!(raw["source"], "local");
     let v = view(&store, "ws", "");
@@ -662,7 +662,7 @@ fn c10_unshared_the_areas_saved_here_decide() {
     assert!(kept_here(&store, "ws").is_none());
     // Shared: the repository decides, and Settings publishes there instead.
     crate::team_models::share_for_test(&store, "ws", false);
-    assert!(save_local(&store, "ws", &lyra()).is_err(), "shared: published, not saved here");
+    assert!(save_local(&store, "ws", &lark()).is_err(), "shared: published, not saved here");
 }
 
 /// D6: once the setup is shared, the repository decides. The same list
@@ -671,9 +671,9 @@ fn c10_unshared_the_areas_saved_here_decide() {
 #[test]
 fn c10_shared_the_repository_decides_and_this_mac_s_list_is_set_aside() {
     let (_dir, store) = store();
-    save_local(&store, "ws", &lyra()).unwrap();
+    save_local(&store, "ws", &lark()).unwrap();
     crate::team_models::share_for_test(&store, "ws", false);
-    assert_eq!(reconcile_shared(&store, "ws", Some(&normalized(&lyra())[..])).unwrap(), None, "the same list");
+    assert_eq!(reconcile_shared(&store, "ws", Some(&normalized(&lark())[..])).unwrap(), None, "the same list");
     assert_eq!(load_stored(&store, "ws").source, AreasSource::Shared);
     assert_eq!(for_workspace(&store, "ws").len(), 2);
     assert!(kept_here(&store, "ws").is_none());
@@ -685,7 +685,7 @@ fn c10_shared_the_repository_decides_and_this_mac_s_list_is_set_aside() {
     let mine = vec![area("app", ""), area("web", "web")];
     save_local(&store, "ws", &mine).unwrap();
     crate::team_models::share_for_test(&store, "ws", false);
-    let aside = reconcile_shared(&store, "ws", Some(&normalized(&lyra())[..])).unwrap().expect("set aside");
+    let aside = reconcile_shared(&store, "ws", Some(&normalized(&lark())[..])).unwrap().expect("set aside");
     assert_eq!(aside.areas, normalized(&mine));
     assert!(load(&store, "ws").is_empty(), "the repository's apply next");
     assert_eq!(set_aside(&store, "ws"), Some(aside.clone()));
@@ -707,7 +707,7 @@ fn c10_shared_the_repository_decides_and_this_mac_s_list_is_set_aside() {
 #[test]
 fn c10_a_broken_repository_list_sets_this_mac_s_aside() {
     let (_dir, store) = store();
-    save_local(&store, "ws", &lyra()).unwrap();
+    save_local(&store, "ws", &lark()).unwrap();
     crate::team_models::share_for_test(&store, "ws", false);
     assert!(reconcile_shared(&store, "ws", None).unwrap().is_some());
     assert!(load(&store, "ws").is_empty());
@@ -723,7 +723,7 @@ fn c10_writers_of_areas_json_run_one_at_a_time() {
             let store = &store;
             scope.spawn(move || {
                 if n % 2 == 0 {
-                    save(store, "ws", &lyra()).unwrap();
+                    save(store, "ws", &lark()).unwrap();
                 } else {
                     save_release_kind(store, "ws", Some(format!("k{n}"))).unwrap();
                 }
@@ -743,7 +743,7 @@ fn a_newer_plyloft_s_areas_file_refuses_the_write_and_is_left_as_it_is() {
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     let newer = format!(r#"{{"schemaVersion":{},"areas":[]}}"#, SCHEMA_VERSION + 1);
     std::fs::write(&file, &newer).unwrap();
-    let error = save(&store, "ws", &lyra()).expect_err("refused");
+    let error = save(&store, "ws", &lark()).expect_err("refused");
     assert_eq!(error, crate::atomic::newer_refusal("The list of areas", SCHEMA_VERSION + 1, SCHEMA_VERSION));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), newer);
 }
@@ -758,7 +758,7 @@ fn a_newer_areas_file_that_does_not_parse_here_is_left_byte_identical() {
     let newer = format!(r#"{{"schemaVersion":{},"areas":{{"site":"now a map"}}}}"#, SCHEMA_VERSION + 1);
     std::fs::write(&file, &newer).unwrap();
     assert!(load(&store, "ws").is_empty());
-    let error = save(&store, "ws", &lyra()).expect_err("refused");
+    let error = save(&store, "ws", &lark()).expect_err("refused");
     assert_eq!(error, crate::atomic::newer_refusal("The list of areas", SCHEMA_VERSION + 1, SCHEMA_VERSION));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), newer, "byte-identical");
     assert_eq!(std::fs::read_dir(file.parent().unwrap()).unwrap().count(), 1, "nothing set aside");

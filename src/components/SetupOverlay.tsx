@@ -753,7 +753,7 @@ export function SetupOverlay() {
           // Launch A2: the account is signed in on its own step (optional
           // since 1.178.0, A3: the row's state is never "Needs you").
           account: { action: { label: "Sign in to Plyloft", onPress: () => go("account") } },
-          // OB-13: "“lyra” isn't set up for builds yet · Set up" (the row's
+          // OB-13: "“lark” isn't set up for builds yet · Set up" (the row's
           // own Set up opens the step).
           config: { hint: checklistHint(firstWs?.name ?? null, facts.activeConfigured ?? null) },
         }}

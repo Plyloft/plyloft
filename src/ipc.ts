@@ -8054,7 +8054,7 @@ export function cardShip(
 
 /** v1.12.0 (Cycle C): per-workspace ship-pipeline configuration.
  *  Ply's workspace gets bootstrapped from hardcoded defaults at
- *  launch; LYRA-or-other workspaces materialize their config via
+ *  launch; LARK-or-other workspaces materialize their config via
  *  the FE Project tab's Detect button. */
 export type VersionFileKind =
   | "package_json"
@@ -8078,7 +8078,7 @@ export interface VersionFileEntry {
 }
 
 /** v1.13.5: one step in the verify pipeline. Ply's hardcoded
- *  invocation is `Script { path: "scripts/ppvp.sh" }`; LYRA's is
+ *  invocation is `Script { path: "scripts/ppvp.sh" }`; LARK's is
  *  `SlashCommand { name: "/ppvp", args: [] }`. The Vec at
  *  `ProjectConfig.verifyPipeline` lets a project express either
  *  shape (1-element for "one step", N-element for sequential
@@ -12098,7 +12098,7 @@ export type NiRoundStatus =
   | "unknown";
 
 /** One line of the in-progress view ("Done · Claude looked at 9 pages of
- *  www.lyrappc.com"). `look` is skipped without an address; `second` without
+ *  www.lark.example"). `look` is skipped without an address; `second` without
  *  ideas. */
 export interface NiPhase {
   id: "look" | "read" | "second" | string;

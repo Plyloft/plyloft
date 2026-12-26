@@ -119,7 +119,7 @@ const INDEX: HubIndex = {
   workspaces: [
     ws("acme-web", [linked("review-rules", "upToDate"), skill("deploy-notes")]),
     ws("astra", [linked("review-rules", "updateAvailable"), skill("deploy-notes", { claudeId: "other", codexId: "other" })]),
-    ws("lyra", [linked("review-rules", "modifiedHere")]),
+    ws("lark", [linked("review-rules", "modifiedHere")]),
     ws("ops", [linked("review-rules", "bothChanged")]),
     ws("site", [skill("review-rules", { claudeId: "differs", codexId: "differs" })]),
     // A second checkout of acme/web.
@@ -164,7 +164,7 @@ describe("Used in", () => {
       ["acme-web-2", "linked", "upToDate"],
       ["astra", "linked", "updateAvailable"],
       ["gone", "linked", "updateAvailable"],
-      ["lyra", "linked", "modifiedHere"],
+      ["lark", "linked", "modifiedHere"],
       ["ops", "linked", "bothChanged"],
       ["site", "differs", null],
     ]);
@@ -195,15 +195,15 @@ describe("Used in", () => {
     const mine = flattenIndex({
       ...EMPTY_INDEX,
       myLibrary: { repo: "matteo/plyloft-skills", readAt: 1, problem: null, rows: [skill("walk-style", { plugin: "mine" })] },
-      workspaces: [ws("lyra", [skill("walk-style", { link })]), ws("other", [skill("walk-style")])],
+      workspaces: [ws("lark", [skill("walk-style", { link })]), ws("other", [skill("walk-style")])],
     });
     const row = mine.find((r) => r.key === "myLibrary:walk-style")!;
     const used = usedIn(row, nameIndex(mine), null, "matteo/plyloft-skills");
     expect(used.entries.map((e) => [e.row.workspaceId, e.relation])).toEqual([
-      ["lyra", "linked"],
+      ["lark", "linked"],
       ["other", "sameContent"],
     ]);
-    expect(usedInLine(row, used)).toMatch(/^Used in 2: lyra \(linked · up to date\)/);
+    expect(usedInLine(row, used)).toMatch(/^Used in 2: lark \(linked · up to date\)/);
     // A link to someone else's My library is not this one's.
     expect(usedIn(row, nameIndex(mine), null, "ana/plyloft-skills").entries[0].relation).toBe("sameContent");
   });
@@ -258,7 +258,7 @@ describe("filters", () => {
   });
 
   it("workspace: its repository rows, and the library rows used there", () => {
-    expect(run({ workspaces: ["lyra"] })).toEqual(["repository:lyra:review-rules", "team:acme:review-rules"]);
+    expect(run({ workspaces: ["lark"] })).toEqual(["repository:lark:review-rules", "team:acme:review-rules"]);
   });
 
   it("CLI", () => {
@@ -310,8 +310,8 @@ describe("the list", () => {
 
 describe("the stream", () => {
   it("replaces a workspace as it is read and adds a new one", () => {
-    const next = applyIndexEvent(INDEX, { kind: "workspace", workspace: ws("lyra", []) });
-    expect(next.workspaces.find((w) => w.id === "lyra")!.rows).toEqual([]);
+    const next = applyIndexEvent(INDEX, { kind: "workspace", workspace: ws("lark", []) });
+    expect(next.workspaces.find((w) => w.id === "lark")!.rows).toEqual([]);
     expect(next.workspaces).toHaveLength(INDEX.workspaces.length);
     const added = applyIndexEvent(INDEX, { kind: "workspace", workspace: ws("fresh", [skill("a")]) });
     expect(added.workspaces[added.workspaces.length - 1].id).toBe("fresh");
@@ -322,7 +322,7 @@ describe("the stream", () => {
   it("keeps only the app's workspaces, the same object when nothing changed", () => {
     const ids = INDEX.workspaces.map((w) => w.id);
     expect(keepWorkspaces(INDEX, ids)).toBe(INDEX);
-    expect(keepWorkspaces(INDEX, ["lyra"]).workspaces.map((w) => w.id)).toEqual(["lyra"]);
+    expect(keepWorkspaces(INDEX, ["lark"]).workspaces.map((w) => w.id)).toEqual(["lark"]);
   });
 });
 
@@ -351,7 +351,7 @@ describe("the Workspaces picker", () => {
       { id: "a", name: "ghpr", cwd: "/Users/me/code/ghpr" },
       { id: "b", name: "ghpr", cwd: "/Users/me/walk/ghpr" },
       { id: "c", name: "ghpr", cwd: "E:\\walk\\ghpr" },
-      { id: "d", name: "lyra", cwd: "/Users/me/code/lyra" },
+      { id: "d", name: "lark", cwd: "/Users/me/code/lark" },
     ]);
     expect(hints.get("a")).toBe("…/code/ghpr");
     expect(hints.get("b")).toBe("…/me/walk/ghpr");
@@ -371,7 +371,7 @@ describe("Copy to… (Skills hub H8)", () => {
     ...EMPTY_INDEX,
     workspaces: [
       ws("astra", [skill("deploy-notes")]),
-      ws("lyra", [fromAstra("upToDate")]),
+      ws("lark", [fromAstra("upToDate")]),
       ws("vega", [fromAstra("updateAvailable")]),
       // A link kept on this Mac names its workspace, not a repository.
       ws("notes", [skill("deploy-notes", { claudeId: "n", codexId: "n" })], { repo: null }),
@@ -388,7 +388,7 @@ describe("Copy to… (Skills hub H8)", () => {
     const astra = usedIn(row("repository:astra:deploy-notes"), names, null);
     expect(astra.entries.map((e) => [e.row.workspaceId, e.relation, e.state])).toEqual([
       ["astra", "here", null],
-      ["lyra", "linked", "upToDate"],
+      ["lark", "linked", "upToDate"],
       ["vega", "linked", "updateAvailable"],
       ["notes", "differs", null],
       ["orion", "differs", null],
@@ -397,8 +397,8 @@ describe("Copy to… (Skills hub H8)", () => {
     const notes = usedIn(row("repository:notes:deploy-notes"), names, null);
     expect(notes.entries.find((e) => e.row.workspaceId === "orion")?.relation).toBe("linked");
     // From a copy, its origin is named as where it was copied from.
-    const lyra = usedIn(row("repository:lyra:deploy-notes"), names, null);
-    const origin = lyra.entries.find((e) => e.row.workspaceId === "astra")!;
+    const lark = usedIn(row("repository:lark:deploy-notes"), names, null);
+    const origin = lark.entries.find((e) => e.row.workspaceId === "astra")!;
     expect(origin.relation).toBe("origin");
     expect(usedInEntryWords(origin)).toBe("astra (where it was copied from)");
   });
@@ -409,20 +409,20 @@ describe("Copy to… (Skills hub H8)", () => {
       workspaces: [
         ws("astra-2", [skill("deploy-notes")], { repo: "acme/astra" }),
         ws("astra", [skill("deploy-notes")]),
-        ws("lyra", [fromAstra("upToDate", { originWorkspace: "astra" })]),
+        ws("lark", [fromAstra("upToDate", { originWorkspace: "astra" })]),
         ws("vega", [fromAstra("upToDate", { originWorkspace: "astra" })]),
       ],
     };
     const all = flattenIndex(twoCheckouts);
     const n = nameIndex(all);
     const find = (key: string) => all.find((r) => r.key === key)!;
-    const lyra = usedIn(find("repository:lyra:deploy-notes"), n, null);
-    expect(lyra.entries.filter((e) => e.relation === "origin").map((e) => e.row.workspaceId)).toEqual(["astra"]);
-    expect(lyra.entries.map((e) => e.row.workspaceId)).not.toContain("astra-2");
+    const lark = usedIn(find("repository:lark:deploy-notes"), n, null);
+    expect(lark.entries.filter((e) => e.relation === "origin").map((e) => e.row.workspaceId)).toEqual(["astra"]);
+    expect(lark.entries.map((e) => e.row.workspaceId)).not.toContain("astra-2");
     const astra = usedIn(find("repository:astra:deploy-notes"), n, null);
     expect(astra.entries.map((e) => [e.row.workspaceId, e.relation])).toEqual([
       ["astra", "here"],
-      ["lyra", "linked"],
+      ["lark", "linked"],
       ["vega", "linked"],
     ]);
     expect(astra.count).toBe(astra.entries.length);
@@ -430,13 +430,13 @@ describe("Copy to… (Skills hub H8)", () => {
     const other = usedIn(find("repository:astra-2:deploy-notes"), n, null);
     expect(other.entries.map((e) => [e.row.workspaceId, e.relation])).toEqual([
       ["astra-2", "here"],
-      ["lyra", "linkedElsewhere"],
+      ["lark", "linkedElsewhere"],
       ["vega", "linkedElsewhere"],
     ]);
-    expect(usedInEntryWords(other.entries[1])).toBe("lyra (linked to astra · up to date)");
+    expect(usedInEntryWords(other.entries[1])).toBe("lark (linked to astra · up to date)");
     // Windows walk: from one copy, its sibling copy is linked to astra too.
-    const fromLyra = usedIn(find("repository:lyra:deploy-notes"), n, null);
-    const vega = fromLyra.entries.find((e) => e.row.workspaceId === "vega")!;
+    const fromLark = usedIn(find("repository:lark:deploy-notes"), n, null);
+    const vega = fromLark.entries.find((e) => e.row.workspaceId === "vega")!;
     expect(vega.relation).toBe("linkedElsewhere");
     expect(usedInEntryWords(vega)).toBe("vega (linked to astra · up to date)");
     // …whatever each copy holds now (one updated, the other not).
@@ -446,16 +446,16 @@ describe("Copy to… (Skills hub H8)", () => {
         w.id === "vega" ? ws("vega", [{ ...fromAstra("updateAvailable", { originWorkspace: "astra" }), claudeId: "old", codexId: "old" }]) : w,
       ),
     });
-    const lyraApart = usedIn(apart.find((r) => r.key === "repository:lyra:deploy-notes")!, nameIndex(apart), null);
-    expect(usedInEntryWords(lyraApart.entries.find((e) => e.row.workspaceId === "vega")!)).toBe("vega (linked to astra · update available)");
+    const larkApart = usedIn(apart.find((r) => r.key === "repository:lark:deploy-notes")!, nameIndex(apart), null);
+    expect(usedInEntryWords(larkApart.entries.find((e) => e.row.workspaceId === "vega")!)).toBe("vega (linked to astra · update available)");
     // An older cache with no origin workspace: still one origin entry.
     const old = flattenIndex({
       ...twoCheckouts,
       workspaces: twoCheckouts.workspaces.map((w) =>
-        w.id === "lyra" ? ws("lyra", [fromAstra("upToDate")]) : w,
+        w.id === "lark" ? ws("lark", [fromAstra("upToDate")]) : w,
       ),
     });
-    const oldUsed = usedIn(old.find((r) => r.key === "repository:lyra:deploy-notes")!, nameIndex(old), null);
+    const oldUsed = usedIn(old.find((r) => r.key === "repository:lark:deploy-notes")!, nameIndex(old), null);
     expect(oldUsed.entries.filter((e) => e.relation === "origin")).toHaveLength(1);
   });
 
@@ -470,7 +470,7 @@ describe("Copy to… (Skills hub H8)", () => {
   });
 
   it("reads the copies again with their origin", () => {
-    expect(linkedFrom(rows, "astra", "acme/astra").sort()).toEqual(["lyra", "vega"]);
+    expect(linkedFrom(rows, "astra", "acme/astra").sort()).toEqual(["lark", "vega"]);
     expect(linkedFrom(rows, "notes", null)).toEqual(["orion"]);
     expect(linkedFrom(rows, "site", "acme/site")).toEqual([]);
   });
@@ -478,15 +478,15 @@ describe("Copy to… (Skills hub H8)", () => {
   it("says who gets what, for which CLIs, and when (R18.4)", () => {
     const facts = { skill: "deploy-notes", claude: true, codex: false, cardTitle: "Skill: copy deploy-notes from astra" };
     expect(copySentence(facts, [])).toBe("Pick the workspaces that get it.");
-    expect(copySentence(facts, [{ name: "lyra", repo: "acme/lyra" }])).toBe(
-      "lyra gets deploy-notes for Claude once card “Skill: copy deploy-notes from astra” ships. Everyone who opens acme/lyra gets it from then on; sessions already open keep what they have.",
+    expect(copySentence(facts, [{ name: "lark", repo: "acme/lark" }])).toBe(
+      "lark gets deploy-notes for Claude once card “Skill: copy deploy-notes from astra” ships. Everyone who opens acme/lark gets it from then on; sessions already open keep what they have.",
     );
-    expect(copySentence(facts, [{ name: "lyra", repo: null }])).toContain("Everyone who opens lyra's repository");
+    expect(copySentence(facts, [{ name: "lark", repo: null }])).toContain("Everyone who opens lark's repository");
     expect(copySentence({ ...facts, codex: true }, [{ name: "a", repo: null }, { name: "b", repo: null }, { name: "c", repo: null }])).toBe(
       "a, b and c each get a card “Skill: copy deploy-notes from astra”. Once a card ships, everyone who opens that repository gets deploy-notes for Claude and Codex. Sessions already open keep what they have; new ones get it.",
     );
     expect(targetNote({ kind: "sameContent" }, "deploy-notes", "astra")).toBe("Has the same deploy-notes, not linked. Its card only links it to astra.");
-    expect(targetNote({ kind: "refused", why: "lyra already has it, linked to astra." }, "x", "astra")).toBe("lyra already has it, linked to astra.");
+    expect(targetNote({ kind: "refused", why: "lark already has it, linked to astra." }, "x", "astra")).toBe("lark already has it, linked to astra.");
     // Mac re-walk: a local link's line says so, as the Library does.
     const localRow = row("repository:orion:deploy-notes");
     expect(rowNotes(localRow, false)[0]).toMatch(/^Linked on this (Mac|PC) to notes · up to date$/);
@@ -497,12 +497,12 @@ describe("Copy to… (Skills hub H8)", () => {
     const sorted = sortTargets([
       { name: "zeta", target: { kind: "refused", why: "x" } },
       { name: "Vega", target: { kind: "replace" } },
-      { name: "lyra", target: { kind: "ready" } },
+      { name: "lark", target: { kind: "ready" } },
       { name: "alpha", target: { kind: "refused", why: "x" } },
       { name: "Astra", target: { kind: "ready" } },
       { name: "notes", target: { kind: "linkHere" } },
     ] as const);
-    expect(sorted.map((t) => t.name)).toEqual(["Astra", "lyra", "notes", "Vega", "alpha", "zeta"]);
+    expect(sorted.map((t) => t.name)).toEqual(["Astra", "lark", "notes", "Vega", "alpha", "zeta"]);
     // Challenger: a local link to copies already there needs no card.
     expect(targetNote({ kind: "linkHere" }, "scratch", "notes")).toMatch(/^Has the same scratch, not linked\. It is linked to notes on this (Mac|PC) at once: no card needed\.$/);
   });

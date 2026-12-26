@@ -241,12 +241,12 @@ function base(overrides: Partial<WorktreeBase> = {}): WorktreeBase {
     changedPaths: [],
     ...over,
   });
-  // The owner's LYRA folder: on main since 16 Sep, cards on staging, no
+  // The owner's LARK folder: on main since 16 Sep, cards on staging, no
   // local staging — never "behind", it says what the folder is.
-  const lyra: LocalBranchReport = { branch: "staging", outcome: { kind: "noLocalBranch" }, folder: facts() };
-  const ask = projectFolderAsk(lyra);
+  const lark: LocalBranchReport = { branch: "staging", outcome: { kind: "noLocalBranch" }, folder: facts() };
+  const ask = projectFolderAsk(lark);
   assert.deepEqual(ask, { target: "staging", folderBranch: "main", onTarget: false, newer: 695, changed: 0, headAt: SEP16 });
-  const toast = localBranchSyncToast(lyra);
+  const toast = localBranchSyncToast(lark);
   assert.equal(toast?.kind, "info");
   assert.match(toast?.title ?? "", /^Your project folder is from \d+ Sep( 2026)?$/);
   assert.equal(
@@ -255,18 +255,18 @@ function base(overrides: Partial<WorktreeBase> = {}): WorktreeBase {
   );
   assert.ok(!/behind/.test(toast?.title ?? ""), "never the behind warning for another branch");
   // Details: branches, commits here and on GitHub, the counts.
-  const details = folderDetails(lyra) ?? "";
+  const details = folderDetails(lark) ?? "";
   assert.ok(details.includes("Project folder: main at 0123456, last commit 16 Sep 2026"), details);
   assert.ok(details.includes("staging on GitHub: fedcba9"), details);
   assert.ok(details.includes("staging on this Mac: not here"), details);
   assert.ok(details.includes("GitHub's staging has 695 commits the folder doesn't; the folder has 0 commits it doesn't."), details);
   assert.equal(toast?.details, details);
   // One state per target and folder branch: a new count is the same state.
-  const later: LocalBranchReport = { ...lyra, folder: facts({ newer: 700 }) };
-  assert.equal(localBranchStateKey(later), localBranchStateKey(lyra));
-  assert.notEqual(localBranchStateKey(lyra), null);
+  const later: LocalBranchReport = { ...lark, folder: facts({ newer: 700 }) };
+  assert.equal(localBranchStateKey(later), localBranchStateKey(lark));
+  assert.notEqual(localBranchStateKey(lark), null);
   // Said once on a Sync nobody pressed.
-  const first = localBranchNoticeSay(lyra, null, false);
+  const first = localBranchNoticeSay(lark, null, false);
   assert.equal(first.say, true);
   assert.equal(localBranchNoticeSay(later, first.remember ?? null, false).say, false);
 

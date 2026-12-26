@@ -708,8 +708,8 @@ assert.equal(cardActionError("Ship it", "denied").title, "Ship it didn't go thro
 // with the way on; git's and gh's text stays under Details.
 {
   const PUSH_403 =
-    "couldn't push the branch to the remote: git push origin card/x failed: remote: Permission to o/lyra.git denied to bob.\n" +
-    "fatal: unable to access 'https://github.com/o/lyra.git/': The requested URL returned error: 403";
+    "couldn't push the branch to the remote: git push origin card/x failed: remote: Permission to o/lark.git denied to bob.\n" +
+    "fatal: unable to access 'https://github.com/o/lark.git/': The requested URL returned error: 403";
   const signIn = cardActionError("Ship it", PUSH_403, { retry: true, github: true });
   assert.equal(signIn.title, "Ship it didn't go through.");
   assert.equal(signIn.happened, plainCause(PUSH_403));
@@ -759,22 +759,22 @@ assert.equal(cardActionError("Ship it", "denied").title, "Ship it didn't go thro
 // 1.171.0 B3 (DL-27): a protected branch, a rule or a branch that moved on
 // offers Open on GitHub beside Dismiss — the rules page, or the branch.
 {
-  const page = { repo: "o/lyra", branch: "plyloft/card-1-x" };
+  const page = { repo: "o/lark", branch: "plyloft/card-1-x" };
   const prot = cardActionError("Ship it", "remote: error: GH006: Protected branch update failed", { github: true, githubPage: page });
   assert.deepEqual(prot.actions.map((a) => [a.id, a.label, a.url]), [
-    ["open-github", "Open on GitHub", "https://github.com/o/lyra/branches"],
+    ["open-github", "Open on GitHub", "https://github.com/o/lark/branches"],
     ["dismiss", "Dismiss", undefined],
   ]);
   const rules = cardActionError("Ship it", "remote: error: GH013: Repository rule violations found for refs/heads/x.", {
     github: true,
     githubPage: page,
   });
-  assert.equal(rules.actions[0].url, "https://github.com/o/lyra/rules");
+  assert.equal(rules.actions[0].url, "https://github.com/o/lark/rules");
   const moved = cardActionError("Ship it", " ! [rejected] x -> x (fetch first)", { github: true, githubPage: page });
-  assert.equal(moved.actions[0].url, "https://github.com/o/lyra/tree/plyloft/card-1-x");
+  assert.equal(moved.actions[0].url, "https://github.com/o/lark/tree/plyloft/card-1-x");
   assert.equal(
-    cardActionError("Ship it", " ! [rejected] x -> x (fetch first)", { github: true, githubPage: { repo: "o/lyra" } }).actions[0].url,
-    "https://github.com/o/lyra/branches",
+    cardActionError("Ship it", " ! [rejected] x -> x (fetch first)", { github: true, githubPage: { repo: "o/lark" } }).actions[0].url,
+    "https://github.com/o/lark/branches",
   );
   // No repository to name: Dismiss alone, as before. A sign-in keeps its own.
   assert.deepEqual(
@@ -785,7 +785,7 @@ assert.equal(cardActionError("Ship it", "denied").title, "Ship it didn't go thro
     cardActionError("Ship it", "HTTP 401: Bad credentials", { github: true, githubPage: page }).actions.map((a) => a.id),
     [GITHUB_SIGN_IN_ACTION.id, "dismiss"],
   );
-  assert.equal(githubRefusalPage("large-file", "o/lyra"), null);
+  assert.equal(githubRefusalPage("large-file", "o/lark"), null);
   assert.equal(githubRefusalPage("protected", "not a slug"), null);
 }
 // 1.171.0 B3 (errors mid-flow): the push reached GitHub, the pull request
@@ -839,7 +839,7 @@ assert.equal(cardActionError("Ship it", "denied").title, "Ship it didn't go thro
   assert.deepEqual(merge.actions.map((a) => a.id), [GITHUB_SIGN_IN_ACTION.id, "dismiss"]);
   // Text that names GitHub is GitHub's whatever the press.
   assert.equal(
-    cardActionError("Start build", "fatal: Authentication failed for 'https://github.com/o/lyra.git/'").happened,
+    cardActionError("Start build", "fatal: Authentication failed for 'https://github.com/o/lark.git/'").happened,
     "GitHub didn't accept the sign-in.",
   );
   // GH013's push protection: a secret, not a protected branch.

@@ -145,7 +145,7 @@ export interface SecondCardFacts {
 /** TU-7: the active workspace, as the optional chapters read it — they
  *  follow where the person is, not the tour card (`followsActive`). */
 export interface HereFacts {
-  /** Its name, for K3's *Try it in lyra*. */
+  /** Its name, for K3's *Try it in lark*. */
   workspaceName: string | null;
   /** Its tiles, by kind (T1). */
   tiles: Readonly<Record<string, number>>;

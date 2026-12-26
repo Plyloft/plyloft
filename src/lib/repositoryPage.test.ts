@@ -134,7 +134,7 @@ const base: Values = {
   cachePaths: null,
   selfCheck: true,
   reviewChecklist: null,
-  name: "LYRA - Jun 2025",
+  name: "LARK - Web 2025",
   accentColor: null,
 };
 
@@ -407,12 +407,12 @@ it("the commit message is the one the channel writes", () => {
 });
 
 it("General's own fields are numbered on their own page", () => {
-  const list = changes(GENERAL_FIELDS, base, { name: "LYRA" });
+  const list = changes(GENERAL_FIELDS, base, { name: "LARK" });
   eq(
     list.map((c) => [c.n, c.label, c.fromText, c.toText]),
-    [[1, "Name", "LYRA - Jun 2025", "LYRA"]],
+    [[1, "Name", "LARK - Web 2025", "LARK"]],
   );
-  eq(commitMessage(list), ["chore(config): “Name” — LYRA - Jun 2025 → LYRA"]);
+  eq(commitMessage(list), ["chore(config): “Name” — LARK - Web 2025 → LARK"]);
   // R8 Challenger minor: a subject past 100 characters is cut, every line
   // follows in full (`commit_message::config_message`).
   const long = commitMessage([{ key: "name", from: "a", to: "b ".repeat(60) } as never]);
@@ -466,9 +466,9 @@ it("leaving asks once, and says a draft reaches nobody", () => {
 it("the save is the definition it opened on plus every change", () => {
   const definition: WorkspaceDefinition = {
     schemaVersion: 1,
-    name: "LYRA - Jun 2025",
+    name: "LARK - Web 2025",
     board: "githubIssues",
-    githubOwnerRepo: "MatteoB-adv/lyra-jun-2025",
+    githubOwnerRepo: "MatteoB-adv/lark-web-2025",
     integrationBranch: "staging",
     versionFiles: files,
   };
@@ -477,8 +477,8 @@ it("the save is the definition it opened on plus every change", () => {
     sharedBuildCache: false,
     installScript: null,
   });
-  eq(payload.name, "LYRA - Jun 2025", "untouched fields travel as they were");
-  eq(payload.githubOwnerRepo, "MatteoB-adv/lyra-jun-2025");
+  eq(payload.name, "LARK - Web 2025", "untouched fields travel as they were");
+  eq(payload.githubOwnerRepo, "MatteoB-adv/lark-web-2025");
   eq(payload.verifyPipeline, [{ kind: "script", path: "scripts/verify.sh" }]);
   eq(payload.sharedBuildCache, false);
   eq("installScript" in payload, false, "touched and put back is not a change");
@@ -611,7 +611,7 @@ it("a first build setting says what else it takes with it", () => {
   eq(note?.includes("Shared build cache"), false, "what is being published is not 'the rest'");
   eq(firstSharedProjectNote(true, base, list), null, "it already shares them");
   eq(
-    firstSharedProjectNote(false, base, changes(GENERAL_FIELDS, base, { name: "LYRA" })),
+    firstSharedProjectNote(false, base, changes(GENERAL_FIELDS, base, { name: "LARK" })),
     null,
     "a general field brings no project part",
   );
@@ -794,7 +794,7 @@ it("the shared status names the branch, the author and the age", () => {
       author: "MatteoB-adv",
       changedAt: now - 12 * 3600,
       readOnly: false,
-      repository: "MatteoB-adv/lyra-jun-2025",
+      repository: "MatteoB-adv/lark-web-2025",
       offline: false,
       local: false,
     },
@@ -813,7 +813,7 @@ it("read-only says who to ask; offline says Plyloft can't reach it", () => {
       author: "MatteoB-adv",
       changedAt: null,
       readOnly: true,
-      repository: "MatteoB-adv/lyra-jun-2025",
+      repository: "MatteoB-adv/lark-web-2025",
       offline: false,
       local: false,
     },
@@ -824,7 +824,7 @@ it("read-only says who to ask; offline says Plyloft can't reach it", () => {
   if (ro.kind !== "readOnly") throw new Error("not read-only");
   eq(
     ro.text,
-    "You can read this page. Changing it needs write access to MatteoB-adv/lyra-jun-2025. Ask MatteoB-adv.",
+    "You can read this page. Changing it needs write access to MatteoB-adv/lark-web-2025. Ask MatteoB-adv.",
   );
   const off = statusLine(
     {
@@ -1054,9 +1054,9 @@ it("a page with a draft holds the move until it answers", () => {
 const view = (over: Record<string, unknown> = {}): DefinitionViewLike => {
   const definition: WorkspaceDefinition = {
     schemaVersion: 1,
-    name: "LYRA - Jun 2025",
+    name: "LARK - Web 2025",
     board: "githubIssues",
-    githubOwnerRepo: "MatteoB-adv/lyra-jun-2025",
+    githubOwnerRepo: "MatteoB-adv/lark-web-2025",
     integrationBranch: "staging",
     versionFiles: files,
     ...((over.definition as object) ?? {}),
@@ -1092,10 +1092,10 @@ const config: ProjectConfigLike = {
 };
 
 const workspace: WorkspaceLike = {
-  name: "LYRA - Jun 2025",
+  name: "LARK - Web 2025",
   accentColor: null,
   kanbanSyncMode: "githubIssues",
-  githubOwnerRepo: "MatteoB-adv/lyra-jun-2025",
+  githubOwnerRepo: "MatteoB-adv/lark-web-2025",
 };
 
 it("Try it: a start command queued alone still shows the band", () => {
@@ -1234,7 +1234,7 @@ it("the Board reads the backing this Mac applied, not the one asked for", () => 
     workspace: { ...workspace, kanbanSyncMode: "local" },
   });
   eq(held.board, "local");
-  eq(held.repository, "MatteoB-adv/lyra-jun-2025", "the definition still lives there");
+  eq(held.repository, "MatteoB-adv/lark-web-2025", "the definition still lives there");
   eq(
     deriveRepository({ view: view(), config: null, review: null, workspace }).board,
     "githubIssues",
@@ -1248,7 +1248,7 @@ it("a definition with no build settings shows this Mac's, and its own name", () 
     schemaVersion: 1,
     name: "Shared name",
     board: "githubIssues",
-    githubOwnerRepo: "MatteoB-adv/lyra-jun-2025",
+    githubOwnerRepo: "MatteoB-adv/lark-web-2025",
   };
   const derived = deriveRepository({
     view: view({ definition: general, effective: general, cache: { ...view().cache, definition: general } }),
@@ -1445,7 +1445,7 @@ it("F7: a setup command this Mac hasn't allowed says it waits for Allow and run"
 
 const AREAS = [
   { id: "app", name: "App", path: "" },
-  { id: "site", name: "Site", path: "lyrappc-astro", targetBranch: "main" },
+  { id: "site", name: "Site", path: "lark-astro", targetBranch: "main" },
 ];
 
 it("areas are a field of their own, on no Build or General page", () => {
@@ -1460,18 +1460,18 @@ it("areas read in words: count, names and folders, what saving does", () => {
   eq(valueText("areas", AREAS), "2 areas");
   eq(valueText("areas", AREAS.slice(1)), "1 area");
   eq(valueText("areas", null), "None");
-  eq(detailText("areas", AREAS), "App (the whole repository) · Site (lyrappc-astro/)");
+  eq(detailText("areas", AREAS), "App (the whole repository) · Site (lark-astro/)");
   // G2 walk: a change inside an area says that area's field, both sides.
   const withSite = (patch: Record<string, unknown>) => AREAS.map((x) => (x.id === "site" ? { ...x, ...patch } : x));
-  eq(areasChangeDetail(AREAS, withSite({ lookAt: "https://www.lyrappc.com" })), {
+  eq(areasChangeDetail(AREAS, withSite({ lookAt: "https://www.lark.example" })), {
     fromDetail: "Site — Where to look at it: nothing",
-    toDetail: "Site — Where to look at it: https://www.lyrappc.com",
+    toDetail: "Site — Where to look at it: https://www.lark.example",
   });
   eq(areasChangeDetail(AREAS, withSite({ targetBranch: "staging" }))?.toDetail, "Site — Cards go to: staging");
-  eq(areasChangeDetail(AREAS, AREAS.slice(0, 1)), { fromDetail: "Site (lyrappc-astro/)", toDetail: "Site: no longer an area" });
-  eq(areasChangeDetail(AREAS.slice(0, 1), AREAS), { fromDetail: "Site: not an area yet", toDetail: "Site (lyrappc-astro/), added" });
+  eq(areasChangeDetail(AREAS, AREAS.slice(0, 1)), { fromDetail: "Site (lark-astro/)", toDetail: "Site: no longer an area" });
+  eq(areasChangeDetail(AREAS.slice(0, 1), AREAS), { fromDetail: "Site: not an area yet", toDetail: "Site (lark-astro/), added" });
   eq(areasChangeDetail([], []), null);
-  const change = changes(["areas"], { areas: AREAS } as never, { areas: withSite({ lookAt: "https://www.lyrappc.com" }) } as never)[0];
+  const change = changes(["areas"], { areas: AREAS } as never, { areas: withSite({ lookAt: "https://www.lark.example" }) } as never)[0];
   eq(change.fromDetail === change.toDetail, false, "the leaving question never shows the same text twice");
   eq(restingHint("areas", AREAS), "Parts of this repository that ship on their own — App and Site.");
   eq(restingHint("areas", []), "None — the whole repository ships as one.");
@@ -1609,7 +1609,7 @@ console.log(`repositoryPage.test.ts: ${passed} passed`);
   eq((publishBar([], "staging", pending({})) as { sentence: string }).sentence, "Waiting to publish to staging");
   eq((publishBar([], "staging", pending({ trouble: { kind: "other" } })) as { sentence: string }).sentence, "Waiting to publish to staging");
   // The status line under the title.
-  const line = { branch: "staging", author: null, changedAt: null, readOnly: false, repository: "mbadv/lyra", offline: false, local: false };
+  const line = { branch: "staging", author: null, changedAt: null, readOnly: false, repository: "mbadv/lark", offline: false, local: false };
   eq(statusLine({ ...line, trouble: { kind: "gitSignIn" } }, 1), { state: "empty", kind: "offline", branch: "staging", tail: ". Git couldn't sign in to GitHub, so Plyloft can't write it right now." });
   eq((statusLine({ ...line, trouble: { kind: "ghSignedOut" } }, 1) as { tail: string }).tail, ". GitHub isn't signed in on this Mac, so Plyloft can't write it right now.");
   eq((statusLine({ ...line, trouble: { kind: "sso", org: "mbadv" } }, 1) as { tail: string }).tail, ". “mbadv” needs you to authorize single sign-on, so Plyloft can't write it right now.");
@@ -1671,16 +1671,16 @@ console.log(`repositoryPage.test.ts: ${passed} passed`);
   eq(publishTargetOfDraft({ integrationBranch: "release" }, "staging", { ...queued, queued: [] }), "staging");
   eq(publishTargetOfDraft({ sharedBuildCache: false }, "staging", gone), "staging");
   // A member who can't write: the bar, the row hint, the sheet and the toast.
-  eq(publishBar([], "staging", { ...queued, cantWrite: { labels: ["Checks before shipping", "Cards go to"], repository: "mbadv/lyra", author: "example-teammate" } }), {
+  eq(publishBar([], "staging", { ...queued, cantWrite: { labels: ["Checks before shipping", "Cards go to"], repository: "mbadv/lark", author: "example-teammate" } }), {
     kind: "cantWrite",
-    sentence: "Not published — you can't write to mbadv/lyra",
+    sentence: "Not published — you can't write to mbadv/lark",
     detail: "2 changes are kept here and work on this Mac only: Checks before shipping and Cards go to. Your team has other values. Ask example-teammate for write access to publish them, or use the team's values.",
   });
-  const mark = rowMark("integrationBranch", base, {}, { fields: { integrationBranch: "release" }, pullRequests: {}, repository: base, cantWrite: "mbadv/lyra" }, SHIPPING_ORDER);
-  eq(markHint(mark, "integrationBranch"), "Changed here, not published — you can't write to mbadv/lyra. The team has staging.");
-  const sheet = teamValuesSheet(["integrationBranch"], { ...base, integrationBranch: "release" }, base, "mbadv/lyra");
+  const mark = rowMark("integrationBranch", base, {}, { fields: { integrationBranch: "release" }, pullRequests: {}, repository: base, cantWrite: "mbadv/lark" }, SHIPPING_ORDER);
+  eq(markHint(mark, "integrationBranch"), "Changed here, not published — you can't write to mbadv/lark. The team has staging.");
+  const sheet = teamValuesSheet(["integrationBranch"], { ...base, integrationBranch: "release" }, base, "mbadv/lark");
   eq(sheet.title, "Use the team's values on this Mac?");
-  eq(sheet.body, "Your 1 change can't be published without write access to mbadv/lyra. Using the team's values drops it from this Mac.");
+  eq(sheet.body, "Your 1 change can't be published without write access to mbadv/lark. Using the team's values drops it from this Mac.");
   eq(sheet.items, ["Cards go to — release on this Mac · staging for the team"]);
   eq([sheet.cancelLabel, sheet.confirmLabel, sheet.focusCancel], ["Not now", "Use the team's values", true]);
   eq(teamValuesToast(["Cards go to"]), { title: "This Mac uses the team's values", body: "Your change to “Cards go to” was dropped." });
@@ -1700,11 +1700,11 @@ console.log(`repositoryPage.test.ts: ${passed} passed`);
 // ── C4 round 2: what was left of an unneeded creation pull request ──
 {
   const base = { queued: [], creating: false, pullRequest: null, offline: false, lastError: null };
-  eq(publishBar([], "staging", { ...base, sharedFirstLeft: { number: 215, url: "https://github.com/old/lyra/pull/215", who: "example-teammate", outcome: "notOurs" } }), {
+  eq(publishBar([], "staging", { ...base, sharedFirstLeft: { number: 215, url: "https://github.com/old/lark/pull/215", who: "example-teammate", outcome: "notOurs" } }), {
     kind: "openUrl",
     sentence: "Pull request #215 is no longer followed",
     detail: "example-teammate shared this project's setup first, and this Mac follows it. Pull request #215, which Plyloft had opened from this Mac, isn't in this repository as Plyloft left it.",
-    url: "https://github.com/old/lyra/pull/215",
+    url: "https://github.com/old/lark/pull/215",
   });
   eq((publishBar([], "staging", { ...base, sharedFirstLeft: { number: 215, url: "u", who: null, outcome: "refused" } }) as { sentence: string }).sentence,
     "Pull request #215 is still open, and isn't needed");

@@ -251,7 +251,7 @@ describe("Get help (§3.3, D23)", () => {
     const report = sheet.querySelector("[data-ply-tutorial-report]")!.textContent!;
     expect(report).toContain("Plyloft tutorial report");
     expect(report).toContain("Where the tour is:");
-    for (const secret of ["Lyra", "secret card", BOARD_WS, "/Users/"]) expect(report).not.toContain(secret);
+    for (const secret of ["Lark", "secret card", BOARD_WS, "/Users/"]) expect(report).not.toContain(secret);
     await user.click(within(sheet).getByRole("button", { name: "Copy the report" }));
     expect(writeText).toHaveBeenCalledWith(report);
     await user.click(within(sheet).getByRole("button", { name: "Email support" }));
@@ -293,7 +293,7 @@ describe("Settings › Diagnostics › Copy tutorial report (§13)", () => {
     const text = writeText.mock.calls[0][0] as string;
     expect(text).toContain("Plyloft tutorial report");
     expect(text).not.toContain(BOARD_WS);
-    expect(text).not.toContain("Lyra");
+    expect(text).not.toContain("Lark");
   });
 });
 

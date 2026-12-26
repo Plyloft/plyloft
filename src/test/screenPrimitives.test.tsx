@@ -26,13 +26,13 @@ describe("ScreenHeader", () => {
     const toWs = vi.fn();
     const r = renderUi(
       <ScreenHeader
-        crumbs={[{ label: "Lyra", onClick: toWs }, { label: "Board" }]}
+        crumbs={[{ label: "Lark", onClick: toWs }, { label: "Board" }]}
         title="Board"
         actions={<button type="button">New card</button>}
       />,
     );
     const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
-    await r.user.click(within(nav).getByRole("button", { name: "Lyra" }));
+    await r.user.click(within(nav).getByRole("button", { name: "Lark" }));
     expect(toWs).toHaveBeenCalledOnce();
     expect(within(nav).queryByRole("button", { name: "Board" })).toBeNull();
     expect(within(nav).getByText("Board").getAttribute("aria-current")).toBe("page");
@@ -44,7 +44,7 @@ describe("ScreenHeader", () => {
   it("links a parent last crumb", async () => {
     const back = vi.fn();
     const r = renderUi(
-      <ScreenHeader crumbs={[{ label: "Lyra" }, { label: "Terminals", onClick: back, parent: true }]} title="Copies" />,
+      <ScreenHeader crumbs={[{ label: "Lark" }, { label: "Terminals", onClick: back, parent: true }]} title="Copies" />,
     );
     const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
     await r.user.click(within(nav).getByRole("button", { name: "Terminals" }));
@@ -106,7 +106,7 @@ describe("Popover", () => {
         label="Workspaces"
         open={open}
         onClose={() => setOpen(false)}
-        trigger={<button type="button" onClick={() => setOpen((o) => !o)}>Lyra</button>}
+        trigger={<button type="button" onClick={() => setOpen((o) => !o)}>Lark</button>}
       >
         <p>atelier</p>
       </Popover>
@@ -114,7 +114,7 @@ describe("Popover", () => {
   }
   it("opens under its trigger and closes on Escape", async () => {
     const r = renderUi(<Harness />);
-    await r.user.click(screen.getByRole("button", { name: "Lyra" }));
+    await r.user.click(screen.getByRole("button", { name: "Lark" }));
     expect(screen.getByRole("dialog", { name: "Workspaces" })).toBeTruthy();
     await r.user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Workspaces" })).toBeNull();

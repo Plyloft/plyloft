@@ -116,7 +116,7 @@ fn world() -> World {
     TEST_REPO.with(|r| *r.borrow_mut() = Some("o/r".into()));
     let config = tempfile::tempdir().unwrap();
     let workspaces = WorkspaceStore::new(config.path().to_path_buf()).unwrap();
-    let ws = workspaces.create("Lyra".into(), repos.clone.to_string_lossy().into_owned()).unwrap().id;
+    let ws = workspaces.create("Lark".into(), repos.clone.to_string_lossy().into_owned()).unwrap().id;
     let app = mock_builder()
         .manage(workspaces)
         .manage(KanbanStore::new(config.path().to_path_buf()).unwrap())

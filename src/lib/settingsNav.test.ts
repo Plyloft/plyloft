@@ -113,10 +113,10 @@ for (const g of SETTINGS_NAV) {
     assert.equal(e.scope === "repository", PROJECT_PAGES.includes(e.id), `${e.id} edits the project or not`);
   }
 }
-assert.equal(scopeLabelOf("shipping", "lyra").name, "Cards · lyra");
-assert.equal(scopeLabelOf("general", "lyra").name, "Project · lyra");
-assert.equal(scopeLabelOf("claude-codex", "lyra").name, "Cards", "AI and models is this Mac's, not the project's");
-assert.equal(scopeLabelOf("notifications", "lyra").name, "Look and feel");
+assert.equal(scopeLabelOf("shipping", "lark").name, "Cards · lark");
+assert.equal(scopeLabelOf("general", "lark").name, "Project · lark");
+assert.equal(scopeLabelOf("claude-codex", "lark").name, "Cards", "AI and models is this Mac's, not the project's");
+assert.equal(scopeLabelOf("notifications", "lark").name, "Look and feel");
 const router = readFileSync(new URL("../components/SettingsApp.tsx", import.meta.url), "utf8");
 assert.match(router, /const placed = scopeLabelOf\(entry, activeName\);/, "every page says its group");
 assert.match(router, /<ScopeLabelProvider value=\{placed\}>/);

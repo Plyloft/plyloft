@@ -27,9 +27,9 @@ const LICENCE: LicenseInfo = {
 };
 
 const status = (action: AdoptionStatus["action"]): AdoptionStatus => ({
-  githubRepo: "o/lyra",
+  githubRepo: "o/lark",
   hasDefinition: true,
-  boardRepo: "o/lyra",
+  boardRepo: "o/lark",
   action,
 });
 
@@ -79,7 +79,7 @@ describe("The board offer while teams are free (OB-8)", () => {
     expect(
       await screen.findByRole("region", { name: "Move this board to GitHub Issues?" }),
     ).toBeTruthy();
-    expect(screen.getByText(/2 local cards become issues in o\/lyra/)).toBeTruthy();
+    expect(screen.getByText(/2 local cards become issues in o\/lark/)).toBeTruthy();
     await act(async () => {});
     expect(tauri().callsOf("workspace_set_kanban_sync_mode")).toHaveLength(0);
     expect(tauri().callsOf("kanban_github_push_local")).toHaveLength(0);
@@ -94,7 +94,7 @@ describe("The board offer while teams are free (OB-8)", () => {
     );
     expect(tauri().callsOf("workspace_set_kanban_sync_mode")[0].args).toMatchObject({
       mode: "githubIssues",
-      repo: "o/lyra",
+      repo: "o/lark",
     });
     await waitFor(() => expect(tauri().callsOf("kanban_github_push_local")).toHaveLength(1));
   });
@@ -158,7 +158,7 @@ describe("Only local cards waiting, and a board kept on this Mac (OB-8 review 2)
     expect(
       await screen.findByRole("region", { name: "Move this PC's local cards to GitHub Issues?" }),
     ).toBeTruthy();
-    expect(screen.getByText(/This PC's 2 local cards become issues in o\/lyra/)).toBeTruthy();
+    expect(screen.getByText(/This PC's 2 local cards become issues in o\/lark/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Keep them on this PC" })).toBeTruthy();
   });
 
@@ -168,7 +168,7 @@ describe("Only local cards waiting, and a board kept on this Mac (OB-8 review 2)
     setTeamAllowed(true);
     useWorkspaces.setState({
       workspaces: [
-        { id: "ws-kept", name: "lyra", cwd: "/repo/lyra", kanbanSyncMode: "local" } as Workspace,
+        { id: "ws-kept", name: "lark", cwd: "/repo/lark", kanbanSyncMode: "local" } as Workspace,
       ],
       activeId: "ws-kept",
     } as never);
@@ -186,7 +186,7 @@ describe("Only local cards waiting, and a board kept on this Mac (OB-8 review 2)
     expect(tauri().callsOf("workspace_adoption_board_choice")[0].args.moved).toBe(true);
     expect(tauri().callsOf("workspace_set_kanban_sync_mode")[0].args).toMatchObject({
       mode: "githubIssues",
-      repo: "o/lyra",
+      repo: "o/lark",
     });
   });
 
@@ -199,7 +199,7 @@ describe("Only local cards waiting, and a board kept on this Mac (OB-8 review 2)
     setTeamAllowed(true);
     useWorkspaces.setState({
       workspaces: [
-        { id: "ws-repo-local", name: "lyra", cwd: "/repo/lyra", kanbanSyncMode: "local" } as Workspace,
+        { id: "ws-repo-local", name: "lark", cwd: "/repo/lark", kanbanSyncMode: "local" } as Workspace,
       ],
       activeId: "ws-repo-local",
     } as never);
@@ -256,7 +256,7 @@ describe("Only local cards waiting, and a board kept on this Mac (OB-8 review 2)
       expect(tauri().callsOf("workspace_set_kanban_sync_mode")).toHaveLength(1);
       expect(tauri().callsOf("workspace_set_kanban_sync_mode")[0].args).toMatchObject({
         mode: "githubIssues",
-        repo: "o/lyra",
+        repo: "o/lark",
       });
       expect(tauri().callsOf("workspace_definition_publish")).toHaveLength(0);
     });
@@ -268,7 +268,7 @@ describe("Only local cards waiting, and a board kept on this Mac (OB-8 review 2)
     setTeamAllowed(true);
     useWorkspaces.setState({
       workspaces: [
-        { id: "ws-cards", name: "lyra", cwd: "/repo/lyra", kanbanSyncMode: "githubIssues" } as Workspace,
+        { id: "ws-cards", name: "lark", cwd: "/repo/lark", kanbanSyncMode: "githubIssues" } as Workspace,
       ],
       activeId: "ws-cards",
     } as never);

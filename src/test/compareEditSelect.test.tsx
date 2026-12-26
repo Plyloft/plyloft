@@ -21,7 +21,7 @@ afterEach(() => {
 });
 
 const WS = "w-cmp-edit";
-const ws: Workspace = { id: WS, name: "Lyra", cwd: "/tmp/lyra", createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null };
+const ws: Workspace = { id: WS, name: "Lark", cwd: "/tmp/lark", createdAt: 1, lastOpenedAt: 1, openFiles: [], activeFile: null };
 
 function mkTile(kind: "claude" | "codex"): Tile {
   const t = kind === "claude" ? useTiles.getState().addClaudeTile(WS, ws.cwd) : useTiles.getState().addCodexTile(WS, ws.cwd);

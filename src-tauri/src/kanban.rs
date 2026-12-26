@@ -408,7 +408,7 @@ pub enum ShipStatus {
 /// - `Local` (v1.9.0): commit + tag, overwrites /Applications only.
 /// - `PushOnly` (v1.13.4): commit + tag + push branch + push tag.
 ///   Suits deploy-via-push targets like Railway watching a remote
-///   branch (LYRA's `staging`). No `skip_verify` guard — caller
+///   branch (LARK's `staging`). No `skip_verify` guard — caller
 ///   accepts the trade-off; Railway-style deploys aren't strictly
 ///   public the way a GitHub release is.
 /// - `Github` (v1.9.0, Phase F target): commit + tag + push + the

@@ -58,7 +58,7 @@ describe("the Board tile and a claim (T2)", () => {
           boardCard("gh-issue-41", { title: "Theirs", notes: "x", ghIssueNumber: 41, ghAssignees: ["owner"] }),
           boardCard("gh-issue-42", { title: "Mine", notes: "x", ghIssueNumber: 42, ghAssignees: ["member"] }),
         ],
-        { kanbanSyncMode: "githubIssues", githubOwnerRepo: "o/lyra" } as never,
+        { kanbanSyncMode: "githubIssues", githubOwnerRepo: "o/lark" } as never,
       );
     });
     setTeamAllowed(true);
@@ -100,7 +100,7 @@ describe("the Board tile and a claim (T2)", () => {
       useIdentity.setState({ githubLogin: "member", githubLoginAt: Date.now() });
       seedBoard(
         cards,
-        { kanbanSyncMode: "githubIssues", githubOwnerRepo: "o/lyra" } as never,
+        { kanbanSyncMode: "githubIssues", githubOwnerRepo: "o/lark" } as never,
       );
     });
     setTeamAllowed(true);
@@ -134,7 +134,7 @@ describe("the Board tile and a claim (T2)", () => {
     const card = boardCard("gh-issue-50", { title: "Move me", notes: "x", ghIssueNumber: 50 });
     act(() => {
       useIdentity.setState({ githubLogin: "member", githubLoginAt: Date.now() });
-      seedBoard([card], { kanbanSyncMode: "githubIssues", githubOwnerRepo: "o/lyra" } as never);
+      seedBoard([card], { kanbanSyncMode: "githubIssues", githubOwnerRepo: "o/lark" } as never);
     });
     setTeamAllowed(true);
     tauri().allowUnhandled();

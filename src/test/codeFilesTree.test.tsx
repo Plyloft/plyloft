@@ -219,10 +219,10 @@ describe("the Code tree", () => {
   });
 });
 
-const lyra: Workspace = {
+const lark: Workspace = {
   id: "l",
-  name: "Lyra",
-  cwd: "/Users/someone/code/lyra",
+  name: "Lark",
+  cwd: "/Users/someone/code/lark",
   createdAt: 1,
   lastOpenedAt: 1,
   openFiles: [],
@@ -234,22 +234,22 @@ describe("Go to file's index (E2)", () => {
     tauri().allowUnhandled();
     let paths = ["src/App.tsx"];
     tauri().fixture("fs_list_files_recursive", () => ({ paths, truncated: false }));
-    act(() => useWorkspaces.setState({ workspaces: [lyra], activeId: "l" }));
+    act(() => useWorkspaces.setState({ workspaces: [lark], activeId: "l" }));
     renderUi(<CommandPalette activeWorkspaceId="l" claudeAvailable onOpenInstalledSelfCheck={() => {}} />);
     act(() => useUi.getState().openPalette("files"));
     await nextFrame();
     await waitFor(() => expect(screen.getByText("App.tsx")).toBeTruthy());
-    expect(tauri().callsOf("fs_list_files_recursive")[0].args).toEqual({ cwd: lyra.cwd, includeHidden: false });
+    expect(tauri().callsOf("fs_list_files_recursive")[0].args).toEqual({ cwd: lark.cwd, includeHidden: false });
 
     // Challenger L2: a save's own temp file is not news for the index.
     act(() =>
-      tauri().emit("fs://changed", { workspaceId: "l", path: `${lyra.cwd}/src/App.tsx.atelier-tmp`, kind: "created" }),
+      tauri().emit("fs://changed", { workspaceId: "l", path: `${lark.cwd}/src/App.tsx.atelier-tmp`, kind: "created" }),
     );
     await new Promise((res) => setTimeout(res, 1000));
     expect(tauri().callsOf("fs_list_files_recursive")).toHaveLength(1);
 
     paths = ["src/App.tsx", "src/Login.tsx"];
-    act(() => tauri().emit("fs://changed", { workspaceId: "l", path: `${lyra.cwd}/src/Login.tsx`, kind: "created" }));
+    act(() => tauri().emit("fs://changed", { workspaceId: "l", path: `${lark.cwd}/src/Login.tsx`, kind: "created" }));
     await waitFor(() => expect(screen.getByText("Login.tsx")).toBeTruthy(), { timeout: 3000 });
 
     act(() =>
@@ -258,7 +258,7 @@ describe("Go to file's index (E2)", () => {
       })),
     );
     await waitFor(() =>
-      expect(tauri().callsOf("fs_list_files_recursive").slice(-1)[0]?.args).toEqual({ cwd: lyra.cwd, includeHidden: true }),
+      expect(tauri().callsOf("fs_list_files_recursive").slice(-1)[0]?.args).toEqual({ cwd: lark.cwd, includeHidden: true }),
     );
   });
 });
@@ -270,7 +270,7 @@ describe("In files from the keyboard (E9)", () => {
     tauri().fixture("search_start", null);
     tauri().fixture("search_cancel", null);
     tauri().fixture("fs_read_text_file", "x");
-    act(() => useWorkspaces.setState({ workspaces: [lyra], activeId: "l" }));
+    act(() => useWorkspaces.setState({ workspaces: [lark], activeId: "l" }));
     const r = renderUi(
       <CommandPalette activeWorkspaceId="l" claudeAvailable onOpenInstalledSelfCheck={() => {}} />,
     );
@@ -289,8 +289,8 @@ describe("In files from the keyboard (E9)", () => {
       columnEnd: start + 5,
     });
     act(() => {
-      tauri().emit("search://result", match(`${lyra.cwd}/a.ts`, 3, "const login = 1;", 6));
-      tauri().emit("search://result", match(`${lyra.cwd}/b.ts`, 9, "é login()", 3));
+      tauri().emit("search://result", match(`${lark.cwd}/a.ts`, 3, "const login = 1;", 6));
+      tauri().emit("search://result", match(`${lark.cwd}/b.ts`, 9, "é login()", 3));
     });
     await waitFor(() => expect(screen.getAllByRole("button", { name: /login/ }).length).toBe(2));
     const gotos: unknown[] = [];
@@ -315,7 +315,7 @@ describe("In files from the keyboard (E9)", () => {
     // "é" is two bytes: the match is at UTF-16 column 2, not byte 3.
     expect(gotos[0]).toEqual({
       workspaceId: "l",
-      path: `${lyra.cwd}/b.ts`,
+      path: `${lark.cwd}/b.ts`,
       line: 9,
       from: 2,
       to: 7,
@@ -331,9 +331,9 @@ describe("⌘K Open file (E8)", () => {
     tauri().allowUnhandled();
     tauri().fixture("fs_list_files_recursive", { paths: [], truncated: false });
     act(() => {
-      useWorkspaces.setState({ workspaces: [lyra], activeId: "l" });
-      useEditor.getState().open("l", `${lyra.cwd}/src/App.tsx`, "x", null);
-      useEditor.getState().open("l", `${lyra.cwd}/README.md`, "y", null);
+      useWorkspaces.setState({ workspaces: [lark], activeId: "l" });
+      useEditor.getState().open("l", `${lark.cwd}/src/App.tsx`, "x", null);
+      useEditor.getState().open("l", `${lark.cwd}/README.md`, "y", null);
       useUi.getState().setCenterMode("l", "board");
     });
     const r = renderUi(
@@ -343,7 +343,7 @@ describe("⌘K Open file (E8)", () => {
     await nextFrame();
     await r.user.click(screen.getByText("Open file: App.tsx"));
     await waitFor(() => expect(useUi.getState().centerMode.l).toBe("code"));
-    expect(useEditor.getState().byWorkspace.l.activePath).toBe(`${lyra.cwd}/src/App.tsx`);
+    expect(useEditor.getState().byWorkspace.l.activePath).toBe(`${lark.cwd}/src/App.tsx`);
   });
 });
 

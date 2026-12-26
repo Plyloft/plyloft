@@ -49,7 +49,7 @@ const base: Values = {
   cachePaths: null,
   selfCheck: true,
   reviewChecklist: null,
-  name: "LYRA",
+  name: "LARK",
   accentColor: null,
 };
 
@@ -289,12 +289,12 @@ await it("values that move without a read still rebase the draft", async () => {
   // moment they move. The page shows values that can move on their own: a
   // rename or an accent picked in the sidebar reaches it without a read.
   const p = page();
-  p.edit({ name: "LYRA" });
+  p.edit({ name: "LARK" });
   eq(p.draft, {}, "the same name as the values: no change");
-  p.edit({ name: "LYRA renamed" });
-  eq(p.draft, { name: "LYRA renamed" });
+  p.edit({ name: "LARK renamed" });
+  eq(p.draft, { name: "LARK renamed" });
   // The rename lands from elsewhere: the draft has caught up with it.
-  p.valuesChanged({ ...base, name: "LYRA renamed" });
+  p.valuesChanged({ ...base, name: "LARK renamed" });
   eq(p.draft, {}, "nothing left to publish");
   eq(p.phase, "idle");
   // And it settles nothing: a page waiting to know what its save did is
@@ -315,7 +315,7 @@ await it("values that move without a read still rebase the draft", async () => {
 await it("the payload is built from what the save carried, not from later", async () => {
   const definition: WorkspaceDefinition = {
     schemaVersion: 1,
-    name: "LYRA",
+    name: "LARK",
     board: "local",
     integrationBranch: "staging",
   };

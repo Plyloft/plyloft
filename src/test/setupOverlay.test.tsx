@@ -23,10 +23,10 @@ import { tauri as tauriStub } from "./tauri";
 // QoL 1.168 (D6): the Your AI step's notification row reads the permission.
 beforeEach(() => tauriStub().fixture("notification_access", "allowed"));
 
-const lyra: Workspace = {
+const lark: Workspace = {
   id: "w1",
-  name: "lyra",
-  cwd: "/Users/someone/code/lyra",
+  name: "lark",
+  cwd: "/Users/someone/code/lark",
   createdAt: 1,
   lastOpenedAt: 1,
   openFiles: [],
@@ -258,7 +258,7 @@ describe("Setup, first run", () => {
   });
 
   it("refuses solo while a workspace's board is on GitHub Issues, with a way out", async () => {
-    const atelier: Workspace = { ...lyra, id: "w2", name: "Atelier", kanbanSyncMode: "githubIssues", githubOwnerRepo: "mb/atelier" };
+    const atelier: Workspace = { ...lark, id: "w2", name: "Atelier", kanbanSyncMode: "githubIssues", githubOwnerRepo: "mb/atelier" };
     const settings: Settings = {
       ...DEFAULT_SETTINGS,
       onboarding: { ...DEFAULT_SETTINGS.onboarding, level: "guided", currentStep: "mode" },
@@ -429,11 +429,11 @@ describe("Setup step 2, the Plyloft account (launch A2; optional since 1.178.0, 
         ...DEFAULT_SETTINGS,
         onboarding: { ...DEFAULT_SETTINGS.onboarding, firstRunCompletedAt: "2026-01-01T00:00:00Z", level: "guided", currentStep: "ready" },
       },
-      workspaces: [lyra],
+      workspaces: [lark],
       account: SIGNED_OUT,
     });
     tauri.fixture("workspace_set_active", null);
-    await user.click(primary("Open lyra"));
+    await user.click(primary("Open lark"));
     await waitFor(() => expect(useSetup.getState().open).toBe(false));
     expect(lastSave(tauri).onboarding.setupVersion).toBe(SETUP_VERSION);
     expect(useAccount.getState().info?.signedIn).toBe(false);
@@ -570,8 +570,8 @@ describe("closing and finishing", () => {
         team: { ...DEFAULT_SETTINGS.team, workMode: "solo" },
       },
       tools: [tool("git", true), tool("claude", true), tool("codex", false), tool("gh", true)],
-      workspaces: [lyra],
-      configured: [lyra.id],
+      workspaces: [lark],
+      configured: [lark.id],
     });
     expect(screen.getByRole("dialog", { name: "Plyloft can now set itself up" })).toBeTruthy();
     await waitFor(() => expect(stepTitle()).toBe("Connect GitHub for your projects"));
@@ -619,7 +619,7 @@ describe("closing and finishing", () => {
           currentStep: "ready",
         },
       },
-      workspaces: [lyra],
+      workspaces: [lark],
     });
     tauri.fixture("workspace_set_active", null);
     expect(stepTitle()).toBe("Setup isn't finished");
@@ -640,10 +640,10 @@ describe("closing and finishing", () => {
     expect(stepTitle()).toBe("Your AI");
     await user.click(within(stepList()).getByRole("button", { name: /Ready/ }));
     expect(stepTitle()).toBe("Setup isn't finished");
-    await user.click(primary("Open lyra"));
+    await user.click(primary("Open lark"));
     await waitFor(() => expect(useSetup.getState().open).toBe(false));
     expect(lastSave(tauri).onboarding.setupVersion).toBe(SETUP_VERSION);
-    expect(useUi.getState().centerMode[lyra.id]).toBe("board");
+    expect(useUi.getState().centerMode[lark.id]).toBe("board");
   });
 });
 

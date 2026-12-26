@@ -66,6 +66,6 @@ repository. Do not commit `ux-audit-out/`, and do not copy the files into
 | `audit.js` | The in-page checks |
 | `report.mjs` | Writes `INDEX.md` |
 
-The ids `board-other-workspace-lyra` and `card-long-title-lyra` are kept from
+The ids `board-other-workspace-lark` and `card-long-title-lark` are kept from
 the first audit so that runs can be compared. Both refer to the seed's other
 workspace.

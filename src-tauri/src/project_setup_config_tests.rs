@@ -86,7 +86,7 @@ fn saved(branch: &str) -> ProjectConfig {
 #[test]
 fn head_on_a_branch_with_a_commit_is_used() {
     let w = World::new();
-    let d = w.repo_on("lyra", "develop");
+    let d = w.repo_on("lark", "develop");
     let v = w.detect(&d, None);
     assert_eq!(v.state, SetupConfigState::Proposal);
     assert_eq!(v.config.unwrap().target_branch, "develop");
@@ -97,7 +97,7 @@ fn head_on_a_branch_with_a_commit_is_used() {
 #[test]
 fn the_branch_chosen_in_step_8_wins_when_it_exists() {
     let w = World::new();
-    let d = w.repo_on("lyra", "main");
+    let d = w.repo_on("lark", "main");
     w.git(&d, &["branch", "release"]);
     let head = w.git(&d, &["rev-parse", "HEAD"]);
     w.git(&d, &["checkout", "-q", "--detach", &head]);
@@ -111,7 +111,7 @@ fn the_branch_chosen_in_step_8_wins_when_it_exists() {
 #[test]
 fn a_chosen_branch_that_is_gone_is_not_used() {
     let w = World::new();
-    let d = w.repo_on("lyra", "main");
+    let d = w.repo_on("lark", "main");
     let v = w.detect(&d, Some("deleted-since"));
     assert_eq!(v.config.unwrap().target_branch, "main");
     assert_eq!(v.branch_from, Some(BranchFrom::Head));
@@ -120,7 +120,7 @@ fn a_chosen_branch_that_is_gone_is_not_used() {
 #[test]
 fn detached_head_uses_main_only_because_it_exists() {
     let w = World::new();
-    let d = w.repo_on("lyra", "main");
+    let d = w.repo_on("lark", "main");
     let head = w.git(&d, &["rev-parse", "HEAD"]);
     w.git(&d, &["checkout", "-q", "--detach", &head]);
     let v = w.detect(&d, None);
@@ -133,7 +133,7 @@ fn detached_head_uses_main_only_because_it_exists() {
 #[test]
 fn detached_head_without_main_asks_with_the_local_branches() {
     let w = World::new();
-    let d = w.repo_on("lyra", "trunk");
+    let d = w.repo_on("lark", "trunk");
     w.git(&d, &["branch", "master"]);
     let head = w.git(&d, &["rev-parse", "HEAD"]);
     w.git(&d, &["checkout", "-q", "--detach", &head]);
@@ -151,7 +151,7 @@ fn detached_head_without_main_asks_with_the_local_branches() {
 #[test]
 fn unborn_head_beside_other_branches_asks_unless_one_was_chosen() {
     let w = World::new();
-    let d = w.repo_on("lyra", "dev");
+    let d = w.repo_on("lark", "dev");
     w.git(&d, &["checkout", "-q", "--orphan", "main"]);
     let v = w.detect(&d, None);
     assert_eq!(v.head, HeadKind::Unborn);
@@ -166,7 +166,7 @@ fn unborn_head_beside_other_branches_asks_unless_one_was_chosen() {
 #[test]
 fn an_unborn_repository_is_step_8s_to_fix() {
     let w = World::new();
-    let d = w.dir("lyra");
+    let d = w.dir("lark");
     w.git(&d, &["init", "-q", "-b", "main"]);
     let v = w.detect(&d, None);
     assert_eq!(v.state, SetupConfigState::NoCommit);
@@ -228,11 +228,11 @@ fn an_empty_new_project_gets_no_checks_no_version_and_nothing_after_shipping() {
 #[test]
 fn a_project_with_scripts_and_a_version_file_is_read() {
     let w = World::new();
-    let d = w.repo_on("lyra", "main");
+    let d = w.repo_on("lark", "main");
     fs::create_dir_all(d.join("scripts")).unwrap();
     fs::write(d.join("scripts/verify.sh"), "#!/bin/sh\n").unwrap();
     fs::write(d.join("scripts/install.sh"), "#!/bin/sh\n").unwrap();
-    fs::write(d.join("package.json"), "{\"name\":\"lyra\",\"version\":\"1.4.2\"}").unwrap();
+    fs::write(d.join("package.json"), "{\"name\":\"lark\",\"version\":\"1.4.2\"}").unwrap();
     let v = w.detect(&d, None);
     let c = v.config.unwrap();
     assert_eq!(c.install_script.as_deref(), Some("scripts/install.sh"));
@@ -250,7 +250,7 @@ fn a_project_with_scripts_and_a_version_file_is_read() {
 #[test]
 fn an_existing_config_is_shown_as_it_is() {
     let w = World::new();
-    let d = w.repo_on("lyra", "main");
+    let d = w.repo_on("lark", "main");
     fs::create_dir_all(d.join("scripts")).unwrap();
     fs::write(d.join("scripts/test.sh"), "#!/bin/sh\n").unwrap();
     w.git(&d, &["branch", "staging"]);
@@ -278,7 +278,7 @@ fn an_existing_config_is_shown_even_when_git_cannot_read_the_folder() {
 #[test]
 fn a_shared_definition_is_read_only_with_or_without_its_config_yet() {
     let w = World::new();
-    let d = w.repo_on("lyra", "main");
+    let d = w.repo_on("lark", "main");
     let v = detect_for_setup(&d, None, &w.tools(), Some(saved("main")), true).unwrap();
     assert_eq!(v.state, SetupConfigState::Shared);
     assert!(v.read_only);
@@ -292,15 +292,15 @@ fn a_shared_definition_is_read_only_with_or_without_its_config_yet() {
 #[test]
 fn a_definition_file_in_the_folder_counts_only_with_a_project_part() {
     let w = World::new();
-    let d = w.repo_on("lyra", "main");
+    let d = w.repo_on("lark", "main");
     let store = ProjectConfigStore::new(w.root.join("config")).unwrap();
     assert!(!shared_definition_has_project(&store, "ws1", &d));
     fs::create_dir_all(d.join(".atelier")).unwrap();
-    fs::write(d.join(".atelier/workspace.json"), "{\"name\":\"lyra\"}").unwrap();
+    fs::write(d.join(".atelier/workspace.json"), "{\"name\":\"lark\"}").unwrap();
     assert!(!shared_definition_has_project(&store, "ws1", &d));
     fs::write(
         d.join(".atelier/workspace.json"),
-        "{\"name\":\"lyra\",\"integrationBranch\":\"main\"}",
+        "{\"name\":\"lark\",\"integrationBranch\":\"main\"}",
     )
     .unwrap();
     assert!(shared_definition_has_project(&store, "ws1", &d));
@@ -379,6 +379,6 @@ fn local_origin_reads_only_origins_own_head_and_never_fetches() {
     assert!(started.elapsed() < Duration::from_secs(5));
 
     // N18: a GitHub origin names its repository (offline: only the URL is read).
-    git(&clone, &["remote", "set-url", "origin", "git@github.com:acme/lyra.git"]);
-    assert_eq!(local_origin(&clone).github_repo.as_deref(), Some("acme/lyra"));
+    git(&clone, &["remote", "set-url", "origin", "git@github.com:acme/lark.git"]);
+    assert_eq!(local_origin(&clone).github_repo.as_deref(), Some("acme/lark"));
 }

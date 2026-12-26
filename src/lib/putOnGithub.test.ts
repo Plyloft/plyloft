@@ -21,56 +21,56 @@ import {
 assert.deepEqual(putOnGithubNote({ noRemote: true, githubConnected: true }), { text: ONLY_ON_THIS_MAC, action: PUT_ON_GITHUB });
 assert.deepEqual(putOnGithubNote({ noRemote: true, githubConnected: false }), { text: ONLY_ON_THIS_MAC, action: CONNECT_GITHUB_FIRST });
 assert.equal(putOnGithubNote({ noRemote: false, githubConnected: true }), null, "a project with a remote: not this case");
-assert.deepEqual(putOnGithubNote({ noRemote: false, githubConnected: true, justPut: "octocat/lyra" }), {
-  text: "This project is on GitHub now, at octocat/lyra. Ship it opens a pull request and merges it when the checks pass.",
+assert.deepEqual(putOnGithubNote({ noRemote: false, githubConnected: true, justPut: "octocat/lark" }), {
+  text: "This project is on GitHub now, at octocat/lark. Ship it opens a pull request and merges it when the checks pass.",
   action: null,
 });
-assert.equal(onGithubNowLine("octocat/lyra").startsWith("This project is on GitHub now"), true);
+assert.equal(onGithubNowLine("octocat/lark").startsWith("This project is on GitHub now"), true);
 assert.equal(
   ONLY_ON_THIS_MAC,
   "This project is only on this Mac, so Ship it merges the card here. Put it on GitHub to ship cards as pull requests.",
 );
 
 // The sheet.
-const sheet = sheetWords("lyra", "octocat", "lyra", { branch: "main", commits: 42, unsavedFiles: 3, name: "lyra" });
-assert.equal(sheet.title, "Put “lyra” on GitHub?");
+const sheet = sheetWords("lark", "octocat", "lark", { branch: "main", commits: 42, unsavedFiles: 3, name: "lark" });
+assert.equal(sheet.title, "Put “lark” on GitHub?");
 assert.equal(sheet.lede, "Plyloft creates a private repository in your GitHub account and sends it this project's saved history. From then on, Ship it opens a pull request for each card.");
 assert.deepEqual(sheet.rows, [
   { id: "account", label: "GitHub account", value: "octocat" },
-  { id: "name", label: "Name on GitHub", value: "lyra", hint: "github.com/octocat/lyra" },
+  { id: "name", label: "Name on GitHub", value: "lark", hint: "github.com/octocat/lark" },
   { id: "private", label: "Who can see it", value: "Only you. It's private; you can change that on GitHub." },
   { id: "sent", label: "What is sent", value: "main, with its 42 commits. Changes not saved in Git stay on this Mac (3 files)." },
 ]);
 assert.deepEqual([sheet.cancel, sheet.confirm], ["Cancel", "Put it on GitHub"]);
-assert.equal(sheetWords("lyra", "octocat", "lyra", { branch: "main", commits: 1, unsavedFiles: 0, name: "lyra" }).rows[3].value, "main, with its 1 commit.");
+assert.equal(sheetWords("lark", "octocat", "lark", { branch: "main", commits: 1, unsavedFiles: 0, name: "lark" }).rows[3].value, "main, with its 1 commit.");
 
 // While it runs.
-assert.deepEqual(runningWords({ workspaceId: "w", repo: "octocat/lyra", branch: "main", commits: 42 }), {
-  created: "Created octocat/lyra on GitHub.",
+assert.deepEqual(runningWords({ workspaceId: "w", repo: "octocat/lark", branch: "main", commits: 42 }), {
+  created: "Created octocat/lark on GitHub.",
   sending: "Sending main to GitHub… 42 commits",
   stop: "Stop",
 });
 
 // After the press.
-assert.equal(outcomeWords({ kind: "done", repo: "octocat/lyra", branch: "main" }), null);
-assert.deepEqual(outcomeWords({ kind: "nameTaken", name: "lyra" })?.lines, [
-  "You already have a repository called lyra on GitHub. Nothing was sent. Choose another name.",
+assert.equal(outcomeWords({ kind: "done", repo: "octocat/lark", branch: "main" }), null);
+assert.deepEqual(outcomeWords({ kind: "nameTaken", name: "lark" })?.lines, [
+  "You already have a repository called lark on GitHub. Nothing was sent. Choose another name.",
 ]);
-assert.deepEqual(outcomeWords({ kind: "stopped", repo: "octocat/lyra", branch: "main" }), {
+assert.deepEqual(outcomeWords({ kind: "stopped", repo: "octocat/lark", branch: "main" }), {
   title: "You stopped it.",
   // F3 walk: `gh repo create --remote origin` already pointed the folder at
   // it — said, and the title isn't repeated as the line's first sentence.
-  lines: ["octocat/lyra exists on GitHub but doesn't have your project yet, and this folder now points to it. Its branches and commits are as they were. Send it again finishes it."],
+  lines: ["octocat/lark exists on GitHub but doesn't have your project yet, and this folder now points to it. Its branches and commits are as they were. Send it again finishes it."],
   again: { id: "send", label: "Send it again" },
   signIn: false,
 });
 assert.deepEqual(
-  outcomeWords({ kind: "notSent", repo: "octocat/lyra", branch: "main", words: "GH001", large: { path: "assets/intro.mov", bytes: 212 * 1024 * 1024 } }),
+  outcomeWords({ kind: "notSent", repo: "octocat/lark", branch: "main", words: "GH001", large: { path: "assets/intro.mov", bytes: 212 * 1024 * 1024 } }),
   {
     title: "The project wasn't sent to GitHub.",
     lines: [
       "GitHub refuses files over 100 MB, and main has one: assets/intro.mov (212 MB).",
-      "octocat/lyra was created on GitHub and is empty, and this folder now points to it. Its branches and commits are as they were.",
+      "octocat/lark was created on GitHub and is empty, and this folder now points to it. Its branches and commits are as they were.",
       "Take that file out of Git, then send it again.",
     ],
     again: { id: "send", label: "Send it again" },
@@ -96,23 +96,23 @@ assert.deepEqual(
 );
 
 // The toast.
-assert.deepEqual(doneToast("lyra", "octocat/lyra"), {
-  title: "“lyra” is on GitHub",
-  body: "A private copy is at octocat/lyra. Ship it now opens a pull request.",
+assert.deepEqual(doneToast("lark", "octocat/lark"), {
+  title: "“lark” is on GitHub",
+  body: "A private copy is at octocat/lark. Ship it now opens a pull request.",
   action: "Open on GitHub",
 });
 
 // Add a project's tick: off by default, only without a remote and with GitHub connected.
-assert.deepEqual(keepCopyTick({ hasRemote: false, githubConnected: true, login: "octocat", name: "lyra", branch: "main" }), {
+assert.deepEqual(keepCopyTick({ hasRemote: false, githubConnected: true, login: "octocat", name: "lark", branch: "main" }), {
   label: "Also keep a private copy on GitHub",
-  hint: "This project is only on this Mac. Creates the private repository octocat/lyra and sends it main, so cards ship as pull requests.",
+  hint: "This project is only on this Mac. Creates the private repository octocat/lark and sends it main, so cards ship as pull requests.",
   defaultOn: false,
 });
-assert.equal(keepCopyTick({ hasRemote: true, githubConnected: true, login: "octocat", name: "lyra", branch: "main" }), null);
-assert.equal(keepCopyTick({ hasRemote: false, githubConnected: false, login: null, name: "lyra", branch: "main" }), null);
+assert.equal(keepCopyTick({ hasRemote: true, githubConnected: true, login: "octocat", name: "lark", branch: "main" }), null);
+assert.equal(keepCopyTick({ hasRemote: false, githubConnected: false, login: null, name: "lark", branch: "main" }), null);
 assert.match(ADD_NOT_CONNECTED, /connect GitHub in Settings › Setup and account › Setup/);
-assert.equal(addSheetWords("lyra").title, "Add “lyra” and put it on GitHub?");
-assert.equal(addSheetWords("lyra").confirm, "Add and put it on GitHub");
-assert.equal(addCopyFailedToast("lyra").title, "“lyra” was added");
+assert.equal(addSheetWords("lark").title, "Add “lark” and put it on GitHub?");
+assert.equal(addSheetWords("lark").confirm, "Add and put it on GitHub");
+assert.equal(addCopyFailedToast("lark").title, "“lark” was added");
 
 console.log("putOnGithub.test.ts: ok");

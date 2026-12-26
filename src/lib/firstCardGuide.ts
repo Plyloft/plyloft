@@ -255,7 +255,7 @@ export const CHANGE_LABEL = "Change";
 export const SET_IT_UP_LABEL = "Set it up";
 
 /** UX P-C: the line under the offer when the press saves the detected
- *  settings first — "Plyloft will build “lyra” from main, with no checks
+ *  settings first — "Plyloft will build “lark” from main, with no checks
  *  yet." A setup command the card's copy runs before the Builder starts
  *  (SL-4) is named ("running npm install first"); checks are named. */
 export function guidedSetUpLine(

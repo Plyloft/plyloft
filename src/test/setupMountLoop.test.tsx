@@ -46,10 +46,10 @@ beforeEach(() => {
 });
 afterEach(() => setSetupAutoOpenForTests(null));
 
-const lyra: Workspace = {
+const lark: Workspace = {
   id: "w1",
-  name: "lyra",
-  cwd: "/Users/someone/code/lyra",
+  name: "lark",
+  cwd: "/Users/someone/code/lark",
   createdAt: 1,
   lastOpenedAt: 1,
   openFiles: [],
@@ -98,7 +98,7 @@ const upgrading: Settings = {
 };
 
 /**
- * Launch the app on `settings`, with a shell running in lyra. The settings
+ * Launch the app on `settings`, with a shell running in lark. The settings
  * answer is held back until the terminal is up, so Setup (which opens once
  * settings are loaded) comes up over a terminal that already runs — the
  * existing user's upgrade (D1).
@@ -115,7 +115,7 @@ async function launch(
   });
   tauri.fixture("settings_get", () => held);
   tauri.fixture("settings_set", ({ settings: next }: Record<string, unknown>) => next);
-  tauri.fixture("workspace_list", { workspaces: [lyra], activeWorkspaceId: lyra.id });
+  tauri.fixture("workspace_list", { workspaces: [lark], activeWorkspaceId: lark.id });
   tauri.fixture("workspace_cwd_exists", true);
   tauri.fixture("drain_status", { draining: false, startedAt: null });
   tauri.fixture("ship_pending_count", 0);
@@ -146,12 +146,12 @@ async function launch(
     ],
     allRequiredOk: true,
   });
-  useUi.getState().setCenterMode(lyra.id, "terminals");
+  useUi.getState().setCenterMode(lark.id, "terminals");
   const r = renderUi(<App />);
   // The workspace loads and warms; then a shell is opened in it.
-  await screen.findByRole("button", { name: /lyra, switch workspace/ });
+  await screen.findByRole("button", { name: /lark, switch workspace/ });
   await act(async () => {
-    useTiles.getState().addShellTile(lyra.id, lyra.cwd);
+    useTiles.getState().addShellTile(lark.id, lark.cwd);
   });
   await waitFor(() => expect(screen.getByTestId("terminal")).toBeTruthy());
   const running = screen.getByTestId("terminal");
@@ -211,7 +211,7 @@ describe("Setup over a running app", () => {
     await launch(settings);
     // Stamped: Setup does not open by itself.
     expect(useSetup.getState().open).toBe(false);
-    await act(async () => useUi.getState().setCenterMode(lyra.id, "code"));
+    await act(async () => useUi.getState().setCenterMode(lark.id, "code"));
     await waitFor(() => expect(codeHost()).toBeTruthy());
     const code = codeHost();
     const term = terminal();
@@ -244,7 +244,7 @@ describe("Setup over a running app", () => {
   it("gives focus back to where it was when Setup closes", async () => {
     const settings: Settings = seen(upgrading);
     await launch(settings);
-    const trigger = screen.getByRole("button", { name: /lyra, switch workspace/ });
+    const trigger = screen.getByRole("button", { name: /lark, switch workspace/ });
     act(() => trigger.focus());
     expect(document.activeElement).toBe(trigger);
     // A browser drops the focus of an element that turns inert; jsdom does
@@ -400,11 +400,11 @@ describe("launch A2 review", () => {
 describe("⌘⇧N New card (QoL 1.168 block 5.4)", () => {
   it("opens the Board's new-card field from Terminals", async () => {
     const { running } = await launch(seen(DEFAULT_SETTINGS));
-    expect(useUi.getState().centerMode[lyra.id]).toBe("terminals");
+    expect(useUi.getState().centerMode[lark.id]).toBe("terminals");
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "N", code: "KeyN", metaKey: true, shiftKey: true, bubbles: true }));
     });
-    await waitFor(() => expect(useUi.getState().centerMode[lyra.id]).toBe("board"));
+    await waitFor(() => expect(useUi.getState().centerMode[lark.id]).toBe("board"));
     // An empty Board: its one field, focused.
     const field = await screen.findByRole("textbox", { name: "What do you want to build?" });
     await waitFor(() => expect(document.activeElement).toBe(field));

@@ -59,7 +59,7 @@ function state(over: Partial<LibraryStateLike> = {}): LibraryStateLike {
     shared: true,
     branch: "staging",
     readOnly: false,
-    repository: "MatteoB-adv/lyra-jun-2025",
+    repository: "MatteoB-adv/lark-web-2025",
     pending: [],
     branchSkills: [],
     ...over,
@@ -330,7 +330,7 @@ function state(over: Partial<LibraryStateLike> = {}): LibraryStateLike {
     shared: true,
     branch: "staging",
     readOnly: false,
-    repository: "MatteoB-adv/lyra-jun-2025",
+    repository: "MatteoB-adv/lark-web-2025",
     workspaceRoot: "/repo",
     files: [],
     procedure: quiet,
@@ -342,7 +342,7 @@ function state(over: Partial<LibraryStateLike> = {}): LibraryStateLike {
   assert.match(instructionsStatus(view)!.text, /committed there for everyone/);
   assert.match(
     instructionsStatus({ ...view, readOnly: true })!.text,
-    /needs write access to MatteoB-adv\/lyra-jun-2025/,
+    /needs write access to MatteoB-adv\/lark-web-2025/,
   );
   assert.match(
     instructionsStatus({ ...view, shared: false, branch: null })!.text,

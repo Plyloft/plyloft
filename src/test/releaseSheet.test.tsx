@@ -28,7 +28,7 @@ const ready = (id: string, title: string, over: Partial<KanbanCard> = {}): Kanba
   }) as KanbanCard;
 
 function seed(cards: KanbanCard[] = [ready("r1", "Blog: RSS feed for posts")]) {
-  useWorkspaces.setState({ workspaces: [{ id: WS, name: "lyra", cwd: "/tmp/ply-test" }] as never, activeId: WS });
+  useWorkspaces.setState({ workspaces: [{ id: WS, name: "lark", cwd: "/tmp/ply-test" }] as never, activeId: WS });
   useKanban.setState({ byWorkspace: { [WS]: { cards, loaded: true } } } as never);
 }
 
@@ -41,9 +41,9 @@ describe("the Release sheet (DR3)", () => {
     renderUi(<ReleaseSheet ask={{ workspaceId: WS, areaId: null }} onClose={() => {}} />, {
       fixtures: releaseFixtures(relScope({ readyCardIds: ["r1"] })),
     });
-    const sheet = await sheetOf("Release lyra");
+    const sheet = await sheetOf("Release lark");
     await waitFor(() => expect(sheet.textContent).toContain("What’s in it"));
-    expect(sheet.textContent).toContain("A new version of lyra with everything on main since v3.0.1, released 12 days ago.");
+    expect(sheet.textContent).toContain("A new version of lark with everything on main since v3.0.1, released 12 days ago.");
     expect(sheet.textContent).toContain("2 cards · 1 other change");
     expect(sheet.textContent).toContain("Privacy: list Google Cloud KMS");
     expect(sheet.textContent).toContain("Pull request #382 · merged 3 days ago");
@@ -73,7 +73,7 @@ describe("the Release sheet (DR3)", () => {
       },
       withToasts: true,
     });
-    const sheet = await sheetOf("Release lyra");
+    const sheet = await sheetOf("Release lark");
     const press = (await within(sheet).findByRole("button", { name: "Release v3.0.2" })) as HTMLButtonElement;
     await waitFor(() => expect(press.disabled).toBe(false));
     await r.user.click(within(sheet).getByRole("radio", { name: /^Put the version on GitHub(?!, with)/ }));
@@ -93,7 +93,7 @@ describe("the Release sheet (DR3)", () => {
     setPlanGates(PRO_GATES);
     const empty = relScope({ cards: [], cardsTotal: 0, otherChanges: [], otherTotal: 0 });
     renderUi(<ReleaseSheet ask={{ workspaceId: WS, areaId: null }} onClose={() => {}} />, { fixtures: releaseFixtures(empty) });
-    const sheet = await sheetOf("Release lyra");
+    const sheet = await sheetOf("Release lark");
     await waitFor(() => expect(sheet.textContent).toContain("Nothing new on main since v3.0.1, released 12 days ago."));
     expect((within(sheet).getByRole("button", { name: "Release v3.0.2" }) as HTMLButtonElement).disabled).toBe(true);
     expect(within(sheet).queryByRole("checkbox")).toBeNull();
@@ -109,7 +109,7 @@ describe("the Release sheet (DR3)", () => {
         kanban_load: { cards: [] },
       },
     });
-    const sheet = await sheetOf("Release lyra");
+    const sheet = await sheetOf("Release lark");
     const first = (await within(sheet).findByRole("checkbox", { name: /Blog: RSS feed/ })) as HTMLInputElement;
     const second = within(sheet).getByRole("checkbox", { name: /Search: index the glossary/ }) as HTMLInputElement;
     expect(first.checked).toBe(true);
@@ -132,7 +132,7 @@ describe("the Release sheet (DR3)", () => {
     renderUi(<ReleaseSheet ask={{ workspaceId: WS, areaId: null, cardIds: ["r2"] }} onClose={() => {}} />, {
       fixtures: releaseFixtures(relScope({ readyCardIds: ["r1", "r2"] })),
     });
-    const sheet = await sheetOf("Release lyra");
+    const sheet = await sheetOf("Release lark");
     const r1 = (await within(sheet).findByRole("checkbox", { name: /Blog: RSS feed/ })) as HTMLInputElement;
     const r2 = within(sheet).getByRole("checkbox", { name: /Search: index/ }) as HTMLInputElement;
     expect(r1.checked).toBe(false);
@@ -185,7 +185,7 @@ describe("the Release sheet (DR3)", () => {
       withToasts: true,
     });
     act(() => useUi.getState().setReleaseSheet({ workspaceId: WS, areaId: null }));
-    const sheet = await sheetOf("Release lyra");
+    const sheet = await sheetOf("Release lark");
     const press = (await within(sheet).findByRole("button", { name: "Release v3.0.2" })) as HTMLButtonElement;
     await waitFor(() => expect(press.disabled).toBe(false));
     await r.user.click(press);
@@ -259,7 +259,7 @@ describe("the Release sheet (DR3)", () => {
     const r = renderUi(<ReleaseSheet ask={{ workspaceId: WS, areaId: null }} onClose={() => {}} />, {
       fixtures: releaseFixtures(relScope({ localBehind: 4 })),
     });
-    const sheet = await sheetOf("Release lyra");
+    const sheet = await sheetOf("Release lark");
     const local = await within(sheet).findByRole("radio", { name: /On this Mac only/ });
     await r.user.click(local);
     expect(sheet.textContent).toContain(
@@ -269,7 +269,7 @@ describe("the Release sheet (DR3)", () => {
     renderUi(<ReleaseSheet ask={{ workspaceId: WS, areaId: null }} onClose={() => {}} />, {
       fixtures: releaseFixtures(relScope({ diverged: true, localAhead: 1, localBehind: 2 })),
     });
-    const again = await sheetOf("Release lyra");
+    const again = await sheetOf("Release lark");
     const off = (await within(again).findByRole("radio", { name: /On this Mac only/ })) as HTMLButtonElement;
     expect(off.disabled).toBe(true);
     expect(again.textContent).toContain("This Mac’s main and GitHub’s both have changes the other doesn’t.");
@@ -283,9 +283,9 @@ describe("the Release sheet (DR3)", () => {
         relScope({ inFlight: { tag: "v3.0.2", version: "3.0.2", prNumber: 391, prUrl: null, step: "open", problem: null } }),
       ),
     });
-    const sheet = await sheetOf("Release lyra");
+    const sheet = await sheetOf("Release lark");
     await waitFor(() =>
-      expect(sheet.textContent).toContain("v3.0.2 is on its way (release pull request #391). Only one release of lyra at a time."),
+      expect(sheet.textContent).toContain("v3.0.2 is on its way (release pull request #391). Only one release of lark at a time."),
     );
     r.unmount();
     renderUi(<ReleaseSheet ask={{ workspaceId: WS, areaId: null }} onClose={() => {}} />, {
@@ -298,7 +298,7 @@ describe("the Release sheet (DR3)", () => {
         }),
       ),
     });
-    const second = await sheetOf("Release lyra");
+    const second = await sheetOf("Release lark");
     // The taken patch can't be chosen: the next free one is the default.
     expect(((await within(second).findByRole("radio", { name: /v3\.0\.2/ })) as HTMLButtonElement).disabled).toBe(true);
     expect(within(second).getByRole("radio", { name: /v3\.1\.0/ }).getAttribute("aria-checked")).toBe("true");
@@ -323,7 +323,7 @@ describe("the Release sheet (DR3)", () => {
         release_area: () => new Promise(() => {}),
       },
     });
-    const sheet = await sheetOf("Release lyra");
+    const sheet = await sheetOf("Release lark");
     const group = await within(sheet).findByRole("radiogroup", { name: "Version" });
     const checked = within(group).getAllByRole("radio").filter((r) => r.getAttribute("aria-checked") === "true");
     expect(checked.map((c) => c.textContent)).toEqual([expect.stringContaining("v1.0.2")]);
@@ -351,7 +351,7 @@ describe("the Release sheet (DR3)", () => {
         }),
       ),
     });
-    const sheet = await sheetOf("Release lyra");
+    const sheet = await sheetOf("Release lark");
     const group = await within(sheet).findByRole("radiogroup", { name: "Version" });
     for (const v of ["v1.0.0", "v1.0.1", "v1.0.2"]) {
       const row = within(group).getByRole("radio", { name: new RegExp(v.replace(/\./g, "\\.")) }) as HTMLButtonElement;
@@ -368,7 +368,7 @@ describe("the Release sheet (DR3)", () => {
     renderUi(<ReleaseSheet ask={{ workspaceId: WS, areaId: null }} onClose={() => {}} />, {
       fixtures: releaseFixtures(relScope()),
     });
-    const sheet = await sheetOf("Release lyra");
+    const sheet = await sheetOf("Release lark");
     await waitFor(() => expect(sheet.textContent).toContain("Technical details"));
     const details = sheet.querySelector(".ux-flow-disk") as HTMLElement;
     expect(details.closest("details")).toBeTruthy();
@@ -392,7 +392,7 @@ describe("the Release sheet (DR3)", () => {
       },
     });
     expect(await screen.findByRole("dialog", { name: "Release" })).toBeTruthy();
-    expect(screen.queryByRole("dialog", { name: "Release lyra" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Release lark" })).toBeNull();
   });
 
   it("drops a refusal once the version changes, and says the foot's line in words", async () => {
@@ -401,12 +401,12 @@ describe("the Release sheet (DR3)", () => {
     const r = renderUi(<ReleaseSheet ask={{ workspaceId: WS, areaId: null }} onClose={() => {}} />, {
       fixtures: { ...releaseFixtures(relScope({ readyCardIds: ["r1"] })), release_area: () => Promise.reject("v3.0.2 is on GitHub already; pick a different version.") },
     });
-    const sheet = await sheetOf("Release lyra");
+    const sheet = await sheetOf("Release lark");
     const press = (await within(sheet).findByRole("button", { name: "Release v3.0.2" })) as HTMLButtonElement;
     await waitFor(() => expect(press.disabled).toBe(false));
     await r.user.click(press);
     // The press follows the release in its own view; back here it says why.
-    const back = await sheetOf("Release lyra");
+    const back = await sheetOf("Release lark");
     expect(await within(back).findByRole("alert")).toBeTruthy();
     await r.user.click(within(back).getByRole("radio", { name: /v3\.1\.0/ }));
     await waitFor(() => expect(within(back).queryByRole("alert")).toBeNull());
@@ -422,7 +422,7 @@ describe("the Release sheet (DR3)", () => {
     }
     const r = renderUi(<Host />, { fixtures: releaseFixtures(relScope()) });
     act(() => useUi.getState().setReleaseSheet({ workspaceId: WS, areaId: null }));
-    const sheet = await sheetOf("Release lyra");
+    const sheet = await sheetOf("Release lark");
     await r.user.click(within(sheet).getByRole("button", { name: "Cancel" }));
     expect(useUi.getState().releaseSheet).toBeNull();
   });

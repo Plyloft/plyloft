@@ -121,7 +121,7 @@ impl Fixture {
         let kanban = KanbanStore::new(config.join("kanban")).unwrap();
         let project_config = ProjectConfigStore::new(config.join("project")).unwrap();
         let ws_id = workspaces
-            .create("LYRA".into(), ws.to_string_lossy().into_owned())
+            .create("LARK".into(), ws.to_string_lossy().into_owned())
             .unwrap()
             .id;
         let project: ProjectConfig = serde_json::from_value(serde_json::json!({
@@ -200,7 +200,7 @@ fn assert_refused(err: &ShipError, operation: RefusedOperation, path: &str) {
     );
 }
 
-/// The owner's LYRA walk: local main behind origin, an untracked differing
+/// The owner's LARK walk: local main behind origin, an untracked differing
 /// skill in the checkout. The whole Land stops with #151's refusal — never
 /// the dirty toast — and nothing was merged or touched.
 #[test]
@@ -2112,7 +2112,7 @@ fn a_release_recorded_by_another_workspace_on_the_repository_holds_this_one() {
     unpublished(&fx.stopped_release(&r, "refs/heads/*"));
     let workspaces = fx.app.state::<WorkspaceStore>();
     let second = workspaces
-        .create("LYRA again".into(), fx.ws.to_string_lossy().into_owned())
+        .create("LARK again".into(), fx.ws.to_string_lossy().into_owned())
         .unwrap()
         .id;
     let err = crate::ship::blocking_record(
@@ -2125,7 +2125,7 @@ fn a_release_recorded_by_another_workspace_on_the_repository_holds_this_one() {
     )
     .unwrap_err()
     .to_string();
-    assert!(err.contains("released from the workspace `LYRA`"), "{err}");
+    assert!(err.contains("released from the workspace `LARK`"), "{err}");
     assert!(err.contains("Nothing was changed"), "{err}");
     // Control: another branch is not held back.
     assert!(crate::ship::blocking_record(
@@ -2275,14 +2275,14 @@ fn the_audit_names_another_workspaces_release() {
     unpublished(&fx.stopped_release(&r, "refs/heads/*"));
     let workspaces = fx.app.state::<WorkspaceStore>();
     let second = workspaces
-        .create("LYRA again".into(), fx.ws.to_string_lossy().into_owned())
+        .create("LARK again".into(), fx.ws.to_string_lossy().into_owned())
         .unwrap()
         .id;
     let config = fx.app.state::<ProjectConfigStore>();
     config.set(&second, config.get(&fx.ws_id).unwrap()).unwrap();
     let said = crate::ship::pending_elsewhere_for_test(&workspaces, &config, &fx.app.state::<KanbanStore>(), &second)
         .expect("named");
-    assert!(said.contains("released from the workspace `LYRA`"), "{said}");
+    assert!(said.contains("released from the workspace `LARK`"), "{said}");
     // Its own workspace sees its own record, not "elsewhere".
     assert_eq!(
         crate::ship::pending_elsewhere_for_test(&workspaces, &config, &fx.app.state::<KanbanStore>(), &fx.ws_id),

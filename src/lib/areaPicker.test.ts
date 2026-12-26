@@ -119,10 +119,10 @@ assert.equal(copyBranch(view([SITE]), null), "main", "one area: its branch");
 assert.equal(copyBranch(view([APP, SITE], { held: true }), "site"), null);
 assert.equal(copyBranch(null, null), null);
 
-assert.equal(withAreaName("lyra", TWO, "site"), "lyra · Site");
-assert.equal(withAreaName("lyra", TWO, null), "lyra");
-assert.equal(withAreaName("lyra", TWO, "gone"), "lyra");
-assert.equal(withAreaName("lyra", view([SITE]), "site"), "lyra", "no picker: the workspace alone");
+assert.equal(withAreaName("lark", TWO, "site"), "lark · Site");
+assert.equal(withAreaName("lark", TWO, null), "lark");
+assert.equal(withAreaName("lark", TWO, "gone"), "lark");
+assert.equal(withAreaName("lark", view([SITE]), "site"), "lark", "no picker: the workspace alone");
 
 // ── Held and kept ─────────────────────────────────────────────────────────
 assert.equal(areaProblemLine(TWO), null);
@@ -136,49 +136,49 @@ assert.deepEqual(areaProblemLine(view([APP, SITE], { problem: "“All” is a re
 });
 
 // ── The discovery notice ──────────────────────────────────────────────────
-const LYRA: AreaDiscovery = {
+const LARK: AreaDiscovery = {
   products: [
     { path: "", kind: "app" },
-    { path: "lyrappc-astro", kind: "site" },
+    { path: "lark-astro", kind: "site" },
   ],
   suggestion: [
     { id: "app", name: "App", path: "" },
-    { id: "site", name: "Site", path: "lyrappc-astro" },
+    { id: "site", name: "Site", path: "lark-astro" },
   ],
   notice: true,
 };
 assert.equal(
-  discoveryWords(LYRA),
-  "This repository seems to hold two products: the app (the root) and a site (lyrappc-astro/). " +
+  discoveryWords(LARK),
+  "This repository seems to hold two products: the app (the root) and a site (lark-astro/). " +
     "Areas keep them apart: each gets its own cards, where its changes go, its versions and its releases.",
 );
 assert.equal(
-  discoveryWords({ ...LYRA, products: [...LYRA.products, { path: "services/api", kind: "app" }] }),
-  "This repository seems to hold three products: the app (the root), a site (lyrappc-astro/) and an app (services/api/). " +
+  discoveryWords({ ...LARK, products: [...LARK.products, { path: "services/api", kind: "app" }] }),
+  "This repository seems to hold three products: the app (the root), a site (lark-astro/) and an app (services/api/). " +
     "Areas keep them apart: each gets its own cards, where its changes go, its versions and its releases.",
 );
 const none = view([]);
-assert.equal(discoveryShown(LYRA, none, false), true);
-assert.equal(discoveryShown(LYRA, none, true), false, "Not now: for good");
-assert.equal(discoveryShown(LYRA, TWO, false), false, "the repository has areas");
-assert.equal(discoveryShown(LYRA, view([APP]), false), false, "even one area");
-assert.equal(discoveryShown(LYRA, view([], { held: true, problem: "x" }), false), false, "held: the problem line instead");
-assert.equal(discoveryShown({ ...LYRA, notice: false }, none, false), false, "no product at the root");
+assert.equal(discoveryShown(LARK, none, false), true);
+assert.equal(discoveryShown(LARK, none, true), false, "Not now: for good");
+assert.equal(discoveryShown(LARK, TWO, false), false, "the repository has areas");
+assert.equal(discoveryShown(LARK, view([APP]), false), false, "even one area");
+assert.equal(discoveryShown(LARK, view([], { held: true, problem: "x" }), false), false, "held: the problem line instead");
+assert.equal(discoveryShown({ ...LARK, notice: false }, none, false), false, "no product at the root");
 assert.equal(discoveryShown(null, none, false), false, "one product");
-assert.equal(discoveryShown(LYRA, null, false), false, "areas not read yet");
+assert.equal(discoveryShown(LARK, null, false), false, "areas not read yet");
 // 1.174.0 (C10, D6): no shared setup — Set up areas… saves on this Mac.
-assert.equal(discoveryShown(LYRA, view([], { shared: false, keptHere: false }), false), true, "no shared setup: kept on this Mac");
-assert.equal(discoveryShown(LYRA, view([], { readOnly: true }), false), false, "read-only: can't save either");
+assert.equal(discoveryShown(LARK, view([], { shared: false, keptHere: false }), false), true, "no shared setup: kept on this Mac");
+assert.equal(discoveryShown(LARK, view([], { readOnly: true }), false), false, "read-only: can't save either");
 assert.equal(discoveryWanted(view([], { shared: false }), false), true, "and looked for");
 assert.equal(discoveryWanted(view([APP], { shared: false, keptHere: true }), false), false, "areas kept here already");
 assert.equal(discoveryWanted(none, false), true);
-assert.deepEqual(discoveryTitleParts(LYRA), [
+assert.deepEqual(discoveryTitleParts(LARK), [
   { text: "This repository seems to hold two products: " },
   { text: "the app", strong: true },
   { text: " (the root)" },
   { text: " and " },
   { text: "a site", strong: true },
-  { text: " (lyrappc-astro/)" },
+  { text: " (lark-astro/)" },
   { text: "." },
 ]);
 

@@ -28,7 +28,7 @@ const card = {
 } as KanbanCard;
 
 function seed() {
-  useWorkspaces.setState({ workspaces: [{ id: WS, name: "lyra", cwd: "/tmp/ply-test" }] as never, activeId: WS });
+  useWorkspaces.setState({ workspaces: [{ id: WS, name: "lark", cwd: "/tmp/ply-test" }] as never, activeId: WS });
   useKanban.setState({ byWorkspace: { [WS]: { cards: [card], loaded: true } } } as never);
   setPlanGates(PRO_GATES);
 }
@@ -70,7 +70,7 @@ afterEach(() => {
 
 describe("a drained release presses once (A5F-04)", () => {
   it("one release_area call over 30 s, the drain stays on, the progress stays", async () => {
-    useWorkspaces.setState({ workspaces: [{ id: WS, name: "lyra", cwd: "/tmp/ply-test" }] as never, activeId: WS });
+    useWorkspaces.setState({ workspaces: [{ id: WS, name: "lark", cwd: "/tmp/ply-test" }] as never, activeId: WS });
     useKanban.setState({ byWorkspace: { [WS]: { cards: [card], loaded: true } } } as never);
     setPlanGates(PRO_GATES);
     const first = firstRunsOn();
@@ -78,7 +78,7 @@ describe("a drained release presses once (A5F-04)", () => {
       fixtures: { ...releaseFixtures(relScope({ readyCardIds: ["r1"] })), release_area: first.fixture, drain_cancel: undefined },
       withToasts: true,
     });
-    const sheet = (await screen.findByRole("dialog", { name: "Release lyra" })) as HTMLElement;
+    const sheet = (await screen.findByRole("dialog", { name: "Release lark" })) as HTMLElement;
     const button = (await within(sheet).findByRole("button", { name: "Release v3.0.2" })) as HTMLButtonElement;
     await waitFor(() => expect(button.disabled).toBe(false));
 
@@ -108,7 +108,7 @@ describe("a drained release presses once (A5F-04)", () => {
     const first = firstRunsOn();
     const fixtures = { ...releaseFixtures(relScope({ readyCardIds: ["r1"] })), release_area: first.fixture, drain_cancel: undefined };
     const r = renderUi(<ReleaseSheet ask={{ workspaceId: WS, areaId: null }} onClose={() => {}} />, { fixtures, withToasts: true });
-    const sheet = (await screen.findByRole("dialog", { name: "Release lyra" })) as HTMLElement;
+    const sheet = (await screen.findByRole("dialog", { name: "Release lark" })) as HTMLElement;
     const button = (await within(sheet).findByRole("button", { name: "Release v3.0.2" })) as HTMLButtonElement;
     await waitFor(() => expect(button.disabled).toBe(false));
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
@@ -119,7 +119,7 @@ describe("a drained release presses once (A5F-04)", () => {
     r.unmount();
     const again = renderUi(<ReleaseSheet ask={{ workspaceId: WS, areaId: null }} onClose={() => {}} />, { fixtures, withToasts: true });
     await advance(2);
-    const reopened = screen.getByRole("dialog", { name: "Release lyra" }) as HTMLElement;
+    const reopened = screen.getByRole("dialog", { name: "Release lark" }) as HTMLElement;
     await advance(30);
     expect(again.tauri.callsOf("release_area")).toHaveLength(1);
     expect(again.tauri.callsOf("drain_cancel")).toHaveLength(0);
@@ -135,7 +135,7 @@ describe("a drained release presses once (A5F-04)", () => {
     const first = new Promise((_, rej) => {
       refuse = rej;
     });
-    useWorkspaces.setState({ workspaces: [{ id: WS, name: "lyra", cwd: "/tmp/ply-test" }] as never, activeId: WS });
+    useWorkspaces.setState({ workspaces: [{ id: WS, name: "lark", cwd: "/tmp/ply-test" }] as never, activeId: WS });
     useKanban.setState({ byWorkspace: { [WS]: { cards: [card], loaded: true } } } as never);
     setPlanGates(PRO_GATES);
     const r = renderUi(<ReleaseSheet ask={{ workspaceId: WS, areaId: null }} onClose={() => {}} />, {
@@ -150,7 +150,7 @@ describe("a drained release presses once (A5F-04)", () => {
       },
       withToasts: true,
     });
-    const sheet = (await screen.findByRole("dialog", { name: "Release lyra" })) as HTMLElement;
+    const sheet = (await screen.findByRole("dialog", { name: "Release lark" })) as HTMLElement;
     const button = (await within(sheet).findByRole("button", { name: "Release v3.0.2" })) as HTMLButtonElement;
     await waitFor(() => expect(button.disabled).toBe(false));
     // A double click while the first press runs: one call.

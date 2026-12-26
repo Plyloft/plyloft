@@ -589,7 +589,7 @@ describe("ClaudeAccountsSection", () => {
       fixtures: fixtures(() => [PRIMARY, SHARING], {
         safety_copies_list: [
           COPY,
-          { ...COPY, stamp: "20261202-180500000", projectName: "lyra-site", madeAt: at(2, 18, 5) },
+          { ...COPY, stamp: "20261202-180500000", projectName: "lark-site", madeAt: at(2, 18, 5) },
           { ...COPY, stamp: "20261201-090000000", reason: "putBack", madeAt: at(1, 9, 0) },
         ],
         safety_copy_put_back: { kept: "20261203-120000000" },
@@ -598,7 +598,7 @@ describe("ClaudeAccountsSection", () => {
     });
     const sheet = await openSafety(r);
     expect(await within(sheet).findByText("plyloft · 3 Dec, 10:42 · before continuing on Work")).toBeTruthy();
-    expect(within(sheet).getByText("lyra-site · 2 Dec, 18:05 · before continuing on Work")).toBeTruthy();
+    expect(within(sheet).getByText("lark-site · 2 Dec, 18:05 · before continuing on Work")).toBeTruthy();
     expect(within(sheet).getByText("plyloft · 1 Dec, 09:00 · before putting a copy back")).toBeTruthy();
     const first = within(sheet).getByText("plyloft · 3 Dec, 10:42 · before continuing on Work").closest(".ux-row") as HTMLElement;
     await r.user.click(within(first).getByRole("button", { name: "Put back…" }));

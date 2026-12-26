@@ -73,11 +73,11 @@ assert.match(reservedIdWords("site", "site-2"), /“site” belonged to an area 
 // no area has yet are added, with ids unique against the list.
 const here: AreaDef[] = [
   { id: "app", name: "App", path: "", tagPrefix: "" },
-  { id: "site", name: "Website", path: "lyrappc-astro/", tagPrefix: "web-" },
+  { id: "site", name: "Website", path: "lark-astro/", tagPrefix: "web-" },
 ];
 const suggested: AreaDef[] = [
   { id: "app", name: "App", path: "", label: "area:app", tagPrefix: "" },
-  { id: "site", name: "Site", path: "lyrappc-astro", label: "area:site", tagPrefix: "site-" },
+  { id: "site", name: "Site", path: "lark-astro", label: "area:site", tagPrefix: "site-" },
   { id: "site", name: "Site", path: "docs-site", label: "area:site", tagPrefix: "site-" },
 ];
 const merged = mergeSuggestion(here, suggested, new Set(["app", "site"]));
@@ -126,7 +126,7 @@ assert.equal(versionNowWords({ version: "3.0.1" }, [{ path: "x.json", kind: "pac
 assert.equal(versionNowWords({ version: null }, files, files), "");
 assert.equal(versionNowWords(null, files, files), "");
 assert.equal(folderWords(""), "the whole project, except the other areas' folders");
-assert.equal(folderWords("/lyrappc-astro/"), "lyrappc-astro/");
+assert.equal(folderWords("/lark-astro/"), "lark-astro/");
 const v = (extra: Partial<AreasView>) => ({ problem: null, held: false, ...extra }) as AreasView;
 assert.equal(pageProblem(v({})), null);
 assert.match(pageProblem(v({ problem: "Two areas use site/.", held: true }))!.text, /^This repository's areas can't be used: Two areas use site\/\. No card can start/);
@@ -212,14 +212,14 @@ assert.match(pageProblem(v({ problem: "x" }))!.text, /This Mac keeps using the o
 
 // ── 1.174.0 (DS6, settings.html scenes 9–10) ──────────────────────────
 {
-  const site: AreaDef = { id: "site", name: "Site", path: "site", targetBranch: "main", lookAt: "https://www.lyrappc.com/", tagPrefix: "site-" };
+  const site: AreaDef = { id: "site", name: "Site", path: "site", targetBranch: "main", lookAt: "https://www.lark.example/", tagPrefix: "site-" };
   const app: AreaDef = { id: "app", name: "App", path: "", tagPrefix: "" };
   assert.equal(areaSummary(app, "", "staging"), "whole project · cards go to staging · no release tagged yet; its tags will start with v");
   // G2 walk: before the tags are read, nothing is said about them.
   assert.equal(areaSummary(app, "", "staging", "reading"), "whole project · cards go to staging");
   assert.equal(
     areaSummary(site, "site-", "staging"),
-    "site/ · cards go to main · no release tagged yet; its tags will start with site-v · www.lyrappc.com",
+    "site/ · cards go to main · no release tagged yet; its tags will start with site-v · www.lark.example",
   );
   assert.equal(
     areaSummary(app, "", "staging", { tagPrefix: "", latestTag: "v1.300.1" }),
@@ -228,7 +228,7 @@ assert.match(pageProblem(v({ problem: "x" }))!.text, /This Mac keeps using the o
   );
   assert.equal(
     areaSummary(site, "web-", "staging", { tagPrefix: "site-", latestTag: "site-v3.0.2" }),
-    "site/ · cards go to main · no release tagged yet; its tags will start with web-v · www.lyrappc.com",
+    "site/ · cards go to main · no release tagged yet; its tags will start with web-v · www.lark.example",
     "a prefix changed here",
   );
   assert.deepEqual(areaSubPage([app, site], 1), { title: "Site", lede: "site/ · one of 2 areas", back: "Areas" });

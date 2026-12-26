@@ -91,7 +91,7 @@ pub struct AreaDef {
     /// What the picker and the sheets say ("Site"); empty reads as the id.
     #[serde(default)]
     pub name: String,
-    /// The folder, **from the repository root** ("lyrappc-astro"), whatever
+    /// The folder, **from the repository root** ("lark-astro"), whatever
     /// folder the workspace was opened on; "" or "/" is the root area: the
     /// whole repository except the other areas' folders.
     #[serde(default)]
@@ -385,7 +385,7 @@ pub fn path_in(folder: &str, file: &str) -> bool {
     folder.is_empty() || file == folder || file.starts_with(&format!("{folder}/"))
 }
 
-/// The folder as a sheet writes it: "lyrappc-astro/", or the root's words.
+/// The folder as a sheet writes it: "lark-astro/", or the root's words.
 pub fn folder_words(path: &str) -> String {
     let path = normalize_path(path);
     if path.is_empty() {

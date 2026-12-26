@@ -40,7 +40,7 @@ const status = (accounts: GithubAccount[] | null): GithubStatus => ({
 const TWO = [acct("main-acct", { active: true }), acct("work-acct")];
 
 const rows: WorkspaceGithub[] = [
-  { id: "a", name: "Lyra", repo: "acme/lyra", ssh: false, account: null },
+  { id: "a", name: "Lark", repo: "acme/lark", ssh: false, account: null },
   { id: "b", name: "Vega", repo: "me/vega", ssh: true, account: "work-acct" },
 ];
 
@@ -71,16 +71,16 @@ describe("GitHubAccountsSection", () => {
     renderUi(<GitHubAccountsSection />, { fixtures: fixtures(TWO) });
     expect(await screen.findByText("Account for each project")).toBeTruthy();
     expect(screen.getByText("Signed in with 2 accounts: main-acct (active), work-acct.")).toBeTruthy();
-    const lyra = (await screen.findByRole("combobox", { name: "GitHub account for Lyra" })) as HTMLSelectElement;
-    expect(lyra.value).toBe(ACTIVE_ACCOUNT);
-    expect(within(lyra).getAllByRole("option").map((o) => o.textContent)).toEqual([
+    const lark = (await screen.findByRole("combobox", { name: "GitHub account for Lark" })) as HTMLSelectElement;
+    expect(lark.value).toBe(ACTIVE_ACCOUNT);
+    expect(within(lark).getAllByRole("option").map((o) => o.textContent)).toEqual([
       "Active account (main-acct)",
       "main-acct",
       "work-acct",
     ]);
     const vega = screen.getByRole("combobox", { name: "GitHub account for Vega" }) as HTMLSelectElement;
     expect(vega.value).toBe("work-acct");
-    expect(screen.getByText("acme/lyra")).toBeTruthy();
+    expect(screen.getByText("acme/lark")).toBeTruthy();
     expect(
       screen.getByText("me/vega · Pushes and fetches use your SSH keys; Plyloft's other GitHub calls use this account."),
     ).toBeTruthy();
@@ -88,14 +88,14 @@ describe("GitHubAccountsSection", () => {
 
   it("writes the chosen login, and the active account as none", async () => {
     const r = renderUi(<GitHubAccountsSection />, { fixtures: fixtures(TWO) });
-    const lyra = await screen.findByRole("combobox", { name: "GitHub account for Lyra" });
-    await r.user.selectOptions(lyra, "work-acct");
+    const lark = await screen.findByRole("combobox", { name: "GitHub account for Lark" });
+    await r.user.selectOptions(lark, "work-acct");
     await waitFor(() =>
       expect(r.tauri.callsOf("workspace_set_github_account").map((c) => c.args)).toEqual([
         { id: "a", login: "work-acct" },
       ]),
     );
-    await waitFor(() => expect((lyra as HTMLSelectElement).value).toBe("work-acct"));
+    await waitFor(() => expect((lark as HTMLSelectElement).value).toBe("work-acct"));
     const vega = screen.getByRole("combobox", { name: "GitHub account for Vega" });
     await r.user.selectOptions(vega, ACTIVE_ACCOUNT);
     await waitFor(() =>
@@ -116,11 +116,11 @@ describe("GitHubAccountsSection", () => {
       },
       withToasts: true,
     });
-    const lyra = (await screen.findByRole("combobox", { name: "GitHub account for Lyra" })) as HTMLSelectElement;
-    await r.user.selectOptions(lyra, "work-acct");
+    const lark = (await screen.findByRole("combobox", { name: "GitHub account for Lark" })) as HTMLSelectElement;
+    await r.user.selectOptions(lark, "work-acct");
     // 1.176.2 (E1): the toast now has a body (the cause), so its title ends in a full stop.
-    expect(await screen.findByText("Couldn't change Lyra's GitHub account.")).toBeTruthy();
-    expect(lyra.value).toBe(ACTIVE_ACCOUNT);
+    expect(await screen.findByText("Couldn't change Lark's GitHub account.")).toBeTruthy();
+    expect(lark.value).toBe(ACTIVE_ACCOUNT);
   });
 
   it("keeps a chosen login gh no longer lists visible, and says its calls stop", async () => {
@@ -154,7 +154,7 @@ describe("GitHubAccountsSection", () => {
     expect(screen.queryByText("No project is on GitHub yet.")).toBeNull();
     fail = false;
     await r.user.click(screen.getByRole("button", { name: "Read it again" }));
-    expect(await screen.findByRole("combobox", { name: "GitHub account for Lyra" })).toBeTruthy();
+    expect(await screen.findByRole("combobox", { name: "GitHub account for Lark" })).toBeTruthy();
   });
 
   it("Add another account opens Setup on its GitHub step", async () => {
@@ -200,7 +200,7 @@ describe("the pure parts", () => {
   });
 
   it("an HTTPS workspace's hint is its repository", () => {
-    expect(workspaceHint(rows[0], TWO)).toBe("acme/lyra");
+    expect(workspaceHint(rows[0], TWO)).toBe("acme/lark");
   });
 });
 

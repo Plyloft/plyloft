@@ -52,7 +52,7 @@ const SESSIONS: TerminalHistorySession[] = [
 
 function setup() {
   act(() => {
-    useWorkspaces.setState({ workspaces: [ws("a", "Lyra"), ws("b", "Site")], activeId: "a" });
+    useWorkspaces.setState({ workspaces: [ws("a", "Lark"), ws("b", "Site")], activeId: "a" });
     useTiles.setState({ byWorkspace: {} });
     // QoL 11.1: Sessions is History's own tab.
     useUi.getState().setHistoryView({ tab: "sessions" });
@@ -90,11 +90,11 @@ describe("History › Sessions", () => {
     expect(heads[2].className).toContain("ux-list-col--sm");
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows.map((tr) => [...tr.querySelectorAll("td")].map((td) => td.textContent))).toEqual([
-      ["Cache tests", "Codex", "Lyra", "now", "Running", "Open session"],
+      ["Cache tests", "Codex", "Lark", "now", "Running", "Open session"],
       ["Site header", "Claude", "Site", "10m", "20 min", "Resume"],
-      ["Dark mode", "Claude · resumed", "Lyra", "15m", "5 min", "Resume"],
-      ["Dark mode", "Claude", "Lyra", "48m", "12 min", "Resume"],
-      ["Old work", "Claude", "Lyra", "2d", "3 min", "Resume" + FILE_GONE],
+      ["Dark mode", "Claude · resumed", "Lark", "15m", "5 min", "Resume"],
+      ["Dark mode", "Claude", "Lark", "48m", "12 min", "Resume"],
+      ["Old work", "Claude", "Lark", "2d", "3 min", "Resume" + FILE_GONE],
     ]);
     const gone = rows[4].querySelector("button") as HTMLButtonElement;
     expect(gone.disabled).toBe(true);
@@ -105,7 +105,7 @@ describe("History › Sessions", () => {
 
   it("dates a session with no end by its conversation's last write, from the same call", async () => {
     act(() => {
-      useWorkspaces.setState({ workspaces: [ws("a", "Lyra")], activeId: "a" });
+      useWorkspaces.setState({ workspaces: [ws("a", "Lark")], activeId: "a" });
       useUi.getState().setHistoryView({ tab: "sessions" });
     });
     const r = renderUi(<ActivityView env={env} />, {
@@ -129,8 +129,8 @@ describe("History › Sessions", () => {
           .slice(1)
           .map((tr) => [...tr.querySelectorAll("td")].slice(0, 4).map((td) => td.textContent)),
       ).toEqual([
-        ["Quit open", "Claude", "Lyra", "20m"],
-        ["Ended", "Claude", "Lyra", "1h"],
+        ["Quit open", "Claude", "Lark", "20m"],
+        ["Ended", "Claude", "Lark", "1h"],
       ]),
     );
     // Round 1: one call — no scan of every conversation per workspace.
@@ -153,7 +153,7 @@ describe("History › Sessions", () => {
 
   it("says so when the sessions can't be read", async () => {
     act(() => {
-      useWorkspaces.setState({ workspaces: [ws("a", "Lyra")], activeId: "a" });
+      useWorkspaces.setState({ workspaces: [ws("a", "Lark")], activeId: "a" });
       useUi.getState().setHistoryView({ tab: "sessions" });
     });
     const r = renderUi(<ActivityView env={env} />, {
@@ -170,14 +170,14 @@ describe("History › Sessions", () => {
 
   it("names a workspace whose record doesn't parse", async () => {
     act(() => {
-      useWorkspaces.setState({ workspaces: [ws("a", "Lyra")], activeId: "a" });
+      useWorkspaces.setState({ workspaces: [ws("a", "Lark")], activeId: "a" });
       useUi.getState().setHistoryView({ tab: "sessions" });
     });
     const r = renderUi(<ActivityView env={env} />, {
       fixtures: { activity_feed: FEED, terminal_sessions_history_all: { sessions: [], unreadable: ["a"] } },
     });
     r.tauri.allowUnhandled();
-    expect(await screen.findByText(/The sessions of Lyra couldn't be read/)).toBeTruthy();
+    expect(await screen.findByText(/The sessions of Lark couldn't be read/)).toBeTruthy();
   });
 
   // QoL 11.1 (F8): Sessions is a tab, reached at once, and History's filters apply to it.

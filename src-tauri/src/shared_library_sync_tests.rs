@@ -1560,12 +1560,12 @@ fn a_lost_pull_request_is_found_after_its_branch_was_deleted() {
     let w = World::new();
     let work = w.path("work");
     // origin as GitHub knows it, served by the local bare repository.
-    let url = "https://github.com/o/lyra.git";
+    let url = "https://github.com/o/lark.git";
     let bare = w.path("origin.git").display().to_string();
     run_git(&work, &["config", &format!("url.{bare}.insteadOf"), url]);
     run_git(&work, &["remote", "set-url", "origin", url]);
     let git = w.git();
-    assert_eq!(git.github_repo().as_deref(), Some("o/lyra"));
+    assert_eq!(git.github_repo().as_deref(), Some("o/lark"));
 
     // A fake gh that still lists a merged PR whose head branch is gone.
     let dir = w.path("gh");
@@ -1575,7 +1575,7 @@ fn a_lost_pull_request_is_found_after_its_branch_was_deleted() {
         &script,
         "#!/bin/sh\nprev=\"\"; head=\"\"\nfor a in \"$@\"; do [ \"$prev\" = \"--head\" ] && head=\"$a\"; prev=\"$a\"; done\n\
          if [ \"$1 $2\" = \"pr list\" ] && [ \"$head\" = \"atelier/knowledge-auth-flow-1\" ]; then\n\
-           echo \"https://github.com/o/lyra/pull/12 MERGED staging\"\nfi\n",
+           echo \"https://github.com/o/lark/pull/12 MERGED staging\"\nfi\n",
     )
     .unwrap();
     use std::os::unix::fs::PermissionsExt;
@@ -1848,13 +1848,13 @@ fn instructions_change(
 }
 
 /// Point origin's URL at the local bare repository through `insteadOf`, so
-/// `github_repo()` answers `o/lyra` and the pull-request path is reachable.
+/// `github_repo()` answers `o/lark` and the pull-request path is reachable.
 #[cfg(unix)]
 fn as_github(w: &World) {
     let work = w.path("work");
     let bare = w.path("origin.git").display().to_string();
-    run_git(&work, &["config", &format!("url.{bare}.insteadOf"), "https://github.com/o/lyra.git"]);
-    run_git(&work, &["remote", "set-url", "origin", "https://github.com/o/lyra.git"]);
+    run_git(&work, &["config", &format!("url.{bare}.insteadOf"), "https://github.com/o/lark.git"]);
+    run_git(&work, &["remote", "set-url", "origin", "https://github.com/o/lark.git"]);
 }
 
 /// A fake `gh` that creates pull request #77 and remembers nothing else. A
@@ -1869,7 +1869,7 @@ fn gh_creating_prs(dir: &Path) -> Gh {
             "#!/bin/sh\nprintf '%s ' \"$@\" >> \"{d}/gh.log\"\n\
              case \" $* \" in *\" --body-file - \"*) cat >> \"{d}/gh.log\" ;; esac\n\
              printf '\\n' >> \"{d}/gh.log\"\n\
-             case \"$1 $2\" in\n  \"pr create\") echo https://github.com/o/lyra/pull/77 ;;\nesac\n",
+             case \"$1 $2\" in\n  \"pr create\") echo https://github.com/o/lark/pull/77 ;;\nesac\n",
             d = dir.display()
         ),
     )
@@ -2528,7 +2528,7 @@ fn two_instructions_changes_cannot_queue_at_once() {
 /// GH #162: the first refresh after the 1.144.0 upgrade must announce nothing
 /// for the instruction files.
 ///
-/// The Tier 4 walk on LYRA: a Sync toasted `MatteoB-adv added CLAUDE.md`, about a
+/// The Tier 4 walk on LARK: a Sync toasted `MatteoB-adv added CLAUDE.md`, about a
 /// file that had been on `staging` for months. The previous manifest was written
 /// before GH #101 and records no `instructions/*` items, so the diff read every
 /// one of them as `(None, Some(_))` — "added". A build that never looked is not a
