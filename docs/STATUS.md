@@ -9,6 +9,28 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
+## Unreleased — Sessions that stay yours, and a clearer count in Connect
+
+**State.** Not released yet.
+
+**What.**
+- **Connect: a task and its report are one wake.** With "Plyloft may start a stopped chat" on, a task that starts a chat used one wake and its report another. They now use one. Each of the two can start a chat once, so one wake can start two chats, and that uses your plan. A task whose report never comes keeps the one it used. A second task uses another. A second report for the same task is refused, as before.
+- **A chat is never lost from the reopen offer.** If you quit while a chat was very slow to open, its program could appear after Plyloft had written down what was open, and take the chat off the list. What the quit wrote is now final.
+- **A terminal waiting its turn counts as open.** With several opening at once, the last could wait for seconds, and its folder could be deleted or its account removed meanwhile. It now counts from the moment you ask for it.
+- **A folder that isn't there any more.** A terminal or a chat asked to open in it started in your home folder without saying so. It now starts nothing, and says which folder is missing.
+- **Closing a running tile** no longer waits for the disk.
+- **Diagnostics and Try it.** Keys pressed in the new terminal before Plyloft types its command there joined that command. They are now dropped until it is typed.
+- **Quitting** no longer asks about a chat that is only opening because its terminal came late.
+
+**Known limits.** A chat whose terminal is there but that goes on opening for more than twenty seconds still counts as working when you quit: Plyloft can't tell what it does. A conversation reopened without naming its account doesn't count for that account until its turn comes; if the account was removed meanwhile, it isn't opened. When the disk doesn't answer for five seconds at quit, Plyloft quits anyway, and the next start settles what was still written as running.
+
+**Verification.** Focused automated checks on a Mac, each written to fail first where the fault could be reproduced. Not walked in the app yet, and nothing here was run on Windows.
+
+### For whoever releases or tests
+
+- `release.sh` checks, before it builds, that `node_modules` is what `package-lock.json` says, that each Tauri package goes with its Rust crate, and that the site's checkout is up to date with no changelog draft left in it. It prints the commands that fix it and discards nothing.
+- `vm-build.sh` says "built" only for its own run and for the branch's own commit; a second build at the same time is refused.
+
 ## v1.189.0 — Sessions open without holding the window
 
 **State.** Not released yet.
