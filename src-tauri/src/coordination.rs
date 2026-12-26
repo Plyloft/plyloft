@@ -16,6 +16,9 @@ use std::sync::{Arc, OnceLock};
 use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 
+pub(crate) mod folder_read;
+use folder_read::FolderRead;
+
 pub use ply_collab::{
     Attendance, CapabilityLevel, CoordinationWarning, Enforcement, ExecutionKind, HandoffRecord,
     IdentityPath, ProjectContext, ProjectRelevance, Provider, RetentionClass, SessionRecord,
@@ -289,8 +292,14 @@ impl CoordinationRegistry {
         read(&self.inner.state.lock().sessions)
     }
 
+    #[cfg(test)]
     pub fn reserve(&self, intent: SpawnIntent) -> Result<SpawnReservation, String> {
-        let session_id = self.begin(intent)?;
+        self.reserve_in(intent, None)
+    }
+
+    /// `folder`: what was read ahead of this very start (`folder_read`).
+    pub(crate) fn reserve_in(&self, intent: SpawnIntent, folder: Option<FolderRead>) -> Result<SpawnReservation, String> {
+        let session_id = self.begin_in(intent, folder)?;
         Ok(SpawnReservation {
             registry: self.clone(),
             session_id,
@@ -298,19 +307,28 @@ impl CoordinationRegistry {
         })
     }
 
+    #[cfg(test)]
     pub fn begin(&self, intent: SpawnIntent) -> Result<String, String> {
+        self.begin_in(intent, None)
+    }
+
+    fn begin_in(&self, intent: SpawnIntent, folder: Option<FolderRead>) -> Result<String, String> {
         intent.validate()?;
-        let project = match intent.project {
+        let (project, base_revision) = match intent.project {
             SpawnProject::Project { workspace_id, cwd } => {
-                ProjectRelevance::Project(resolve_project_context(&workspace_id, &cwd)?)
+                // A writer that must be alone in its worktree never goes on
+                // with a guess of which one it is.
+                let limit = (intent.enforcement != Enforcement::Exclusive).then_some(folder_read::LIMIT);
+                let read = folder.unwrap_or_else(|| folder_read::read(&workspace_id, &cwd, limit));
+                (ProjectRelevance::Project(read.project?), read.head)
             }
-            SpawnProject::NonProject { reason } => ProjectRelevance::NonProject {
-                reason: bounded(&reason, ERROR_MAX_CHARS),
-            },
+            SpawnProject::NonProject { reason } => (
+                ProjectRelevance::NonProject {
+                    reason: bounded(&reason, ERROR_MAX_CHARS),
+                },
+                None,
+            ),
         };
-        let base_revision = project
-            .project()
-            .and_then(|project| git_head(Path::new(&project.display_cwd)));
         let workspace_id = project
             .project()
             .map(|project| project.workspace_id.clone());
@@ -828,6 +846,13 @@ fn resolve_project_context_with_git(
     cwd: &Path,
     git_executable: Option<&str>,
 ) -> Result<ProjectContext, String> {
+    let canonical_cwd = project_folder(workspace_id, cwd)?;
+    let read = git_executable
+        .and_then(|git| git_project(workspace_id, &canonical_cwd, |args| git_capture(git, &canonical_cwd, args)));
+    Ok(read.unwrap_or_else(|| folder_project(workspace_id, &canonical_cwd)))
+}
+
+fn project_folder(workspace_id: &str, cwd: &Path) -> Result<PathBuf, String> {
     if workspace_id.trim().is_empty() {
         return Err("workspace id is required for a project session".to_string());
     }
@@ -843,41 +868,46 @@ fn resolve_project_context_with_git(
         ));
     }
 
-    if let Some(git) = git_executable {
-        let common = git_capture(git, &canonical_cwd, &["rev-parse", "--git-common-dir"]);
-        let top = git_capture(git, &canonical_cwd, &["rev-parse", "--show-toplevel"]);
-        if let (Some(common), Some(top)) = (common, top) {
-            let common = canonicalize_git_output(&canonical_cwd, &common);
-            let top = canonicalize_git_output(&canonical_cwd, &top);
-            if let (Ok(common), Ok(top)) = (common, top) {
-                return Ok(ProjectContext {
-                    workspace_id: workspace_id.to_string(),
-                    git: true,
-                    project: identity_path(&common),
-                    worktree: identity_path(&top),
-                    display_cwd: canonical_cwd.to_string_lossy().into_owned(),
-                });
-            }
-        }
-    }
+    Ok(canonical_cwd)
+}
 
-    let fallback = identity_path(&canonical_cwd);
-    Ok(ProjectContext {
+/// What git says the folder is. `None`: no repository, or no answer.
+fn git_project(workspace_id: &str, canonical_cwd: &Path, git: impl Fn(&[&str]) -> Option<String>) -> Option<ProjectContext> {
+    let common = git(&["rev-parse", "--git-common-dir"])?;
+    let top = git(&["rev-parse", "--show-toplevel"])?;
+    let common = canonicalize_git_output(canonical_cwd, &common).ok()?;
+    let top = canonicalize_git_output(canonical_cwd, &top).ok()?;
+    Some(ProjectContext {
         workspace_id: workspace_id.to_string(),
-        git: false,
-        project: fallback.clone(),
-        worktree: fallback,
+        git: true,
+        project: identity_path(&common),
+        worktree: identity_path(&top),
         display_cwd: canonical_cwd.to_string_lossy().into_owned(),
     })
 }
 
+/// The folder by itself, as a project that isn't a repository.
+fn folder_project(workspace_id: &str, folder: &Path) -> ProjectContext {
+    let fallback = identity_path(folder);
+    ProjectContext {
+        workspace_id: workspace_id.to_string(),
+        git: false,
+        project: fallback.clone(),
+        worktree: fallback,
+        display_cwd: folder.to_string_lossy().into_owned(),
+    }
+}
+
+/// No limit, never on the window's thread; the exit cleanup kills it.
 fn git_capture(git: &str, cwd: &Path, args: &[&str]) -> Option<String> {
-    let output = crate::platform::new_command(git)
-        .arg("-C")
-        .arg(cwd)
-        .args(args)
-        .output()
-        .ok()?;
+    let mut command = crate::platform::new_command(git);
+    command.arg("-C").arg(cwd).args(args);
+    crate::worktrees::run_bounded_output_under(&mut command, std::time::Duration::MAX, &folder_read::GITS)
+        .ok()
+        .and_then(git_answer)
+}
+
+fn git_answer(output: std::process::Output) -> Option<String> {
     if !output.status.success() {
         return None;
     }

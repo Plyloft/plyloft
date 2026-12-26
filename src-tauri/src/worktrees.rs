@@ -971,7 +971,7 @@ impl Drop for FetchGroup<'_> {
 /// App exit: refuse new fetches and kill every in-flight one's process
 /// group. Returns how many groups were signalled.
 pub fn kill_active_fetches() -> usize {
-    FETCHES.shutdown() + PUSHES.shutdown() + keyed_pushes().values().map(|r| r.shutdown()).sum::<usize>()
+    FETCHES.shutdown() + crate::coordination::folder_read::GITS.shutdown() + PUSHES.shutdown() + keyed_pushes().values().map(|r| r.shutdown()).sum::<usize>()
 }
 
 /// 1.175.0 (F3): the pushes a person may Stop ("Put it on GitHub…"): their
@@ -1306,6 +1306,15 @@ pub(crate) fn run_bounded_output(
     timeout: Duration,
 ) -> Result<std::process::Output, BoundedFailure> {
     run_bounded_output_in(cmd, timeout, &FETCHES, StdoutUse::Parsed)
+}
+
+/// [`run_bounded_output`] under a registry of the caller's own.
+pub(crate) fn run_bounded_output_under(
+    cmd: &mut Command,
+    timeout: Duration,
+    children: &FetchRegistry,
+) -> Result<std::process::Output, BoundedFailure> {
+    run_bounded_output_in(cmd, timeout, children, StdoutUse::Parsed)
 }
 
 /// R8: [`run_bounded_output`] for a command whose stdout is not its answer

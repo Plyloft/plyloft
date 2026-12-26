@@ -406,16 +406,21 @@ pub async fn cli_fresh_check(tool: String, workspace_id: Option<String>, pty_id:
             if pty_id.is_some() {
                 crate::connect::read_helper_ahead();
             }
-            #[cfg(any(target_os = "macos", windows))]
-            if let (Some(ws), Some(pty)) = (workspace_id.as_deref(), pty_id.as_deref()) {
-                use tauri::Manager;
-                let registry = app.state::<crate::pty::PtyRegistry>();
+            let (Some(ws), Some(pty)) = (workspace_id.as_deref(), pty_id.as_deref()) else { return Ok(()) };
+            use tauri::Manager;
+            let registry = app.state::<crate::pty::PtyRegistry>();
+            std::thread::scope(|both| {
+                // Beside the version, so the chat waits for the longer of the two.
+                if let Some(cwd) = cwd.as_deref() {
+                    both.spawn(|| registry.folders.read(pty, ws, Path::new(cwd)));
+                }
+                #[cfg(any(target_os = "macos", windows))]
                 if registry.connect.enabled(ws) {
                     registry.compatibility.check(ws, cli, pty, &program, &fresh.env.path, cwd.as_deref());
                 }
-            }
-            #[cfg(not(any(target_os = "macos", windows)))]
-            let _ = (program, workspace_id, pty_id, cwd, app);
+                #[cfg(not(any(target_os = "macos", windows)))]
+                let _ = &program;
+            });
             Ok(())
         })
     })

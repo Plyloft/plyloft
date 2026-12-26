@@ -641,6 +641,8 @@ pub struct PtyRegistry {
     /// Phase 2B: single-process owner for managed session records. Wired once
     /// during Tauri setup; absent only in focused PTY unit tests.
     coordination: OnceLock<crate::coordination::CoordinationRegistry>,
+    /// What a tile's own check read of its folder, for its spawn alone.
+    pub(crate) folders: crate::coordination::folder_read::Ahead,
     /// GH #124: set by `kill_all` (Ply quitting). A child spawned after it
     /// — a review handed on while the cleanup ran — is killed when it
     /// registers instead of outliving Ply. Read and set under `sessions`.
@@ -1420,8 +1422,10 @@ impl PtyRegistry {
     fn begin_coordination(
         &self,
         intent: crate::coordination::SpawnIntent,
+        tile: Option<&str>,
     ) -> Result<Option<crate::coordination::SpawnReservation>, String> {
         intent.validate()?;
+        let folder = tile.and_then(|id| self.folders.take(id, &intent.project));
         // OB-3: Setup's guided terminal is typed but never recorded.
         if !intent.recorded() {
             return Ok(None);
@@ -1435,7 +1439,7 @@ impl PtyRegistry {
         self.coordination
             .get()
             .cloned()
-            .map(|registry| registry.reserve(intent))
+            .map(|registry| registry.reserve_in(intent, folder))
             .transpose()
     }
 
@@ -1581,7 +1585,7 @@ impl PtyRegistry {
         session_env(&mut command, &env.path, true, &ports, &managed);
 
         crate::session_mark::put(&mut command, &id);
-        let mut reservation = self.begin_coordination(intent)?;
+        let mut reservation = self.begin_coordination(intent, Some(&id))?;
         // GH #124: held from before the child exists until it is
         // registered, so `kill_all` either waits for it and kills it, or it
         // never starts — no child is created after the quit cleanup.
@@ -2473,7 +2477,7 @@ impl PtyRegistry {
         session_env(&mut command, &env.path, true, &ports, &managed);
 
         crate::session_mark::put(&mut command, &id);
-        let mut reservation = self.begin_coordination(intent)?;
+        let mut reservation = self.begin_coordination(intent, None)?;
         // GH #124: held from before the child exists until it is
         // registered, so `kill_all` either waits for it and kills it, or it
         // never starts — no child is created after the quit cleanup.
@@ -2687,7 +2691,7 @@ impl PtyRegistry {
         let id = Uuid::new_v4().to_string();
         crate::session_mark::put(&mut command, &id);
         // Not recorded (`SpawnIntent::recorded`), so there is no reservation.
-        let _ = self.begin_coordination(intent)?;
+        let _ = self.begin_coordination(intent, None)?;
         // GH #124: as in `spawn` — no child is created after the quit cleanup.
         let spawning = self.spawn_gate.read();
         if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
@@ -2811,7 +2815,7 @@ impl PtyRegistry {
             .map_err(|e| format!("openpty: {e}"))?;
         let id = Uuid::new_v4().to_string();
         crate::session_mark::put(&mut command, &id);
-        let mut reservation = self.begin_coordination(intent)?;
+        let mut reservation = self.begin_coordination(intent, None)?;
         // GH #124: as in `spawn` — no child is created after the quit cleanup.
         let spawning = self.spawn_gate.read();
         if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
@@ -3007,7 +3011,7 @@ impl PtyRegistry {
 
         let id = Uuid::new_v4().to_string();
         crate::session_mark::put(&mut command, &id);
-        let mut reservation = self.begin_coordination(intent)?;
+        let mut reservation = self.begin_coordination(intent, None)?;
         // GH #124: held from before the child exists until it is
         // registered, so `kill_all` either waits for it and kills it, or it
         // never starts — no child is created after the quit cleanup.
