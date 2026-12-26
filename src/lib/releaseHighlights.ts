@@ -53,6 +53,29 @@ export const FIRST_HIGHLIGHTS = "1.167.0";
 /** Newest first. Every release from 1.167.0 on has one. */
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
   {
+    version: "1.187.0",
+    date: "2026-12-26",
+    title: "Answer from the Inbox, and teams that keep their work",
+    points: [
+      {
+        text: "On Mac, when Claude asks you to choose, you can answer from the Inbox. Only what you choose or write is sent, and Answer in the chat gives the question back at any time. Off until you turn it on.",
+        action: { nav: { settings: "claude-codex" } },
+      },
+      {
+        text: "On Mac, a team of chats in Connect keeps its tasks, reports and proposed cards after a restart. Nothing starts again until you press Resume.",
+      },
+      {
+        text: "On Mac, you can let Plyloft wake a chat that stopped when a task or a report waits for it. You choose how many times and for how long.",
+      },
+      {
+        text: "When the computer is busy, the sidebar names the session that uses it the most. The arrow beside Computer CPU lists what each one uses.",
+      },
+      {
+        text: "The Reviewer's findings that were still to send when Plyloft closed now wait for you, with Send, Copy and Discard.",
+      },
+    ],
+  },
+  {
     version: "1.186.0",
     date: "2026-12-26",
     title: "Always know what is going on, and nothing gets lost",
