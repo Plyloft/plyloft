@@ -37,8 +37,17 @@ fn data(target: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The same folder, written with `\\?\` or without: what is read back has it
+/// where a path is too long to do without.
+#[cfg(any(windows, test))]
+fn same(read: &std::path::Path, target: &std::path::Path) -> bool {
+    let plain = |path: &std::path::Path| path.to_str().map(|p| std::path::PathBuf::from(p.strip_prefix(r"\\?\").unwrap_or(p)));
+    plain(read).is_some_and(|read| plain(target) == Some(read))
+}
+
 /// A junction at `link` to the absolute `target`. Nothing is left at `link`
-/// when it can't be made, or doesn't lead there; one already there stays.
+/// when it can't be made, or doesn't lead to that folder; one already there
+/// stays. The folder needn't be one that may be listed.
 #[cfg(windows)]
 pub(crate) fn make(target: &std::path::Path, link: &std::path::Path) -> std::io::Result<()> {
     use std::io::{Error, ErrorKind};
@@ -47,7 +56,13 @@ pub(crate) fn make(target: &std::path::Path, link: &std::path::Path) -> std::io:
         .and_then(data)
         .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "a junction can't lead to this folder"))?;
     std::fs::create_dir(link)?;
-    let made = set(link, &data).and_then(|()| std::fs::read_dir(link).map(drop));
+    let made = set(link, &data).and_then(|()| {
+        if std::fs::metadata(link)?.is_dir() && same(&std::fs::read_link(link)?, target) {
+            Ok(())
+        } else {
+            Err(Error::other("the junction doesn't lead to its folder"))
+        }
+    });
     if made.is_err() {
         // The link or the empty folder alone, never what it leads to.
         let _ = std::fs::remove_dir(link);
@@ -108,6 +123,42 @@ mod tests {
             assert_eq!(data(no), None, "{no}");
         }
         assert_eq!(data(&format!(r"C:\{}", "x".repeat(9000))), None);
+    }
+
+    #[test]
+    fn what_is_read_back_is_compared_whatever_its_form() {
+        let same = |a: &str, b: &str| super::same(a.as_ref(), b.as_ref());
+        assert!(same(r"\\?\C:\a b", r"C:\a b"));
+        assert!(same(r"C:\a b", r"\\?\C:\a b"));
+        assert!(same(r"\\?\Volume{1}\x", r"\\?\Volume{1}\x"));
+        assert!(!same(r"\\?\C:\a", r"C:\b"));
+    }
+
+    /// One may enter it and not list it; and a path past 260 characters.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_that_cant_be_listed_and_a_long_one_are_linked() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::platform::canonicalize(dir.path()).unwrap();
+        let closed = root.join("closed");
+        std::fs::create_dir(&closed).unwrap();
+        std::fs::write(closed.join("f"), "x").unwrap();
+        let icacls = |args: &[&str]| {
+            let done = crate::platform::new_command("icacls").arg(&closed).args(args).output().unwrap();
+            assert!(done.status.success());
+        };
+        icacls(&["/deny", "*S-1-1-0:(RD)"]);
+        let listed = std::fs::read_dir(&closed).is_ok();
+        let made = make(&closed, &root.join("to closed"));
+        icacls(&["/remove:d", "*S-1-1-0"]);
+        assert!(!listed, "the folder can be listed: nothing is proved");
+        made.unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("to closed").join("f")).unwrap(), "x");
+
+        let long = root.join("l".repeat(150)).join("m".repeat(150));
+        std::fs::create_dir_all(&long).unwrap();
+        make(&long, &root.join("to long")).unwrap();
+        assert!(std::fs::metadata(root.join("to long")).unwrap().is_dir());
     }
 
     /// `mklink` had to refuse a `%`, which `cmd` would expand.
