@@ -50,6 +50,23 @@ describe("Claude account launch observations", () => {
     expect(claudeChatReadiness({ ...tile, status: "crashed" }, ready)).toBe("ended");
   });
 
+  // Windows, after a slow reopening (2026-12-26): Claude's mode line was drawn
+  // over the box's bottom rule and nothing redrew it, so "Opening…" stayed.
+  it("sees a chat that opened with its mode line drawn over the box's rule", () => {
+    const over = (last: string, input = "❯ ") => read("❯ Your name is LILLA. Reply only: ok", "", "● ok", "", "✻ Cooked for 2s · done 4:09 PM", "", "─".repeat(48), input, last);
+    expect(over("──⏵⏵ auto mode on (shift+tab to cycle)").boxDrawn).toBe(false);
+    for (const last of ["──⏵⏵ auto mode on (shift+tab to cycle)", "  ⏵⏵ auto mode on (shift+tab to cycle)", "──⏸ plan mode on (shift+tab to cycle)"]) {
+      expect(claudeChatReadiness(tile, over(last))).toBe("available");
+      // It opens nothing to typing: the box itself is still not proved.
+      expect(over(last).readyBox).not.toBe(true);
+    }
+    // Half a frame, a menu, or an answer that quotes the line: not opened.
+    expect(claudeChatReadiness(tile, over("──"))).toBe("starting");
+    expect(claudeChatReadiness(tile, over("──⏵⏵ auto mode on (shift+tab to cycle)", "❯ 1. Yes"))).toBe("starting");
+    expect(claudeChatReadiness(tile, read("● The line reads", "  ⏵⏵ auto mode on (shift+tab to cycle)"))).toBe("starting");
+    expect(claudeChatReadiness({ ...tile, question: "trust" }, over("──⏵⏵ auto mode on (shift+tab to cycle)"))).toBe("setup");
+  });
+
   it("remembers only the chat opening, even during later permissions and redraws", () => {
     const permission = read("Do you want to proceed?", "❯ 1. Yes", "  2. No", "Esc to cancel");
     expect(claudeChatReadiness(tile, permission, "available")).toBe("available");
