@@ -42,7 +42,7 @@ fn open(
     started: Option<Started>,
 ) -> Result<String, String> {
     #[cfg(unix)]
-    let (cmd, args) = ("/bin/sh", vec!["-c".to_string(), "echo > born; sleep 60".to_string()]);
+    let (cmd, args) = ("/bin/sh", vec!["-c".to_string(), "echo $$ > born; exec sleep 60".to_string()]);
     #[cfg(windows)]
     let (cmd, args) = ("cmd.exe", vec!["/d".to_string(), "/c".into(), "echo x> born & ping -n 60 127.0.0.1 >nul".into()]);
     let cwd = Some(dir.to_string_lossy().into_owned());
@@ -243,4 +243,32 @@ fn a_stuck_one_gives_its_turn_to_the_next() {
     assert!(asked.elapsed() > Duration::from_millis(100), "it did wait");
     free.send(()).unwrap();
     assert_eq!(tauri::async_runtime::block_on(first).unwrap(), Ok(1));
+}
+
+/// Hard rule 4: the quit doesn't wait for ever for a start that is stuck, and
+/// the child born after it is ended as it registers.
+#[test]
+fn a_child_born_after_a_quit_that_went_on_is_ended() {
+    let (app, registry, dir, id) = (app(), registry(), tempfile::tempdir().unwrap(), new_id());
+    let quit = Arc::new(Mutex::new(None));
+    let kept = quit.clone();
+    // After the last look, the gate held: the quit runs whole meanwhile.
+    at_moment(&registry, MOMENTS, move |r| {
+        let began = Instant::now();
+        r.stop_opening();
+        r.kill_all();
+        *kept.lock() = Some(began.elapsed());
+    });
+    let refused = open(&registry, &app, dir.path(), Some(&id), Some(Box::new(|_| panic!("it has no row"))));
+    assert_eq!(refused, Err(crate::pty::PTY_REGISTRY_CLOSED.into()));
+    assert!(quit.lock().unwrap() < Duration::from_secs(10));
+    assert!(!registry.contains(&id));
+    #[cfg(unix)]
+    {
+        std::thread::sleep(Duration::from_millis(300));
+        if let Some(pid) = std::fs::read_to_string(dir.path().join("born")).ok().and_then(|t| t.trim().parse::<i32>().ok()) {
+            // SAFETY: signal 0 only asks whether the process is there.
+            wait_for("its child is ended", || unsafe { libc::kill(pid, 0) } != 0);
+        }
+    }
 }

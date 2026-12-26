@@ -975,6 +975,10 @@ fn end_target(target: &mut EndTarget, grace: Duration) {
     }
 }
 
+/// How long a quit waits for a child that is starting (twice: before the open
+/// chats are listed, and before every session is ended).
+const GATE_WAIT: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(5) };
+
 /// GH #124: why a spawn after `kill_all` fails.
 pub const PTY_REGISTRY_CLOSED: &str = "Plyloft is quitting: no new process is started";
 
@@ -2348,7 +2352,18 @@ impl PtyRegistry {
     /// never for one still being prepared, which then starts nothing.
     pub fn stop_opening(&self) {
         self.preparing.leave();
-        drop(self.spawn_gate.write());
+        drop(self.hold_spawns());
+    }
+
+    /// No spawn's child starts while this is held. `None` when one under way
+    /// is stuck past [`GATE_WAIT`]: the quit goes on, and that child is ended
+    /// as it registers ([`Self::register`]), as `closed` is set by then.
+    fn hold_spawns(&self) -> Option<parking_lot::RwLockWriteGuard<'_, ()>> {
+        let held = self.spawn_gate.try_write_for(GATE_WAIT);
+        if held.is_none() {
+            log::warn!("exit: a process is still starting after {} ms; not waited for", GATE_WAIT.as_millis());
+        }
+        held
     }
 
     /// Quit only (the exit cleanup: `RunEvent::ExitRequested` or `Exit`): kills every session and closes
@@ -2356,7 +2371,7 @@ impl PtyRegistry {
     /// stop sessions while Ply keeps running; use `kill` per session.
     pub fn kill_all(&self) {
         // Spawns under way register first; later ones see `closed`.
-        let _spawning = self.spawn_gate.write();
+        let _spawning = self.hold_spawns();
         self.connect.shutdown();
         self.inbox_questions.shutdown();
         #[cfg(any(target_os = "macos", windows))]
