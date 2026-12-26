@@ -93,7 +93,11 @@ pub(crate) fn without_waiting<T>(run: impl FnOnce() -> T) -> T {
 /// would keep it waiting: a sharing change under way, a safety copy, a
 /// folder whose items would each be moved.
 pub(crate) fn must_not_wait() -> bool {
-    WITHOUT_WAITING.get() || UI_THREAD.get() == Some(&std::thread::current().id())
+    WITHOUT_WAITING.get() || on_window_thread()
+}
+
+pub(crate) fn on_window_thread() -> bool {
+    UI_THREAD.get() == Some(&std::thread::current().id())
 }
 
 pub(crate) fn config_root() -> Option<PathBuf> {

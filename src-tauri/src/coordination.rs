@@ -479,12 +479,28 @@ impl CoordinationRegistry {
         )
     }
 
+    /// The commit its folder is at goes with a session's end. On the window's
+    /// thread (a tile's close) git isn't waited for: the end is marked, and
+    /// the commit joins it when git has said it.
     fn finish_by_pty_as(
         &self,
         pty_id: &str,
         terminal_status: SessionStatus,
         exit_code: Option<i32>,
         error: Option<String>,
+    ) -> Result<(), String> {
+        let at_once = crate::ai_accounts::on_window_thread();
+        self.end_by_pty(pty_id, terminal_status, exit_code, error, git_head, at_once)
+    }
+
+    fn end_by_pty(
+        &self,
+        pty_id: &str,
+        terminal_status: SessionStatus,
+        exit_code: Option<i32>,
+        error: Option<String>,
+        head_of: impl FnOnce(&Path) -> Option<String> + Send + 'static,
+        at_once: bool,
     ) -> Result<(), String> {
         let pty_id_owned = pty_id.to_string();
         let session_snapshot = self
@@ -502,11 +518,13 @@ impl CoordinationRegistry {
             .project
             .project()
             .map(|project| project.workspace_id.clone());
-        let head_revision = session_snapshot
-            .project
-            .project()
-            .and_then(|project| git_head(Path::new(&project.display_cwd)));
-        self.transition(workspace_id, move |state| {
+        let folder = session_snapshot.project.project().map(|project| PathBuf::from(&project.display_cwd));
+        let (head_revision, later) = match folder {
+            Some(folder) if at_once => (None, Some((folder, head_of))),
+            Some(folder) => (head_of(&folder), None),
+            None => (None, None),
+        };
+        self.transition(workspace_id.clone(), move |state| {
             let Some(session) = state
                 .sessions
                 .iter_mut()
@@ -526,6 +544,29 @@ impl CoordinationRegistry {
             session.ended_at = Some(now_millis());
             session.pty_id = None;
             session.process_id = None;
+            Ok(())
+        })?;
+        if let Some((folder, head_of)) = later {
+            let (registry, session_id) = (self.clone(), session_snapshot.id);
+            std::thread::spawn(move || {
+                let Some(head) = head_of(&folder) else { return };
+                if let Err(error) = registry.add_head(workspace_id, &session_id, head) {
+                    log::warn!("coordination: the commit of an ended session wasn't saved: {error}");
+                }
+            });
+        }
+        Ok(())
+    }
+
+    /// To the ended session, and to a handoff already made from it.
+    fn add_head(&self, workspace_id: Option<String>, session_id: &str, head: String) -> Result<(), String> {
+        self.transition(workspace_id, |state| {
+            for handoff in state.handoffs.iter_mut().filter(|h| h.source_session_id == session_id) {
+                handoff.head_revision.get_or_insert_with(|| head.clone());
+            }
+            if let Some(session) = state.sessions.iter_mut().find(|s| s.id == session_id) {
+                session.head_revision.get_or_insert(head);
+            }
             Ok(())
         })
     }
@@ -701,7 +742,9 @@ impl CoordinationRegistry {
                 return Ok(Some(existing));
             }
             state.sessions[index].handoff_id = Some(handoff_id.clone());
-            state.handoffs.push(handoff);
+            // It may have come since `source` was read (`add_head`).
+            let head_revision = handoff.head_revision.or_else(|| state.sessions[index].head_revision.clone());
+            state.handoffs.push(HandoffRecord { head_revision, ..handoff });
             Ok(Some(handoff_id))
         })
     }
@@ -849,7 +892,7 @@ fn resolve_project_context_with_git(
 ) -> Result<ProjectContext, String> {
     let canonical_cwd = project_folder(workspace_id, cwd)?;
     let read = git_executable
-        .and_then(|git| git_project(workspace_id, &canonical_cwd, |args| git_capture(git, &canonical_cwd, args)));
+        .and_then(|git| git_project(workspace_id, &canonical_cwd, |args| git_capture(git, &canonical_cwd, args, GIT_LIMIT)));
     Ok(read.unwrap_or_else(|| folder_project(workspace_id, &canonical_cwd)))
 }
 
@@ -899,11 +942,11 @@ fn folder_project(workspace_id: &str, folder: &Path) -> ProjectContext {
     }
 }
 
-/// No limit, never on the window's thread; the exit cleanup kills it.
-fn git_capture(git: &str, cwd: &Path, args: &[&str]) -> Option<String> {
+/// Killed past `limit`, and by the exit cleanup.
+fn git_capture(git: &str, cwd: &Path, args: &[&str], limit: std::time::Duration) -> Option<String> {
     let mut command = crate::platform::new_command(git);
     command.arg("-C").arg(cwd).args(args);
-    crate::worktrees::run_bounded_output_under(&mut command, std::time::Duration::MAX, &folder_read::GITS)
+    crate::worktrees::run_bounded_output_under(&mut command, limit, &folder_read::GITS)
         .ok()
         .and_then(git_answer)
 }
@@ -948,9 +991,12 @@ fn comparison_key(path: &str) -> String {
     }
 }
 
+/// For one question to git off the window's thread.
+const GIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 fn git_head(cwd: &Path) -> Option<String> {
     let git = crate::shell_env::try_get()?.working_git()?;
-    git_capture(&git, cwd, &["rev-parse", "HEAD"])
+    git_capture(&git, cwd, &["rev-parse", "HEAD"], GIT_LIMIT)
 }
 
 fn reconcile_startup(state: &mut CoordinationState, now: i64) -> bool {

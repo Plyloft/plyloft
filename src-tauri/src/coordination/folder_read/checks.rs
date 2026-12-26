@@ -113,6 +113,48 @@ fn a_start_takes_what_was_read_ahead() {
     assert_eq!((session.project.project(), session.base_revision.as_deref()), (Some(&project), Some("abc")));
 }
 
+/// A tile closed on the window's thread: ended at once, whatever git does,
+/// and its commit joins the record (and a handoff made from it) later.
+#[test]
+fn a_close_never_waits_for_git_and_its_commit_is_still_kept() {
+    let (dir, _) = repository();
+    let config = tempfile::tempdir().unwrap();
+    let registry = CoordinationRegistry::new(config.path().into()).unwrap();
+    let open = |pty: &str, run: &str| {
+        let mut tile = tile(dir.path());
+        tile.run_id = Some(run.into());
+        (tile.attendance, tile.execution_kind) = (Attendance::Unattended, ExecutionKind::AgentOneshot);
+        (tile.write_intent, tile.enforcement, tile.retention_class) = (WriteIntent::ReadOnly, Enforcement::Advisory, RetentionClass::Unattended);
+        let id = registry.begin_in(tile, None).unwrap();
+        registry.mark_spawned(&id, pty.into(), Some(7)).unwrap();
+        id
+    };
+    let of = |id: &str| registry.snapshot().sessions.into_iter().find(|s| s.id == id).unwrap();
+    let id = open("p1", "r1");
+    let (answer, asked) = channel::<Option<String>>();
+    registry.end_by_pty("p1", SessionStatus::Killed, None, None, move |_| asked.recv().unwrap(), true).unwrap();
+    let ended = of(&id);
+    assert_eq!((ended.status, ended.head_revision, ended.pty_id), (SessionStatus::Killed, None, None));
+    let input = HandoffInput {
+        run_id: "r1".into(), card_id: None, failure: None, snapshot_run_id: None, changed_paths: vec![],
+        changes_truncated: false, swarm_collisions: 0, reviewer_artifact: None,
+    };
+    registry.record_handoff_for_run(input).unwrap();
+    answer.send(Some("abc".into())).unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    while of(&id).head_revision.is_none() {
+        assert!(Instant::now() < until, "the commit never came");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let after = of(&id);
+    assert_eq!((after.head_revision.as_deref(), after.status, after.ended_at), (Some("abc"), SessionStatus::Killed, ended.ended_at));
+    assert_eq!(registry.snapshot().handoffs[0].head_revision.as_deref(), Some("abc"));
+    // Anywhere else it is in the record with the end, as before.
+    let id = open("p2", "r2");
+    registry.end_by_pty("p2", SessionStatus::Completed, Some(0), None, |_| Some("def".into()), false).unwrap();
+    assert_eq!(of(&id).head_revision.as_deref(), Some("def"));
+}
+
 /// Hard rule 4, and the check that feeds the start.
 #[test]
 fn the_exit_cleanup_knows_these_gits_and_a_tiles_check_reads_ahead() {
