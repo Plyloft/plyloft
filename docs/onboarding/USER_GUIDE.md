@@ -2374,8 +2374,10 @@ follow the project you're in, not your first card's.
   Codex opens, send one message and wait for its answer before the next:
   while its tools take more than 15 seconds to start, Plyloft can’t see a
   message that still waits there, and waking it may not work as it should.
-  Each wake uses your plan, and a task and its report can take two. It ends with
-  the last wake, the time, **Stop**, **Pause all**, muting the orchestrator, a
+  A task and its report count as one wake. Each can start a chat once, and that
+  uses your plan. When none is left, Plyloft still brings the report of a task
+  it already woke a chat for. It ends when there is nothing more to bring, with
+  the time, **Stop**, **Pause all**, muting the orchestrator, a
   chat at its usage limit, the last link to a chat that takes tasks, or when
   Plyloft quits. Another chat you mute isn’t woken. Only you can allow it again.
 - **After a report.** Under a task reported completed in **Messages**, **Ask

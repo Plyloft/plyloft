@@ -231,6 +231,7 @@ derives the one line that Team, the Connect button and the Inbox share. After
 the end, the member's press types the chat's role message through
 `store/connectSend.ts`, with Compare's guards. `connect/waking.rs` holds the
 member's permission per orchestrator, in memory: a number of wakes and an end.
+A task and its report cost one, spent at the first of the two that wakes a chat.
 While one is on, the window asks `connect_wake_next` every 5 seconds for
 every chat something waits for, proves the first free prompt empty
 (`promptFree`) and calls `connect_wake`, which gives no text.
