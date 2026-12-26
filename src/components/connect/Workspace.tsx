@@ -672,7 +672,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
                       ? isWindows()
                         ? "The previous links are closed. Reopen may ask you to choose this chat. "
                         : "The previous links are closed. Type /status in this terminal. If tabs appear, open Session with the right arrow. "
-                      : "The previous links are closed. Start the new conversation before resuming it. "}
+                      : "The previous links are closed. Send a first message in the new conversation, so that it can be resumed. "}
                   To reconnect, close this terminal when ready, then choose New → Resume… and create new links.
                 </span>
                 <CBtn size="sm" aria-label={`Show terminal${tile.sessionNumber != null ? ` #${tile.sessionNumber}` : ""} · ${tile.label}`}

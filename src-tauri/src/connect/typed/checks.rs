@@ -161,15 +161,62 @@ fn what_waits_behind_a_turn_is_never_taken_for_what_came_after_it() {
     }
 }
 
+/// Measured with Codex 0.180.0: Tab at a free prompt sends plain words. `/new`
+/// and one Tab only completes; nobody knows about a second.
 #[test]
-fn a_tab_at_a_free_prompt_completes_a_word() {
+fn a_tab_at_a_free_prompt_may_have_sent() {
+    for data in [&b"/new\t\t"[..], b"say hi\t", b"\t"] {
+        let (w, _) = Walk::at_work();
+        assert_eq!(w.held(), None);
+        w.types(9_000, data);
+        // Free again says that it ran, not what it was.
+        assert_eq!(w.held(), Some("changed"), "{data:?}");
+    }
+}
+
+/// `@fi`, Tab, the rest and Enter: that message alone settles it, also when
+/// the window had no time to see the prompt free in between.
+#[test]
+fn a_word_completed_with_tab_does_not_spoil_the_message_it_is_in() {
     let (w, _) = Walk::at_work();
     assert_eq!(w.held(), None);
     w.types(9_000, b"\t");
-    assert_eq!(w.held(), None);
-    let at = w.types(8_000, b"@fi\t and go\r");
+    let at = w.enter(8_000);
     w.call(at + 7);
     assert_eq!(w.held(), None);
+    // Sent with Tab, it settles itself.
+    let at = w.types(7_000, b"use Connect\t");
+    w.call(at + 7);
+    assert_eq!(w.held(), None);
+}
+
+/// The Tab sent "go on", and `/new` waits behind it.
+#[test]
+fn the_turn_a_tab_began_proves_nothing_of_what_follows() {
+    for (gap, turn) in [(1_000, 7), (5, 7), (1_000, 1_500)] {
+        let (w, _) = Walk::at_work();
+        assert_eq!(w.held(), None);
+        let tab = w.types(9_000, b"go on\t");
+        // In the last one the clock goes back before `/new`.
+        let back = if turn > gap { 1_500 } else { 0 };
+        let at = tab + gap;
+        w.0.sent("pty-d", Enter { at, before: if back > 0 { tab + 2_000 } else { 0 }, sends: 1, tabs: 0 });
+        w.with(|r| *r.enters.get_mut("d").unwrap() = at);
+        w.call(tab + turn);
+        assert_eq!(w.held(), Some("changed"), "{gap} {turn}");
+    }
+    let (w, _) = Walk::at_work();
+    assert_eq!(w.held(), None);
+    let at = w.types(9_000, b"go on\t/new\r");
+    w.call(at + 7);
+    assert_eq!(w.held(), Some("changed"), "one write");
+    // Two sent with Tab at once: the second one's turn comes after `/new`.
+    let (w, _) = Walk::at_work();
+    assert_eq!(w.held(), None);
+    w.types(9_000, b"go on\tand on\t");
+    let new = w.enter(8_000);
+    w.call(new + 500);
+    assert_eq!(w.held(), Some("changed"), "two Tabs");
 }
 
 /// No Enter was seen before that turn: it began with the chat, or before

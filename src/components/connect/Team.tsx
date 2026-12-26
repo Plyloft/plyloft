@@ -221,7 +221,7 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
             ))}
           </ul>
           <p className="ux-connect-panel-hint">
-            When a task or a report waits for a chat that stopped, Plyloft types one fixed sentence there and sends it, only at an empty prompt. Each time uses your plan. Ends when Plyloft quits.
+            When a task waits for a chat that stopped, or a report waits for the orchestrator, Plyloft types one fixed sentence there and sends it, only at an empty prompt. Each is one wake and uses your plan, so a task and its report can take two. Ends when Plyloft quits.
           </p>
         </section>
       )}

@@ -15,6 +15,9 @@ pub(super) const SETTLE: i64 = 2000;
 /// Until its first Connect call Codex may still be starting its MCP servers,
 /// 10 seconds each by default, with a message waiting behind a free prompt.
 pub(super) const STARTING: i64 = 15_000;
+/// A turn begins within a few milliseconds of what sent it. Sooner after a
+/// Tab than this, the next one could be older than the turn the Tab began.
+const BEGUN: i64 = 500;
 
 #[derive(Default, Clone)]
 #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
@@ -27,6 +30,8 @@ pub(super) struct Typed {
     rested: bool,
     /// The last one was given at a prompt known to be free.
     free: bool,
+    /// The last one was a Tab at that prompt, which may have begun a turn.
+    tabbed: bool,
     /// A Connect call came from this chat, so its servers have started.
     called: bool,
     /// A call said which conversation it is in, and nothing was sent since.
@@ -42,8 +47,9 @@ pub(crate) struct Enter {
     pub(super) before: i64,
     /// How many times they send.
     pub(super) sends: u8,
-    /// Tabs before the first of those. At a free prompt they complete a word;
-    /// while Codex works they queue what is in the box.
+    /// Tabs before the first of those. While Codex works they queue what is in
+    /// the box. At a free prompt they send it (0.180.0), or complete a word or
+    /// a command, and nothing here tells which.
     pub(super) tabs: u8,
 }
 impl Enter {
@@ -121,16 +127,18 @@ impl Room {
         let t = now();
         let last = self.typed.get(id);
         // The prompt was seen free and nothing was sent since.
-        let rested = last.is_some_and(|l| l.rested);
+        let rested = last.is_some_and(|l| l.rested && (!l.tabbed || enter.at - l.at >= BEGUN));
+        // A turn may run by now, begun by the Tab.
+        let tabbed = last.is_some_and(|l| l.tabbed);
         let free = self.state_of(id, t) == ChatState::YourTurn && (rested || last.is_none());
-        let sent = if free { enter.sends } else { enter.sends.saturating_add(enter.tabs) };
-        if sent == 0 {
-            return;
-        }
+        let sent = enter.sends.saturating_add(enter.tabs);
         let typed = self.typed.entry(id.to_owned()).or_default();
         typed.open = if rested { sent } else { typed.open.saturating_add(sent) };
-        typed.at = if free || rested { enter.at } else { enter.at.max(enter.before) };
-        typed.rested = false;
+        typed.at = if (free || rested) && !tabbed { enter.at } else { enter.at.max(enter.before) };
+        // What one Tab sent at a free prompt began at once, and its turn is
+        // older than what follows: that is still alone.
+        typed.tabbed = free && typed.called && enter.sends == 0 && enter.tabs == 1;
+        typed.rested = typed.tabbed;
         typed.proved = false;
         typed.free = free;
         self.enters.insert(id.to_owned(), t);
@@ -140,7 +148,10 @@ impl Room {
     pub(super) fn nothing_waits(&mut self, id: &str, t: i64) {
         let long_ago = self.enters.get(id).is_none_or(|at| t < *at || t - at >= STARTING);
         if let Some(typed) = self.typed.get_mut(id) {
-            typed.rested |= typed.called || long_ago;
+            if typed.called || long_ago {
+                typed.rested = true;
+                typed.tabbed = false;
+            }
         }
     }
     /// A Connect call that named its conversation. A Codex that doesn't say
@@ -156,6 +167,7 @@ impl Room {
             };
         typed.called = true;
         typed.rested = false;
+        typed.tabbed = false;
     }
     /// Something was sent that no call has settled.
     #[cfg(any(test, target_os = "macos"))]
