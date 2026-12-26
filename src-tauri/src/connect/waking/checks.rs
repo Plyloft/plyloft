@@ -41,7 +41,7 @@ fn why(r: &Room) -> Option<&'static str> {
 fn press(r: &mut Room, key: &str, to: &str) -> Result<u32> {
     let seen = r.peer(to)?.clone();
     let mut wrote = 0;
-    r.wake_now(key, &seen, |_| { wrote += 1; Ok(()) }).map(|_| wrote)
+    r.wake_now(key, &seen, false, |_| { wrote += 1; Ok(()) }).map(|_| wrote)
 }
 
 #[test]
@@ -133,14 +133,14 @@ fn a_conversation_that_changed_is_never_woken() {
     // Another launch, or an epoch later, is another chat.
     let mut seen = r.peer("b").unwrap().clone();
     seen.epoch += 1;
-    assert!(r.wake_now(&key, &seen, |_| panic!("epoch")).is_err());
+    assert!(r.wake_now(&key, &seen, false, |_| panic!("epoch")).is_err());
     hub.0.lock().insert("w".into(), r.clone());
     assert_eq!(hub.wake_next("w")[0].item, key);
     // `/clear`, `/resume`: Claude's own file names another one.
-    assert!(hub.wake("w", &key, "b", |_| Some(id()), |_| panic!("changed")).is_err());
+    assert!(hub.wake("w", &key, "b", |_| Some(id()), |_, _| panic!("changed")).is_err());
     assert!(hub.0.lock()["w"].peer("b").is_err(), "and its links are gone");
     hub.0.lock().insert("w".into(), r.clone());
-    let words = hub.wake("w", &key, "b", |_| None, |_| panic!("not known")).unwrap_err();
+    let words = hub.wake("w", &key, "b", |_| None, |_, _| panic!("not known")).unwrap_err();
     assert!(!words.contains("another conversation"), "{words}");
     let seen = hub.0.lock()["w"].clone();
     assert!(seen.peer("b").is_ok() && seen.takes_tasks("a", "b"), "a failed read takes nobody out");
@@ -151,10 +151,10 @@ fn a_conversation_that_changed_is_never_woken() {
     let inner = hub.clone();
     let switched = pty.clone();
     let race = |p: &Peer| { inner.end(&switched); p.thread.clone() };
-    assert!(hub.wake("w", &key, "b", race, |_| panic!("continued on")).is_err());
+    assert!(hub.wake("w", &key, "b", race, |_, _| panic!("continued on")).is_err());
     hub.0.lock().insert("w".into(), r);
     let mut to = None;
-    hub.wake("w", &key, "b", |_| same.clone(), |pty| { to = Some(pty.to_owned()); Ok(()) }).unwrap();
+    hub.wake("w", &key, "b", |_| same.clone(), |pty, _| { to = Some(pty.to_owned()); Ok(()) }).unwrap();
     assert_eq!(to, Some(pty));
 }
 
@@ -169,7 +169,7 @@ fn an_enter_in_codex_counts_until_its_next_connect_call() {
     assert_eq!(hub.wake_next("w")[0].held, Some("changed"));
     hub.0.lock().get_mut("w").unwrap().typed_checked("d", None); // what a checked call does
     free(hub.0.lock().get_mut("w").unwrap());
-    hub.wake("w", &key, "d", |_| panic!("Codex has no such file"), |_| Ok(())).unwrap();
+    hub.wake("w", &key, "d", |_| panic!("Codex has no such file"), |_, _| Ok(())).unwrap();
     assert!(hub.0.lock()["w"].unsettled("d"), "the wake is an Enter too");
 }
 
@@ -259,7 +259,7 @@ fn a_refused_write_costs_nothing_and_one_chat_is_not_woken_twice_in_a_row() {
     let first = give(&mut r, "b", "One");
     give(&mut r, "b", "Two");
     let seen = r.peer("b").unwrap().clone();
-    assert!(r.wake_now(&first, &seen, |_| Err("busy".into())).is_err());
+    assert!(r.wake_now(&first, &seen, false, |_| Err("busy".into())).is_err());
     assert_eq!((r.waking["a"].left, due(&r).unwrap().0), (3, first.clone()));
     press(&mut r, &first, "b").unwrap();
     free(&mut r);
@@ -367,7 +367,7 @@ fn an_enter_that_may_be_waiting_in_codex_is_not_settled_by_the_turn_that_runs() 
     hub.submitted("pty-d");
     with(&|r| { r.typed_checked("d", None); free(r) });
     assert_eq!(held(), Some("changed"));
-    assert!(hub.wake("w", &key, "d", |_| None, |_| panic!("not proven")).is_err());
+    assert!(hub.wake("w", &key, "d", |_| None, |_, _| panic!("not proven")).is_err());
 }
 
 #[test]
@@ -445,4 +445,56 @@ fn the_permission_is_taken_back_whatever_arrived_meanwhile() {
     hub.0.lock().insert("w".into(), r);
     let r = hub.apply("w", Action::StopWaking { id: "a".into() }, Some(seen)).unwrap();
     assert_eq!(r.waking["a"].stopped, Some("person"));
+}
+
+/// Codex on Windows: the sentence, then its Enter.
+#[test]
+fn the_enter_of_a_wake_goes_only_while_nothing_changed_since_the_sentence() {
+    assert!(enter_apart("Codex", true) && !enter_apart("Codex", false) && !enter_apart("Claude", true));
+    let half = || {
+        let mut r = team();
+        allow(&mut r, 3);
+        let key = give(&mut r, "d", "Fix it");
+        let seen = r.peer("d").unwrap().clone();
+        r.wake_now(&key, &seen, true, |_| Ok(())).unwrap();
+        (r, key)
+    };
+    let (mut r, key) = half();
+    // It cost its wake with the sentence, whatever comes of the Enter.
+    assert_eq!(r.waking["a"].left, 2);
+    assert!(r.wake_enter("other", "d", |_| panic!("another item")).is_err());
+    let (mut r2, key2) = half();
+    for n in 0..ENTERS {
+        assert_eq!(r2.wake_enter(&key2, "d", |pty| { assert_eq!(pty, "pty-d"); Ok(()) }), Ok(()), "{n}");
+    }
+    assert!(r2.wake_enter(&key2, "d", |_| panic!("one too many")).is_err());
+    // Nothing is left of it after a refusal, and nobody else has one.
+    assert!(r.wake_enter(&key, "d", |_| panic!("gone")).is_err());
+    assert!(r.wake_enter(&key, "b", |_| panic!("not typed there")).is_err());
+    type Case = (&'static str, fn(&mut Room, &str));
+    let cases: [Case; 11] = [
+        ("the person sent something there", |r, _| r.entered("d", &Enter { at: now() + 5, before: 0, sends: 1, tabs: 0 })),
+        ("a question", |r, _| beat(r, "a", ChatState::AsksPerson)),
+        ("a question there", |r, _| beat(r, "d", ChatState::AsksPerson)),
+        ("paused", |r, _| r.control(Action::Pause { id: "*".into(), paused: true }).unwrap()),
+        ("that chat paused", |r, _| r.control(Action::Pause { id: "d".into(), paused: true }).unwrap()),
+        ("stopped", |r, _| r.control(Action::StopWaking { id: "a".into() }).unwrap()),
+        ("Connect off", |r, _| r.control(Action::Enable { enabled: false }).unwrap()),
+        ("another conversation", |r, _| r.nodes.iter_mut().find(|p| p.id == "d").unwrap().thread = Some(id())),
+        ("another launch", |r, _| r.nodes.iter_mut().find(|p| p.id == "d").unwrap().epoch += 1),
+        ("collected meanwhile", |r, key| r.items.iter_mut().find(|x| x.id == key).unwrap().received.push("d".into())),
+        ("too late", |r, _| r.half_woken.get_mut("d").unwrap().until = std::time::Instant::now()),
+    ];
+    for (what, change) in cases {
+        let (mut r, key) = half();
+        change(&mut r, &key);
+        assert!(r.wake_enter(&key, "d", |_| panic!("{what}")).is_err(), "{what}");
+    }
+    // The last wake of the permission still gets its Enter.
+    let mut r = team();
+    allow(&mut r, 1);
+    let key = give(&mut r, "d", "Fix it");
+    let seen = r.peer("d").unwrap().clone();
+    r.wake_now(&key, &seen, true, |_| Ok(())).unwrap();
+    assert_eq!((r.waking["a"].stopped, r.wake_enter(&key, "d", |_| Ok(()))), (Some("used"), Ok(())));
 }

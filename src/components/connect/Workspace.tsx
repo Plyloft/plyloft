@@ -21,7 +21,7 @@ import type { NotStarted } from "./Listening";
 import { useWaking } from "./Waking";
 import { useTitledTeam } from "../../store/connectTitles";
 import { wakingOn } from "../../lib/connectWaking";
-import { WINDOWS_BY_HAND, WINDOWS_NO_WAKING, windowsTrial } from "../../lib/connectWindows";
+import { WINDOWS_BY_HAND, WINDOWS_NO_NOTICES, windowsTrial } from "../../lib/connectWindows";
 import { reported, unreadReports, useConnectReports } from "../../store/connectReports";
 import { FocusMessages } from "./StartTeam";
 import { ProposalSheet } from "./Proposal";
@@ -775,7 +775,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
               {(held > 0 || !!state.proposals?.length || !!state.trouble?.file) && <ForgetWork busy={busy} onForget={() => pressOff({ op: "forgetWork" })} />}
               {isWindows() && (
                 <p className="ux-connect-intro-note">
-                  <strong>On Windows.</strong> {windowsTrial(state.asksTrial)}{WINDOWS_BY_HAND} {WINDOWS_NO_WAKING}
+                  <strong>On Windows.</strong> {windowsTrial(state.asksTrial)}{WINDOWS_BY_HAND} {WINDOWS_NO_NOTICES}
                 </p>
               )}
               <CBtn tone="accent" disabled={busy} onClick={() => void act({ op: "enable", enabled: true })}>

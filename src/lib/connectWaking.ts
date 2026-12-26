@@ -16,6 +16,8 @@ export interface WakeNext {
 export const connectWakeNext = (workspaceId: string) => invoke<WakeNext[]>("connect_wake_next", { workspaceId });
 /** No text goes from here. The backend checks everything again. */
 export const connectWake = (workspaceId: string, item: string, to: string) => invoke<void>("connect_wake", { workspaceId, item, to });
+/** Codex on Windows only: the Enter of the sentence just typed there. */
+export const connectWakeEnter = (workspaceId: string, item: string, to: string) => invoke<void>("connect_wake_enter", { workspaceId, item, to });
 
 export const HELD: Record<NonNullable<WakeNext["held"]>, string> = {
   closed: "It is muted or closed.",

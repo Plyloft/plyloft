@@ -1856,7 +1856,7 @@ impl PtyRegistry {
     /// Connect's own sentence to a chat of a team. Called under Connect's
     /// lock, so it only queues, and Connect notes the Enter itself. Refused
     /// like [`Self::write`] while anything typed there isn't drawn yet.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn queue_wake(&self, id: &str, data: Vec<u8>) -> Result<(), String> {
         let (input, activity) = {
             let guard = self.sessions.lock();

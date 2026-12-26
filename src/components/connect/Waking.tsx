@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { ConnectAction, ConnectState } from "../../lib/connectIpc";
 import { clock } from "../../lib/connectListening";
-import { connectWake, connectWakeNext, HELD, STOPPED, wakingOn, type WakeNext } from "../../lib/connectWaking";
-import { isWindows } from "../../lib/platform";
-import { promptFree } from "../../store/connectSend";
+import { connectWakeNext, HELD, STOPPED, wakingOn, type WakeNext } from "../../lib/connectWaking";
+import { wakeChat } from "../../store/connectSend";
 import { CBtn, Select } from "../ux";
 
 export type WakeHeld = { lead: string; to: string; words: string; why: WakeNext["held"] };
@@ -13,7 +12,7 @@ const EVERY = 5000;
  *  chat's screen, and lets the backend write. Any doubt leaves it alone until
  *  the next look, and the next chat gets its turn. One wake a look. */
 export function useWaking(ws: string, state: ConnectState, now: () => ConnectState): WakeHeld[] {
-  const on = !isWindows() && wakingOn(state);
+  const on = wakingOn(state);
   const [held, setHeld] = useState<WakeHeld[]>([]);
   const read = useRef(now);
   read.current = now;
@@ -25,22 +24,12 @@ export function useWaking(ws: string, state: ConnectState, now: () => ConnectSta
     const look = async (): Promise<WakeHeld[]> => {
       const left: WakeHeld[] = [];
       for (const { lead, to, item, pty, held } of await connectWakeNext(ws)) {
-        const words = held ? HELD[held] : await wake(item, to, pty);
+        // Null: it was woken.
+        const words = held ? HELD[held] : await wakeChat(ws, item, to, pty, stopped);
         if (!words || stopped()) break;
         left.push({ lead, to, words, why: held });
       }
       return left;
-    };
-    // Null: it was woken.
-    const wake = async (item: string, to: string, pty: string) => {
-      const free = await promptFree(pty, stopped, true);
-      if (!free.ok) return free.words;
-      try {
-        await connectWake(ws, item, to);
-        return null;
-      } catch (e) {
-        return typeof e === "string" ? e : "Plyloft couldn’t reach it.";
-      }
     };
     const timer = setInterval(async () => {
       if (running) return;

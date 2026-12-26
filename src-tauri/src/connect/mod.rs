@@ -43,10 +43,10 @@ mod wake;
 pub(crate) use launch::Launch;
 /// Whether a chat can have the Connect tools on this system.
 const TOOLS: bool = cfg!(any(target_os = "macos", windows));
-/// Whether a stopped chat can be started again (`waking`, and `wake` through
-/// Claude's own mailbox). Not on Windows: that the prompt there is empty has
-/// not been proved.
-const WAKES: bool = cfg!(target_os = "macos");
+/// Whether a notice can go to Claude's own mailbox (`wake`). On Windows Claude
+/// asks there for a token it gives only to what it starts itself. Plyloft
+/// doesn't have it, and doesn't look for it.
+const MAILBOX: bool = cfg!(target_os = "macos");
 type Result<T> = std::result::Result<T, String>;
 fn id() -> String {
     Uuid::new_v4().to_string()
@@ -104,6 +104,9 @@ pub(crate) struct Room {
     // When each chat was last woken.
     #[serde(skip)]
     woke: HashMap<String, i64>,
+    // Whose sentence is typed and not sent yet (`waking`).
+    #[serde(skip)]
+    half_woken: HashMap<String, waking::Half>,
     // What was sent in each Codex chat since a Connect call settled it.
     #[serde(skip)]
     typed: HashMap<String, typed::Typed>,
@@ -615,6 +618,7 @@ impl Room {
         self.typed.remove(id);
         self.enters.remove(id);
         self.woke.remove(id);
+        self.half_woken.remove(id);
         self.lose_proposal(id, false);
         self.invalidate(id);
         self.nodes.retain(|p| p.id != id);
@@ -956,7 +960,7 @@ impl Room {
                 if enabled {
                     let a = self.active(&edge.from)?;
                     let b = self.active(&edge.to)?;
-                    if !WAKES
+                    if !MAILBOX
                         || a.trial || b.trial
                         || !edge.both
                         || edge.paused

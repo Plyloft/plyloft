@@ -899,13 +899,13 @@ describe("Connect version trials", () => {
     expect(screen.queryByText(/with New|New →|without Connect/)).toBeNull();
   });
 
-  it("on Windows never offers to wake Claude, and the Links help says so", async () => {
+  it("on Windows never offers to wake Claude for reviews, and the Links help says so", async () => {
     setPlatformForTests("windows");
     try {
       const { user, rerender } = renderUi(<ConnectPanel {...props({ selected: null, state: { ...state, edges: [], items: [] } })} />);
       const links = screen.queryByRole("tab", { name: /Links/ }) ?? screen.queryByRole("button", { name: /^Links/ });
       if (links) await user.click(links);
-      expect(screen.getByText(/Listening means.*Plyloft can’t wake a stopped chat on Windows yet\./)).toBeTruthy();
+      expect(screen.getByText(/Listening means.*Wake notices for reviews are on Mac only\./)).toBeTruthy();
       expect(screen.queryByText(/Wake Claude/)).toBeNull();
       rerender(<ConnectPanel {...props()} />);
       await user.click(screen.getByRole("button", { name: /^Messages/ }));

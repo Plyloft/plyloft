@@ -47,7 +47,7 @@ describe("the wake loop", () => {
     useTiles.setState({ byWorkspace: {} });
   });
   const mount = (state = room()) => renderUi(<Loop state={state} />, { fixtures: {
-    connect_wake_next: () => next, connect_wake: () => undefined, tile_screen_block: () => null, pty_write: () => undefined,
+    connect_wake_next: () => next, connect_wake: () => undefined, connect_wake_enter: () => undefined, tile_screen_block: () => null, pty_write: () => undefined,
     compare_tile_answer: () => ({ vendor: "claude", conversation: "known", turn: "done", answer: "Private answer" }) as CompareAnswer,
   } });
   const pass = () => act(async () => {
@@ -103,10 +103,60 @@ describe("the wake loop", () => {
       expect(r.tauri.callsOf("connect_wake_next")).toEqual([]);
       r.unmount();
     }
-    setPlatformForTests("windows");
-    const r = mount();
-    await pass();
-    expect(r.tauri.callsOf("connect_wake_next")).toEqual([]);
+  });
+
+  describe("on Windows", () => {
+    const codex = () => useTiles.setState((s) => ({ byWorkspace: { w: { ...s.byWorkspace.w, tiles: s.byWorkspace.w.tiles.map((t) => ({ ...t, kind: "codex" as const })) } } }));
+    const answers = { compare_tile_answer: () => ({ vendor: "codex", conversation: "known", turn: "done", answer: "Private answer" }) as CompareAnswer };
+    /** The box holds the sentence from the write until its Enter. */
+    const drawn = (extra: Partial<TileScreenNow> = {}) => {
+      let held = false;
+      return {
+        wake: () => { held = true; look = idle({ lastOutputAt: Date.now(), holds: () => held, ...extra }); },
+        enter: () => { held = false; look = idle({ lastOutputAt: Date.now(), working: true, holds: () => false }); },
+      };
+    };
+    const settle = () => act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+      await new Promise((done) => setTimeout(done, 3500));
+    });
+    beforeEach(() => setPlatformForTests("windows"));
+
+    it("wakes Claude as on a Mac, with one write", async () => {
+      const r = mount();
+      await pass();
+      expect(r.tauri.callsOf("connect_wake").map((c) => c.args)).toEqual([{ workspaceId: "w", item: "task-1", to: "d" }]);
+      expect(r.tauri.callsOf("connect_wake_enter")).toEqual([]);
+    });
+
+    it("sends Codex’s Enter apart, once the box shows the sentence", async () => {
+      codex();
+      const box = drawn();
+      const r = mount();
+      r.tauri.fixture("compare_tile_answer", answers.compare_tile_answer);
+      r.tauri.fixture("connect_wake", box.wake);
+      r.tauri.fixture("connect_wake_enter", box.enter);
+      await settle();
+      expect(r.tauri.callsOf("connect_wake").length).toBe(1);
+      expect(r.tauri.callsOf("connect_wake_enter").map((c) => c.args)).toEqual([{ workspaceId: "w", item: "task-1", to: "d" }]);
+      expect(r.tauri.callsOf("pty_write")).toEqual([]);
+    }, 10_000);
+
+    it.each<[string, Partial<TileScreenNow>]>([
+      ["a question came", { decision: true }],
+      ["the person typed there", { lastInputAt: Number.MAX_SAFE_INTEGER }],
+      ["the box doesn’t show it", { holds: () => false }],
+      ["the screen can’t say", { holds: () => null }],
+    ])("sends no Enter when %s", async (_, change) => {
+      codex();
+      const r = mount();
+      r.tauri.fixture("compare_tile_answer", answers.compare_tile_answer);
+      r.tauri.fixture("connect_wake", drawn(change).wake);
+      await settle();
+      expect(r.tauri.callsOf("connect_wake").length).toBe(1);
+      expect(r.tauri.callsOf("connect_wake_enter")).toEqual([]);
+      expect(screen.getByTestId("held").textContent).toBe("a d: Plyloft’s sentence is in its box, not sent.");
+    }, 10_000);
   });
 });
 

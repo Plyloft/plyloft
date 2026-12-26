@@ -38,6 +38,14 @@ pub(super) struct Typed {
     proved: bool,
 }
 
+impl Typed {
+    /// When the last thing was sent there.
+    #[cfg(any(test, target_os = "macos", windows))]
+    pub(super) fn last(&self) -> i64 {
+        self.at
+    }
+}
+
 /// Bytes on their way to a terminal that send something, or interrupt.
 pub(crate) struct Enter {
     /// Before they were queued, so the turn they start is never older.
@@ -170,7 +178,7 @@ impl Room {
         typed.tabbed = false;
     }
     /// Something was sent that no call has settled.
-    #[cfg(any(test, target_os = "macos"))]
+    #[cfg(any(test, target_os = "macos", windows))]
     pub(super) fn unsettled(&self, id: &str) -> bool {
         self.typed.get(id).is_some_and(|typed| !typed.proved)
     }
@@ -180,6 +188,5 @@ impl Room {
     }
 }
 
-// They ask it through a wake, which Windows doesn't have yet.
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", windows)))]
 mod checks;
