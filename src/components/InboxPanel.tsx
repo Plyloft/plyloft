@@ -69,7 +69,7 @@ import { ModeHeader } from "./ModeHeader";
 import { CBtn, Callout, Group, Icon, MoreMenu, Page, PChip, Row, Section } from "./ux";
 import { ReopenAllOffer } from "./ReopenAllOffer";
 import { WhileAway } from "./WhileAway";
-import { AnswerInTheChat, InboxNoteRow, InboxNotesAlone, InboxQuestion, InboxQuestionsSaid, useInboxNotes, type InboxNote } from "./InboxQuestion";
+import { ANSWER_IN_THE_CHAT, InboxNoteRow, InboxNotesAlone, InboxQuestion, InboxQuestionsSaid, useAnswerInTheChat, useInboxNotes, type InboxNote } from "./InboxQuestion";
 import { answerableFirst, pressTooSoon, shownOfGroup, withNotes } from "../lib/inboxAnswer";
 import type { AskedNow } from "../lib/inboxQuestionsIpc";
 import { useInboxQuestions } from "../store/askedInInbox";
@@ -924,6 +924,7 @@ function InboxRow({ item, now }: { item: InboxItem; now: number }) {
   // 1.187.0: Claude's own question, to answer here; the row's one press then
   // gives it back to the chat.
   const { asked, session } = item;
+  const inTheChat = useAnswerInTheChat(asked, session?.open);
   const describedBy = item.detail ? detailId : undefined;
   const moreItems = [
     ...(item.more ?? []).map((m) => ({ label: m.label, onSelect: m.act })),
@@ -956,7 +957,16 @@ function InboxRow({ item, now }: { item: InboxItem; now: number }) {
       onPress={item.action && !asked ? item.open : undefined}
       action={
         asked ? (
-          <AnswerInTheChat asked={asked} open={session?.open} aria-describedby={describedBy} data-ply-rule={item.rule} />
+          <CBtn
+            key="in-the-chat"
+            ref={inTheChat.ref}
+            size="sm"
+            aria-describedby={describedBy}
+            data-ply-rule={item.rule}
+            onClick={inTheChat.onClick}
+          >
+            {ANSWER_IN_THE_CHAT}
+          </CBtn>
         ) : item.action ? (
           <CBtn
             size="sm"
