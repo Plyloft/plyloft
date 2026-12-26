@@ -185,6 +185,34 @@ describe("typing before the terminal is there", () => {
     expect(t.sent()).toBe("\x1b[?1;2cgh auth login\ry\r");
   });
 
+  // Ctrl-C included: a step that never answers must not take the keyboard.
+  it.each([
+    ["a step before the command", { command: "ls -l", beforeType: () => new Promise<void>(() => {}) }],
+    ["the command itself", { command: () => new Promise<string>(() => {}) }],
+  ])("the keys are the person's again when %s never answers", async (_what, opts) => {
+    const run = runInShellTile({ workspaceId: "ws", cwd: "/p", reveal: false, lineLimitMs: 300, ...opts });
+    const ended = run.then(() => "typed", (e) => String(e));
+    const tile = useTiles.getState().byWorkspace.ws.tiles.filter((x) => x.kind === "shell").slice(-1)[0];
+    const t = await opening("shell", { tileId: tile.id, onPtyId: (id) => useTiles.getState().setPtyId(tile.id, id) });
+    await t.start();
+    let said = "";
+    await act(async () => { said = await Promise.race([ended, new Promise<string>((r) => setTimeout(() => r("still waiting"), 4_000))]); });
+    expect(said).toContain("did not take the command in time");
+    t.type("\x03");
+    expect(t.sent()).toBe("\x03");
+  });
+
+  it("a step that answers too late types nothing", async () => {
+    let answer = (_: string) => {};
+    const run = runInShellTile({ workspaceId: "ws", cwd: "/p", reveal: false, lineLimitMs: 300, command: () => new Promise<string>((r) => { answer = r; }) });
+    const ended = run.catch(() => {});
+    const tile = useTiles.getState().byWorkspace.ws.tiles.filter((x) => x.kind === "shell").slice(-1)[0];
+    const t = await opening("shell", { tileId: tile.id, onPtyId: (id) => useTiles.getState().setPtyId(tile.id, id) });
+    await t.start();
+    await act(async () => { await ended; answer("rm late"); await new Promise((r) => setTimeout(r, 50)); });
+    expect(t.sent()).toBe("");
+  });
+
   it("the keys are the person's again when Plyloft's command could not be typed", async () => {
     const failed = runInShellTile({ workspaceId: "ws", cwd: "/p", command: "a\nb", reveal: false });
     failed.catch(() => {});
