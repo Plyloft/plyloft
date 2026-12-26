@@ -331,7 +331,7 @@ describe("the stack of other workspaces", () => {
     const r = await renderWith(many, "alpha");
     await r.user.click(screen.getByRole("button", { name: /switch workspace/ }));
     await nextFrame();
-    await r.user.type(screen.getByRole("textbox", { name: "Find a workspace" }), "ly");
+    await r.user.type(screen.getByRole("textbox", { name: "Find a workspace" }), "la");
     await r.user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Workspaces" })).toBeNull();
     await r.user.click(within(stack()).getByRole("button", { name: "5 more workspaces" }));

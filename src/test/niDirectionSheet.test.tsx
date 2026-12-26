@@ -658,7 +658,7 @@ describe("the direction editor, Reviewer round 1", () => {
     // C9 round 1: the suggestion has its line; the placeholder is generic.
     expect(where.placeholder).toBe("https://…");
     const line = r.sheet.querySelector<HTMLElement>("[data-ni-suggestion]")!;
-    expect(line.textContent).toMatch(/^Found in Railway: https:\/\/www\.lark\.com/);
+    expect(line.textContent).toMatch(/^Found in Railway: https:\/\/www\.lark\.example/);
     await r.user.click(within(line).getByRole("button", { name: "Use it" }));
     expect(where.value).toBe("https://www.lark.example");
     expect(r.sheet.querySelector("[data-ni-suggestion]")).toBeNull();

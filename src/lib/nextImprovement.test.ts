@@ -303,7 +303,7 @@ assert.equal(cardAreaOfRound("site"), "site");
 const notes = ideaCardNotes(idea("a", { secondOpinion: "Keeps every price." }), round({ codeNote: "Read the code as of 28 Oct 2026." }));
 assert.match(notes, /^## Expected\n- One table, plans as columns\.\n- Better because: Price and button/);
 assert.match(notes, /\n## Tests\n- How to check: Every price still there; links unchanged\.\n/);
-assert.match(notes, /\n## Manual checks\n- Look at https:\/\/www\.lark\.com once it ships/);
+assert.match(notes, /\n## Manual checks\n- Look at https:\/\/www\.lark\.example once it ships/);
 assert.match(notes, /\n## From Next improvement\n- Saw: the same 14 rows twice\n- Where: `src\/pages\/pricing\.astro:40-212`\n- Sources: https:\/\/baymard\.com\/blog\/pricing\n- Second opinion: Keeps every price\.\n- Size: Small change · low risk\n- Read 2 pages and the code\.\n- Read the code as of 28 Oct 2026\.$/);
 
 // The direction editor's words (E5).

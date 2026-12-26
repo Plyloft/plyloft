@@ -93,7 +93,7 @@ describe("the workspace switcher", () => {
     const pop = await open(r);
     const field = within(pop).getByRole("textbox", { name: "Find a workspace" });
     expect(document.activeElement).toBe(field);
-    await r.user.type(field, "ly");
+    await r.user.type(field, "la");
     const rows = within(pop)
       .getAllByRole("button")
       .filter((b) => b.classList.contains("shell-switcher-item") && !b.classList.contains("shell-switcher-new"));

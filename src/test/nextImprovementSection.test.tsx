@@ -358,7 +358,7 @@ describe("A6 (D2c): shown by itself after this person's first shipped card", () 
     expect(r.tauri.callsOf("ni_round_start")[0].args).toEqual({ workspaceId: BOARD_WS, area: null });
     expect(await screen.findByText("Preparing proposals")).toBeTruthy();
     expect(screen.getByText("Simplify · 4 min")).toBeTruthy();
-    expect(screen.getByText(/Claude looked at 9 pages of www\.lark\.com/).textContent).toBe("Done · Claude looked at 9 pages of www.lark.example");
+    expect(screen.getByText(/Claude looked at 9 pages of www\.lark\.example/).textContent).toBe("Done · Claude looked at 9 pages of www.lark.example");
     expect(screen.getByText(/reading the code/).textContent).toBe("Now · reading the code");
     expect(screen.queryByText(/a second opinion/)).toBeNull();
     await r.user.click(screen.getByRole("button", { name: "Stop" }));
