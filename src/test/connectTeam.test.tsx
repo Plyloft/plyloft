@@ -5,7 +5,7 @@ import { ConnectRestore, TeamRestore } from "../components/connect/Restore";
 import { TileGrid } from "../components/TileGrid";
 import { exchangeWaits, isOutstanding, nextStep, outstanding, summarizeWaits } from "../lib/connectActivity";
 import type { ConnectAction, ConnectState, Edge, Item, Peer, StateBeat, TeamOffer } from "../lib/connectIpc";
-import { approvalLimits, chatState, orchestratorInstructions, taskInstructions } from "../lib/connectTeam";
+import { approvalLimits, chatState, offeredNames, orchestratorInstructions, taskInstructions } from "../lib/connectTeam";
 import { setPlatformForTests } from "../lib/platform";
 import { connectRows, useConnectAttention } from "../store/connectAttention";
 import { useConnectReports } from "../store/connectReports";
@@ -360,6 +360,14 @@ describe("after a restart", () => {
       chats: [...offer.chats.slice(0, 2), { ...offer.chats[2], name: "Handbook" }] } })} />);
     expect(screen.getByText("Handbook → Lead")).toBeTruthy();
     expect(screen.queryByText(/Claude chat/)).toBeNull();
+  });
+
+  it("calls a chat without a name as Terminals does, and numbers only the ones that read the same", () => {
+    const chat = { id: null, provider: "Claude", role: null, orchestrator: false, state: "missing" as const };
+    const names = (...chats: Partial<TeamOffer["chats"][number]>[]) => offeredNames({ chats: chats.map((c) => ({ ...chat, ...c })) }, nodes);
+    expect(names({ title: "Fix the login" }, {})).toEqual(["Fix the login", "Claude chat"]);
+    expect(names({ title: "Fix the login" }, { title: "Fix the login" }, { name: "Lead", title: "x" })).toEqual(["Fix the login 1", "Fix the login 2", "Lead"]);
+    expect(names({}, {})).toEqual(["Claude chat 1", "Claude chat 2"]);
   });
 
   it("offers the role and the tasks of a Continue on as a press of their own", async () => {

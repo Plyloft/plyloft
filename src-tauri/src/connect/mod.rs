@@ -12,6 +12,7 @@ mod caller;
 pub(crate) mod compatibility;
 mod launch;
 mod listening;
+pub(crate) mod names;
 mod progress;
 use progress::Progress;
 mod evidence;

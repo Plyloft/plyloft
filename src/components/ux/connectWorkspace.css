@@ -38,6 +38,12 @@
   overflow: auto;
   position: relative;
 }
+/* No canvas while Connect is off: the page below gives way, so a short list
+   isn't cut. */
+.ux-connect-notices:has(~ .ux-connect-intro) {
+  flex-shrink: 0;
+  max-height: 60%;
+}
 .ux-connect-notices > .ux-connect-restore {
   max-height: none;
 }

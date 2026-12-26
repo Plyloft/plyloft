@@ -2335,6 +2335,7 @@ pub fn run() {
             inbox_questions::inbox_question_release,
             inbox_questions::inbox_questions_without_effect,
             connect::facts::connect_team_facts,
+            connect::names::connect_team_titles,
             connect::waking::connect_wake_next,
             connect::waking::connect_wake,
             connect::proposals::connect_cards_create,

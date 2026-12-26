@@ -127,7 +127,11 @@ export interface RestoreOffer {
 
 /** The links saved before the last quit, while the person decides. */
 export interface TeamOffer {
-  chats: { id: string | null; provider: string; name?: string | null; role: string | null; orchestrator: boolean;
+  chats: { id: string | null; provider: string; name?: string | null;
+    /** Asks for its title (`connectTeamTitles`). */
+    key?: string;
+    /** Terminals' own title of a chat without a name. Added here, never saved. */
+    title?: string; role: string | null; orchestrator: boolean;
     state: "open" | "unverified" | "missing" | "twice" | "paused" }[];
   /** Every link the press would make, and those it wouldn't. `from`, `to` and
    *  `tasksTo` are places in `chats`. */
@@ -274,6 +278,8 @@ export function connectControl(workspaceId: string, action: ConnectAction | Stat
 }
 
 /** Folders read off the window's thread. Asked only while a team is shown. */
+/** By `key`, for the chats of the offer the person gave no name. */
+export const connectTeamTitles = (workspaceId: string) => invoke<Record<string, string>>("connect_team_titles", { workspaceId });
 export const connectTeamFacts = (workspaceId: string) => invoke<TeamFacts>("connect_team_facts", { workspaceId });
 
 /** The person's press. */

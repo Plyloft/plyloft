@@ -19,6 +19,7 @@ import { listeningOf, listeningWords, renewable, roleMessage } from "../../lib/c
 import { sendRoleMessage } from "../../store/connectSend";
 import type { NotStarted } from "./Listening";
 import { useWaking } from "./Waking";
+import { useTitledTeam } from "../../store/connectTitles";
 import { wakingOn } from "../../lib/connectWaking";
 import { WINDOWS_BY_HAND, WINDOWS_NO_WAKING, windowsTrial } from "../../lib/connectWindows";
 import { reported, unreadReports, useConnectReports } from "../../store/connectReports";
@@ -48,7 +49,8 @@ export function pending(item: Item) {
 
 export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expandedId?: string) => void,
   readiness?: ReadonlyMap<string, ClaudeChatReadiness>) {
-  const [state, setState] = useState(empty);
+  const [raw, setState] = useState(empty);
+  const state = useTitledTeam(ws, raw);
   const [mode, setMode] = useState<"grid" | "map" | "focus">("grid");
   const [focus, setFocus] = useState<string[]>([]);
   const [selected, select] = useState<string | null>(null);

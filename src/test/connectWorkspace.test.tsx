@@ -1031,3 +1031,18 @@ it("shows the trial on the canvas and existing tile without changing the termina
   expect(r.tauri.callsOf("pty_write")).toHaveLength(0);
   expect(r.tauri.callsOf("pty_kill")).toHaveLength(0);
 });
+
+it("names the chats of last time as Terminals does, with Connect off", async () => {
+  const chat = (key: string, name?: string) => ({ id: null, key, provider: "Claude", name, role: null, orchestrator: false, state: "missing" as const });
+  const r = setup({ connect_team_titles: { k1: "Marmalade kiosk", k3: "Not asked for" } });
+  r.update({ team: { chats: [chat("k1"), chat("k2"), chat("k3", "Lead")], links: [
+    { from: 0, to: 1, both: true, topic: "Resume check", tasksTo: null, state: "waiting" },
+    { from: 2, to: 0, both: false, topic: "Plan", tasksTo: null, state: "waiting" },
+  ] } });
+  await r.user.click(toolbarConnect());
+  const band = await screen.findByRole("region", { name: "Links from last time" });
+  expect(await within(band).findByText("Marmalade kiosk ↔ Claude chat")).toBeTruthy();
+  expect(within(band).getByText("Lead → Marmalade kiosk")).toBeTruthy();
+  expect(within(band).queryByText(/Not asked for/)).toBeNull();
+  expect(r.tauri.callsOf("connect_team_titles").map((c) => c.args)).toEqual([{ workspaceId: ws.id }]);
+});
