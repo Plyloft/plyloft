@@ -14,7 +14,7 @@ import {
 import { useWorkspaces } from "../store/workspaceStore";
 import { cardHitExcerpt, dispatchHistoryHit, hitLineText, kindLabel, openSessionHit, sessionHits } from "../lib/historyDeepLink";
 import { useKanban } from "../store/kanbanStore";
-import { sessionHistoryRows, type SessionHistoryRow } from "../lib/terminalConversations";
+import { ago, KIND_WORD, sessionHistoryRows, type SessionHistoryRow } from "../lib/terminalConversations";
 import { pushToast } from "../store/toastStore";
 import { installCommand } from "../lib/platform";
 import { Icon, Segmented, type IconName } from "./ux";
@@ -320,7 +320,7 @@ export function HistoryResults({
                         <span className="palette-item-label">{row.title}</span>
                       </span>
                       <span className="palette-item-hint">
-                        {scope === "global" ? `${row.kindWord} · ${row.workspaceName}` : row.kindWord}
+                        {[KIND_WORD[row.kind], scope === "global" && row.workspaceName, row.running ? "Running" : ago(row.lastUsedAt, Date.now())].filter(Boolean).join(" · ")}
                       </span>
                     </button>
                   </li>

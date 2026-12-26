@@ -135,15 +135,24 @@ export async function openSessionHit(row: Pick<SessionHistoryRow, "workspaceId" 
 
 /** QoL 11.3: the sessions a search finds — by their stored short title
  *  (what was said in them is `conversation_search`'s); the same
- *  case-insensitive, whole-string match the other kinds get. */
-export function sessionHits<T extends Pick<SessionHistoryRow, "title" | "workspaceId">>(
+ *  case-insensitive, whole-string match the other kinds get. A conversation
+ *  opened again and again is one hit, as it was used last. */
+export function sessionHits<T extends Pick<SessionHistoryRow, "title" | "workspaceId" | "kind" | "cliSessionId" | "lastUsedAt">>(
   rows: readonly T[],
   query: string,
   workspaceId: string | null,
 ): T[] {
   const q = query.trim().toLowerCase();
   if (q.length < 2) return [];
-  return rows.filter((r) => (workspaceId == null || r.workspaceId === workspaceId) && r.title.toLowerCase().includes(q));
+  const seen = new Set<string>();
+  return rows
+    .filter((r) => (workspaceId == null || r.workspaceId === workspaceId) && r.title.toLowerCase().includes(q))
+    .sort((a, b) => b.lastUsedAt - a.lastUsedAt)
+    .filter((r) => {
+      if (!r.cliSessionId) return true;
+      const conversation = `${r.kind}:${r.cliSessionId}`;
+      return !seen.has(conversation) && Boolean(seen.add(conversation));
+    });
 }
 
 /** Where in a card a board line is, in words. */

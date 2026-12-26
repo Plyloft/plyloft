@@ -52,11 +52,11 @@ const SESSIONS: TerminalHistorySession[] = [
   },
 ] as TerminalHistorySession[];
 
-async function renderPalette() {
+async function renderPalette(sessions = SESSIONS) {
   tauri().allowUnhandled();
   tauri().fixture("history_search_start", null);
   tauri().fixture("history_search_cancel", null);
-  tauri().fixture("terminal_sessions_history_all", { sessions: SESSIONS, unreadable: [] });
+  tauri().fixture("terminal_sessions_history_all", { sessions, unreadable: [] });
   tauri().fixture("agent_run_get", { id: "run-9", workspaceId: "v", agentName: "Nightly" });
   act(() => {
     useWorkspaces.setState({ workspaces: [ws("l", "Lark"), ws("v", "Vega")], activeId: "l" });
@@ -262,6 +262,29 @@ describe("⌘⇧H finds Terminals sessions by their title", () => {
     await waitFor(() => expect(useUi.getState().centerMode.l).toBe("activity"));
     expect(useUi.getState().historyView).toEqual({ tab: "sessions", workspaceId: "l", text: "Dark mode toggle", fromSearch: true });
     expect(here).toBeTruthy();
+  });
+
+  it("lists a conversation once, as it was used last, and says when", async () => {
+    const row = (id: string, minutes: number, more: object = {}) =>
+      ({ id, workspaceId: "l", kind: "claude", cwd: "/code/l", startedAt: NOW - minutes * 60_000 - 5_000, endedAt: NOW - minutes * 60_000,
+        live: false, resumable: true, cliSessionId: "k-1", title: "Marmalade kiosk", ...more }) as TerminalHistorySession;
+    const r = await renderPalette([
+      row("old", 300), row("new", 53, { resumedFrom: "old" }), row("mid", 120, { resumedFrom: "old" }),
+      // Its own conversation under the same name, one whose id isn't known, one that runs.
+      row("other", 200, { cliSessionId: "k-2" }), row("unknown", 90, { cliSessionId: undefined, kind: "codex" }),
+      row("ran", 400, { cliSessionId: "k-3", title: "Marmalade jar" }),
+      row("runs", 10, { cliSessionId: "k-3", title: "Marmalade jar", endedAt: undefined, live: true, resumedFrom: "ran" }),
+    ]);
+    await r.user.type(within(dialog()).getByRole("textbox", { name: "Search" }), "marmalade");
+    await within(dialog()).findAllByRole("button", { name: /Marmalade kiosk/ });
+    expect(within(dialog()).getAllByRole("button", { name: /Marmalade/ }).map((b) => b.textContent)).toEqual([
+      "Marmalade jarClaude · Running",
+      "Marmalade kioskClaude · 53m ago",
+      "Marmalade kioskCodex · 1h ago",
+      "Marmalade kioskClaude · 3h ago",
+    ]);
+    await r.user.click(within(within(dialog()).getByRole("group", { name: "Where" })).getByRole("button", { name: "All workspaces" }));
+    expect(within(dialog()).getByRole("button", { name: /53m ago/ }).textContent).toBe("Marmalade kioskClaude · Lark · 53m ago");
   });
 
   it("never matches on anything but the title", async () => {
