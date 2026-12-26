@@ -688,7 +688,8 @@ fn a_missing_cli_flush_ack_is_uncertain_and_never_replayed() {
 #[test]
 fn only_a_version_run_on_windows_is_taken_for_proved_there() {
     assert!(compatible("Claude", Some("2.1.358")));
-    for (provider, version) in [("Claude", "2.1.353"), ("Claude", "2.1.359"), ("Codex", "0.180.0")] {
+    assert!(compatible("Codex", Some("0.180.0")));
+    for (provider, version) in [("Claude", "2.1.353"), ("Claude", "2.1.359"), ("Codex", "0.179.0"), ("Codex", "0.180.1")] {
         assert!(!compatible(provider, Some(version)));
         assert!(trial_candidate(provider, version));
     }

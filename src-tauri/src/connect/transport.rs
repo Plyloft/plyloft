@@ -106,7 +106,7 @@ const MEASURED: &[(&str, &[&str])] = &[("Claude", &["2.1.353", "2.1.358"]), ("Co
 /// Its own list: a version goes in only after a real run on Windows. The
 /// others go through the trial, those measured on a Mac too.
 #[cfg(windows)]
-const MEASURED: &[(&str, &[&str])] = &[("Claude", &["2.1.358"])];
+const MEASURED: &[(&str, &[&str])] = &[("Claude", &["2.1.358"]), ("Codex", &["0.180.0"])];
 impl Endpoint {
     pub(super) fn prepare(node: &mut Peer, args: &mut Vec<String>, version: Option<&str>, allow_trial: bool) -> Option<Self> {
         node.version = version.map(str::to_owned);
