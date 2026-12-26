@@ -32,6 +32,10 @@ try {
   exit 1
 }
 
+# The logs of the last 20, by their own names only: this run writes up to three.
+Get-ChildItem $logs -File | Where-Object { $_.Name -match '^(helper|npm|tauri)-\d{4}-\d{6}-\d+\.log$' } |
+  Sort-Object LastWriteTime -Descending | Select-Object -Skip 17 | Remove-Item -Force -ErrorAction SilentlyContinue
+
 function Step($name, [scriptblock]$body) {
   Write-Output "=== $name"
   # A command that never started (its log couldn't be written) sets no exit

@@ -54,5 +54,12 @@ for t in '"ReadWrite", "None")' '$global:LASTEXITCODE = $null' '$head.StartsWith
   grep -Fq -- "$t" "$ps1" || bad "build-test.ps1 lost: $t"
 done
 
+# The names pruned are the ones this run id gives, and no others.
+asked="$(sed -n "s/.*-match '\(.*\)' }.*/\1/p" "$ps1")"
+run_name() { printf 'tauri-%s.log' "$(date +%m%d-%H%M%S)-$$"; }
+printf '%s\n' "$(run_name)" | node -e 'const re = new RegExp(process.argv[1]); const n = require("fs").readFileSync(0, "utf8").trim();
+  process.exit(re.test(n) && !["tauri.log", "build.lock", "walk-1226-101010-1.log"].some((x) => re.test(x)) ? 0 : 1)' "$asked" ||
+  bad "build-test.ps1 prunes other names than its own: $asked"
+
 [ "$fail" -eq 0 ] && echo "✓ the VM build counts only for its own run and commit, and one runs at a time"
 exit "$fail"
