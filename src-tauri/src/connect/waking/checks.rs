@@ -173,6 +173,63 @@ fn an_enter_in_codex_counts_until_its_next_connect_call() {
     assert!(hub.0.lock()["w"].unsettled("d"), "the wake is an Enter too");
 }
 
+/// The worker is woken for the task and the orchestrator for its report: one
+/// of the number, also when that was the last.
+#[test]
+fn a_task_and_its_report_count_once_and_the_number_is_never_passed() {
+    let mut r = team();
+    allow(&mut r, 1);
+    let first = give(&mut r, "d", "One");
+    let other = give(&mut r, "b", "Two");
+    press(&mut r, &first, "d").unwrap();
+    assert_eq!((r.waking["a"].left, r.waking["a"].stopped), (0, None), "its report is to come");
+    free(&mut r);
+    assert!(due(&r).is_none() && press(&mut r, &other, "b").is_err(), "another task is one too many");
+    let done = |r: &mut Room, by: &str, key: &str| {
+        Room::task_received(r.items.iter_mut().find(|x| x.id == key).unwrap());
+        r.report_task(by, key, "accepted", "On it").unwrap();
+        r.report_task(by, key, "completed", "Done").unwrap();
+        let report = r.items[0].id.clone();
+        age(r, &report);
+        free(r);
+        report
+    };
+    let report = done(&mut r, "d", &first);
+    let late = done(&mut r, "b", &other);
+    r.expire(now());
+    assert_eq!(due(&r), Some((report.clone(), "a".into())));
+    assert!(press(&mut r, &late, "a").is_err(), "the report of a task that didn't count");
+    press(&mut r, &report, "a").unwrap();
+    assert_eq!((r.waking["a"].left, r.waking["a"].stopped), (0, Some("used")));
+    free(&mut r);
+    r.woke.clear();
+    assert!(due(&r).is_none() && press(&mut r, &report, "a").is_err());
+    assert!(r.report_task("d", &first, "completed", "Again").is_err(), "a task has one report");
+    // A report whose task the chat took by itself counts for that task.
+    allow(&mut r, 2);
+    press(&mut r, &late, "a").unwrap();
+    assert_eq!((r.waking["a"].left, r.waking["a"].stopped), (1, None));
+}
+
+/// A report that never comes: its task has cost its one, and once the task is
+/// over there is nothing left to wake anybody for.
+#[test]
+fn the_permission_ends_when_the_last_task_that_counted_is_over() {
+    let mut r = team();
+    allow(&mut r, 1);
+    let key = give(&mut r, "d", "One");
+    press(&mut r, &key, "d").unwrap();
+    // Neither taking it nor accepting it wakes anybody: its report is to come.
+    Room::task_received(r.items.iter_mut().find(|x| x.id == key).unwrap());
+    r.report_task("d", &key, "accepted", "On it").unwrap();
+    free(&mut r);
+    r.expire(now());
+    assert_eq!((r.waking["a"].stopped, due(&r)), (None, None));
+    r.items.iter_mut().find(|x| x.id == key).unwrap().withdraw("cancelled");
+    r.expire(now());
+    assert_eq!(r.waking["a"].stopped, Some("used"));
+}
+
 /// Every task is reported at once and every report brings the next task: two
 /// chats that would go on for ever.
 #[test]
@@ -203,7 +260,7 @@ fn two_chats_that_wake_each_other_stop_at_the_number_the_person_set() {
                 give(&mut r, "d", &format!("Round {round}"));
             }
         }
-        assert_eq!(wakes, u32::from(cap));
+        assert_eq!(wakes, 2 * u32::from(cap), "each task and its report");
         assert_eq!((r.waking["a"].left, r.waking["a"].stopped), (0, Some("used")));
         assert!(r.items.iter().any(|x| x.status == "sent"), "something still waits, and stays there");
         // Nothing but the person's press gives more.
@@ -490,11 +547,30 @@ fn the_enter_of_a_wake_goes_only_while_nothing_changed_since_the_sentence() {
         change(&mut r, &key);
         assert!(r.wake_enter(&key, "d", |_| panic!("{what}")).is_err(), "{what}");
     }
-    // The last wake of the permission still gets its Enter.
+}
+
+/// Nothing is left after a task's wake, and the report's ends the permission:
+/// neither may leave its sentence unsent.
+#[test]
+fn the_last_wake_still_gets_its_enter_for_the_task_and_for_its_report() {
     let mut r = team();
     allow(&mut r, 1);
-    let key = give(&mut r, "d", "Fix it");
+    let task = give(&mut r, "d", "Fix it");
     let seen = r.peer("d").unwrap().clone();
-    r.wake_now(&key, &seen, true, |_| Ok(())).unwrap();
-    assert_eq!((r.waking["a"].stopped, r.wake_enter(&key, "d", |_| Ok(()))), (Some("used"), Ok(())));
+    r.wake_now(&task, &seen, true, |_| Ok(())).unwrap();
+    assert_eq!((r.waking["a"].left, r.waking["a"].stopped), (0, None));
+    assert_eq!(r.wake_enter(&task, "d", |_| Ok(())), Ok(()));
+    Room::task_received(r.items.iter_mut().find(|x| x.id == task).unwrap());
+    r.report_task("d", &task, "accepted", "On it").unwrap();
+    r.report_task("d", &task, "completed", "Done").unwrap();
+    let report = r.items[0].id.clone();
+    age(&mut r, &report);
+    free(&mut r);
+    let seen = r.peer("a").unwrap().clone();
+    r.wake_now(&report, &seen, true, |_| Ok(())).unwrap();
+    assert_eq!((r.waking["a"].left, r.waking["a"].stopped), (0, Some("used")));
+    assert_eq!(r.wake_enter(&report, "a", |pty| { assert_eq!(pty, "pty-a"); Ok(()) }), Ok(()));
+    // Used up isn't stopped: a press still takes the next one back.
+    r.control(Action::Pause { id: "*".into(), paused: true }).unwrap();
+    assert!(r.wake_enter(&report, "a", |_| panic!("paused")).is_err());
 }

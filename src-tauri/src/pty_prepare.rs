@@ -9,7 +9,8 @@
 //! - once the quit begins no tile starts, and one that already did is whole:
 //!   registered, recorded, with its session row (`PtyRegistry::stop_opening`);
 //! - its folder and its account count as in use meanwhile, as they do once
-//!   it runs;
+//!   it runs, from the moment it is asked for ([`open_in_turn`]): it can wait
+//!   its turn behind several others;
 //! - one tile at a time ([`off_the_window`]), as before, for as long as the
 //!   one under way isn't stuck. The order is for the disk's sake: Builders
 //!   and agents start beside tiles, so nothing relies on it.
@@ -47,11 +48,26 @@ struct Tile {
     uses: Uses,
 }
 
-/// The tiles being prepared now. Locked after `PtyRegistry::sessions`, never
-/// before it, and held only for a look.
+#[derive(Default)]
+struct Tiles {
+    being: HashMap<String, Tile>,
+    /// Asked for, and waiting its turn: not claimed yet.
+    waiting: HashMap<String, Tile>,
+}
+
+impl Tiles {
+    /// The ones that will start, each once.
+    fn coming(&self) -> impl Iterator<Item = (&String, &Tile)> {
+        let waiting = self.waiting.iter().filter(|(id, _)| !self.being.contains_key(*id));
+        self.being.iter().chain(waiting).filter(|(_, tile)| !tile.closed)
+    }
+}
+
+/// The tiles being prepared now, or waiting to be. Locked after
+/// `PtyRegistry::sessions`, never before it, and held only for a look.
 #[derive(Default)]
 pub(crate) struct Preparing {
-    tiles: Mutex<HashMap<String, Tile>>,
+    tiles: Arc<Mutex<Tiles>>,
     leaving: AtomicBool,
     /// Told before and after each look of [`BeingPrepared::go_on`].
     #[cfg(test)]
@@ -59,6 +75,17 @@ pub(crate) struct Preparing {
 }
 
 impl Preparing {
+    /// `id` was asked for and waits its turn, until the guard goes or it is
+    /// claimed. `None` for one asked for twice: the first one stands.
+    fn wait(&self, id: &str, uses: Uses) -> Option<Waiting> {
+        let mut tiles = self.tiles.lock();
+        if tiles.being.contains_key(id) || tiles.waiting.contains_key(id) {
+            return None;
+        }
+        tiles.waiting.insert(id.into(), Tile { closed: false, uses });
+        Some(Waiting { tiles: self.tiles.clone(), id: id.into() })
+    }
+
     /// The id a tile's terminal runs under, claimed for good and being
     /// prepared until the guard goes.
     pub(crate) fn claim(
@@ -68,18 +95,24 @@ impl Preparing {
     ) -> Result<(String, BeingPrepared<'_>), String> {
         // Under the lock: a close finds it here, or has retired the id.
         let mut tiles = self.tiles.lock();
+        if requested.and_then(|id| tiles.waiting.remove(id)).is_some_and(|tile| tile.closed) {
+            requested.iter().for_each(|id| crate::pty_tile_id::retire(id));
+            return Err(CLOSED_FIRST.into());
+        }
         let id = crate::pty_tile_id::tile_pty_id(requested)?;
-        tiles.insert(id.clone(), Tile { closed: false, uses });
+        tiles.being.insert(id.clone(), Tile { closed: false, uses });
         // An agent's own spawn (it names no id) ends with the PTYs at quit.
         let named = requested.is_some();
         Ok((id.clone(), BeingPrepared { all: self, id, named }))
     }
 
     /// `id` was closed and no session has it: true when it was being
-    /// prepared, and now won't start. Otherwise the id is used up.
+    /// prepared, or waited to be, and now won't start. Otherwise the id is
+    /// used up.
     pub(crate) fn close(&self, id: &str) -> bool {
         let mut tiles = self.tiles.lock();
-        match tiles.get_mut(id) {
+        let Tiles { being, waiting } = &mut *tiles;
+        match being.get_mut(id).or_else(|| waiting.get_mut(id)) {
             Some(tile) => {
                 tile.closed = true;
                 true
@@ -92,14 +125,14 @@ impl Preparing {
     }
 
     pub(crate) fn is_closed(&self, id: &str) -> bool {
-        self.tiles.lock().get(id).is_some_and(|tile| tile.closed)
+        self.tiles.lock().being.get(id).is_some_and(|tile| tile.closed)
     }
 
     /// Waits until `id` is prepared no more, at most `limit`: a folder about
     /// to go may have a child starting in it.
     pub(crate) fn gone_within(&self, id: &str, limit: Duration) {
         let until = Instant::now() + limit;
-        while self.tiles.lock().contains_key(id) && Instant::now() < until {
+        while self.tiles.lock().being.contains_key(id) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -108,7 +141,7 @@ impl Preparing {
     pub(crate) fn trying(&self, pred: impl Fn(&crate::try_session::TrySession) -> bool) -> Vec<(String, crate::try_session::TryTarget)> {
         let tiles = self.tiles.lock();
         let trying: HashMap<_, _> =
-            tiles.iter().filter(|(_, t)| !t.closed).filter_map(|(id, t)| Some((id.clone(), t.uses.trying.clone()?))).collect();
+            tiles.coming().filter_map(|(id, t)| Some((id.clone(), t.uses.trying.clone()?))).collect();
         crate::try_session::select_ids(&trying, pred)
     }
 
@@ -120,7 +153,7 @@ impl Preparing {
     /// What the tiles not `counted` yet use, the closed ones left out.
     pub(crate) fn uses(&self, counted: impl Fn(&str) -> bool) -> Vec<Uses> {
         let tiles = self.tiles.lock();
-        tiles.iter().filter(|(id, t)| !t.closed && !counted(id)).map(|(_, t)| t.uses.clone()).collect()
+        tiles.coming().filter(|(id, _)| !counted(id)).map(|(_, t)| t.uses.clone()).collect()
     }
 }
 
@@ -169,8 +202,63 @@ impl BeingPrepared<'_> {
 
 impl Drop for BeingPrepared<'_> {
     fn drop(&mut self) {
-        self.all.tiles.lock().remove(&self.id);
+        self.all.tiles.lock().being.remove(&self.id);
     }
+}
+
+/// A tile's place among the ones waiting their turn.
+struct Waiting {
+    tiles: Arc<Mutex<Tiles>>,
+    id: String,
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.tiles.lock().waiting.remove(&self.id);
+    }
+}
+
+/// What a tile asked for by the window will use, known before its turn. A
+/// conversation resumed on no named account isn't counted for one: which it
+/// is takes reading files, and one removed meanwhile refuses the start
+/// (`ai_accounts::for_tile`, asked again at its turn).
+pub(crate) fn uses_of<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    cli: Option<&str>,
+    args: &[String],
+    cwd: Option<&str>,
+    trying: Option<crate::try_session::TryTarget>,
+    account: Option<&str>,
+) -> Uses {
+    let cwd = cwd.map(PathBuf::from);
+    let claude = cli == Some("claude");
+    let account = match account {
+        _ if !claude => None,
+        Some(crate::ai_accounts::MAIN_ID) => None,
+        Some(id) => Some(id.to_string()),
+        None if crate::terminal_sessions::claude_resumed_session(args).is_some() => None,
+        None => crate::ai_accounts::for_new_session(app, crate::coordination::Provider::Claude),
+    };
+    Uses {
+        folder: cwd.clone().filter(|_| trying.is_none()),
+        claude: cwd.clone().filter(|_| claude),
+        account,
+        trying: trying.map(|target| crate::try_session::TrySession { target, cwd }),
+    }
+}
+
+/// [`off_the_window`], the tile `id` counted for what it uses from now.
+pub(crate) fn open_in_turn<T: Send + 'static>(
+    preparing: &Preparing,
+    id: Option<&str>,
+    uses: Uses,
+    open: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> impl std::future::Future<Output = Result<T, String>> + Send + 'static {
+    let waiting = id.and_then(|id| preparing.wait(id, uses));
+    off_the_window(move || {
+        let _waiting = waiting;
+        open()
+    })
 }
 
 /// How long a tile that is being prepared makes the others wait.

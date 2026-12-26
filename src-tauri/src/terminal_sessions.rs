@@ -338,7 +338,13 @@ struct Store {
     switches: HashMap<String, CodexSwitch>,
     live: HashMap<String, (PathBuf, String)>,
     grid_orders: HashMap<PathBuf, GridOrder>,
+    /// Whose quit was recorded ([`mark_quit`]): nothing of this launch
+    /// changes that record any more.
+    quit: HashSet<PathBuf>,
 }
+
+/// Why a tile that started after the quit was recorded has no row.
+const QUIT_RECORDED: &str = "Plyloft is quitting: what was open is already recorded";
 
 const MAX_GRID_WORKSPACES: usize = 256;
 const MAX_GRID_ID_BYTES: usize = 128;
@@ -594,6 +600,11 @@ pub fn record_start_on(
     };
     let id = row.id.clone();
     let mut guard = store().lock();
+    // A start the quit didn't wait for (`PtyRegistry::stop_opening`): its
+    // conversation stays on offer, as the quit left it.
+    if guard.quit.contains(config_dir) {
+        return Err(QUIT_RECORDED.into());
+    }
     let mut live = guard.live_rows();
     live.insert(id.clone());
     update(&path, &live, |rows| {
@@ -817,6 +828,7 @@ pub fn mark_quit(config_dir: &Path) -> usize {
         carry_offered(config_dir, &before, at, &live, &mut grid);
     }
     // Nothing of this launch is updated from here on.
+    guard.quit.insert(config_dir.to_path_buf());
     guard.live.clear();
     guard.switches.clear();
     guard.grid_orders.clear();
@@ -969,6 +981,9 @@ pub fn reopen_dismiss(config_dir: &Path, workspace_id: &str) -> Result<bool, Str
 pub fn reopen_dismiss_rows(config_dir: &Path, workspace_id: &str, only: Option<&[String]>) -> Result<bool, String> {
     let path = path_for(config_dir, workspace_id);
     let guard = store().lock();
+    if guard.quit.contains(config_dir) {
+        return Ok(false);
+    }
     update(&path, &guard.live_rows(), |rows| {
         let mut changed = false;
         let asked = |r: &SessionRow| only.is_none_or(|ids| ids.contains(&r.id));

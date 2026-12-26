@@ -140,7 +140,8 @@ mod tests {
         let pty = include_str!("pty.rs");
         let code = pty.split("\nmod tests {").next().unwrap();
         assert_eq!(code.matches("session_mark::put(&mut command, &id)").count(), 5);
-        assert_eq!(code.matches(".spawn_command(command)").count(), 5);
+        assert_eq!(code.matches("pty_folder::start(pair.slave.as_ref(), command)").count(), 5);
+        assert_eq!(code.matches(".spawn_command(").count(), 0, "each start asks for its folder first");
         let run = include_str!("lib.rs").split("pub fn run() {").nth(1).unwrap();
         assert!(run.trim_start().starts_with("session_mark::forget_inherited();"));
         std::env::set_var(NAME, "f".repeat(32));

@@ -1442,10 +1442,14 @@ pub async fn pty_spawn(
     id: Option<String>,
     account: Option<String>,
 ) -> Result<String, String> {
-    crate::pty_prepare::off_the_window(move || {
+    use tauri::Manager;
+    let trying = try_target_for(try_target.clone(), workspace_id.as_deref(), cli.is_some()).unwrap_or_default();
+    let uses = crate::pty_prepare::uses_of(&app, cli.as_deref(), &args, cwd.as_deref(), trying, account.as_deref());
+    let (registry, asked) = (app.clone(), id.clone());
+    let opening = crate::pty_prepare::open_in_turn(&registry.state::<PtyRegistry>().preparing, asked.as_deref(), uses, move || {
         pty_open(app, cmd, args, cwd, workspace_id, cols, rows, try_target, cli, id, account)
-    })
-    .await
+    });
+    opening.await
 }
 
 #[allow(clippy::too_many_arguments)]

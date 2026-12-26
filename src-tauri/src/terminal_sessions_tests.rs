@@ -1093,6 +1093,31 @@ fn new_sessions_open_at_the_quit_join_the_projects_old_offer() {
     }
 }
 
+/// 1.190.0: a tile's program that appears only after the quit went on (its
+/// start was stuck) writes nothing more: what was recorded as open stays so.
+#[test]
+fn a_start_or_a_put_away_after_the_quit_was_recorded_changes_nothing() {
+    let _serial = serial();
+    reset_for_tests();
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = dir.path();
+    record_start(cfg, "a", "pty-1", SessionKind::Claude, "/p", Some("one".into())).unwrap();
+    record_start(cfg, "a", "pty-2", SessionKind::Codex, "/p", Some("two".into())).unwrap();
+    assert_eq!(mark_quit(cfg), 2);
+    let kept = std::fs::read(path_for(cfg, "a")).unwrap();
+    // The same conversation, resumed by the tile that was late.
+    assert!(record_start(cfg, "a", "late", SessionKind::Claude, "/p", Some("one".into())).is_err());
+    assert!(live_ptys().is_empty());
+    record_end("late");
+    assert_eq!(reopen_dismiss(cfg, "a"), Ok(false));
+    assert_eq!(std::fs::read(path_for(cfg, "a")).unwrap(), kept);
+    // Another launch's record is its own.
+    let other = tempfile::tempdir().unwrap();
+    record_start(other.path(), "a", "elsewhere", SessionKind::Claude, "/p", None).unwrap();
+    reset_for_tests();
+    assert_eq!(reopen_offer(cfg, "a").len(), 2);
+}
+
 #[test]
 fn an_unanswered_offer_ends_and_never_piles_up() {
     let _serial = serial();

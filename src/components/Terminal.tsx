@@ -28,6 +28,7 @@ import { useTiles } from "../store/tileStore";
 import { codexStatusCheck } from "../lib/codexStatusCheck";
 import { checkResumedCodex, notifyCodexChange, pendingCliRenameOf } from "../store/tileTitles";
 import { passNameToCli } from "../lib/cliRename";
+import { awaitsLine } from "../lib/awaitedLine";
 import { earlyTyping } from "../lib/earlyTyping";
 import { cliFreshCheck, cliStartVerdict, type TileCli } from "../lib/ptySpawnIpc";
 import { codexStartWaitText } from "../lib/codexUpdateNotice";
@@ -201,6 +202,8 @@ type Props = {
   /** 1.177.0 Compare: a Claude or Codex tile's id — its screen can be read
    *  on demand (`lib/tileScreen`) while this terminal is mounted. */
   screenTileId?: string;
+  /** The tile's id, for a line Plyloft is about to type (`lib/awaitedLine`). */
+  tileId?: string;
 };
 
 /** The visible screen's rows (the bottom page, whatever the user scrolled
@@ -240,6 +243,7 @@ export function Terminal({
   account,
   onStartFailed,
   screenTileId,
+  tileId,
 }: Props) {
   // R3 review 8: Claude's and Codex's screen rules follow the tile's kind,
   // never its command — a shell whose program is named `claude` is a shell.
@@ -1055,6 +1059,8 @@ export function Terminal({
     // replies before the start are nobody's.
     let sendInput: ((data: string) => void) | null = null;
     dataDisposable = term.onData((data) => {
+      // Plyloft is about to type a command here.
+      if (awaitsLine(tileId) && memberInput(data).typed) return;
       if (sendInput) sendInput(data);
       else if (memberInput(data).typed) typedEarly.add(data);
     });

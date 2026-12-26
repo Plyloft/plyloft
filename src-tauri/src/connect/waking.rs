@@ -2,10 +2,22 @@
 //! it and the person allowed that for this team. Off until they do.
 //!
 //! What is typed is one constant sentence. No chat can turn this on, add to
-//! it or choose its words. Every wake costs one of a number the person set,
-//! and only their press sets it again: chats that wake each other in a circle
-//! stop there. The window looks at the screen first; everything else is
-//! checked here, under the lock that Pause takes.
+//! it or choose its words, and only the person's press sets the number again:
+//! chats that wake each other in a circle stop there.
+//!
+//! What costs one of that number (owner, 1.190.0): a task together with its
+//! report. It is spent at the first of the two that wakes a chat, and the
+//! other is then free, also when it was the last one. Each can wake once, so
+//! a task starts two chats at most.
+//! - A task whose report never comes has cost its one; nothing is given back.
+//!   The permission ends once no task it paid for can still bring a report.
+//! - Another task costs its own, also for the same chat.
+//! - A task has one report that wakes (completed, blocked or declined);
+//!   "accepted" wakes nobody.
+//! - A report on a task that its chat took by itself costs one.
+//!
+//! The window looks at the screen first; everything else is checked here,
+//! under the lock that Pause takes.
 use super::*;
 
 /// In `connectWaking.ts` and `session_titles.rs` too.
@@ -24,6 +36,9 @@ const APART: i64 = 60_000;
 pub(super) struct Waking {
     left: u8,
     of: u8,
+    /// The tasks that took one of them, each with its report.
+    #[serde(skip)]
+    counted: HashSet<String>,
     until: i64,
     #[serde(skip)]
     from: i64,
@@ -75,7 +90,7 @@ impl Room {
         }
         let from = now();
         let until = from + i64::from(hours) * HOUR;
-        self.waking.insert(lead.into(), Waking { left: wakes, of: wakes, until, from, ends: std::time::Instant::now() + std::time::Duration::from_secs(u64::from(hours) * 3600), stopped: None });
+        self.waking.insert(lead.into(), Waking { left: wakes, of: wakes, counted: HashSet::new(), until, from, ends: std::time::Instant::now() + std::time::Duration::from_secs(u64::from(hours) * 3600), stopped: None });
         Ok(())
     }
 
@@ -105,7 +120,19 @@ impl Room {
             .map(|(id, _)| id.clone())
             .collect();
         over.iter().for_each(|id| self.stop_waking(id, "time"));
-        !over.is_empty()
+        let used: Vec<String> = self.waking.iter().filter(|(_, w)| w.stopped.is_none() && self.all_used(w)).map(|(id, _)| id.clone()).collect();
+        used.iter().for_each(|id| self.stop_waking(id, "used"));
+        !over.is_empty() || !used.is_empty()
+    }
+
+    /// None is left, and no task that counted can wake anybody more: one still
+    /// open has its report to come.
+    fn all_used(&self, w: &Waking) -> bool {
+        w.left == 0
+            && !self.items.iter().any(|x| match &x.report {
+                Some(report) => w.counted.contains(&report.task) && x.status == "sent" && x.received.is_empty() && !x.woken,
+                None => x.open() && w.counted.contains(&x.id),
+            })
     }
 
     /// Who is in the team, who leads, and what the person allowed: not what
@@ -155,6 +182,12 @@ impl Room {
     }
 }
 
+/// The task an item is, or reports on.
+#[cfg(any(test, target_os = "macos", windows))]
+fn task_of(item: &Item) -> &str {
+    item.report.as_ref().map_or(item.id.as_str(), |report| &report.task)
+}
+
 #[cfg(any(test, target_os = "macos", windows))]
 impl Room {
     /// Whose permission covers this item, and which chat it waits for. Only a
@@ -168,7 +201,9 @@ impl Room {
         };
         let worker = if lead == to { item.from.as_str() } else { to };
         let waits = item.status == "sent" && item.received.is_empty() && !item.claimed.contains(to) && !item.woken;
-        let allowed = self.waking.get(lead).is_some_and(|w| w.stopped.is_none() && w.left > 0 && t >= w.from && t < w.until);
+        let allowed = self.waking.get(lead).is_some_and(|w| {
+            w.stopped.is_none() && (w.left > 0 || w.counted.contains(task_of(item))) && t >= w.from && t < w.until
+        });
         (waits && allowed && t - item.created >= PATIENCE && self.takes_tasks(lead, worker)).then_some((lead, to))
     }
 
@@ -244,12 +279,13 @@ impl Room {
         // What the window last said of it was before this.
         self.states.remove(&to);
         self.woke.insert(to, t);
+        let task = task_of(&self.items[i]).to_owned();
         if let Some(w) = self.waking.get_mut(&lead) {
-            w.left -= 1;
-            if w.left == 0 {
-                w.stopped = Some("used");
+            if w.counted.insert(task) {
+                w.left = w.left.saturating_sub(1);
             }
         }
+        self.expire_waking(t);
         self.changed();
         Ok(())
     }

@@ -669,6 +669,25 @@ describe("a chat that is only opening", () => {
     expect(workingNow(now).sessions).toBe(1);
   });
 
+  // Several chats reopen one at a time: the last waits for its terminal, and
+  // only then says Starting….
+  it("has nothing to lose either when its terminal came late", () => {
+    const waited = { ...opening, startedAt: now - 40_000, lastOutputAt: undefined, readiness: undefined, ptyId: null } as Tile;
+    seed(waited);
+    expect(workingNow(now).sessions).toBe(0);
+    useTiles.getState().setPtyId("o1", "p1");
+    const { openedAt } = useTiles.getState().byWorkspace.wo.tiles[0];
+    const t = { ...waited, ptyId: "p1", openedAt, lastOutputAt: openedAt! + 900, readiness: { lastOutputAt: openedAt! + 900, matcherIdle: false, leftReadyAt: waited.startedAt } } as Tile;
+    seed(t);
+    expect(workingNow(openedAt! + 1_000).sessions).toBe(0);
+    // What was given to it, or shows on its screen, still counts, and so does
+    // a chat that says it is starting for too long.
+    for (const [with_, at] of [[{ args: ["Fix the build"] }, 1_000], [{ submittedAt: openedAt }, 1_000], [{ readiness: { ...t.readiness!, running: true } }, 1_000], [{ lastOutputAt: openedAt! + 20_900, readiness: { ...t.readiness!, lastOutputAt: openedAt! + 20_900 } }, 21_000]] as [Partial<Tile>, number][]) {
+      seed({ ...t, ...with_ });
+      expect(workingNow(openedAt! + at).sessions).toBe(1);
+    }
+  });
+
   it("counts again with a turn on screen, a line sent, a prompt given at the start, or past Starting…", () => {
     for (const t of [
       { ...opening, readiness: { ...opening.readiness!, running: true } },

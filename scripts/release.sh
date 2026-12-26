@@ -26,12 +26,16 @@
 # Also before building (D26): when $PLY_SITE_REPO (default ~/code/plyloft-site)
 # exists, HEAD's docs/onboarding/USER_GUIDE.md must match the site's copy,
 # src/content/docs/docs/guide.md, as committed on $PLY_SITE_BRANCH (default
-# main) (scripts/site-guide.mjs).
+# main) (scripts/site-guide.mjs). A full run also stops there when
+# node_modules isn't what package-lock.json says, when the Tauri packages and
+# their Rust crates don't go together, and when the site's checkout is behind
+# its origin, has diverged from it, or holds a changelog draft somebody edited.
 #
 # Last, a draft entry for the site's changelog is written from docs/STATUS.md's
 # top entry into $PLY_SITE_REPO (default ~/code/plyloft-site)/src/data/releases.ts
 # and left uncommitted for the owner's review (scripts/site-changelog.mjs). That
-# step never fails the release. If nobody edits it, the next preflight puts it aside.
+# step never fails the release. If nobody edits it, the next preflight
+# or full run puts it aside (a copy stays in ~/.plyloft-changelog-draft-*).
 #
 # The contract for this file is scripts/test-release.sh.
 
@@ -111,6 +115,8 @@ fi
 # behind "Sign-in isn't set up": refuse before anything builds.
 if [[ "$PUBLISH_ONLY" == 0 && "$GUIDED" == 0 ]]; then
   "$ROOT/scripts/check-account-config.sh" "$ROOT" || exit 1
+  # A --mac-only release had both of these checks in the preflight.
+  check_installed_modules || exit 1
 fi
 
 # --- Ensure cargo on PATH ----------------------------------------------------
@@ -286,6 +292,7 @@ SITE_REPO="${PLY_SITE_REPO:-$HOME/code/plyloft-site}"
 SITE_BRANCH="${PLY_SITE_BRANCH:-main}"
 SITE_GUIDE_REL="src/content/docs/docs/guide.md"
 SITE_GUIDE="$SITE_REPO/$SITE_GUIDE_REL"
+if [[ "$PUBLISH_ONLY" == 0 && "$GUIDED" == 0 ]]; then check_site_checkout || exit 1; fi
 if ! local_guide_only; then check_site_guide; fi
 # Site labels (docs/RELEASING.md "Site labels (warning)"): the site's
 # hand-drawn scenes and copy, on the same committed branch, against HEAD's
