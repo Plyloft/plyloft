@@ -1438,6 +1438,16 @@ export function visibleIndex(ctx: Partial<SearchVisibility>): SettingsSearchEntr
   );
 }
 
+/** Where a search that found nothing looks again, for the reason a row isn't
+ *  here: a repository that doesn't share its settings, then the other system
+ *  (a row that only a Mac or only Windows has). */
+export function hiddenIndexes(ctx: Partial<SearchVisibility>): SettingsSearchEntry[][] {
+  return [
+    visibleIndex({ ...ctx, repositorySharesSettings: true }),
+    visibleIndex({ ...ctx, isWindows: !(ctx.isWindows ?? isWindows()) }),
+  ];
+}
+
 /**
  * Onboarding §10 rows 1, 2 and 7: what solo mode takes out of the search and
  * the palette — every entry of the Team page (the page itself, `Join or create

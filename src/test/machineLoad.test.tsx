@@ -24,8 +24,8 @@ const names: LoadNames = {
 
 describe("the words", () => {
   it("counts cores, never a percentage over 100", () => {
-    expect([0, 0.1, 0.4, 1, 2.57, 9.8, 12].map((n) => coresWords(n, 10))).toEqual([
-      "hardly any CPU", "hardly any CPU", "about half a core", "about 1 of 10 cores", "about 3 of 10 cores", "almost all 10 cores", "almost all 10 cores",
+    expect([0, 0.1, 0.16, 0.4, 1, 2.57, 9.8, 12].map((n) => coresWords(n, 10))).toEqual([
+      "hardly any CPU", "hardly any CPU", "less than half a core", "about half a core", "about 1 of 10 cores", "about 3 of 10 cores", "almost all 10 cores", "almost all 10 cores",
     ]);
   });
 
