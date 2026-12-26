@@ -131,6 +131,7 @@ struct Call {
     tool: String,
     args: Value,
     thread: Option<String>,
+    turn: Option<super::typed::Turn>,
 }
 fn identity(nodes: &[Peer], key: &str) -> Value {
     nodes.iter().find(|peer| peer.id == key).map_or(
@@ -571,11 +572,11 @@ impl Binding {
                 return Err(e);
             }
         };
-        // The call itself names the conversation: whatever was typed before it
-        // led here. Not again later in a long wait.
+        // The call itself names the conversation, and its turn what was typed
+        // before it (`typed.rs`). Not again later in a long wait.
         if peer.provider == "Codex" {
             if let Some(room) = self.hub.0.lock().get_mut(&self.ws) {
-                room.typed_checked(me);
+                room.typed_checked(me, call.turn.as_ref());
             }
         }
         if peer.pending_resume {

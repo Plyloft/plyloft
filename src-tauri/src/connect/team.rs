@@ -185,6 +185,7 @@ impl Room {
         let at = now();
         let nodes = &self.nodes;
         let states: HashMap<_, _> = states.into_iter().filter(|(id, state)| !self.too_soon(id, *state, at)).collect();
+        let free: Vec<String> = states.iter().filter(|(_, s)| **s == ChatState::YourTurn).map(|(id, _)| id.clone()).collect();
         self.states = if nodes.iter().any(|p| p.orchestrator) {
             states
                 .into_iter()
@@ -194,6 +195,7 @@ impl Room {
         } else {
             HashMap::new()
         };
+        free.iter().for_each(|id| self.nothing_waits(id));
         self.limit_waking();
     }
 

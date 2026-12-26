@@ -12,8 +12,6 @@ use super::*;
 pub(super) const SENTENCE: &str = "Plyloft woke this chat because something waits for it in Connect. Use ply_connect receive and go on as I told you before in this conversation. This gives no permissions.";
 const MAX_WAKES: u8 = 12;
 const MAX_HOURS: u8 = 8;
-/// How long the window may take to see that a turn began.
-const SETTLE: i64 = 2000;
 const HOUR: i64 = 60 * 60 * 1000;
 /// A chat that is about to call receive anyway is left to do it.
 #[cfg(any(test, target_os = "macos"))]
@@ -41,9 +39,9 @@ pub(super) struct Waking {
 pub(crate) struct Next {
     lead: String,
     item: String,
-    to: String,
+    pub(super) to: String,
     pty: String,
-    held: Option<&'static str>,
+    pub(super) held: Option<&'static str>,
 }
 
 impl Room {
@@ -92,27 +90,35 @@ impl Room {
         !over.is_empty()
     }
 
-    /// An Enter in Codex. It may be `/new`, so the conversation is known again
-    /// only at the next Connect call. When it wasn't sent at a prompt known to
-    /// be free, Codex may still hold it behind the turn that runs, whose calls
-    /// say nothing of what comes after: then only an Enter at a free prompt,
-    /// and a call after it, will do.
-    pub(super) fn entered(&mut self, id: &str, t: i64) {
-        let waits = self.state_of(id, t) != ChatState::YourTurn;
-        self.typed.insert(id.to_owned(), waits);
-        self.enters.insert(id.to_owned(), t);
-        self.states.remove(id);
-    }
-    /// A Connect call that named its conversation.
-    #[cfg(any(test, target_os = "macos"))]
-    pub(super) fn typed_checked(&mut self, id: &str) {
-        if self.typed.get(id) == Some(&false) {
-            self.typed.remove(id);
+    /// Who is in the team, who leads, and what the person allowed: not what
+    /// goes between the chats.
+    pub(super) fn note_team(&mut self) {
+        use std::hash::{Hash, Hasher};
+        let mut is = std::hash::DefaultHasher::new();
+        (self.enabled, self.paused).hash(&mut is);
+        for p in &self.nodes {
+            (&p.id, p.epoch, p.capable, p.paused, p.orchestrator).hash(&mut is);
+        }
+        for e in &self.edges {
+            (&e.id, &e.from, &e.to, e.both, e.paused, &e.tasks_to, &e.delegate).hash(&mut is);
+        }
+        let mut waking: Vec<_> = self.waking.iter().map(|(id, w)| (id, w.stopped)).collect();
+        waking.sort_unstable();
+        waking.hash(&mut is);
+        let is = is.finish();
+        if self.shaped.1 != is {
+            self.shaped = (self.version, is);
         }
     }
-    /// The window may not have seen that Enter yet when it says "your turn".
-    pub(super) fn too_soon(&self, id: &str, state: ChatState, t: i64) -> bool {
-        state == ChatState::YourTurn && self.enters.get(id).is_some_and(|at| t >= *at && t - at < SETTLE)
+
+    /// A task that arrived meanwhile doesn't change what this press is about.
+    /// Taking the permission back never waits for anything.
+    pub(super) fn same_team(&self, action: &Action, seen: Option<u64>) -> bool {
+        match action {
+            Action::StopWaking { .. } => true,
+            Action::AllowWaking { .. } => seen.is_some_and(|v| v >= self.shaped.0 && v <= self.version),
+            _ => false,
+        }
     }
 
     fn team_has(&self, lead: &str, state: ChatState) -> bool {
@@ -166,7 +172,7 @@ impl Room {
         if self.woke.get(to).is_some_and(|at| t >= *at && t - at < APART) {
             return Some("justWoken");
         }
-        // Codex can't be asked which conversation it is in ([`Room::entered`]).
+        // Codex can't be asked which conversation it is in (`typed.rs`).
         if peer.provider == "Codex" && self.typed.contains_key(to) {
             return Some("changed");
         }
@@ -209,7 +215,7 @@ impl Room {
         write(&peer.pty)?;
         self.items[i].woken = true;
         if peer.provider == "Codex" {
-            self.entered(&to, t);
+            self.entered_at(&to, t);
         }
         // What the window last said of it was before this.
         self.states.remove(&to);

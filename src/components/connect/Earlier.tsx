@@ -1,5 +1,5 @@
 import type { ConnectAction, ConnectState, KeptTask } from "../../lib/connectIpc";
-import { openProposals, proposer, proposes } from "../../lib/connectTeam";
+import { offeredNames, openProposals, proposer, proposes } from "../../lib/connectTeam";
 import { confirmSheet } from "../../store/confirmStore";
 import { CBtn } from "../ux";
 import type { GraphNode } from "./Graph";
@@ -42,18 +42,43 @@ export function Earlier({ state, nodes, act, busy, onReview }: Props & { onRevie
   const tasks = state.before ?? [];
   const proposals = openProposals(state).filter((p) => p.who);
   if (!tasks.length && !proposals.length) return null;
+  const listed = state.team ? offeredNames(state.team, nodes) : [];
   const name = (end: KeptTask["to"]) => {
+    if (end.place != null && listed[end.place]) return listed[end.place];
     const node = nodes.find((n) => n.id === end.id);
     if (!node) return end.name ?? `${end.provider} chat`;
     return node.sessionNumber == null ? node.name : `#${node.sessionNumber} ${node.name}`;
   };
   const open = tasks.filter((t) => t.state === "toResume");
-  const over = tasks.length - open.length;
+  const over = tasks.filter((t) => t.state !== "toResume");
+  const row = (t: KeptTask) => (
+    <li key={t.id} className="ux-connect-team-row">
+      <div>
+        <b>{name(t.from)} → {name(t.to)}</b>
+        <small>{[STATE[t.state], t.state === "toResume" && t.needs && (t.needs === "chats"
+          ? `Open ${[t.from, t.to].filter((end) => !end.id).map(name).join(" and ")} again first. Already open? Send it the setup message` : NEEDS[t.needs])].filter(Boolean).join(" · ")}</small>
+        <p className="ux-connect-team-task" title={t.text}>{t.text}</p>
+        {t.report && (
+          <details>
+            <summary>{t.state === "toResume" ? "Its last word" : "Its report"}</summary>
+            <p className="ux-connect-message-text">{t.report}</p>
+          </details>
+        )}
+        {t.facts && <TaskFactLines facts={t.facts} ended name={() => ""} />}
+      </div>
+      <span className="ux-connect-earlier-actions">
+        {t.state === "toResume" && t.needs !== "unknown" && (
+          <CBtn size="sm" disabled={busy || t.needs != null} aria-label={`Resume: ${t.text}`} onClick={() => void act({ op: "resumeTask", id: t.id })}>Resume</CBtn>
+        )}
+        <CBtn size="sm" tone="quiet" disabled={busy} aria-label={`Remove: ${t.text}`} onClick={() => void act({ op: "dropTask", id: t.id })}>Remove</CBtn>
+      </span>
+    </li>
+  );
   return (
     <section className="ux-connect-restore" aria-label="From last time">
       <div className="ux-connect-restore-head">
         <strong>From last time</strong>
-        {over > 1 && (
+        {over.length > 1 && (
           <div className="ux-connect-restore-actions">
             <CBtn tone="quiet" disabled={busy} onClick={() => void act({ op: "dropTask", id: "*" })}>Remove finished tasks</CBtn>
           </div>
@@ -64,39 +89,23 @@ export function Earlier({ state, nodes, act, busy, onReview }: Props & { onRevie
           Nothing is sent again by itself. Resume gives the task to the same chat once more, and tells it that it may have begun already.
         </span>
       )}
-      <ul className="ux-connect-team-rows ux-connect-earlier">
+      {open.length + proposals.length > 0 && <ul className="ux-connect-team-rows ux-connect-earlier">
         {proposals.map((p) => (
           <li key={p.id} className="ux-connect-team-row">
-            <span><b>{proposer(p, () => "")}</b><small>{proposes(p)}</small></span>
+            <span><b>{listed[state.team?.proposers?.[p.id] ?? -1] ?? proposer(p, () => "")}</b><small>{proposes(p)}</small></span>
             <span className="ux-connect-earlier-actions">
               <CBtn size="sm" aria-label={`Review: ${proposes(p)}`} onClick={() => onReview(p.id)}>Review</CBtn>
             </span>
           </li>
         ))}
-        {[...open, ...tasks.filter((t) => t.state !== "toResume")].map((t) => (
-          <li key={t.id} className="ux-connect-team-row">
-            <div>
-              <b>{name(t.from)} → {name(t.to)}</b>
-              <small>{[STATE[t.state], t.state === "toResume" && t.needs && (t.needs === "chats"
-                ? `Open ${[t.from, t.to].filter((end) => !end.id).map(name).join(" and ")} again first. Already open? Send it the setup message` : NEEDS[t.needs])].filter(Boolean).join(" · ")}</small>
-              <p className="ux-connect-team-task" title={t.text}>{t.text}</p>
-              {t.report && (
-                <details>
-                  <summary>{t.state === "toResume" ? "Its last word" : "Its report"}</summary>
-                  <p className="ux-connect-message-text">{t.report}</p>
-                </details>
-              )}
-              {t.facts && <TaskFactLines facts={t.facts} ended name={() => ""} />}
-            </div>
-            <span className="ux-connect-earlier-actions">
-              {t.state === "toResume" && t.needs !== "unknown" && (
-                <CBtn size="sm" disabled={busy || t.needs != null} aria-label={`Resume: ${t.text}`} onClick={() => void act({ op: "resumeTask", id: t.id })}>Resume</CBtn>
-              )}
-              <CBtn size="sm" tone="quiet" disabled={busy} aria-label={`Remove: ${t.text}`} onClick={() => void act({ op: "dropTask", id: t.id })}>Remove</CBtn>
-            </span>
-          </li>
-        ))}
-      </ul>
+        {open.map(row)}
+      </ul>}
+      {over.length > 0 && (
+        <details>
+          <summary>{over.length} finished</summary>
+          <ul className="ux-connect-team-rows ux-connect-earlier">{over.map(row)}</ul>
+        </details>
+      )}
     </section>
   );
 }

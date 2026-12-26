@@ -7,6 +7,7 @@
   font-size: var(--text-sm);
   max-height: 45%;
   overflow: auto;
+  position: relative;
 }
 .ux-connect-restore-head,
 .ux-connect-restore-actions {

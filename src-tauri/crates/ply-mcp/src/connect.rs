@@ -233,10 +233,20 @@ fn parse_call(params: &Value) -> Result<Call, &'static str> {
         .and_then(|m| m.get("progressToken"))
         .filter(|v| valid_id(v))
         .cloned();
-    Ok(Call {
-        request: json!({"tool": name, "args": args, "thread": thread}),
-        progress_token,
-    })
+    let mut request = json!({"tool": name, "args": args, "thread": thread});
+    if let Some(turn) = turn_of(meta) {
+        request["turn"] = turn;
+    }
+    Ok(Call { request, progress_token })
+}
+
+/// When Codex began the turn that makes this call, and whether the person
+/// sent it (0.179.0 and 0.180.0, measured). Nothing when it doesn't say.
+fn turn_of(meta: Option<&Value>) -> Option<Value> {
+    let turn = meta?.get("x-codex-turn-metadata")?;
+    let started = turn.get("turn_started_at_unix_ms")?.as_i64()?;
+    let user = turn.get("turn_trigger").and_then(Value::as_str) == Some("user");
+    Some(json!({"started": started, "user": user}))
 }
 
 fn valid_id(id: &Value) -> bool {
@@ -793,6 +803,18 @@ mod tests {
             json!({"tool": "peers", "args": {}, "thread": null})
         );
         assert!(parse_call(&json!({"name": "peers", "_meta": {"threadId": 42}})).is_err());
+        // As Codex 0.180.0 sends it, cut to what matters.
+        let turn = |meta: Value| {
+            let meta = json!({"threadId": "t", "x-codex-turn-metadata": meta});
+            parse_call(&json!({"name": "peers", "_meta": meta})).unwrap().request.get("turn").cloned()
+        };
+        let at = 1798245323670_i64;
+        assert_eq!(turn(json!({"turn_id": "x", "turn_started_at_unix_ms": at, "turn_trigger": "user"})), Some(json!({"started": at, "user": true})));
+        for other in [json!("goal"), json!(null), json!(1)] {
+            assert_eq!(turn(json!({"turn_started_at_unix_ms": at, "turn_trigger": other})), Some(json!({"started": at, "user": false})));
+        }
+        assert_eq!(turn(json!({"turn_started_at_unix_ms": "soon"})), None);
+        assert_eq!(turn(json!("text")), None);
     }
 
     #[test]

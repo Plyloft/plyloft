@@ -2338,8 +2338,8 @@ follow the project you're in, not your first card's.
   chat of the team asks you something. A chat that isn’t free doesn’t hold up
   the others, and **Team** says why it waits. After you press Enter in a Codex
   that is working or asking, Plyloft can’t tell which conversation comes next:
-  it wakes that Codex again once you have sent it a message at its free prompt
-  and it has used Connect. Each time uses your plan. It ends with
+  it wakes that Codex again once you have asked it, at its free prompt, to use
+  Connect and it has. Each time uses your plan. It ends with
   the last wake, the time, **Stop**, **Pause all**, muting the orchestrator, a
   chat at its usage limit, the last link to a chat that takes tasks, or when
   Plyloft quits. Another chat you mute isn’t woken. Only you can allow it again.
@@ -2390,7 +2390,8 @@ follow the project you're in, not your first card's.
   Links to chats still missing stay on
   offer. Earlier messages and delegations never come back.
   **From last time** lists the tasks: the ones that were open read **To
-  resume**, with the last thing the chat said. Nothing is sent again by
+  resume**, with the last thing the chat said. The finished ones are folded
+  under them. Nothing is sent again by
   itself. **Resume** needs both chats open and their link recreated. It gives
   the task to the same chat once more and says that it may have begun already.
   **The texts of tasks, reports and proposed cards stay on this computer for

@@ -143,9 +143,9 @@ function CodexListening({ peer, state, nodes, busy, act, now = Date.now(), onFoc
 function PairTitle({ nodes, edge }: { nodes: GraphNode[]; edge: Pair & { both?: boolean } }) {
   return (
     <span className="ux-connect-pair-title">
-      <span>{name(nodes, edge.from)}</span>
+      <span title={name(nodes, edge.from)}>{name(nodes, edge.from)}</span>
       <span aria-label={edge.both ? "Both directions" : "To"}>{edge.both ? "↔" : "→"}</span>
-      <span>{name(nodes, edge.to)}</span>
+      <span title={name(nodes, edge.to)}>{name(nodes, edge.to)}</span>
     </span>
   );
 }
@@ -952,9 +952,9 @@ function ItemCard({
         </span>
       </div>
       <strong className="ux-connect-pair-title">
-        <span>{name(nodes, item.from)}</span>
+        <span title={name(nodes, item.from)}>{name(nodes, item.from)}</span>
         <Icon name="opens" size="sm" label="To" />
-        <span>{item.to.map((id) => name(nodes, id)).join(", ")}</span>
+        <span title={item.to.map((id) => name(nodes, id)).join(", ")}>{item.to.map((id) => name(nodes, id)).join(", ")}</span>
       </strong>
       {item.topic && item.topic !== item.text && (
         <p className="ux-connect-panel-hint">Topic · {item.topic}</p>

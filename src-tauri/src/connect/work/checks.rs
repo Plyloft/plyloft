@@ -663,3 +663,25 @@ fn a_slow_disk_never_holds_the_window() {
     });
     assert_eq!(rx.recv_timeout(Duration::from_secs(3)), Ok(6), "the window waited for the disk");
 }
+
+/// "Claude chat 1" in the links and "Claude chat" in the tasks beside them.
+#[test]
+fn a_task_and_a_proposal_name_their_chats_as_the_links_beside_them_do() {
+    let dir = tempfile::tempdir().unwrap();
+    before_quit(&dir);
+    let seen = serde_json::to_value(view(&hub(&dir, None))).unwrap();
+    let chats = seen["team"]["chats"].as_array().unwrap();
+    assert!(!seen["before"].as_array().unwrap().is_empty());
+    for task in seen["before"].as_array().unwrap() {
+        for end in ["from", "to"] {
+            let at = task[end]["place"].as_u64().unwrap() as usize;
+            assert_eq!(chats[at]["provider"], task[end]["provider"]);
+            assert_eq!(chats[at]["orchestrator"], end == "from");
+        }
+    }
+    let proposal = seen["proposals"][0]["id"].as_str().unwrap();
+    let at = seen["team"]["proposers"][proposal].as_u64().unwrap() as usize;
+    assert_eq!(chats[at]["orchestrator"], true);
+    let conversation = "\"conversation\"";
+    assert!(!seen["team"].to_string().contains(conversation), "no conversation leaves the backend");
+}

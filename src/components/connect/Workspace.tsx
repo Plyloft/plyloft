@@ -14,11 +14,12 @@ import { useConnectRestores } from "../../store/connectRestore";
 import { useContinueOn } from "../../store/continueOnActions";
 import { ConnectRestore, LostProposals, TeamRestore } from "./Restore";
 import { Earlier, ForgetWork, WorkTrouble } from "./Earlier";
-import { CLOSED_CHAT, chatState, openProposals, proposer, teamShown } from "../../lib/connectTeam";
+import { CLOSED_CHAT, chatState, offeredNames, openProposals, proposer, teamShown } from "../../lib/connectTeam";
 import { listeningOf, listeningWords, renewable, roleMessage } from "../../lib/connectListening";
 import { sendRoleMessage } from "../../store/connectSend";
 import type { NotStarted } from "./Listening";
 import { useWaking } from "./Waking";
+import { wakingOn } from "../../lib/connectWaking";
 import { reported, unreadReports, useConnectReports } from "../../store/connectReports";
 import { FocusMessages } from "./StartTeam";
 import { ProposalSheet } from "./Proposal";
@@ -262,13 +263,17 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
 
   const badges = new Map<string, ConnectTileBadge>();
   const terminals = new Map<string, string>();
-  // Only an orchestrator asks for these words, so without one none leave
-  // the window. The backend forgets each after 20 seconds.
+  // Only an orchestrator asks for these words. Before there is one only a
+  // Codex chat's are told: what is sent to it then, the setup message first,
+  // still has to say which conversation it is in. The backend forgets each
+  // after 20 seconds.
   const states = useRef<() => string>(() => "");
   states.current = () => {
-    if (!enabled || state.paused || isWindows() || !peers.some((p) => p.orchestrator)) return "";
+    if (!enabled || state.paused || isWindows()) return "";
+    const asked = peers.some((p) => p.orchestrator) ? peers : peers.filter((p) => p.provider === "Codex" && p.capable);
+    if (!asked.length) return "";
     const at = Date.now();
-    return JSON.stringify(Object.fromEntries(peers.map((p) => {
+    return JSON.stringify(Object.fromEntries(asked.map((p) => {
       const tile = live.get(p.pty)!;
       return [p.id, chatState(tile, readiness?.get(tile.id), at)];
     })));
@@ -439,7 +444,9 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
   const proposals = openProposals(state);
   const onReview = (id: string) => {
     const proposal = proposals.find((p) => p.id === id);
-    if (proposal) setReview({ proposal, who: proposer(proposal, peerName) });
+    const at = state.team?.proposers?.[id];
+    const listed = state.team && at != null ? offeredNames(state.team, nodes)[at] : null;
+    if (proposal) setReview({ proposal, who: listed ?? proposer(proposal, peerName) });
   };
   // Opened is read, shown where it is kept.
   const openReport = (id: string) => {
@@ -677,11 +684,13 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
               : `${tile.label}: the account switch failed. Return to the grid for the account recovery options, then create new links.`}
           </div>
         ))}
+        <div className="ux-connect-notices">
         <ConnectRestore ws={ws} state={state} tiles={tiles} nodes={nodes} act={act} busy={busy} />
         {enabled && <LostProposals state={state} nameOf={lostName} act={act} busy={busy} />}
         <WorkTrouble state={state} act={act} busy={busy} />
-        <TeamRestore state={state} nodes={nodes} act={act} busy={busy} />
+        <TeamRestore ws={ws} state={state} nodes={nodes} act={act} busy={busy} />
         {enabled && !state.paused && <Earlier state={state} nodes={nodes} act={act} busy={busy} onReview={onReview} />}
+        </div>
         {error && (
           <div role="alert" className="ux-connect-warning">
             {error}{" "}
@@ -700,6 +709,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
             {confirm === "disable" ? "Clear links and messages for this workspace?" : "Pause all links?"}{" "}
             Pending exchanges will be cancelled and delegations revoked. Terminal work continues.
             {confirm === "disable" && !isWindows() && " These links and their tasks won’t be offered after a restart."}
+            {confirm === "pause" && wakingOn(state) && " Plyloft also stops waking chats, until you allow it again."}
             <CBtn onClick={() => setConfirm(null)}>Keep working</CBtn>
             <CBtn
               tone="danger"

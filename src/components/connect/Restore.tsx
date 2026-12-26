@@ -1,4 +1,7 @@
+import { offeredNames } from "../../lib/connectTeam";
+import { reopenButtonWords } from "../../lib/terminalConversations";
 import { useConnectRestores } from "../../store/connectRestore";
+import { useReopen } from "../../store/reopenStore";
 import type { Tile } from "../../store/tileStore";
 import type { ConnectAction, ConnectState, LostProposal } from "../../lib/connectIpc";
 import type { GraphNode } from "./Graph";
@@ -55,17 +58,13 @@ export function LostProposals({ state, nameOf, act, busy }: Pick<Props, "state" 
   });
 }
 
-export function TeamRestore({ state, nodes, act, busy }: Omit<Props, "ws" | "tiles">) {
+export function TeamRestore({ ws, state, nodes, act, busy }: Omit<Props, "ws" | "tiles"> & { ws?: string }) {
+  // What the grid offers now, until the first session is opened.
+  const closed = useReopen((s) => (ws ? s.byWorkspace[ws]?.length ?? 0 : 0));
   const team = state.team;
   if (!team || state.paused) return null;
   const has = (word: keyof typeof CHAT_STATE) => team.chats.some((c) => c.state === word);
-  const names = team.chats.map((chat, i) => {
-    const node = nodes.find((n) => n.id === chat.id);
-    if (node) return `${node.sessionNumber == null ? "" : `#${node.sessionNumber} `}${sessionName(node)}`;
-    if (chat.name) return chat.name;
-    const alike = team.chats.filter((c) => !c.name && !nodes.some((n) => n.id === c.id) && c.provider === chat.provider);
-    return alike.length > 1 ? `${chat.provider} chat ${team.chats.slice(0, i + 1).filter((c) => alike.includes(c)).length}` : `${chat.provider} chat`;
-  });
+  const names = offeredNames(team, nodes);
   const count = (word: string) => team.links.filter((l) => l.state === word).length;
   const ready = count("ready");
   const total = ready + count("waiting");
@@ -88,10 +87,10 @@ export function TeamRestore({ state, nodes, act, busy }: Omit<Props, "ws" | "til
         </div>
       </div>
       {/* What to do comes before the lists, so a long one never hides it. */}
-      <span className="ux-connect-restore-note">Until you recreate them, these chats don’t talk. Earlier messages and delegations don’t come back. Tasks wait for you to resume them.</span>
-      {!state.enabled && <span className="ux-connect-restore-note">Enable Connect first, then reopen the chats with New → Resume….</span>}
+      <span className="ux-connect-restore-note">Until you recreate them, these chats don’t talk. Earlier messages and delegations don’t come back.{state.before?.some((t) => t.state === "toResume") && " Tasks wait for you to resume them."}</span>
+      {!state.enabled && <span className="ux-connect-restore-note">Enable Connect first, then {closed > 0 ? `go back to the grid and choose ${reopenButtonWords(closed)}.` : "reopen the chats with New → Resume…."}</span>}
       {state.enabled && has("missing") && (
-        <span className="ux-connect-restore-note">Reopen a missing conversation with New → Resume… while Connect is on. A chat opened before that has to be closed and resumed.</span>
+        <span className="ux-connect-restore-note">{closed > 0 ? `Go back to the grid and choose ${reopenButtonWords(closed)}.` : "Reopen a missing conversation with New → Resume… while Connect is on."} A chat opened before Connect was on has to be closed and resumed.</span>
       )}
       {state.enabled && has("unverified") && (
         <span className="ux-connect-restore-note">For each chat not checked yet: select it on the canvas, choose Copy setup message and send it in the chat. Connect can then check its conversation.</span>

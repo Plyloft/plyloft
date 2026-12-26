@@ -131,6 +131,8 @@ export interface TeamOffer {
    *  `tasksTo` are places in `chats`. */
   links: { from: number; to: number; both: boolean; topic: string; tasksTo: number | null;
     state: "ready" | "waiting" | "checks" | "paused" }[];
+  /** By proposal: the place in `chats` of the chat that made it. */
+  proposers?: Record<string, number>;
 }
 
 export interface ConnectState {
@@ -168,7 +170,7 @@ export interface ConnectState {
 
 /** One end of a task from last time. The ID is there while that same
  *  conversation is open. */
-type KeptEnd = { id: string | null; name: string | null; provider: string };
+type KeptEnd = { id: string | null; name: string | null; provider: string; /** Its place in the offered links' `chats`. */ place?: number | null };
 export interface KeptTask {
   id: string;
   from: KeptEnd;

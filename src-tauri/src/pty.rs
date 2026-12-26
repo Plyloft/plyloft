@@ -1773,17 +1773,17 @@ impl PtyRegistry {
             let session = guard.get(id).ok_or(PTY_GONE)?;
             (session.writer.input(), session.activity.clone())
         };
-        if automatic_rename && !self.connect.prepare_input(id, false, true) {
+        if automatic_rename && !self.connect.may_rename(id) {
             return Err("connect-rename-deferred".into());
         }
-        let submit = data.contains(&b'\r') || data.contains(&b'\n') || data.contains(&3);
+        let enter = crate::connect::Enter::of(&data);
         input.push(data, kind, written_hook(id, activity), done).map_err(|e| match e.as_str() {
             PTY_BUSY if automatic_rename => "connect-rename-deferred".into(),
             _ => e,
         })?;
         // Only what was accepted is a submission.
-        if submit {
-            self.connect.submitted(id);
+        if let Some(enter) = enter {
+            self.connect.sent(id, enter);
         }
         Ok(())
     }
