@@ -23,6 +23,7 @@
 
 import { useTiles, writeToTilePty } from "../store/tileStore";
 import { openCenterMode } from "../store/uiStore";
+import { awaitLine, lineSettled } from "./awaitedLine";
 import type { TryOf } from "./tryTile";
 import {
   POLL_MS,
@@ -48,20 +49,32 @@ export type TileLine = string | ((shell: string | undefined) => string | Promise
 /**
  * Type `command` into the shell tile `tileId` once it is ready (its PTY
  * exists and its prompt printed, or the grace ran out). Rejects when the
- * tile closed first or its PTY never arrived.
+ * tile closed first or its PTY never arrived. Until then the person's keys
+ * don't reach the shell (`awaitedLine`).
  */
 export async function typeWhenReady(
   tileId: string,
   command: TileLine,
-  opts: {
-    beforeType?: (tileId: string) => Promise<void> | void;
-    /** Try it (Windows walk): the line as it is about to be typed — the
-     *  form that runs (`npm.cmd …` in PowerShell), not the one asked for. */
-    onLine?: (line: string) => void;
-    sleep?: (ms: number) => Promise<void>;
-    now?: () => number;
-  } = {},
+  opts: TypeOpts = {},
 ): Promise<void> {
+  awaitLine(tileId);
+  try {
+    await typeLine(tileId, command, opts);
+  } finally {
+    lineSettled(tileId);
+  }
+}
+
+interface TypeOpts {
+  beforeType?: (tileId: string) => Promise<void> | void;
+  /** Try it (Windows walk): the line as it is about to be typed — the
+   *  form that runs (`npm.cmd …` in PowerShell), not the one asked for. */
+  onLine?: (line: string) => void;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+}
+
+async function typeLine(tileId: string, command: TileLine, opts: TypeOpts): Promise<void> {
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const now = opts.now ?? (() => Date.now());
   const started = now();
@@ -120,6 +133,8 @@ export async function runInShellTile(opts: {
     opts.cwd,
     opts.kind === "try" ? { tryOf: opts.tryOf, label: opts.title } : undefined,
   );
+  // Before the tile is drawn: from its very first key.
+  awaitLine(tile.id);
   // The tile is worth seeing before the command lands in it: the person is
   // about to be asked questions by whatever is about to run.
   if (opts.reveal !== false) {

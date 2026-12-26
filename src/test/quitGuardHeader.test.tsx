@@ -669,6 +669,20 @@ describe("a chat that is only opening", () => {
     expect(workingNow(now).sessions).toBe(1);
   });
 
+  // Its turn to open came late, or preparing its terminal took long: there is
+  // no program there yet. One given work of its own still counts.
+  it("has nothing to lose for as long as its terminal isn't there, however long that takes", () => {
+    const long = { ...opening, startedAt: now - 90_000, lastOutputAt: undefined, readiness: undefined, ptyId: null } as Tile;
+    seed(long, { ...long, id: "o2", kind: "codex", args: ["resume", "abc", "-C", "/w"] } as Tile);
+    expect(workingNow(now)).toMatchObject({ sessions: 0 });
+    expect(peekQuitAsks(now)).toBe(false);
+    // Its terminal is there and says nothing: nobody can tell what it does.
+    for (const t of [{ ...long, ptyId: "p1", lastOutputAt: now - 200 }, { ...long, args: ["Fix the build"], lastOutputAt: now - 200 }]) {
+      seed(t as Tile);
+      expect(workingNow(now).sessions).toBe(1);
+    }
+  });
+
   it("counts again with a turn on screen, a line sent, a prompt given at the start, or past Starting…", () => {
     for (const t of [
       { ...opening, readiness: { ...opening.readiness!, running: true } },
