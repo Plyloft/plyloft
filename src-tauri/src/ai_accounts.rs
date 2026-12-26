@@ -60,8 +60,9 @@ pub const MAIN_ID: &str = "main";
 static CONFIG_ROOT: OnceLock<PathBuf> = OnceLock::new();
 
 /// 1.180.0 (E4): the window's thread (Tauri's `setup` runs on it, and so
-/// does every command that isn't async, `pty_spawn` among them). A session
-/// started there never waits for a sharing change ([`change_finished`]).
+/// does every command that isn't async). A session started there, or by a
+/// tile ([`without_waiting`]), never waits for a sharing change
+/// ([`change_finished`]).
 static UI_THREAD: OnceLock<std::thread::ThreadId> = OnceLock::new();
 
 /// Called once at startup, from Tauri's `setup` (on the window's thread),
@@ -71,8 +72,28 @@ pub fn init(config_dir: &Path) {
     let _ = UI_THREAD.set(std::thread::current().id());
 }
 
-pub(crate) fn on_ui_thread() -> bool {
-    UI_THREAD.get() == Some(&std::thread::current().id())
+thread_local! {
+    static WITHOUT_WAITING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `run` with sharing left as [`must_not_wait`] says: a tile opens as soon
+/// as it can, on whatever thread prepares it.
+pub(crate) fn without_waiting<T>(run: impl FnOnce() -> T) -> T {
+    struct Before(bool);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            WITHOUT_WAITING.set(self.0);
+        }
+    }
+    let _before = Before(WITHOUT_WAITING.replace(true));
+    run()
+}
+
+/// Whether a session starting on this thread leaves for later whatever
+/// would keep it waiting: a sharing change under way, a safety copy, a
+/// folder whose items would each be moved.
+pub(crate) fn must_not_wait() -> bool {
+    WITHOUT_WAITING.get() || UI_THREAD.get() == Some(&std::thread::current().id())
 }
 
 pub(crate) fn config_root() -> Option<PathBuf> {
@@ -352,8 +373,8 @@ pub fn before_session_in(config_dir: &Path, main: &Path, id: &str) {
 }
 
 /// Whether no sharing change of this account is waiting in the journal, or
-/// it finished within [`CHANGE_WAIT`]. A session started on the window's
-/// thread never waits (`pty_spawn` isn't async: the window would freeze);
+/// it finished within [`CHANGE_WAIT`]. A tile's session never waits
+/// ([`must_not_wait`]);
 /// it starts with the links and copies it has, as one does while the engine
 /// is busy.
 fn change_finished(pair: &crate::claude_share::SharePair, id: &str) -> bool {
@@ -363,7 +384,7 @@ fn change_finished(pair: &crate::claude_share::SharePair, id: &str) -> bool {
     }
     // Waited for only while a change really runs (it holds the engine); a
     // step left in the journal with the engine free waits for the launch.
-    if !on_ui_thread() {
+    if !must_not_wait() {
         let until = Instant::now() + CHANGE_WAIT;
         // The writer clears the journal before releasing the engine. Seeing
         // the file disappear first would send us into a still-busy try_lock

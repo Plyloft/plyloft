@@ -85,6 +85,16 @@ export async function resumeConversation(
   if (check.kind === "folderGone") return { kind: "failed", message: FOLDER_GONE, folderGone: true, gone: true };
   if (check.kind === "conversationGone") return { kind: "failed", message: goneMessage(t.kind), gone: true };
   if (check.kind === "accountRemoved") return { kind: "failed", message: ACCOUNT_REMOVED, gone: true };
+  // Asked for twice while the first tile's terminal is still being prepared:
+  // the records name it only once it runs.
+  const opening = Object.values(useTiles.getState().byWorkspace)
+    .flatMap((w) => w.tiles)
+    .find((x) => x.kind === t.kind && x.cliSessionId === t.cliSessionId && !x.ptyId && !x.pendingClose &&
+      (x.status === "running" || x.status === "pending"));
+  if (opening) {
+    if (how.show !== false) showTile(opening.workspaceId, opening.id);
+    return { kind: "shown", tileId: opening.id };
+  }
   const opts = {
     args: resumeArgs(t.kind, t.cliSessionId, t.cwd),
     label: t.title ?? undefined,

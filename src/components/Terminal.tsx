@@ -1244,7 +1244,9 @@ export function Terminal({
       stopExit?.();
       if (resizeObserver) resizeObserver.disconnect();
       // Also after its program ended: Connect forgets a chat's links here.
-      if (ptyId) ptyKill(ptyId).catch(() => {});
+      // Asked for and not answered yet: it is still being prepared, and
+      // starts nothing once it is closed (`pty_prepare.rs`).
+      if (ptyId || spawnAt) ptyKill(ptyId ?? wantedId).catch(() => {});
       ptyIdRef.current = null;
       searchAddonRef.current = null;
       termRef.current = null;

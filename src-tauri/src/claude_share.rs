@@ -2845,8 +2845,8 @@ impl SharePair {
         self.refresh_inner(true)
     }
 
-    /// [`Self::before_session`] that never waits (E4: `pty_spawn` runs on
-    /// the window's thread). `None` when another change holds the engine or
+    /// [`Self::before_session`] that never waits (E4: a tile opens as
+    /// soon as it can). `None` when another change holds the engine or
     /// a journal waits to be put right: the session then starts with the
     /// links and copies it already has. The settings copy is not done apart
     /// from the lock: it records its hash and sets an edited copy aside in

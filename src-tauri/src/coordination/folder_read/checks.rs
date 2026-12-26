@@ -123,7 +123,7 @@ fn the_exit_cleanup_knows_these_gits_and_a_tiles_check_reads_ahead() {
     let check = &check[check.find("pub async fn cli_fresh_check(").unwrap()..];
     assert!(check[..check.find("\n}").unwrap()].contains("registry.folders.read(pty, ws,"));
     let pty = include_str!("../../pty.rs");
-    let spawn = &pty[pty.find("    pub fn spawn_tile<").unwrap()..];
+    let spawn = &pty[pty.find("    pub(crate) fn open_tile<").unwrap()..];
     assert!(spawn[..spawn.find("\n    }\n").unwrap()].contains("self.begin_coordination(intent, Some(&id))"));
 }
 

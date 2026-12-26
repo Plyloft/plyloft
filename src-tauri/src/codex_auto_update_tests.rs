@@ -554,7 +554,7 @@ fn every_pty_spawn_with_an_intent_passes_the_gate() {
         }
         let body = &rest[..rest.find("\n    }\n").unwrap_or(rest.len())];
         assert!(
-            ["self.begin_coordination(", "self.spawn_tile(", "self.begin_collect("].iter().any(|via| body.contains(via)),
+            ["self.begin_coordination(", "self.spawn_tile(", "self.open_tile(", "self.begin_collect("].iter().any(|via| body.contains(via)),
             "{name} spawns with an intent but never reaches begin_coordination"
         );
         checked += 1;
