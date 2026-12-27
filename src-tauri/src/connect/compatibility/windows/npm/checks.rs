@@ -31,7 +31,7 @@ fn node() -> PathBuf {
 fn arch() -> &'static str {
     static ARCH: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
     ARCH.get_or_init(|| {
-        let said = crate::platform::new_command(node()).args(["-p", "process.arch"]).output();
+        let said = crate::platform::new_command(node()).args(["-e", "console.log(process.arch)"]).output();
         if said.is_ok_and(|said| said.stdout.starts_with(b"arm64")) { "arm64" } else { "x64" }
     })
 }
