@@ -10,8 +10,6 @@ import { needsMessage, wakesItself } from "../../lib/connectWaking";
 import type { GraphNode } from "./Graph";
 import { ListeningRow, type NotStarted } from "./Listening";
 import { readiness, StartTeam } from "./StartTeam";
-import { WINDOWS_NO_WAKING } from "../../lib/connectWindows";
-import { isWindows } from "../../lib/platform";
 import { WakingRow, type WakeHeld } from "./Waking";
 
 type Props = {
@@ -221,16 +219,14 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
       {act && leads.some((lead) => takersOf(state, lead.id).length > 0) && (
         <section className="ux-connect-panel-list" aria-label="Wake stopped chats">
           <h3>Wake stopped chats</h3>
-          {isWindows() ? <p className="ux-connect-panel-hint">{WINDOWS_NO_WAKING} When a task or a report waits, open that chat and ask it to use Connect.</p> : (<>
           <ul className="ux-connect-team-rows">
             {leads.map((lead) => takersOf(state, lead.id).length > 0 && (
               <WakingRow key={lead.id} lead={lead.id} who={name(lead.id)} waking={state.waking?.[lead.id]} held={wakeHeld} name={name} act={act} busy={busy} />
             ))}
           </ul>
           <p className="ux-connect-panel-hint">
-            When a task waits for a chat that stopped, or a report waits for the orchestrator, Plyloft types one fixed sentence there and sends it, only at an empty prompt. Each is one wake and uses your plan, so a task and its report can take two. Ends when Plyloft quits.
+            When a task waits for a chat that stopped, or a report waits for the orchestrator, Plyloft types one fixed sentence there and sends it, only at an empty prompt. A task and its report count as one wake. Each can start a chat once, and that uses your plan. Ends when Plyloft quits.
           </p>
-          </>)}
         </section>
       )}
       {leads.map((lead) => takersOf(state, lead.id).length > 0 && (

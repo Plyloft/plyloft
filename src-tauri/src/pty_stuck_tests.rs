@@ -52,6 +52,18 @@ fn until_printed(rx: &std::sync::mpsc::Receiver<Vec<u8>>, word: &str) -> String 
 const NEVER_READS: &str = "stty raw -echo; echo ready; exec sleep 25";
 const ECHOES: &str = "stty raw -echo; echo ready; exec cat";
 
+/// The same, but stopped before its first read, until `SIGCONT`. Stopped from
+/// here it could still take the next key: macOS lets a read already waiting in
+/// the system end (141 times in 400), and the key then counts as read.
+const STOPS_THEN_ECHOES: &str = "stty raw -echo; echo ready; kill -STOP $$; exec cat";
+
+/// Comes back once the program has stopped itself.
+fn has_stopped(pid: libc::pid_t) {
+    let mut status = 0;
+    let told = unsafe { libc::waitpid(pid, &mut status, libc::WUNTRACED) };
+    assert!(told == pid && libc::WIFSTOPPED(status), "the program didn't stop");
+}
+
 /// Runs `act` and says whether it was done within `secs`.
 fn within<T: Send + 'static>(secs: u64, act: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -258,9 +270,9 @@ fn types(registry: &PtyRegistry, id: &str, data: &[u8]) {
 #[test]
 fn what_the_person_typed_and_nobody_has_drawn_holds_plyloft_s_words() {
     let registry = PtyRegistry::default();
-    let (mut child, printed) = started(&registry, "tile", ECHOES);
+    let (mut child, printed) = started(&registry, "tile", STOPS_THEN_ECHOES);
     let pid = child.process_id().unwrap() as libc::pid_t;
-    unsafe { libc::kill(pid, libc::SIGSTOP) };
+    has_stopped(pid);
     types(&registry, "tile", b"abc");
     assert_eq!(registry.write("tile", b"Review feedback\r"), Err(crate::pty_io::PTY_BUSY.into()));
     assert!(registry.typed_unseen("tile"));
@@ -287,9 +299,9 @@ fn what_the_person_typed_and_nobody_has_drawn_holds_plyloft_s_words() {
 #[test]
 fn any_key_not_read_yet_holds_plyloft_s_words() {
     let registry = PtyRegistry::default();
-    let (mut child, printed) = started(&registry, "tile", ECHOES);
+    let (mut child, printed) = started(&registry, "tile", STOPS_THEN_ECHOES);
     let pid = child.process_id().unwrap() as libc::pid_t;
-    unsafe { libc::kill(pid, libc::SIGSTOP) };
+    has_stopped(pid);
     // Ctrl-E: no text, no line of its own.
     types(&registry, "tile", b"\x05");
     assert_eq!(registry.write("tile", b"later"), Err(crate::pty_io::PTY_BUSY.into()));

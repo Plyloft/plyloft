@@ -182,6 +182,75 @@ fn an_account_counts_as_in_use_while_a_tile_on_it_is_prepared() {
     assert!(!registry.preparing.close(&id));
 }
 
+/// Several tiles asked for at once: the last one can wait for seconds, and
+/// its folder or its account must not go meanwhile.
+#[test]
+fn a_tile_waiting_its_turn_counts_as_one_being_prepared() {
+    let (registry, dir) = (registry(), tempfile::tempdir().unwrap());
+    let folder = dir.path().to_path_buf();
+    let uses = || Uses { folder: Some(folder.clone()), claude: Some(folder.clone()), account: Some("a1b2c3d4".into()), trying: None };
+    let counts = |r: &crate::pty::PtyRegistry| (r.shell_tiles_in(&folder), r.sessions_on_account("a1b2c3d4"), r.claude_session_cwds().len());
+    let (free, held) = std::sync::mpsc::channel::<()>();
+    let (began, begins) = std::sync::mpsc::channel::<()>();
+    let first = tauri::async_runtime::spawn(off_the_window(move || {
+        began.send(()).unwrap();
+        held.recv().unwrap();
+        Ok(())
+    }));
+    begins.recv().unwrap();
+    let (id, closed) = (new_id(), new_id());
+    let opens = |id: &str| {
+        let (registry, wanted, uses) = (registry.clone(), id.to_string(), uses());
+        tauri::async_runtime::spawn(open_in_turn(&registry.clone().preparing, Some(id), uses.clone(), move || {
+            let (_, being) = registry.preparing.claim(Some(&wanted), uses)?;
+            being.go_on()?;
+            Ok(registry.sessions_on_account("a1b2c3d4"))
+        }))
+    };
+    let (opening, closing) = (opens(&id), opens(&closed));
+    assert_eq!(counts(&registry), (2, 2, 2));
+    // A tile closed before its turn starts nothing and counts no more.
+    assert_eq!(registry.kill(&closed), Ok(()));
+    assert_eq!(counts(&registry), (1, 1, 1));
+    free.send(()).unwrap();
+    tauri::async_runtime::block_on(first).unwrap().unwrap();
+    assert_eq!(tauri::async_runtime::block_on(opening).unwrap(), Ok(1), "once, not twice");
+    assert_eq!(tauri::async_runtime::block_on(closing).unwrap(), Err(CLOSED_FIRST.into()));
+    assert_eq!(counts(&registry), (0, 0, 0));
+}
+
+#[test]
+fn a_try_session_waiting_its_turn_is_found_and_stopped() {
+    let registry = registry();
+    let target = crate::try_session::TryTarget { workspace_id: "ws".into(), card_id: "c1".into(), lane: None };
+    let app = app();
+    let uses = uses_of(app.handle(), None, &[], Some("/copy"), Some(target.clone()), None);
+    assert!(uses.folder.is_none() && uses.claude.is_none() && uses.account.is_none());
+    let id = new_id();
+    let waiting = registry.preparing.wait(&id, uses).unwrap();
+    assert_eq!(registry.try_sessions_matching(|_| true), [(id.clone(), target)]);
+    registry.kill_with(&id, true).unwrap();
+    assert!(registry.try_sessions_matching(|_| true).is_empty());
+    assert_eq!(registry.preparing.claim(Some(&id), Uses::default()).err(), Some(CLOSED_FIRST.into()));
+    drop(waiting);
+}
+
+#[test]
+fn what_a_tile_will_use_is_known_before_its_turn() {
+    let app = app();
+    let of = |cli: Option<&str>, args: &[&str], account: Option<&str>| {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        let uses = uses_of(app.handle(), cli, &args, Some("/p"), None, account);
+        assert_eq!(uses.folder.as_deref(), Some(std::path::Path::new("/p")));
+        (uses.claude.is_some(), uses.account)
+    };
+    assert_eq!(of(None, &[], None), (false, None));
+    assert_eq!(of(Some("codex"), &[], Some("a1b2c3d4")), (false, None));
+    assert_eq!(of(Some("claude"), &[], Some("a1b2c3d4")), (true, Some("a1b2c3d4".into())));
+    assert_eq!(of(Some("claude"), &["--resume", "x"], Some("a1b2c3d4")), (true, Some("a1b2c3d4".into())));
+    assert_eq!(of(Some("claude"), &[], Some(crate::ai_accounts::MAIN_ID)), (true, None));
+}
+
 /// An agent's own spawn names no id: the quit ends it with the others, as
 /// before, instead of the run reading as one that failed.
 #[test]
@@ -298,5 +367,45 @@ fn a_try_session_being_prepared_is_found_and_stopped() {
         let refused = registry.open_tile(app.handle().clone(), cmd, args, cwd, None, intent(), 80, 24, Some(target.clone()), Some(id.clone()), None);
         assert_eq!(refused, Err(CLOSED_FIRST.into()), "moment {moment}");
         assert!(!registry.contains(&id));
+    }
+}
+
+/// A tile in a project: nothing reads its folder before it is known to be there.
+#[test]
+fn a_tile_asks_for_its_folder_before_anything_reads_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let gone = dir.path().join("site");
+    assert_eq!(crate::pty_folder::there(gone.to_str()).unwrap_err(), format!("The folder {} isn't there any more, so nothing was started.", gone.display()));
+    assert!([dir.path().to_str(), Some(""), None].into_iter().all(|folder| crate::pty_folder::there(folder).is_ok()));
+    let source = include_str!("commands.rs");
+    let body = &source[source.find("fn pty_open(").unwrap()..];
+    let asked = body.find("pty_folder::there(cwd.as_deref())?").unwrap();
+    for reads in ["refuse_terminal(", "ai_accounts::for_tile(", "KnowledgeMcpContext::new("] {
+        assert!(asked < body.find(reads).unwrap(), "{reads}");
+    }
+}
+
+/// portable-pty starts a program in the home folder when its own is gone:
+/// a chat would then work somewhere nobody chose.
+#[test]
+fn a_terminal_whose_folder_is_gone_starts_nothing() {
+    let app = app();
+    // Gone before it is asked for, or while the terminal is being prepared.
+    for moment in [1, MOMENTS] {
+        let (registry, dir, id) = (registry(), tempfile::tempdir().unwrap(), new_id());
+        let gone = dir.path().join("copy");
+        std::fs::create_dir(&gone).unwrap();
+        let folder = gone.clone();
+        at_moment(&registry, moment, move |_| std::fs::remove_dir(&folder).unwrap());
+        #[cfg(unix)]
+        let (cmd, args) = ("/bin/sh", vec!["-c".to_string(), "exec sleep 60".into()]);
+        #[cfg(windows)]
+        let (cmd, args) = ("cmd.exe", vec!["/d".to_string(), "/c".into(), "ping -n 60 127.0.0.1 >nul".into()]);
+        let cwd = Some(gone.to_string_lossy().into_owned());
+        let refused = registry.open_tile(app.handle().clone(), cmd, args, cwd, None, intent(), 80, 24, None, Some(id.clone()), None);
+        let there = registry.contains(&id);
+        registry.kill_all();
+        assert!(!there, "moment {moment}: it started in another folder");
+        assert!(refused.unwrap_err().contains("isn't there any more"), "moment {moment}");
     }
 }

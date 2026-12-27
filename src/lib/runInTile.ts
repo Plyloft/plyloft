@@ -23,6 +23,7 @@
 
 import { useTiles, writeToTilePty } from "../store/tileStore";
 import { openCenterMode } from "../store/uiStore";
+import { awaitLine, lineSettled } from "./awaitedLine";
 import type { TryOf } from "./tryTile";
 import {
   POLL_MS,
@@ -31,6 +32,10 @@ import {
   readyToType,
   type TileProgress,
 } from "./tileCommand";
+
+/** How long the steps after the prompt may take, all together: the command
+ *  asked for, and sent. */
+const LINE_LIMIT_MS = 5000;
 
 /** The tile of `tileId`, wherever it is. */
 function find(tileId: string): TileProgress | null {
@@ -48,20 +53,34 @@ export type TileLine = string | ((shell: string | undefined) => string | Promise
 /**
  * Type `command` into the shell tile `tileId` once it is ready (its PTY
  * exists and its prompt printed, or the grace ran out). Rejects when the
- * tile closed first or its PTY never arrived.
+ * tile closed first or its PTY never arrived. Until then the person's keys
+ * don't reach the shell (`awaitedLine`); they are theirs again whatever
+ * happens, within a bounded time, and a step that answers after it types nothing.
  */
 export async function typeWhenReady(
   tileId: string,
   command: TileLine,
-  opts: {
-    beforeType?: (tileId: string) => Promise<void> | void;
-    /** Try it (Windows walk): the line as it is about to be typed — the
-     *  form that runs (`npm.cmd …` in PowerShell), not the one asked for. */
-    onLine?: (line: string) => void;
-    sleep?: (ms: number) => Promise<void>;
-    now?: () => number;
-  } = {},
+  opts: TypeOpts = {},
 ): Promise<void> {
+  awaitLine(tileId);
+  try {
+    await typeLine(tileId, command, opts);
+  } finally {
+    lineSettled(tileId);
+  }
+}
+
+interface TypeOpts {
+  beforeType?: (tileId: string) => Promise<void> | void;
+  /** Try it (Windows walk): the line as it is about to be typed — the
+   *  form that runs (`npm.cmd …` in PowerShell), not the one asked for. */
+  onLine?: (line: string) => void;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+  lineLimitMs?: number;
+}
+
+async function typeLine(tileId: string, command: TileLine, opts: TypeOpts): Promise<void> {
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const now = opts.now ?? (() => Date.now());
   const started = now();
@@ -75,11 +94,23 @@ export async function typeWhenReady(
     }
     await sleep(POLL_MS);
   }
-  if (opts.beforeType) await opts.beforeType(tileId);
-  const shell = (find(tileId) as { command?: string } | null)?.command;
-  const line = typeof command === "function" ? await command(shell) : command;
-  opts.onLine?.(line);
-  await writeToTilePty(tileId, commandBytes(line));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("the terminal did not take the command in time")),
+      opts.lineLimitMs ?? LINE_LIMIT_MS,
+    );
+  });
+  try {
+    // Each step on its own: past the limit the next one never starts.
+    if (opts.beforeType) await Promise.race([opts.beforeType(tileId), late]);
+    const shell = (find(tileId) as { command?: string } | null)?.command;
+    const line = typeof command === "function" ? await Promise.race([command(shell), late]) : command;
+    opts.onLine?.(line);
+    await Promise.race([writeToTilePty(tileId, commandBytes(line)), late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -111,6 +142,7 @@ export async function runInShellTile(opts: {
   /** Test seam. */
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  lineLimitMs?: number;
 }): Promise<string> {
   if (opts.kind === "try" && !opts.tryOf) {
     throw new Error("a Try session names its card");
@@ -120,11 +152,18 @@ export async function runInShellTile(opts: {
     opts.cwd,
     opts.kind === "try" ? { tryOf: opts.tryOf, label: opts.title } : undefined,
   );
+  // Before the tile is drawn: from its very first key.
+  awaitLine(tile.id);
   // The tile is worth seeing before the command lands in it: the person is
   // about to be asked questions by whatever is about to run.
-  if (opts.reveal !== false) {
-    openCenterMode(opts.workspaceId, "terminals");
-    useTiles.getState().setExpanded(opts.workspaceId, tile.id);
+  try {
+    if (opts.reveal !== false) {
+      openCenterMode(opts.workspaceId, "terminals");
+      useTiles.getState().setExpanded(opts.workspaceId, tile.id);
+    }
+  } catch (error) {
+    lineSettled(tile.id);
+    throw error;
   }
   await typeWhenReady(tile.id, opts.command, opts);
   return tile.id;

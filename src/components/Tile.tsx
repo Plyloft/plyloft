@@ -1115,6 +1115,7 @@ const TileBody = memo(
         cli={kind === "claude" || kind === "codex" ? kind : undefined}
         account={kind === "claude" ? account : undefined}
         screenTileId={kind === "claude" || kind === "codex" ? tileId : undefined}
+        tileId={tileId}
         tryTarget={kind === "shell" && tryOf ? { cardId: tryOf.cardId, lane: tryOf.lane ?? null } : undefined}
         dictation={
           dictationMode === "codex-tui" || dictationMode === "shell"

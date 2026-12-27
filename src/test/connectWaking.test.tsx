@@ -47,7 +47,7 @@ describe("the wake loop", () => {
     useTiles.setState({ byWorkspace: {} });
   });
   const mount = (state = room()) => renderUi(<Loop state={state} />, { fixtures: {
-    connect_wake_next: () => next, connect_wake: () => undefined, tile_screen_block: () => null, pty_write: () => undefined,
+    connect_wake_next: () => next, connect_wake: () => undefined, connect_wake_enter: () => undefined, tile_screen_block: () => null, pty_write: () => undefined,
     compare_tile_answer: () => ({ vendor: "claude", conversation: "known", turn: "done", answer: "Private answer" }) as CompareAnswer,
   } });
   const pass = () => act(async () => {
@@ -103,10 +103,98 @@ describe("the wake loop", () => {
       expect(r.tauri.callsOf("connect_wake_next")).toEqual([]);
       r.unmount();
     }
-    setPlatformForTests("windows");
-    const r = mount();
-    await pass();
-    expect(r.tauri.callsOf("connect_wake_next")).toEqual([]);
+  });
+
+  describe("on Windows", () => {
+    const codex = () => useTiles.setState((s) => ({ byWorkspace: { w: { ...s.byWorkspace.w, tiles: s.byWorkspace.w.tiles.map((t) => ({ ...t, kind: "codex" as const })) } } }));
+    const answers = { compare_tile_answer: () => ({ vendor: "codex", conversation: "known", turn: "done", answer: "Private answer" }) as CompareAnswer };
+    /** The box holds the sentence from the write until its Enter. */
+    const drawn = (extra: Partial<TileScreenNow> = {}) => {
+      let held = false;
+      return {
+        wake: () => { held = true; look = idle({ lastOutputAt: Date.now(), holds: () => held, ...extra }); },
+        enter: () => { held = false; look = idle({ lastOutputAt: Date.now(), working: true, holds: () => false }); },
+      };
+    };
+    const settle = () => act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+      await new Promise((done) => setTimeout(done, 3500));
+    });
+    beforeEach(() => setPlatformForTests("windows"));
+
+    it("wakes Claude as on a Mac, with one write", async () => {
+      const r = mount();
+      await pass();
+      expect(r.tauri.callsOf("connect_wake").map((c) => c.args)).toEqual([{ workspaceId: "w", item: "task-1", to: "d" }]);
+      expect(r.tauri.callsOf("connect_wake_enter")).toEqual([]);
+    });
+
+    it("sends Codex’s Enter apart, once the box shows the sentence", async () => {
+      codex();
+      const box = drawn();
+      const r = mount();
+      r.tauri.fixture("compare_tile_answer", answers.compare_tile_answer);
+      r.tauri.fixture("connect_wake", box.wake);
+      r.tauri.fixture("connect_wake_enter", box.enter);
+      await settle();
+      expect(r.tauri.callsOf("connect_wake").length).toBe(1);
+      expect(r.tauri.callsOf("connect_wake_enter").map((c) => c.args)).toEqual([{ workspaceId: "w", item: "task-1", to: "d" }]);
+      expect(r.tauri.callsOf("pty_write")).toEqual([]);
+    }, 10_000);
+
+    it.each<[string, Partial<TileScreenNow>]>([
+      ["a question came", { decision: true }],
+      ["the person typed there", { lastInputAt: Number.MAX_SAFE_INTEGER }],
+      ["the box doesn’t show it", { holds: () => false }],
+      ["the screen can’t say", { holds: () => null }],
+    ])("sends no Enter when %s", async (_, change) => {
+      codex();
+      const r = mount();
+      r.tauri.fixture("compare_tile_answer", answers.compare_tile_answer);
+      r.tauri.fixture("connect_wake", drawn(change).wake);
+      await settle();
+      expect(r.tauri.callsOf("connect_wake").length).toBe(1);
+      expect(r.tauri.callsOf("connect_wake_enter")).toEqual([]);
+      expect(screen.getByTestId("held").textContent).toBe("a d: Plyloft’s sentence is in its box, not sent.");
+    }, 10_000);
+
+    const last = (stopped: "used" | "person" | "paused") =>
+      stopped === "paused" ? room({ paused: true, waking: { a: { ...on, left: 0, stopped } } }) : room({ waking: { a: { ...on, left: 0, stopped } } });
+    /** The window reads the room again between the sentence and its Enter. */
+    const meanwhile = async (stopped: "used" | "person" | "paused") => {
+      codex();
+      const box = drawn();
+      const r = mount();
+      r.tauri.fixture("compare_tile_answer", answers.compare_tile_answer);
+      r.tauri.fixture("connect_wake", box.wake);
+      r.tauri.fixture("connect_wake_enter", box.enter);
+      await pass();
+      expect([r.tauri.callsOf("connect_wake").length, r.tauri.callsOf("connect_wake_enter").length]).toEqual([1, 0]);
+      r.rerender(<Loop state={last(stopped)} />);
+      await act(() => new Promise((done) => setTimeout(done, 3500)));
+      return r;
+    };
+
+    it("sends the Enter of the last wake, which ended the permission", async () => {
+      const r = await meanwhile("used");
+      expect(r.tauri.callsOf("connect_wake_enter").length).toBe(1);
+      expect(screen.getByTestId("held").textContent).toBe("");
+    }, 10_000);
+
+    it.each(["person", "paused"] as const)("sends no Enter once it is stopped (%s), and says so until the box is empty", async (stopped) => {
+      const r = await meanwhile(stopped);
+      expect(r.tauri.callsOf("connect_wake_enter")).toEqual([]);
+      const says = "a d: Plyloft’s sentence is in its box, not sent.";
+      expect(screen.getByTestId("held").textContent).toBe(says);
+      // Nothing waits there any more, for the backend.
+      next = [];
+      await pass();
+      await pass();
+      expect(screen.getByTestId("held").textContent).toBe(says);
+      look = idle({ holds: () => false });
+      await pass();
+      expect(screen.getByTestId("held").textContent).toBe("");
+    }, 10_000);
   });
 });
 
@@ -129,6 +217,10 @@ describe("the permission", () => {
     expect(send).toHaveBeenLastCalledWith({ op: "stopWaking", id: "a" });
     r.rerender(row({ ...on, left: 0, stopped: "used" }));
     expect(screen.getByText("Stopped: every wake was used")).toBeTruthy();
+    expect(screen.queryByText(/Something waits for/)).toBeNull();
+    r.rerender(<ul><WakingRow lead="a" who="#1 Plan" waking={{ ...on, left: 0, stopped: "used" }} name={(id) => "Chat " + id}
+      held={[{ lead: "a", to: "d", words: "Plyloft’s sentence is in its box, not sent.", why: "unsent" }]} act={send} /></ul>);
+    expect(screen.getByText("Something waits for Chat d. Plyloft’s sentence is in its box, not sent.")).toBeTruthy();
   });
 });
 

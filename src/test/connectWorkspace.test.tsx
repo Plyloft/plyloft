@@ -357,6 +357,27 @@ describe("Connect in the Terminals workspace", () => {
     expect(r.tauri.callsOf("pty_kill")).toHaveLength(0);
   });
 
+  // What the quit reads was set a moment after the words were drawn: the test
+  // above failed once in between.
+  it("counts a receive from the very moment it shows, and no longer than it shows", async () => {
+    const r = setup();
+    await openAndLink(r);
+    const standby = { until: Date.now() + 2100000, remaining: 6, sources: ["ca"], started: true };
+    const seen: [string, number][] = [];
+    const watch = new MutationObserver(() => {
+      const words = /Listening|Between calls/.exec(tileEl(r.codex).textContent ?? "")?.[0];
+      if (words && seen[seen.length - 1]?.[0] !== words) seen.push([words, workingNow().waiting ?? 0]);
+    });
+    r.update({ standby: { xa: { ...standby, waiting: true } } });
+    await r.user.click(toolbarConnect());
+    watch.observe(document.body, { subtree: true, childList: true, characterData: true });
+    await within(tileEl(r.codex)).findByRole("button", { name: "Listening" });
+    r.update({ standby: { xa: { ...standby, waiting: false, remaining: 5 } } });
+    await within(tileEl(r.codex)).findByRole("button", { name: "Between calls" });
+    watch.disconnect();
+    expect(seen).toEqual([["Listening", 1], ["Between calls", 0]]);
+  });
+
   it("shows a verified waiting receiver separately from a connected terminal", async () => {
     const r = setup();
     await openAndLink(r);

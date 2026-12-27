@@ -1,9 +1,9 @@
 // What Connect doesn't do on Windows, in the same words wherever it is said.
 
 /** Plyloft can't tell which program really runs there (`compatibility/windows.rs`). */
-export const WINDOWS_BY_HAND = "A Codex installed with npm, and anything inside WSL, works by copy and paste.";
-/** Whether a stopped chat's prompt is empty hasn't been proved there. */
-export const WINDOWS_NO_WAKING = "Plyloft can’t wake a stopped chat on Windows yet.";
+export const WINDOWS_BY_HAND = "A chat inside WSL, or one that starts through a program Plyloft doesn’t know, works by copy and paste.";
+/** Claude's own mailbox asks there for a token Plyloft doesn't have (`wake.rs`). */
+export const WINDOWS_NO_NOTICES = "Wake notices for reviews are on Mac only.";
 
 /** Said only while an installed version isn't proved there (`asksTrial`). */
 export function windowsTrial(asks: string[] = []): string {

@@ -181,7 +181,13 @@ export const TEAM_SCENARIOS = [
       await ui.waitText('region "Claude session"');
       await reach("The Builder's session", [["terminal", "terminal"]]);
       const tile = await ui.newTile();
+      // A tile's own buttons show under the pointer or with the focus, and a
+      // window that isn't in front (macOS asks something, say) has neither. A
+      // tile over the whole grid always shows them, in the same row (it is
+      // the only tile here).
+      await ui.press("Expand tile", "button");
       await reach("Terminals", [["New"], ["Close tile"]]);
+      await ui.press("Restore tile", "button");
       await ui.press("New", "button");
       await reach("The New menu", [["Claude ⌘⇧T", "menuitem"]]);
       await ui.app.call("ui.key", { keys: "escape" });

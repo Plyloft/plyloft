@@ -2196,10 +2196,11 @@ follow the project you're in, not your first card's.
   terminals, on Windows or on an Apple Silicon Mac.
   On a Mac the experimental tools support Claude Code 2.1.353 and 2.1.358, and
   Codex 0.178.0, 0.179.0 and 0.180.0. On Windows they support Claude Code
-  2.1.358, and Connect asks you to try any other version, in each workspace and again after every restart
+  2.1.358 and Codex 0.180.0, and Connect asks you to try any other version, in each workspace and again after every restart
   of Plyloft. If you change chat from Codex’s own menu there, Connect notices
-  it at that chat’s next Connect call, not before. A Codex installed with npm, and anything inside WSL,
-  works there by copy and paste, and Plyloft can’t wake a stopped chat yet.
+  it at that chat’s next Connect call, not before. A Codex installed with npm works like the one from OpenAI’s installer.
+  A chat inside WSL, or one that starts through a program Plyloft doesn’t know,
+  works there by copy and paste.
   If Connect offers a trial, confirm the
   exact version in that chat’s details, then open a new chat. This choice
   lasts in this workspace until you turn off Connect or quit Plyloft.
@@ -2361,7 +2362,7 @@ follow the project you're in, not your first card's.
   opened in Plyloft are counted as sharing a folder. **Not known** means
   that Plyloft couldn’t read it. The orchestrator can read the same facts,
   without the folder’s path. They don’t prove that the work is right.
-- **Wake stopped chats** (Mac only), in **Team**, is off until you allow it. Choose how
+- **Wake stopped chats**, in **Team**, is off until you allow it. Choose how
   many times (3, 6 or 12) and for how long (1, 4 or 8 hours), then **Allow**.
   When a task waits for a chat that stopped, or a report waits for the
   orchestrator, Plyloft types one fixed sentence there and sends it. It does
@@ -2374,8 +2375,12 @@ follow the project you're in, not your first card's.
   Codex opens, send one message and wait for its answer before the next:
   while its tools take more than 15 seconds to start, Plyloft can’t see a
   message that still waits there, and waking it may not work as it should.
-  Each wake uses your plan, and a task and its report can take two. It ends with
-  the last wake, the time, **Stop**, **Pause all**, muting the orchestrator, a
+  On Windows, open the Codex chats of one folder one at a time: when two begin together,
+  Plyloft can’t tell which conversation is whose, and wakes neither.
+  A task and its report count as one wake. Each can start a chat once, and that
+  uses your plan. When none is left, Plyloft still brings the report of a task
+  it already woke a chat for. It ends when there is nothing more to bring, with
+  the time, **Stop**, **Pause all**, muting the orchestrator, a
   chat at its usage limit, the last link to a chat that takes tasks, or when
   Plyloft quits. Another chat you mute isn’t woken. Only you can allow it again.
 - **After a report.** Under a task reported completed in **Messages**, **Ask

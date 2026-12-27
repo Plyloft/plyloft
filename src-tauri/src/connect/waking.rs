@@ -2,10 +2,22 @@
 //! it and the person allowed that for this team. Off until they do.
 //!
 //! What is typed is one constant sentence. No chat can turn this on, add to
-//! it or choose its words. Every wake costs one of a number the person set,
-//! and only their press sets it again: chats that wake each other in a circle
-//! stop there. The window looks at the screen first; everything else is
-//! checked here, under the lock that Pause takes.
+//! it or choose its words, and only the person's press sets the number again:
+//! chats that wake each other in a circle stop there.
+//!
+//! What costs one of that number (owner, 1.190.0): a task together with its
+//! report. It is spent at the first of the two that wakes a chat, and the
+//! other is then free, also when it was the last one. Each can wake once, so
+//! a task starts two chats at most.
+//! - A task whose report never comes has cost its one; nothing is given back.
+//!   The permission ends once no task it paid for can still bring a report.
+//! - Another task costs its own, also for the same chat.
+//! - A task has one report that wakes (completed, blocked or declined);
+//!   "accepted" wakes nobody.
+//! - A report on a task that its chat took by itself costs one.
+//!
+//! The window looks at the screen first; everything else is checked here,
+//! under the lock that Pause takes.
 use super::*;
 
 /// In `connectWaking.ts` and `session_titles.rs` too.
@@ -14,16 +26,19 @@ const MAX_WAKES: u8 = 12;
 const MAX_HOURS: u8 = 8;
 const HOUR: i64 = 60 * 60 * 1000;
 /// A chat that is about to call receive anyway is left to do it.
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(any(test, target_os = "macos", windows))]
 const PATIENCE: i64 = 15_000;
 /// After a wake, before the same chat can get another.
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(any(test, target_os = "macos", windows))]
 const APART: i64 = 60_000;
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub(super) struct Waking {
     left: u8,
     of: u8,
+    /// The tasks that took one of them, each with its report.
+    #[serde(skip)]
+    counted: HashSet<String>,
     until: i64,
     #[serde(skip)]
     from: i64,
@@ -33,6 +48,24 @@ pub(super) struct Waking {
     /// Why it is over: used, time, paused, usageLimit, person.
     stopped: Option<&'static str>,
 }
+
+/// Codex on Windows gets a paste as keys, and an Enter among them as a new line
+/// (`builderInject.ts`). So its sentence goes first, and the Enter once the
+/// window sees it in the box: this is what that Enter may still be for.
+#[cfg_attr(not(any(test, target_os = "macos", windows)), allow(dead_code))]
+#[derive(Clone)]
+pub(super) struct Half {
+    item: String,
+    lead: String,
+    seen: Peer,
+    /// When it was typed: anything sent there since has another time.
+    at: i64,
+    until: std::time::Instant,
+    /// The window sends it again while the box still holds the sentence.
+    left: u8,
+}
+const ENTERS: u8 = 3;
+const HALF: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// One chat something waits for. `held`: why it can't be woken now.
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -46,8 +79,8 @@ pub(crate) struct Next {
 
 impl Room {
     pub(super) fn allow_waking(&mut self, lead: &str, wakes: u8, hours: u8) -> Result<()> {
-        if !WAKES {
-            return Err("Plyloft can’t wake a chat on Windows yet.".into());
+        if !TOOLS {
+            return Err("Connect tools aren’t available on this system.".into());
         }
         if wakes == 0 || wakes > MAX_WAKES || hours == 0 || hours > MAX_HOURS {
             return Err(format!("Choose up to {MAX_WAKES} wakes and {MAX_HOURS} hours."));
@@ -57,7 +90,7 @@ impl Room {
         }
         let from = now();
         let until = from + i64::from(hours) * HOUR;
-        self.waking.insert(lead.into(), Waking { left: wakes, of: wakes, until, from, ends: std::time::Instant::now() + std::time::Duration::from_secs(u64::from(hours) * 3600), stopped: None });
+        self.waking.insert(lead.into(), Waking { left: wakes, of: wakes, counted: HashSet::new(), until, from, ends: std::time::Instant::now() + std::time::Duration::from_secs(u64::from(hours) * 3600), stopped: None });
         Ok(())
     }
 
@@ -87,7 +120,19 @@ impl Room {
             .map(|(id, _)| id.clone())
             .collect();
         over.iter().for_each(|id| self.stop_waking(id, "time"));
-        !over.is_empty()
+        let used: Vec<String> = self.waking.iter().filter(|(_, w)| w.stopped.is_none() && self.all_used(w)).map(|(id, _)| id.clone()).collect();
+        used.iter().for_each(|id| self.stop_waking(id, "used"));
+        !over.is_empty() || !used.is_empty()
+    }
+
+    /// None is left, and no task that counted can wake anybody more: one still
+    /// open has its report to come.
+    fn all_used(&self, w: &Waking) -> bool {
+        w.left == 0
+            && !self.items.iter().any(|x| match &x.report {
+                Some(report) => w.counted.contains(&report.task) && x.status == "sent" && x.received.is_empty() && !x.woken,
+                None => x.open() && w.counted.contains(&x.id),
+            })
     }
 
     /// Who is in the team, who leads, and what the person allowed: not what
@@ -137,7 +182,13 @@ impl Room {
     }
 }
 
-#[cfg(any(test, target_os = "macos"))]
+/// The task an item is, or reports on.
+#[cfg(any(test, target_os = "macos", windows))]
+fn task_of(item: &Item) -> &str {
+    item.report.as_ref().map_or(item.id.as_str(), |report| &report.task)
+}
+
+#[cfg(any(test, target_os = "macos", windows))]
 impl Room {
     /// Whose permission covers this item, and which chat it waits for. Only a
     /// task on its route and Plyloft's own note of a report on one.
@@ -150,7 +201,9 @@ impl Room {
         };
         let worker = if lead == to { item.from.as_str() } else { to };
         let waits = item.status == "sent" && item.received.is_empty() && !item.claimed.contains(to) && !item.woken;
-        let allowed = self.waking.get(lead).is_some_and(|w| w.stopped.is_none() && w.left > 0 && t >= w.from && t < w.until);
+        let allowed = self.waking.get(lead).is_some_and(|w| {
+            w.stopped.is_none() && (w.left > 0 || w.counted.contains(task_of(item))) && t >= w.from && t < w.until
+        });
         (waits && allowed && t - item.created >= PATIENCE && self.takes_tasks(lead, worker)).then_some((lead, to))
     }
 
@@ -202,7 +255,8 @@ impl Room {
 
     /// The point of no return, under the lock: `write` only queues bytes. A
     /// refused write reached nobody and costs nothing.
-    fn wake_now(&mut self, key: &str, seen: &Peer, write: impl FnOnce(&str) -> Result<()>) -> Result<()> {
+    /// `apart`: only the sentence was typed, its Enter comes with `wake_enter`.
+    fn wake_now(&mut self, key: &str, seen: &Peer, apart: bool, write: impl FnOnce(&str) -> Result<()>) -> Result<()> {
         let t = now();
         self.expire(t);
         let gone = || String::from("Nothing waits for this chat any more.");
@@ -217,21 +271,60 @@ impl Room {
         if peer.provider == "Codex" {
             self.entered(&to, &Enter { at: t, before: 0, sends: 1, tabs: 0 });
         }
+        self.half_woken.remove(&to);
+        if apart {
+            let half = Half { item: key.into(), lead: lead.clone(), seen: peer, at: t, until: std::time::Instant::now() + HALF, left: ENTERS };
+            self.half_woken.insert(to.clone(), half);
+        }
         // What the window last said of it was before this.
         self.states.remove(&to);
         self.woke.insert(to, t);
+        let task = task_of(&self.items[i]).to_owned();
         if let Some(w) = self.waking.get_mut(&lead) {
-            w.left -= 1;
-            if w.left == 0 {
-                w.stopped = Some("used");
+            if w.counted.insert(task) {
+                w.left = w.left.saturating_sub(1);
             }
         }
+        self.expire_waking(t);
         self.changed();
+        Ok(())
+    }
+
+    /// Sends the sentence already typed there, if nothing changed since: the
+    /// same chat, still allowed, still waited for, and nobody typed there.
+    fn wake_enter(&mut self, key: &str, to: &str, write: impl FnOnce(&str) -> Result<()>) -> Result<()> {
+        let t = now();
+        self.expire(t);
+        let half = self.half_woken.get(to).filter(|h| h.item == key && h.left > 0 && std::time::Instant::now() < h.until).cloned();
+        let ok = half.as_ref().is_some_and(|h| {
+            let same = self.active(to).is_ok_and(|p| (p.epoch, &p.thread, p.pid, p.ready, p.capable) == (h.seen.epoch, &h.seen.thread, h.seen.pid, true, true));
+            let allowed = self.enabled && !self.paused && self.waking.get(&h.lead).is_some_and(|w| matches!(w.stopped, None | Some("used")));
+            let waits = self.items.iter().any(|x| x.id == key && x.status == "sent" && x.received.is_empty() && !x.claimed.contains(to));
+            let alone = h.seen.provider != "Codex" || self.typed.get(to).is_some_and(|typed| typed.last() == h.at);
+            same && allowed && waits && alone
+                && !self.team_has(&h.lead, ChatState::AsksPerson)
+                && !self.listening.contains(to) && !self.standby.contains_key(to)
+                && !self.items.iter().any(|x| x.protected_review(to))
+        });
+        let Some(half) = half.filter(|_| ok) else {
+            self.half_woken.remove(to);
+            return Err("This chat can’t be woken now.".into());
+        };
+        write(&half.seen.pty)?;
+        if let Some(half) = self.half_woken.get_mut(to) {
+            half.left -= 1;
+        }
         Ok(())
     }
 }
 
-#[cfg(any(test, target_os = "macos"))]
+/// As `submitsSeparately` in `builderInject.ts`.
+#[cfg(any(test, target_os = "macos", windows))]
+fn enter_apart(provider: &str, windows: bool) -> bool {
+    windows && provider == "Codex"
+}
+
+#[cfg(any(test, target_os = "macos", windows))]
 impl Hub {
     pub(super) fn wake_next(&self, ws: &str) -> Vec<Next> {
         let mut rooms = self.0.lock();
@@ -241,21 +334,26 @@ impl Hub {
     }
 
     /// `current` reads files, so it runs with no lock held.
-    pub(super) fn wake(&self, ws: &str, item: &str, to: &str, current: impl Fn(&Peer) -> Option<String>, write: impl FnOnce(&str) -> Result<()>) -> Result<()> {
+    pub(super) fn wake(&self, ws: &str, item: &str, to: &str, current: impl Fn(&Peer) -> Option<String>, write: impl FnOnce(&str, bool) -> Result<()>) -> Result<()> {
         let peer = self.0.lock().get(ws).ok_or("Workspace closed.")?.peer(to)?.clone();
         if peer.provider == "Claude" {
             self.still_in(&peer, || current(&peer))?;
         }
-        self.0.lock().get_mut(ws).ok_or("Workspace closed.")?.wake_now(item, &peer, write)
+        let apart = enter_apart(&peer.provider, cfg!(windows));
+        self.0.lock().get_mut(ws).ok_or("Workspace closed.")?.wake_now(item, &peer, apart, |pty| write(pty, apart))
+    }
+
+    pub(super) fn wake_enter(&self, ws: &str, item: &str, to: &str, write: impl FnOnce(&str) -> Result<()>) -> Result<()> {
+        self.0.lock().get_mut(ws).ok_or("Workspace closed.")?.wake_enter(item, to, write)
     }
 }
 
 /// What waits, asked by the window only while a permission is on.
 #[tauri::command]
 pub(crate) fn connect_wake_next(registry: tauri::State<'_, crate::pty::PtyRegistry>, workspace_id: String) -> Vec<Next> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     return registry.connect.wake_next(&workspace_id);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = (registry, workspace_id);
         vec![]
@@ -265,22 +363,36 @@ pub(crate) fn connect_wake_next(registry: tauri::State<'_, crate::pty::PtyRegist
 /// The window has just seen an empty prompt there. It gives no text.
 #[tauri::command(async)]
 pub(crate) fn connect_wake(registry: tauri::State<'_, crate::pty::PtyRegistry>, workspace_id: String, item: String, to: String) -> Result<()> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     {
         use crate::terminal_sessions as sessions;
         let current = |p: &Peer| {
             sessions::claude_current_session(&sessions::CliHomes::real(), p.account.as_deref(), p.pid, std::path::Path::new(&p.cwd), sessions::spawned_at(&p.pty))
         };
-        registry.connect.wake(&workspace_id, &item, &to, current, |pty| {
-            registry.queue_wake(pty, format!("\x1b[200~{SENTENCE}\x1b[201~\r").into_bytes())
+        registry.connect.wake(&workspace_id, &item, &to, current, |pty, apart| {
+            let enter = if apart { "" } else { "\r" };
+            registry.queue_wake(pty, format!("\x1b[200~{SENTENCE}\x1b[201~{enter}").into_bytes())
         })
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = (registry, workspace_id, item, to);
-        Err("Plyloft can’t wake a chat on Windows yet.".into())
+        Err("Connect tools aren’t available on this system.".into())
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+/// The window sees the sentence of `connect_wake` in that chat's box, and
+/// nothing else.
+#[tauri::command(async)]
+pub(crate) fn connect_wake_enter(registry: tauri::State<'_, crate::pty::PtyRegistry>, workspace_id: String, item: String, to: String) -> Result<()> {
+    #[cfg(any(target_os = "macos", windows))]
+    return registry.connect.wake_enter(&workspace_id, &item, &to, |pty| registry.queue_wake(pty, b"\r".to_vec()));
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let _ = (registry, workspace_id, item, to);
+        Err("Connect tools aren’t available on this system.".into())
+    }
+}
+
+#[cfg(all(test, any(target_os = "macos", windows)))]
 mod checks;

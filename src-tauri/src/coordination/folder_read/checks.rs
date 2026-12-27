@@ -19,7 +19,7 @@ fn repository() -> (tempfile::TempDir, String) {
     (dir, String::from_utf8(head.stdout).unwrap().trim().to_string())
 }
 
-fn tile(cwd: &Path) -> SpawnIntent {
+pub(in crate::coordination) fn tile(cwd: &Path) -> SpawnIntent {
     SpawnIntent {
         provider: Provider::Claude,
         execution_kind: ExecutionKind::ProviderTile,
@@ -113,7 +113,7 @@ fn a_start_takes_what_was_read_ahead() {
     assert_eq!((session.project.project(), session.base_revision.as_deref()), (Some(&project), Some("abc")));
 }
 
-/// A tile closed on the window's thread: ended at once, whatever git does,
+/// A tile closed on the window's thread: ended whatever git does,
 /// and its commit joins the record (and a handoff made from it) later.
 #[test]
 fn a_close_never_waits_for_git_and_its_commit_is_still_kept() {
@@ -133,6 +133,11 @@ fn a_close_never_waits_for_git_and_its_commit_is_still_kept() {
     let id = open("p1", "r1");
     let (answer, asked) = channel::<Option<String>>();
     registry.end_by_pty("p1", SessionStatus::Killed, None, None, move |_| asked.recv().unwrap(), true).unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    while of(&id).status != SessionStatus::Killed {
+        assert!(Instant::now() < until, "the end was never saved");
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let ended = of(&id);
     assert_eq!((ended.status, ended.head_revision, ended.pty_id), (SessionStatus::Killed, None, None));
     let input = HandoffInput {

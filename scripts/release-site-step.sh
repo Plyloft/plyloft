@@ -108,7 +108,8 @@ fi
 behind="$(git -C "$SITE_REPO" rev-list --count "HEAD..refs/remotes/$REMOTE/$BRANCH")"
 if [[ "$behind" != 0 ]]; then
   refuse "The site repo's $BRANCH is $behind commit(s) behind $REMOTE/$BRANCH." \
-    "Fix: git -C \"$SITE_REPO\" pull --ff-only   (if it stops on src/data/releases.ts, that is the last release's changelog draft: save it aside, then discard it)"
+    "If it stops on src/data/releases.ts, that is the last release's changelog draft: save it aside, then discard it." \
+    "Fix: git -C \"$SITE_REPO\" pull --ff-only"
 fi
 ahead="$(git -C "$SITE_REPO" rev-list --count "refs/remotes/$REMOTE/$BRANCH..HEAD")"
 for rel in "$GUIDE_REL" "$LASTMOD_REL"; do

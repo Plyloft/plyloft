@@ -1135,12 +1135,20 @@ fn a_trial_is_announced_only_for_a_version_that_will_ask() {
         claude_path: at("claude.exe"),
         claude_version: Some("2.1.359".into()),
         codex_path: at("codex.exe"),
-        codex_version: Some("0.180.0".into()),
+        codex_version: Some("0.180.1".into()),
         ..Default::default()
     };
     assert_eq!(asks_trial(&env), ["Claude", "Codex"]);
     env.codex_path = at("codex.cmd");
     assert_eq!(asks_trial(&env), ["Claude"]);
+    // Codex's own package, which can be told.
+    let npm = compatibility::windows::npm::checks::Installed::here(dir.path());
+    let was = std::mem::replace(&mut env.codex_path, Some(npm.cmd.to_str().unwrap().to_owned()));
+    env.path = npm.path.clone();
+    assert_eq!(asks_trial(&env), ["Claude", "Codex"]);
+    env.codex_version = Some("0.180.0".into()); // proved there
+    assert_eq!(asks_trial(&env), ["Claude"]);
+    env.codex_path = was;
     // Proved there, too old to be tried, unknown.
     for version in [Some("2.1.358".into()), Some("2.1.200".into()), None] {
         env.claude_version = version;

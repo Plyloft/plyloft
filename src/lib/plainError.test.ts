@@ -41,6 +41,9 @@ assert.equal(lines.length, 3);
 assert.ok(lines[0].includes("This session didn't start.") && lines[0].includes("The program didn't start."));
 assert.ok(lines[2].includes("spawn claude ENOENT"));
 assert.ok(!lines[0].includes("ENOENT"));
+// Plyloft's own sentence stands, once: a terminal has no Details to send to.
+const gone = "The folder C:\\work\\site isn't there any more, so nothing was started.";
+assert.deepEqual(terminalFailureLines("This session didn't start.", gone, "Close the tile."), [`\x1b[31mThis session didn't start.\x1b[0m ${gone}`, "Close the tile."]);
 
 // A refusal already in plain words stands as what happened.
 const refused = plainError("No review was started", "This pull request is from a fork, so Plyloft can't review it here.");

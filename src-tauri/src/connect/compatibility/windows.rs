@@ -8,6 +8,9 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_BASIC_INFO, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
 };
 
+pub(in crate::connect) mod npm;
+pub(super) use npm::{runs_more, Behind};
+
 /// The file itself, whatever its name: its disk and its number there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::connect) struct FileStamp {
@@ -73,11 +76,16 @@ impl FileStamp {
     }
 }
 
-/// It can be started, but through `node`, a script or a launcher: a chat of it
+/// Codex as npm installs it, whose own program can be told (`npm`).
+pub(in crate::connect) fn codex_from_npm(program: &str, path: &str) -> bool {
+    Identity::read(program, path).is_some_and(|found| found.behind.is_some())
+}
+
+/// It can be started, but through a `node` that isn't Codex's, a script or a launcher: a chat of it
 /// works by hand, and opening another doesn't change that.
-pub(in crate::connect) fn through_another(program: &str) -> bool {
-    let path = Path::new(program);
-    path.is_absolute() && crate::shell_env::is_executable_file(path) && Identity::read(program).is_none()
+pub(in crate::connect) fn through_another(program: &str, path: &str) -> bool {
+    let at = Path::new(program);
+    at.is_absolute() && crate::shell_env::is_executable_file(at) && Identity::read(program, path).is_none()
 }
 
 impl Identity {
@@ -87,21 +95,31 @@ impl Identity {
         self != since
             && self.selected == since.selected
             && self.canonical == since.canonical
-            && same(&self.selected_stamp, &since.selected_stamp)
             && same(&self.target_stamp, &since.target_stamp)
+            && match (&self.behind, &since.behind) {
+                (None, None) => same(&self.selected_stamp, &since.selected_stamp),
+                // The `.cmd` says which script `node` reads.
+                (Some(now), Some(was)) => self.selected_stamp == since.selected_stamp && now.same_but_touched(was),
+                _ => false,
+            }
     }
 
     /// `selected` may be npm's `.cmd`: what counts is the program it starts,
-    /// which has to be the CLI itself. One that goes through `node`, a batch
-    /// file or a launcher that starts another program is not.
-    pub(super) fn read(program: &str) -> Option<Self> {
+    /// which has to be the CLI itself, or the `node` of Codex's own package.
+    /// Another script, a batch file or a launcher that starts another program
+    /// is not. `path` is where `node` is looked for.
+    pub(super) fn read(program: &str, path: &str) -> Option<Self> {
         let selected = Path::new(program);
         if !selected.is_absolute() || !crate::shell_env::is_executable_file(selected) {
             return None;
         }
         let look = || {
-            let argv = crate::platform::launch_argv(program, "");
-            let [target] = argv.as_slice() else { return None };
+            let argv = crate::platform::launch_argv(program, path);
+            let (target, behind) = match argv.as_slice() {
+                [target] => (target, None),
+                [node, script] => (node, Some(Behind::read(Path::new(script))?)),
+                _ => return None,
+            };
             let canonical = crate::platform::canonicalize(target).ok()?;
             let native = canonical.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"));
             // Scoop's launcher: the program it starts is named beside it.
@@ -113,6 +131,7 @@ impl Identity {
                 selected_stamp: FileStamp::of_link(selected)?,
                 target_stamp: FileStamp::of(&canonical)?,
                 canonical,
+                behind,
             };
             (!found.target_stamp.directory).then_some(found)
         };
@@ -161,5 +180,18 @@ pub(super) fn output(children: &FetchRegistry, command: &mut Command, timeout: D
     answer
 }
 
+/// As if `program` had answered `version`.
 #[cfg(test)]
-mod checks;
+pub(in crate::connect) fn proved(program: &Path, path: &str, version: &str) -> Option<Proof> {
+    Some(Proof {
+        identity: Identity::read(program.to_str()?, path)?,
+        path: path.into(),
+        folder: None,
+        again: (Arc::new(FetchRegistry::refusing_with("closed")), Cli::Codex),
+        version: version.into(),
+        measured: Instant::now(),
+    })
+}
+
+#[cfg(test)]
+pub(in crate::connect) mod checks;

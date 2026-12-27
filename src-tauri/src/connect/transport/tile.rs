@@ -1,6 +1,7 @@
 //! A terminal of Windows' own (ConPTY) with a pretend CLI in it, which starts
 //! the real helper the way a CLI does. This test's own program plays the CLI.
 use super::*;
+use crate::connect::compatibility::windows::{npm::{self, checks::Installed}, proved};
 use portable_pty::{CommandBuilder, PtySize};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -35,6 +36,7 @@ fn talk(mut command: Command, out: &Path) {
     std::fs::rename(out.with_extension("part"), out).unwrap();
     call(2, "receive");
 }
+const ROLE: [&str; 4] = ["--exact", "connect::transport::tile::pretend_cli", "--ignored", "--nocapture"];
 const THREAD: &str = "11111111-2222-4333-8444-555555555555";
 
 #[test]
@@ -55,6 +57,13 @@ fn pretend_cli() {
         _ => crate::platform::new_command(helper()),
     };
     command.args(["--connect", &pipe]);
+    if get("PLY_PRETEND_THROUGH").as_deref() == Some("npm twice") {
+        // A second Codex, that this one's shell opened.
+        let mut again = crate::platform::new_command(std::env::current_exe().unwrap());
+        again.args(ROLE).env("PLY_PRETEND_THROUGH", "npm");
+        again.status().unwrap();
+        return;
+    }
     talk(command, Path::new(&out));
 }
 
@@ -91,8 +100,13 @@ fn open_from(dir: &Path, through: &str, other: Option<PathBuf>) -> Tile {
     let pair = portable_pty::native_pty_system()
         .openpty(PtySize { rows: 24, cols: 120, pixel_width: 0, pixel_height: 0 })
         .unwrap();
-    let mut command = CommandBuilder::new(std::env::current_exe().unwrap());
-    command.args(["--exact", "connect::transport::tile::pretend_cli", "--ignored", "--nocapture"]);
+    // As `pty::builder_for`: npm's launcher is `node` and its script.
+    let npm = through.starts_with("npm").then(|| Installed::here(dir));
+    let mut command = match &npm {
+        Some(npm) => CommandBuilder::from_argv(crate::platform::launch_argv(npm.cmd.to_str().unwrap(), &npm.path)),
+        None => CommandBuilder::new(std::env::current_exe().unwrap()),
+    };
+    command.args(ROLE);
     command.env(HELPER, helper());
     command.env("PLY_PRETEND_PIPE", &pipe);
     command.env("PLY_PRETEND_OUT", &out);
@@ -102,15 +116,25 @@ fn open_from(dir: &Path, through: &str, other: Option<PathBuf>) -> Tile {
     let pid = child.process_id().unwrap();
     crate::platform::adopt_tile(pid, child.as_raw_handle().unwrap());
     assert!(super::super::caller::has_group(pid));
+    let mut proof = npm.as_ref().and_then(|npm| proved(&npm.cmd, &npm.path, npm::checks::VERSION));
+    assert_eq!(proof.is_some(), npm.is_some());
+    if through == "npm changed" {
+        let script = npm.as_ref().unwrap().script();
+        std::fs::write(&script, std::fs::read(&script).unwrap()).unwrap();
+    }
+    let behind = npm.is_some();
     let cli = if other.is_some() {
         other
+    } else if let Some(proof) = &proof {
+        assert!(proof.matches_process(pid) && proof.behind_node());
+        Some(proof.program())
     } else if through == "node" {
         let node = Path::new(&std::env::var_os("ProgramFiles").unwrap()).join(r"nodejs\node.exe");
         crate::platform::canonicalize(node).ok()
     } else {
         super::super::caller::process_path(pid)
     };
-    Endpoint { listener, helper: Helper::at(helper()).unwrap() }.start(hub.clone(), "test".into(), "d".into(), pid, cli, None);
+    Endpoint { listener, helper: Helper::at(helper()).unwrap() }.start(hub.clone(), "test".into(), "d".into(), pid, cli.map(|program| Checked { program, behind, proof: proof.take() }));
     // A terminal nobody reads stops what runs in it.
     let mut screen = pair.master.try_clone_reader().unwrap();
     std::thread::spawn(move || std::io::copy(&mut screen, &mut std::io::sink()));
@@ -168,6 +192,26 @@ fn so_is_one_started_through_node() {
     works_and_leaves_nothing("node");
 }
 
+/// `node` with a launcher as npm has it, and this program as `codex.exe`.
+#[test]
+#[ignore = "requires ply-mcp via PLY_CONNECT_TEST_SIDECAR, and node"]
+fn so_is_the_one_of_a_codex_from_npm() {
+    works_and_leaves_nothing("npm");
+}
+
+#[test]
+#[ignore = "requires ply-mcp via PLY_CONNECT_TEST_SIDECAR, and node"]
+fn a_codex_from_npm_that_changed_or_isn_t_the_chat_s_own_gets_no_word() {
+    for through in ["npm changed", "npm twice"] {
+        let dir = tempfile::tempdir().unwrap();
+        let tile = open(dir.path(), through);
+        eventually("the pretend CLI never heard back", || tile.out.is_file());
+        let said = std::fs::read_to_string(&tile.out).unwrap();
+        assert!(!said.contains(r#""self""#), "{through}: {said}");
+        assert!(!tile.hub.0.lock()["test"].peer("d").unwrap().capable, "{through}");
+    }
+}
+
 /// The real helper, given the right name, from outside the tile.
 #[test]
 #[ignore = "requires a freshly built ply-mcp executable via PLY_CONNECT_TEST_SIDECAR"]
@@ -221,7 +265,7 @@ fn a_channel_nobody_used_goes_with_the_chat() {
     let mut room = crate::connect::tests::fixture();
     room.nodes.retain(|p| p.id == "d");
     hub.0.lock().insert("test".into(), room);
-    Endpoint { listener, helper: Helper::at(r"C:\Windows\System32\ping.exe".into()).unwrap() }.start(hub.clone(), "test".into(), "d".into(), std::process::id(), None, None);
+    Endpoint { listener, helper: Helper::at(r"C:\Windows\System32\ping.exe".into()).unwrap() }.start(hub.clone(), "test".into(), "d".into(), std::process::id(), None);
     std::thread::sleep(Duration::from_millis(300));
     hub.shutdown();
     eventually("the pipe is still there", || {

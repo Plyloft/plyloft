@@ -571,7 +571,10 @@ the branch through `\\Mac\Home` into the VM's own clone `C:\build\ply-test`
 (never the owner's `C:\build\atelier`), builds the helper and
 `PLY_TEST_BRIDGE=1 npx tauri build --debug --no-bundle --features test-bridge
 --config src-tauri/tauri.test.conf.json --target aarch64-pc-windows-msvc`.
-Logs: `C:\build\ply-test-logs\`. `scripts/app-tester/vm-profile.sh
+One build at a time (a second one is refused while the first runs); it counts
+as done only when the VM answers for this very run, with the branch's commit
+checked out and an exe made by it (the old one is removed first).
+Logs, one set per run, the last 20 files kept: `C:\build\ply-test-logs\`. `scripts/app-tester/vm-profile.sh
 seed <dir in the VM> [name] | reset | status` seeds, wipes or shows the VM's
 test profile (`%APPDATA%\com.mbadv.ply.test`, `%LOCALAPPDATA%\com.mbadv.ply.test`),
 refusing any other directory and refusing while Plyloft Test runs.

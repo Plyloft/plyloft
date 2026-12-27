@@ -520,8 +520,8 @@ describe("in Terminals", () => {
     expect(await screen.findByRole("region", { name: "Connect links from last time" })).toBeTruthy();
     await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
     const limits = (await screen.findByText("On Windows.")).closest("p")!;
-    expect(limits.textContent).toContain("Plyloft can’t wake a stopped chat on Windows yet.");
-    expect(limits.textContent).toMatch(/^On Windows\. A Codex installed with npm/);
+    expect(limits.textContent).toContain("Wake notices for reviews are on Mac only.");
+    expect(limits.textContent).toMatch(/^On Windows\. A chat inside WSL/);
     expect(limits.textContent).not.toMatch(/proved/); // the version is, here
     const enable = screen.getByRole("button", { name: "Enable Connect here" });
     expect(limits.compareDocumentPosition(enable) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

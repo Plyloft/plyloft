@@ -190,8 +190,14 @@ SIDECAR
   # An older DMG left behind, sorting first.
   echo "older" >"$bundle/dmg/Plyloft_1.0.0_aarch64.dmg"
 
+  # What npm ci installed, as the lockfile says.
+  mkdir -p "$root/node_modules/@tauri-apps/plugin-fs"
+  printf '{"packages":{"":{},"node_modules/@tauri-apps/plugin-fs":{"version":"2.7.1"}}}\n' | tee "$root/package-lock.json" >"$root/node_modules/.package-lock.json"
+  printf '{"version":"2.7.1"}\n' >"$root/node_modules/@tauri-apps/plugin-fs/package.json"
+  printf '[[package]]\nname = "tauri-plugin-fs"\nversion = "2.7.4"\n' >"$root/src-tauri/Cargo.lock"
+
   # The release commit, already pushed to origin/main.
-  printf 'src-tauri/target/\nsrc-tauri/binaries/\nhome/\ncalls.log\nout\ngh-fails*\nfeed.json\n' >"$root/.gitignore"
+  printf 'node_modules/\nsrc-tauri/target/\nsrc-tauri/binaries/\nhome/\ncalls.log\nout\ngh-fails*\nfeed.json\n' >"$root/.gitignore"
   git init -q -b main "$root"
   git -C "$root" add -A
   git -C "$root" commit -q -m "release: v$VERSION"
@@ -631,6 +637,87 @@ REFUSE_ACCOUNT_CONFIG=1 run_release "$root" "$root/out" && fail "a release witho
 grep -Fq "PLYLOFT_GITHUB_CLIENT_ID in src-tauri/src/account.rs is empty" "$root/out" || fail "the refusal does not say why: $(<"$root/out")"
 grep -v "^check-account-config" "$root/calls.log" | grep -q . && fail "an unconfigured sign-in ran something: $(<"$root/calls.log")"
 pass "a release whose Plyloft sign-in is not configured is refused"
+
+# 11b. What stopped two releases late, now before the build: an old
+#      node_modules, Tauri packages apart, a site left behind or with a draft.
+stopped_early() { # root, what, text…
+  local root="$1" what="$2" t; shift 2
+  run_release "$root" "$root/out" && fail "$what: released"
+  for t in "Nothing was built or pushed." "$@"; do grep -Fq -- "$t" "$root/out" || fail "$what: no \"$t\" in: $(<"$root/out")"; done
+  grep -Eq '^(npm|build-sidecar|xcrun notarytool submit|gh release)' "$root/calls.log" && fail "$what: went on"
+  # The lines to run (four spaces) are pasted into an interactive zsh.
+  grep -E '^ +(git|cp|npm) ' "$root/out" | grep -E '#|   \(' && fail "$what: a command with a comment"
+  return 0
+}
+keyed() { mkdir -p "$1/home/.tauri" && echo key >"$1/home/.tauri/ply.key"; }
+root="$(make_root modules-old)"; keyed "$root"
+printf '{"version":"2.6.0"}\n' >"$root/node_modules/@tauri-apps/plugin-fs/package.json"
+stopped_early "$root" "an old Tauri package" "node_modules/@tauri-apps/plugin-fs: installed 2.6.0, lockfile 2.7.1" "    npm ci"
+rm -rf "$root/node_modules"
+stopped_early "$root" "no node_modules" "node_modules is missing" "    npm ci"
+root="$(make_root tauri-apart)"; keyed "$root"
+sed -i '' 's/2\.7\.4/2.8.0/' "$root/src-tauri/Cargo.lock"
+stopped_early "$root" "Tauri packages apart" "@tauri-apps/plugin-fs 2.7.1 (npm), tauri-plugin-fs 2.8.0 (Rust)" "npm ci can't fix this"
+grep -q '^    npm ci' "$root/out" && fail "npm ci offered where it can't help"
+pass "an old node_modules and Tauri packages that don't go together stop the release before anything is built"
+
+root="$(make_root site-late)"; keyed "$root"
+site="$root/home/code/plyloft-site"; mkdir -p "$site/src/data" && echo committed >"$site/src/data/releases.ts"
+git -C "$site" init -q -b main && git -C "$site" add -A && git -C "$site" commit -q -m site
+git init -q --bare -b main "$site.git" && git -C "$site" remote add origin "$site.git" && git -C "$site" push -q -u origin main
+git clone -q "$site.git" "$root/home/other" && git -C "$root/home/other" commit -q --allow-empty -m newer && git -C "$root/home/other" push -q origin main
+echo draft >>"$site/src/data/releases.ts"
+stopped_early "$root" "a site behind with a draft" "is 1 commit(s) behind origin/main" "releases.ts has changes that are not committed" \
+  "    cp \"$site/src/data/releases.ts\"" "    git -C \"$site\" checkout -- src/data/releases.ts" "    git -C \"$site\" pull --ff-only"
+grep -q draft "$site/src/data/releases.ts" || fail "the release discarded the draft itself"
+# The lines it prints are the whole way out, in their order.
+mkdir -p "$root/home/Desktop"
+grep -E '^    (cp|git) ' "$root/out" | sed 's/^    //' >"$root/home/fix.sh"
+[[ "$(wc -l <"$root/home/fix.sh")" -eq 3 ]] || fail "not three commands: $(<"$root/home/fix.sh")"
+HOME="$root/home" bash -e "$root/home/fix.sh" >/dev/null 2>&1 || fail "the printed commands do not run: $(<"$root/home/fix.sh")"
+grep -q draft "$root/home/Desktop"/releases-*.ts || fail "the draft's copy is not there"
+run_release "$root" "$root/out" || fail "the release still stops after its own fix: $(<"$root/out")"
+grep -Fq "no changelog draft is left in it" "$root/out" || fail "the site's checkout is not said to be fine"
+pass "a site behind its origin or with a draft stops the release before the build, and the printed commands fix it"
+
+# 11c. The draft the last release left, which nobody edited, never stops the
+#      next one: it is put aside, as the preflight does, and the release goes on.
+for edited in 0 1; do
+  root="$(make_root "site-own-draft-$edited")"; keyed "$root"
+  cp "$SCRIPT_DIR/site-changelog.mjs" "$root/scripts/"; mkdir -p "$root/docs"
+  printf '# Status\n\n## v9.8.6 — before\n\n**What.**\n- Old thing.\n' >"$root/docs/STATUS.md"
+  git -C "$root" add -A && git -C "$root" commit -q -m old && git -C "$root" tag -a v9.8.6 -m old
+  printf '# Status\n\n## v%s — now\n\n**What.**\n- New thing.\n' "$VERSION" >"$root/docs/STATUS.md"
+  git -C "$root" commit -q -am new && git -C "$root" push -q origin main
+  site="$root/home/code/plyloft-site"; site_ts="$site/src/data/releases.ts"; mkdir -p "$site/src/data"
+  printf "export const RELEASES: Release[] = [\n];\n\nexport const SINCE = { count: 7, from: 'x' };\n" >"$site_ts"
+  git -C "$site" init -q -b main && git -C "$site" add -A && git -C "$site" commit -q -m site
+  git init -q --bare -b main "$site.git" && git -C "$site" remote add origin "$site.git" && git -C "$site" push -q -u origin main
+  git -C "$root" show v9.8.6:docs/STATUS.md >"$root/home/old-status.md"
+  node "$SCRIPT_DIR/site-changelog.mjs" --status "$root/home/old-status.md" --releases "$site_ts" --version 9.8.6 --date "$(date +%Y-%m-%d)" >/dev/null
+  if [[ "$edited" == 1 ]]; then
+    sed -i '' 's/Old thing/My words/' "$site_ts"
+    stopped_early "$root" "an edited draft" "releases.ts has changes that are not committed"
+    grep -Fq "My words" "$site_ts" || fail "a person's words were taken out of the site"
+  else
+    run_release "$root" "$root/out" || fail "the untouched draft stopped the next release: $(<"$root/out")"
+    grep -Fq "Old thing" "$root/home/".plyloft-changelog-draft-9.8.6-* || fail "no copy of the untouched draft"
+    grep -Fq "v: '$VERSION'" "$site_ts" || fail "no draft of this release"
+    grep -Fq "9.8.6" "$site_ts" && fail "the last release's draft is still under this one"
+  fi
+done
+pass "the last release's untouched draft is put aside and the release goes on; an edited one stops it"
+
+# 11d. A site with commits of its own beside origin's: a pull can't fix it.
+root="$(make_root site-diverged)"; keyed "$root"
+site="$root/home/code/plyloft-site"; mkdir -p "$site"
+git -C "$site" init -q -b main && git -C "$site" commit -q --allow-empty -m site
+git init -q --bare -b main "$site.git" && git -C "$site" remote add origin "$site.git" && git -C "$site" push -q -u origin main
+git clone -q "$site.git" "$root/home/other" && git -C "$root/home/other" commit -q --allow-empty -m theirs && git -C "$root/home/other" push -q origin main
+git -C "$site" commit -q --allow-empty -m mine
+stopped_early "$root" "a site that diverged" "has diverged from origin/main (1 ahead, 1 behind)" "log --oneline --graph --all -10"
+grep -Fq "pull --ff-only" "$root/out" && fail "a pull offered where it can't help"
+pass "a site that diverged stops the release, with no pull offered"
 
 # 12. W5: the site changelog draft. Its transform has its own tests.
 node "$SCRIPT_DIR/site-changelog.test.mjs" >/dev/null || fail "site-changelog.test.mjs failed"

@@ -231,6 +231,7 @@ derives the one line that Team, the Connect button and the Inbox share. After
 the end, the member's press types the chat's role message through
 `store/connectSend.ts`, with Compare's guards. `connect/waking.rs` holds the
 member's permission per orchestrator, in memory: a number of wakes and an end.
+A task and its report cost one, spent at the first of the two that wakes a chat.
 While one is on, the window asks `connect_wake_next` every 5 seconds for
 every chat something waits for, proves the first free prompt empty
 (`promptFree`) and calls `connect_wake`, which gives no text.
@@ -272,11 +273,17 @@ size and times, the date of change included, as is done for the helper, and
 asks the version in the chat's own folder. A file that differs only by its
 date of change was touched: the helper is read again (SHA-256), and the CLI,
 hundreds of megabytes, is asked its version again while it runs, when Windows
-lets nobody write in it. Any other difference refuses. It accepts a native `.exe`, also through npm's `.cmd`, and
-leaves one started through `node`, WSL or a launcher manual. The measured list
+lets nobody write in it. Any other difference refuses. It accepts a native `.exe`, also through npm's `.cmd`, and Codex
+as npm installs it (`compatibility/windows/npm.rs`): `node` with the package's own
+launcher, and the only `codex.exe` that launcher can start. That program's helper must
+have it as parent, and it the tile's `node`; the package's scripts may not differ in
+anything. Another script under `node`, WSL or a launcher stays manual. The measured list
 (`MEASURED` in `connect/transport.rs`) is one per system: on Windows Claude Code
-2.1.358, and every other version goes through the trial. Waking a chat stays off
-there.
+2.1.358 and Codex 0.180.0, and every other version goes through the trial. Waking a stopped chat
+works there too; for Codex the Enter is a write of its own (`connect_wake_enter`),
+asked for by the window once the box shows the sentence, and refused by the
+backend if anything changed since. Claude's own mailbox (*Wake Claude for reviews*)
+stays off there: it asks for a token Plyloft doesn't have.
 
 A Claude chat that goes on to another conversation (`/clear`, `/resume`) leaves
 its room, on both systems. `Room.left` keeps its terminal until it closes, so

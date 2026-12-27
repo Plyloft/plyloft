@@ -16,11 +16,11 @@ use {
     std::os::unix::fs::MetadataExt,
 };
 #[cfg(windows)]
-mod windows;
+pub(super) mod windows;
 #[cfg(windows)]
 use windows::output;
 #[cfg(windows)]
-pub(super) use windows::{through_another, FileStamp};
+pub(super) use windows::{codex_from_npm, through_another, FileStamp};
 use super::caller::process_path;
 
 /// Windows reads a program of hundreds of megabytes through its virus scan
@@ -66,6 +66,9 @@ struct Identity {
     canonical: PathBuf,
     selected_stamp: FileStamp,
     target_stamp: FileStamp,
+    /// The program itself, when `canonical` is the `node` that starts it.
+    #[cfg(windows)]
+    behind: Option<windows::Behind>,
 }
 
 #[cfg(target_os = "macos")]
@@ -75,7 +78,8 @@ impl Identity {
         false
     }
 
-    fn read(program: &str) -> Option<Self> {
+    /// `path` is where Windows finds `node`.
+    fn read(program: &str, _path: &str) -> Option<Self> {
         let selected = Path::new(program);
         // Never guess a cwd or resolve a bare name differently from the PTY.
         if !selected.is_absolute() || !crate::shell_env::is_executable_file(selected) {
@@ -171,10 +175,29 @@ impl Proof {
         false
     }
 
-    /// The program itself, past npm's launcher.
+    /// The program itself, past npm's launchers.
     #[cfg(windows)]
     pub(super) fn program(&self) -> PathBuf {
-        self.identity.canonical.clone()
+        let behind = self.identity.behind.as_ref().map(|behind| &behind.native);
+        behind.unwrap_or(&self.identity.canonical).clone()
+    }
+
+    /// The terminal's own process is the `node` that starts it.
+    #[cfg(windows)]
+    pub(super) fn behind_node(&self) -> bool {
+        self.identity.behind.is_some()
+    }
+
+    /// `with`: the `NODE_OPTIONS` its terminal gets.
+    #[cfg(windows)]
+    pub(super) fn runs_as_checked(&self, with: Option<&std::ffi::OsStr>) -> bool {
+        !self.behind_node() || with.is_none_or(|with| with.to_str().is_some_and(|with| !windows::runs_more(with)))
+    }
+
+    /// Still the files the version was asked of. It can take seconds.
+    #[cfg(windows)]
+    pub(super) fn holds(&self) -> bool {
+        !self.touched() || self.still_holds()
     }
 
     pub(crate) fn version(&self) -> &str {
@@ -184,7 +207,7 @@ impl Proof {
     pub(crate) fn valid_for(&self, program: &str, path: &str) -> bool {
         self.measured.elapsed() < PROOF_TTL
             && path == self.path
-            && Identity::read(program)
+            && Identity::read(program, path)
                 .is_some_and(|now| now == self.identity || now.only_touched(&self.identity))
     }
 
@@ -199,7 +222,7 @@ impl Proof {
     /// answer is that of what runs. Quicker than reading hundreds of megabytes
     /// again, and nothing to keep at every start for a case this rare.
     #[cfg(windows)]
-    pub(super) fn still_holds(&self) -> bool {
+    fn still_holds(&self) -> bool {
         let (children, cli) = &self.again;
         let Some(program) = self.identity.selected.to_str() else { return false };
         self.says_the_same(|| {
@@ -216,7 +239,7 @@ impl Proof {
 
     #[cfg(windows)]
     fn now(&self) -> Option<Identity> {
-        Identity::read(self.identity.selected.to_str()?)
+        Identity::read(self.identity.selected.to_str()?, &self.path)
     }
 }
 
@@ -308,9 +331,14 @@ impl Proofs {
 
     fn probe(&self, cli: Cli, program: &str, path: &str, folder: Option<&str>) -> Option<Proof> {
         let (identity, version) = settled(
-            || Identity::read(program),
+            || Identity::read(program, path),
             || read_version(&self.children, cli, program, path, folder, PROBE_TIMEOUT),
         )?;
+        // What ran is what its package says it has.
+        #[cfg(windows)]
+        if identity.behind.as_ref().is_some_and(|behind| behind.version != version) {
+            return None;
+        }
         Some(Proof {
             identity,
             path: path.into(),
@@ -514,7 +542,7 @@ mod tests {
         symlink(&first, &link).unwrap();
         let program = link.to_str().unwrap();
         let proof = Proof {
-            identity: Identity::read(program).unwrap(),
+            identity: Identity::read(program, "").unwrap(),
             path: "/bin".into(),
             version: "0.179.0".into(),
             measured: Instant::now(),
@@ -525,9 +553,9 @@ mod tests {
         std::fs::remove_file(&link).unwrap();
         symlink(&second, &link).unwrap();
         assert!(!proof.valid_for(program, "/bin"));
-        let identity = Identity::read(program).unwrap();
+        let identity = Identity::read(program, "").unwrap();
         std::fs::write(&second, b"different bytes and size").unwrap();
-        assert_ne!(Identity::read(program).unwrap(), identity);
+        assert_ne!(Identity::read(program, "").unwrap(), identity);
     }
 
     #[test]
@@ -547,7 +575,7 @@ mod tests {
                     attempt: uuid::Uuid::new_v4(),
                     started: Instant::now(),
                     proof: Some(Proof {
-                        identity: Identity::read(program).unwrap(),
+                        identity: Identity::read(program, "").unwrap(),
                         path: "/bin".into(),
                         version: "0.179.0".into(),
                         measured: Instant::now(),
@@ -586,7 +614,7 @@ mod tests {
 fn transient_parent_is_not_a_proof_and_only_the_expected_child_can_pass() {
     let exe = std::env::current_exe().unwrap();
     let mut proof = Proof {
-        identity: Identity::read(exe.to_str().unwrap()).unwrap(),
+        identity: Identity::read(exe.to_str().unwrap(), "").unwrap(),
         path: String::new(),
         version: "0.179.0".into(),
         measured: Instant::now(),
@@ -634,7 +662,7 @@ fn transient_parent_is_not_a_proof_and_only_the_expected_child_can_pass() {
 fn process_image_must_be_the_probed_target() {
     let own = std::env::current_exe().unwrap();
     let mut proof = Proof {
-        identity: Identity::read(own.to_str().unwrap()).unwrap(),
+        identity: Identity::read(own.to_str().unwrap(), "").unwrap(),
         path: String::new(),
         version: "2.1.355".into(),
         measured: Instant::now(),

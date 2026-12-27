@@ -9,9 +9,42 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
-## v1.189.0 — Sessions open without holding the window
+## v1.190.0 — Connect on Windows with Codex too, and sessions that stay yours
 
 **State.** Not released yet.
+
+**What.**
+- **Codex in Connect on Windows.** A Codex chat gets its Connect tools by itself, whether you installed it with npm or with OpenAI's installer. Codex 0.180.0 asks for no trial.
+- **Wake stopped chats, on Windows too.** In **Team**, off until you allow it, with the same limits as on a Mac.
+- **Connect: a task and its report are one wake.** They used to take two.
+- **Reopening.** A chat that was slow to open when you quit is offered again.
+- **A folder that isn't there any more.** Nothing opens there, and Plyloft says which folder is missing.
+
+### In detail
+
+**What.**
+- **Codex from npm.** It runs through `node`, so Plyloft couldn't tell which program asked for the tools, and the chat worked by copy and paste. It now follows the whole way: the terminal's own `node` with Codex's own launcher, the one program that launcher can start, and the tools started by that program. If any of these is another one, or changed after its version was read, the chat goes on by copy and paste.
+- **Waking on Windows.** Plyloft types one fixed sentence, only at an empty prompt. Codex there takes an Enter that comes with pasted text as a new line, so its Enter is sent after the sentence shows in the box, and only if nothing changed meanwhile.
+- **Connect: a task and its report are one wake.** With "Plyloft may start a stopped chat" on, a task that starts a chat used one wake and its report another. They now use one. Each of the two can start a chat once, so one wake can start two chats, and that uses your plan. A task whose report never comes keeps the one it used. A second task uses another. A second report for the same task is refused, as before.
+- **A chat is never lost from the reopen offer.** If you quit while a chat was very slow to open, its program could appear after Plyloft had written down what was open, and take the chat off the list. What the quit wrote is now final.
+- **A terminal waiting its turn counts as open.** With several opening at once, the last could wait for seconds, and its folder could be deleted or its account removed meanwhile. It now counts from the moment you ask for it.
+- **A folder that isn't there any more.** A terminal or a chat asked to open in it started in your home folder without saying so. It now starts nothing, and says which folder is missing.
+- **Closing a running tile** no longer waits for the disk.
+- **Diagnostics and Try it.** Keys pressed in the new terminal before Plyloft types its command there joined that command. They are now dropped until it is typed.
+- **Quitting** no longer asks about a chat that is only opening because its terminal came late.
+
+**Known limits.** On Windows: two Codex chats that begin together in one folder can't be told apart, and neither is woken; opened one at a time they are. If something changes between the sentence and its Enter, the sentence stays in Codex's box, unsent, and that wake is spent; **Team** says so until that box is empty. An npm Codex works by copy and paste while `NODE_OPTIONS` asks Node for anything but a few known harmless settings. **Wake Claude for reviews** stays on Mac only: Claude there asks for a token that Plyloft doesn't have and doesn't look for. A chat inside WSL, or started through a program Plyloft doesn't know, works by copy and paste. Codex asks once, for a new folder, how to protect your files (its own sandbox): that answer is yours, and until then the chat can't work. A chat whose terminal is there but that goes on opening for more than twenty seconds still counts as working when you quit: Plyloft can't tell what it does. A conversation reopened without naming its account doesn't count for that account until its turn comes; if the account was removed meanwhile, it isn't opened. When the disk doesn't answer for five seconds at quit, Plyloft quits anyway, and the next start settles what was still written as running.
+
+**Verification.** Automated checks on a Mac and in Windows 11 (ARM), with the hostile cases: another program in the terminal, a program put in Codex's place, a second Codex in the same terminal, a script that isn't Codex's, a number used again. Walked in Windows 11 with the real Claude Code 2.1.358 and Codex 0.180.0, from npm and from OpenAI's installer: tools, messages, tasks and reports, a review, `/new`, waking both, closing a chat while it listens and quitting, with nothing left running. Walked there again with everything together: a permission of one wake, on a build that offers one, brought a task and its report to two Codex chats, each sentence with its Enter; quitting twice while four sessions reopened, all four offered again; three terminals closed and Plyloft quit at once; keys pressed at once in Diagnostics' terminal; Claude, Codex and a shell in a folder that was taken away. Walked on a Mac with the real Claude Code 2.1.358 and Codex 0.180.0: Claude, Codex and a shell in a folder that was taken away, then put back; a task and its report between Claude and Codex took one wake, and neither sentence went over a draft; three chats closed and Plyloft quit at once; quitting twice while four sessions of two projects reopened, all four offered again, and then **Reopen all**; keys pressed at once in Diagnostics' terminal. The steps were pressed through the test build's own bridge, not with a real mouse. Not tried: `/resume` in Codex on Windows, a computer with an Intel processor, a Codex that updates itself while a chat is open, and a listen longer than a minute.
+
+### For whoever releases or tests
+
+- `release.sh` checks, before it builds, that `node_modules` is what `package-lock.json` says, that each Tauri package goes with its Rust crate, and that the site's checkout is up to date with no changelog draft somebody edited. The draft nobody touched is put aside, with its copy, and the release goes on. For the rest it prints the commands to run and discards nothing.
+- `vm-build.sh` says "built" only for its own run and for the branch's own commit; a second build at the same time is refused.
+
+## v1.189.0 — Sessions open without holding the window
+
+**State.** Released on 2026-12-26 for Mac and Windows.
 
 **What.**
 - **Opening sessions.** The window no longer stops while terminals get ready, which showed most on a busy Windows computer.

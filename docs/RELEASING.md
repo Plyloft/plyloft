@@ -383,7 +383,10 @@ pushed here by hand (annotated, on the release commit `38b831a5`).
 > builds or publishes — the feed stays on the previous version and running apps
 > see no update. (Cost us a confused round-trip on the v1.62.0 release.)
 
-It runs, in order: preflight → build and Developer-ID-sign the target-triple
+It runs, in order: preflight (it stops there on an old `node_modules`, on Tauri
+packages that don't go with their Rust crates, and on a site checkout behind its
+origin or with a changelog draft somebody edited, with the commands to run; the
+untouched draft is put aside, with its copy) → build and Developer-ID-sign the target-triple
 `ply-mcp` input → build the app with the release overlay
 (`tauri.release.conf.json`, which flips `updater.active` +
 `createUpdaterArtifacts` true and sets the signing identity + entitlements) →

@@ -11,7 +11,7 @@ import { RuleEditor, WorkDetails, describeRule, validRules } from "./Prerequisit
 import { Icon } from "../ux/Icon";
 import { linkPaused, type ConnectAction, type ConnectState } from "../../lib/connectIpc";
 import { exchangeWaits, isOutstanding, outstanding, summarizeWaits, requestAge } from "../../lib/connectActivity";
-import { WINDOWS_BY_HAND, WINDOWS_NO_WAKING } from "../../lib/connectWindows";
+import { WINDOWS_BY_HAND, WINDOWS_NO_NOTICES } from "../../lib/connectWindows";
 import { isWindows } from "../../lib/platform";
 import { CopyButton } from "../CopyButton";
 import { CBtn, CheckLine, Select, TextField } from "../ux";
@@ -1520,7 +1520,7 @@ export function ConnectPanel(props: Props) {
                   Listening means a chat is waiting for a message. Other chats may need a new turn.
                   Ask the agent to receive messages during a turn. For older chats, copy messages manually.
                   {isWindows()
-                    ? ` ${WINDOWS_BY_HAND} ${WINDOWS_NO_WAKING} `
+                    ? ` ${WINDOWS_BY_HAND} ${WINDOWS_NO_NOTICES} `
                     : " On a verified two-way Codex and Claude link, Wake Claude for reviews can send a local notice for a new review request. "}
                   Pausing or disconnecting does not undo work in a terminal.
                 </p>

@@ -1,7 +1,9 @@
 import { tileScreenBlock } from "../ipc";
+import { submitsSeparately } from "../lib/builderInject";
 import { compareTileAnswer } from "../lib/compareIpc";
 import { deliveryGate } from "../lib/compareView";
 import { notReachedWords, targetAsksWords, targetEndedWords, targetUnknownWords, type CompareVendor } from "../lib/compareWords";
+import { connectWake, connectWakeEnter, WAKE_SENTENCE } from "../lib/connectWaking";
 import { pasteIntoTile } from "../lib/pasteIntoTile";
 import { isWindows } from "../lib/platform";
 import { ptyWriteOwn } from "../lib/ptyOwnWrite";
@@ -60,4 +62,51 @@ export async function sendRoleMessage(pty: string, text: string, still: () => st
     sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
   });
   return sent.ok ? null : sent.words;
+}
+
+/** The wake the person allowed. The backend writes its own sentence. Null, or
+ *  why the chat wasn't woken. */
+export async function wakeChat(ws: string, item: string, to: string, pty: string, still: () => string | null): Promise<string | null> {
+  const free = await promptFree(pty, still, true);
+  if (!free.ok) return free.words;
+  let refused: string | null = null;
+  const go = async (write: () => Promise<void>) => {
+    try {
+      await write();
+    } catch (e) {
+      refused = typeof e === "string" ? e : "Plyloft couldn’t reach it.";
+      throw e;
+    }
+  };
+  if (!submitsSeparately(free.vendor, isWindows())) {
+    return go(() => connectWake(ws, item, to)).then(() => null, () => refused);
+  }
+  // Codex on Windows reads a paste as keys, and an Enter with it as part of
+  // them: the sentence first, then its Enter once the box shows it. Only then.
+  const id = useTiles.getState().getTileByPtyId(pty)?.id;
+  if (!id) return notReachedWords(free.vendor);
+  let typed = false;
+  const sent = await pasteIntoTile(WAKE_SENTENCE, {
+    vendor: free.vendor, windows: true, submit: true, guard: free.guard,
+    stillWanted: () => still() === null && tileScreenNow(id)?.holds(WAKE_SENTENCE) === true,
+  }, {
+    write: async () => {
+      await go(() => (typed ? connectWakeEnter : connectWake)(ws, item, to));
+      typed = true;
+    },
+    screen: () => tileScreenNow(id),
+    now: () => Date.now(),
+    sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
+  });
+  if (sent.ok) return null;
+  return typed ? UNSENT : (refused ?? sent.words);
+}
+
+export const UNSENT = "Plyloft’s sentence is in its box, not sent.";
+/** Whether it may still be there: until that box is seen empty, or the chat ends. */
+export function stillUnsent(pty: string): boolean {
+  const tile = useTiles.getState().getTileByPtyId(pty);
+  if (!tile || tile.status !== "running") return false;
+  const screen = tileScreenNow(tile.id);
+  return !screen || screen.draft !== false || screen.holds(WAKE_SENTENCE) === true;
 }

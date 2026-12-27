@@ -382,10 +382,12 @@ export function plainError(
 export function terminalFailureLines(sentence: string, cause: unknown, todo: string): string[] {
   // 1.176.0 seams: a terminal never prints a backend mark (`backendMarks`).
   const raw = showBackendText(rawError(cause)).trim();
+  // A sentence of the backend's stands, and isn't said twice.
+  const said = causeSentence(cause);
   return [
-    `\x1b[31m${sentence}\x1b[0m ${plainCause(cause)}`,
+    `\x1b[31m${sentence}\x1b[0m ${said}`,
     todo,
-    ...(raw ? [`\x1b[2m${raw}\x1b[0m`] : []),
+    ...(raw && raw !== said ? [`\x1b[2m${raw}\x1b[0m`] : []),
   ];
 }
 

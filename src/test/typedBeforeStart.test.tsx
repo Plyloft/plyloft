@@ -4,6 +4,8 @@
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Terminal } from "../components/Terminal";
+import { runInShellTile } from "../lib/runInTile";
+import { useTiles } from "../store/tileStore";
 import { act, renderUi, waitFor } from "./render";
 
 const fake = vi.hoisted(() => ({ rows: [] as string[], keys: [] as ((data: string) => void)[] }));
@@ -71,7 +73,7 @@ beforeEach(() => {
 });
 
 /** A tile whose spawn answers only when `start` (or `fail`) is called. */
-async function opening(kind: "shell" | "claude" | "codex", props: { tryTarget?: { cardId: string; lane: null } } = {}) {
+async function opening(kind: "shell" | "claude" | "codex", props: { tryTarget?: { cardId: string; lane: null }; tileId?: string; onPtyId?: (id: string) => void } = {}) {
   let id = "";
   let start = () => {};
   let fail = () => {};
@@ -165,5 +167,60 @@ describe("typing before the terminal is there", () => {
     tried.type("y\r");
     await tried.start();
     expect(tried.sent()).toBe("");
+  });
+
+  // Diagnostics opens a shell and types `gh auth login` in it: keys typed
+  // meanwhile made one word with it, or answered a question nobody had seen.
+  it("a command Plyloft types is never joined to what was typed before it", async () => {
+    const running = runInShellTile({ workspaceId: "ws", cwd: "/p", command: "gh auth login", reveal: false });
+    const tile = useTiles.getState().byWorkspace.ws.tiles.find((t) => t.kind === "shell")!;
+    const t = await opening("shell", { tileId: tile.id, onPtyId: (id) => useTiles.getState().setPtyId(tile.id, id) });
+    t.type("abc");
+    await t.start();
+    t.type("def\r");
+    t.raw("\x1b[?1;2c"); // xterm's own answer still goes
+    await act(async () => { await running; });
+    expect(t.sent()).toBe("\x1b[?1;2cgh auth login\r");
+    t.type("y\r");
+    expect(t.sent()).toBe("\x1b[?1;2cgh auth login\ry\r");
+  });
+
+  // Ctrl-C included: a step that never answers must not take the keyboard.
+  it.each([
+    ["a step before the command", { command: "ls -l", beforeType: () => new Promise<void>(() => {}) }],
+    ["the command itself", { command: () => new Promise<string>(() => {}) }],
+  ])("the keys are the person's again when %s never answers", async (_what, opts) => {
+    const run = runInShellTile({ workspaceId: "ws", cwd: "/p", reveal: false, lineLimitMs: 300, ...opts });
+    const ended = run.then(() => "typed", (e) => String(e));
+    const tile = useTiles.getState().byWorkspace.ws.tiles.filter((x) => x.kind === "shell").slice(-1)[0];
+    const t = await opening("shell", { tileId: tile.id, onPtyId: (id) => useTiles.getState().setPtyId(tile.id, id) });
+    await t.start();
+    let said = "";
+    await act(async () => { said = await Promise.race([ended, new Promise<string>((r) => setTimeout(() => r("still waiting"), 4_000))]); });
+    expect(said).toContain("did not take the command in time");
+    t.type("\x03");
+    expect(t.sent()).toBe("\x03");
+  });
+
+  it("a step that answers too late types nothing", async () => {
+    let answer = (_: string) => {};
+    const run = runInShellTile({ workspaceId: "ws", cwd: "/p", reveal: false, lineLimitMs: 300, command: () => new Promise<string>((r) => { answer = r; }) });
+    const ended = run.catch(() => {});
+    const tile = useTiles.getState().byWorkspace.ws.tiles.filter((x) => x.kind === "shell").slice(-1)[0];
+    const t = await opening("shell", { tileId: tile.id, onPtyId: (id) => useTiles.getState().setPtyId(tile.id, id) });
+    await t.start();
+    await act(async () => { await ended; answer("rm late"); await new Promise((r) => setTimeout(r, 50)); });
+    expect(t.sent()).toBe("");
+  });
+
+  it("the keys are the person's again when Plyloft's command could not be typed", async () => {
+    const failed = runInShellTile({ workspaceId: "ws", cwd: "/p", command: "a\nb", reveal: false });
+    failed.catch(() => {});
+    const other = useTiles.getState().byWorkspace.ws.tiles.filter((x) => x.kind === "shell").slice(-1)[0];
+    const u = await opening("shell", { tileId: other.id, onPtyId: (id) => useTiles.getState().setPtyId(other.id, id) });
+    await u.start();
+    await act(async () => { await failed.catch(() => {}); });
+    u.type("ls");
+    expect(u.sent()).toBe("ls");
   });
 });

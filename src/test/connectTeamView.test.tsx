@@ -78,7 +78,7 @@ describe("facts in words", () => {
 });
 
 describe("the Team view", () => {
-  it("is there only with an orchestrator, on Windows too, where no chat is woken", async () => {
+  it("is there only with an orchestrator, on Windows too, with its wakes", async () => {
     const show = (state: ConnectState) => renderUi(<ConnectPanel state={state} nodes={nodes} selected={null} selectedEdge={null} draft={null}
       busy={false} act={vi.fn()} onSelect={vi.fn()} onEdge={vi.fn()} onDraft={vi.fn()} onFocus={vi.fn()} />);
     const none = show(team({ nodes: ["a", "d", "f", "g"].map((id) => peer(id)), edges: [] }));
@@ -87,8 +87,7 @@ describe("the Team view", () => {
     setPlatformForTests("windows");
     const { user } = show(team());
     await user.click(screen.getByRole("button", { name: /^Team/ }));
-    expect(screen.getByText(/^Plyloft can’t wake a stopped chat on Windows yet\./)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /^Allow waking/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /^Allow waking/ })).toBeTruthy();
   });
 
   it("shows each chat's task, its state, since when and what Plyloft read", async () => {

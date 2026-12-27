@@ -188,6 +188,7 @@ mod proposals;
 mod prompts;
 mod pty;
 mod pty_commands;
+mod pty_folder;
 mod pty_io;
 mod pty_prepare;
 mod pty_typed;
@@ -421,7 +422,10 @@ fn run_exit_cleanup(app_handle: &tauri::AppHandle, why: &str) {
     if let Some(registry) =
         app_handle.try_state::<coordination::CoordinationRegistry>()
     {
-        let _ = registry.interrupt_active("Plyloft exited before the process completed");
+        registry.interrupt_at_quit(
+            "Plyloft exited before the process completed",
+            coordination::closing::QUIT_LIMIT,
+        );
     }
     if let Some(registry) = app_handle.try_state::<discussion::DiscussionRegistry>() {
         if let Err(error) =
@@ -2347,6 +2351,7 @@ pub fn run() {
             connect::names::connect_team_titles,
             connect::waking::connect_wake_next,
             connect::waking::connect_wake,
+            connect::waking::connect_wake_enter,
             connect::proposals::connect_cards_create,
             compare::compare_prepare_paste,
             plan_exchange::plan_exchange_start,
