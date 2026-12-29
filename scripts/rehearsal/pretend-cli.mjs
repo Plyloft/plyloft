@@ -19,6 +19,7 @@
 //                   then it draws the screen as it was, as a status line does
 //   print-ms        how often a clock under the box is written again (0: no
 //                   clock), as a person's own status line may: that row alone
+//   print-whole     with it, the whole screen is cleared and drawn again
 //   next-screen     the screen of the next session to start, that one alone
 //   version-claude  another version for Claude than the one below
 //   silent-<pid>, hold-work-<pid>   a chat of a team that doesn't answer when
@@ -330,6 +331,7 @@ function session({ vendor, args, log, read, ms, env, root, self }) {
     const every = ms("print-ms", 0);
     if (!every || QUESTIONS.includes(last) || Date.now() - printed < every) return;
     printed = Date.now();
+    if (existsSync(join(root, "control", "print-whole"))) return draw();
     process.stdout.write(`\x1b7\x1b[${drawn + 1};1H  main  ${(printed / 1000 % 1000).toFixed(2)}\x1b[K\x1b8`);
   }, 5);
   process.stdout.on("resize", draw);
