@@ -156,7 +156,7 @@ export type SlotState = "toOpen" | "opening" | "toMessage" | "messaging" | "on" 
 /** Why a place waits (`held`) or is empty (`gone`). `noAnswer`, `closed`,
  *  `ended` and `left` come from the backend. */
 export type SlotWhy = "trust" | "signIn" | "permission" | "question" | "settingUp" | "setupFailed" | "noCopy" | "disk" |
-  "trial" | "text" | "sentence" | "busy" | "failed" | "skipped" | "noAnswer" | "closed" | "ended" | "left";
+  "trial" | "text" | "sentence" | "busy" | "unclear" | "failed" | "skipped" | "noAnswer" | "closed" | "ended" | "left";
 /** The place of one chat in the team, also while no chat is in it. */
 export interface RunSlot {
   slot: string;
@@ -173,6 +173,8 @@ export interface RunSlot {
   pty: string | null;
   /** The chat in it, as in `nodes`. */
   chat: string | null;
+  /** Set by the window: it goes on in a terminal without a tile. */
+  hidden?: boolean;
 }
 /** The one step the window may claim now. */
 export interface RunTodo {
@@ -302,8 +304,11 @@ export interface ConnectState {
   /** The line about it above the terminals was put away. */
   hushed?: boolean;
   /** Why some of that isn't here. */
-  trouble?: { why: "damaged" | "partly" | "newer" | "unread"; file: string | null } | null;
+  trouble?: ReadTrouble | null;
+  /** The same, for the team of last time. */
+  runTrouble?: ReadTrouble | null;
 }
+export interface ReadTrouble { why: "damaged" | "partly" | "newer" | "unread"; file: string | null }
 
 /** One end of a task from last time. The ID is there while that same
  *  conversation is open. */
@@ -365,6 +370,8 @@ export type RunAction =
   /** `opening` with `pty` before the terminal is started, and again now and
    *  then: a claim nobody speaks of for two minutes is given back. */
   | { op: "slotState"; slot: string; state: SlotState; why?: SlotWhy | null; pty?: string | null; copy?: string | null }
+  /** The person's press on a chat without a tile. Its terminal is ended after. */
+  | { op: "bringBack"; slot: string }
   | { op: "checksOk"; task: string; ok: boolean }
   | { op: "pauseRun" | "endRun" | "endCards" }
   /** `more` is added. The sum stays within 40 wakes and 12 hours. */

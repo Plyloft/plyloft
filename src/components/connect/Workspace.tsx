@@ -1,6 +1,6 @@
 import { isWindows } from "../../lib/platform";
 import { connectRows, LISTENING, RUN, useConnectAttention } from "../../store/connectAttention";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Tile } from "../../store/tileStore";
 import { useClaudeAccountRows } from "../../store/claudeAccountsStore";
 import { accountName } from "../../lib/claudeAccountNames";
@@ -24,6 +24,7 @@ import { wakingOn } from "../../lib/connectWaking";
 import { WINDOWS_BY_HAND, WINDOWS_NO_NOTICES, windowsTrial } from "../../lib/connectWindows";
 import { reported, unreadReports, useConnectReports } from "../../store/connectReports";
 import { useTeamRun } from "../../store/teamRunStore";
+import { withHidden } from "../../lib/teamRun";
 import type { RunAction, RunConsent, RunSlot, TeamRun } from "../../lib/connectIpc";
 import { afterOf, runNeeds, runNews, runNewsShort, runReports } from "../../lib/connectRunView";
 import { taskOpen } from "../../lib/connectTeam";
@@ -62,7 +63,9 @@ export function pending(item: Item) {
 export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expandedId?: string) => void,
   readiness?: ReadonlyMap<string, ClaudeChatReadiness>, showCopies?: () => void) {
   const [raw, setState] = useState(empty);
-  const state = useTitledTeam(ws, raw);
+  const titled = useTitledTeam(ws, raw);
+  const { act: sendRun, said, hidden } = useTeamRun(ws, titled, tiles);
+  const state = useMemo(() => withHidden(titled, hidden), [titled, hidden]);
   const [mode, setMode] = useState<"grid" | "map" | "focus">("grid");
   const [focus, setFocus] = useState<string[]>([]);
   const [selected, select] = useState<string | null>(null);
@@ -87,12 +90,13 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     }
   }, [ws]);
   // Links saved before the last quit, read once and without a word if it
-  // fails. Connect stays off until the person turns it on.
+  // fails. Connect stays off until the person turns it on. A team or a line
+  // of cards that went on while the window was loaded again is followed.
   const [later, setLater] = useState(false);
   useEffect(() => {
     let live = true;
     connectControl(ws, { op: "view" }, null)
-      .then((next) => { if (live && next && !next.enabled) setState((s) => (next.version >= s.version ? next : s)); })
+      .then((next) => { if (live && next && (!next.enabled || next.run || next.cardRun)) setState((s) => (next.version >= s.version ? next : s)); })
       .catch(() => {});
     return () => { live = false; };
   }, [ws]);
@@ -121,7 +125,6 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
       }
     }
   };
-  const { act: sendRun, said } = useTeamRun(ws, state, tiles);
   /** Null, or why not. None of these waits for another action. */
   const runAct = async (action: RunAction): Promise<string | null> => {
     setError("");
@@ -853,7 +856,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
                 Connect forgets messages when you turn it off or quit. Each assistant may keep its own history.
                 {" After a restart it can offer the same links again, and tasks to resume. For that, the texts of tasks, reports and proposed cards, and the goal of a team, stay on this computer for up to 30 days."}
               </p>
-              {(held > 0 || !!run || !!state.proposals?.length || !!state.trouble?.file) && <ForgetWork busy={busy} onForget={() => pressOff({ op: "forgetWork" })} />}
+              {(held > 0 || !!run || !!state.proposals?.length || !!state.trouble?.file || !!state.runTrouble?.file) && <ForgetWork busy={busy} onForget={() => pressOff({ op: "forgetWork" })} />}
               {isWindows() && (
                 <p className="ux-connect-intro-note">
                   <strong>On Windows.</strong> {windowsTrial(state.asksTrial)}{WINDOWS_BY_HAND} {WINDOWS_NO_NOTICES}
@@ -934,7 +937,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     badges,
     selectTile,
     // Chats reopened before Connect is on come back without its tools.
-    teamLine: !visible && (state.trouble || (again && !later) || (!enabled && !later && keptLine)) ? (<>
+    teamLine: !visible && (state.trouble || state.runTrouble || (again && !later) || (!enabled && !later && keptLine)) ? (<>
       <WorkTrouble state={state} act={act} busy={busy} />
       {again && !later && <RunAfterRestart run={again} onLater={() => setLater(true)}
         tasks={(state.before ?? []).filter((t) => t.state === "toResume").length}

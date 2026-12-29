@@ -806,14 +806,68 @@ fn a_newer_file_is_left_alone_a_broken_one_is_set_aside_and_an_old_one_goes() {
         all.filter(|n| n.starts_with(store::FILE) && n.contains(".unreadable-")).count()
     };
     assert_eq!(aside(), 1);
+    let said = one.apply(WS, Action::View, None).unwrap().run_trouble.expect("said in the window");
+    assert!(said.why == "damaged" && dir.path().join(said.file.unwrap()).is_file());
     let version = one.0.lock()[WS].version;
     one.apply(WS, Action::ForgetWork, Some(version)).unwrap();
     one.shutdown();
     assert_eq!(aside(), 0, "it may hold this project's");
+    assert!(one.apply(WS, Action::View, None).unwrap().run_trouble.is_none(), "the file it named is gone");
     write(&dir, &FIRST.replace("SAVED", &(now() - 31 * 24 * HOUR).to_string()));
     let one = hub(&dir);
     assert!(one.apply(WS, Action::View, None).unwrap().run.is_none());
     one.shutdown();
+}
+
+#[test]
+fn what_couldnt_be_read_is_said_once_in_every_project() {
+    let dir = TempDir::new().unwrap();
+    let twice = FIRST.replace("SAVED", &now().to_string()).replace(r#""cards":{"#, r#""cards":{"proposal":1},"was":{"#);
+    write(&dir, &twice);
+    let one = hub(&dir);
+    let seen = one.apply(WS, Action::View, None).unwrap();
+    assert!(seen.run.is_some() && seen.run_trouble.as_ref().unwrap().why == "partly" && seen.trouble.is_none());
+    assert!(one.apply("proj-2", Action::View, None).unwrap().run_trouble.is_some());
+    let version = one.0.lock()[WS].version;
+    assert!(one.apply(WS, Action::DismissTrouble, Some(version)).unwrap().run_trouble.is_none());
+    for ws in ["proj-2", "proj-3"] {
+        assert!(one.apply(ws, Action::View, None).unwrap().run_trouble.is_none(), "{ws}");
+    }
+    one.shutdown();
+}
+
+#[test]
+fn a_chat_nobody_can_see_opens_again_with_its_tasks() {
+    for part in [Part::Worker, Part::Lead] {
+        let mut r = team(|_| ());
+        let worker = of(&r, Part::Worker);
+        let key = give(&mut r, &worker, "Fix it").unwrap();
+        take(&mut r, &key);
+        let (place, used) = (slot(&r, part), run(&r).used.wakes);
+        act(&mut r, Action::BringBack { slot: place.slot.clone() }).unwrap();
+        assert!(act(&mut r, Action::BringBack { slot: place.slot.clone() }).is_err(), "once");
+        // The window ends its terminal after that.
+        assert!(!r.forget_chat(place.pty.as_deref().unwrap()));
+        r.expire(now());
+        assert!(run(&r).on && looks(&r).is_empty());
+        assert_eq!(next(&r), Some((place.slot.clone(), "reopen")));
+        go(&mut r);
+        r.expire(now());
+        let now_there = run(&r).slots.iter().find(|s| s.slot == place.slot).unwrap().clone();
+        assert_eq!((now_there.state, &now_there.conversation), (SlotState::On, &place.conversation));
+        let back: Vec<_> = r.items.iter().filter(|x| x.id == key).collect();
+        assert!(back.len() == 1 && back[0].open() && back[0].resumed);
+        assert_eq!(run(&r).used.wakes, used + 1, "its message");
+        assert_eq!(r.task_routes().len(), 2);
+    }
+    // Also while the team is paused: Resume opens it.
+    let mut r = team(|_| ());
+    act(&mut r, Action::PauseRun).unwrap();
+    let place = slot(&r, Part::Worker);
+    act(&mut r, Action::BringBack { slot: place.slot.clone() }).unwrap();
+    assert!(next(&r).is_none());
+    act(&mut r, resume(0, 0)).unwrap();
+    assert!(view(&r).slots.iter().any(|s| s.slot == place.slot && s.state == SlotState::ToOpen));
 }
 
 #[test]

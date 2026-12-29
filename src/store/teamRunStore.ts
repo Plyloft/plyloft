@@ -39,6 +39,8 @@ export interface TeamRunHandle {
   act: (action: RunAction) => Promise<ConnectState>;
   /** By place: why its copy or its chat couldn't be opened, in words. */
   said: Readonly<Record<string, string>>;
+  /** Terminals of the team that no tile of this window shows. */
+  hidden: readonly string[];
 }
 
 const BEAT_MS = 2000;
@@ -66,12 +68,16 @@ const seen = (tile: Tile): Seen => seenOf(tile, tileScreenNow(tile.id));
 class Driver {
   latest: ConnectState | null = null;
   said: Record<string, string> = {};
+  hidden: string[] = [];
   /** How many hooks show it: none, and nothing new is begun. */
   shown = 0;
   changed: (() => void) | null = null;
   private running = false;
   /** The terminals this window knows. Any other is from before a reload. */
   private mine = new Set<string>();
+  /** Places whose old terminal is being ended: not opened before that. */
+  private ending = new Set<string>();
+  /** The tile of a place that no chat has joined yet. */
   private tileBy = new Map<string, string>();
   private since = new Map<string, number>();
   private left = new Map<string, { text?: string; at: number; worked: boolean }>();
@@ -86,7 +92,28 @@ class Driver {
     if (!this.running) this.latest = null;
   }
 
-  async act(action: RunAction): Promise<ConnectState> {
+  /** The person's press: the same conversation, in a tile again. */
+  private async bringBack(slot: string): Promise<ConnectState> {
+    const pty = this.latest?.run?.slots.find((s) => s.slot === slot)?.pty;
+    this.ending.add(slot);
+    try {
+      const next = await this.send({ op: "bringBack", slot });
+      if (pty) await ptyKill(pty).catch(() => {});
+      this.hide(this.hidden.filter((p) => p !== pty));
+      return next;
+    } finally {
+      this.ending.delete(slot);
+    }
+  }
+  private hide(next: string[]): void {
+    this.hidden = next;
+    this.changed?.();
+  }
+
+  act(action: RunAction): Promise<ConnectState> {
+    return action.op === "bringBack" ? this.bringBack(action.slot) : this.send(action);
+  }
+  private async send(action: RunAction): Promise<ConnectState> {
     const next = await connectControl(this.ws, action, null);
     if (next) this.see(next);
     return next;
@@ -135,7 +162,7 @@ class Driver {
       while (this.goesOn(id)) {
         const todo: RunTodo | undefined = this.latest!.run!.todo[0];
         const key = todo && `${todo.slot} ${todo.do}`;
-        if (!todo || key === last) break;
+        if (!todo || key === last || this.ending.has(todo.slot)) break;
         last = key;
         const message = todo.do === "message" || todo.do === "resume";
         if (!(await (message ? this.message(id, todo) : this.open(id, todo)))) break;
@@ -152,7 +179,11 @@ class Driver {
     for (const { slot, pty, state, chat, copyId } of this.run(id)?.slots ?? []) {
       if (!pty || this.mine.has(pty)) continue;
       this.mine.add(pty);
-      if (tileOf(pty) || state === "on" || state === "messaging" || state === "gone" || (chat && state !== "toMessage")) continue;
+      if (tileOf(pty) || state === "gone") continue;
+      if (state === "on" || state === "messaging" || (chat && state !== "toMessage")) {
+        this.hide([...this.hidden, pty]);
+        continue;
+      }
       await ptyKill(pty).catch(() => {});
       // One that had joined reads as closed by the person until this.
       await this.tell(slot, "toOpen", null, { copy: copyId });
@@ -216,8 +247,10 @@ class Driver {
     const { slot } = todo;
     // One that took too long before may still be there: it is that chat.
     const before = allTiles().find((t) => t.id === this.tileBy.get(slot));
-    if (before && !before.pendingClose && before.status === "running" && before.ptyId) {
-      told.pty = before.ptyId;
+    // Named before it starts: one that has not started yet is there too.
+    const there = before?.ptyId ?? before?.wantedPty;
+    if (before && !before.pendingClose && before.status === "running" && there) {
+      told.pty = there;
       return (await this.tell(slot, "opening", null, told)) ? before : null;
     }
     /** Right before a terminal: named to the backend, and Stop looked at
@@ -331,6 +364,9 @@ class Driver {
     try {
       await this.act({ op: "joinRun", slot, pty, copy: copy ?? null });
       this.say(slot, null);
+      // From here its terminal can go on to another conversation: the place
+      // is opened again by its own, never by this tile.
+      this.tileBy.delete(slot);
       return true;
     } catch (e) {
       this.say(slot, words(e));
@@ -358,7 +394,7 @@ class Driver {
       const late = Date.now() - this.since.get(key)! >= FREE_MS;
       // The backend pauses the team at a usage limit, and sees an end.
       if (at.at === "limit" || at.at === "ended") return false;
-      const why: SlotWhy | null = at.at === "asks" ? at.why : at.at === "text" ? "text" : !late ? null : at.at === "working" ? "busy" : "question";
+      const why: SlotWhy | null = at.at === "asks" ? at.why : at.at === "text" ? "text" : !late ? null : at.at === "working" ? "busy" : "unclear";
       if (!why) return false;
       this.since.delete(key);
       return this.tell(slot, "held", why);
@@ -479,13 +515,17 @@ export function sentenceLeft(ws: string, chat: string): void {
 /** Does the steps the backend lists for a run, one at a time. */
 export function useTeamRun(ws: string, state: ConnectState, _tiles: readonly Tile[]): TeamRunHandle {
   const [said, setSaid] = useState<Record<string, string>>({});
+  const [hidden, setHidden] = useState<readonly string[]>([]);
   useEffect(() => {
     const d = driverOf(ws);
     // A workspace opened again counts its versions from the start.
     if (!d.shown) d.forget();
     d.shown += 1;
-    d.changed = () => setSaid(d.said);
-    setSaid(d.said);
+    d.changed = () => {
+      setSaid(d.said);
+      setHidden(d.hidden);
+    };
+    d.changed();
     return () => {
       d.shown -= 1;
       if (!d.shown) d.changed = null;
@@ -503,7 +543,7 @@ export function useTeamRun(ws: string, state: ConnectState, _tiles: readonly Til
     return () => clearInterval(timer);
   }, [ws, run]);
   const act = useCallback((action: RunAction) => driverOf(ws).act(action), [ws]);
-  return { act, said };
+  return { act, said, hidden };
 }
 
 export function resetTeamRunForTests(): void {

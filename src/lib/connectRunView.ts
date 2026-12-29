@@ -97,7 +97,7 @@ export const runReports = (run: TeamRun | null | undefined, items: readonly Item
     (chats.has(i.from) || chats.has(i.to[0]) || !!afterOf(run, i.id))).map((i) => i.id);
 };
 
-export type NeedPress = "open" | "again" | "skip" | "runChecks" | "skipChecks" | "seeChecks" | "read";
+export type NeedPress = "open" | "again" | "skip" | "runChecks" | "skipChecks" | "seeChecks" | "read" | "bring";
 export interface RunNeed {
   key: string;
   slot: string | null;
@@ -116,19 +116,23 @@ const LOST: readonly SlotWhy[] = ["ended", "left", "failed", "noAnswer"];
 const OPEN = { do: "open", label: "Open chat" } as const;
 const AGAIN = { do: "again", label: "Try again" } as const;
 
+const HIDDEN = "Its terminal isn’t shown since Plyloft’s window was loaded again. Opening it again ends the turn it is in";
+
 /** Everything in a team that goes on only with the person, once each. */
 export function runNeeds(run: TeamRun): RunNeed[] {
   const rows: RunNeed[] = [];
   const row = (key: string, slot: string | null, task: string | null, what: string, press: RunNeed["press"], inTerminal = false) =>
     rows.push({ key, slot, task, what, press, inTerminal });
+  const hidden = run.slots.filter((s) => s.hidden && s.chat);
+  for (const s of hidden) row("place-" + s.slot, s.slot, null, HIDDEN, [{ do: "bring", label: "Open again" }]);
   if (run.state === "on") {
-    for (const s of run.slots) {
+    for (const s of run.slots.filter((x) => !hidden.includes(x))) {
       const skip = s.part === "lead" ? [] : [{ do: "skip", label: "Go without it" } as const];
       const key = "place-" + s.slot;
       if (s.state === "gone" && s.why && LOST.includes(s.why) && !s.chat) row(key, s.slot, null, SLOT_WAITS[s.why], [{ do: "again", label: "Open again" }, ...skip]);
       if (s.state !== "held" || !s.why || BY_ITSELF.includes(s.why)) continue;
       if (IN_TERMINAL.includes(s.why)) row(key, s.slot, null, SLOT_WAITS[s.why], [OPEN], true);
-      else if (s.why === "text" || s.why === "sentence" || s.why === "noAnswer") row(key, s.slot, null, SLOT_WAITS[s.why], [OPEN, AGAIN]);
+      else if (s.why === "text" || s.why === "sentence" || s.why === "unclear" || s.why === "noAnswer") row(key, s.slot, null, SLOT_WAITS[s.why], [OPEN, AGAIN]);
       else if (s.why === "trial") row(key, s.slot, null, `${SLOT_WAITS.trial}. Press Stop, then allow it beside Resume team`, skip);
       else row(key, s.slot, null, SLOT_WAITS[s.why], [AGAIN, ...skip]);
     }

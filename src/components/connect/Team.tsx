@@ -191,6 +191,7 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
     const send = async (action: RunAction) => setRefused((await runAct?.(action)) ?? "");
     if (what === "open" && slot) onSlot?.(slot);
     else if (what === "again" && slot) void send({ op: "slotState", slot: slot.slot, state: slot.chat ? "toMessage" : "toOpen" });
+    else if (what === "bring" && slot) void send({ op: "bringBack", slot: slot.slot });
     else if (what === "skip" && slot) void send({ op: "slotState", slot: slot.slot, state: "gone", why: "skipped" });
     else if ((what === "runChecks" || what === "skipChecks") && need.task) void send({ op: "checksOk", task: need.task, ok: what === "runChecks" });
     else if (what === "seeChecks") setAllowing(true);

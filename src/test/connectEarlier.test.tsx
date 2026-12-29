@@ -90,4 +90,14 @@ describe("a file that couldn't be read", () => {
     await user.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(act).toHaveBeenCalledExactlyOnceWith({ op: "dismissTrouble" });
   });
+  it.each([
+    ["damaged", "r.unreadable-1", /couldn’t read the team of last time, so it can’t be resumed\. The file is kept as r\.unreadable-1/],
+    ["partly", "r.unreadable-1", /is missing here\. A copy of the whole file is kept as r\.unreadable-1/],
+    ["newer", null, /A newer Plyloft saved the team/],
+    ["unread", null, /couldn’t open the team/],
+  ] as const)("says it of a team too, %s", (why, file, words) => {
+    renderUi(<WorkTrouble state={room({ enabled: false, runTrouble: { why, file } })} act={vi.fn(async () => true)} busy={false} />);
+    expect(screen.getByRole("status").textContent).toMatch(words);
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+  });
 });

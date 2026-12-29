@@ -6,14 +6,15 @@ import type { ConnectState, Peer, Provider, RunPart, RunPlace, RunSlot, RunTodo,
 import { listeningOf, renewable } from "../lib/connectListening";
 import { wakeMayFinish, wakesItself, wakingOn } from "../lib/connectWaking";
 import { setPlatformForTests } from "../lib/platform";
-import { copyNameOf, copyWaits, runWaits, seenOf } from "../lib/teamRun";
+import { runNeeds } from "../lib/connectRunView";
+import { copyNameOf, copyWaits, runWaits, seenOf, withHidden } from "../lib/teamRun";
 import { resumeMessage, runMessage } from "../lib/teamRunWords";
 import { registerTileScreen, type TileScreenNow } from "../lib/tileScreen";
 import { useWaking } from "../components/connect/Waking";
 import { useDoctor } from "../store/doctorStore";
 import { resetReopenAllForTests, takeTurn, useReopenAll } from "../store/reopenAll";
 import { resetReopenForTests } from "../store/reopenStore";
-import { resetTeamRunForTests, useTeamRun } from "../store/teamRunStore";
+import { resetTeamRunForTests, useTeamRun, type TeamRunHandle } from "../store/teamRunStore";
 import { ptyIdFor, useTiles, type Tile } from "../store/tileStore";
 import { useWorkspaces } from "../store/workspaceStore";
 import { boardWorkspace } from "./boardFixtures";
@@ -70,6 +71,9 @@ class Room {
       const writes = todo.do === "message" || todo.do === "resume";
       if (writes) this.wakes++;
       s.state = writes ? "messaging" : "opening";
+    } else if (a.op === "bringBack") {
+      if (!s.chat) throw NO;
+      Object.assign(s, { state: "toOpen", why: null, pty: null, chat: null });
     } else if (a.op === "joinRun") {
       if (!["opening", "held"].includes(s.state) || s.chat) throw "This place isn’t waiting for a chat.";
       if (!this.nodes.some((n) => n.pty === a.pty)) throw "This chat isn’t open yet.";
@@ -119,8 +123,9 @@ function start(tile: Tile, over: Partial<Tile> = PROMPT, screen = idle()): strin
 }
 const waiting = () => tiles().filter((t) => !t.ptyId);
 
+let handle: TeamRunHandle | null = null;
 function Host({ state }: { state: ConnectState }) {
-  useTeamRun("a", state, []);
+  handle = useTeamRun("a", state, []);
   return null;
 }
 function mount(extra: Record<string, unknown> = {}) {
@@ -236,7 +241,8 @@ describe("opening a team", () => {
     await pass();
     start(waiting()[0], PROMPT, idle({ readyBox: null, boxDrawn: false }));
     await pass(40_000);
-    expect(slot("w1").state).toBe("held");
+    // It asks nothing that Plyloft can see: that isn't said.
+    expect([slot("w1").state, slot("w1").why]).toEqual(["held", "unclear"]);
     start(waiting()[0]);
     await pass(8000);
     expect(slot("w2").state).toBe("on");
@@ -463,6 +469,29 @@ describe("a window loaded again", () => {
     expect(tiles()).toEqual([]);
     expect(r.tauri.callsOf("pty_kill")).toEqual([]);
   });
+
+  it("names a chat at work that no tile shows, and opens it again only on a press, after its old terminal ended", async () => {
+    room = new Room([place("w1", "worker", "Claude"), place("w2", "worker", "Claude")]);
+    Object.assign(room.slots[0], { state: "on", pty: "busy-pty", chat: "c", conversation: "conv-1", told: true });
+    Object.assign(room.slots[1], { state: "gone", why: "closed" });
+    const rows = [{ workspaceId: "a", id: "r1", kind: "claude", cwd: "/a", cliSessionId: "conv-1", startedAt: 1, title: "Work", titleSource: "cli", live: false, resumable: true }];
+    let end: () => void = () => {};
+    const r = mount({ pty_kill: () => new Promise<void>((done) => { end = done; }), terminal_resume_check: { kind: "ready" }, terminal_sessions_history_all: () => ({ sessions: rows, unreadable: [] }) });
+    await pass(4000);
+    expect(handle!.hidden).toEqual(["busy-pty"]);
+    const shown = withHidden(room.state(), handle!.hidden);
+    expect(runNeeds(shown.run!).map((n) => [n.slot, n.press.map((p) => p.do)])).toEqual([["w1", ["bring"]]]);
+    await act(async () => void handle!.act({ op: "bringBack", slot: "w1" }));
+    await pass(4000);
+    r.rerender(<Host state={room.state()} />);
+    await pass(4000);
+    expect(r.tauri.callsOf("pty_kill").map((c) => c.args.id)).toEqual(["busy-pty"]);
+    expect(tiles(), "not two of one conversation").toEqual([]);
+    end();
+    await pass(4000);
+    expect(tiles().length).toBe(1);
+    expect(handle!.hidden).toEqual([]);
+  });
 });
 
 describe("Resume", () => {
@@ -564,4 +593,49 @@ it("gives a terminal the id that was named once, and another when it starts agai
   expect(ptyIdFor(tile.id)).not.toBe("named");
   const again = useTiles.getState().restartTile(tile.id)!;
   expect(ptyIdFor(again)).not.toBe("named");
+});
+
+describe("a place that had a chat before", () => {
+  const rows = [{ workspaceId: "a", id: "r1", kind: "claude", cwd: "/p", cliSessionId: "conv-1", startedAt: 1, title: "Work", titleSource: "cli", account: null, live: false, resumable: true }];
+  it.each([["still running", false], ["closed (control)", true]])("after /clear, Resume reopens the saved conversation; old tile %s", async (_, close) => {
+    room = new Room([place("w1", "worker", "Claude")]);
+    const r = mount({ terminal_sessions_history_all: () => ({ sessions: rows, unreadable: [] }), terminal_resume_check: { kind: "ready" } });
+    await pass();
+    const old = waiting()[0];
+    start(old);
+    await pass(8000);
+    expect(slot("w1").state).toBe("on");
+    // left: Rust retired the peer, keeps the conversation, Resume -> toOpen
+    room.nodes = [];
+    if (close) act(() => useTiles.getState().removeTile(old.id));
+    Object.assign(slot("w1"), { state: "toOpen", why: null, chat: null, pty: null, conversation: "conv-1", told: true });
+    room.version++;
+    room.log = [];
+    r.rerender(<Host state={room.state()} />);
+    await pass(4000);
+    for (let i = 0; i < 60; i++) { const w = waiting()[0]; if (w) start(w); await pass(2000); }
+    expect(tiles().some((t) => t.args?.includes("conv-1"))).toBe(true);
+    expect(slot("w1").state).toBe("on");
+  });
+  it("Try again on a conversation slow to come back opens no second one", async () => {
+    room = new Room([{ ...place("w1", "worker", "Claude"), conversation: "conv-1", told: true }]);
+    const r = mount({ terminal_sessions_history_all: () => ({ sessions: rows, unreadable: [] }), terminal_resume_check: { kind: "ready" } });
+    await pass(100_000);
+    expect([slot("w1").state, slot("w1").why]).toEqual(["held", "failed"]);
+    room.control({ action: { op: "slotState", slot: "w1", state: "toOpen" } });
+    r.rerender(<Host state={room.state()} />);
+    await pass(6000);
+    expect(tiles().length).toBe(1);
+  });
+  it("Try again on a chat slow to start opens no second one", async () => {
+    room = new Room([place("w1", "worker", "Codex")]);
+    const r = mount();
+    await pass();
+    await pass(100_000);
+    expect([slot("w1").state, slot("w1").why]).toEqual(["held", "failed"]);
+    room.control({ action: { op: "slotState", slot: "w1", state: "toOpen" } });
+    r.rerender(<Host state={room.state()} />);
+    await pass(6000);
+    expect(tiles().length).toBe(1);
+  });
 });

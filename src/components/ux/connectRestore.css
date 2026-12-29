@@ -9,6 +9,10 @@
   overflow: auto;
   position: relative;
 }
+/* Above the terminals, whose grid has no space of its own at the top. */
+.tile-grid-wrap > .ux-connect-restore:not(:has(+ .ux-connect-restore)) {
+  margin-bottom: var(--space-sm);
+}
 .ux-connect-restore-head,
 .ux-connect-restore-actions {
   display: flex;

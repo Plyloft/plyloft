@@ -57,3 +57,9 @@ export function seenOf(tile: Pick<Tile, "status" | "pendingClose" | "startFailed
 
 export const slotIn = (state: ConnectState, run: string, slot: string): RunSlot | null =>
   state.run?.id === run ? state.run.slots.find((s) => s.slot === slot) ?? null : null;
+
+/** With the places whose terminal has no tile marked, for every list. */
+export function withHidden(state: ConnectState, hidden: readonly string[]): ConnectState {
+  if (!state.run || !hidden.length) return state;
+  return { ...state, run: { ...state.run, slots: state.run.slots.map((s) => (s.pty && hidden.includes(s.pty) ? { ...s, hidden: true } : s)) } };
+}
