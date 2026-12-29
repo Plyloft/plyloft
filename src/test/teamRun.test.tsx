@@ -241,7 +241,8 @@ describe("opening a team", () => {
     await pass();
     start(waiting()[0], PROMPT, idle({ readyBox: null, boxDrawn: false }));
     await pass(40_000);
-    expect(slot("w1").state).toBe("held");
+    // It asks nothing that Plyloft can see: that isn't said.
+    expect([slot("w1").state, slot("w1").why]).toEqual(["held", "unclear"]);
     start(waiting()[0]);
     await pass(8000);
     expect(slot("w2").state).toBe("on");

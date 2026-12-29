@@ -394,7 +394,7 @@ class Driver {
       const late = Date.now() - this.since.get(key)! >= FREE_MS;
       // The backend pauses the team at a usage limit, and sees an end.
       if (at.at === "limit" || at.at === "ended") return false;
-      const why: SlotWhy | null = at.at === "asks" ? at.why : at.at === "text" ? "text" : !late ? null : at.at === "working" ? "busy" : "question";
+      const why: SlotWhy | null = at.at === "asks" ? at.why : at.at === "text" ? "text" : !late ? null : at.at === "working" ? "busy" : "unclear";
       if (!why) return false;
       this.since.delete(key);
       return this.tell(slot, "held", why);

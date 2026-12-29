@@ -9,8 +9,9 @@ const CLAIM: Duration = Duration::from_secs(120);
 const SETTLED: i64 = 60_000;
 const TOPIC: &str = "The work of this team";
 /// What the window may say of a place.
-const FROM_WINDOW: [&str; 14] = [
-    "trust", "signIn", "permission", "question", "settingUp", "setupFailed", "noCopy", "disk", "trial", "text", "sentence", "busy", "failed", "skipped",
+const FROM_WINDOW: [&str; 15] = [
+    "trust", "signIn", "permission", "question", "settingUp", "setupFailed", "noCopy", "disk", "trial", "text", "sentence", "busy", "unclear", "failed",
+    "skipped",
 ];
 
 impl Room {

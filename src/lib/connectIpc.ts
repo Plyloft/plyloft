@@ -156,7 +156,7 @@ export type SlotState = "toOpen" | "opening" | "toMessage" | "messaging" | "on" 
 /** Why a place waits (`held`) or is empty (`gone`). `noAnswer`, `closed`,
  *  `ended` and `left` come from the backend. */
 export type SlotWhy = "trust" | "signIn" | "permission" | "question" | "settingUp" | "setupFailed" | "noCopy" | "disk" |
-  "trial" | "text" | "sentence" | "busy" | "failed" | "skipped" | "noAnswer" | "closed" | "ended" | "left";
+  "trial" | "text" | "sentence" | "busy" | "unclear" | "failed" | "skipped" | "noAnswer" | "closed" | "ended" | "left";
 /** The place of one chat in the team, also while no chat is in it. */
 export interface RunSlot {
   slot: string;

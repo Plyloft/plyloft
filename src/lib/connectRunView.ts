@@ -132,7 +132,7 @@ export function runNeeds(run: TeamRun): RunNeed[] {
       if (s.state === "gone" && s.why && LOST.includes(s.why) && !s.chat) row(key, s.slot, null, SLOT_WAITS[s.why], [{ do: "again", label: "Open again" }, ...skip]);
       if (s.state !== "held" || !s.why || BY_ITSELF.includes(s.why)) continue;
       if (IN_TERMINAL.includes(s.why)) row(key, s.slot, null, SLOT_WAITS[s.why], [OPEN], true);
-      else if (s.why === "text" || s.why === "sentence" || s.why === "noAnswer") row(key, s.slot, null, SLOT_WAITS[s.why], [OPEN, AGAIN]);
+      else if (s.why === "text" || s.why === "sentence" || s.why === "unclear" || s.why === "noAnswer") row(key, s.slot, null, SLOT_WAITS[s.why], [OPEN, AGAIN]);
       else if (s.why === "trial") row(key, s.slot, null, `${SLOT_WAITS.trial}. Press Stop, then allow it beside Resume team`, skip);
       else row(key, s.slot, null, SLOT_WAITS[s.why], [AGAIN, ...skip]);
     }
