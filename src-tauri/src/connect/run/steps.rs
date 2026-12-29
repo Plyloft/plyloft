@@ -365,21 +365,28 @@ impl Room {
         self.pause_run(why);
     }
 
-    fn look(run: &Run) -> Vec<Look> {
+    fn look(&self, run: &Run) -> Vec<Look> {
         let reviewed = run.slots.iter().any(|s| s.part == Part::Reviewer);
         let mut all = run.look.clone();
         for a in run.after.iter().filter(|a| a.stage == Stage::Done) {
             let mut say = |what: &str| {
                 all.push(Look { what: what.into(), task: Some(a.task.clone()), slot: Some(a.slot.clone()) })
             };
+            // Also where the work went to another branch or was taken back.
+            let nothing = a.commit.is_some() && a.commit == a.base;
+            if nothing {
+                say("noChange");
+            }
             match a.checks {
                 Some(Checks::Failed) => say("checksFailed"),
+                // The rest passed, and that isn't all of them.
+                Some(Checks::Passed) if !a.not_run.is_empty() => say("checksNotRun"),
                 Some(Checks::SharedFolder | Checks::NotAllowed | Checks::NoDisk | Checks::NotRun) => say("checksNotRun"),
                 Some(Checks::Passed | Checks::NoneSet) | None => {}
             }
             match a.review {
                 Some(Verdict::Changes) => say("findings"),
-                Some(Verdict::NotDone) if reviewed => say("notReviewed"),
+                Some(Verdict::NotDone) if reviewed && !nothing => say("notReviewed"),
                 _ => {}
             }
         }
@@ -424,7 +431,7 @@ impl Room {
             todo: todo.into_iter().collect(),
             after: run.after.clone(),
             ready,
-            look: Self::look(run),
+            look: self.look(run),
             finishing: if run.on { vec![] } else { chats.filter(|c| self.state_of(c, t) == ChatState::Working).collect() },
             spent: !run.on && run.spent(),
         })

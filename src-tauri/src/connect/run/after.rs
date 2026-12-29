@@ -344,7 +344,8 @@ impl Job {
             }
             return self.finish(Some(Checks::NotRun), Some(Verdict::NotDone), Some(&tree));
         }
-        if open == 0 && tree.is_sure() && !a.resumed && a.base.is_some() && tree.commit == a.base {
+        // After a round something had failed: taking the work back isn't done.
+        if a.round == 0 && open == 0 && tree.is_sure() && !a.resumed && a.base.is_some() && tree.commit == a.base {
             return self.finish(None, None, Some(&tree));
         }
         if open > 0 {

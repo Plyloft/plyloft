@@ -239,7 +239,7 @@ pub(crate) struct More {
 #[serde(rename_all = "camelCase")]
 pub(super) struct Look {
     /// blocked, declined, noAnswer, findings, checksFailed, checksNotRun,
-    /// notReviewed, chatEnded.
+    /// notReviewed, chatEnded, noChange.
     what: String,
     task: Option<String>,
     slot: Option<String>,

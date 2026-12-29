@@ -90,6 +90,7 @@ export const RUN_LOOK: Record<RunLook["what"], string> = {
   checksNotRun: "The checks weren’t run",
   notReviewed: "The changes weren’t reviewed",
   chatEnded: "A chat ended before its task was over",
+  noChange: "The task left no changes in its copy",
 };
 
 export const AFTER_CHECKS: Record<NonNullable<RunAfter["checks"]>, string> = {
@@ -106,6 +107,13 @@ export const AFTER_REVIEW: Record<NonNullable<RunAfter["review"]>, string> = {
   changes: "Review found something to fix",
   notDone: "Not reviewed",
 };
+/** The steps that weren't run are never named as passed or failed. */
+export function checksWords({ checks, notRun }: Pick<RunAfter, "checks" | "notRun">): string {
+  if (!checks) return "";
+  const names = notRun.join(", ");
+  if (!names) return AFTER_CHECKS[checks];
+  return checks === "passed" || checks === "failed" ? `${AFTER_CHECKS[checks]}, ${names} not run` : `${AFTER_CHECKS[checks]}: ${names}`;
+}
 /** `rounds`: the run's limit. */
 export function afterWords(after: RunAfter, rounds: number): string {
   switch (after.stage) {
@@ -115,9 +123,8 @@ export function afterWords(after: RunAfter, rounds: number): string {
     case "reviewing": return "In review";
     case "fixing": return `Fixing, round ${after.round} of ${rounds}`;
     case "done": {
-      const checks = after.checks && AFTER_CHECKS[after.checks];
-      const named = after.notRun.length ? `${checks}: ${after.notRun.join(", ")}` : checks;
-      return [named, after.review && AFTER_REVIEW[after.review]].filter(Boolean).join(" · ");
+      const none = after.commit != null && after.commit === after.base && "No changes in its copy";
+      return [none, checksWords(after), after.review && AFTER_REVIEW[after.review]].filter(Boolean).join(" · ");
     }
   }
 }
