@@ -51,6 +51,8 @@ export type ResumeOutcome =
       /** 1.186.0: nothing to try again: its folder, its conversation or its
        *  account is gone. */
       gone?: boolean;
+      /** 1.191.0: a program has it open now. One that is ending lets it go. */
+      busy?: boolean;
       /** 1.191.0: `start` said no. Nothing was opened. */
       stopped?: boolean;
     };
@@ -85,9 +87,9 @@ export async function resumeConversation(
   if (check.kind === "inTile") {
     const there = show(check.ptyId);
     if (there) return there;
-    return { kind: "failed", message: OPEN_ELSEWHERE };
+    return { kind: "failed", message: OPEN_ELSEWHERE, busy: true };
   }
-  if (check.kind === "elsewhere" && !how.anyway) return { kind: "failed", message: OPEN_ELSEWHERE, canOpenAnyway: true };
+  if (check.kind === "elsewhere" && !how.anyway) return { kind: "failed", message: OPEN_ELSEWHERE, canOpenAnyway: true, busy: true };
   if (check.kind === "folderGone") return { kind: "failed", message: FOLDER_GONE, folderGone: true, gone: true };
   if (check.kind === "conversationGone") return { kind: "failed", message: goneMessage(t.kind), gone: true };
   if (check.kind === "accountRemoved") return { kind: "failed", message: ACCOUNT_REMOVED, gone: true };

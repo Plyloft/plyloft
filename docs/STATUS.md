@@ -34,6 +34,7 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - **Versions.** Any later stable Claude Code 2 or Codex 0 can be tried, for that team only. **Also newer versions** covers one that updates itself meanwhile. A version tried is never taken for a proved one.
 - **Reports nobody read.** In a team they now survive a restart. **Pause all** also works when something in Connect changed a moment before; it was refused.
 - **After the window is loaded again.** A chat of the team that goes on without its terminal in view is named in **Team**, and **Open again** brings the same conversation back with its tasks. That ends the turn it is in. A chat that hadn't got its first message yet is opened anew by itself.
+- **A chat you reopened while Connect was off** can't join the team as it is. The team says so, and **Try again** closes it and opens the same conversation with Connect, only while it sits at an empty prompt.
 - **A file that can't be read.** If the team or the line of cards of last time can't be read, Plyloft says so once, in one line, and says where a damaged file is kept.
 - **Codex on Windows: which messages.** The ones Plyloft types there: Connect's, a card's messages to its Builder, and Compare's **Send**. A last drawing that came a moment before Plyloft heard its text was written was taken for an old one. It now counts, but only when Codex's box shows all of the text. The other checks are the same: no Enter when something is asked, when somebody typed there, or when the box changed.
 

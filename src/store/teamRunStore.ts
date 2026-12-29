@@ -59,6 +59,9 @@ const END_MS = 10_000;
 const DISK_MS = 30_000;
 
 const NOT_THERE = "Its conversation isn’t in this project’s record any more.";
+const ELSEWHERE = "Its conversation looks open somewhere else on this computer. Close it there first";
+const NO_TOOLS = "Its chat is open without Connect. Try again closes it and opens the same conversation with Connect";
+const NO_TOOLS_BUSY = "Its chat is open without Connect, and is busy. Try again when it has finished";
 const NO_START = "Its program can’t start on this computer now.";
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
@@ -81,6 +84,8 @@ class Driver {
   private ending = new Set<string>();
   /** By place: when its old terminal was ended here. */
   private endedAt = new Map<string, number>();
+  /** By place: the tile of a chat without Connect the person was told of. */
+  private toldOf = new Map<string, string>();
   /** The tile of a place that no chat has joined yet. */
   private tileBy = new Map<string, string>();
   private since = new Map<string, number>();
@@ -321,13 +326,49 @@ class Driver {
     let out = await again();
     // The one that has it open may be the program Plyloft just ended there.
     const until = (this.endedAt.get(slot) ?? 0) + END_MS;
-    while (out.kind === "failed" && out.canOpenAnyway && Date.now() < until && this.run(id)) {
+    while (out.kind === "failed" && out.busy && Date.now() < until && this.run(id)) {
       await sleep(LOOK_MS);
       out = await again();
+    }
+    if (out.kind === "failed" && out.busy) return this.hold(slot, "failed", told, ELSEWHERE);
+    if (out.kind === "shown" && (await this.lacksTools(out.tileId))) {
+      const why = await this.closeWithoutTools(slot, out.tileId);
+      return why ? this.hold(slot, "failed", told, why) : this.reopen(id, todo, told, name);
     }
     if (out.kind === "failed") return out.stopped ? null : this.hold(slot, out.folderGone && todo.place === "copies" ? "noCopy" : "failed", told, out.message);
     this.tileBy.set(slot, out.tileId);
     return allTiles().find((t) => t.id === out.tileId) ?? null;
+  }
+
+  /** The person opened it while Connect was off: it can't join a team. */
+  private async lacksTools(tileId: string): Promise<boolean> {
+    for (let waited = 0; waited < OPEN_MS; waited += LOOK_MS) {
+      const tile = allTiles().find((t) => t.id === tileId);
+      if (!tile || seen(tile).at === "ended") return false;
+      if (tile.ptyId && seen(tile).at !== "starting") {
+        await this.view();
+        const node = this.latest?.nodes.find((n) => n.pty === tile.ptyId);
+        return !!node && !node.capable && !node.trialAvailable;
+      }
+      await sleep(LOOK_MS);
+    }
+    return false;
+  }
+
+  /** Null: it was closed. Only at the press that follows the words saying so,
+   *  and only at a prompt with nothing in it. */
+  private async closeWithoutTools(slot: string, tileId: string): Promise<string | null> {
+    const tile = allTiles().find((t) => t.id === tileId);
+    if (this.toldOf.get(slot) !== tileId) {
+      this.toldOf.set(slot, tileId);
+      return NO_TOOLS;
+    }
+    if (!tile || seen(tile).at !== "prompt") return NO_TOOLS_BUSY;
+    this.toldOf.delete(slot);
+    await useTiles.getState().closeTile(tileId);
+    for (let waited = 0; waited < END_MS && allTiles().some((t) => t.id === tileId); waited += LOOK_MS) await sleep(LOOK_MS);
+    this.endedAt.set(slot, Date.now());
+    return allTiles().some((t) => t.id === tileId) ? NO_TOOLS_BUSY : null;
   }
 
   /** Its copy, ready to work in: the one it has, the one a window loaded
