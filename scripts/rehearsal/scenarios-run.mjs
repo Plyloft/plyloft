@@ -220,7 +220,7 @@ const clocks = ([name, every, how, whole]) => ({
         ui.say(`Printing without a pause for 90 s: ${went ? `woken after ${Math.round((wakesOf(ui, lead.pid)[0].at - flood) / 1000)} s` : "not woken"}.`);
         await openConnect(ui);
         await ui.shot("stampa-senza-pausa");
-        ui.say(`The page says: ${(await rowOf(ui, "run-state=")) ?? "nothing"}.`);
+        ui.say(`The page says: ${(await ui.tree()).split("\n").filter((l) => /run-state=|status "|can’t tell/.test(l)).map((l) => l.trim()).join(" / ")}.`);
       }
       ui.forget("print-ms");
       const quiet = Date.now();
