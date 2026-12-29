@@ -1,0 +1,14 @@
+• I’ll receive the message and verify the sender before accepting any work.
+    ▸ 5 tool calls · Called ply_connect.report
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+
+
+
+› Ask Codex to do anything
+
+  GPT-6.3 Astra low · ~/plyloft-walk-connect/.plyloft-worktrees/copy-df1b795f · I allow this chat to take tasks from
+  my orchestrator in Ply…
+  ← for agents · ? for shortcuts

@@ -1770,3 +1770,46 @@ fn a_turn_cut_by_a_quit_is_over_for_the_program_opened_after_it() {
     l.spawned_ms = Some(ms("2026-12-29T16:56:00Z"));
     assert_eq!(at(&l).0, TurnState::Open);
 }
+
+// 1.191.0 (walk with the real CLI): the same with Codex 0.180.0. A quit leaves
+// `task_started` and what followed, never an end, and opening the conversation
+// again writes nothing: the turn stayed open for good, over a box that was free.
+#[test]
+fn a_codex_turn_cut_by_a_quit_is_over_for_the_program_opened_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("rollout.jsonl");
+    let mut l = live(SessionKind::Codex, Some("c1"), None);
+    l.file = Some(file.clone());
+    let call = |kind: &str| json!({"type":"response_item","payload":{"type":kind,"call_id":"x"}});
+    let note = |kind: &str| json!({"type":"event_msg","payload":{"type":kind}});
+    let mut t = vec![started("t1"), complete("t1", Some("First."))];
+    let cut = vec![started("t2"), call("custom_tool_call"), call("custom_tool_call_output"), note("token_count"), call("custom_tool_call"), note("token_usage_record")];
+    t.extend(stamped(cut, "2026-12-29T22:54:0"));
+    let read = |l: &LiveConversation, t: &[Value]| {
+        std::fs::write(&file, codex_lines(t)).unwrap();
+        let got = tile_answer(Some(l.clone()));
+        (got.turn, got.answer, got.from_earlier_turn)
+    };
+    let first = || Some("First.".to_string());
+    // The same program, or nobody knows since when: a long silence is work.
+    assert_eq!(read(&l, &t), (TurnState::Open, first(), false));
+    l.spawned_ms = Some(ms("2026-12-29T22:40:00Z"));
+    assert_eq!(read(&l, &t), (TurnState::Open, first(), false));
+    l.spawned_ms = Some(ms("2026-12-29T22:54:57Z"));
+    assert_eq!(read(&l, &t), (TurnState::Done, first(), true));
+    // A longer turn than the tail read: its start isn't there.
+    let tail = codex_lines(&t[3..]);
+    assert_eq!(codex_tail(tail.as_bytes(), false).turn, TurnState::Open);
+    assert_eq!(codex_tail(tail.as_bytes(), false).last_work_ms, codex_tail(codex_lines(&t).as_bytes(), true).last_work_ms);
+    // What only notes something is no work; a turn that goes on elsewhere is.
+    let after = |more: Value| [t.clone(), stamped(vec![more], "2026-12-29T22:55:0")].concat();
+    assert_eq!(read(&l, &after(note("thread_name_updated"))).0, TurnState::Done);
+    assert_eq!(read(&l, &after(call("custom_tool_call_output"))).0, TurnState::Open);
+    assert_eq!(read(&l, &after(started("t3"))).0, TurnState::Open);
+    // What a card's Builder goes by, its box alone: this screen's is free.
+    let screen: Vec<String> = include_str!("../../src/test/fixtures/codex-cut-by-a-quit.txt").lines().map(str::to_string).collect();
+    assert!(crate::typed_box::takes_text("codex", &screen, false));
+    // No time to compare: it may be work.
+    let undated: Vec<Value> = t.iter().map(|e| { let mut e = e.clone(); e.as_object_mut().unwrap().remove("timestamp"); e }).collect();
+    assert_eq!(read(&l, &undated).0, TurnState::Open);
+}

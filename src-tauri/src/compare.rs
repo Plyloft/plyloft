@@ -187,8 +187,9 @@ pub(crate) struct Parsed {
     pub earlier: bool,
     /// Claude: the time stamped on the tail's last timestamped entry.
     pub last_entry_ms: Option<i64>,
-    /// Claude: the time of the last thing sent by the member or said by the
-    /// AI. A CLI that opens a cut conversation writes notes of its own after.
+    /// The time of the last thing sent by the member or said by the AI, its
+    /// tools' calls included. A CLI that opens a cut conversation writes notes
+    /// of its own after.
     pub last_work_ms: Option<i64>,
     /// Claude, an open turn: whether it is a planning turn (its prompt was
     /// sent in plan mode, or it called ExitPlanMode); `None` when its prompt
@@ -278,7 +279,9 @@ pub(crate) fn tile_answer(live: Option<LiveConversation>) -> CompareAnswer {
     // The program that had this turn ended in the middle of it: nothing of it
     // is from after this one started.
     let before = |at: Option<i64>| at.zip(live.spawned_ms).is_some_and(|(at, spawned)| at < spawned);
-    if vendor == Vendor::Claude && parsed.turn == TurnState::Open && before(parsed.last_work_ms) {
+    // Codex 0.180.0 too: it draws "Conversation interrupted" and its free box,
+    // and writes nothing until it is sent something.
+    if parsed.turn == TurnState::Open && before(parsed.last_work_ms) {
         parsed.turn = TurnState::Done;
         parsed.earlier = parsed.found.as_ref().is_some_and(|f| match (f.at_ms, parsed.prompt_ms) {
             (Some(at), Some(prompt)) => at < prompt,
@@ -1046,6 +1049,7 @@ pub(crate) fn codex_tail(bytes: &[u8], whole: bool) -> Parsed {
     let mut records = false;
     // S1: whether the newest ended turn ended with an answer of its own.
     let mut last_end_answered = true;
+    let mut last_work_ms = None;
     let mut in_turn: Option<(String, Option<i64>)> = None;
     let mut answer: Option<(String, Option<i64>)> = None;
     // 1.179.0: the member's messages of the turn under way, and of `answer`'s.
@@ -1060,6 +1064,10 @@ pub(crate) fn codex_tail(bytes: &[u8], whole: bool) -> Parsed {
         let Some(payload) = entry.get("payload") else { continue };
         records = true;
         let kind = payload.get("type").and_then(Value::as_str);
+        // One without a time counts as now: no time is known then.
+        if matches!((entry.get("type").and_then(Value::as_str), kind), (Some("response_item"), _) | (Some("event_msg"), Some("task_started" | "user_message"))) {
+            last_work_ms = line_ms(&entry);
+        }
         match (entry.get("type").and_then(Value::as_str), kind) {
             (Some("event_msg"), Some("task_started")) => {
                 open = true;
@@ -1128,7 +1136,7 @@ pub(crate) fn codex_tail(bytes: &[u8], whole: bool) -> Parsed {
     });
     let earlier = turn == TurnState::Done && found.is_some() && !last_end_answered;
     let asks = if found.is_some() { answer_asks } else { None };
-    Parsed { turn, found, earlier, last_entry_ms: None, last_work_ms: None, planning: None, prompt_ms: None, plan_waits: false, plan_answered: false, plan_refused_ms: None, plan_unread: false, asks, newest_asks: None }
+    Parsed { turn, found, earlier, last_entry_ms: None, last_work_ms, planning: None, prompt_ms: None, plan_waits: false, plan_answered: false, plan_refused_ms: None, plan_unread: false, asks, newest_asks: None }
 }
 
 /// 1.188.0 (search in past chats): the words the member typed in a refusal

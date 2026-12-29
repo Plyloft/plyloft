@@ -134,8 +134,9 @@ export const STALE_OPEN_QUIET_MS = 5_000;
  * (`turnOverOnScreen`, `tileScreen.claudeTurnOver`: the box and its footer
  * drawn, a turn's end — `· done`, `⎿ Interrupted`, the error — the last row
  * above it, no running sign anywhere), nothing asks, and nothing on screen
- * says it works. Never Codex: its rollout always closes a turn
- * (`task_complete`, `turn_aborted`), and its screen can't prove it idle (a
+ * says it works. Never Codex: its rollout closes a turn (`task_complete`,
+ * `turn_aborted`) unless Codex itself was ended in it, which the backend
+ * knows (`compare.rs::tile_answer`), and its screen can't prove it idle (a
  * long silent patch hides its status row) — review B1.
  */
 export function claudeTurnEnded(f: TileFacts): boolean {
