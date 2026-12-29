@@ -14,7 +14,7 @@ import { useWaking } from "../components/connect/Waking";
 import { useDoctor } from "../store/doctorStore";
 import { resetReopenAllForTests, takeTurn, useReopenAll } from "../store/reopenAll";
 import { resetReopenForTests } from "../store/reopenStore";
-import { resetTeamRunForTests, useTeamRun, type TeamRunHandle } from "../store/teamRunStore";
+import { resetTeamRunForTests, teamOpened, useTeamRun, type TeamRunHandle } from "../store/teamRunStore";
 import { ptyIdFor, useTiles, type Tile } from "../store/tileStore";
 import { useWorkspaces } from "../store/workspaceStore";
 import { boardWorkspace } from "./boardFixtures";
@@ -174,6 +174,9 @@ describe("opening a team", () => {
     expect(tiles().length).toBe(1);
     // Named to the backend before its terminal is there.
     expect(slot("lead").pty).toBe(ptyIdFor(tiles()[0].id));
+    // Known as the team's from its first moment: it takes nobody off their page.
+    expect(teamOpened("a", tiles()[0])).toBe(true);
+    expect(teamOpened("a", { ptyId: "pty-of-the-person" })).toBe(false);
     await pass(20_000);
     expect(tiles().length).toBe(1);
     for (let n = 0; n < 3; n++) {

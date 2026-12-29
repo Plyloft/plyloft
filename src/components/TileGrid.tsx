@@ -49,6 +49,7 @@ import { listenForFolderChanges } from "../store/folderChanges";
 import { pushToast } from "../store/toastStore";
 import { COPIES_TITLE, NEW_COPY_MENU, NEW_COPY_MENU_HINT } from "../lib/copyWords";
 import { listenForCopies, useCopies, useWorkspaceCopies } from "../store/copiesStore";
+import { teamOpened } from "../store/teamRunStore";
 import { weeklyHint } from "../lib/claudeWeeklyUsage";
 import { useClaudeAccountRows, useWeeklyUsage } from "../store/claudeAccountsStore";
 import { newSessionChoices } from "../lib/claudeAccountNames";
@@ -232,8 +233,10 @@ export function TileGrid({ env, workspace }: Props) {
     const now = new Set(tileIds ? tileIds.split("\u0000") : []);
     const before = seenTiles.current;
     seenTiles.current = now;
-    if (before && [...now].some((id) => !before.has(id))) { setView("tiles"); backToGrid(); }
-  }, [tileIds, backToGrid]);
+    const added = useTiles.getState().byWorkspace[ws.id]?.tiles.filter((t) => before && !before.has(t.id)) ?? [];
+    // One the team opened leaves the person where they are.
+    if (added.some((t) => !teamOpened(ws.id, t))) { setView("tiles"); backToGrid(); }
+  }, [tileIds, backToGrid, ws.id]);
   useEffect(() => {
     function onShown(e: Event) {
       const id = (e as CustomEvent<string>).detail;

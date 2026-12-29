@@ -945,7 +945,8 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
         )}
       </div>
     ) : null;
-  const again = run?.state === "paused" && run.why === "quit" ? run : null;
+  // Also one the person had stopped before they quit: nothing else names it.
+  const again = run?.state === "paused" && (run.why === "quit" || !run.slots.some((s) => s.chat || s.pty)) ? run : null;
   return {
     button,
     enabled,

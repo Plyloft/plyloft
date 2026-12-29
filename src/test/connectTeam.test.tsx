@@ -466,6 +466,17 @@ describe("in Terminals", () => {
     await waitFor(() => expect(r.sent).toContainEqual({ op: "resumeRun" }));
   });
 
+  it("names a team the person had stopped before they quit, not one stopped just now", async () => {
+    const mounted = (chat: string | null) => mount({ ...room({ run: run({ state: "paused", why: "person", slots: [{ slot: "lead", part: "lead", provider: "Claude", role: "", state: chat ? "on" : "gone", why: chat ? null : "closed", pty: null, chat, copyId: null, byLead: false }] }) }), enabled: false, version: 0, nodes: [] });
+    const r = mounted("a");
+    r.tauri.allowUnhandled();
+    await waitFor(() => expect(r.sent).toBeDefined());
+    expect(screen.queryByRole("region", { name: "Your team from last time" })).toBeNull();
+    r.unmount();
+    mounted(null).tauri.allowUnhandled();
+    expect(await screen.findByRole("region", { name: "Your team from last time" })).toBeTruthy();
+  });
+
   it("stops a team, and can pause everything, while another change still runs", async () => {
     const r = mount(room({ nodes: [peer("a", { orchestrator: true })], run: run() }), "enable");
     r.tauri.allowUnhandled();
