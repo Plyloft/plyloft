@@ -19,6 +19,7 @@ mod evidence;
 pub(crate) mod facts;
 pub(crate) mod proposals;
 mod restore;
+pub(crate) mod run;
 mod standby;
 mod team;
 mod topology;
@@ -127,6 +128,11 @@ pub(crate) struct Room {
     left: HashSet<String>,
     #[serde(skip)]
     states: HashMap<String, (ChatState, i64)>,
+    // What the person let this team do by itself (`run`).
+    #[serde(rename = "run")]
+    run_view: Option<run::View>,
+    #[serde(rename = "cardRun")]
+    card_run: Option<run::cards::CardRun>,
     proposals: Vec<proposals::Proposal>,
     lost: Vec<proposals::Lost>,
     // When each chat proposed, for the hourly limit.
@@ -390,6 +396,61 @@ pub(crate) enum Action {
     StopWaking {
         id: String,
     },
+    /// The person's consent to a run, whole. Turns Connect on.
+    StartRun {
+        consent: run::Consent,
+    },
+    /// The window does the step listed for this slot. Granted once.
+    ClaimSlot {
+        slot: String,
+    },
+    /// The chat of this slot is open. `copy`: the copy it works in.
+    JoinRun {
+        slot: String,
+        pty: String,
+        #[serde(default)]
+        copy: Option<String>,
+    },
+    /// What the window saw: `opening` with the terminal's name before it is
+    /// started, `on` once the message went, `held` with why, back to `toOpen`
+    /// or `toMessage` when nothing was opened or typed, or `gone` when the
+    /// person goes on without it.
+    SlotState {
+        slot: String,
+        state: run::SlotState,
+        #[serde(default)]
+        why: Option<String>,
+        #[serde(default)]
+        pty: Option<String>,
+        #[serde(default)]
+        copy: Option<String>,
+    },
+    /// The person's answer when a task changed the project's checks.
+    ChecksOk {
+        task: String,
+        ok: bool,
+    },
+    PauseRun,
+    ResumeRun {
+        #[serde(default)]
+        more: Option<run::More>,
+    },
+    EndRun,
+    StartCards {
+        consent: run::cards::CardConsent,
+    },
+    CardStep {
+        id: String,
+        step: run::cards::CardStep,
+    },
+    PauseCards {
+        why: String,
+    },
+    ResumeCards {
+        #[serde(default)]
+        hours: Option<u8>,
+    },
+    EndCards,
     Orchestrate {
         id: String,
         topic: String,
@@ -934,6 +995,19 @@ impl Room {
             }
             Action::AllowWaking { id, wakes, hours } => self.allow_waking(&id, wakes, hours)?,
             Action::StopWaking { id } => self.stop_waking(&id, "person"),
+            Action::StartRun { consent } => self.start_run(consent)?,
+            Action::ClaimSlot { slot } => self.claim_slot(&slot)?,
+            Action::JoinRun { slot, pty, copy } => self.join_run(&slot, &pty, copy)?,
+            Action::SlotState { slot, state, why, pty, copy } => self.set_slot(&slot, state, why, pty, copy)?,
+            Action::ChecksOk { task, ok } => self.set_checks_ok(&task, ok)?,
+            Action::PauseRun => self.pause_run("person"),
+            Action::ResumeRun { more } => self.resume_run(more)?,
+            Action::EndRun => self.end_run(),
+            Action::StartCards { consent } => self.start_cards(consent)?,
+            Action::CardStep { id, step } => self.step_card(&id, step)?,
+            Action::PauseCards { why } => self.pause_cards(&why),
+            Action::ResumeCards { hours } => self.resume_cards(hours)?,
+            Action::EndCards => self.end_cards(),
             Action::Orchestrate { id, topic, links } => self.orchestrate(&id, &topic, links)?,
             Action::StopOrchestrating { id } => self.stop_orchestrating(&id)?,
             Action::States { states } => {

@@ -1363,6 +1363,7 @@ pub fn run() {
             // reader derives an account's folder as its commands made it.
             ai_accounts::init(&config_dir);
             // Which chats Connect had linked, offered again, never applied.
+            connect::run::follow(app.handle());
             app.state::<pty::PtyRegistry>().connect.open_teams(&config_dir);
             // Claude's own questions in the Inbox, only while the setting is on.
             {
@@ -2349,6 +2350,7 @@ pub fn run() {
             inbox_questions::inbox_questions_without_effect,
             connect::facts::connect_team_facts,
             connect::names::connect_team_titles,
+            connect::run::connect_run_disk,
             connect::waking::connect_wake_next,
             connect::waking::connect_wake,
             connect::waking::connect_wake_enter,

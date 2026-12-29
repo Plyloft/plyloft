@@ -143,7 +143,132 @@ export interface TeamOffer {
   proposers?: Record<string, number>;
 }
 
+export type Provider = "Claude" | "Codex";
+export type RunPart = "lead" | "worker" | "reviewer";
+/** The orchestrator is always in the project folder. */
+export type RunPlace = "copies" | "project";
+export interface RunLimits { extra: number; wakes: number; hours: number; rounds: number }
+/** `newer`: later versions too, while the team lasts. */
+export type RunTrials = Partial<Record<Provider, { version: string | null; newer: boolean }>>;
+/** `opening` and `messaging`: a window claimed that step. `held`: the person
+ *  has to do something there first, `why` says what. */
+export type SlotState = "toOpen" | "opening" | "toMessage" | "messaging" | "on" | "held" | "gone";
+/** Why a place waits (`held`) or is empty (`gone`). `noAnswer`, `closed`,
+ *  `ended` and `left` come from the backend. */
+export type SlotWhy = "trust" | "signIn" | "permission" | "question" | "settingUp" | "setupFailed" | "noCopy" | "disk" |
+  "trial" | "text" | "sentence" | "failed" | "skipped" | "noAnswer" | "closed" | "ended" | "left";
+/** The place of one chat in the team, also while no chat is in it. */
+export interface RunSlot {
+  slot: string;
+  provider: Provider;
+  part: RunPart;
+  /** The orchestrator's own words, untrusted. Shown, never typed. */
+  role: string | null;
+  byLead: boolean;
+  copyId: string | null;
+  place: RunPlace;
+  state: SlotState;
+  why: SlotWhy | null;
+  /** Its terminal, also before the chat is in `nodes`. */
+  pty: string | null;
+  /** The chat in it, as in `nodes`. */
+  chat: string | null;
+}
+/** The one step the window may claim now. */
+export interface RunTodo {
+  slot: string;
+  /** `message`: the role message, the first time. `resume`: the other one. */
+  do: "open" | "reopen" | "message" | "resume";
+  provider: Provider;
+  part: RunPart;
+  place: RunPlace;
+  copyId: string | null;
+  /** For `message` and `resume`. */
+  pty: string | null;
+  /** For `reopen`: the conversation in Terminals' own record. */
+  conversation: string | null;
+}
+/** What Plyloft does with one task, before the orchestrator hears of it. */
+export interface RunAfter {
+  task: string;
+  slot: string;
+  /** Fix rounds used. */
+  round: number;
+  /** `asksChecks`: the task changed the checks, `checksOk` answers. */
+  stage: "working" | "reported" | "asksChecks" | "checking" | "reviewing" | "fixing" | "done";
+  /** The fix or the review it waits for. */
+  now: string | null;
+  base: string | null;
+  commit: string | null;
+  checks: "passed" | "failed" | "sharedFolder" | "notAllowed" | "noneSet" | "noDisk" | "notRun" | null;
+  /** Names of the steps that weren't run. */
+  notRun: string[];
+  checksOk: boolean | null;
+  review: "approve" | "changes" | "notDone" | null;
+  resumed: boolean;
+  told: boolean;
+}
+export type RunWhy = "person" | "time" | "used" | "usageLimit" | "failures" | "pausedAll" | "lead" | "quit";
+export interface RunLook {
+  what: "blocked" | "declined" | "noAnswer" | "findings" | "checksFailed" | "checksNotRun" | "notReviewed" | "chatEnded";
+  task: string | null;
+  slot: string | null;
+}
+/** One consent of the person for a team that works to the end. */
+export interface TeamRun {
+  id: string;
+  state: "on" | "paused";
+  why: RunWhy | null;
+  goal: string;
+  startedAt: number;
+  until: number | null;
+  limits: RunLimits;
+  used: { extra: number; wakes: number; ms: number };
+  place: RunPlace;
+  checks: boolean;
+  trials: RunTrials;
+  slots: RunSlot[];
+  /** At most one. */
+  todo: RunTodo[];
+  after: RunAfter[];
+  /** Over. With nothing in `look`: "Ready for you". */
+  ready: boolean;
+  look: RunLook[];
+  /** Chats still in a turn while it is paused. */
+  finishing: string[];
+  /** Paused with no wake or no time left: Resume needs `more`. */
+  spent: boolean;
+}
+/** What the person's sheet says, whole. */
+export interface RunConsent {
+  goal: string;
+  lead: Provider;
+  workers: { claude: number; codex: number };
+  reviewer: Provider | null;
+  place: RunPlace;
+  limits: RunLimits;
+  checks: boolean;
+  trials?: RunTrials;
+}
+export type CardStep = "waiting" | "starting" | "working" | "ready" | "needsYou" | "merged";
+/** Cards the person read and ticked, started a few at a time. */
+export interface CardRun {
+  proposal: string;
+  /** In the order to start them. */
+  cards: { id: string; step: CardStep }[];
+  atOnce: number;
+  afterMerge: boolean;
+  hours: number;
+  /** Time used, up to the last pause. */
+  ms: number;
+  until: number | null;
+  /** Null: it is on. `team`: the team was stopped. */
+  why: "person" | "time" | "refused" | "asked" | "team" | "quit" | null;
+}
+
 export interface ConnectState {
+  run?: TeamRun | null;
+  cardRun?: CardRun | null;
   team?: TeamOffer | null;
   restores?: RestoreOffer[];
   trials?: Record<string, string>;
@@ -231,7 +356,27 @@ export type ProposalOutcome = { created: string[]; failed: { id: string; reason:
 
 export type StateBeat = { op: "states"; states: Record<string, ChatState> };
 
+/** None of these needs the version: each says whole what it changes. */
+export type RunAction =
+  | { op: "startRun"; consent: RunConsent }
+  /** Refused when another window already does it. */
+  | { op: "claimSlot"; slot: string }
+  | { op: "joinRun"; slot: string; pty: string; copy?: string | null }
+  /** `opening` with `pty` before the terminal is started, and again now and
+   *  then: a claim nobody speaks of for two minutes is given back. */
+  | { op: "slotState"; slot: string; state: SlotState; why?: SlotWhy | null; pty?: string | null; copy?: string | null }
+  | { op: "checksOk"; task: string; ok: boolean }
+  | { op: "pauseRun" | "endRun" | "endCards" }
+  /** `more` is added. The sum stays within 40 wakes and 12 hours. */
+  | { op: "resumeRun"; more?: { wakes: number; hours: number } | null }
+  | { op: "startCards"; consent: { proposal: string; ids: string[]; atOnce: number; afterMerge: boolean; hours: number } }
+  /** `starting` is refused when it was already taken. */
+  | { op: "cardStep"; id: string; step: CardStep }
+  | { op: "pauseCards"; why: NonNullable<CardRun["why"]> }
+  | { op: "resumeCards"; hours?: number | null };
+
 export type ConnectAction =
+  | RunAction
   | { op: "view" }
   | { op: "names"; names: Record<string, string | null> }
   | { op: "role"; id: string; role: string | null }
@@ -283,6 +428,9 @@ export function connectControl(workspaceId: string, action: ConnectAction | Stat
 /** By `key`, for the chats of the offer the person gave no name. */
 export const connectTeamTitles = (workspaceId: string) => invoke<Record<string, string>>("connect_team_titles", { workspaceId });
 export const connectTeamFacts = (workspaceId: string) => invoke<TeamFacts>("connect_team_facts", { workspaceId });
+
+/** Whether another copy fits on the disk. `free`: null when not known. */
+export const connectRunDisk = (folder: string) => invoke<{ enough: boolean; free: number | null }>("connect_run_disk", { folder });
 
 /** The person's press. */
 export const connectCardsCreate = (workspaceId: string, proposal: string, cards: ProposedCard[], board: ProposalBoard) =>

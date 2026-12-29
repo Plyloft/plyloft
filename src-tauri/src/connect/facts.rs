@@ -54,6 +54,17 @@ pub(super) struct Start {
     read: Instant,
 }
 
+impl Start {
+    /// The commit the folder was at. None: not known.
+    #[allow(dead_code)] // `run` keeps it as a task's base.
+    pub(super) fn commit(&self) -> Option<String> {
+        match &self.reading {
+            Reading::Git(tree) => tree.commit.clone(),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum Change {

@@ -25,6 +25,7 @@ import { WINDOWS_BY_HAND, WINDOWS_NO_NOTICES, windowsTrial } from "../../lib/con
 import { reported, unreadReports, useConnectReports } from "../../store/connectReports";
 import { FocusMessages } from "./StartTeam";
 import { ProposalSheet } from "./Proposal";
+import { CardRunRow } from "./CardRunRow";
 import { ConnectPanel } from "./Panel";
 import { CBtn } from "../ux";
 import { Icon } from "../ux/Icon";
@@ -714,6 +715,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
         <ConnectRestore ws={ws} state={state} tiles={tiles} nodes={nodes} act={act} busy={busy} />
         {enabled && <LostProposals state={state} nameOf={lostName} act={act} busy={busy} />}
         <WorkTrouble state={state} act={act} busy={busy} />
+        <CardRunRow ws={ws} state={state} act={act} busy={busy} />
         <TeamRestore ws={ws} state={state} nodes={nodes} act={act} busy={busy} />
         {enabled && !state.paused && <Earlier state={state} nodes={nodes} act={act} busy={busy} onReview={onReview} />}
         </div>
