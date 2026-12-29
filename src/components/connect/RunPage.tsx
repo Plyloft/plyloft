@@ -21,7 +21,7 @@ export function RunPage(props: Omit<TeamProps, "act" | "ws"> & {
   const { ws, run, state, nodes, act: send, onEnd, onOpenCopies, onFocus, onSlot } = props;
   const { waiting, refused, allowing, setAllowing } = useTeamWaiting({ ...props, act: undefined });
   const resume = useResume(run, send);
-  const now = { asks: nodes, items: state.items, before: state.before };
+  const now = { asks: nodes, items: state.items, before: state.before, held: props.wakeHeld };
   const line = runLine(run, now);
   const copies = useWorkspaceCopies(ws);
   const over = run.state === "on" && run.ready;

@@ -16,7 +16,7 @@ import { useCopies } from "../store/copiesStore";
 import { useUi } from "../store/uiStore";
 import type { CopyView } from "../lib/copies";
 import { act, renderHook } from "@testing-library/react";
-import { STILL, STILL_MS, useStill } from "../lib/connectStill";
+import { NO_PLAN, NO_PLAN_MS, STILL, STILL_MS, useStill } from "../lib/connectStill";
 import type { WakeHeld } from "../components/connect/Waking";
 import { renderUi, screen, waitFor, within } from "./render";
 
@@ -288,6 +288,34 @@ describe("the first view of a team", () => {
     renderUi(<RunPage ws="w" run={s.run!} now={5} state={s} nodes={[node("lead", "Lead"), node("a", "Search")]} wakeHeld={[{ lead: "lead", to: "a", why: "still", words: STILL }]}
       act={async () => true} onEnd={() => {}} onOpenCopies={() => {}} onFocus={() => {}} onOpen={() => {}} />, { fixtures: { copy_list: [], connect_run_tools: OK } });
     expect(within(screen.getByRole("region", { name: "Waits for you" })).getByText(STILL)).toBeTruthy();
+  });
+  it("names the chat that plans when it ends its turn and gives no task, and doesn't call that planning", () => {
+    const state = (over: Partial<ConnectState> = {}): ConnectState => ({ enabled: true, paused: false, version: 1, nodes: [], edges: [], items: [], run: run(), ...over });
+    const named = (s: ConnectState, chat: string) => {
+      vi.useFakeTimers();
+      try {
+        const { result, rerender } = renderHook(() => useStill(NONE, s, [{ id: "lead", chat }, { id: "a", chat: "yourTurn" }]));
+        vi.advanceTimersByTime(NO_PLAN_MS - 1);
+        rerender();
+        expect(result.current).toEqual([]);
+        vi.advanceTimersByTime(1);
+        rerender();
+        return result.current.map((h) => [h.to, h.words]);
+      } finally {
+        vi.useRealTimers();
+      }
+    };
+    expect(named(state(), "yourTurn")).toEqual([["lead", NO_PLAN]]);
+    expect(named(state(), "working")).toEqual([]);
+    expect(named(state({ items: [task("t1", "sent")] }), "yourTurn")).toEqual([]);
+    expect(named(state({ run: run({ ready: true }) }), "yourTurn")).toEqual([]);
+    expect(named(state({ run: run({ slots: [slot("lead", { part: "lead", state: "toMessage" }), slot("a")] }) }), "yourTurn")).toEqual([]);
+    const s = state();
+    renderUi(<RunPage ws="w" run={s.run!} now={5} state={s} nodes={[node("lead", "Lead"), node("a", "Search")]} wakeHeld={[{ lead: "lead", to: "lead", why: "still", words: NO_PLAN }]}
+      act={async () => true} onEnd={() => {}} onOpenCopies={() => {}} onFocus={() => {}} onOpen={() => {}} />, { fixtures: { copy_list: [], connect_run_tools: OK } });
+    expect(within(screen.getByRole("region", { name: "Waits for you" })).getByText(NO_PLAN)).toBeTruthy();
+    expect(screen.getByText("Waiting for you")).toBeTruthy();
+    expect(screen.queryByText("Planning the work")).toBeNull();
   });
   it("says for which task a chat waits, also a reviewer’s", () => {
     show(run({ slots: [slot("lead", { part: "lead" }), slot("a"), slot("r", { part: "reviewer", state: "held", why: "permission" })], after: [after({ stage: "reviewing", now: "review" })] }),

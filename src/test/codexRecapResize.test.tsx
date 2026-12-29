@@ -4,6 +4,7 @@ import {
   choiceMenuInView, codexAwaitingDecision, matchesCodexComposerIdle,
   scanTail, turnIdleMatcherFor,
 } from "../lib/attention";
+import { promptBoxState } from "../lib/promptBoxState";
 import { liveScreenFacts } from "../lib/tileScreen";
 
 const controls = "  ↑↓ choose · enter select · esc dismiss · type to continue";
@@ -30,6 +31,19 @@ it("keeps Recap above the composer blocking input when xterm breaks a word", asy
     expect(turnIdleMatcherFor("codex")(tail)).toBe(false);
     expect(codexAwaitingDecision(tail)).toBe(false);
   }
+});
+
+// Codex that never learned the terminal's colours, as in a window nobody sees,
+// draws its box between two rules (0.180.0, 2026-12-29).
+it("keeps Recap in view above a box drawn between two rules", async () => {
+  const ruled = [...menu.slice(0, -1), "─".repeat(116), box[0], "─".repeat(116), ...box.slice(2)];
+  const screen = ["  Local  ⌃x b cycle", "", ...ruled];
+  const tail = screen.join("\n");
+  expect(choiceMenuInView("codex", tail)).toBe(true);
+  expect(liveScreenFacts("codex", screen, null).decision).toBe(true);
+  expect(matchesCodexComposerIdle(tail)).toBe(false);
+  expect(turnIdleMatcherFor("codex")(tail)).toBe(false);
+  expect(promptBoxState("codex", screen)).toBe("asking");
 });
 
 it("sees the entire picker above an eight-row composer with a long path", async () => {

@@ -46,7 +46,7 @@ export interface RunLine { tone: RunTone; head: string; detail: string }
 
 /** The chats on screen, with what each asks the person, if anything. */
 type Asks = readonly { id: string; attention?: string }[];
-interface OnScreen { asks?: Asks; items?: readonly Item[]; before?: ConnectState["before"] }
+interface OnScreen { asks?: Asks; items?: readonly Item[]; before?: ConnectState["before"]; held?: readonly { to: string; why: unknown }[] }
 /** Tasks the planner gave that Plyloft doesn't follow yet: not started, or
  *  not reported. A review or a fix belongs to its task. */
 export function givenTasks(run: TeamRun, items: readonly Item[]): Item[] {
@@ -60,15 +60,15 @@ export function givenTasks(run: TeamRun, items: readonly Item[]): Item[] {
 export const keptTasks = (run: TeamRun | null | undefined, before: ConnectState["before"]) =>
   (before ?? []).filter((t) => t.state === "toResume" && !!t.slot && !!run?.slots.some((s) => s.slot === t.slot) && !afterOf(run, t.id));
 /** Every task there is to do: a withdrawn one isn't. */
-const tasksIn = (run: TeamRun, { items = [], before }: OnScreen) => {
+export const tasksIn = (run: TeamRun, { items = [], before }: OnScreen) => {
   const kept = keptTasks(run, before);
   return run.after.length + kept.length + givenTasks(run, items).filter((i) => i.status !== "cancelled" && !kept.some((k) => k.id === i.id)).length;
 };
 /** Nobody plans while the chat that plans waits for the person. */
 const planWaits = (run: TeamRun, now: OnScreen) => {
-  const { asks = [] } = now;
+  const { asks = [], held = [] } = now;
   const lead = run.slots.find((s) => s.part === "lead");
-  return !tasksIn(run, now) && !!lead && ((lead.state === "held" && !!lead.why && !BY_ITSELF.includes(lead.why)) || asks.some((a) => a.id === lead.chat && !!a.attention));
+  return !tasksIn(run, now) && !!lead && ((lead.state === "held" && !!lead.why && !BY_ITSELF.includes(lead.why)) || asks.some((a) => a.id === lead.chat && !!a.attention) || held.some((h) => h.to === lead.chat && h.why === "still"));
 };
 
 /** What is going on, in one line, and what a person can want to know next. */

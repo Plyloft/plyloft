@@ -110,6 +110,8 @@ impl Room {
         }
         place.pty = Some(pty.into());
         run.moment.claims.remove(slot);
+        // It is back, whichever press opened it.
+        run.look.retain(|l| l.what != "chatEnded" || l.slot.as_deref() != Some(slot));
         let place = run.at(slot)?;
         if !node.capable {
             // By hand until it is opened again.

@@ -732,7 +732,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
           )}
           <CBtn onClick={grid}>Back to grid</CBtn>
         </div>
-        {run && !teamFirst && <RunStatus key={run.id} run={run} now={{ asks: nodes, items: state.items, before: state.before }} act={actRun} onOpenChats={(chats) => onFocus(chats.filter((id) => ids.has(id)))} onEnd={() => setEnding(run)} />}
+        {run && !teamFirst && <RunStatus key={run.id} run={run} now={{ asks: nodes, items: state.items, before: state.before, held: wakeHeld }} act={actRun} onOpenChats={(chats) => onFocus(chats.filter((id) => ids.has(id)))} onEnd={() => setEnding(run)} />}
         {enabled && !teamFirst && (terminals.size > 0 || count > 0) && (
           <div className="ux-connect-strip ux-connect-attention" aria-label="Needs attention" role="group">
             {firstOpen && (

@@ -295,6 +295,9 @@ fn is_moving_glyph(c: char) -> bool {
 /// cut with `…`. `attention.ts::codexMenuAboveComposer`, the same.
 fn codex_menu_above(rows: &[String], at: usize) -> bool {
     const KEYS: &str = "↑↓chooseenterselect";
+    // The box's own top rule, where Codex never learned the terminal's colours.
+    let ruled = at > 1 && rows[at - 1].trim_end().chars().count() >= 8 && rows[at - 1].trim_end().chars().all(|c| c == '─');
+    let at = if ruled { at - 1 } else { at };
     let above: String = rows[at.saturating_sub(6)..at].join("\n").chars().filter(|c| !is_moving_glyph(*c)).collect();
     let Some(start) = above.rfind("↑↓") else { return false };
     if above[..start].chars().next_back().is_some_and(|c| !c.is_whitespace()) {
@@ -439,6 +442,17 @@ mod tests {
         }
         assert!(out.len() > 80, "the recorded screens were read");
         out
+    }
+
+    /// Codex that never learned the terminal's colours draws its box between two rules.
+    #[test]
+    fn a_menu_above_a_box_between_two_rules_is_seen() {
+        let rule = "─".repeat(116);
+        let screen = ["  Your 2026 Codex Recap", "", "› Watch now", "  Don't ask again for 2026", "",
+            "  ↑↓ choose · enter select · esc dismiss · type to continue", "", &rule, "› Ask Codex to do anything", &rule, "  GPT-6.3 Astra low · ~/p",
+            "  ← for agents · ? for shortcuts"].map(str::to_string);
+        assert!(codex_menu_above(&screen, 8));
+        assert!(!takes_text("codex", &screen, false) && !holds_text("codex", &screen, false));
     }
 
     /// Every recorded screen of both CLIs, Mac and Windows: an idle one takes

@@ -975,6 +975,11 @@ fn a_task_of_a_chat_that_never_answered_is_there_after_a_quit() {
         ended.remove(&chat);
         ended.expire(now());
         assert!(looks(&ended).contains(&"chatEnded".to_string()), "{:?}", looks(&ended));
+        // Open again by its own row, not by a Resume: nothing is left to say.
+        say(&mut ended, &place, SlotState::ToOpen, None, None).unwrap();
+        go(&mut ended);
+        ended.expire(now());
+        assert!(item(&ended, &key).open() && !looks(&ended).contains(&"chatEnded".to_string()));
         // Handed over once, it is that conversation's and nobody else's.
         let mut taken = r.clone();
         taken.kept[0].received_at = Some(1);

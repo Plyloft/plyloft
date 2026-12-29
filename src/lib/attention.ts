@@ -415,12 +415,16 @@ const CODEX_NOT_AT_COMPOSER =
  *  0.180), its separators' dot among them. */
 const CODEX_MOVING = /[\u2800-\u28ff·.•*+˙]/g;
 
+const CODEX_BOX_RULE = /^─{8,}\s*$/;
 // Codex 0.179 draws its optional Recap picker *above* a normal-looking
 // composer. Its controls can wrap. Match only a footer immediately above
 // the last composer, never a choice or a title from the transcript alone.
 // `started`: the line's start is enough, whatever follows (`promptBoxState.ts`,
 // which types only on proof).
 export function codexMenuAboveComposer(rows: readonly string[], chevron: number, started = false): boolean {
+  // The box's own top rule, where Codex never learned the terminal's colours
+  // (a window nobody saw it start in).
+  if (chevron > 1 && CODEX_BOX_RULE.test(rows[chevron - 1])) chevron--;
   if (chevron <= 0) return false;
   // xterm reflow can split even "dismiss" into "dism" and "iss".
   // Require the complete control line immediately before the composer.
