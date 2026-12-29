@@ -90,12 +90,13 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     }
   }, [ws]);
   // Links saved before the last quit, read once and without a word if it
-  // fails. Connect stays off until the person turns it on.
+  // fails. Connect stays off until the person turns it on. A team or a line
+  // of cards that went on while the window was loaded again is followed.
   const [later, setLater] = useState(false);
   useEffect(() => {
     let live = true;
     connectControl(ws, { op: "view" }, null)
-      .then((next) => { if (live && next && !next.enabled) setState((s) => (next.version >= s.version ? next : s)); })
+      .then((next) => { if (live && next && (!next.enabled || next.run || next.cardRun)) setState((s) => (next.version >= s.version ? next : s)); })
       .catch(() => {});
     return () => { live = false; };
   }, [ws]);
