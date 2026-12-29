@@ -17,8 +17,8 @@
 //   codex-ms        how long `codex app-server` takes to answer (300)
 //   draw-ms         how long after reading keys the box shows them (0): until
 //                   then it draws the screen as it was, as a status line does
-//   print-ms        draws its screen again this often (0: only when it changes),
-//                   as a clock or a spinner in a status line does
+//   print-ms        how often a clock under the box is written again (0: no
+//                   clock), as a person's own status line may: that row alone
 //   next-screen     the screen of the next session to start, that one alone
 //   version-claude  another version for Claude than the one below
 //   silent-<pid>, hold-work-<pid>   a chat of a team that doesn't answer when
@@ -269,9 +269,11 @@ function session({ vendor, args, log, read, ms, env, root, self }) {
   let playing = false;
   const current = () => (playing || Date.now() < until ? "working" : wanted());
   let shown = "";
+  let drawn = 0;
   const draw = () => {
     const width = Math.max(20, process.stdout.columns || 80);
     const rows = rowsFor(vendor, last, { said, box: shown, done: said.length > 0, cwd: process.cwd(), width });
+    drawn = rows.length;
     process.stdout.write(`\x1b[2J\x1b[H${rows.map((r) => (r.includes("\x1b") ? r : r.slice(0, width - 1))).join("\r\n")}`);
   };
   const look = () => {
@@ -326,7 +328,9 @@ function session({ vendor, args, log, read, ms, env, root, self }) {
   let printed = 0;
   setInterval(() => {
     const every = ms("print-ms", 0);
-    if (every && Date.now() - printed >= every) { printed = Date.now(); draw(); }
+    if (!every || QUESTIONS.includes(last) || Date.now() - printed < every) return;
+    printed = Date.now();
+    process.stdout.write(`\x1b7\x1b[${drawn + 1};1H  main  ${(printed / 1000 % 1000).toFixed(2)}\x1b[K\x1b8`);
   }, 5);
   process.stdout.on("resize", draw);
   let ending = false;
