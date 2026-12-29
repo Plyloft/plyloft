@@ -148,7 +148,9 @@ export function parseLog(text) {
   return out;
 }
 
-export const sessionsOf = (log, vendor = null) => log.filter((e) => e.event === "started" && !e.appServer && (!vendor || e.vendor === vendor));
+/** The chats. Plyloft's own try of a Reviewer's limits, one for each version
+ *  of Codex, is none. */
+export const sessionsOf = (log, vendor = null) => log.filter((e) => e.event === "started" && !e.appServer && !e.cwd?.includes("ply-review-probe-") && (!vendor || e.vendor === vendor));
 export const receivedBy = (log, pid, since = 0) => log.filter((e) => e.event === "received" && e.pid === pid && e.at >= since);
 export const submittedBy = (log, pid, since = 0) => log.filter((e) => e.event === "submitted" && e.pid === pid && e.at >= since);
 

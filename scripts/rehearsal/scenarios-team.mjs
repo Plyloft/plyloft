@@ -32,6 +32,8 @@ const boardTitles = async (app) => (await app.call("app.state", { kind: "board",
 export async function linkTwo(ui) {
   await ui.page("Terminals");
   await pressFirst(ui, 'button "Connect');
+  // Under a heading of its own, closed, once the page begins with a team.
+  if (await ui.refOf('"Link chats yourself"')) await pressFirst(ui, '"Link chats yourself"');
   await ui.press("Enable Connect here", "button");
   await ui.press("Back to grid", "button");
   const lead = await ui.newTile();
