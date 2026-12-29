@@ -49,19 +49,48 @@ export async function promptFree(pty: string, still: () => string | null, quiet 
   }
 }
 
-/** One of Plyloft's own messages, typed and sent. Null, or why it wasn't. */
-export async function sendRoleMessage(pty: string, text: string, still: () => string | null): Promise<string | null> {
-  const free = await promptFree(pty, still);
-  if (!free.ok) return free.words;
+async function typeOwn(pty: string, text: string, still: () => string | null, quiet: boolean): Promise<Typed> {
+  const free = await promptFree(pty, still, quiet);
+  if (!free.ok) return { sent: false, left: false, words: free.words };
   const id = useTiles.getState().getTileByPtyId(pty)?.id;
-  if (!id) return notReachedWords(free.vendor);
+  if (!id) return { sent: false, left: false, words: notReachedWords(free.vendor) };
   const sent = await pasteIntoTile(text, { vendor: free.vendor, windows: isWindows(), submit: true, guard: free.guard, stillWanted: () => still() === null }, {
     write: (bytes) => ptyWriteOwn(pty, bytes),
     screen: () => tileScreenNow(id),
     now: () => Date.now(),
     sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
   });
-  return sent.ok ? null : sent.words;
+  return sent.ok ? { sent: true } : { sent: false, left: sent.written, words: sent.words };
+}
+
+/** One of Plyloft's own messages, typed and sent. Null, or why it wasn't. */
+export async function sendRoleMessage(pty: string, text: string, still: () => string | null): Promise<string | null> {
+  const typed = await typeOwn(pty, text, still, false);
+  return typed.sent ? null : typed.words;
+}
+
+/** `left`: all or part of it is in the box, not sent. */
+export type Typed = { sent: true } | { sent: false; left: boolean; words: string };
+/** The box draws what it got within this, and an Enter not taken shows. */
+const DRAWN_MS = 1500;
+const LEFT_MS = 6000;
+
+/** The same for a team's run, which goes on by itself: afterwards it looks
+ *  whether the message really left the box. */
+export async function sendRunMessage(pty: string, text: string, still: () => string | null): Promise<Typed> {
+  const typed = await typeOwn(pty, text, still, true);
+  if (!typed.sent) return typed;
+  const at = Date.now();
+  for (;;) {
+    const tile = useTiles.getState().getTileByPtyId(pty);
+    const screen = tile && tileScreenNow(tile.id);
+    const gone = Date.now() - at;
+    // The person's own typing says nothing of ours.
+    if (!screen || tile.status !== "running" || screen.working === true || screen.decision === true || screen.lastInputAt > at) return typed;
+    if (gone >= DRAWN_MS && screen.draft === false) return typed;
+    if (gone >= LEFT_MS) return screen.draft === true ? { sent: false, left: true, words: UNSENT } : typed;
+    await new Promise((done) => setTimeout(done, 250));
+  }
 }
 
 /** The wake the person allowed. The backend writes its own sentence. Null, or
@@ -104,9 +133,9 @@ export async function wakeChat(ws: string, item: string, to: string, pty: string
 
 export const UNSENT = "Plyloft’s sentence is in its box, not sent.";
 /** Whether it may still be there: until that box is seen empty, or the chat ends. */
-export function stillUnsent(pty: string): boolean {
+export function stillUnsent(pty: string, text = WAKE_SENTENCE): boolean {
   const tile = useTiles.getState().getTileByPtyId(pty);
   if (!tile || tile.status !== "running") return false;
   const screen = tileScreenNow(tile.id);
-  return !screen || screen.draft !== false || screen.holds(WAKE_SENTENCE) === true;
+  return !screen || screen.draft !== false || screen.holds(text) === true;
 }

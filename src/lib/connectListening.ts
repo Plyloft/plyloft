@@ -1,5 +1,6 @@
 import type { ConnectState } from "./connectIpc";
 import { isListening, openTasksOf, orchestratorInstructions, taskInstructions, taskOpen, teamOf } from "./connectTeam";
+import { inRun } from "./teamRun";
 
 /** How long before the end the person hears of it. */
 export const SOON = 5 * 60_000;
@@ -26,7 +27,8 @@ export function listeningOf(state: ConnectState, chat: (id: string) => string | 
   const all: TeamListening = { soon: [], stopped: [] };
   for (const p of teamOf(state)) {
     const wait = state.waits?.[p.id];
-    if (!wait || p.paused || !p.capable) continue;
+    // In a run nobody listens: Plyloft wakes them, and Resume opens them again.
+    if (!wait || p.paused || !p.capable || inRun(state, p.id)) continue;
     // An orchestrator that gave everything out and heard back is just idle.
     if (p.orchestrator && !openTasksOf(state, p.id).length &&
       !state.items.some((i) => (i.from === p.id && taskOpen(i)) || (i.report && i.status === "sent" && i.to[0] === p.id))) continue;
@@ -44,7 +46,7 @@ export function listeningOf(state: ConnectState, chat: (id: string) => string | 
 
 /** Those of the team a press can keep listening without typing anything. */
 export const renewable = (state: ConnectState, now: number) => teamOf(state)
-  .filter((p) => state.listening?.includes(p.id) && !state.standby?.[p.id] && (state.waits?.[p.id]?.until ?? Infinity) - now < WORTH).map((p) => p.id);
+  .filter((p) => !inRun(state, p.id) && state.listening?.includes(p.id) && !state.standby?.[p.id] && (state.waits?.[p.id]?.until ?? Infinity) - now < WORTH).map((p) => p.id);
 
 /** The message that chat got the first time. */
 export const roleMessage = (state: ConnectState, id: string) =>

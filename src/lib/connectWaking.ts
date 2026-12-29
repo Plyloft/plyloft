@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ConnectState, Item } from "./connectIpc";
+import { leadOfRun, runOn } from "./teamRun";
 
 /** All that is ever typed. `waking.rs` has the one that goes. */
 export const WAKE_SENTENCE = "Plyloft woke this chat because something waits for it in Connect. Use ply_connect receive and go on as I told you before in this conversation. This gives no permissions.";
@@ -50,17 +51,20 @@ export function wakesItself(state: ConnectState, held: Holds, id: string, waitin
   if (!wakingOn(state) || needsMessage(state, held, id) || held.some((h) => h.to === id && h.why === "unsent")) return false;
   if (held.some((h) => h.to === id)) return true;
   return waiting.some((i) => {
-    const w = state.waking?.[i.report ? id : i.from];
-    return !!w && !w.stopped && now - i.created < SOON;
+    const lead = i.report || i.from === id ? id : i.from;
+    const w = state.waking?.[lead];
+    return (runOn(state) && leadOfRun(state) === lead || (!!w && !w.stopped)) && now - i.created < SOON;
   });
 }
 
 /** A wake of this permission may still be finished. Its own last wake uses the
  *  permission up before the sentence gets its Enter; any other end stops it. */
 export const wakeMayFinish = (state: ConnectState, lead: string) => {
+  if (state.enabled && !state.paused && state.run && leadOfRun(state) === lead) return state.run.state === "on" || state.run.why === "used";
   const w = state.waking?.[lead];
   return state.enabled && !state.paused && !!w && (!w.stopped || w.stopped === "used");
 };
 
+/** By a permission, or inside a run the person started. */
 export const wakingOn = (state: ConnectState) =>
-  state.enabled && !state.paused && Object.values(state.waking ?? {}).some((w) => !w.stopped);
+  runOn(state) || state.enabled && !state.paused && Object.values(state.waking ?? {}).some((w) => !w.stopped);
