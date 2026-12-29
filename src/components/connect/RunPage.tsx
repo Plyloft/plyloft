@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import type { ConnectState, Item, RunAction, TeamRun } from "../../lib/connectIpc";
-import { runLine, runState, taskWords, unanswered } from "../../lib/connectRunView";
+import { runLine, runState, taskWords } from "../../lib/connectRunView";
 import { copyChangedWords } from "../../lib/copyWords";
 import { useCopies, useWorkspaceCopies } from "../../store/copiesStore";
 import { CBtn } from "../ux";
@@ -71,7 +71,8 @@ export function RunPage(props: Omit<TeamProps, "act" | "ws"> & {
           <h3>{over ? "What was done" : "Tasks"}</h3>
           {tasks.length ? (
             <ul>
-              {tasks.map(({ id, item, text, slot, words, tone }) => {
+              {tasks.map(({ id, item, after, text, slot }) => {
+                const now = taskWords(run, id, item?.status, after, held.has(id));
                 const chat = slot?.chat ?? item?.to[0];
                 const node = nodes.find((n) => n.id === chat);
                 const copy = over && copies.find((c) => c.id === slot?.copyId);
@@ -79,7 +80,7 @@ export function RunPage(props: Omit<TeamProps, "act" | "ws"> & {
                   <li key={id}>
                     <CBtn tone="quiet" className="ux-connect-page-row" title={text} disabled={!node} onClick={() => node && onFocus([node.id])}>
                       <span><b>{firstLine(text)}</b><small>{[node?.name ?? (slot && name(chatOf(run, slot, nodes, ws))), copy && copy.changed.count > 0 && copyChangedWords(copy.changed).split(":")[0]].filter(Boolean).join(" · ")}</small></span>
-                      <span className="ux-connect-page-state"><i className="ux-connect-run-dot" data-tone={held.has(id) ? "look" : tone} aria-hidden />{held.has(id) ? "Waits for you" : words}</span>
+                      <span className="ux-connect-page-state"><i className="ux-connect-run-dot" data-tone={now.tone} aria-hidden />{now.words}</span>
                     </CBtn>
                   </li>
                 );
@@ -118,5 +119,5 @@ function tasksOf(run: TeamRun, state: ConnectState) {
       return { id: after.task, item, after, slot: run.slots.find((s) => s.slot === after.slot), text: item?.text ?? state.before?.find((t) => t.id === after.task)?.text ?? "A task from before" };
     }),
     ...given.reverse().map((item) => ({ id: item.id, item, after: undefined, slot: run.slots.find((s) => s.chat === item.to[0]), text: item.text })),
-  ].map((t) => ({ ...t, ...taskWords(t.item?.status, t.after, unanswered(run, t.id)) }));
+  ].map((t) => ({ ...t, ...taskWords(run, t.id, t.item?.status, t.after) }));
 }

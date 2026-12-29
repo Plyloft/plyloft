@@ -40,8 +40,8 @@ export function ForgetWork({ onForget, busy }: { onForget: () => Promise<unknown
 /** What is left of the last time Plyloft ran: tasks to resume or read, and
  *  proposals whose chat isn't here. Nothing in it moves without a press. */
 export function Earlier({ state, nodes, act, busy, onReview }: Props & { onReview: (id: string) => void }) {
-  // A paused team takes its own up again: one press, not one for each.
-  const tasks = (state.before ?? []).filter((t) => !(state.run?.state === "paused" && t.state === "toResume" && afterOf(state.run, t.id)));
+  // A team takes its own up again by itself, a paused one at its Resume.
+  const tasks = (state.before ?? []).filter((t) => !(t.state === "toResume" && afterOf(state.run, t.id)));
   const proposals = openProposals(state).filter((p) => p.who);
   if (!tasks.length && !proposals.length) return null;
   const listed = state.team ? offeredNames(state.team, nodes) : [];

@@ -32,6 +32,13 @@ describe("what is left of the last time", () => {
     expect(screen.queryByRole("region")).toBeNull();
   });
 
+  it.each(["on", "paused"])("leaves out what a team has in hand: the team is %s", (state) => {
+    const run = { state, slots: [], after: [{ task: "ours", now: null }] } as unknown as ConnectState["run"];
+    show(room({ run, before: [task("ours", { needs: "chats" }), task("other")] }));
+    expect(screen.queryByText("Task ours")).toBeNull();
+    expect(screen.getByText("Task other")).toBeTruthy();
+  });
+
   it("sends no setup message to a chat that has no tools", () => {
     const manual = { id: "d", pty: "p", account: null, cwd: "/x", provider: "Codex", ready: false, capable: false, paused: false };
     show(room({ nodes: [manual], before: [task("closed", { needs: "chats" })] }));
