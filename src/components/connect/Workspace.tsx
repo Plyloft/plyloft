@@ -853,7 +853,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
                 Connect forgets messages when you turn it off or quit. Each assistant may keep its own history.
                 {" After a restart it can offer the same links again, and tasks to resume. For that, the texts of tasks, reports and proposed cards, and the goal of a team, stay on this computer for up to 30 days."}
               </p>
-              {(held > 0 || !!run || !!state.proposals?.length || !!state.trouble?.file) && <ForgetWork busy={busy} onForget={() => pressOff({ op: "forgetWork" })} />}
+              {(held > 0 || !!run || !!state.proposals?.length || !!state.trouble?.file || !!state.runTrouble?.file) && <ForgetWork busy={busy} onForget={() => pressOff({ op: "forgetWork" })} />}
               {isWindows() && (
                 <p className="ux-connect-intro-note">
                   <strong>On Windows.</strong> {windowsTrial(state.asksTrial)}{WINDOWS_BY_HAND} {WINDOWS_NO_NOTICES}
@@ -934,7 +934,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     badges,
     selectTile,
     // Chats reopened before Connect is on come back without its tools.
-    teamLine: !visible && (state.trouble || (again && !later) || (!enabled && !later && keptLine)) ? (<>
+    teamLine: !visible && (state.trouble || state.runTrouble || (again && !later) || (!enabled && !later && keptLine)) ? (<>
       <WorkTrouble state={state} act={act} busy={busy} />
       {again && !later && <RunAfterRestart run={again} onLater={() => setLater(true)}
         tasks={(state.before ?? []).filter((t) => t.state === "toResume").length}

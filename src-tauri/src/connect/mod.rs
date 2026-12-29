@@ -152,6 +152,8 @@ pub(crate) struct Room {
     #[serde(skip)]
     gone: HashMap<String, work::Who>,
     trouble: Option<work::Trouble>,
+    /// The same, for the team of last time.
+    run_trouble: Option<work::Trouble>,
     #[serde(skip)]
     bell: Option<work::Bell>,
 }
@@ -1030,7 +1032,7 @@ impl Room {
             Action::DismissTeam => self.dismiss_team(),
             Action::ResumeTask { id } => self.resume_task(&id)?,
             Action::DropTask { id } => self.drop_task(&id)?,
-            Action::DismissTrouble => self.trouble = None,
+            Action::DismissTrouble => (self.trouble, self.run_trouble) = (None, None),
             Action::ForgetWork => self.forget_work(),
             Action::HushWork => self.hushed = true,
             Action::RememberLinks { pty, to } => return self.remember_links(&pty, to),
@@ -1361,13 +1363,14 @@ impl Hub {
         let run = if first { self.5.run(ws) } else { None };
         let forget = matches!(action, Action::ForgetWork);
         let dismiss = matches!(action, Action::DismissTrouble);
-        let (trouble, bell) = (self.4.trouble(), self.4.bell());
+        let (trouble, run_trouble, bell) = (self.4.trouble(), self.5.trouble(), self.4.bell());
         let mut rooms = self.0.lock();
         let room = rooms.entry(ws.clone()).or_default();
         if !room.loaded {
             room.loaded = true;
             room.saved = saved;
             room.trouble = trouble;
+            room.run_trouble = run_trouble;
             room.bell = bell;
             if let Some(work) = work {
                 room.load_work(work);
@@ -1381,22 +1384,29 @@ impl Hub {
             return Err("Connect changed. Check the latest state before trying again.".into());
         }
         // The file it names goes too.
-        let heard = dismiss || (forget && room.trouble.as_ref().is_some_and(|t| t.names_a_file()));
+        let over = |t: &Option<work::Trouble>| dismiss || (forget && t.as_ref().is_some_and(|t| t.names_a_file()));
+        let (heard, run_heard) = (over(&room.trouble), over(&room.run_trouble));
         room.control(action)?;
         if heard {
             room.trouble = None;
+        }
+        if run_heard {
+            room.run_trouble = None;
         }
         room.expire(now());
         room.settle_team();
         room.settle_work();
         #[cfg_attr(not(windows), allow(unused_mut))]
         let mut view = room.clone();
-        if heard {
-            // One file for all of them: said once.
-            for other in rooms.values_mut().filter(|r| r.trouble.is_some()) {
+        // One file for all the projects: said once.
+        for other in rooms.values_mut().filter(|r| (heard && r.trouble.is_some()) || (run_heard && r.run_trouble.is_some())) {
+            if heard {
                 other.trouble = None;
-                other.changed();
             }
+            if run_heard {
+                other.run_trouble = None;
+            }
+            other.changed();
         }
         drop(rooms);
         #[cfg(windows)]
@@ -1405,6 +1415,9 @@ impl Hub {
         }
         if heard {
             self.4.dismiss_trouble();
+        }
+        if run_heard {
+            self.5.dismiss_trouble();
         }
         if forget {
             self.5.forget(ws);

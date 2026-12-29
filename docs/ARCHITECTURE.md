@@ -1314,7 +1314,8 @@ The navigation sidebar and mode-switched center are the current shell. `gridVisi
 │                                                    workspaces: {<ws>: {savedAt, team?, cards?}}}; 256 KB, 30 days.
 │                                                    The goal, limits, what was used, the chats' conversations and
 │                                                    each task's look; no message or credential. Read as paused. A
-│                                                    damaged file is set aside, a newer one left alone. Goes with
+│                                                    damaged file is set aside, a newer one left alone, and the
+│                                                    window says so once (`runTrouble`). Goes with
 │                                                    Forget and with its workspace
 ├── projects/<ws>/copies.json                        1.173.0 A2  {schemaVersion 1, copies[{ id copy-<short8>, name,
 │                                                            branch plyloft/copy-…, path, baseBranch, baseCommit,

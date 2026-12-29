@@ -302,8 +302,11 @@ export interface ConnectState {
   /** The line about it above the terminals was put away. */
   hushed?: boolean;
   /** Why some of that isn't here. */
-  trouble?: { why: "damaged" | "partly" | "newer" | "unread"; file: string | null } | null;
+  trouble?: ReadTrouble | null;
+  /** The same, for the team of last time. */
+  runTrouble?: ReadTrouble | null;
 }
+export interface ReadTrouble { why: "damaged" | "partly" | "newer" | "unread"; file: string | null }
 
 /** One end of a task from last time. The ID is there while that same
  *  conversation is open. */

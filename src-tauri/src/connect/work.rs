@@ -133,7 +133,7 @@ pub(super) struct Trouble {
     /// newer and unread: left as it is, and nothing is kept this time.
     pub(super) why: &'static str,
     /// The name of the file it was kept as, in Plyloft's app data.
-    file: Option<String>,
+    pub(super) file: Option<String>,
 }
 impl Trouble {
     pub(super) fn names_a_file(&self) -> bool {

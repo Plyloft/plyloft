@@ -1,4 +1,4 @@
-import type { ConnectAction, ConnectState, KeptTask } from "../../lib/connectIpc";
+import type { ConnectAction, ConnectState, KeptTask, ReadTrouble } from "../../lib/connectIpc";
 import { afterOf } from "../../lib/connectRunView";
 import { offeredNames, openProposals, proposer, proposes } from "../../lib/connectTeam";
 import { confirmSheet } from "../../store/confirmStore";
@@ -115,21 +115,29 @@ export function Earlier({ state, nodes, act, busy, onReview }: Props & { onRevie
   );
 }
 
-const TROUBLE: Record<NonNullable<ConnectState["trouble"]>["why"], (file: string) => string> = {
+const TROUBLE: Record<ReadTrouble["why"], (file: string) => string> = {
   damaged: (file) => `Plyloft couldn’t read the tasks and proposed cards of last time. The file is kept${file} for 30 days. Your links, projects and cards aren’t affected.`,
   partly: (file) => `Some tasks or proposed cards of last time couldn’t be read and are missing here. A copy of the whole file is kept${file} for 30 days.`,
   newer: () => "A newer Plyloft saved the tasks and proposed cards of last time. They are left as they are, and this version won’t find today’s again after a restart.",
   unread: () => "Plyloft couldn’t open the tasks and proposed cards of last time. They are left as they are, and today’s won’t be found again after a restart.",
 };
 
+const RUN_TROUBLE: Record<ReadTrouble["why"], (file: string) => string> = {
+  damaged: (file) => `Plyloft couldn’t read the team of last time, so it can’t be resumed. The file is kept${file} for 30 days. Its chats, copies and cards aren’t affected.`,
+  partly: (file) => `A team or a line of cards of last time couldn’t be read and is missing here. A copy of the whole file is kept${file} for 30 days.`,
+  newer: () => "A newer Plyloft saved the team of last time. It is left as it is, and a team started in this version can’t be resumed after a restart.",
+  unread: () => "Plyloft couldn’t open the team of last time. It is left as it is, and a team started today can’t be resumed after a restart.",
+};
+
 /** Said until the person has read it, also while Connect is off. */
 export function WorkTrouble({ state, act, busy }: Omit<Props, "nodes">) {
-  const trouble = state.trouble;
-  if (!trouble) return null;
+  const { trouble, runTrouble } = state;
+  if (!trouble && !runTrouble) return null;
+  const kept = (t: ReadTrouble) => (t.file ? ` as ${t.file} in Plyloft’s app data` : "");
   return (
     <section className="ux-connect-restore" role="status" aria-label="Tasks from last time">
       <div className="ux-connect-restore-head">
-        <span>{TROUBLE[trouble.why](trouble.file ? ` as ${trouble.file} in Plyloft’s app data` : "")}</span>
+        <span>{[trouble && TROUBLE[trouble.why](kept(trouble)), runTrouble && RUN_TROUBLE[runTrouble.why](kept(runTrouble))].filter(Boolean).join(" ")}</span>
         <div className="ux-connect-restore-actions">
           <CBtn tone="quiet" disabled={busy} onClick={() => void act({ op: "dismissTrouble" })}>Dismiss</CBtn>
         </div>

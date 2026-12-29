@@ -29,6 +29,8 @@ struct Saved {
     dirty: bool,
     failing: bool,
     leaving: Vec<String>,
+    /// Said once in the window, as for the tasks.
+    trouble: Option<work::Trouble>,
 }
 type Rooms = Mutex<HashMap<String, Room>>;
 
@@ -112,24 +114,28 @@ fn parse(bytes: &[u8], t: i64) -> std::result::Result<(BTreeMap<String, Value>, 
 
 impl Store {
     pub(in crate::connect) fn open(&self, path: PathBuf) {
+        let name = |at: Option<PathBuf>| at.and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+        let trouble = |why, file| Some(work::Trouble { why, file });
         let aside = |why: &str| match crate::atomic::set_aside_unreadable(&path, why) {
-            Ok(_) => Some(BTreeMap::new()),
-            Err(_) => None,
+            Ok(at) => (Some(BTreeMap::new()), trouble("damaged", name(at))),
+            Err(_) => (None, trouble("unread", None)),
         };
-        let runs = match std::fs::metadata(&path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(BTreeMap::new()),
+        let (runs, said) = match std::fs::metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Some(BTreeMap::new()), None),
             Ok(m) if m.is_file() && m.len() > 4 * MAX_BYTES as u64 => aside("too large"),
-            Ok(m) if m.is_file() => match std::fs::read(&path) {
-                Err(_) => None,
-                Ok(bytes) => match parse(&bytes, now()) {
-                    Ok((runs, false)) => Some(runs),
-                    Ok((runs, true)) => crate::atomic::keep_unreadable_copy(&path, &bytes).ok().map(|_| runs),
-                    Err("newer") => None,
-                    Err(why) => aside(why),
+            Ok(m) if m.is_file() => match std::fs::read(&path).map(|bytes| (parse(&bytes, now()), bytes)) {
+                Err(_) => (None, trouble("unread", None)),
+                Ok((Ok((runs, false)), _)) => (Some(runs), None),
+                Ok((Ok((runs, true)), bytes)) => match crate::atomic::keep_unreadable_copy(&path, &bytes) {
+                    Ok(at) => (Some(runs), trouble("partly", name(Some(at)))),
+                    Err(_) => (None, trouble("unread", None)),
                 },
+                Ok((Err("newer"), _)) => (None, trouble("newer", None)),
+                Ok((Err(why), _)) => aside(why),
             },
-            _ => None,
+            _ => (None, trouble("unread", None)),
         };
+        self.0.lock().trouble = said;
         // Leave alone what can't be read rather than write over it.
         let Some(runs) = runs else {
             log::warn!("connect: the teams of last time couldn't be read; none is kept this time");
@@ -141,6 +147,13 @@ impl Store {
 
     pub(in crate::connect) fn run(&self, ws: &str) -> Option<Kept> {
         self.0.lock().runs.get(ws).map(kept)
+    }
+
+    pub(in crate::connect) fn trouble(&self) -> Option<work::Trouble> {
+        self.0.lock().trouble.clone()
+    }
+    pub(in crate::connect) fn dismiss_trouble(&self) {
+        self.0.lock().trouble = None;
     }
 
     /// True: it has to be tried again. Not on the window's thread, but at the
