@@ -310,3 +310,29 @@ describe("the row", () => {
     await waitFor(() => expect(screen.queryByText(/Cards:/)).toBeNull());
   });
 });
+
+describe("a card or a Stop that came first", () => {
+  it.each([
+    ["merged by hand", { shipStatus: "shipped", archived: true, columnId: "done" }],
+    ["with an open pull request", { prUrl: "u", pr: { state: "open" }, columnId: "in_review" }],
+    ["built and approved by hand, session closed", { verifyStatus: "passed", columnId: "in_review" }],
+  ])("a waiting card %s isn't started again", async (_, over) => {
+    await begin(1);
+    put({ ...built("c1", 5, { ptyId: null, snapshots: [{ n: 1, sha: "a", at: 1 }], review: { snapshotN: 1, provider: "codex", degraded: false, status: "done", verdict: "approve", at: 2 } }), ...over } as never);
+    await look(); await look();
+    expect(starts).toEqual([]);
+  });
+  it("Stop pressed while the grant is on its way starts nothing", async () => {
+    await begin(1);
+    const t = tauri();
+    let stopped = false;
+    t.fixture("connect_control", (args: Record<string, unknown>) => {
+      const a = args.action as { op: string; step?: string };
+      const out = backend(a as never);
+      if (a.op === "cardStep" && a.step === "starting" && !stopped) { stopped = true; return backend({ op: "pauseCards", why: "person" }); }
+      return out;
+    });
+    await look(); await look();
+    expect(starts).toEqual([]);
+  });
+});
