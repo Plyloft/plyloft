@@ -543,6 +543,7 @@ describe("in Terminals", () => {
       await waitFor(() => expect(r.sent).toEqual([{ op: "hushWork" }]));
       r.unmount();
       const again = mount(off({ hushed: true }));
+      again.tauri.allowUnhandled();
       await act(async () => { await new Promise((done) => setTimeout(done, 50)); });
       expect(screen.queryByRole("region", { name: "Connect links from last time" })).toBeNull();
       await again.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
@@ -558,6 +559,7 @@ describe("in Terminals", () => {
       [["Claude", "Codex"], /Claude Code and Codex\. In each workspace it asks you to try them/],
     ] as const) {
       const r = mount({ ...room({}), enabled: false, version: 0, nodes: [], asksTrial: [...asksTrial] });
+      r.tauri.allowUnhandled();
       await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
       expect((await screen.findByText("On Windows.")).closest("p")!.textContent).toMatch(words);
       r.unmount();
@@ -567,6 +569,7 @@ describe("in Terminals", () => {
   it("shows it on Windows too, and says above the button what isn’t there", async () => {
     setPlatformForTests("windows");
     const r = mount({ ...room({ team: offer }), enabled: false, version: 0, nodes: [] });
+    r.tauri.allowUnhandled();
     expect(await screen.findByRole("region", { name: "Connect links from last time" })).toBeTruthy();
     await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
     const limits = (await screen.findByText("On Windows.")).closest("p")!;

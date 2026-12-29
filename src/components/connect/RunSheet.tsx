@@ -170,7 +170,7 @@ function useRunForm({ ws, onStart }: RunFormProps, onClose?: () => void) {
       <div className="ux-connect-run-form">
         <div className="ux-connect-run-goalfield">
           <label htmlFor={`${field}-goal`}>What do you want done?</label>
-          <textarea id={`${field}-goal`} data-run="goal" ref={goal} className="ux-card-textarea" rows={4} value={draft.goal} disabled={busy}
+          <textarea id={`${field}-goal`} data-run="goal" ref={goal} className="ux-card-textarea" rows={3} value={draft.goal} disabled={busy}
             aria-invalid={bytes > GOAL_BYTES || undefined}
             placeholder="Add a search box to the orders page, with tests."
             onChange={(e) => change({ goal: e.target.value })} />
@@ -246,7 +246,7 @@ function useRunForm({ ws, onStart }: RunFormProps, onClose?: () => void) {
               <span><CBtn data-run={`trial-${asks.provider}`} onClick={() => setTrials({ ...trials, [asks.provider]: { version: asks.version, newer: false } })}>Use it in this team</CBtn></span>
             </>}
             {question === "checks" && checks && <>
-              <p>The project’s checks need your OK before the team runs them.</p>
+              <p>The project’s checks need your OK before the team runs them.{others.length > 0 && ` Not run by a team: ${others.map((o) => o.text).join(", ")}.`}</p>
               <ChecksToAllow ws={ws} checks={checks} />
               <span><CBtn tone="quiet" onClick={() => change({ checks: false })}>Go without checks</CBtn></span>
             </>}

@@ -109,7 +109,7 @@ function Member({ peer, state, nodes, facts, now, onFocus }: Omit<Props, keyof T
     <li className="ux-connect-team-row">
       <div>
         <b>{name(peer.id)}</b>
-        <small>{[place && place.part !== "lead" ? PART[place.part] : peer.orchestrator && "Orchestrator", place?.role ?? peer.role, place?.byLead && "Joined later", status].filter(Boolean).join(" · ")}</small>
+        <small>{[place ? PART[place.part] : peer.orchestrator && "Orchestrator", place?.role ?? peer.role, place?.byLead && "Joined later", status].filter(Boolean).join(" · ")}</small>
         {peer.orchestrator && <p>{given.length ? `${running} of its tasks open` : "No task given yet"}</p>}
         {task ? (
           <>

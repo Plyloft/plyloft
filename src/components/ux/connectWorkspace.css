@@ -91,7 +91,7 @@
 .ux-connect-intro p {
   margin: var(--space-md) 0 var(--space-lg);
 }
-.ux-connect-intro ol {
+.ux-connect-intro-other ol {
   margin: 0;
   padding: var(--space-md) var(--space-lg);
   background: var(--panel-bg);
@@ -100,15 +100,15 @@
   list-style: none;
   counter-reset: step;
 }
-.ux-connect-intro li {
+.ux-connect-intro-other li {
   position: relative;
   padding-left: calc(var(--page-space-2xl) + var(--space-2xs));
   counter-increment: step;
 }
-.ux-connect-intro li + li {
+.ux-connect-intro-other li + li {
   margin-top: var(--space-md);
 }
-.ux-connect-intro li::before {
+.ux-connect-intro-other li::before {
   content: counter(step);
   position: absolute;
   left: 0;
@@ -428,6 +428,7 @@
   line-height: 28px;
 }
 .ux-connect-run-field > div {
+  align-self: center;
   min-width: 0;
 }
 .ux-connect-run-field .ux-field {
@@ -523,6 +524,7 @@
   margin: 0;
 }
 .ux-connect-team-page .ux-connect-panel-list > h3 {
+  margin: 0;
   padding: var(--space-md) var(--space-lg);
 }
 .ux-connect-team-page ul {
