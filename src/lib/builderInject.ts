@@ -183,6 +183,11 @@ export interface PasteSubmitDeps {
    *  takes the keys instead (its transcript search: `codexOverlayOpen`);
    *  null when no live screen can be read. Absent: never checked. */
   overlayOpen?(): boolean | null;
+  /** Whether the box on screen, read right now, shows all of the text
+   *  (`boxShowsWholePaste`). Asked only when the session last printed while
+   *  the write was still being answered: only then may that be Codex drawing
+   *  this text. False, unreadable or absent: Codex hasn't read it yet. */
+  pasteShown?(): boolean | Promise<boolean>;
   /** 1.177.0 Compare: checked right before each Enter Plyloft writes; false
    *  means the pass is no longer wanted (the member typed, cancelled, turned
    *  it off, the pair changed) and no Enter is sent (`ENTER_NOT_WANTED`).
@@ -276,6 +281,15 @@ function screenUnread(deps: PasteSubmitDeps): boolean {
   return holds === null && overlay === null;
 }
 
+/** The box shows all of the text; one that can't be read says no. */
+async function wholePasteShown(deps: PasteSubmitDeps): Promise<boolean> {
+  try {
+    return (await deps.pasteShown?.()) === true;
+  } catch {
+    return false;
+  }
+}
+
 async function writeEnter(deps: PasteSubmitDeps): Promise<void> {
   if (!deps.enter) return deps.write(new TextEncoder().encode(SUBMIT));
   if (!(await deps.enter())) throw new Error(PASTE_STILL_UNSENT);
@@ -306,6 +320,7 @@ export async function writePasteThenSubmit(
     await confirmSubmit(deps);
     return result;
   }
+  const began = deps.now();
   await deps.write(pasteBodyBytes(text));
   const start = deps.now();
   const max = pasteSettleMaxMs(text);
@@ -317,12 +332,16 @@ export async function writePasteThenSubmit(
       break;
     }
     if (now - start < PASTE_SETTLE_MIN_MS) continue;
-    const last = await lastOutputSince(deps, start);
+    const last = await lastOutputSince(deps, began);
     // F1: Codex has to have read the keys — its redraw comes after the
     // paste. A Codex that has not read them yet (busy finishing its turn)
     // prints nothing, and an Enter written then reached it inside the
     // burst. Unknown (the stamp can't be read): the paste's own time.
-    if (last !== null && last < start) continue;
+    // The write's answer can reach the window after Codex drew the text: a
+    // stamp from during the write counts too, but only with all of the text
+    // in the box. By itself it may be anything: the box's moving dots, or the
+    // backend's stamp of its own write.
+    if (last !== null && last < start && (last < began || !(await wholePasteShown(deps)))) continue;
     if (now - (last ?? start) >= PASTE_SETTLE_QUIET_MS) {
       result = "settled";
       break;

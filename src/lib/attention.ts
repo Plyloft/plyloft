@@ -533,7 +533,7 @@ export function codexOverlayOpen(tailText: string): boolean {
  *  `[Pasted Content 3210 chars]` (codex-cli 0.157.0), and the forms other
  *  versions draw — a grouped count (`3,210`) or `[Pasted text #1 +40 lines]`.
  *  A bracket that starts "Pasted" and holds a number, on one row. */
-const CODEX_PASTED_BLOCK = /\[Pasted[^\]\n]*\d[^\]\n]*\]/;
+export const CODEX_PASTED_BLOCK = /\[Pasted[^\]\n]*\d[^\]\n]*\]/;
 
 /**
  * 1.170.0 F1: Codex's composer still holds Plyloft's pasted message — the
@@ -597,7 +597,7 @@ function compactText(text: string): string {
  * footer. A submitted message leaves an empty composer (its echo is above
  * the last chevron); the person's own draft doesn't end like the message.
  */
-function codexComposerHoldsPastedText(tailText: string, message: string): boolean {
+export function codexComposerHoldsPastedText(tailText: string, message: string): boolean {
   if (!tailText) return false;
   const msg = compactText(message);
   if (msg.length < 24) return false;

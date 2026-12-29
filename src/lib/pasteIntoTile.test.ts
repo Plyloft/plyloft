@@ -173,4 +173,40 @@ for (const [vendor, windows] of [["claude", false], ["codex", false], ["claude",
   assert.equal(res.ok === false && res.written, true);
   assert.deepEqual(r.writes, [`${ESC}[200~plan${ESC}[201~`]);
 }
+// Codex drew the text a little before the write was answered: its Enter goes
+// after the quiet, not after the 30 s limit. A drawing of something else, or of
+// the text's first words alone, isn't that; a question or the member's typing
+// still keeps the Enter back.
+{
+  const box = (...input: string[]) => ["─ Worked for 3s • 11:22", "", ...input, "", "  gpt-6 high · ~/repo", "  ? for shortcuts"].join("\n");
+  const TEXT = "Look at the plan above and say what is missing in it.";
+  const all = box(`› ${TEXT}`);
+  const run = async (screenAt: (t: number) => Partial<TileScreenNow>) => {
+    let t = 0;
+    let enterAt: number | null = null;
+    const res = await pasteIntoTile(TEXT, { ...base, vendor: "codex", windows: true, submit: true }, {
+      write: async (b) => {
+        if (dec(b) === "\r") enterAt ??= t;
+        else t = 100;
+      },
+      screen: () => {
+        const s = { blockTail: box("›"), lastOutputAt: 95, ...screenAt(t) };
+        return { tail: s.blockTail, lastInputAt: -5, promptIdle: true, draft: false, working: false, decision: false, overlay: false, holds: () => enterAt === null && s.blockTail === all, ...s };
+      },
+      now: () => t,
+      sleep: async (ms) => {
+        t += ms;
+      },
+    });
+    return { ok: res.ok, enterAt: enterAt as number | null };
+  };
+  assert.deepEqual(await run(() => ({ blockTail: all })), { ok: true, enterAt: 600 });
+  for (const first of [box("›"), box("› Look at the plan above and say")]) {
+    const late = await run((t) => (t >= 1_500 ? { blockTail: all, lastOutputAt: 1_500 } : { blockTail: first }));
+    assert.deepEqual(late, { ok: true, enterAt: 2_000 }, first);
+  }
+  assert.deepEqual(await run(() => ({ blockTail: all, decision: true })), { ok: false, enterAt: null });
+  assert.deepEqual(await run((t) => ({ blockTail: all, lastInputAt: t >= 300 ? 300 : -5 })), { ok: false, enterAt: null });
+  assert.deepEqual(await run((t) => ({ blockTail: all, overlay: t >= 300 })), { ok: false, enterAt: null });
+}
 console.log("pasteIntoTile ok");
