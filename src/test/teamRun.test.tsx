@@ -9,7 +9,7 @@ import { setPlatformForTests } from "../lib/platform";
 import { runNeeds } from "../lib/connectRunView";
 import { copyNameOf, copyWaits, runWaits, seenOf, withHidden } from "../lib/teamRun";
 import { resumeMessage, runMessage } from "../lib/teamRunWords";
-import { registerTileScreen, type TileScreenNow } from "../lib/tileScreen";
+import { liveScreenFacts, registerTileScreen, type TileScreenNow } from "../lib/tileScreen";
 import { useWaking } from "../components/connect/Waking";
 import { useDoctor } from "../store/doctorStore";
 import { resetReopenAllForTests, takeTurn, useReopenAll } from "../store/reopenAll";
@@ -705,6 +705,20 @@ describe("a place that had a chat before", () => {
     r.rerender(<Host state={room.state()} />);
     await pass(6000);
     expect(tiles().length).toBe(1);
+  });
+  it.each([["claude", "Claude"], ["codex", "Codex"]] as const)("a chat that draws nothing is named, and joins by itself once it is there: %s", async (vendor, provider) => {
+    room = new Room([place("w1", "worker", provider)]);
+    mount();
+    await pass();
+    const [tile] = tiles();
+    start(tile, {}, idle(liveScreenFacts(vendor, Array(30).fill(""), null)));
+    await pass(100_000);
+    expect([slot("w1").state, slot("w1").why, tiles().length]).toEqual(["held", "failed", 1]);
+    expect(runNeeds(room.state().run!).map((n) => n.press.map((p) => p.do))).toEqual([["again", "skip"]]);
+    screens.set(tile.id, idle());
+    patch(tile.id, PROMPT);
+    await pass(12_000);
+    expect([slot("w1").state, tiles().length]).toEqual(["on", 1]);
   });
   it("Try again on a chat slow to start opens no second one", async () => {
     room = new Room([place("w1", "worker", "Codex")]);

@@ -49,6 +49,8 @@ export function seenOf(tile: Pick<Tile, "status" | "pendingClose" | "startFailed
   if (tile.question || tile.menuInView || screen?.decision) {
     return { at: "asks", why: screen && PERMISSION.test(screen.blockTail) ? "permission" : "question" };
   }
+  // Nothing drawn yet. The screen reader calls all that isn't idle work.
+  if (screen && screen.boxDrawn !== true && screen.working && !screen.tail.trim()) return { at: "starting" };
   if (screen?.working) return { at: "working" };
   if (screen?.draft) return { at: "text" };
   if (screen?.promptIdle || tile.promptBoxIdle) return { at: "prompt" };
