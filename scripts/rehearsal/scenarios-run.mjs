@@ -365,16 +365,21 @@ export const RUN_SCENARIOS = [
     async run({ ui }) {
       ui.control("checks-pass", "");
       ui.control("draw-ms", 2500);
+      // At its prompt only once the page with Stop is open, however slow that is.
+      ui.control("screen", "working");
       const began = await startTeam(ui, `${TASK} two`, { reviewer: "None" });
       const typed = (pid, words) => receivedText(ui, pid, began).includes(words);
       const first = await until("a chat that does the work", 180, () => chatsSince(ui, began)[1], 20);
       await openConnect(ui);
+      ui.control("screen", "prompt");
       await stopTeam(ui);
+      const stopped = chatsSince(ui, began).length;
+      ui.say(`Paused at ${Date.now()}, with ${stopped} chats: started at ${chatsSince(ui, began).map((c) => c.at).join(", ")}.`);
       const before = toldOf(ui, first.pid).length;
       ui.say(before ? "Stop came right after the first message." : "Stop came before the first message.");
       await sleep(8000);
       check(toldOf(ui, first.pid).length <= 1, "after Stop the first message went in more than once");
-      check(chatsSince(ui, began).length <= 2, "after Stop another chat opened");
+      check(chatsSince(ui, began).length === stopped, "after Stop another chat opened");
       const halves = ui.log().filter((e) => e.event === "received" && e.text.includes("\x1b[200~") && !ui.log().some((m) => m.event === "submitted" && m.pid === e.pid && m.at >= e.at && m.at <= e.at + 1000));
       check(halves.length === 0, "a message is in a box without its Enter");
       await ui.shot("stop-mentre-scrive");
@@ -481,7 +486,8 @@ export const RUN_SCENARIOS = [
       const since = chatsSince(ui, again);
       const ended = (pid) => ui.log().find((e) => e.event === "ended" && e.pid === pid)?.at ?? Infinity;
       for (const s of since) {
-        const twin = since.find((o) => o.pid !== s.pid && o.session === s.session && o.at >= s.at && o.at < ended(s.pid));
+        if (WINDOWS) ui.say(`${s.session.slice(0, 8)} in ${s.pid} at ${s.at}, beside: ${s.beside.join(", ") || "none"}.`);
+        const twin = WINDOWS ? since.find((o) => o.beside.includes(s.pid)) : since.find((o) => o.pid !== s.pid && o.session === s.session && o.at >= s.at && o.at < ended(s.pid));
         check(!twin, `one conversation stands in two terminals (${s.pid} and ${twin?.pid})`);
       }
       ui.say(`${since.length} terminals opened after the restart for ${new Set(since.map((s) => s.session)).size} conversations, never two at once for one.`);
@@ -551,8 +557,12 @@ export const RUN_SCENARIOS = [
     connect: true,
     async run({ ui }) {
       ui.control("checks-pass", "");
+      // The third opens once the second was told its part: not before the reload.
+      ui.control("screen", "working");
       const began = await startTeam(ui, `${TASK} two`, { reviewer: "None" });
-      await until("the second chat to start", 180, () => chatsSince(ui, began).length === 2, 30);
+      await until("the second chat to start", 180, () => chatsSince(ui, began).length >= 2, 30);
+      ui.say(`${chatsSince(ui, began).length} chats were open when the window loaded again.`);
+      ui.control("screen", "prompt");
       await reload(ui);
       await ui.shot("dopo-il-ricaricamento");
       await sleep(60000);

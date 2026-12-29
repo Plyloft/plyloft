@@ -305,9 +305,19 @@ function session({ vendor, args, log, read, ms, env, root, self }) {
       .then(() => log("connectEnded", { part }), (error) => log("connectEnded", { part, error: error.message }))
       .finally(() => { playing = false; });
   };
+  // The chats of this very conversation that still run: Windows ends a program
+  // without a word, so its end is in no log.
+  const besideMe = () => parsed.session && existsSync(join(root, "control", "log.jsonl")) ? readFileSync(join(root, "control", "log.jsonl"), "utf8").split("\n").flatMap((line) => {
+    try {
+      const e = JSON.parse(line);
+      return e.event === "started" && e.session === parsed.session && e.pid !== self && process.kill(e.pid, 0) ? [e.pid] : [];
+    } catch {
+      return []; // Half a line, or a program that is gone.
+    }
+  }) : [];
   process.stdin.setRawMode(true);
   process.stdout.write("\x1b[?2004h");
-  log("started", { session: parsed.session, resumed: parsed.resumed, cwd: process.cwd(), args, screen: wanted() });
+  log("started", { session: parsed.session, resumed: parsed.resumed, cwd: process.cwd(), args, screen: wanted(), beside: besideMe() });
   if (parsed.prompt) submit(parsed.prompt);
   look();
   setInterval(look, 60);
