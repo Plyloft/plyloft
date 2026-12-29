@@ -447,8 +447,8 @@ describe("a size, in place of four numbers", () => {
   });
   it("names only what is the case in the consent", () => {
     const c = { lead: "Claude" as const, workers: { claude: 2, codex: 0 }, reviewer: "Codex" as const, checks: true, place: "copies" as const };
-    expect(agreeWords(c)).toBe("Uses your plan. Each chat commits its work in its own copy. After each task the project’s checks run on this computer, on code the chats wrote, without asking you again. OpenAI receives the changes to review. Claude and Codex still ask you for permissions. Claude may ask before it uses Plyloft’s tools: answer in each chat. Nothing is merged or published.");
-    expect(agreeWords({ ...c, reviewer: "Claude", checks: false, place: "project" })).toBe("Uses your plan. Claude and Codex still ask you for permissions. Claude may ask before it uses Plyloft’s tools: answer in each chat. Nothing is merged or published.");
+    expect(agreeWords(c)).toBe("Uses your plan. Each chat commits its work in its own copy. After each task the project’s checks run on this computer, on code the chats wrote, without asking you again. OpenAI receives the changes to review. Claude and Codex still ask you for permissions. Claude reads the team’s messages, reports and gives tasks with Plyloft’s tools without asking, in the chats this team opens. Nothing is merged or published.");
+    expect(agreeWords({ ...c, reviewer: "Claude", checks: false, place: "project" })).toBe("Uses your plan. Claude and Codex still ask you for permissions. Claude reads the team’s messages, reports and gives tasks with Plyloft’s tools without asking, in the chats this team opens. Nothing is merged or published.");
     expect(agreeWords({ lead: "Codex", workers: { claude: 0, codex: 2 }, reviewer: "Codex", checks: false, place: "project" })).toBe("Uses your plan. Claude and Codex still ask you for permissions. Nothing is merged or published.");
   });
   it("waits for you when every chat that could go on asks something", () => {

@@ -361,7 +361,7 @@ export function agreeWords(c: Pick<RunConsent, "lead" | "workers" | "reviewer" |
     c.checks && "After each task the project’s checks run on this computer, on code the chats wrote, without asking you again.",
     c.reviewer && others && `${COMPANY[c.reviewer]} receives the changes to review.`,
     "Claude and Codex still ask you for permissions.",
-    (c.lead === "Claude" || c.reviewer === "Claude" || c.workers.claude > 0) && "Claude may ask before it uses Plyloft’s tools: answer in each chat.",
+    (c.lead === "Claude" || c.reviewer === "Claude" || c.workers.claude > 0) && "Claude reads the team’s messages, reports and gives tasks with Plyloft’s tools without asking, in the chats this team opens.",
     "Nothing is merged or published.",
   ].filter(Boolean).join(" ");
 }

@@ -128,6 +128,8 @@ impl Launch {
             }
             retract(&mut node, room.enabled);
         }
+        #[cfg(any(target_os = "macos", windows))]
+        room.allow_tools(&node, args);
         room.nodes.push(node);
         room.changed();
         Some(Self {

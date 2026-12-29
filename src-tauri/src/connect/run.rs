@@ -17,6 +17,8 @@ pub(super) mod steps;
 pub(crate) mod still;
 pub(super) mod store;
 #[cfg(any(test, target_os = "macos", windows))]
+mod tools;
+#[cfg(any(test, target_os = "macos", windows))]
 mod tasks;
 #[cfg(any(test, target_os = "macos", windows))]
 pub(super) use tasks::{NO_ASK, WAIT};
