@@ -1,4 +1,4 @@
-import type { Item, Provider, RunAfter, RunConsent, RunLook, RunPart, RunSlot, RunTrials, SlotWhy, TeamRun } from "./connectIpc";
+import type { ConnectState, Item, Provider, RunAfter, RunConsent, RunLook, RunPart, RunSlot, RunTrials, SlotWhy, TeamRun } from "./connectIpc";
 import type { RunTools } from "./connectRunIpc";
 import { clock } from "./connectListening";
 import { checksWords, RUN_LOOK, RUN_PAUSED, SLOT_WAITS } from "./teamRunWords";
@@ -105,6 +105,21 @@ export function taskWords(run: Pick<TeamRun, "checks" | "slots" | "look">, task:
     : noReview ? (noCheck ? "Not checked or reviewed" : "Not reviewed") : "Done, not checked";
   if (looks.includes("noChange")) return look("No changes made");
   return { words, tone: noCheck || noReview || looks.length ? "look" : checked || reviewed ? "ok" : "off" };
+}
+
+/** Tasks of the team that aren't over: also one reported and still being
+ *  checked, reviewed or fixed. Each once. */
+export function openTasks(run: TeamRun, state: Pick<ConnectState, "items" | "before">): number {
+  const going = new Set(run.after.filter((a) => a.stage !== "done").map((a) => a.task));
+  // A fix or a review counts as its task, and so does one just given out.
+  const lead = run.slots.find((s) => s.part === "lead")?.chat;
+  for (const i of state.items) {
+    if (i.kind !== "task" || !["sent", "received", "accepted"].includes(i.status)) continue;
+    const after = afterOf(run, i.id);
+    if (after || (lead && i.from === lead)) going.add(after?.task ?? i.id);
+  }
+  for (const t of state.before ?? []) if (t.state === "toResume") going.add(afterOf(run, t.id)?.task ?? t.id);
+  return going.size;
 }
 
 /** Plyloft closed it because its chat never answered: the chat reported nothing. */
