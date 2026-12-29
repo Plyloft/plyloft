@@ -173,13 +173,15 @@ const unseen = (how) => ({
       const told = () => connectAnswers(ui, "receive").filter((e) => e.pid === lead.pid && json(e).taskReport?.state === "completed").length;
       await until("both reports with the orchestrator", 420, () => told() === 2).catch((e) => check(false, `out of sight, ${e.message}`));
       ui.say(`${sight.state()} · all done after ${at()}, with ${verdicts()} reviews.`);
-      // Each wake against what it was for: 15 s are Plyloft's own patience.
+      // Each wake against the last thing anybody gave or reported: Plyloft's own
+      // check of it, the 20 s a chat waits in `receive` and 15 s of patience
+      // are in between, and are as long with the window in sight.
       const gaps = ui.log().filter((e) => e.event === "submitted" && e.at >= began && e.text.includes(WOKEN)).map((w) => {
-        const cause = ui.log().filter((e) => e.at < w.at && e.pid !== w.pid && ((e.event === "connect" && ["assign", "report"].includes(e.tool)) || e.event === "connectEnded")).at(-1);
+        const cause = ui.log().filter((e) => e.at < w.at && e.event === "connect" && ["assign", "report"].includes(e.tool)).at(-1);
         return { after: Math.round((w.at - (cause?.at ?? began)) / 1000), late: w.at > late };
       });
-      ui.say(`Seconds from the last thing another chat did to each wake: ${gaps.filter((g) => !g.late).map((g) => g.after).join(", ")}; past five minutes: ${gaps.filter((g) => g.late).map((g) => g.after).join(", ")}.`);
-      check(gaps.every((g) => g.after <= 45), `a wake came ${Math.max(...gaps.map((g) => g.after))} s after its reason`);
+      ui.say(`Seconds from the last task or report to each wake: ${gaps.filter((g) => !g.late).map((g) => g.after).join(", ")}; past five minutes: ${gaps.filter((g) => g.late).map((g) => g.after).join(", ")}.`);
+      check(gaps.every((g) => g.after <= 60), `a wake came ${Math.max(...gaps.map((g) => g.after))} s after its reason`);
       noDoubles(ui);
     } finally {
       sight.back();
