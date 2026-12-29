@@ -5,7 +5,10 @@ import { useConnect } from "../components/connect/Workspace";
 import { act, renderUi } from "./render";
 const base = { enabled: true, paused: false, version: 7, nodes: [], edges: [], items: [] };
 const run = { id: "run-1", state: "on", why: null, goal: "g", startedAt: 1, until: null, limits: { extra: 0, wakes: 20, hours: 4, rounds: 2 }, used: { extra: 0, wakes: 0, ms: 0 }, place: "project", checks: false, trials: {}, slots: [], todo: [], after: [], ready: false, look: [], finishing: [], spent: false };
-function H() { useConnect("a", [], () => {}); return null; }
+function H() {
+  useConnect("a", [], () => {});
+  return null;
+}
 it.each([["on with a run", { ...base, run }], ["off (control)", { ...base, enabled: false }]])("a window loaded again, Connect %s", async (name, s) => {
   const r = renderUi(<H />, { fixtures: { connect_control: () => s } });
   r.tauri.allowUnhandled();

@@ -337,7 +337,7 @@ impl Room {
     }
 
     /// Something of the team is still in hand.
-    fn busy(&self, run: &Run) -> bool {
+    pub(super) fn busy(&self, run: &Run) -> bool {
         let gone = |slot: &str| run.slots.iter().any(|s| s.slot == slot && s.state == SlotState::Gone);
         self.items.iter().any(|x| self.run_keeps(x) && (x.kind != "task" || x.open()))
             || run.after.iter().any(|a| match a.stage {
