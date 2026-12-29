@@ -330,6 +330,11 @@ describe("a size, in place of four numbers", () => {
 describe("one task in a word or two", () => {
   const words = (status: Item["status"] | undefined, a?: RunAfter, extra: Partial<TeamRun> = {}, waits = false) => taskWords(run({ checks: true, ...extra }), "t1", status, a, waits);
   const team = (reviewer: boolean) => [slot("lead", { part: "lead" }), slot("a"), ...(reviewer ? [slot("r", { part: "reviewer" })] : [])];
+  it("isn't called cancelled while the team keeps it for a chat that is coming back", () => {
+    expect(words("cancelled", after({ stage: "working" })).words).toBe("Up next");
+    expect(words("cancelled").words).toBe("Cancelled");
+    expect(words("cancelled", after({ stage: "done" })).words).toBe("Cancelled");
+  });
   it("is green only when all that was asked for was done and went well", () => {
     const checks: RunAfter["checks"][] = ["passed", "failed", "sharedFolder", "notAllowed", "noneSet", "noDisk", "notRun", null];
     const reviews: RunAfter["review"][] = ["approve", "changes", "notDone", null];

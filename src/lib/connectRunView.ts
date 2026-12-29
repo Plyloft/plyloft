@@ -84,6 +84,8 @@ export function taskWords(run: Pick<TeamRun, "checks" | "slots" | "look">, task:
   if (looks.includes("lost")) return look("Maybe half done");
   if (status === "blocked") return look("Blocked");
   if (status === "declined") return look("Turned down");
+  // Closed with its chat, and kept: it goes on when the chat is back.
+  if (status === "cancelled" && after && after.stage !== "done") status = undefined;
   if (status === "cancelled") return { words: "Cancelled", tone: "off" };
   if (status === "expired") return look("No answer");
   if (waits || after?.stage === "asksChecks") return look("Waits for you");
