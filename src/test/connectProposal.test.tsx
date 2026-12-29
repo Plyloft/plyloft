@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProposalSheet } from "../components/connect/Proposal";
 import { InboxPanel } from "../components/InboxPanel";
@@ -106,13 +105,10 @@ describe("Create and start", () => {
 });
 
 describe("the sheet of proposed cards", () => {
-  it("says where they go in the app's own font", () => {
+  it("says what plain Create does above the buttons, whose row then fits", () => {
     sheet(proposal(1));
-    const note = screen.getByText("They go to the Board. Nothing starts.");
-    expect(note.parentElement!.className).toBe("ux-sheet-note");
-    const css = readFileSync("src/components/ux/ux.css", "utf8");
-    const rule = css.match(new RegExp(`\\.ux-sheet-note [^{]*\\.${note.className}[^{]*\\{([^}]*)\\}`));
-    expect(rule?.[1]).toContain("var(--font-ui)");
+    expect(screen.getByText(/Nothing starts\./).textContent).toMatch(/^Create \d+ cards?\./);
+    expect(document.querySelector(".ux-sheet-note")).toBeNull();
   });
 
   it("creates on the press only, in the order and with the words the person left", async () => {

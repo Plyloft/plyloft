@@ -84,6 +84,10 @@ class Driver {
 
   constructor(readonly ws: string) {}
 
+  opened(pty: string | null | undefined): boolean {
+    return !!pty && this.mine.has(pty);
+  }
+
   see(state: ConnectState): void {
     if (!this.latest || state.version >= this.latest.version) this.latest = state;
   }
@@ -512,6 +516,9 @@ const driverOf = (ws: string) => {
   if (!d) drivers.set(ws, (d = new Driver(ws)));
   return d;
 };
+
+/** A terminal the team opened, not the person: it never takes them off the page they are on. */
+export const teamOpened = (ws: string, tile: Pick<Tile, "ptyId" | "wantedPty">) => !!drivers.get(ws)?.opened(tile.ptyId ?? tile.wantedPty);
 
 export function sentenceLeft(ws: string, chat: string): void {
   void drivers.get(ws)?.sentenceLeft(chat);

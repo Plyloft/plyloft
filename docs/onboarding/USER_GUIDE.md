@@ -2192,8 +2192,10 @@ follow the project you're in, not your first card's.
   When the computer is short of memory, new checks wait until there is room
   again, or for about 10 minutes: the card says **Checks waiting for memory**, and
   **Start anyway** runs them at once. Checks already running go on.
-- **Connect** opens a canvas over the grid. Enable it before opening new
-  terminals, on Windows or on an Apple Silicon Mac.
+- **Connect** opens over the grid and asks what you want done: see **Start a
+  team** below. To link chats yourself, open **Link chats yourself** there and
+  enable Connect before opening new terminals, on Windows or on an Apple
+  Silicon Mac.
   On a Mac the experimental tools support Claude Code 2.1.353 and 2.1.358, and
   Codex 0.178.0, 0.179.0 and 0.180.0. On Windows they support Claude Code
   2.1.358 and Codex 0.180.0, and Connect asks you to try any other version, in each workspace and again after every restart
@@ -2312,47 +2314,49 @@ follow the project you're in, not your first card's.
   available for ordinary receipt. Changing a participating link, muting
   a participant or submitting a new prompt after listening starts can
   also end the window. An item already handed off cannot be recalled.
-- **Start a team…**, in Connect, makes a whole team from what you want done.
-  Write the goal and press **Start team**: the rest is already chosen. You can
-  change who splits the work (the **orchestrator**), how many Claude and Codex
-  chats do it, up to five, and who reviews it, by default the other AI. The
-  AI that reviews receives the changes of each task.
-  **Where they work** is a copy of the project for each chat, on a branch of
-  its own. A copy starts from the project’s target branch, whatever area you
-  are in, without the changes you haven’t committed, and the
-  chats don’t see each other’s work until you merge it. In **The project
-  folder** they all change the files you have open, can overwrite each other
-  and you, and nothing is checked or reviewed.
-  **Run the project’s checks after each task** runs them on this computer, on
-  the project’s code as the chats changed it. If a task changes the check
-  scripts, Plyloft asks you first. It can’t see a change in what they start,
-  such as tests. Checks that Claude runs aren’t run by a team.
-  **Limits** hold how many times Plyloft may start a chat’s turn (**wakes**),
-  for how many hours, how many chats the orchestrator may ask for later, and
-  how often a task goes back to be fixed. Opening each chat uses one wake, and
-  each wake uses your plan. A turn already going has no time limit.
-  If your Claude Code or Codex hasn’t been proved with this Plyloft, the sheet
-  asks for a tick before it uses it in this team.
-- **While the team works**, a line at the top of Connect says what it is doing
-  and what is left. Plyloft opens the chats, sends each its message, passes
-  tasks and reports along, runs the checks, asks for the review and gives a
-  task back when there is something to fix. **Team** shows what Plyloft is
-  doing with each task beside it. You still answer folder trust, sign-ins and
-  permissions in the chat: it waits until you do, and **Waits for you** says
-  so. If a chat can’t open, choose **Try again** or **Go without it**.
+- **Start a team.** Open **Connect** and write what you want done: several
+  chats do it. Choose **Small**, **Normal** or **Large**, and press
+  **Start team**. The page says about how many tasks that is good for, when
+  it stops, and who does what: one chat plans the work, others
+  do it, and by default the other AI reviews it.
+  The team uses your plan. Plyloft merges, pushes and publishes nothing.
+- **Change the team** opens the rest; each **?** explains its line.
+  **A copy each** gives every chat its own copy of the project, on a branch
+  of its own. It starts from the project’s target branch, whatever area you
+  are in, without the changes you haven’t committed, and the chats don’t see
+  each other’s work until you merge it. In **The project folder** they all
+  change the files you have open, can overwrite each other and you, and
+  nothing is checked or reviewed.
+  **Checks** run on this computer after each task, on the project’s code as
+  the chats changed it. If a task changes the check scripts, Plyloft asks you
+  first. It can’t see a change in what they start, such as tests. Checks that
+  Claude runs aren’t run by a team.
+  **Stops after** sets the hours, the turns, and how often a task goes back to
+  be fixed. A turn is one time Plyloft gives
+  a chat something to do. A turn already going has no time limit.
+  When something has to be decided first, such as a Claude Code or Codex
+  newer than what this Plyloft was tried with, the page asks it, one at a
+  time. Where you already have links, press **Start a team…** at the top of
+  Connect: the same choices open there. **Link chats yourself** is below.
+- **While the team works**, Connect shows its tasks: who does each, and
+  whether it is being worked on, checked, reviewed or fixed. Press a task to
+  open its chat. **Waits for you** is at the top when something needs you,
+  with the button for it. You still answer folder trust, sign-ins and
+  permissions in the chat. If a chat can’t open, choose **Try again** or
+  **Go without it**. **Show the map** opens the canvas with links, messages
+  and details.
   **Stop** pauses the team at once and keeps its tasks. A chat in the middle
   of a turn finishes it, which still uses your plan. **Resume team** goes on,
-  with one wake for each chat; with nothing left it offers more first.
+  with one turn for each chat; with nothing left it offers more first.
   Keep Plyloft’s window open and the computer awake: with it closed no new
   chat opens.
-- **When the team is over** the line says **Ready for you**, or **Finished,
-  with 2 things to look at** when something was blocked, failed or wasn’t
-  checked or reviewed. Neither says that the goal is reached: read what the
-  orchestrator says and look at the work. **Where the work is** lists each
-  copy with its branch, changed files, checks and review. Open a pull request
-  there, or choose **Open Copies** for the rest. Plyloft merges, pushes and
-  publishes nothing by itself. **End team…** cancels the tasks still open.
-  The chats stay open and the copies stay in **Terminals › Copies**.
+- **When the team is over** it says **Ready for you**, or **Finished, with 2
+  things to look at** when something was blocked, failed or wasn’t checked or
+  reviewed. Neither says that the work is right. **Read the summary** opens
+  the chat that planned the work, and **See the copies** shows where the work
+  is: there you can open a pull request, make a card of a copy or throw it
+  away. **End team…** cancels the tasks still open. The chats stay open and
+  the copies stay in **Terminals › Copies**.
 - **The orchestrator** can also be a chat you choose, to give tasks to
   the others and follow them. Select its card and open **Make this the
   orchestrator**. Tick the chats that take tasks. **Make orchestrator**

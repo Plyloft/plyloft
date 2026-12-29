@@ -356,6 +356,7 @@ export function Segmented<T extends string>({
           key={o.value}
           type="button"
           aria-pressed={o.value === value}
+          data-value={o.value}
           className={o.value === value ? "ux-segment ux-segment--active" : "ux-segment"}
           disabled={o.disabled}
           title={o.title}

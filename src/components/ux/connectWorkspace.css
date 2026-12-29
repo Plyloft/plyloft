@@ -85,13 +85,13 @@
   line-height: 1.55;
 }
 .ux-connect-intro-body {
-  max-width: 520px;
+  max-width: 620px;
   margin: 0 auto;
 }
 .ux-connect-intro p {
   margin: var(--space-md) 0 var(--space-lg);
 }
-.ux-connect-intro ol {
+.ux-connect-intro-other ol {
   margin: 0;
   padding: var(--space-md) var(--space-lg);
   background: var(--panel-bg);
@@ -100,15 +100,15 @@
   list-style: none;
   counter-reset: step;
 }
-.ux-connect-intro li {
+.ux-connect-intro-other li {
   position: relative;
   padding-left: calc(var(--page-space-2xl) + var(--space-2xs));
   counter-increment: step;
 }
-.ux-connect-intro li + li {
+.ux-connect-intro-other li + li {
   margin-top: var(--space-md);
 }
-.ux-connect-intro li::before {
+.ux-connect-intro-other li::before {
   content: counter(step);
   position: absolute;
   left: 0;
@@ -424,9 +424,11 @@
   align-items: start;
 }
 .ux-connect-run-field > :first-child {
+  white-space: nowrap;
   line-height: 28px;
 }
 .ux-connect-run-field > div {
+  align-self: center;
   min-width: 0;
 }
 .ux-connect-run-field .ux-field {
@@ -462,4 +464,191 @@
   .ux-connect-run-field {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+.ux-connect-body[hidden],
+.ux-connect-intro[hidden] {
+  display: none;
+}
+/* A team at first sight: one column, nothing tinted. */
+.ux-connect-team-page {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-2xl) var(--space-xl);
+}
+.ux-connect-team-page > section {
+  display: grid;
+  gap: var(--space-xl);
+  max-width: 680px;
+  margin: 0 auto;
+}
+.ux-connect-team-page p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.ux-connect-page-head,
+.ux-connect-page-next,
+.ux-connect-page-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-lg);
+}
+.ux-connect-page-head > div,
+.ux-connect-page-next > p,
+.ux-connect-page-foot > small {
+  flex: 1;
+  min-width: 0;
+}
+.ux-connect-page-head h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: 0 0 var(--space-xs);
+  font-size: var(--type-heading);
+}
+.ux-connect-page-head .ux-connect-run-dot,
+.ux-connect-page-state .ux-connect-run-dot {
+  align-self: center;
+  margin: 0;
+}
+.ux-connect-page-head p {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ux-connect-page-foot small {
+  color: var(--muted);
+}
+.ux-connect-team-page .ux-connect-panel-list {
+  margin: 0;
+}
+.ux-connect-team-page .ux-connect-panel-list > h3 {
+  margin: 0;
+  padding: var(--space-md) var(--space-lg);
+}
+.ux-connect-team-page ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ux-connect-team-page .ux-connect-panel-list > p {
+  padding: var(--space-lg);
+}
+.ux-connect-team-page .ux-connect-panel-list li + li {
+  border-top: 1px solid var(--border);
+}
+.ux-connect-team-page .ux-connect-page-row {
+  height: auto;
+  white-space: normal;
+  border-radius: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-md) var(--space-lg);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+.ux-connect-team-page button.ux-connect-page-row:enabled:hover {
+  background: var(--hover);
+}
+.ux-connect-page-row > span:first-child {
+  display: grid;
+  flex: 1;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+.ux-connect-page-row b {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.ux-connect-page-row small {
+  color: var(--muted);
+}
+.ux-connect-page-row > .cbtn {
+  flex: none;
+}
+.ux-connect-page-row > .cbtn--strong {
+  min-width: 7rem;
+  justify-content: center;
+}
+.ux-connect-page-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-sm);
+  color: var(--muted);
+}
+/* The sheet at first sight. */
+.ux-connect-run-size {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) var(--space-md);
+}
+.ux-connect-run-size > span {
+  color: var(--muted);
+}
+.ux-connect-run-form > .ux-connect-run-sentence {
+  margin: 0;
+  line-height: 1.55;
+}
+.ux-connect-run-change {
+  height: auto;
+  padding: 0;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ux-connect-run-help {
+  width: 20px;
+  height: 20px;
+  min-width: 0;
+  margin-inline-start: var(--space-xs);
+  padding: 0;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--muted);
+}
+.ux-connect-run-question {
+  display: grid;
+  gap: var(--space-sm);
+  padding-top: var(--space-md);
+  border-top: 1px solid var(--border);
+}
+.ux-connect-run-question > p {
+  margin: 0;
+}
+.ux-connect-run-question > span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+/* The first page: the question is its title. */
+.ux-connect-run-here {
+  display: grid;
+  gap: var(--space-lg);
+}
+.ux-connect-run-here p {
+  margin: 0;
+}
+.ux-connect-run-here .ux-connect-run-goalfield > label {
+  margin-bottom: var(--space-sm);
+  font-size: var(--type-heading);
+  font-weight: 650;
+  line-height: 1.3;
+}
+.ux-connect-run-go {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-md);
+}
+.ux-connect-run-go > .ux-connect-run-why {
+  color: var(--muted);
 }
