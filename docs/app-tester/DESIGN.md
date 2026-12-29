@@ -906,7 +906,7 @@ walks' reports, or to `--report <folder>`.
   key was lost only now and then, so the proof is the unit test
   (`followedText.test.tsx`), and this only watches the real page.
 - **What goes wrong in a team.** `run-held` (a chat asks to trust its folder),
-  `run-stop-writing`, `run-quit-half`, `run-silent` (about seven minutes),
+  `run-stop-writing`, `run-quit-half`, `run-reopen`, `run-silent` (about seven minutes),
   `run-versions`, `run-reload` and `run-reload-working` (`app.reload`, dev-only,
   loads the page again), `run-clear`, `run-slow`, `run-off-in-check` and
   `cards-stop-at-start`. They steer one pretend chat at a time, by files named

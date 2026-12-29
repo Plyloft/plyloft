@@ -383,6 +383,45 @@ export const RUN_SCENARIOS = [
     },
   },
   {
+    name: "run-reopen",
+    about: "After a restart the person puts the team off, reopens the sessions by hand and then presses Resume: no conversation stands in two terminals, and the task is done once.",
+    connect: true,
+    async run({ app, ui }) {
+      ui.control("checks-pass", "");
+      const began = await startTeam(ui, `${TASK} two`, { reviewer: "None" });
+      await until("the three chats", 180, () => {
+        for (const s of chatsSince(ui, began).slice(1)) ui.control(`hold-work-${s.pid}`, "");
+        return chatsSince(ui, began).length === 3;
+      });
+      const chats = await opened(ui, began, 3);
+      await until("the task half way", 180, () => named(chats, "worker").some((c) => reported(ui, c.pid, "accepted")));
+      await app.quit();
+      const again = Date.now();
+      await app.start();
+      await ui.page("Terminals");
+      await says(ui, "run=again");
+      await pressFirst(ui, 'button "Not now');
+      await pressFirst(ui, 'button "Reopen');
+      await until("the sessions reopened", 120, () => chatsSince(ui, again).length === 3);
+      await sleep(5000);
+      await ui.shot("riaperte-a-mano");
+      await openConnect(ui);
+      await ui.shot("squadra-con-chat-riaperte-a-mano");
+      await pressRun(ui, "resume");
+      await until("the team to be ready", 240, () => saysNow(ui, "run-state=ready")).catch(() => {});
+      await ui.shot("ripresa-dopo-riapertura-a-mano");
+      const since = chatsSince(ui, again);
+      const ended = (pid) => ui.log().find((e) => e.event === "ended" && e.pid === pid)?.at ?? Infinity;
+      for (const s of since) {
+        const twin = since.find((o) => o.pid !== s.pid && o.session === s.session && o.at >= s.at && o.at < ended(s.pid));
+        check(!twin, `one conversation stands in two terminals (${s.pid} and ${twin?.pid})`);
+      }
+      ui.say(`${since.length} terminals opened after the restart for ${new Set(since.map((s) => s.session)).size} conversations, never two at once for one.`);
+      await says(ui, "run-state=ready", 1);
+      for (const c of named(chats, "worker")) check(ui.commitsOf(c.cwd, WORK).length <= 1, "a task was done twice");
+    },
+  },
+  {
     name: "run-silent",
     about: "A chat that is woken and doesn't answer: Plyloft wakes it once more after three minutes, then says that the task got no answer.",
     connect: true,
