@@ -8,6 +8,7 @@ import { waitingWords } from "../lib/needsYou";
 import { connectRows, useConnectAttention } from "../store/connectAttention";
 import { useAccount } from "../store/accountStore";
 import { useAreas } from "../store/areaStore";
+import { resetCardRunForTests, useCardRun } from "../store/cardRunStore";
 import { useKanban } from "../store/kanbanStore";
 import { useWorkspaces, type Workspace } from "../store/workspaceStore";
 import { act, renderUi, screen, waitFor, within } from "./render";
@@ -28,7 +29,7 @@ const sheet = (p: Proposal | undefined, create: unknown = { created: [], failed:
   return { props, ...r, sent: () => r.tauri.callsOf("connect_cards_create").map((c) => c.args as { cards: { id: string; area: string }[] }), show: (live?: Proposal) => r.rerender(<ProposalSheet {...props} live={live} />) };
 };
 const card = (n: number) => within(screen.getAllByRole("listitem")[n - 1]);
-const create = () => screen.getByRole<HTMLButtonElement>("button", { name: /^(Create|Creating)/ });
+const create = () => screen.getByRole<HTMLButtonElement>("button", { name: /^(Create( the other)? \d|Creating)/ });
 
 const start = { account: useAccount.getState(), areas: useAreas.getState(), kanban: useKanban.getState() };
 const noAreas = () => useAreas.setState({ views: { w: { areas: [], held: null } as never }, failed: {} });
@@ -37,6 +38,71 @@ afterEach(() => {
   useAccount.setState(start.account, true);
   useAreas.setState(start.areas, true);
   useKanban.setState(start.kanban, true);
+});
+
+const go = () => screen.getByRole<HTMLButtonElement>("button", { name: "Create and start" });
+const lineOf = (r: ReturnType<typeof renderUi>) => r.tauri.callsOf("connect_control").map((c) => (c.args as { action: { op: string; consent?: unknown } }).action);
+
+describe("Create and start", () => {
+  beforeEach(() => resetCardRunForTests());
+
+  it("says how many sessions start, and starts the ticked cards in their order, inside what was chosen", async () => {
+    const r = sheet(proposal(3), { created: ["c3", "c1"], failed: null, following: 0, waiting: 0 });
+    r.tauri.fixture("connect_control", () => ({ enabled: true, paused: false, version: 5, nodes: [], edges: [], items: [] }));
+    expect(screen.getByText(/3 Builder sessions start, 2 at a time/)).toBeTruthy();
+    await r.user.click(card(2).getByRole("checkbox"));
+    expect(screen.getByText(/2 Builder sessions start, all together/)).toBeTruthy();
+    await r.user.click(card(3).getByRole("button", { name: "Move up card 3" }));
+    await r.user.click(card(2).getByRole("button", { name: "Move up card 2" }));
+    await r.user.selectOptions(screen.getByLabelText("Hours it may start cards"), "8");
+    await r.user.click(go());
+    await waitFor(() => expect(r.props.onClose).toHaveBeenCalled());
+    expect(lineOf(r)).toEqual([{ op: "startCards", consent: { proposal: "p" + last, ids: ["c3", "c1"], atOnce: 2, afterMerge: false, hours: 8 } }]);
+  });
+
+  it("one at a time when each waits for the merge of the one before", async () => {
+    const r = sheet(proposal(2), { created: ["c1", "c2"], failed: null, following: 0, waiting: 0 });
+    r.tauri.fixture("connect_control", () => ({ enabled: true, paused: false, version: 5, nodes: [], edges: [], items: [] }));
+    await r.user.click(screen.getByRole("checkbox", { name: "Start each card only after I merged the one before" }));
+    expect(screen.getByText(/2 Builder sessions start, one at a time/)).toBeTruthy();
+    await r.user.click(go());
+    await waitFor(() => expect(lineOf(r)[0]).toMatchObject({ consent: { atOnce: 1, afterMerge: true, hours: 4 } }));
+  });
+
+  it("Create alone starts nothing", async () => {
+    const r = sheet(proposal(1), { created: ["c1"], failed: null, following: 0, waiting: 0 });
+    await r.user.click(create());
+    await waitFor(() => expect(r.props.onClose).toHaveBeenCalled());
+    expect(lineOf(r)).toEqual([]);
+  });
+
+  it("a failure half way starts none; the next press starts them all", async () => {
+    let n = 0;
+    const r = sheet(proposal(2), () => (n++ ? { created: ["c1", "c2"], failed: null, following: 0, waiting: 0 }
+      : { created: ["c1"], failed: { id: "c2", reason: "The disk is full." }, following: 0, waiting: 0 }));
+    r.tauri.fixture("connect_control", () => ({ enabled: true, paused: false, version: 5, nodes: [], edges: [], items: [] }));
+    await r.user.click(go());
+    expect((await screen.findByRole("alert")).textContent).toContain("The disk is full. None was started.");
+    expect(lineOf(r)).toEqual([]);
+    await r.user.click(go());
+    await waitFor(() => expect(lineOf(r)[0]).toMatchObject({ consent: { ids: ["c1", "c2"] } }));
+  });
+
+  it("cards made but not started are said, not lost", async () => {
+    const r = sheet(proposal(1), { created: ["c1"], failed: null, following: 0, waiting: 0 });
+    r.tauri.fixture("connect_control", () => { throw "Other cards are being started."; });
+    await r.user.click(go());
+    expect(await screen.findByText("1 card created. It wasn’t started: Other cards are being started.")).toBeTruthy();
+    expect(r.props.onClose).not.toHaveBeenCalled();
+  });
+
+  it("waits for the line that is there", () => {
+    useCardRun.setState({ lines: { w: { version: 1, run: { proposal: "x", cards: [{ id: "z", step: "working" }], atOnce: 1, afterMerge: false, hours: 4, ms: 0, until: null, why: null } } } });
+    sheet(proposal(1));
+    expect(go().disabled).toBe(true);
+    expect(create().disabled).toBe(false);
+    expect(screen.getByText(/already starting other cards here/)).toBeTruthy();
+  });
 });
 
 describe("the sheet of proposed cards", () => {
@@ -51,7 +117,7 @@ describe("the sheet of proposed cards", () => {
 
   it("creates on the press only, in the order and with the words the person left", async () => {
     const { sent, user, props } = sheet(proposal(3), { created: ["c3", "c1"], failed: null, following: 0, waiting: 0 });
-    expect(screen.getAllByRole<HTMLInputElement>("checkbox").every((c) => c.checked)).toBe(true);
+    expect(screen.getAllByRole<HTMLInputElement>("checkbox", { name: /^Create card/ }).every((c) => c.checked)).toBe(true);
     expect(sent()).toEqual([]);
     const title = card(1).getByRole("textbox", { name: "Title of card 1" });
     await user.clear(title);

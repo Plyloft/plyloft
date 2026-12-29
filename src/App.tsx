@@ -110,6 +110,7 @@ import { startNotifyTargets } from "./store/notifyTargetOpen";
 import { startSignInReads } from "./store/signInReads";
 import { startPrAutoFix } from "./store/prAutoFixStore";
 import { startFixRound } from "./store/fixRoundStore";
+import { startCardRuns } from "./store/cardRunStore";
 import { startHeldMessages } from "./store/heldMessages";
 import { startInboxQuestions } from "./store/inboxQuestions";
 import { startChecksDelivery } from "./store/checksDelivery";
@@ -374,6 +375,8 @@ function App() {
     // G7: Fix failing checks by itself follows the cards whose switch is on.
     startPrAutoFix();
     startFixRound();
+    // 1.191.0: the cards of a Create and start, a few at a time.
+    startCardRuns();
     startChecksDelivery();
     startSessionStates();
     void startHeldMessages();

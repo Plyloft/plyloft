@@ -1,6 +1,7 @@
-//! Cards an orchestrator proposes. Its text is untrusted: it waits here, in
-//! memory only, until the person reads it, edits it and presses Create. Only
-//! that press makes a card, the way any new card is made, and nothing starts.
+//! Cards an orchestrator proposes. Its text is untrusted: it waits here (and
+//! in `connect-work.json`, `work.rs`) until the person reads it, edits it and
+//! presses Create. Only that press makes a card, the way any new card is made.
+//! Nothing starts unless they pressed *Create and start* (`run/cards.rs`).
 //! The orchestrator then reads fixed words about those cards and no others.
 // Connect is on Mac and Windows only, so elsewhere nothing is ever proposed.
 #![cfg_attr(not(any(test, target_os = "macos", windows)), allow(dead_code))]
@@ -376,7 +377,7 @@ impl Room {
         self.proposals.push(Proposal { id: id(), from: me.into(), who: None, at: t, stage: Stage::Open, cleaned: hidden, cards: drafts });
         self.changed();
         Ok(json!({"cards": count, "state": "waitingForUser",
-            "scope": "Nothing was created. The user reads the proposal in Plyloft, can change or drop cards, and creates them or not. Creating starts nothing. Don't wait for it and don't propose the same again. Tell the user it is there. cards says later what became of them."}))
+            "scope": "Nothing was created. The user reads the proposal in Plyloft, can change or drop cards, and creates them or not. Only the user can have Plyloft start them, a few at a time. Don't wait for it and don't propose the same again. Tell the user it is there. cards says later what became of them."}))
     }
 
     pub(super) fn dismiss_proposal(&mut self, key: &str) -> Result<()> {
