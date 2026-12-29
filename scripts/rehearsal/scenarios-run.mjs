@@ -565,8 +565,8 @@ export const RUN_SCENARIOS = [
     async run({ ui }) {
       const began = await startTeam(ui, `${TASK} two`, { reviewer: "None" });
       await until("the first chat", 90, () => chatsSince(ui, began).length > 0);
-      ui.control("next-screen", "unknown");
-      const slow = await until("the slow chat", 120, () => ui.log().find((e) => e.event === "screen" && e.screen === "unknown"));
+      ui.control("next-screen", "blank");
+      const slow = await until("the slow chat", 120, () => ui.log().find((e) => e.event === "screen" && e.screen === "blank"));
       await openConnect(ui);
       await until("it to be held", 150, () => ui.refOf('button "Try again'), 1000);
       await ui.shot("chat-lenta-trattenuta");

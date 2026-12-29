@@ -74,6 +74,8 @@ export function rowsFor(vendor, screen, { said = [], box = "", done = false, cwd
   const claude = vendor === "claude";
   const rule = "─".repeat(width - 1);
   const head = [`PRETEND ${vendor} (rehearsal, no AI)`, "", ...said.slice(-4).map((s) => `${claude ? "❯" : "›"} ${s.slice(0, width - 4)}`)];
+  // Nothing drawn yet: a CLI that is slow to start.
+  if (screen === "blank") return [];
   if (screen === "unknown") return [...head, "", "A screen nobody knows", "> "];
   const questions = claude ? CLAUDE_QUESTIONS : CODEX_QUESTIONS;
   if (questions[screen]) return [...head, ...(claude ? [rule] : []), ...questions[screen](cwd)];
