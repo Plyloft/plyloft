@@ -2329,8 +2329,8 @@ follow the project you're in, not your first card's.
   the chats changed it. If a task changes the check scripts, Plyloft asks you
   first. It can’t see a change in what they start, such as tests. Checks that
   Claude runs aren’t run by a team.
-  **Stops after** sets the hours, the turns, how often a task goes back to be
-  fixed, and how many chats can join later. A turn is one time Plyloft gives
+  **Stops after** sets the hours, the turns, and how often a task goes back to
+  be fixed. A turn is one time Plyloft gives
   a chat something to do. A turn already going has no time limit.
   When something has to be decided first, such as a Claude Code or Codex
   newer than what this Plyloft was tried with, the page asks it, one at a
