@@ -85,7 +85,7 @@
   line-height: 1.55;
 }
 .ux-connect-intro-body {
-  max-width: 520px;
+  max-width: 620px;
   margin: 0 auto;
 }
 .ux-connect-intro p {
@@ -626,4 +626,27 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-sm);
+}
+/* The first page: the question is its title. */
+.ux-connect-run-here {
+  display: grid;
+  gap: var(--space-lg);
+}
+.ux-connect-run-here p {
+  margin: 0;
+}
+.ux-connect-run-here .ux-connect-run-goalfield > label {
+  margin-bottom: var(--space-sm);
+  font-size: var(--type-heading);
+  font-weight: 650;
+  line-height: 1.3;
+}
+.ux-connect-run-go {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-md);
+}
+.ux-connect-run-go > .ux-connect-run-why {
+  color: var(--muted);
 }

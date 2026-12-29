@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GraphNode } from "../components/connect/Graph";
 import { ConnectPanel } from "../components/connect/Panel";
 import { RunPage } from "../components/connect/RunPage";
-import { forgetRunDrafts, RunSheet } from "../components/connect/RunSheet";
+import { forgetRunDrafts, RunHere, RunSheet } from "../components/connect/RunSheet";
 import { EndTeamSheet, RunAfterRestart, RunStatus } from "../components/connect/RunStatus";
 import { checkedWords } from "../components/connect/RunCopies";
 import { agreeWords, moreFor, reachWords, runLine, runNeeds, runNews, runNewsShort, sizeOf, SIZES, taskWords, wakesReach, withSize } from "../lib/connectRunView";
@@ -426,6 +426,37 @@ describe("the sheet", () => {
     await r.user.click(await screen.findByRole("button", { name: "Allow these checks" }));
     expect(r.tauri.callsOf("connect_run_checks_allow")[0].args).toEqual({ workspaceId: "w", hash: "h1" });
     await waitFor(() => expect(question()).toBeNull());
+  });
+});
+
+describe("the same form as the first page of Connect", () => {
+  const show = (onStart = vi.fn(async (_: unknown): Promise<string | null> => null)) => {
+    const r = renderUi(<RunHere ws="w" onStart={onStart} />, { fixtures: { connect_run_tools: OK, copy_start_point: { target: "main", fromGitHub: true }, checks_consent_view: consentView(), areas_view: null } });
+    r.tauri.allowUnhandled();
+    return { onStart, ...r };
+  };
+  it("is ready to write in, keeps the text on Escape and on leaving, and starts with the keyboard alone", async () => {
+    const r = show();
+    const box = () => screen.getByLabelText<HTMLTextAreaElement>("What do you want done?");
+    expect(document.activeElement).toBe(box());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await r.user.keyboard("Tidy up{Escape}");
+    expect(box().value).toBe("Tidy up");
+    r.unmount();
+    const again = show();
+    expect(box().value).toBe("Tidy up");
+    // The consent is on the page before Start can be pressed.
+    await screen.findByText(/the project’s checks run on this computer.*OpenAI receives.*Nothing is merged/);
+    for (let i = 0; i < 12 && document.activeElement?.textContent !== "Start team"; i++) await again.user.tab();
+    await again.user.keyboard("{Enter}");
+    expect(again.onStart).toHaveBeenCalledWith(expect.objectContaining({ goal: "Tidy up", reviewer: "Codex", checks: true }));
+  });
+  it("stays with the reason when the team can’t start", async () => {
+    const r = show(vi.fn(async () => "Connect changed."));
+    await r.user.keyboard("Go");
+    await r.user.click(screen.getByRole("button", { name: "Start team" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Connect changed.");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Start team" }).disabled).toBe(false);
   });
 });
 

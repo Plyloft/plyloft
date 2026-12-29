@@ -2312,9 +2312,9 @@ follow the project you're in, not your first card's.
   available for ordinary receipt. Changing a participating link, muting
   a participant or submitting a new prompt after listening starts can
   also end the window. An item already handed off cannot be recalled.
-- **Start a team…**, in Connect, does what you ask with several chats. Write
-  what you want done, choose **Small**, **Normal** or **Large**, and press
-  **Start team**. The sheet says about how many tasks that is good for, when
+- **Start a team.** Open **Connect** and write what you want done: several
+  chats do it. Choose **Small**, **Normal** or **Large**, and press
+  **Start team**. The page says about how many tasks that is good for, when
   it stops, and who does what: one chat plans the work, others
   do it, and by default the other AI reviews it.
   The team uses your plan. Plyloft merges, pushes and publishes nothing.
@@ -2333,8 +2333,9 @@ follow the project you're in, not your first card's.
   fixed, and how many chats can join later. A turn is one time Plyloft gives
   a chat something to do. A turn already going has no time limit.
   When something has to be decided first, such as a Claude Code or Codex
-  newer than what this Plyloft was tried with, the sheet asks it, one at a
-  time.
+  newer than what this Plyloft was tried with, the page asks it, one at a
+  time. Where you already have links, press **Start a team…** at the top of
+  Connect: the same choices open there. **Link chats yourself** is below.
 - **While the team works**, Connect shows its tasks: who does each, and
   whether it is being worked on, checked, reviewed or fixed. Press a task to
   open its chat. **Waits for you** is at the top when something needs you,

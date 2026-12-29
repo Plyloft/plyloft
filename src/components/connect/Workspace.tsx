@@ -30,7 +30,7 @@ import { afterOf, runNeeds, runNews, runNewsShort, runReports } from "../../lib/
 import { taskOpen } from "../../lib/connectTeam";
 import { EndTeamSheet, RunAfterRestart, RunStatus } from "./RunStatus";
 import { RunPage } from "./RunPage";
-import { RunSheet } from "./RunSheet";
+import { RunHere, RunSheet } from "./RunSheet";
 import { FocusMessages } from "./StartTeam";
 import { ProposalSheet } from "./Proposal";
 import { CardRunRow } from "./CardRunRow";
@@ -859,11 +859,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
         {!enabled ? (
           <div className="ux-connect-intro" hidden={teamFirst}>
             <div className="ux-connect-intro-body">
-              {!run && <>
-                <h2>Say what you want done</h2>
-                <p>A team of Claude and Codex chats does it, and you look at the result.</p>
-                <CBtn tone="accent" disabled={busy} onClick={() => setStarting(true)}>Start a team…</CBtn>
-              </>}
+              {!run && <RunHere ws={ws} onStart={onStart} />}
               <details className="ux-connect-panel-help ux-connect-intro-other" open={!!run || undefined}>
               <summary>Link chats yourself</summary>
               <p>Let chats exchange updates and ask each other for reviews in this workspace.</p>

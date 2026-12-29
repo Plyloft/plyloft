@@ -43,15 +43,41 @@ function Line({ label, hint, help, children }: { label: string; hint?: ReactNode
   );
 }
 
-/** One consent for a whole team: what they want, who does it and how much, in
- *  words. The choices are one press away, and a question is there only when
- *  something has to be decided, one at a time. */
-export function RunSheet({ ws, onStart, onClose }: {
+interface RunFormProps {
   ws: string;
   /** Null, or why it didn't start. */
   onStart: (consent: RunConsent) => Promise<string | null>;
-  onClose: () => void;
-}) {
+}
+
+/** Opened over what is there already: a map with links, or an ended team. */
+export function RunSheet({ onClose, ...props }: RunFormProps & { onClose: () => void }) {
+  const form = useRunForm(props, onClose);
+  return (
+    <Sheet title="Start a team" asIs onClose={onClose} canDismiss={!form.busy} initialFocusRef={form.goal} footNote={form.why}
+      actions={<><CBtn disabled={form.busy} onClick={onClose}>Cancel</CBtn>{form.start}</>}>
+      {form.body}
+    </Sheet>
+  );
+}
+
+/** The same, as the first page of Connect. It is there because the person
+ *  opened Connect, so they can write at once. */
+export function RunHere(props: RunFormProps) {
+  const form = useRunForm(props);
+  const { goal } = form;
+  useEffect(() => goal.current?.focus(), [goal]);
+  return (
+    <section className="ux-connect-run-here" aria-label="Start a team">
+      {form.body}
+      <div className="ux-connect-run-go">{form.start}{form.why}</div>
+    </section>
+  );
+}
+
+/** One consent for a whole team: what they want, who does it and how much, in
+ *  words. The choices are one press away, and a question is there only when
+ *  something has to be decided, one at a time. */
+function useRunForm({ ws, onStart }: RunFormProps, onClose?: () => void) {
   const field = useId();
   const goal = useRef<HTMLTextAreaElement>(null);
   const [draft, setDraft] = useState<Draft>(() => kept.get(ws) ?? FIRST);
@@ -130,19 +156,17 @@ export function RunSheet({ ws, onStart, onClose }: {
       return;
     }
     kept.delete(ws);
-    onClose();
+    onClose?.();
   };
 
-  return (
-    <Sheet
-      title="Start a team" asIs onClose={onClose} canDismiss={!busy} initialFocusRef={goal}
-      footNote={why && <span className="ux-connect-run-why" id={`${field}-why`} role="status">{why}</span>}
-      actions={<>
-        <CBtn disabled={busy} onClick={onClose}>Cancel</CBtn>
-        <CBtn tone="accent" data-run="start" disabled={busy || !bytes || !!why || !!question} aria-describedby={question ? `${field}-question` : why ? `${field}-why` : undefined}
-          onClick={() => void go()}>{busy ? "Starting…" : "Start team"}</CBtn>
-      </>}
-    >
+  return {
+    goal, busy,
+    why: why && <span className="ux-connect-run-why" id={`${field}-why`} role="status">{why}</span>,
+    start: (
+      <CBtn tone="accent" data-run="start" disabled={busy || !bytes || !!why || !!question} aria-describedby={question ? `${field}-question` : why ? `${field}-why` : undefined}
+        onClick={() => void go()}>{busy ? "Starting…" : "Start team"}</CBtn>
+    ),
+    body: (
       <div className="ux-connect-run-form">
         <div className="ux-connect-run-goalfield">
           <label htmlFor={`${field}-goal`}>What do you want done?</label>
@@ -213,7 +237,7 @@ export function RunSheet({ ws, onStart, onClose }: {
             {question === "setUp" && <>
               <p>{start?.gone ?? "This project isn’t set up yet, so Plyloft can’t make copies of it."}</p>
               <span>
-                <CBtn onClick={() => { onClose(); openProjectSetUp(ws); }}>Set up the project</CBtn>
+                <CBtn onClick={() => { onClose?.(); openProjectSetUp(ws); }}>Set up the project</CBtn>
                 <CBtn tone="quiet" onClick={() => change({ place: "project" })}>Use the project folder</CBtn>
               </span>
             </>}
@@ -231,6 +255,6 @@ export function RunSheet({ ws, onStart, onClose }: {
         <p className="ux-connect-panel-hint">{agreeWords({ ...consent, checks: checksOn })}</p>
         {error && <p role="alert">{error}</p>}
       </div>
-    </Sheet>
-  );
+    ),
+  };
 }
