@@ -504,6 +504,22 @@ describe("a window loaded again", () => {
     expect(tiles().length).toBe(1);
     expect(handle!.hidden).toEqual([]);
   });
+
+  // The kill returns at once; the program under it takes a moment to end.
+  it.each([["ends a moment later", 3, "opening"], ["is really open elsewhere", 1e9, "held"]])("Open again waits for its own old program, not for good: it %s", async (_, busy, state) => {
+    room = new Room([place("w1", "worker", "Claude")]);
+    Object.assign(room.slots[0], { state: "on", pty: "busy-pty", chat: "c", conversation: "conv-1", told: true });
+    const rows = [{ workspaceId: "a", id: "r1", kind: "claude", cwd: "/a", cliSessionId: "conv-1", startedAt: 1, title: "Work", titleSource: "cli", live: false, resumable: true }];
+    let left = busy;
+    const r = mount({ terminal_resume_check: () => (left-- > 0 ? { kind: "elsewhere" } : { kind: "ready" }), terminal_sessions_history_all: () => ({ sessions: rows, unreadable: [] }) });
+    await pass(4000);
+    await act(async () => void handle!.act({ op: "bringBack", slot: "w1" }));
+    r.rerender(<Host state={room.state()} />);
+    await pass(4000);
+    expect([slot("w1").state, tiles().length]).toEqual(["opening", state === "opening" ? 1 : 0]);
+    await pass(12_000);
+    expect(slot("w1").state).toBe(state);
+  });
 });
 
 describe("Resume", () => {

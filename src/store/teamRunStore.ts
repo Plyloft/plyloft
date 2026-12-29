@@ -54,6 +54,8 @@ const FREE_MS = 20_000;
 /** A chat that got the message calls Connect sooner than this. */
 const ANSWER_MS = 15_000;
 const COPY_MS = 5000;
+/** A program gets 5 seconds to end by itself when its terminal is closed. */
+const END_MS = 10_000;
 const DISK_MS = 30_000;
 
 const NOT_THERE = "Its conversation isn’t in this project’s record any more.";
@@ -77,6 +79,8 @@ class Driver {
   private mine = new Set<string>();
   /** Places whose old terminal is being ended: not opened before that. */
   private ending = new Set<string>();
+  /** By place: when its old terminal was ended here. */
+  private endedAt = new Map<string, number>();
   /** The tile of a place that no chat has joined yet. */
   private tileBy = new Map<string, string>();
   private since = new Map<string, number>();
@@ -103,6 +107,7 @@ class Driver {
     try {
       const next = await this.send({ op: "bringBack", slot });
       if (pty) await ptyKill(pty).catch(() => {});
+      this.endedAt.set(slot, Date.now());
       this.hide(this.hidden.filter((p) => p !== pty));
       return next;
     } finally {
@@ -306,10 +311,17 @@ class Driver {
       await this.tell(slot, "toOpen", null, told);
       return null;
     }
-    const out = await resumeConversation({
+    const again = () => resumeConversation({
       workspaceId: this.ws, cwd: row.cwd, kind: row.kind, cliSessionId: row.cliSessionId,
       title: row.title ?? null, titleSource: row.titleSource ?? null, account: resumeAccountOf(row),
     }, useDoctor.getState().env, { show: false, start: name });
+    let out = await again();
+    // The one that has it open may be the program Plyloft just ended there.
+    const until = (this.endedAt.get(slot) ?? 0) + END_MS;
+    while (out.kind === "failed" && out.canOpenAnyway && Date.now() < until && this.run(id)) {
+      await sleep(LOOK_MS);
+      out = await again();
+    }
     if (out.kind === "failed") return out.stopped ? null : this.hold(slot, out.folderGone && todo.place === "copies" ? "noCopy" : "failed", told, out.message);
     this.tileBy.set(slot, out.tileId);
     return allTiles().find((t) => t.id === out.tileId) ?? null;
