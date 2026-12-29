@@ -307,12 +307,13 @@ class Driver {
     const all = await terminalSessionsHistoryAll().catch(() => null);
     const row = all && todo.conversation ? recordOf(all.sessions, this.ws, todo.provider, todo.conversation) : undefined;
     if (!row?.cliSessionId) return this.hold(slot, "failed", told, NOT_THERE);
+    const { cliSessionId } = row;
     if (!this.goesOn(id)) {
       await this.tell(slot, "toOpen", null, told);
       return null;
     }
     const again = () => resumeConversation({
-      workspaceId: this.ws, cwd: row.cwd, kind: row.kind, cliSessionId: row.cliSessionId,
+      workspaceId: this.ws, cwd: row.cwd, kind: row.kind, cliSessionId,
       title: row.title ?? null, titleSource: row.titleSource ?? null, account: resumeAccountOf(row),
     }, useDoctor.getState().env, { show: false, start: name });
     let out = await again();
