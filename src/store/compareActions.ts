@@ -669,7 +669,7 @@ export async function deliver(workspaceId: string, mode: "send" | "put", byKey =
       },
     },
     {
-      write: (bytes) => ptyWriteOwn(toPty, bytes),
+      write: (bytes, refuse) => ptyWriteOwn(toPty, bytes, refuse),
       screen: () => tileScreenNow(toTile.id),
       now: () => Date.now(),
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

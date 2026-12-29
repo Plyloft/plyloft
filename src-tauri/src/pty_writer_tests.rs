@@ -206,7 +206,7 @@ mod unix {
             until("the program is up", || up.exists());
             let mut waiting = vec![b'x'; 1024 * 1024 - 1];
             waiting.push(b'\r');
-            registry.queue_input("tile", waiting, InputKind::Typed, false, Box::new(|_| {})).unwrap();
+            registry.queue_input("tile", waiting, InputKind::Typed, false, None, Box::new(|_| {})).unwrap();
             std::thread::sleep(Duration::from_millis(200));
             if quit {
                 registry.kill_all();

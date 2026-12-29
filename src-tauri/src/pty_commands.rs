@@ -24,6 +24,10 @@ struct WriteArgs {
     /// queued, while other bytes wait (`src/lib/ptyOwnWrite.ts`).
     #[serde(default)]
     own: bool,
+    /// With either: how much of what the terminal printed the window had drawn
+    /// when it looked (`src/lib/ptyDrawn.ts`).
+    #[serde(default)]
+    drawn: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -71,8 +75,12 @@ fn tell<R: Runtime>(resolver: InvokeResolver<R>) -> Done {
 
 fn pty_write<R: Runtime>(app: &tauri::AppHandle<R>, args: WriteArgs, done: Done) -> Result<(), String> {
     crate::commands::refuse_plan_pty(app, &args.id)?;
+    if (args.own || args.automatic_rename) && args.drawn.is_none() {
+        // Nobody can say which screen was looked at.
+        return Err(crate::pty_io::PTY_MOVED.into());
+    }
     let kind = if args.own || args.automatic_rename { InputKind::Own } else { InputKind::Typed };
-    app.state::<PtyRegistry>().queue_input(&args.id, args.data, kind, args.automatic_rename, done)
+    app.state::<PtyRegistry>().queue_input(&args.id, args.data, kind, args.automatic_rename, args.drawn, done)
 }
 
 fn pty_resize<R: Runtime>(app: &tauri::AppHandle<R>, args: ResizeArgs, done: Done) -> Result<(), String> {

@@ -733,8 +733,14 @@ impl Room {
     }
 
     /// An ended team doesn't come back, so its links aren't offered either.
+    /// Where nobody can say whether it ended, they are kept.
     fn outlives(&self, topic: &str) -> bool {
-        self.run.is_some() || topic != run::steps::TOPIC
+        self.run.is_some() || self.run_unknown || topic != run::steps::TOPIC
+    }
+
+    #[cfg(test)]
+    pub(super) fn outlives_for_tests(&self, topic: &str) -> bool {
+        self.outlives(topic)
     }
 
     /// The links as they are, plus what is saved and still undecided.

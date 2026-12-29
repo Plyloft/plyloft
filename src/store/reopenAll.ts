@@ -17,6 +17,7 @@
 import { create } from "zustand";
 import type { ShellEnvInfo, TerminalSession } from "../ipc";
 import { resumeAccountOf } from "../lib/claudeAccountNames";
+import { everyBeat } from "../lib/connectTick";
 import { machineWords } from "../lib/platform";
 import { conversationTitle, reopenedAllWords, reopenOutcome, resumableKinds } from "../lib/terminalConversations";
 import { holdReopen, settleReopen, restoreReopenPosition, useReopen } from "./reopenStore";
@@ -106,7 +107,7 @@ export async function reopenProjects(workspaceIds: readonly string[], env: Shell
       holdReopen(workspaceId);
       const rows = useReopen.getState().byWorkspace[workspaceId] ?? [];
       for (const r of knownOf(workspaceId, env)) {
-        await untilSeen(true);
+        await untilMyTurn();
         if (useReopenAll.getState().run?.stopping) break;
         patch({ now: { workspaceId, title: conversationTitle(r) } });
         const tileId = await reopenOne(workspaceId, r, env, failed);
@@ -166,41 +167,39 @@ export function isUp(t: Tile | undefined): boolean {
   return t.ptyId != null && (t.promptBoxIdle === true || t.question != null || t.menuInView === true);
 }
 
-/** A hidden window draws no terminal and starts none: the line waits, or they
- *  would all start together when it comes back. Stop ends the wait. */
-function untilSeen(turn = false): Promise<void> {
+/** Until no chat of a team is opening. Also in a window nobody sees: the page
+ *  goes on there (`connectTick.ts`), and one starts at a time all the same.
+ *  Stop ends the wait. */
+function untilMyTurn(): Promise<void> {
   return new Promise((resolve) => {
     const look = () => {
-      if ((document.hidden || (turn && useTeamTurn.getState().taken)) && !useReopenAll.getState().run?.stopping) return;
-      document.removeEventListener("visibilitychange", look);
+      if (useTeamTurn.getState().taken && !useReopenAll.getState().run?.stopping) return;
       unsubscribe();
       unfollow();
       resolve();
     };
     const unsubscribe = useReopenAll.subscribe(look);
     const unfollow = useTeamTurn.subscribe(look);
-    document.addEventListener("visibilitychange", look);
     look();
   });
 }
 
 function untilUp(workspaceId: string, tileId: string): Promise<void> {
   return new Promise((resolve) => {
-    let unsubscribe = () => {};
+    const from = Date.now();
+    const over = () => {
+      stop();
+      unsubscribe();
+      resolve();
+    };
     const look = () => {
-      if (!isUp(tilesOf(workspaceId).find((t) => t.id === tileId))) return;
-      clearTimeout(timer);
-      unsubscribe();
-      resolve();
+      if (isUp(tilesOf(workspaceId).find((t) => t.id === tileId))) over();
     };
-    // Time with the window hidden is no time to start in.
-    const late = () => {
-      if (document.hidden && !useReopenAll.getState().run?.stopping) return void untilSeen().then(() => (timer = setTimeout(late, UP_WAIT_MS)));
-      unsubscribe();
-      resolve();
-    };
-    let timer = setTimeout(late, UP_WAIT_MS);
-    unsubscribe = useTiles.subscribe(look);
+    // By the clock: a timer of its own can come late in a hidden window.
+    const stop = everyBeat(1000, () => {
+      if (Date.now() - from >= UP_WAIT_MS) over();
+    });
+    const unsubscribe = useTiles.subscribe(look);
     look();
   });
 }

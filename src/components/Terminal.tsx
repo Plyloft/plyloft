@@ -106,6 +106,7 @@ import {
   tileHeaderStatusFor,
   type ReadinessKind,
 } from "../lib/tileHeaderStatus";
+import { followDrawn, type DrawnStream } from "../lib/ptyDrawn";
 import { createWriteBatcher } from "../lib/xtermBatch";
 import {
   readinessNotedOnScreenChange,
@@ -406,9 +407,11 @@ export function Terminal({
     // Not a buffer switch's event (xterm 6): `watchContentScroll`.
     const scrollWatch = byScreen ? watchContentScroll(term, () => (scrolledInBatch = true)) : null;
     const typedEarly = earlyTyping(readinessKind === "shell" && !tryTarget);
+    let drawnStream: DrawnStream | null = null;
     const batcher = createWriteBatcher((data) => {
       scrolledInBatch = false;
       term.write(data, () => {
+        drawnStream?.drew(data.length);
         const scrolled = scrolledInBatch;
         scrolledInBatch = false;
         // One read of the screen for both.
@@ -980,6 +983,7 @@ export function Terminal({
     // spawn: what arrives first is held (`lib/earlyPtyEvents`) and handed to
     // the handlers below once the spawn returned, in order, each once.
     const wantedId = ptyIdFor(tileId ?? screenTileId);
+    drawnStream = followDrawn(wantedId, () => batcher.flush());
     let spawnAt = 0;
     // The died-at-once facts (`lib/startFailure`): typing, the program's
     // screen set-up, and its first output as text (bounded).
@@ -1081,7 +1085,10 @@ export function Terminal({
         // CLI's last words and its exit all reach this tile. Under the id
         // asked for until the spawn returns, then the one it returned (the
         // same, from this backend).
-        unlistenData = await onPtyData((_id, data) => gate.push({ kind: "data", data }), (id) => id === (ptyId ?? wantedId));
+        unlistenData = await onPtyData((_id, data, offset) => {
+          drawnStream?.arrived(data.length, offset);
+          gate.push({ kind: "data", data });
+        }, (id) => id === (ptyId ?? wantedId));
         unlistenExit = await onPtyExit((eventId, code) => {
           if (eventId === (ptyId ?? wantedId)) gate.push({ kind: "exit", code });
         });
@@ -1274,6 +1281,7 @@ export function Terminal({
       termRef.current = null;
       themeReportsRef.current = null;
       setTermInst(null);
+      drawnStream?.end();
       batcher.dispose(); // before term.dispose: final flush targets a live term
       scrollWatch?.dispose();
       undoPaste();

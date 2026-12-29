@@ -11,6 +11,8 @@ pub(in crate::connect) const WAIT: Duration = Duration::from_secs(20);
 pub(in crate::connect) const NO_ASK: &str = "In this team, reviews go through Plyloft. Put your question in a report, or tell the user and finish your turn.";
 
 const GIVEN_UP: &str = "Plyloft woke this chat again and it didn't answer. Its work may be half done.";
+const NOT_WRITTEN: &str = "Plyloft couldn't write to this chat, so it wasn't woken again. Its work may be half done.";
+const NO_TURNS: &str = "This chat didn't answer, and no turn was left to wake it again. Its work may be half done.";
 const LOST: &str = "Plyloft closed suddenly and no longer has this task. Its work may be half done: look at it before you give it again.";
 const LATE: &str = "This report came late: Plyloft had already said that this chat didn't answer.";
 
@@ -161,11 +163,16 @@ impl Room {
     /// Over, and not done: the orchestrator is told, the person sees it.
     fn unfinished(&mut self, key: &str, what: &str) {
         let Some(run) = &mut self.run else { return };
+        run.moment.failures += 1;
+        self.left_open(key, what);
+    }
+    /// The same, for no fault of the chat's.
+    fn left_open(&mut self, key: &str, what: &str) {
+        let Some(run) = &mut self.run else { return };
         let slot = run.after_at(key).map(|a| {
             (a.stage, a.now) = (Stage::Done, None);
             a.slot.clone()
         });
-        run.moment.failures += 1;
         run.note(what, Some(key.into()), slot);
     }
 
@@ -390,8 +397,9 @@ impl Room {
     /// A chat at its prompt with a task it was woken for and didn't take, or
     /// took and never reported on: one more wake, then the task is given up.
     /// Given up too when that wake can't be typed: nobody would know otherwise.
+    /// Not while the person's own text is what keeps it from being typed: the
+    /// window says so, and it goes once the box is free.
     fn second_wakes(&mut self, t: i64) {
-        let run = self.run.as_ref().expect("checked by the caller");
         // The window says it less often while it is covered or hidden: a gap
         // alone is no work.
         let rests = |id: &str| self.states.get(id).is_some_and(|(s, at)| *s == ChatState::YourTurn && t >= *at && t - at <= IDLE);
@@ -406,12 +414,18 @@ impl Room {
                 (x.id.clone(), rests, rests && self.state_of(to, t) == ChatState::YourTurn)
             })
             .collect();
+        let typed_in = |x: &&Item| self.drafts.contains(&x.to[0]);
+        let drafts: HashSet<String> = self.items.iter().filter(typed_in).map(|x| x.id.clone()).collect();
         let run = self.run.as_mut().expect("checked by the caller");
         run.moment.idle.retain(|key, at| *at <= t && waits.iter().any(|(k, rests, _)| k == key && *rests));
         let mut over = vec![];
         for (key, ..) in waits.into_iter().filter(|(_, _, free)| *free) {
             let since = *run.moment.idle.entry(key.clone()).or_insert(t);
             let unsaid = run.moment.nudge.contains(&key);
+            if unsaid && drafts.contains(&key) {
+                run.moment.idle.insert(key, t);
+                continue;
+            }
             if t - since < if unsaid { 2 * IDLE } else { IDLE } {
                 continue;
             }
@@ -420,11 +434,12 @@ impl Room {
                 run.moment.nudged.insert(key.clone());
                 run.moment.nudge.insert(key);
             } else {
-                over.push(key);
+                let why = if unsaid { NOT_WRITTEN } else if run.moment.nudged.contains(&key) { GIVEN_UP } else { NO_TURNS };
+                over.push((key, why));
             }
         }
-        for key in over {
-            self.give_up(&key);
+        for (key, why) in over {
+            self.give_up(&key, why);
         }
     }
     /// It was typed to, or it called: it isn't only sitting there.
@@ -447,7 +462,7 @@ impl Room {
     /// this report goes the way of any other.
     pub(in crate::connect) fn take_late(&mut self, key: &str, accepts: bool) {
         let Some(run) = &mut self.run else { return };
-        let Some((task, stage)) = run.moment.given_up.remove(key) else { return };
+        let Some(GivenUp { task, stage, counts }) = run.moment.given_up.remove(key) else { return };
         let Some(a) = run.after.iter_mut().find(|a| a.task == task) else { return };
         (a.stage, a.late, a.told) = (stage, true, false);
         a.now = (key != task).then(|| key.into());
@@ -455,14 +470,14 @@ impl Room {
         if stage != Stage::Reviewing {
             a.checks = None;
         }
-        run.moment.failures = run.moment.failures.saturating_sub(1);
+        run.moment.failures = run.moment.failures.saturating_sub(u8::from(counts));
         run.look.retain(|l| l.what != "noAnswer" || l.task.as_ref() != Some(&task));
         // The note that nobody answered is no longer true, if it still waits.
         let old = |x: &Item| x.status == "sent" && x.report.as_ref().is_some_and(|r| r.task == task);
         self.items.iter_mut().filter(|x| old(x)).for_each(|x| x.close("expired"));
         if let Some(x) = self.items.iter_mut().find(|x| x.id == key) {
             x.status = if accepts { "received" } else { "accepted" };
-            x.progress.retain(|p| p.text != GIVEN_UP);
+            x.progress.retain(|p| ![GIVEN_UP, NOT_WRITTEN, NO_TURNS].contains(&p.text.as_str()));
         }
     }
     pub(in crate::connect) fn may_be_late(&self, key: &str) -> bool {
@@ -482,10 +497,12 @@ impl Room {
         true
     }
 
-    fn give_up(&mut self, key: &str) {
+    fn give_up(&mut self, key: &str, why: &str) {
         self.second_wake_done(key);
         let ours = self.run_takes(key, "blocked");
-        let was = self.after_of(key).map_or_else(|| (key.to_owned(), Stage::Working), |a| (a.task.clone(), a.stage));
+        let (task_was, stage) = self.after_of(key).map_or_else(|| (key.to_owned(), Stage::Working), |a| (a.task.clone(), a.stage));
+        // Not a failure of the chat's where Plyloft couldn't write to it.
+        let was = GivenUp { task: task_was, stage, counts: !ours && why != NOT_WRITTEN };
         let Some(item) = self.items.iter_mut().find(|x| x.id == key) else { return };
         let (task, to) = (item.kind == "task", item.to[0].clone());
         if !task {
@@ -504,7 +521,7 @@ impl Room {
         } else {
             item.progress.push(Progress {
                 stage: "blocked".into(),
-                text: GIVEN_UP.into(),
+                text: why.into(),
                 at: now(),
                 note: String::new(),
             });
@@ -514,7 +531,11 @@ impl Room {
                 // It never took it: the note is owed all the same.
                 run.after.push(After { task: key.into(), slot, ..After::default() });
             }
-            self.unfinished(key, "noAnswer");
+            if was.counts {
+                self.unfinished(key, "noAnswer");
+            } else {
+                self.left_open(key, "noAnswer");
+            }
             if let Some(run) = &mut self.run {
                 run.moment.given_up.insert(key.into(), was);
             }

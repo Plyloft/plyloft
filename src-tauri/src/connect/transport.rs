@@ -217,7 +217,13 @@ impl Room {
                 if !e.paused {
                     let mut link = json!({"id":target,"provider":p.provider,"name":p.name,"role":p.role,"topic":e.topic,"requirements":e.requirements,"delegatedRevision":if e.from==me {e.delegate.as_deref()}else{None},"send":e.permits(me,target,false),"review":e.both,"verified":p.ready,"listening":self.listening.contains(target) || self.standby.get(target).is_some_and(|s| s.waiting && s.sources.iter().any(|x| x == me))});
                     if leads {
-                        link["takesTasks"] = json!(self.takes_tasks(me, target));
+                        // Two chats of the same AI have nothing else to tell
+                        // them apart, and only Plyloft gives out reviews.
+                        let reviews = self.run_led_by(me).and_then(|r| r.reviews(target));
+                        link["takesTasks"] = json!(self.takes_tasks(me, target) && reviews != Some(true));
+                        if let Some(reviews) = reviews {
+                            link["teamPart"] = json!(if reviews { "reviewer" } else { "worker" });
+                        }
                         link["state"] = json!(self.state_of(target, now()));
                     }
                     if self.takes_tasks(target, me) {

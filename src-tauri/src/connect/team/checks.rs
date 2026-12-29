@@ -329,7 +329,7 @@ fn a_state_is_a_closed_word_for_orchestrators_and_goes_stale() {
     assert!(r.states.is_empty()); // nobody to tell
     lead(&mut r, "a", vec![member("d", false)]).unwrap();
     let version = r.version;
-    r.control(Action::States { states: states() }).unwrap();
+    r.control(Action::States { states: states(), drafts: HashSet::new() }).unwrap();
     assert_eq!(r.version, version);
     assert_eq!(r.states.len(), 1);
     let at = r.states["d"].1;

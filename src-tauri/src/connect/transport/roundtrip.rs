@@ -1246,7 +1246,7 @@ fn real_sidecars_assign_report_and_follow_a_task() {
         topic: "Team work".into(),
         links: vec![Member { id: "f".into(), tasks: true }],
     });
-    act(Action::States { states: HashMap::from([("f".into(), ChatState::YourTurn)]) });
+    act(Action::States { states: HashMap::from([("f".into(), ChatState::YourTurn)]), drafts: Default::default() });
     let peers = data(d.call("peers", json!({})));
     assert_eq!(peers["identity"]["orchestrator"], true);
     assert_eq!(peers["links"][0]["takesTasks"], true);

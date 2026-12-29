@@ -639,7 +639,7 @@ fn a_state_beat_returns_nothing_and_never_waits_for_the_disk() {
     let other = hub.clone();
     std::thread::spawn(move || {
         let states = HashMap::from([("d".to_owned(), ChatState::Working)]);
-        let _ = tx.send(other.command(WS, Action::States { states }, None).unwrap().is_none());
+        let _ = tx.send(other.command(WS, Action::States { states, drafts: HashSet::new() }, None).unwrap().is_none());
     });
     let answer = rx.recv_timeout(std::time::Duration::from_secs(2));
     drop(writing);

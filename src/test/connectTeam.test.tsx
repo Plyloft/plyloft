@@ -6,6 +6,7 @@ import { TileGrid } from "../components/TileGrid";
 import { exchangeWaits, isOutstanding, nextStep, outstanding, summarizeWaits } from "../lib/connectActivity";
 import type { ConnectAction, ConnectState, Edge, Item, Peer, StateBeat, TeamOffer, TeamRun } from "../lib/connectIpc";
 import { approvalLimits, chatState, offeredNames, orchestratorInstructions, taskInstructions } from "../lib/connectTeam";
+import { registerTileScreen } from "../lib/tileScreen";
 import { setPlatformForTests } from "../lib/platform";
 import { connectRows, useConnectAttention } from "../store/connectAttention";
 import { useConnectReports } from "../store/connectReports";
@@ -609,6 +610,29 @@ describe("in Terminals", () => {
     const states = r.sent.find((a) => a.op === "states")!;
     expect(Object.keys(states).sort()).toEqual(["op", "states"]);
     expect(states).toEqual({ op: "states", states: { a: "unknown" } });
+  });
+
+  it("tells which chats at their prompt hold the person's text, and only that they do", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const tile = useTiles.getState().addClaudeTile(ws.id, ws.cwd, { label: "Lead", cliSessionId: "c1", account: "main" });
+    useTiles.getState().setPtyId(tile.id, "pty-a");
+    useTiles.getState().markPromptBox("pty-a", true, true, false);
+    useTiles.setState((s) => ({ byWorkspace: { ...s.byWorkspace, [ws.id]: { ...s.byWorkspace[ws.id], tiles: s.byWorkspace[ws.id].tiles.map((t) =>
+      ({ ...t, startedAt: 1, lastOutputAt: 1, readiness: { lastOutputAt: 1, matcherIdle: true, leftReadyAt: 1 } })) } } }) as never);
+    let draft = true;
+    const off = registerTileScreen(tile.id, () => ({ tail: "Secret", blockTail: "", promptIdle: true, draft, working: false, decision: false, overlay: false,
+      boxDrawn: true, readyBox: true, lastOutputAt: 0, lastInputAt: 0, holds: () => null }));
+    const r = mount(room({ nodes: [peer("a", { orchestrator: true })], edges: [] }));
+    r.tauri.allowUnhandled();
+    await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
+    const last = () => r.sent.filter((a) => a.op === "states").slice(-1)[0];
+    const beat = () => act(async () => void (await vi.advanceTimersByTimeAsync(5000)));
+    await beat();
+    expect(last()).toEqual({ op: "states", states: { a: "yourTurn" }, drafts: ["a"] });
+    draft = false;
+    await beat();
+    expect(last()).toEqual({ op: "states", states: { a: "yourTurn" } });
+    off();
   });
 
   it("keeps the new orchestrator open, with its message to copy", async () => {

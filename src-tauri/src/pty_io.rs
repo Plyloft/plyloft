@@ -25,6 +25,9 @@ pub const PTY_GONE: &str = "pty not found";
 /// Plyloft's own write found bytes still waiting, or text typed that isn't on
 /// the screen yet: nothing was written.
 pub const PTY_BUSY: &str = "The session hasn't read what was typed before this, so nothing was written.";
+/// The terminal printed something the window hadn't drawn when it looked:
+/// nothing was written (`src/lib/ptyDrawn.ts` reads it).
+pub const PTY_MOVED: &str = "The screen changed meanwhile, so nothing was written.";
 /// A typed write past [`MAX_WAITING`]: nothing of it was kept
 /// (`src/lib/ptyInputFull.ts` reads it).
 pub const PTY_INPUT_FULL: &str = "pty input full";
@@ -112,6 +115,8 @@ struct Input {
     queue: Mutex<Queue>,
     changed: Condvar,
     typed: Mutex<Typed>,
+    /// Bytes read from the terminal so far: the `offset` its events end at.
+    printed: std::sync::atomic::AtomicU64,
     /// The terminal it goes to, to ask what its program hasn't read.
     master: OnceLock<Weak<Master>>,
 }
@@ -231,6 +236,12 @@ impl PtyInput {
         (screen, BoxLook { unseen, unread, unproven, typed: typed.shown() })
     }
 
+    /// This many more bytes came out of the terminal. Said before anyone
+    /// else hears of them.
+    pub fn printed(&self, n: usize) {
+        self.0.printed.fetch_add(n as u64, std::sync::atomic::Ordering::SeqCst);
+    }
+
     /// The program printed something, already in the session's capture.
     pub fn drawn(&self) {
         let mut typed = self.0.typed.lock();
@@ -256,6 +267,13 @@ impl PtyInput {
     /// at once that it was queued, so a stuck terminal leaves no pile of
     /// calls unanswered. On `Err` here `done` was dropped unheard.
     pub fn push(&self, data: Vec<u8>, kind: InputKind, written: Written, done: Done) -> Result<(), String> {
+        self.push_at(data, kind, None, written, done)
+    }
+
+    /// [`Self::push`], but only while the terminal has printed no more than
+    /// the `drawn` bytes the window judged its screen by. A menu that came
+    /// since would take the Enter.
+    pub fn push_at(&self, data: Vec<u8>, kind: InputKind, drawn: Option<u64>, written: Written, done: Done) -> Result<(), String> {
         let mut queue = self.0.queue.lock();
         if queue.closed {
             return Err(PTY_GONE.into());
@@ -264,6 +282,9 @@ impl PtyInput {
         // An Esc alone joins no text: a turn is stopped all the same.
         if kind == InputKind::Own && (busy || (data != [27] && self.typed_unseen())) {
             return Err(PTY_BUSY.into());
+        }
+        if drawn.is_some_and(|n| n != self.0.printed.load(std::sync::atomic::Ordering::SeqCst)) {
+            return Err(PTY_MOVED.into());
         }
         if kind == InputKind::Typed {
             let line = LinePart::of(&data);

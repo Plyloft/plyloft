@@ -15,10 +15,11 @@ export interface WakeNext {
   held: "closed" | "unverified" | "question" | "review" | "changed" | "busy" | null;
 }
 export const connectWakeNext = (workspaceId: string) => invoke<WakeNext[]>("connect_wake_next", { workspaceId });
-/** No text goes from here. The backend checks everything again. */
-export const connectWake = (workspaceId: string, item: string, to: string) => invoke<void>("connect_wake", { workspaceId, item, to });
+/** No text goes from here. The backend checks everything again, and that the
+ *  terminal printed no more than was `drawn`. */
+export const connectWake = (workspaceId: string, item: string, to: string, drawn?: number) => invoke<void>("connect_wake", { workspaceId, item, to, drawn });
 /** Codex on Windows only: the Enter of the sentence just typed there. */
-export const connectWakeEnter = (workspaceId: string, item: string, to: string) => invoke<void>("connect_wake_enter", { workspaceId, item, to });
+export const connectWakeEnter = (workspaceId: string, item: string, to: string, drawn?: number) => invoke<void>("connect_wake_enter", { workspaceId, item, to, drawn });
 
 export const HELD: Record<NonNullable<WakeNext["held"]>, string> = {
   closed: "It is muted or closed.",

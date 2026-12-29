@@ -1,0 +1,90 @@
+// How much of what a terminal printed its xterm has drawn, by the backend's
+// own count (`pty://data`'s offset). Plyloft types into a chat only on a
+// screen that is up to date: a menu that arrived and isn't drawn yet, as in a
+// hidden window with its slowed timers, would take the Enter. The backend
+// compares the number once more as it writes (`pty_io.rs`, `push_at`).
+// Pure module state, no Tauri: node-testable.
+
+/** The backend's words when the terminal printed more meanwhile. */
+export const PTY_MOVED = "The screen changed meanwhile, so nothing was written.";
+/** Nothing was written, and why. */
+export class HeldBack extends Error {}
+
+type Stream = { end: number; behind: number; flush: () => void; wake: Set<() => void> };
+const streams = new Map<string, Stream>();
+
+export interface DrawnStream {
+  /** Output came in; `offset`: where it starts in the terminal's own. */
+  arrived(length: number, offset?: number): void;
+  /** xterm has parsed this much more. */
+  drew(length: number): void;
+  end(): void;
+}
+
+/** `flush` hands xterm what waits for the next frame. */
+export function followDrawn(pty: string, flush: () => void): DrawnStream {
+  const s: Stream = { end: 0, behind: 0, flush, wake: new Set() };
+  streams.set(pty, s);
+  const tell = () => [...s.wake].forEach((f) => f());
+  return {
+    arrived(length, offset) {
+      s.end = (offset ?? s.end) + length;
+      s.behind += length;
+    },
+    drew(length) {
+      s.behind -= length;
+      if (s.behind <= 0) tell();
+    },
+    end() {
+      if (streams.get(pty) === s) streams.delete(pty);
+      tell();
+    },
+  };
+}
+
+/** The bytes on the screen, when they are all there are; else undefined. */
+export function drawnNow(pty: string): number | undefined {
+  const s = streams.get(pty);
+  return s && s.behind === 0 ? s.end : undefined;
+}
+
+type Sleep = (ms: number) => Promise<void>;
+const plainSleep: Sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/** Longer than one of the backend's ticks, which wake a suspended page. */
+const DRAW_MS = 6000;
+/** Everything received is drawn now. False: not within the time. A terminal
+ *  nobody follows has nothing to wait for; the backend refuses its writes. */
+export async function drawnAll(pty: string, sleep: Sleep = plainSleep): Promise<boolean> {
+  const until = Date.now() + DRAW_MS;
+  for (;;) {
+    const s = streams.get(pty);
+    if (!s || s.behind === 0) return true;
+    if (Date.now() >= until) return false;
+    s.flush();
+    if (s.behind === 0) return true;
+    let heard = () => {};
+    const drew = new Promise<void>((done) => s.wake.add((heard = done)));
+    await Promise.race([drew, sleep(500)]);
+    s.wake.delete(heard);
+  }
+}
+
+const TRIES = 6;
+const AGAIN_MS = 60;
+/** Writes once the screen is up to date and `refuse` finds nothing on it.
+ *  With more printed on the way, it looks again. */
+export async function writeWhenDrawn(pty: string, refuse: () => string | null, write: (drawn: number | undefined) => Promise<void>, sleep: Sleep = plainSleep): Promise<void> {
+  for (let i = 1; ; i++) {
+    if (!(await drawnAll(pty, sleep))) throw new HeldBack(PTY_MOVED);
+    // From here to the call nothing else runs.
+    const why = refuse();
+    if (why) throw new HeldBack(why);
+    try {
+      return await write(drawnNow(pty));
+    } catch (e) {
+      if (e !== PTY_MOVED || i >= TRIES) throw e;
+    }
+    await sleep(AGAIN_MS);
+  }
+}

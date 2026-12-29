@@ -22,10 +22,13 @@ import {
 } from "./builderInject.ts";
 import { notReachedWords, reachedNotSentWords, type CompareVendor } from "./compareWords.ts";
 import { boxShowsWholePaste } from "./promptBoxState.ts";
+import { HeldBack } from "./ptyDrawn.ts";
 import type { TileScreenNow } from "./tileScreen.ts";
 
 export interface PasteTileDeps {
-  write(bytes: Uint8Array): Promise<void>;
+  /** `refuse`: what to ask of the screen once it is up to date, right before
+   *  the bytes go (`ptyDrawn.ts`). */
+  write(bytes: Uint8Array, refuse: () => string | null): Promise<void>;
   /** The tile's screen now (`lib/tileScreen`), or null. */
   screen(): TileScreenNow | null;
   now(): number;
@@ -68,8 +71,17 @@ export async function pasteIntoTile(
   if (refused) return { ok: false, written: false, words: refused };
   let wrote = false;
   let pasteStart = 0;
+  // No Enter if the member typed into the tile since the paste began: it would
+  // submit their keys with ours (ConPTY interleaves them). 1.184.2: nor when a
+  // question came since: that Enter would answer it.
+  const enterWanted = () => {
+    const s = deps.screen();
+    if (!s || s.decision || (s.boxDrawn === false && s.holds(plainForKeys(text)) !== true)) return false;
+    return s.lastInputAt <= pasteStart && (options.stillWanted?.() ?? true);
+  };
   const write = async (bytes: Uint8Array) => {
-    await deps.write(bytes);
+    // The first bytes need a free box, the Enter one that holds them.
+    await deps.write(bytes, wrote ? () => (enterWanted() ? null : reachedNotSentWords(options.vendor)) : options.guard);
     wrote = true;
   };
   try {
@@ -89,14 +101,7 @@ export async function pasteIntoTile(
             return s ? s.overlay : null;
           },
           pasteShown: () => boxShowsWholePaste((deps.screen()?.blockTail ?? "").split("\n"), plainForKeys(text)),
-          // No Enter if the member typed into the tile since the paste began:
-          // it would submit their keys with ours (ConPTY interleaves them).
-          // 1.184.2: nor when a question came since: that Enter would answer it.
-          stillWanted: () => {
-            const s = deps.screen();
-            if (!s || s.decision || (s.boxDrawn === false && s.holds(plainForKeys(text)) !== true)) return false;
-            return s.lastInputAt <= pasteStart && (options.stillWanted?.() ?? true);
-          },
+          stillWanted: enterWanted,
           now: deps.now,
           sleep: deps.sleep,
         });
@@ -108,6 +113,7 @@ export async function pasteIntoTile(
     }
     return { ok: true };
   } catch (e) {
+    if (!wrote && e instanceof HeldBack) return { ok: false, written: false, words: e.message };
     const message = e instanceof Error ? e.message : "";
     const help = codexScreenHelp(message, false);
     if (wrote) return { ok: false, written: true, words: help ?? reachedNotSentWords(options.vendor) };

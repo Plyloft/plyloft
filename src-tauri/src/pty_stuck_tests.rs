@@ -184,9 +184,11 @@ fn the_window_s_calls_never_wait_and_keep_their_order() {
     call("paste", "pty_write", json!({ "id": "stuck", "data": vec![b'x'; 65536] }));
     call("key", "pty_write", json!({ "id": "stuck", "data": b"y" }));
     assert_eq!(wait("key"), Ok(()));
-    call("own", "pty_write", json!({ "id": "stuck", "data": b"message\r", "own": true }));
+    call("own", "pty_write", json!({ "id": "stuck", "data": b"message\r", "own": true, "drawn": 0 }));
     assert_eq!(wait("own"), Err(json!(crate::pty_io::PTY_BUSY)));
-    call("name", "pty_write", json!({ "id": "stuck", "data": b"/rename x", "automaticRename": true }));
+    call("blind", "pty_write", json!({ "id": "other", "data": b"message\r", "own": true }));
+    assert_eq!(wait("blind"), Err(json!(crate::pty_io::PTY_MOVED)), "on a screen nobody looked at");
+    call("name", "pty_write", json!({ "id": "stuck", "data": b"/rename x", "automaticRename": true, "drawn": 0 }));
     assert_eq!(wait("name"), Err(json!("connect-rename-deferred")));
     call("size", "pty_resize", json!({ "id": "stuck", "cols": 90, "rows": 20 }));
     assert_eq!(wait("size"), Ok(()));
@@ -239,7 +241,7 @@ fn measure_key_to_echo_among_busy_terminals() {
         direct_echo.recv_timeout(Duration::from_secs(5)).unwrap();
         before.push(at.elapsed());
         let at = Instant::now();
-        registry.queue_input("queued", b"k".to_vec(), InputKind::Typed, false, Box::new(|_| {})).unwrap();
+        registry.queue_input("queued", b"k".to_vec(), InputKind::Typed, false, None, Box::new(|_| {})).unwrap();
         call.push(at.elapsed());
         printed.recv_timeout(Duration::from_secs(5)).unwrap();
         now.push(at.elapsed());
@@ -260,7 +262,7 @@ fn measure_key_to_echo_among_busy_terminals() {
 fn types(registry: &PtyRegistry, id: &str, data: &[u8]) {
     let (tx, rx) = std::sync::mpsc::channel();
     let done = Box::new(move |result| tx.send(result).unwrap());
-    registry.queue_input(id, data.to_vec(), crate::pty_io::InputKind::Typed, false, done).unwrap();
+    registry.queue_input(id, data.to_vec(), crate::pty_io::InputKind::Typed, false, None, done).unwrap();
     assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Ok(()));
 }
 

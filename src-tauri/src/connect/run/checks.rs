@@ -418,7 +418,7 @@ fn whatever_stops_it_only_the_person_goes_on() {
         }),
         ("usageLimit", |r| {
             let states = r.nodes.iter().map(|p| (p.id.clone(), ChatState::UsageLimit)).collect();
-            act(r, Action::States { states }).unwrap();
+            act(r, Action::States { states, drafts: HashSet::new() }).unwrap();
         }),
         ("failures", |r| {
             let chats: Vec<String> = run(r).slots[1..].iter().map(|s| s.chat.clone().unwrap()).collect();
@@ -571,6 +571,69 @@ fn a_second_wake_that_cannot_be_typed_does_not_hide_the_task() {
     assert_eq!(item(&r, &key).status, "blocked");
     assert!(!r.second_wake_due(&key));
     assert_eq!((run(&r).used.wakes, looks(&r)), (used + 1, vec!["noAnswer".to_owned()]));
+    let said = &item(&r, &key).progress.last().unwrap().text;
+    assert!(said.contains("couldn't write to this chat") && !said.contains("woke this chat again"), "{said}");
+    assert_eq!(run(&r).moment.failures, 0, "the chat didn't fail");
+}
+
+#[test]
+fn a_task_is_not_given_up_while_the_persons_text_is_in_the_box() {
+    let mut r = team(|_| ());
+    let worker = of(&r, Part::Worker);
+    let key = give(&mut r, &worker, "Fix it").unwrap();
+    take(&mut r, &key);
+    r.drafts = [worker.clone()].into();
+    for _ in 0..4 {
+        beat(&mut r, ChatState::YourTurn);
+        r.expire(now());
+        *r.run.as_mut().unwrap().moment.idle.get_mut(&key).expect("it is timed") -= 7 * 60_000;
+        r.expire(now());
+    }
+    assert_eq!(item(&r, &key).status, "received");
+    assert!(r.second_wake_due(&key), "it goes once the box is free");
+    // Sent or cleared: from here the wake has its time again.
+    r.drafts.clear();
+    beat(&mut r, ChatState::YourTurn);
+    r.expire(now());
+    assert_eq!(item(&r, &key).status, "received");
+    assert!(looks(&r).is_empty());
+}
+
+#[test]
+fn with_no_turn_left_it_does_not_say_that_it_woke_the_chat_again() {
+    let mut r = team(|_| ());
+    let worker = of(&r, Part::Worker);
+    let key = give(&mut r, &worker, "Fix it").unwrap();
+    take(&mut r, &key);
+    let run = r.run.as_mut().unwrap();
+    run.used.wakes = run.limits.wakes;
+    sits(&mut r, &key);
+    let x = item(&r, &key);
+    assert_eq!(x.status, "blocked");
+    assert!(x.progress.last().unwrap().text.contains("no turn was left"));
+}
+
+#[test]
+fn links_of_a_team_nobody_can_read_are_still_offered() {
+    let newer = r#"{"version":2,"workspaces":{}}"#;
+    for (file, kept) in [(Some(newer), true), (Some("{ not json"), true), (None, false)] {
+        let dir = TempDir::new().unwrap();
+        if let Some(file) = file {
+            write(&dir, file);
+        }
+        // The second start finds the broken one set aside.
+        for _ in 0..2 {
+            let hub = hub(&dir);
+            hub.apply(WS, Action::View, None).unwrap();
+            within(&hub, |r| {
+                assert_eq!(r.outlives_for_tests(steps::TOPIC), kept, "{file:?}");
+                start(r, |_| ());
+                r.end_run();
+                assert!(!r.outlives_for_tests(steps::TOPIC), "this one ended here");
+            });
+            hub.5.close(&Default::default());
+        }
+    }
 }
 
 #[test]
@@ -877,6 +940,21 @@ fn the_page_is_kept_awake_only_while_something_goes_on() {
     assert!(!hub.goes_on(), "paused");
     hub.apply(WS, resume(0, 0), None).unwrap();
     assert!(hub.goes_on());
+    // Ready for the person: once the window had the time to say it.
+    within(&hub, |r| {
+        r.run.as_mut().unwrap().given = 1;
+        r.run.as_mut().unwrap().slots.iter_mut().for_each(|s| s.state = SlotState::On);
+        beat(r, ChatState::YourTurn);
+        r.expire(now());
+        *r.run.as_mut().unwrap().moment.lead_free.as_mut().unwrap() -= 61_000;
+        r.expire(now());
+        assert!(view(r).ready);
+    });
+    assert!(hub.goes_on(), "just now");
+    within(&hub, |r| *r.run.as_mut().unwrap().moment.lead_free.as_mut().unwrap() -= 60_000);
+    assert!(!hub.goes_on(), "ready");
+    within(&hub, |r| r.run.as_mut().unwrap().moment.lead_free = None);
+    assert!(hub.goes_on(), "it works again");
     hub.apply(WS, Action::EndRun, None).unwrap();
     assert!(!hub.goes_on(), "ended");
 }
@@ -907,6 +985,9 @@ fn an_allowed_wake_or_a_line_of_cards_alone_keeps_the_page_awake() {
     let consent = json!({"proposal": r.proposals[0].id, "ids": [r.proposals[0].cards[0].id], "atOnce": 1, "afterMerge": false, "hours": 1});
     r.control(Action::StartCards { consent: serde_json::from_value(consent).unwrap() }).unwrap();
     assert!(on(&r));
+    let mut over = r.clone();
+    over.card_run.as_mut().unwrap().cards[0].step = cards::CardStep::Ready;
+    assert!(!on(&over), "each is ready or merged");
     r.control(Action::PauseCards { why: "person".into() }).unwrap();
     assert!(!on(&r));
 }
@@ -1498,4 +1579,19 @@ fn a_chat_paused_by_hand_never_holds_the_team_in_silence() {
             assert!(run(&r).on && said(&r).is_empty());
         }
     }
+}
+
+/// With one AI doing and reviewing, the orchestrator asked the person which
+/// chat to choose (walk 2026-12-29).
+#[test]
+fn the_orchestrator_can_tell_who_works_from_who_reviews() {
+    let r = team(|v| v["reviewer"] = json!("Claude"));
+    let lead = of(&r, Part::Lead);
+    let seen = r.peers_view(&lead).unwrap();
+    let of_chat = |id: &str| seen["links"].as_array().unwrap().iter().find(|l| l["id"] == *id).unwrap().clone();
+    let (worker, reviewer) = (of_chat(&of(&r, Part::Worker)), of_chat(&of(&r, Part::Reviewer)));
+    assert_eq!((&worker["teamPart"], &worker["takesTasks"]), (&json!("worker"), &json!(true)));
+    assert_eq!((&reviewer["teamPart"], &reviewer["takesTasks"]), (&json!("reviewer"), &json!(false)));
+    let mine = r.peers_view(&of(&r, Part::Worker)).unwrap();
+    assert!(mine["links"][0].get("teamPart").is_none(), "only the orchestrator chooses");
 }

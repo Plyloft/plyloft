@@ -6,7 +6,7 @@ import type { RunAfter, RunLook, RunPart, RunWhy, SlotWhy } from "./connectIpc";
 // names it.
 
 const LEAD =
-  "You are the orchestrator of my chats in Plyloft. I started this team in Plyloft, with limits I chose. Use ply_connect peers once. Peers with takesTasks true can take a task from you with ply_connect assign. " +
+  "You are the orchestrator of my chats in Plyloft. I started this team in Plyloft, with limits I chose. Use ply_connect peers once. Peers with takesTasks true can take a task from you with ply_connect assign. When several can, choose one yourself: don't ask me which. A peer with teamPart reviewer gets the finished work from Plyloft, so assign nothing to it. " +
   "Assign only work the goal below needs. Make each task small, say what to do and how to check it, and never assign the same work twice. " +
   "Each chat may work in its own copy of the project and doesn't see the others' work until I merge it, so give tasks that build on each other to the same chat. " +
   "After assigning, finish your turn: don't wait or poll. Plyloft wakes you when a report arrives, and then ply_connect receive brings it. " +
@@ -61,7 +61,7 @@ export const RUN_PAUSED: Record<RunWhy, string> = {
   time: "Paused: the time is over",
   used: "Paused: its turns are used up",
   usageLimit: "Paused: a chat reached its usage limit",
-  failures: "Paused: three tasks in a row were blocked",
+  failures: "Paused: three tasks in a row weren’t finished",
   pausedAll: "Paused with all links",
   lead: "Paused: the chat that plans was closed",
   quit: "Paused: Plyloft was closed",

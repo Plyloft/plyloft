@@ -5,6 +5,7 @@ import { DRAFT, HELD, WAKE_SENTENCE, type WakeNext } from "../lib/connectWaking"
 import type { CompareAnswer } from "../lib/compareIpc";
 import { TICK } from "../lib/connectTick";
 import { setPlatformForTests } from "../lib/platform";
+import { followDrawn } from "../lib/ptyDrawn";
 import { registerTileScreen, type TileScreenNow } from "../lib/tileScreen";
 import { useTiles, type Tile } from "../store/tileStore";
 import { act, renderUi, screen } from "./render";
@@ -107,6 +108,22 @@ describe("the wake loop", () => {
     await pass();
     expect(r.tauri.callsOf("connect_wake").length).toBe(1);
     expect(screen.getByTestId("held").textContent).toBe("");
+  });
+
+  // The batch and xterm's own timers are slow in a hidden window.
+  it("types nothing over a menu that arrived and wasn't drawn yet", async () => {
+    const menu = () => { look = idle({ decision: true, readyBox: null, boxDrawn: false }); };
+    const stream = followDrawn("pty-d", () => void setTimeout(() => { menu(); stream.drew(40); }, 5));
+    stream.arrived(40, 0);
+    const r = mount();
+    await pass();
+    expect(r.tauri.callsOf("connect_wake")).toEqual([]);
+    expect(screen.getByTestId("held").textContent).not.toBe("");
+    // Answered: the number goes along, for the backend to compare.
+    look = idle();
+    await pass();
+    expect(r.tauri.callsOf("connect_wake").map((c) => c.args)).toEqual([{ workspaceId: "w", item: "task-1", to: "d", drawn: 40 }]);
+    stream.end();
   });
 
   it("goes on to the next chat when the first one isn't free", async () => {
@@ -228,6 +245,21 @@ describe("the wake loop", () => {
       expect(r.tauri.callsOf("connect_wake").length).toBe(1);
       expect(r.tauri.callsOf("connect_wake_enter")).toEqual([]);
       expect(said()).toBe(UNSENT);
+    }, 30_000);
+
+    it("sends no Enter to a menu that came with the sentence and wasn't drawn yet", async () => {
+      codex();
+      const r = mount();
+      const stream = followDrawn("pty-d", () => void setTimeout(() => { look = idle({ decision: true, boxDrawn: false, holds: () => false }); stream.drew(9); }, 5));
+      r.tauri.fixture("compare_tile_answer", answers.compare_tile_answer);
+      const box = drawn();
+      r.tauri.fixture("connect_wake", () => { box.wake(); setTimeout(() => stream.arrived(9, 0), 100); });
+      await look5();
+      await until(() => said() !== "");
+      await later();
+      expect(r.tauri.callsOf("connect_wake").length).toBe(1);
+      expect(r.tauri.callsOf("connect_wake_enter")).toEqual([]);
+      stream.end();
     }, 30_000);
 
     const last = (stopped: "used" | "person" | "paused") =>

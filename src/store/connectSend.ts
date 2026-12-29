@@ -4,9 +4,11 @@ import { compareTileAnswer } from "../lib/compareIpc";
 import { deliveryGate } from "../lib/compareView";
 import { notReachedWords, targetAsksWords, targetEndedWords, targetUnknownWords, type CompareVendor } from "../lib/compareWords";
 import { connectWake, connectWakeEnter, WAKE_SENTENCE } from "../lib/connectWaking";
+import { pageWait } from "../lib/connectTick";
 import { draftKnown } from "../lib/continueOn";
 import { pasteIntoTile } from "../lib/pasteIntoTile";
 import { isWindows } from "../lib/platform";
+import { drawnAll, HeldBack, writeWhenDrawn } from "../lib/ptyDrawn";
 import { ptyWriteOwn } from "../lib/ptyOwnWrite";
 import { tileScreenNow } from "../lib/tileScreen";
 import { factsOfTile } from "./compareActions";
@@ -31,6 +33,7 @@ export async function promptFree(pty: string, still: () => string | null, quiet 
     // Which conversation it is in and whether a turn is open, by the CLI's
     // own file. The answer's text isn't looked at.
     const answer = await compareTileAnswer(pty, quiet);
+    if (!(await drawnAll(pty, pageWait))) return { ok: false, words: targetUnknownWords(vendor) };
     const screen = tileScreenNow(tile.id);
     if (!screen) return { ok: false, words: targetUnknownWords(vendor) };
     if ((await tileScreenBlock(screen.blockTail)) !== null) return { ok: false, words: targetAsksWords(vendor) };
@@ -56,10 +59,10 @@ async function typeOwn(pty: string, text: string, still: () => string | null, qu
   const id = useTiles.getState().getTileByPtyId(pty)?.id;
   if (!id) return { sent: false, left: false, words: notReachedWords(free.vendor) };
   const sent = await pasteIntoTile(text, { vendor: free.vendor, windows: isWindows(), submit: true, guard: free.guard, stillWanted: () => still() === null }, {
-    write: (bytes) => ptyWriteOwn(pty, bytes),
+    write: (bytes, refuse) => ptyWriteOwn(pty, bytes, refuse, pageWait),
     screen: () => tileScreenNow(id),
     now: () => Date.now(),
-    sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
+    sleep: pageWait,
   });
   return sent.ok ? { sent: true } : { sent: false, left: sent.written, words: sent.words };
 }
@@ -90,7 +93,7 @@ export async function sendRunMessage(pty: string, text: string, still: () => str
     if (!screen || tile.status !== "running" || screen.working === true || screen.decision === true || screen.lastInputAt > at) return typed;
     if (gone >= DRAWN_MS && screen.draft === false) return typed;
     if (gone >= LEFT_MS) return screen.draft === true ? { sent: false, left: true, words: UNSENT } : typed;
-    await new Promise((done) => setTimeout(done, 250));
+    await pageWait(250);
   }
 }
 
@@ -100,16 +103,17 @@ export async function wakeChat(ws: string, item: string, to: string, pty: string
   const free = await promptFree(pty, still, true);
   if (!free.ok) return free.words;
   let refused: string | null = null;
-  const go = async (write: () => Promise<void>) => {
+  // Never on a screen that isn't up to date: `refuse` looks once it is.
+  const go = async (send: typeof connectWake, refuse: () => string | null) => {
     try {
-      await write();
+      await writeWhenDrawn(pty, refuse, (drawn) => send(ws, item, to, drawn), pageWait);
     } catch (e) {
-      refused = typeof e === "string" ? e : "Plyloft couldn’t reach it.";
+      refused = typeof e === "string" ? e : e instanceof HeldBack ? e.message : "Plyloft couldn’t reach it.";
       throw e;
     }
   };
   if (!submitsSeparately(free.vendor, isWindows())) {
-    return go(() => connectWake(ws, item, to)).then(() => null, () => refused);
+    return go(connectWake, free.guard).then(() => null, () => refused);
   }
   // Codex on Windows reads a paste as keys, and an Enter with it as part of
   // them: the sentence first, then its Enter once the box shows it. Only then.
@@ -120,13 +124,13 @@ export async function wakeChat(ws: string, item: string, to: string, pty: string
     vendor: free.vendor, windows: true, submit: true, guard: free.guard,
     stillWanted: () => still() === null && tileScreenNow(id)?.holds(WAKE_SENTENCE) === true,
   }, {
-    write: async () => {
-      await go(() => (typed ? connectWakeEnter : connectWake)(ws, item, to));
+    write: async (_, refuse) => {
+      await go(typed ? connectWakeEnter : connectWake, refuse);
       typed = true;
     },
     screen: () => tileScreenNow(id),
     now: () => Date.now(),
-    sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
+    sleep: pageWait,
   });
   if (sent.ok) return null;
   return typed ? UNSENT : (refused ?? sent.words);

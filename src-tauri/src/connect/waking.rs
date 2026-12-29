@@ -400,9 +400,10 @@ pub(crate) fn connect_wake_next(registry: tauri::State<'_, crate::pty::PtyRegist
     }
 }
 
-/// The window has just seen an empty prompt there. It gives no text.
+/// The window has just seen an empty prompt there, with `drawn` of its bytes
+/// on the screen. It gives no text.
 #[tauri::command(async)]
-pub(crate) fn connect_wake(registry: tauri::State<'_, crate::pty::PtyRegistry>, workspace_id: String, item: String, to: String) -> Result<()> {
+pub(crate) fn connect_wake(registry: tauri::State<'_, crate::pty::PtyRegistry>, workspace_id: String, item: String, to: String, drawn: u64) -> Result<()> {
     #[cfg(any(target_os = "macos", windows))]
     {
         use crate::terminal_sessions as sessions;
@@ -411,12 +412,12 @@ pub(crate) fn connect_wake(registry: tauri::State<'_, crate::pty::PtyRegistry>, 
         };
         registry.connect.wake(&workspace_id, &item, &to, current, |pty, apart| {
             let enter = if apart { "" } else { "\r" };
-            registry.queue_wake(pty, format!("\x1b[200~{SENTENCE}\x1b[201~{enter}").into_bytes())
+            registry.queue_wake(pty, format!("\x1b[200~{SENTENCE}\x1b[201~{enter}").into_bytes(), drawn)
         })
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
-        let _ = (registry, workspace_id, item, to);
+        let _ = (registry, workspace_id, item, to, drawn);
         Err("Connect tools aren’t available on this system.".into())
     }
 }
@@ -424,12 +425,12 @@ pub(crate) fn connect_wake(registry: tauri::State<'_, crate::pty::PtyRegistry>, 
 /// The window sees the sentence of `connect_wake` in that chat's box, and
 /// nothing else.
 #[tauri::command(async)]
-pub(crate) fn connect_wake_enter(registry: tauri::State<'_, crate::pty::PtyRegistry>, workspace_id: String, item: String, to: String) -> Result<()> {
+pub(crate) fn connect_wake_enter(registry: tauri::State<'_, crate::pty::PtyRegistry>, workspace_id: String, item: String, to: String, drawn: u64) -> Result<()> {
     #[cfg(any(target_os = "macos", windows))]
-    return registry.connect.wake_enter(&workspace_id, &item, &to, |pty| registry.queue_wake(pty, b"\r".to_vec()));
+    return registry.connect.wake_enter(&workspace_id, &item, &to, |pty| registry.queue_wake(pty, b"\r".to_vec(), drawn));
     #[cfg(not(any(target_os = "macos", windows)))]
     {
-        let _ = (registry, workspace_id, item, to);
+        let _ = (registry, workspace_id, item, to, drawn);
         Err("Connect tools aren’t available on this system.".into())
     }
 }

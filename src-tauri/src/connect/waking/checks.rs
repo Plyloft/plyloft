@@ -279,7 +279,7 @@ fn it_stops_at_once_and_says_why() {
         ("paused", |r| r.control(Action::Pause { id: "*".into(), paused: true }).unwrap()),
         ("paused", |r| r.control(Action::Pause { id: "a".into(), paused: true }).unwrap()),
         ("person", |r| r.control(Action::StopWaking { id: "a".into() }).unwrap()),
-        ("usageLimit", |r| r.control(Action::States { states: HashMap::from([("b".into(), ChatState::UsageLimit)]) }).unwrap()),
+        ("usageLimit", |r| r.control(Action::States { states: HashMap::from([("b".into(), ChatState::UsageLimit)]), drafts: HashSet::new() }).unwrap()),
         ("time", |r| r.expire(now() + HOUR)),
         ("time", |r| r.expire(now() - HOUR)),
     ];

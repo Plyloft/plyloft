@@ -361,7 +361,7 @@ export type ProposedCard = { id: string; title: string; text: string; area: stri
 export type ProposalBoard = { mode: "local" | "githubIssues"; repo: string | null };
 export type ProposalOutcome = { created: string[]; failed: { id: string; reason: string } | null; /** Issues still on their way to GitHub. */ following: number; /** Issues the next Sync makes. */ waiting: number };
 
-export type StateBeat = { op: "states"; states: Record<string, ChatState> };
+export type StateBeat = { op: "states"; states: Record<string, ChatState>; /** At their prompt with the person’s text in the box. */ drafts?: string[] };
 
 /** None of these needs the version: each says whole what it changes. */
 export type RunAction =

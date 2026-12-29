@@ -1,5 +1,7 @@
-import { ptyWrite, terminalTileNamePassed } from "../ipc";
+import { terminalTileNamePassed } from "../ipc";
 import { useTiles } from "../store/tileStore";
+import { HeldBack, PTY_MOVED } from "./ptyDrawn";
+import { ptyWriteRename } from "./ptyOwnWrite";
 import { typableName } from "./renameGate";
 import { endsOnKeyHint, rowHoldsCommand } from "./promptBoxState";
 import { tileScreenNow, type TileScreenNow } from "./tileScreen";
@@ -33,28 +35,34 @@ export async function passNameToCli(
   const clean = typableName(name);
   if (!clean) return;
   // Only into the CLI's own box: a menu or a question would take the keys.
-  const before = screenAsksNothing(ptyId);
-  if (!before || before.boxDrawn === false) return "deferred";
+  const free = () => {
+    const before = screenAsksNothing(ptyId);
+    return !before || before.boxDrawn === false ? "deferred" : null;
+  };
+  if (free()) return "deferred";
   const enc = new TextEncoder();
   let typed = false;
   try {
-    await ptyWrite(ptyId, enc.encode(`/rename ${clean}`), true);
+    await ptyWriteRename(ptyId, enc.encode(`/rename ${clean}`), free);
     typed = true;
     // Its Enter goes once the command is seen in the box, its suggestions
     // under it. A question drawn since: it stays there, unsent, and the name
     // is still to be passed.
+    const held = () => {
+      const after = screenAsksNothing(ptyId);
+      return current() && after && rowHoldsCommand(after.blockTail, "/rename") ? null : "unsent";
+    };
     for (let look = 1; ; look++) {
       await wait(SUBMIT_DELAY_MS);
-      const after = screenAsksNothing(ptyId);
       if (!current()) return "unsent";
-      if (after && rowHoldsCommand(after.blockTail, "/rename")) break;
+      if (!held()) break;
       if (look >= SUBMIT_LOOKS) return "unsent";
     }
-    await ptyWrite(ptyId, enc.encode("\r"), true);
+    await ptyWriteRename(ptyId, enc.encode("\r"), held);
     if (current()) await terminalTileNamePassed(ptyId, clean, generation);
   } catch (error) {
     // Only retry a refusal before any text was written. If a review
     // started during the delay, leave the draft alone and never replay Enter.
-    if (error === "connect-rename-deferred") return typed ? "unsent" : "deferred";
+    if (error === "connect-rename-deferred" || error === PTY_MOVED || error instanceof HeldBack) return typed ? "unsent" : "deferred";
   }
 }

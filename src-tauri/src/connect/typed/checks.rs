@@ -37,7 +37,7 @@ impl Walk {
     /// What the window says of the chats.
     fn says(&self, state: ChatState) {
         let ids = ["a", "b", "d"].map(|id| (id.to_owned(), state));
-        self.0.command("w", Action::States { states: ids.into() }, None).unwrap();
+        self.0.command("w", Action::States { states: ids.into(), drafts: HashSet::new() }, None).unwrap();
     }
     fn call(&self, started: i64) {
         self.with(|r| r.typed_checked("d", Some(&Turn { started, user: true })));

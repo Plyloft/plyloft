@@ -418,11 +418,21 @@ impl Room {
         all
     }
 
+    /// All the person asked for is done, for this long at least.
+    fn ready_for(&self, t: i64, more: i64) -> bool {
+        let Some(run) = &self.run else { return false };
+        let settled = self.todo().is_none() && run.slots.iter().all(|s| matches!(s.state, SlotState::On | SlotState::Gone));
+        run.on && run.given > 0 && settled && !self.busy(run) && run.moment.lead_free.is_some_and(|at| t - at >= SETTLED + more)
+    }
+    /// The window had the time to say so, also from out of sight.
+    pub(in crate::connect) fn long_ready(&self, t: i64) -> bool {
+        self.ready_for(t, SETTLED)
+    }
+
     fn view_run(&self, t: i64) -> Option<View> {
         let run = self.run.as_ref()?;
         let todo = self.todo();
-        let settled = todo.is_none() && run.slots.iter().all(|s| matches!(s.state, SlotState::On | SlotState::Gone));
-        let ready = run.on && run.given > 0 && settled && !self.busy(run) && run.moment.lead_free.is_some_and(|at| t - at >= SETTLED);
+        let ready = self.ready_for(t, 0);
         let chats = run.slots.iter().filter_map(|s| s.chat.clone());
         Some(View {
             id: run.id.clone(),

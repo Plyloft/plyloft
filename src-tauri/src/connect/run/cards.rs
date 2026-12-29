@@ -101,7 +101,7 @@ impl CardRun {
         self.until = Some(t + self.whole() - self.ms);
     }
     /// Still something to start or to follow.
-    fn going(&self) -> bool {
+    pub(in crate::connect) fn going(&self) -> bool {
         self.cards.iter().any(|c| matches!(c.step, CardStep::Waiting | CardStep::Starting | CardStep::Working))
     }
 }

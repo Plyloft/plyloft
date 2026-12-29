@@ -308,11 +308,20 @@ struct Moment {
     nudge: HashSet<String>,
     /// Tasks given up because nobody answered, each with the one the
     /// orchestrator gave and where that was. A late report is still taken.
-    given_up: HashMap<String, (String, Stage)>,
+    given_up: HashMap<String, GivenUp>,
     /// One thread at a time works for it.
     driver: Arc<Mutex<()>>,
     /// Links were drawn that aren't saved yet.
     drew: bool,
+}
+
+/// A task given up: the one the orchestrator gave, where that was, and whether
+/// it counts toward a pause.
+#[derive(Clone, Debug)]
+struct GivenUp {
+    task: String,
+    stage: Stage,
+    counts: bool,
 }
 
 /// The run as the window may show it. No conversation ID but the ones to open
@@ -444,6 +453,10 @@ impl Run {
     }
     fn holding(&self, chat: &str) -> Option<&Slot> {
         self.slots.iter().find(|s| s.chat.as_deref() == Some(chat))
+    }
+    /// Whether this chat of the team only reviews. None: not of the team.
+    pub(super) fn reviews(&self, chat: &str) -> Option<bool> {
+        self.holding(chat).map(|s| s.part == Part::Reviewer)
     }
     fn place_of(&self, slot: &Slot) -> Place {
         if slot.part == Part::Lead { Place::Project } else { self.place }
@@ -648,6 +661,7 @@ impl Room {
         self.pause_cards("team");
         let mine: Vec<String> = self.items.iter().filter(|x| self.run_keeps(x)).map(|x| x.id.clone()).collect();
         after::forget(self.run.take());
+        self.run_unknown = false;
         let t = now();
         for item in self.items.iter_mut().filter(|x| mine.contains(&x.id)) {
             if item.kind == "task" {

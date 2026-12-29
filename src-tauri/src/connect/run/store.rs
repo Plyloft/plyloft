@@ -31,6 +31,8 @@ struct Saved {
     runs: BTreeMap<String, Value>,
     dirty: bool,
     failing: bool,
+    /// Some team of last time couldn't be read.
+    unknown: bool,
     leaving: Vec<String>,
     /// Said once in the window, as for the tasks.
     trouble: Option<work::Trouble>,
@@ -139,7 +141,13 @@ impl Store {
             },
             _ => (None, trouble("unread", None)),
         };
-        self.0.lock().trouble = said;
+        // Set aside at an earlier start, and nothing written since.
+        let aside = said.is_none() && !path.exists() && !work::copies(&path).is_empty();
+        {
+            let mut saved = self.0.lock();
+            saved.unknown = said.is_some() || aside;
+            saved.trouble = said;
+        }
         // Leave alone what can't be read rather than write over it.
         let Some(runs) = runs else {
             log::warn!("connect: the teams of last time couldn't be read; none is kept this time");
@@ -153,6 +161,9 @@ impl Store {
         self.0.lock().runs.get(ws).map(kept)
     }
 
+    pub(in crate::connect) fn unknown(&self) -> bool {
+        self.0.lock().unknown
+    }
     pub(in crate::connect) fn trouble(&self) -> Option<work::Trouble> {
         self.0.lock().trouble.clone()
     }

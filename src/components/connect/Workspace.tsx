@@ -16,7 +16,7 @@ import { ConnectRestore, LostProposals, TeamRestore } from "./Restore";
 import { Earlier, ForgetWork, WorkTrouble } from "./Earlier";
 import { CLOSED_CHAT, chatState, offeredNames, openProposals, proposer, teamShown } from "../../lib/connectTeam";
 import { listeningOf, listeningWords, renewable, roleMessage } from "../../lib/connectListening";
-import { sendRoleMessage } from "../../store/connectSend";
+import { sendRoleMessage, textInBox } from "../../store/connectSend";
 import type { NotStarted } from "./Listening";
 import { useWaking } from "./Waking";
 import { useStill } from "../../lib/connectStill";
@@ -330,13 +330,19 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
       return [p.id, chatState(tile, readiness?.get(tile.id), at)];
     })));
   };
+  // Read only at a beat: it looks at the drawn screens.
+  const drafts = useRef<(seen: Record<string, string>) => string[]>(() => []);
+  drafts.current = (seen) => peers.filter((p) => seen[p.id] === "yourTurn" && textInBox(p.pty)).map((p) => p.id);
   const stateKey = states.current();
   const told = !!stateKey;
   useEffect(() => {
     if (!told) return;
     const tell = () => {
       const now = states.current();
-      if (now) void connectControl(ws, { op: "states", states: JSON.parse(now) }, null).catch(() => {});
+      if (!now) return;
+      const seen = JSON.parse(now);
+      const typed = drafts.current(seen);
+      void connectControl(ws, { op: "states", states: seen, ...(typed.length ? { drafts: typed } : {}) }, null).catch(() => {});
     };
     tell();
     return everyBeat(5000, tell);

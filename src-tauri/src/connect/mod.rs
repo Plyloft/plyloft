@@ -22,7 +22,7 @@ mod restore;
 pub(crate) mod run;
 mod standby;
 mod team;
-mod tick;
+pub(crate) mod tick;
 mod topology;
 mod typed;
 pub(crate) use typed::Enter;
@@ -130,11 +130,17 @@ pub(crate) struct Room {
     left: HashSet<String>,
     #[serde(skip)]
     states: HashMap<String, (ChatState, i64)>,
+    // Of the same beat.
+    #[serde(skip)]
+    drafts: HashSet<String>,
     // What the person let this team do by itself (`run`).
     #[serde(skip)]
     run: Option<run::Run>,
     #[serde(rename = "run")]
     run_view: Option<run::View>,
+    /// Whether there was a team last time couldn't be read.
+    #[serde(skip)]
+    run_unknown: bool,
     #[serde(rename = "cardRun")]
     card_run: Option<run::cards::CardRun>,
     proposals: Vec<proposals::Proposal>,
@@ -478,6 +484,9 @@ pub(crate) enum Action {
     },
     States {
         states: HashMap<String, ChatState>,
+        /// The chats with text of the person's in their box, at their prompt.
+        #[serde(default)]
+        drafts: HashSet<String>,
     },
     /// For the chats that wait in `receive` now: the wait begins again.
     KeepListening {
@@ -1035,7 +1044,8 @@ impl Room {
             Action::EndCards => self.end_cards(),
             Action::Orchestrate { id, topic, links } => self.orchestrate(&id, &topic, links)?,
             Action::StopOrchestrating { id } => self.stop_orchestrating(&id)?,
-            Action::States { states } => {
+            Action::States { states, drafts } => {
+                self.drafts = drafts;
                 self.set_states(states);
                 return Ok(());
             }
@@ -1387,8 +1397,9 @@ impl Hub {
             if let Some(work) = work {
                 room.load_work(work);
             }
-            if let Some(run) = run {
-                room.load_run(run);
+            match run {
+                Some(run) => room.load_run(run),
+                None => room.run_unknown = self.5.unknown(),
             }
         }
         room.expire(now());
@@ -1459,8 +1470,9 @@ impl Hub {
         }
         // A beat every five seconds. The room can be hundreds of kilobytes,
         // and the file of saved links has nothing to do with it.
-        if let Action::States { states } = action {
+        if let Action::States { states, drafts } = action {
             if let Some(room) = self.0.lock().get_mut(ws).filter(|r| r.enabled) {
+                room.drafts = drafts;
                 room.set_states(states);
                 room.expire(now());
             }
