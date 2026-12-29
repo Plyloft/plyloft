@@ -221,7 +221,7 @@ export function wakesReach(c: Pick<RunConsent, "workers" | "reviewer" | "limits"
 export function reachWords(c: Pick<RunConsent, "workers" | "reviewer" | "limits">): string {
   const r = wakesReach(c);
   const from = Math.max(1, r.from);
-  return r.to < 1 ? "Too few turns for one task" : `About ${from === r.to ? n(r.to, "task") : `${from} to ${r.to} tasks`}, ${n(c.limits.hours, "hour")} at most`;
+  return r.to < 1 ? "Too few turns for one task" : `About ${from === r.to ? n(r.to, "task") : `${from} to ${r.to} tasks`}. Stops after ${n(c.limits.hours, "hour")}.`;
 }
 
 /** Three sizes in place of four numbers. */
@@ -255,9 +255,10 @@ export function teamSentence(c: Pick<RunConsent, "lead" | "workers" | "reviewer"
 export function agreeWords(c: Pick<RunConsent, "lead" | "workers" | "reviewer" | "checks">): string {
   const others = c.lead !== c.reviewer && !(c.reviewer && c.workers[c.reviewer === "Claude" ? "claude" : "codex"]);
   return [
-    c.checks ? "Uses your plan, and runs the project’s checks on this computer, on what the chats wrote." : "Uses your plan.",
+    "Uses your plan.",
+    c.checks && "After each task the project’s checks run on this computer, on code the chats wrote, without asking you again.",
     c.reviewer && others && `${COMPANY[c.reviewer]} receives the changes to review.`,
-    "Nothing is merged or published.",
+    "Claude and Codex still ask you for permissions. Nothing is merged or published.",
   ].filter(Boolean).join(" ");
 }
 /** What a number of turns is good for. */

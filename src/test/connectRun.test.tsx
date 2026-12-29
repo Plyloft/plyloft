@@ -211,6 +211,12 @@ describe("the first view of a team", () => {
     await user.click(within(waits).getByRole("button"));
     expect(p.onSlot).toHaveBeenCalledWith(expect.objectContaining({ slot: "a" }));
   });
+  it("says for which task a chat waits, also a reviewer’s", () => {
+    show(run({ slots: [slot("lead", { part: "lead" }), slot("a"), slot("r", { part: "reviewer", state: "held", why: "permission" })], after: [after({ stage: "reviewing", now: "review" })] }),
+      [task("t1", "completed"), task("review", "accepted", { to: ["r"] })]);
+    expect(document.querySelector('[data-run-need="place-r"]')?.textContent).toContain("Do t1");
+    expect(within(screen.getByRole("region", { name: "Tasks" })).getByRole("button").textContent).toBe("Do t1SearchWaits for you");
+  });
   it("says at the end what was done, where it is, and one next step", async () => {
     const r = run({ ready: true, slots: [slot("lead", { part: "lead" }), slot("a", { copyId: "c1" })], after: [after()] });
     const { p, user } = show(r, [task("t1", "completed")]);
@@ -296,7 +302,7 @@ describe("a size, in place of four numbers", () => {
   const base = { workers: { claude: 2, codex: 0 }, reviewer: "Codex" as const, limits: SIZES.normal.limits };
   it("says about how many tasks and at most how long", () => {
     const words = (["small", "normal", "large"] as const).map((k) => reachWords(withSize(base, k)));
-    expect(words).toEqual(["About 1 to 3 tasks, 2 hours at most", "About 2 to 8 tasks, 4 hours at most", "About 5 to 17 tasks, 8 hours at most"]);
+    expect(words).toEqual(["About 1 to 3 tasks. Stops after 2 hours.", "About 2 to 8 tasks. Stops after 4 hours.", "About 5 to 17 tasks. Stops after 8 hours."]);
   });
   it("keeps the AIs that were chosen, and knows when a number was changed by hand", () => {
     expect(withSize({ ...base, workers: { claude: 0, codex: 2 } }, "large").workers).toEqual({ claude: 0, codex: 3 });
@@ -306,8 +312,8 @@ describe("a size, in place of four numbers", () => {
   });
   it("names only what is the case in the consent", () => {
     const c = { lead: "Claude" as const, workers: { claude: 2, codex: 0 }, reviewer: "Codex" as const, checks: true };
-    expect(agreeWords(c)).toBe("Uses your plan, and runs the project’s checks on this computer, on what the chats wrote. OpenAI receives the changes to review. Nothing is merged or published.");
-    expect(agreeWords({ ...c, reviewer: "Claude", checks: false })).toBe("Uses your plan. Nothing is merged or published.");
+    expect(agreeWords(c)).toBe("Uses your plan. After each task the project’s checks run on this computer, on code the chats wrote, without asking you again. OpenAI receives the changes to review. Claude and Codex still ask you for permissions. Nothing is merged or published.");
+    expect(agreeWords({ ...c, reviewer: "Claude", checks: false })).toBe("Uses your plan. Claude and Codex still ask you for permissions. Nothing is merged or published.");
   });
 });
 
@@ -343,8 +349,8 @@ describe("the sheet", () => {
     await typing();
     expect(start().disabled).toBe(true);
     expect(screen.getByText(/Claude plans the work, 2 Claude chats do it and Codex reviews it\. Up to 2 more chats can join\. Each works in its own copy/)).toBeTruthy();
-    expect(screen.getByText("About 2 to 8 tasks, 4 hours at most")).toBeTruthy();
-    await screen.findByText(/runs the project’s checks on this computer.*OpenAI receives.*Nothing is merged/);
+    expect(screen.getByText("About 2 to 8 tasks. Stops after 4 hours.")).toBeTruthy();
+    await screen.findByText(/the project’s checks run on this computer.*OpenAI receives.*Nothing is merged/);
     // At first sight: a box, a size, who does it. No other choice.
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.queryByRole("checkbox")).toBeNull();

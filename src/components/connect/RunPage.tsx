@@ -10,6 +10,9 @@ import { useTeamWaiting, type TeamProps } from "./Team";
 
 const firstLine = (text: string) => text.trim().split("\n")[0];
 
+/** The map numbers its chats, this page has no numbers. */
+const name = (who: string) => who.replace(/^#\d+ /, "");
+
 /** A team at first sight: what it is doing, what waits for the person, its
  *  tasks, and Stop. The map, the links and the messages are one press away. */
 export function RunPage(props: Omit<TeamProps, "act" | "ws"> & {
@@ -24,6 +27,12 @@ export function RunPage(props: Omit<TeamProps, "act" | "ws"> & {
   useEffect(() => { if (over) void useCopies.getState().refresh(ws); }, [ws, over]);
   const lead = run.slots.find((s) => s.part === "lead");
   const tasks = tasksOf(run, state);
+  /** The task a place that waits is on: its own, or the one it reviews. */
+  const taskAt = (key: string) => {
+    const slot = run.slots.find((s) => key === `place-${s.slot}`);
+    return slot?.chat ? tasks.find((t) => t.tone === "work" && (t.after?.now ? state.items.find((i) => i.id === t.after?.now)?.to[0] === slot.chat : t.slot === slot)) : undefined;
+  };
+  const held = new Set(waiting.map((w) => taskAt(w.key)?.id));
   const used = run.slots.filter((s) => s.copyId);
   const kept = used.filter((s) => copies.some((c) => c.id === s.copyId && c.state === "active" && (c.changed.count > 0 || c.saved > 0)));
   return (
@@ -43,7 +52,7 @@ export function RunPage(props: Omit<TeamProps, "act" | "ws"> & {
             <ul>
               {waiting.map((w) => (
                 <li key={w.key} className="ux-connect-page-row" data-run-need={w.key} data-run-why={w.why} data-run-what={w.key.startsWith("look-") ? w.why : undefined}>
-                  <span><b>{w.what}</b><small>{w.who}</small></span>
+                  <span><b>{w.what}</b><small>{[name(w.who), firstLine(taskAt(w.key)?.text ?? "")].filter(Boolean).join(" · ")}</small></span>
                   {w.second && <CBtn tone="quiet" aria-label={`${w.second.button}: ${w.who}`} onClick={w.second.open}>{w.second.button}</CBtn>}
                   {w.button && <CBtn tone="strong" aria-label={`${w.button}: ${w.who}`} onClick={w.open}>{w.button}</CBtn>}
                 </li>
@@ -70,7 +79,7 @@ export function RunPage(props: Omit<TeamProps, "act" | "ws"> & {
                   <li key={id}>
                     <CBtn tone="quiet" className="ux-connect-page-row" title={text} disabled={!node} onClick={() => node && onFocus([node.id])}>
                       <span><b>{firstLine(text)}</b><small>{[node?.name ?? (slot && placeName(run, slot)), copy && copy.changed.count > 0 && copyChangedWords(copy.changed).split(":")[0]].filter(Boolean).join(" · ")}</small></span>
-                      <span className="ux-connect-page-state"><i className="ux-connect-run-dot" data-tone={tone} aria-hidden />{words}</span>
+                      <span className="ux-connect-page-state"><i className="ux-connect-run-dot" data-tone={held.has(id) ? "look" : tone} aria-hidden />{held.has(id) ? "Waits for you" : words}</span>
                     </CBtn>
                   </li>
                 );
@@ -87,7 +96,7 @@ export function RunPage(props: Omit<TeamProps, "act" | "ws"> & {
         )}
         <footer className="ux-connect-page-foot">
           <small>{over ? "" : run.state === "paused" ? line.detail : `${line.detail} Keep Plyloft open.`.trim()}</small>
-          {!over && lead?.chat && <CBtn size="sm" tone="quiet" data-run="open-lead" onClick={() => onSlot?.(lead)}>Write to {lead.provider}</CBtn>}
+          {!over && lead?.chat && <CBtn size="sm" tone="quiet" data-run="open-lead" onClick={() => onSlot?.(lead)}>Open the chat that plans</CBtn>}
           <CBtn size="sm" tone="quiet" data-run="end" onClick={onEnd}>End team…</CBtn>
         </footer>
       </section>

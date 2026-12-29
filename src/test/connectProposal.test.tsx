@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProposalSheet } from "../components/connect/Proposal";
 import { InboxPanel } from "../components/InboxPanel";

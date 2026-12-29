@@ -424,6 +424,7 @@
   align-items: start;
 }
 .ux-connect-run-field > :first-child {
+  white-space: nowrap;
   line-height: 28px;
 }
 .ux-connect-run-field > div {
@@ -521,6 +522,9 @@
 .ux-connect-team-page .ux-connect-panel-list {
   margin: 0;
 }
+.ux-connect-team-page .ux-connect-panel-list > h3 {
+  padding: var(--space-md) var(--space-lg);
+}
 .ux-connect-team-page ul {
   margin: 0;
   padding: 0;
@@ -529,7 +533,7 @@
 .ux-connect-team-page .ux-connect-panel-list > p {
   padding: var(--space-lg);
 }
-.ux-connect-team-page li + li {
+.ux-connect-team-page .ux-connect-panel-list li + li {
   border-top: 1px solid var(--border);
 }
 .ux-connect-team-page .ux-connect-page-row {

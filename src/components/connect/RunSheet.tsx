@@ -139,7 +139,7 @@ export function RunSheet({ ws, onStart, onClose }: {
       footNote={why && <span className="ux-connect-run-why" id={`${field}-why`} role="status">{why}</span>}
       actions={<>
         <CBtn disabled={busy} onClick={onClose}>Cancel</CBtn>
-        <CBtn tone="strong" data-run="start" disabled={busy || !bytes || !!why || !!question} aria-describedby={question ? `${field}-question` : why ? `${field}-why` : undefined}
+        <CBtn tone="accent" data-run="start" disabled={busy || !bytes || !!why || !!question} aria-describedby={question ? `${field}-question` : why ? `${field}-why` : undefined}
           onClick={() => void go()}>{busy ? "Starting…" : "Start team"}</CBtn>
       </>}
     >
@@ -167,7 +167,7 @@ export function RunSheet({ ws, onStart, onClose }: {
             <Line label="Plans the work" help="Splits what you want into tasks, gives them out and reads the results. It works in the project folder.">
               <Segmented<Provider> label="Plans the work" value={draft.lead} onChange={(lead) => change({ lead })} options={providerOptions} />
             </Line>
-            <Line label="Does the work">
+            <Line label="Does the work" help={`More chats join only if ${draft.lead} asks for them.`}>
               <span className="ux-connect-run-counts">
                 {([["claude", "Claude"], ["codex", "Codex"]] as const).map(([key, p]) => (
                   <label key={key}>{p}
@@ -176,6 +176,7 @@ export function RunSheet({ ws, onStart, onClose }: {
                       onChange={(v) => change({ workers: { ...workers, [key]: Number(v) } })} />
                   </label>
                 ))}
+                <label><Select aria-label="More chats that can join" value={String(extra)} onChange={(v) => limit({ extra: Number(v) })} options={counts(0, Math.min(6, MAX_CHATS - chats)).map((o) => ({ ...o, label: `up to ${o.value} more` }))} /></label>
               </span>
             </Line>
             <Line label="Reviews it" hint={!copies && "Only when each chat has its own copy."}
@@ -195,12 +196,11 @@ export function RunSheet({ ws, onStart, onClose }: {
                 <CheckLine checked={draft.checks} disabled={busy} onChange={(on) => change({ checks: on })}>Run {scripts.map(stepWords).join(", ")}</CheckLine>
               </Line>
             )}
-            <Line label="Stops after" help={`${wakesWords(consent)} A turn already going has no time limit: its chat finishes it. More chats join only if ${draft.lead} asks for them.`}>
+            <Line label="Stops after" help={`${wakesWords(consent)} A turn already going has no time limit: its chat finishes it.`}>
               <span className="ux-connect-run-counts">
                 <label><Select aria-label="Hours" value={String(limits.hours)} onChange={(v) => limit({ hours: Number(v) })} options={[2, 4, 8, 12].map((v) => ({ value: String(v), label: `${v} hours` }))} /></label>
                 <label><Select aria-label="Turns" value={String(limits.wakes)} onChange={(v) => limit({ wakes: Number(v) })} options={[10, 20, 40].map((v) => ({ value: String(v), label: `${v} turns` }))} /></label>
                 <label><Select aria-label="Fixes for each task" value={String(limits.rounds)} onChange={(v) => limit({ rounds: Number(v) })} options={[1, 2, 3].map((v) => ({ value: String(v), label: n(v, "fix a task", "fixes a task") }))} /></label>
-                <label><Select aria-label="More chats" value={String(extra)} onChange={(v) => limit({ extra: Number(v) })} options={counts(0, Math.min(6, MAX_CHATS - chats)).map((o) => ({ ...o, label: n(Number(o.value), "more chat") }))} /></label>
               </span>
             </Line>
           </div>
