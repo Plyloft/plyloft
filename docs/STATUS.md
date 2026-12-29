@@ -36,7 +36,8 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - **Reports nobody read.** In a team they now survive a restart. **Pause all** also works when something in Connect changed a moment before; it was refused.
 - **After the window is loaded again.** A chat of the team that goes on without its terminal in view is named in **Team**, and **Open again** brings the same conversation back with its tasks. That ends the turn it is in. A chat that hadn't got its first message yet is opened anew by itself.
 - **A chat you reopened while Connect was off** can't join the team as it is. The team says so, and **Try again** closes it and opens the same conversation with Connect, only while it sits at an empty prompt.
-- **With the window out of sight.** macOS stops the page of a minimised window after a few seconds, and of a closed one after some minutes. While a team, a line of cards or an allowed wake is on, Plyloft now keeps it going. A chat with something open where nothing moves for six minutes is named under **Waits for you**. So is the orchestrator, after a minute, when it ends its turn and has given no task.
+- **With the window out of sight.** macOS stops the page of a minimised window after a few seconds, and of a closed one after some minutes. While a team, a line of cards or an allowed wake is on, Plyloft now keeps it going. The end of a turn that came while nobody saw the window is read there too, so the next message goes without the terminal being shown.
+- **Nothing stands still in silence.** Whatever the reason, a chat to start or to wake, or finished work to check, where nothing moves for six minutes is named under **Waits for you** with **Open chat**. So is the orchestrator, after a minute, when it ends its turn and has given no task. Plyloft's log keeps the reason as one fixed word, never any text.
 - **Only on a screen that is up to date.** Before Plyloft types into a chat it waits until everything the terminal printed is drawn, and the bytes go only if nothing more was printed meanwhile. A menu that has just arrived, also with the window out of sight, never takes Plyloft's Enter. This holds for Connect, Compare and a chat's name.
 - **Reopen all** goes on with the window out of sight, one session at a time, so a team resumed at the same time isn't left waiting. With no team on, macOS can still hold it until you show the window.
 - **An ended team** is no longer offered again as links to recreate after a restart. When the file of teams can't be read, those links are kept.
@@ -46,7 +47,8 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 **Known limits.**
 - Plyloft has to stay open and the computer awake. Its window can be covered, minimised or closed.
 - A chat at its prompt with something still running, such as a development server, is woken for new work like any other. A task it already has isn't hurried or given up, since what runs may be its tests: after 6 minutes the team's page names the chat. A team whose orchestrator left something running is "Ready for you" after 6 minutes, not one.
-- A chat of a team that is already at work before its first message, for example because you wrote to it, isn't named under **Waits for you**: only the map shows it as working. It gets its message once it is free.
+- A chat of a team that is already at work before its first message, for example because you wrote to it, is named under **Waits for you** only after six minutes. It gets its message once it is free.
+- A chat that is at work and keeps printing isn't named, however long it takes. Nor can Plyloft write into a terminal that never pauses.
 - After a restart the chats of a team can have other numbers in their names, when chats of an earlier team were open before.
 - A late report is taken until Plyloft closes, not after.
 - A task that comes back late while its chat already has another isn't checked: both are in the same folder.

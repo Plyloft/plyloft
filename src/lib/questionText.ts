@@ -75,6 +75,20 @@ function claudeQuestion(rows: readonly string[], firstChoice: number): string | 
   return BARE.test(text) ? [text, ...claudeSubject(rows, end)].join(" · ") : text;
 }
 
+const CONNECT_TOOL = /^ply_connect — \S.{0,40} Tool: \(MCP\)$/;
+/** Claude asks whether it may use one of Connect's own tools: its title right
+ *  under the rule of the question that is in view. In doubt, no. */
+export function asksConnectTool(rows: readonly string[]): boolean {
+  const ends = rows.map(inner);
+  let question = ends.length - 1;
+  while (question >= 0 && !BARE.test(ends[question])) question--;
+  if (question < 0 || !ends.slice(question + 1).some((row) => /^(?:❯\s*)?2\. Yes, and don.t ask again/.test(row))) return false;
+  let rule = question - 1;
+  while (rule >= 0 && !RULE.test(rows[rule])) rule--;
+  const [kind, title] = rule < 0 ? [] : ends.slice(rule + 1, question).filter(Boolean);
+  return kind === "Tool use" && CONNECT_TOOL.test(title ?? "");
+}
+
 /** The paragraph right under the topic: below it there can be a list, a
  *  preview or the person's own answers (`→`), which are never shown. */
 function topicQuestion(rows: readonly string[], from: number, end: number): string | null {

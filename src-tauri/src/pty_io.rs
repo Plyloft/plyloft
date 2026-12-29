@@ -242,6 +242,10 @@ impl PtyInput {
         self.0.printed.fetch_add(n as u64, std::sync::atomic::Ordering::SeqCst);
     }
 
+    pub fn printed_so_far(&self) -> u64 {
+        self.0.printed.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// The program printed something, already in the session's capture.
     pub fn drawn(&self) {
         let mut typed = self.0.typed.lock();

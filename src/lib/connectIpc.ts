@@ -241,7 +241,11 @@ export interface TeamRun {
   finishing: string[];
   /** Paused with no wake or no time left: Resume needs `more`. */
   spent: boolean;
+  /** Where something is due and nothing has moved for some minutes,
+   *  whatever the reason (`run/still.rs`). */
+  still?: RunStill[];
 }
+export interface RunStill { slot: string; what: "open" | "background" | "plan" | "start" | "check" | "rest" }
 /** What the person's sheet says, whole. */
 export interface RunConsent {
   goal: string;

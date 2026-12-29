@@ -51,6 +51,7 @@ describe("the wake loop", () => {
   });
   const mount = (state = room()) => renderUi(<Loop state={state} />, { fixtures: {
     connect_wake_next: () => next, connect_wake: () => undefined, connect_wake_enter: () => undefined, tile_screen_block: () => null, pty_write: () => undefined,
+    connect_refused: null,
     compare_tile_answer: () => ({ vendor: "claude", conversation: "known", turn: "done", answer: "Private answer" }) as CompareAnswer,
   } });
   const pass = () => act(async () => {

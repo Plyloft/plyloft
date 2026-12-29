@@ -2357,6 +2357,7 @@ pub fn run() {
             connect::waking::connect_wake_next,
             connect::waking::connect_wake,
             connect::waking::connect_wake_enter,
+            connect::run::still::connect_refused,
             connect::tick::connect_page_wait,
             connect::proposals::connect_cards_create,
             compare::compare_prepare_paste,

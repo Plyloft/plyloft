@@ -23,12 +23,20 @@ export type WriteBatcher = {
   dispose(): void;
 };
 
-/** xterm parses what is written to it next at once, as after a key, not after
- *  a timer of its own: in a hidden window that one comes a second late, and a
- *  terminal that prints now and then would never be up to date. Bytes that
- *  already wait in xterm keep their timer. */
+type Waiting = { _writeBuffer?: unknown[]; _innerWrite?: () => void; handleUserInput?: () => void };
+type Core = { _writeBuffer?: Waiting; _inputHandler?: { _parseStack?: { paused?: boolean } } };
+/** One turn of xterm's parser is 12 ms: a second of it at most. */
+const TURNS = 80;
+
+/** xterm parses what already waits in it now, in order, and what is written to
+ *  it next at once, as after a key: not after timers of its own. In a hidden
+ *  window those come a second late, and in a suspended one not at all. */
 export function parseAtOnce(term: unknown): void {
-  (term as { _core?: { _writeBuffer?: { handleUserInput?: () => void } } })._core?._writeBuffer?.handleUserInput?.();
+  const core = (term as { _core?: Core })._core;
+  const buffer = core?._writeBuffer;
+  // Not while a handler of its own is still at a sequence: it goes on by itself.
+  for (let i = 0; i < TURNS && buffer?._writeBuffer?.length && core?._inputHandler?._parseStack?.paused !== true; i++) buffer._innerWrite?.();
+  buffer?.handleUserInput?.();
 }
 
 export function concatChunks(chunks: Uint8Array[]): Uint8Array {

@@ -111,6 +111,23 @@ export function registerTileScreen(
   };
 }
 
+const settlers = new Map<string, () => Promise<void>>();
+
+/** The tile's terminal can judge its screen again until the returned function
+ *  is called: what it keeps on the tile (its box, a question, a menu). */
+export function registerTileSettle(tileId: string, settle: () => Promise<void>): () => void {
+  settlers.set(tileId, settle);
+  return () => {
+    if (settlers.get(tileId) === settle) settlers.delete(tileId);
+  };
+}
+
+/** What the tile keeps is of its screen now, where that has rested long enough
+ *  to be judged: a window nobody sees may have judged one from before. */
+export async function settleTile(tileId: string): Promise<void> {
+  await settlers.get(tileId)?.();
+}
+
 const selectionReaders = new Map<string, () => string>();
 
 /** 1.181.0 Compare (item 11): the tile's terminal can say what text the

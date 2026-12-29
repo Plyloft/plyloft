@@ -37,6 +37,24 @@ describe("a screen that is behind", () => {
     expect(await drawn).toBe(false);
   });
 
+  it("holds up the others in the line once, not at every look, until it draws again", async () => {
+    vi.useFakeTimers();
+    s = followDrawn("p", () => {});
+    s.arrived(5, 0);
+    const look = async () => {
+      const from = Date.now();
+      let took = -1;
+      const drawn = drawnAll("p").then((ok) => { took = Date.now() - from; return ok; });
+      await vi.advanceTimersByTimeAsync(10_000);
+      return [await drawn, took];
+    };
+    expect(await look()).toEqual([false, 6000]);
+    for (let i = 0; i < 3; i++) expect(await look()).toEqual([false, 500]);
+    s.drew(5);
+    s.arrived(5, 5);
+    expect(await look()).toEqual([false, 6000]);
+  });
+
   it("is looked at again when more was printed as the bytes went", async () => {
     s = followDrawn("p", () => s!.drew(4));
     s.arrived(10, 0);
@@ -92,6 +110,25 @@ it("a terminal that prints often is up to date at once in a hidden window, whose
     expect(drawnNow("p")).toBe(at);
     expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe("menu " + ((at - 7) % 10));
     clearInterval(prints);
+  } finally {
+    vi.unstubAllGlobals();
+    term.dispose();
+  }
+});
+
+it("what already waits in xterm is drawn too, where no timer comes any more", async () => {
+  const term = new Terminal({ allowProposedApi: true, cols: 20, rows: 4 });
+  vi.stubGlobal("setTimeout", () => 0);
+  const parsed: string[] = [];
+  try {
+    term.write("one ", () => parsed.push("one"));
+    term.write("two ", () => parsed.push("two"));
+    expect(parsed).toEqual([]);
+    parseAtOnce(term);
+    expect(parsed).toEqual(["one", "two"]);
+    term.write("three", () => parsed.push("three"));
+    expect(parsed).toEqual(["one", "two", "three"]);
+    expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe("one two three");
   } finally {
     vi.unstubAllGlobals();
     term.dispose();

@@ -1,6 +1,7 @@
 import type { ConnectState, Item, Provider, RunAfter, RunConsent, RunLook, RunPart, RunSlot, RunTrials, SlotWhy, TeamRun } from "./connectIpc";
 import type { RunTools } from "./connectRunIpc";
 import { clock } from "./connectListening";
+import { STILL_WORDS } from "./connectStill";
 import { checksWords, RUN_LOOK, RUN_PAUSED, SLOT_WAITS } from "./teamRunWords";
 
 // What a team's state says to the person, in words. Nothing here decides
@@ -86,6 +87,23 @@ const stands = (run: TeamRun, now: OnScreen) => {
     !now.asks?.some((a) => a.id === lead && a.chat === "working");
 };
 
+/** Every chat that could go on asks the person something or is held for them:
+ *  the others have nothing in hand, and Plyloft looks at no finished work. */
+const allWait = (run: TeamRun, { asks = [], items = [] }: OnScreen) => {
+  const chats = run.slots.filter((s) => s.state !== "gone");
+  const seen = (s: RunSlot) => asks.find((a) => a.id === s.chat);
+  const waits = (s: RunSlot) => needsPerson(s) || (!!s.chat && !!seen(s)?.attention);
+  const workers = chats.filter((s) => s.part === "worker");
+  const has = (s: RunSlot) => items.some((i) => i.kind === "task" && i.to[0] === s.chat && ["sent", "received", "accepted"].includes(i.status));
+  const rests = (s: RunSlot) => s.state === "on" ? ["yourTurn", "background"].includes(seen(s)?.chat ?? "") && !has(s)
+    // Its goal comes once a chat that does the work is ready.
+    : s.part === "lead" && s.state === "toMessage" && workers.length > 0 && workers.every(waits);
+  const goesOn = (a: RunAfter) => a.stage === "reported" || a.stage === "checking" ||
+    ((a.stage === "working" || a.stage === "fixing") && !chats.some((s) => s.slot === a.slot && waits(s))) ||
+    (a.stage === "reviewing" && !chats.some((s) => s.part === "reviewer" && waits(s)));
+  return chats.some(waits) && chats.every((s) => waits(s) || rests(s)) && !run.after.some(goesOn);
+};
+
 /** What is going on, in one line, and what a person can want to know next. */
 export function runLine(run: TeamRun, now: OnScreen = {}): RunLine {
   const left = wakesLeft(run);
@@ -111,13 +129,13 @@ export function runLine(run: TeamRun, now: OnScreen = {}): RunLine {
     const of = run.slots.filter((s) => s.state !== "gone").length;
     return { tone: "work", head: `Opening the chats: ${of - opening.length} of ${of}`, detail };
   }
-  if (planWaits(run, now)) return { tone: "look", head: "Waiting for you", detail };
+  if (planWaits(run, now) || (allWait(run, now) && !tasksIn(run, now))) return { tone: "look", head: "Waiting for you", detail };
   const done = run.after.filter((a) => a.stage === "done" && !run.look.some((l) => l.task === a.task && UNDONE.includes(l.what))).length;
   const all = tasksIn(run, now);
-  if (stands(run, now)) return { tone: "look", head: `Waiting for you: ${done} of ${n(all, "task")} done`, detail };
+  if (stands(run, now) || allWait(run, now)) return { tone: "look", head: `Waiting for you: ${done} of ${n(all, "task")} done`, detail };
   return { tone: "work", head: all ? `Working: ${done} of ${n(all, "task")} done` : "Planning the work", detail };
 }
-export const runState = (run: TeamRun, now: OnScreen = {}) => run.state === "paused" ? "paused" : run.ready ? (run.look.length ? "look" : "ready") : run.slots.some(preparing) ? "opening" : planWaits(run, now) || stands(run, now) ? "waits" : "working";
+export const runState = (run: TeamRun, now: OnScreen = {}) => run.state === "paused" ? "paused" : run.ready ? (run.look.length ? "look" : "ready") : run.slots.some(preparing) ? "opening" : planWaits(run, now) || stands(run, now) || allWait(run, now) ? "waits" : "working";
 
 /** Where one task is, in a word or two, and its colour: the only place that
  *  decides them. Green says that all the person asked for was done and went
@@ -239,6 +257,12 @@ export function runNeeds(run: TeamRun): RunNeed[] {
       else row(key, s.slot, null, SLOT_WAITS[s.why], [AGAIN, ...skip]);
     }
   }
+  // Whatever the reason, nothing stands still in silence.
+  for (const s of run.state === "on" ? run.still ?? [] : []) {
+    const slot = run.slots.find((x) => x.slot === s.slot);
+    if (!slot || slot.state === "on" || rows.some((r) => r.slot === s.slot)) continue;
+    row("still-" + s.slot, s.slot, null, STILL_WORDS[s.what], [OPEN, ...(slot.part === "lead" ? [] : [{ do: "skip", label: "Go without it" } as const])]);
+  }
   for (const a of run.after) {
     if (a.stage !== "asksChecks") continue;
     row("checks-" + a.task, a.slot, a.task, "This task changed the project’s checks. Look at them first: they run on this computer, without the chat’s own prompts",
@@ -333,7 +357,9 @@ export function agreeWords(c: Pick<RunConsent, "lead" | "workers" | "reviewer" |
     "Uses your plan.",
     c.checks && "After each task the project’s checks run on this computer, on code the chats wrote, without asking you again.",
     c.reviewer && others && `${COMPANY[c.reviewer]} receives the changes to review.`,
-    "Claude and Codex still ask you for permissions. Nothing is merged or published.",
+    "Claude and Codex still ask you for permissions.",
+    (c.lead === "Claude" || c.reviewer === "Claude" || c.workers.claude > 0) && "Claude may ask before it uses Plyloft’s tools: answer in each chat.",
+    "Nothing is merged or published.",
   ].filter(Boolean).join(" ");
 }
 /** What a number of turns is good for. */

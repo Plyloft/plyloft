@@ -9,6 +9,8 @@ import { setConnectWaits } from "../../lib/connectWaiting";
 import { type ConnectTileBadge, activityDetail, directionLabel, exchangeWaits, isOutstanding, nextStep, outstanding, requestAge, summarizeWaits, useConnectClock } from "../../lib/connectActivity";
 import { ConnectGraph, type GraphNode, type GraphEdge, type LinkPreview } from "./Graph";
 import type { ClaudeChatReadiness } from "../../lib/claudeChatReadiness";
+import { asksConnectTool } from "../../lib/questionText";
+import { tileScreenNow } from "../../lib/tileScreen";
 import { tileQuestionWords } from "../../lib/tileStatusLine";
 import { useConnectRestores } from "../../store/connectRestore";
 import { useContinueOn } from "../../store/continueOnActions";
@@ -352,6 +354,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     const stage = readiness?.get(tile.id);
     // Its first screen can be the folder question: that is the one to name.
     const needsPerson = stage === "setup" && tile.question !== "trust" ? "Finish Claude setup"
+      : tile.kind === "claude" && tile.question === "decision" && asksConnectTool(tileScreenNow(tile.id)?.blockTail.split("\n") ?? []) ? "Asks to use Plyloft’s tools"
       : tile.question ? tileQuestionWords(tile.kind, tile.question, tile.questionResetsAt)
       : tile.menuInView ? "Check terminal menu" : "";
     if (needsPerson) terminals.set(p.id, needsPerson);
@@ -517,7 +520,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
   };
   const room = useRef(state);
   room.current = state;
-  const wakeHeld = useStill(useWaking(ws, state, () => room.current), state, nodes);
+  const wakeHeld = useStill(useWaking(ws, state, () => room.current), state);
   // One press for the whole team. A chat still waiting begins its wait again
   // with nothing typed. Another gets the message the person sent it before,
   // and only at an empty prompt. One that isn't free is left alone and named.

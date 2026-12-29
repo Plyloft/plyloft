@@ -80,7 +80,7 @@ import { usagePromptClear, weeklyUsageWatcher } from "../lib/claudeWeeklyUsage";
 import { useClaudeAccounts } from "../store/claudeAccountsStore";
 import { screenQuestion } from "../lib/questionText";
 import { registerQuestionReader } from "../store/questionReaders";
-import { codexResumePickerOpen, codexScreenFacts, liveScreenFacts, noteTileInput, registerTileScreen, registerTileSelection, screenShape } from "../lib/tileScreen";
+import { codexResumePickerOpen, codexScreenFacts, liveScreenFacts, noteTileInput, registerTileScreen, registerTileSelection, registerTileSettle, screenShape } from "../lib/tileScreen";
 import { freeBoxWatch, provenFree } from "../lib/freeBoxWatch";
 import { questionRecheck } from "../lib/questionGone";
 import type { TileQuestion } from "../lib/tileStatusLine";
@@ -107,7 +107,7 @@ import {
   tileHeaderStatusFor,
   type ReadinessKind,
 } from "../lib/tileHeaderStatus";
-import { followDrawn, type DrawnStream } from "../lib/ptyDrawn";
+import { drawNow, followDrawn, type DrawnStream } from "../lib/ptyDrawn";
 import { createWriteBatcher, parseAtOnce } from "../lib/xtermBatch";
 import {
   readinessNotedOnScreenChange,
@@ -411,7 +411,9 @@ export function Terminal({
     let drawnStream: DrawnStream | null = null;
     const batcher = createWriteBatcher((data) => {
       scrolledInBatch = false;
-      term.write(data, () => {
+      let counted = false;
+      const parsed = () => {
+        counted = true;
         drawnStream?.drew(data.length);
         const scrolled = scrolledInBatch;
         scrolledInBatch = false;
@@ -431,7 +433,15 @@ export function Terminal({
           }
         }
         scheduleReadinessScan();
-      });
+      };
+      try {
+        term.write(data, parsed);
+      } catch (e) {
+        if (counted) throw e;
+        // xterm refuses more than 50 MB that wait. It is never drawn, and
+        // would keep the screen behind for good.
+        drawnStream?.drew(data.length);
+      }
     });
 
     // v0.10.0 Command Blocks: the OSC 133 handler is registered
@@ -697,6 +707,15 @@ export function Terminal({
       promptBoxTimer = setTimeout(() => {
         promptBoxTimer = null;
         if (!ptyId) return;
+        // The time runs from the bytes, not from their drawing: in a hidden
+        // window xterm draws later, and nothing would look again.
+        if (!drawNow(ptyId)) return schedulePromptBoxScan();
+        void settle();
+      }, delay);
+    };
+    const settle = async (): Promise<void> => {
+        if (!ptyId) return;
+        let judged: Promise<void> | null = null;
         // #47: the settled tail, not the last raw rows — an inline TUI
         // (Codex) starts at the top of a fresh screen, below which a tall
         // tile is blank.
@@ -744,7 +763,7 @@ export function Terminal({
           const id = ptyId;
           const decision = decisionMatcherFor(vendor)(tail);
           const screen = settledTail(screenRows(term), 40).join("\n");
-          void tileScreenBlock(screen)
+          judged = tileScreenBlock(screen)
             .then((block) => {
               if (ptyId !== id) return;
               useTiles
@@ -798,8 +817,16 @@ export function Terminal({
               shellAtPrompt = false;
             });
         }
-      }, delay);
+        await judged;
     };
+    const unregisterSettle = screenTileId && vendor
+      ? registerTileSettle(screenTileId, async () => {
+          if (!ptyId || Date.now() - lastDataStamp < PROMPT_BOX_SETTLE_MS || !drawNow(ptyId)) return;
+          if (promptBoxTimer) clearTimeout(promptBoxTimer);
+          promptBoxTimer = null;
+          await settle();
+        })
+      : null;
     // Terminals block P2 walk: a name the member has just given is typed as
     // soon as the prompt is idle and empty — not at the session's next
     // output, which could be after a `/clear` (and name the wrong
@@ -1267,6 +1294,7 @@ export function Terminal({
       dictation?.dispose();
       unregisterScreen?.();
       unregisterSelection?.();
+      unregisterSettle?.();
       unregisterQuestion?.();
       unsubCompare?.();
       term.textarea?.removeEventListener("blur", onDictationBlur);

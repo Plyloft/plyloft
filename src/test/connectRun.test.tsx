@@ -7,7 +7,7 @@ import { forgetRunDrafts, RunHere, RunSheet } from "../components/connect/RunShe
 import { EndTeamSheet, RunAfterRestart, RunStatus } from "../components/connect/RunStatus";
 import { checkedWords } from "../components/connect/RunCopies";
 import { agreeWords, moreFor, reachWords, runLine, runNeeds, runNews, runNewsShort, runState, sizeOf, SIZES, taskWords, wakesReach, withSize } from "../lib/connectRunView";
-import type { ConnectState, Item, KeptTask, Peer, RunAfter, RunLook, RunSlot, RunWhy, SlotWhy, TeamRun } from "../lib/connectIpc";
+import type { ConnectState, Item, KeptTask, Peer, RunAfter, RunLook, RunSlot, RunStill, RunWhy, SlotWhy, TeamRun } from "../lib/connectIpc";
 import { afterWords, RUN_PAUSED, SLOT_WAITS } from "../lib/teamRunWords";
 import { clock } from "../lib/connectListening";
 import { connectRows } from "../store/connectAttention";
@@ -16,7 +16,8 @@ import { useCopies } from "../store/copiesStore";
 import { useUi } from "../store/uiStore";
 import type { CopyView } from "../lib/copies";
 import { act, renderHook } from "@testing-library/react";
-import { NO_PLAN, NO_PLAN_MS, STILL, STILL_MS, STILL_ON, useStill } from "../lib/connectStill";
+import type { HeldWhy } from "../lib/connectWaking";
+import { NO_PLAN, STILL, STILL_WORDS, useStill } from "../lib/connectStill";
 import type { WakeHeld } from "../components/connect/Waking";
 import { renderUi, screen, waitFor, within } from "./render";
 
@@ -268,47 +269,41 @@ describe("the first view of a team", () => {
     await user.click(within(row).getByRole("button"));
     expect(onFocus).toHaveBeenCalledWith(["lead"]);
   });
-  it("names a chat that has something open and hasn't moved for some minutes", () => {
-    const state = (status: Item["status"]): ConnectState => ({ enabled: true, paused: false, version: 1, nodes: [], edges: [], items: [task("t1", status)], run: run() });
-    const seen = (chat: string) => [{ id: "lead", chat: "yourTurn" }, { id: "a", chat }];
-    vi.useFakeTimers();
-    try {
-      const { result, rerender } = renderHook(({ s, chat }) => useStill(NONE, s, seen(chat)), { initialProps: { s: state("accepted"), chat: "yourTurn" } });
-      const later = (ms: number, s: ConnectState, chat: string) => { vi.advanceTimersByTime(ms); rerender({ s, chat }); return result.current.map((h) => [h.to, h.words]); };
-      expect(later(STILL_MS - 1, state("accepted"), "unknown")).toEqual([]);
-      expect(later(1, state("accepted"), "unknown")).toEqual([["a", STILL]]);
-      expect(later(1, state("accepted"), "working")).toEqual([]);
-      expect(later(STILL_MS - 1, state("accepted"), "yourTurn")).toEqual([]);
-      expect(later(STILL_MS, state("accepted"), "yourTurn")).toHaveLength(1);
-      expect(later(1, state("completed"), "yourTurn")).toEqual([]);
-    } finally {
-      vi.useRealTimers();
+  it("names what the backend finds standing still, whatever the reason, and once", () => {
+    const state = (status: Item["status"], what?: RunStill["what"], slot = "a"): ConnectState =>
+      ({ enabled: true, paused: false, version: 1, nodes: [], edges: [], items: [task("t1", status)], run: run({ still: what ? [{ slot, what }] : [] }) });
+    const said = (s: ConnectState, held: WakeHeld[] = []) => renderHook(() => useStill(held, s)).result.current.map((h) => [h.to, h.why, h.words]);
+    for (const what of Object.keys(STILL_WORDS) as RunStill["what"][]) expect(said(state("accepted", what))).toEqual([["a", "still", STILL_WORDS[what]]]);
+    expect(said(state("accepted"))).toEqual([]);
+    expect(said({ ...state("accepted", "open"), run: run({ state: "paused", still: [{ slot: "a", what: "open" }] }) })).toEqual([]);
+    // Every reason a wake can be held for: the two that say what to do stay, the others give way.
+    const reasons: Record<Exclude<HeldWhy, null>, boolean> = { closed: false, unverified: true, question: false, review: false, changed: true, busy: false, unsent: true, draft: true, still: false };
+    for (const [why, stays] of [...Object.entries(reasons), [null, false]] as [HeldWhy, boolean][]) {
+      expect(said(state("sent", "open"), [{ lead: "lead", to: "a", why, words: "x" }])).toEqual([["a", stays ? why : "still", stays ? "x" : STILL]]);
     }
+  });
+  it("gives each a row with its chat to open, also a place whose chat never got its message", async () => {
+    const onSlot = vi.fn();
+    for (const [what, words] of Object.entries(STILL_WORDS) as [RunStill["what"], string][]) {
+      const r = run({ slots: [slot("lead", { part: "lead" }), slot("a", what === "start" ? { state: "toMessage" } : {})], still: [{ slot: "a", what }] });
+      const s: ConnectState = { enabled: true, paused: false, version: 1, nodes: [], edges: [], items: [], run: r };
+      const held = renderHook(() => useStill(NONE, s)).result.current;
+      const view = renderUi(<RunPage ws="w" run={r} now={5} state={s} nodes={[node("lead", "Lead"), node("a", "Search")]} wakeHeld={held} onSlot={onSlot}
+        act={async () => true} onEnd={() => {}} onOpenCopies={() => {}} onFocus={onSlot} onOpen={() => {}} />, { fixtures: { copy_list: [], connect_run_tools: OK } });
+      const waits = within(screen.getByRole("region", { name: "Waits for you" }));
+      expect(waits.getAllByText(new RegExp(words.slice(0, 30)))).toHaveLength(1);
+      onSlot.mockClear();
+      await view.user.click(waits.getByRole("button", { name: /^Open chat/ }));
+      expect(onSlot).toHaveBeenCalledTimes(1);
+      view.unmount();
+    }
+  });
+  it("shows it on the page", () => {
+    const state = (status: Item["status"]): ConnectState => ({ enabled: true, paused: false, version: 1, nodes: [], edges: [], items: [task("t1", status)], run: run() });
     const s = state("accepted");
     renderUi(<RunPage ws="w" run={s.run!} now={5} state={s} nodes={[node("lead", "Lead"), node("a", "Search")]} wakeHeld={[{ lead: "lead", to: "a", why: "still", words: STILL }]}
       act={async () => true} onEnd={() => {}} onOpenCopies={() => {}} onFocus={() => {}} onOpen={() => {}} />, { fixtures: { copy_list: [], connect_run_tools: OK } });
     expect(within(screen.getByRole("region", { name: "Waits for you" })).getByText(STILL)).toBeTruthy();
-  });
-  it("names a chat with a task open where only a server left on still runs, and a chat that plans the same, later", () => {
-    const base: ConnectState = { enabled: true, paused: false, version: 1, nodes: [], edges: [], items: [], run: run() };
-    const after6 = (s: ConnectState, lead: string, a: string) => {
-      vi.useFakeTimers();
-      try {
-        const { result, rerender } = renderHook(() => useStill(NONE, s, [{ id: "lead", chat: lead }, { id: "a", chat: a }]));
-        vi.advanceTimersByTime(STILL_MS - 1);
-        rerender();
-        expect(result.current).toEqual([]);
-        vi.advanceTimersByTime(1);
-        rerender();
-        return result.current.map((h) => [h.to, h.words]);
-      } finally {
-        vi.useRealTimers();
-      }
-    };
-    expect(after6({ ...base, items: [task("t1", "sent")] }, "yourTurn", "background")).toEqual([["a", STILL_ON]]);
-    expect(after6({ ...base, items: [task("t1", "accepted")] }, "yourTurn", "background")).toEqual([["a", STILL_ON]]);
-    expect(after6({ ...base, items: [task("t1", "accepted")] }, "yourTurn", "working")).toEqual([]);
-    expect(after6(base, "background", "yourTurn")).toEqual([["lead", NO_PLAN]]);
   });
   it("waits for the person, and doesn't plan, while the only chats that work are held and the goal isn't given", () => {
     const lead = slot("lead", { part: "lead", state: "toMessage" });
@@ -333,27 +328,8 @@ describe("the first view of a team", () => {
     expect(says(run({ slots: [stuck[0], slot("b", { state: "held", why: "busy" })], after: over }))[2]).toBe("working");
     expect(says(run({ after: over, look: gaveUp }))).toEqual(["Working: 0 of 2 tasks done", "work", "working"]);
   });
-  it("names the chat that plans when it ends its turn and gives no task, and doesn't call that planning", () => {
-    const state = (over: Partial<ConnectState> = {}): ConnectState => ({ enabled: true, paused: false, version: 1, nodes: [], edges: [], items: [], run: run(), ...over });
-    const named = (s: ConnectState, chat: string) => {
-      vi.useFakeTimers();
-      try {
-        const { result, rerender } = renderHook(() => useStill(NONE, s, [{ id: "lead", chat }, { id: "a", chat: "yourTurn" }]));
-        vi.advanceTimersByTime(NO_PLAN_MS - 1);
-        rerender();
-        expect(result.current).toEqual([]);
-        vi.advanceTimersByTime(1);
-        rerender();
-        return result.current.map((h) => [h.to, h.words]);
-      } finally {
-        vi.useRealTimers();
-      }
-    };
-    expect(named(state(), "yourTurn")).toEqual([["lead", NO_PLAN]]);
-    expect(named(state(), "working")).toEqual([]);
-    expect(named(state({ items: [task("t1", "sent")] }), "yourTurn")).toEqual([]);
-    expect(named(state({ run: run({ ready: true }) }), "yourTurn")).toEqual([]);
-    expect(named(state({ run: run({ slots: [slot("lead", { part: "lead", state: "toMessage" }), slot("a")] }) }), "yourTurn")).toEqual([]);
+  it("doesn't call it planning when the chat that plans ended its turn and gave no task", () => {
+    const state = (): ConnectState => ({ enabled: true, paused: false, version: 1, nodes: [], edges: [], items: [], run: run() });
     const s = state();
     renderUi(<RunPage ws="w" run={s.run!} now={5} state={s} nodes={[node("lead", "Lead"), node("a", "Search")]} wakeHeld={[{ lead: "lead", to: "lead", why: "still", words: NO_PLAN }]}
       act={async () => true} onEnd={() => {}} onOpenCopies={() => {}} onFocus={() => {}} onOpen={() => {}} />, { fixtures: { copy_list: [], connect_run_tools: OK } });
@@ -471,8 +447,32 @@ describe("a size, in place of four numbers", () => {
   });
   it("names only what is the case in the consent", () => {
     const c = { lead: "Claude" as const, workers: { claude: 2, codex: 0 }, reviewer: "Codex" as const, checks: true };
-    expect(agreeWords(c)).toBe("Uses your plan. After each task the project’s checks run on this computer, on code the chats wrote, without asking you again. OpenAI receives the changes to review. Claude and Codex still ask you for permissions. Nothing is merged or published.");
-    expect(agreeWords({ ...c, reviewer: "Claude", checks: false })).toBe("Uses your plan. Claude and Codex still ask you for permissions. Nothing is merged or published.");
+    expect(agreeWords(c)).toBe("Uses your plan. After each task the project’s checks run on this computer, on code the chats wrote, without asking you again. OpenAI receives the changes to review. Claude and Codex still ask you for permissions. Claude may ask before it uses Plyloft’s tools: answer in each chat. Nothing is merged or published.");
+    expect(agreeWords({ ...c, reviewer: "Claude", checks: false })).toBe("Uses your plan. Claude and Codex still ask you for permissions. Claude may ask before it uses Plyloft’s tools: answer in each chat. Nothing is merged or published.");
+    expect(agreeWords({ lead: "Codex", workers: { claude: 0, codex: 2 }, reviewer: "Codex", checks: false })).toBe("Uses your plan. Claude and Codex still ask you for permissions. Nothing is merged or published.");
+  });
+  it("waits for you when every chat that could go on asks something", () => {
+    const team = (lead: Partial<RunSlot> = {}) => [slot("lead", { part: "lead", ...lead }), slot("a"), slot("r", { part: "reviewer" })];
+    const chat = (id: string, how: string, attention = "") => ({ id, chat: how, attention });
+    const line = (r: TeamRun, asks: ReturnType<typeof chat>[], items: Item[] = []) => [runLine(r, { asks, items }).head, runState(r, { asks, items })];
+    // The goal waits for a worker, and every Claude asks at its first call.
+    const start = run({ slots: team({ state: "toMessage", chat: "lead" }) });
+    const both = [chat("lead", "yourTurn"), chat("a", "asksPerson", "It asks"), chat("r", "asksPerson", "It asks")];
+    expect(line(start, both)).toEqual(["Waiting for you", "waits"]);
+    // One worker is free: the goal goes.
+    expect(line(start, [both[0], chat("a", "yourTurn"), both[2]])).toEqual(["Planning the work", "working"]);
+    const on = run({ slots: team() });
+    const item = { id: "t1", from: "lead", to: ["a"], text: "Do t1", kind: "task", status: "accepted", received: ["a"] } as unknown as Item;
+    expect(line(on, both, [item])).toEqual(["Waiting for you: 0 of 1 task done", "waits"]);
+    // The planner is at work, or another chat has something in hand.
+    expect(line(on, [chat("lead", "working"), both[1], both[2]], [item])[1]).toBe("working");
+    expect(line(on, [both[0], chat("a", "yourTurn"), both[2]], [item])[1]).toBe("working");
+    // Plyloft itself looks at finished work.
+    expect(line(run({ slots: team(), after: [after({ stage: "checking" })] }), both)[1]).toBe("working");
+    expect(line(run({ slots: team(), after: [after({ stage: "working" })] }), [both[0], chat("a", "yourTurn"), both[2]])[1]).toBe("working");
+    expect(line(run({ slots: team(), after: [after({ stage: "reviewing" })] }), [both[0], chat("a", "yourTurn"), both[2]])[1]).toBe("waits");
+    // Nobody asks anything.
+    expect(line(on, both.map((c) => ({ ...c, attention: "" })))[1]).toBe("working");
   });
 });
 

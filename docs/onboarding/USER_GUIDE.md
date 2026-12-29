@@ -2342,7 +2342,10 @@ follow the project you're in, not your first card's.
   whether it is being worked on, checked, reviewed or fixed. Press a task to
   open its chat. **Waits for you** is at the top when something needs you,
   with the button for it. You still answer folder trust, sign-ins and
-  permissions in the chat. If a chat can’t open, choose **Try again** or
+  permissions in the chat. Claude may also ask before it uses Plyloft’s own
+  tools (**ply_connect**), and the team waits until you answer. **Yes, and
+  don’t ask again for this tool in this project** covers that one tool; the
+  next tool can ask too. If a chat can’t open, choose **Try again** or
   **Go without it**. **Show the map** opens the canvas with links, messages
   and details.
   **Stop** pauses the team at once and keeps its tasks. A chat in the middle

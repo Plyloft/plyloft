@@ -268,6 +268,12 @@ impl Room {
         #[cfg(any(test, target_os = "macos", windows))]
         self.tick_tasks(t);
         self.end_by_itself(t);
+        #[cfg(any(test, target_os = "macos", windows))]
+        self.tick_still(t);
+        let ready = self.ready_for(t);
+        if let Some(run) = &mut self.run {
+            run.moment.ready = if ready { run.moment.ready.or_else(|| Some(Instant::now())) } else { None };
+        }
         let view = self.view_run(t);
         let changed = view != self.run_view;
         self.run_view = view;
@@ -372,8 +378,12 @@ impl Room {
         } else if run.moment.short && !self.busy(run) {
             "used"
         } else {
-            let free = run.lead().is_some_and(|l| self.state_of(l, t).at_prompt() && !self.listening.contains(l));
-            if let Some(run) = &mut self.run {
+            // An old word says nothing new: a window nobody sees sleeps once
+            // it has said that the team is ready.
+            let old = run.lead().is_some_and(|l| self.states.get(l).is_some_and(|(s, _)| s.at_prompt()) && self.state_of(l, t) == ChatState::Unknown);
+            let listens = run.lead().is_some_and(|l| self.listening.contains(l));
+            let free = run.lead().is_some_and(|l| self.state_of(l, t).at_prompt()) && !listens;
+            if let Some(run) = self.run.as_mut().filter(|_| listens || !old) {
                 run.moment.lead_free = free.then(|| run.moment.lead_free.filter(|at| *at <= t).unwrap_or(t));
             }
             return;
@@ -420,23 +430,24 @@ impl Room {
         all
     }
 
-    /// All the person asked for is done, for this long at least.
-    fn ready_for(&self, t: i64, more: i64) -> bool {
+    /// All the person asked for is done.
+    pub(super) fn ready_for(&self, t: i64) -> bool {
         let Some(run) = &self.run else { return false };
         // With something still running it may go on by itself, or never.
-        let more = more + if run.lead().is_some_and(|l| self.state_of(l, t) == ChatState::Background) { LEFT_ON } else { 0 };
+        let more = if run.lead().is_some_and(|l| self.states.get(l).is_some_and(|(s, _)| *s == ChatState::Background)) { LEFT_ON } else { 0 };
         let settled = self.todo().is_none() && run.slots.iter().all(|s| matches!(s.state, SlotState::On | SlotState::Gone));
         run.on && run.given > 0 && settled && !self.busy(run) && run.moment.lead_free.is_some_and(|at| t - at >= SETTLED + more)
     }
     /// The window had the time to say so, also from out of sight.
     pub(in crate::connect) fn long_ready(&self, t: i64) -> bool {
-        self.ready_for(t, SETTLED)
+        let said = Duration::from_millis(SETTLED as u64);
+        self.ready_for(t) && self.run.as_ref().is_some_and(|r| r.moment.ready.is_some_and(|at| at.elapsed() >= said))
     }
 
     fn view_run(&self, t: i64) -> Option<View> {
         let run = self.run.as_ref()?;
         let todo = self.todo();
-        let ready = self.ready_for(t, 0);
+        let ready = self.ready_for(t);
         let chats = run.slots.iter().filter_map(|s| s.chat.clone());
         Some(View {
             id: run.id.clone(),
@@ -473,6 +484,7 @@ impl Room {
             look: self.look(run),
             finishing: if run.on { vec![] } else { chats.filter(|c| self.state_of(c, t).at_work()).collect() },
             spent: !run.on && run.spent(),
+            still: run.moment.waits.named.clone(),
         })
     }
 }

@@ -29,10 +29,10 @@ fn view(r: &Room) -> &View {
 fn next(r: &Room) -> Option<(String, &'static str)> {
     view(r).todo.first().map(|t| (t.slot.clone(), t.act))
 }
-fn slot(r: &Room, part: Part) -> Slot {
+pub(super) fn slot(r: &Room, part: Part) -> Slot {
     run(r).slots.iter().find(|s| s.part == part).unwrap().clone()
 }
-fn act(r: &mut Room, action: Action) -> Result<()> {
+pub(super) fn act(r: &mut Room, action: Action) -> Result<()> {
     let done = r.control(action);
     r.expire(now());
     done
@@ -99,16 +99,16 @@ fn go(r: &mut Room) {
     }
     panic!("it never ends");
 }
-fn team(change: impl FnOnce(&mut Value)) -> Room {
+pub(super) fn team(change: impl FnOnce(&mut Value)) -> Room {
     let mut r = Room::default();
     start(&mut r, change);
     go(&mut r);
     r
 }
-fn of(r: &Room, part: Part) -> String {
+pub(super) fn of(r: &Room, part: Part) -> String {
     slot(r, part).chat.unwrap()
 }
-fn give(r: &mut Room, to: &str, text: &str) -> Result<String> {
+pub(super) fn give(r: &mut Room, to: &str, text: &str) -> Result<String> {
     let lead = of(r, Part::Lead);
     r.assign(&lead, vec![to.into()], text).map(|t| t[0].0.clone())
 }
@@ -119,7 +119,7 @@ fn item_mut<'a>(r: &'a mut Room, key: &str) -> &'a mut Item {
     r.items.iter_mut().find(|x| x.id == key).unwrap()
 }
 /// The hand-over, as the transport does it.
-fn take(r: &mut Room, key: &str) {
+pub(super) fn take(r: &mut Room, key: &str) {
     let to = item(r, key).to[0].clone();
     assert!(r.run_hands(item(r, key), &to), "held back");
     r.run_handed(key, None);
@@ -129,7 +129,7 @@ fn take(r: &mut Room, key: &str) {
     r.expire(now());
 }
 /// With nothing for Plyloft to look at first (`after.rs` has its own tests).
-fn done(r: &mut Room, key: &str, verdict: Option<&str>) -> Result<()> {
+pub(super) fn done(r: &mut Room, key: &str, verdict: Option<&str>) -> Result<()> {
     let by = item(r, key).to[0].clone();
     if item(r, key).status == "received" {
         r.report_task(&by, key, "accepted", "On it", None)?;
@@ -139,7 +139,7 @@ fn done(r: &mut Room, key: &str, verdict: Option<&str>) -> Result<()> {
     Ok(())
 }
 /// The orchestrator collects every note.
-fn read(r: &mut Room) {
+pub(super) fn read(r: &mut Room) {
     let lead = of(r, Part::Lead);
     let notes: Vec<String> = r.items.iter().filter(|x| x.kind == "note" && x.status == "sent" && x.to[0] == lead).map(|x| x.id.clone()).collect();
     for n in notes {
@@ -951,12 +951,44 @@ fn the_page_is_kept_awake_only_while_something_goes_on() {
         assert!(view(r).ready);
     });
     assert!(hub.goes_on(), "just now");
-    within(&hub, |r| *r.run.as_mut().unwrap().moment.lead_free.as_mut().unwrap() -= 60_000);
+    let ago = |s: u64| Instant::now().checked_sub(Duration::from_secs(s)).expect("up for a minute");
+    within(&hub, |r| r.run.as_mut().unwrap().moment.ready = Some(ago(60)));
     assert!(!hub.goes_on(), "ready");
-    within(&hub, |r| r.run.as_mut().unwrap().moment.lead_free = None);
+    // The page sleeps now, so nobody speaks of its chats any more.
+    within(&hub, |r| {
+        r.states.values_mut().for_each(|(_, at)| *at -= 300_000);
+        r.expire(now());
+        assert!(view(r).ready, "said, and still true");
+    });
+    assert!(!hub.goes_on());
+    within(&hub, |r| {
+        beat(r, ChatState::Working);
+        r.expire(now());
+    });
     assert!(hub.goes_on(), "it works again");
     hub.apply(WS, Action::EndRun, None).unwrap();
     assert!(!hub.goes_on(), "ended");
+}
+
+#[test]
+fn a_computer_that_slept_keeps_the_page_awake_until_it_said_ready() {
+    for left in [ChatState::YourTurn, ChatState::Background] {
+        let dir = TempDir::new().unwrap();
+        let hub = hub(&dir);
+        within(&hub, |r| {
+            *r = team(|_| ());
+            r.run.as_mut().unwrap().given = 1;
+            beat(r, left);
+            r.expire(now());
+            // Twenty minutes go by at once.
+            r.states.values_mut().for_each(|(_, at)| *at -= 20 * 60_000);
+            *r.run.as_mut().unwrap().moment.lead_free.as_mut().unwrap() -= if left == ChatState::Background { 3 * 60_000 } else { 20 * 60_000 };
+        });
+        assert!(hub.goes_on(), "{left:?}: nobody said it yet");
+        within(&hub, |r| r.expire(now()));
+        assert!(hub.goes_on(), "{left:?}");
+        within(&hub, |r| assert_eq!(view(r).ready, left == ChatState::YourTurn, "what it left on may still run"));
+    }
 }
 
 #[test]

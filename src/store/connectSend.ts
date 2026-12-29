@@ -2,15 +2,16 @@ import { tileScreenBlock } from "../ipc";
 import { submitsSeparately } from "../lib/builderInject";
 import { compareTileAnswer } from "../lib/compareIpc";
 import { deliveryGate } from "../lib/compareView";
+import { gateReason, type Reason } from "../lib/heldReason";
 import { notReachedWords, targetAsksWords, targetEndedWords, targetUnknownWords, type CompareVendor } from "../lib/compareWords";
-import { connectWake, connectWakeEnter, WAKE_SENTENCE } from "../lib/connectWaking";
+import { connectRefused, connectWake, connectWakeEnter, WAKE_SENTENCE } from "../lib/connectWaking";
 import { pageWait } from "../lib/connectTick";
 import { draftKnown } from "../lib/continueOn";
 import { pasteIntoTile } from "../lib/pasteIntoTile";
 import { isWindows } from "../lib/platform";
-import { drawnAll, HeldBack, writeWhenDrawn } from "../lib/ptyDrawn";
+import { drawnAll, HeldBack, PTY_BUSY, PTY_MOVED, writeWhenDrawn } from "../lib/ptyDrawn";
 import { ptyWriteOwn } from "../lib/ptyOwnWrite";
-import { tileScreenNow } from "../lib/tileScreen";
+import { settleTile, tileScreenNow } from "../lib/tileScreen";
 import { factsOfTile } from "./compareActions";
 import { tileSwitching } from "./continueOnActions";
 import { useTiles } from "./tileStore";
@@ -19,32 +20,58 @@ import { useTiles } from "./tileStore";
 // person's press, and the wake they allowed. Both pass every guard of
 // Compare's Send. Anything not known refuses.
 
-type Free = { ok: true; vendor: CompareVendor; /** Right before the write, in the same tick. */ guard: () => string | null } | { ok: false; words: string };
+type Free = { ok: true; vendor: CompareVendor; /** Right before the write, in the same tick. */ guard: () => string | null; /** Of its last refusal. */ why: () => Reason } | { ok: false; words: string };
+
+const lastRefusals = new Map<string, Reason>();
+/** Kept for the log of a team that stands still. Told when it changes. */
+function refusedAs(pty: string, why: Reason): void {
+  const ws = useTiles.getState().getTileByPtyId(pty)?.workspaceId;
+  if (!ws || lastRefusals.get(pty) === why) return;
+  lastRefusals.set(pty, why);
+  void connectRefused(ws, pty, why).catch(() => {});
+}
 
 /** Whether the chat in this terminal waits at an empty prompt with nothing
  *  asked, nothing typed and nothing running. */
 export async function promptFree(pty: string, still: () => string | null, quiet = false): Promise<Free> {
+  let why: Reason = "unknown";
+  const free = await seeFree(pty, still, quiet, (r) => (why = r));
+  if (free.ok) return { ...free, why: () => why };
+  if (!still()) refusedAs(pty, why);
+  return free;
+}
+
+async function seeFree(pty: string, still: () => string | null, quiet: boolean, because: (why: Reason) => void): Promise<Exclude<Free, { ok: true }> | Omit<Extract<Free, { ok: true }>, "why">> {
   const tile = useTiles.getState().getTileByPtyId(pty);
   if (!tile || (tile.kind !== "claude" && tile.kind !== "codex")) return { ok: false, words: "This chat is no longer open." };
   const vendor = tile.kind;
+  because("ended");
   if (tile.status !== "running" || tile.pendingClose) return { ok: false, words: targetEndedWords(vendor) };
   const readAt = Date.now();
   try {
     // Which conversation it is in and whether a turn is open, by the CLI's
     // own file. The answer's text isn't looked at.
     const answer = await compareTileAnswer(pty, quiet);
+    because("notDrawn");
     if (!(await drawnAll(pty, pageWait))) return { ok: false, words: targetUnknownWords(vendor) };
+    // What the tile keeps may be of a screen from before (`settleTile`).
+    await settleTile(tile.id);
     const screen = tileScreenNow(tile.id);
     if (!screen) return { ok: false, words: targetUnknownWords(vendor) };
+    because("asks");
     if ((await tileScreenBlock(screen.blockTail)) !== null) return { ok: false, words: targetAsksWords(vendor) };
     const guard = () => {
       const stopped = still();
       if (stopped) return stopped;
       const now = useTiles.getState().getTileByPtyId(pty);
       const live = tileScreenNow(tile.id);
+      because(live && live.lastInputAt > readAt ? "justTyped" : "notOpen");
       if (!now || now.id !== tile.id || now.pendingClose || tileSwitching(now.id) || !live || live.lastInputAt > readAt ||
         now.newConversation || now.connectResumePty === pty) return targetUnknownWords(vendor);
-      return deliveryGate(vendor, factsOfTile(now, live), answer, "send");
+      const facts = factsOfTile(now, live);
+      const refused = deliveryGate(vendor, facts, answer, "send");
+      if (refused) because(gateReason(vendor, refused, facts, answer, live));
+      return refused;
     };
     const words = guard();
     return words ? { ok: false, words } : { ok: true, vendor, guard };
@@ -109,6 +136,7 @@ export async function wakeChat(ws: string, item: string, to: string, pty: string
       await writeWhenDrawn(pty, refuse, (drawn) => send(ws, item, to, drawn), pageWait);
     } catch (e) {
       refused = typeof e === "string" ? e : e instanceof HeldBack ? e.message : "Plyloft couldn’t reach it.";
+      if (!still()) refusedAs(pty, refused === PTY_MOVED ? "moved" : refused === PTY_BUSY ? "typedUnseen" : e instanceof HeldBack ? free.why() : "backend");
       throw e;
     }
   };

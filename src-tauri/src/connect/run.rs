@@ -14,6 +14,7 @@ pub(super) mod after;
 pub(super) mod cards;
 pub(crate) mod commands;
 pub(super) mod steps;
+pub(crate) mod still;
 pub(super) mod store;
 #[cfg(any(test, target_os = "macos", windows))]
 mod tasks;
@@ -313,6 +314,10 @@ struct Moment {
     driver: Arc<Mutex<()>>,
     /// Links were drawn that aren't saved yet.
     drew: bool,
+    /// What is due, and since when nothing moves on it.
+    waits: still::Waits,
+    /// Since when the window could say that the team is ready.
+    ready: Option<Instant>,
 }
 
 /// A task given up: the one the orchestrator gave, where that was, and whether
@@ -352,6 +357,8 @@ pub(super) struct View {
     finishing: Vec<String>,
     /// Paused with no wake or no time left: Resume needs more.
     spent: bool,
+    /// Where something is due and nothing has moved for some minutes.
+    still: Vec<still::Still>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -773,6 +780,12 @@ impl Room {
 }
 
 #[cfg(any(test, target_os = "macos", windows))]
+fn prints(app: &tauri::AppHandle) -> HashMap<String, u64> {
+    use tauri::Manager;
+    app.state::<crate::pty::PtyRegistry>().printed_so_far()
+}
+
+#[cfg(any(test, target_os = "macos", windows))]
 impl Hub {
     /// Another number at every pause and resume. None: the run isn't on, and
     /// whatever runs for it has to end. Asked often by a running check.
@@ -789,7 +802,11 @@ impl Hub {
         let started = std::thread::Builder::new().name("connect-run".into()).spawn(move || {
             let _one = driver.lock();
             while hub.run_live(&ws) == Some(turn) {
+                let prints = APP.get().map(prints);
                 let drew = hub.0.lock().get_mut(&ws).is_some_and(|room| {
+                    if let Some(all) = &prints {
+                        room.saw_prints(all, now());
+                    }
                     room.expire(now());
                     room.run.as_mut().is_some_and(|r| std::mem::take(&mut r.moment.drew))
                 });

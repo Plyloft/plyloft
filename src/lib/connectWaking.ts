@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ConnectState, Item } from "./connectIpc";
+import type { Reason } from "./heldReason";
 import { leadOfRun, runOn } from "./teamRun";
 
 /** All that is ever typed. `waking.rs` has the one that goes. */
@@ -18,6 +19,8 @@ export const connectWakeNext = (workspaceId: string) => invoke<WakeNext[]>("conn
 /** No text goes from here. The backend checks everything again, and that the
  *  terminal printed no more than was `drawn`. */
 export const connectWake = (workspaceId: string, item: string, to: string, drawn?: number) => invoke<void>("connect_wake", { workspaceId, item, to, drawn });
+/** Why nothing was written there, as one fixed word, for the log. */
+export const connectRefused = (workspaceId: string, pty: string, why: Reason) => invoke<void>("connect_refused", { workspaceId, pty, why });
 /** Codex on Windows only: the Enter of the sentence just typed there. */
 export const connectWakeEnter = (workspaceId: string, item: string, to: string, drawn?: number) => invoke<void>("connect_wake_enter", { workspaceId, item, to, drawn });
 
@@ -39,7 +42,7 @@ export const STOPPED = {
 
 /** Why a chat waits. `unsent`: Plyloft's sentence is in its box, without its Enter.
  *  `draft`: the person's own text is there, and nothing runs. `still`: of a
- *  team, and nothing has moved for some minutes (`connectStill.ts`). */
+ *  team, and nothing has moved for some minutes (`run/still.rs`). */
 export type HeldWhy = WakeNext["held"] | "unsent" | "draft" | "still";
 export const DRAFT = "Something is typed in its box. Send it or clear it.";
 type Holds = readonly { to: string; why: HeldWhy }[];

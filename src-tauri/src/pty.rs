@@ -1876,6 +1876,11 @@ impl PtyRegistry {
         self.sessions.lock().get(id).and_then(|s| s.process_id)
     }
 
+    /// By terminal, how many bytes it printed: whether it goes on.
+    pub(crate) fn printed_so_far(&self) -> std::collections::HashMap<String, u64> {
+        self.sessions.lock().iter().map(|(id, s)| (id.clone(), s.writer.input().printed_so_far())).collect()
+    }
+
     /// 1.187.0: each running session's id and its child's pid (`machine_load`).
     pub(crate) fn running_roots(&self) -> Vec<(String, u32)> {
         let guard = self.sessions.lock();

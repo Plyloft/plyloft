@@ -7,23 +7,26 @@
 
 /** The backend's words when the terminal printed more meanwhile. */
 export const PTY_MOVED = "The screen changed meanwhile, so nothing was written.";
+/** And when something typed there may not be drawn yet (`pty_io.rs`). */
+export const PTY_BUSY = "The session hasn't read what was typed before this, so nothing was written.";
 /** Nothing was written, and why. */
 export class HeldBack extends Error {}
 
-type Stream = { end: number; behind: number; flush: () => void; wake: Set<() => void> };
+/** `stuck`: it didn't catch up in the whole time once, and hasn't since. */
+type Stream = { end: number; behind: number; stuck: boolean; flush: () => void; wake: Set<() => void> };
 const streams = new Map<string, Stream>();
 
 export interface DrawnStream {
   /** Output came in; `offset`: where it starts in the terminal's own. */
   arrived(length: number, offset?: number): void;
-  /** xterm has parsed this much more. */
+  /** xterm has parsed this much more, or refused it: it is never drawn. */
   drew(length: number): void;
   end(): void;
 }
 
 /** `flush` hands xterm what waits for the next frame. */
 export function followDrawn(pty: string, flush: () => void): DrawnStream {
-  const s: Stream = { end: 0, behind: 0, flush, wake: new Set() };
+  const s: Stream = { end: 0, behind: 0, stuck: false, flush, wake: new Set() };
   streams.set(pty, s);
   const tell = () => [...s.wake].forEach((f) => f());
   return {
@@ -33,7 +36,9 @@ export function followDrawn(pty: string, flush: () => void): DrawnStream {
     },
     drew(length) {
       s.behind -= length;
-      if (s.behind <= 0) tell();
+      if (s.behind > 0) return;
+      s.stuck = false;
+      tell();
     },
     end() {
       if (streams.get(pty) === s) streams.delete(pty);
@@ -48,19 +53,33 @@ export function drawnNow(pty: string): number | undefined {
   return s && s.behind === 0 ? s.end : undefined;
 }
 
+/** Hands xterm all that came. False: some of it isn't on the screen yet, and
+ *  what the screen shows is from before. */
+export function drawNow(pty: string): boolean {
+  const s = streams.get(pty);
+  if (!s || s.behind === 0) return true;
+  s.flush();
+  return s.behind === 0;
+}
+
 type Sleep = (ms: number) => Promise<void>;
 const plainSleep: Sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 /** Longer than one of the backend's ticks, which wake a suspended page. */
 const DRAW_MS = 6000;
+const STUCK_MS = 400;
 /** Everything received is drawn now. False: not within the time. A terminal
  *  nobody follows has nothing to wait for; the backend refuses its writes. */
 export async function drawnAll(pty: string, sleep: Sleep = plainSleep): Promise<boolean> {
-  const until = Date.now() + DRAW_MS;
+  // One that already took all that time doesn't hold up the others each time.
+  const until = Date.now() + (streams.get(pty)?.stuck ? STUCK_MS : DRAW_MS);
   for (;;) {
     const s = streams.get(pty);
     if (!s || s.behind === 0) return true;
-    if (Date.now() >= until) return false;
+    if (Date.now() >= until) {
+      s.stuck = true;
+      return false;
+    }
     s.flush();
     if (s.behind === 0) return true;
     let heard = () => {};

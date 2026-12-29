@@ -7,7 +7,7 @@ import { ProposalSheet } from "../components/connect/Proposal";
 import { TeamRestore } from "../components/connect/Restore";
 import { TileGrid } from "../components/TileGrid";
 import type { ConnectAction, ConnectState, KeptTask, Peer, Proposal, StateBeat, TeamOffer, TeamRun } from "../lib/connectIpc";
-import { STILL, STILL_MS } from "../lib/connectStill";
+import { STILL } from "../lib/connectStill";
 import { TICK } from "../lib/connectTick";
 import type { ShellEnvInfo } from "../ipc";
 import { resetCopiesListenerForTests } from "../store/copiesStore";
@@ -141,7 +141,7 @@ describe("in Terminals", () => {
     const r = renderUi(<TileGrid env={env} workspace={ws} />, { fixtures: {
       terminal_conversations: [], ai_accounts_list: [], tile_screen_block: null,
       connect_control: ({ action, version }: { action: ConnectAction | StateBeat; version: number | null }) => {
-        if (action.op === "view") return version === state.version ? null : state;
+        if (action.op === "view") return version === state.version ? null : { ...state };
         sent.push(action);
         if (never.includes(action.op)) return new Promise(() => {});
         return action.op === "states" ? null : state;
@@ -182,14 +182,14 @@ describe("in Terminals", () => {
     const run = { id: "run-1", state: "on", why: null, goal: "Do it", startedAt: 1, until: null, limits: { extra: 0, wakes: 20, hours: 4, rounds: 2 }, used: { extra: 0, wakes: 0, ms: 0 },
       place: "project", checks: false, trials: {}, slots: [slot("a", "lead"), slot("d", "worker")], todo: [], after: [], ready: false, look: [], finishing: [], spent: false } as unknown as TeamRun;
     const open = { id: "t1", kind: "task", from: "a", to: ["d"], text: "Do it", status: "accepted", created: 1, received: ["d"], origin: "agent" } as unknown as ConnectState["items"][number];
-    const r = mount(room({ nodes: [peer("a", "Claude", { orchestrator: true }), peer("d", "Codex")], items: [open], run }));
+    const there = room({ nodes: [peer("a", "Claude", { orchestrator: true }), peer("d", "Codex")], items: [open], run });
+    const r = mount(there);
     await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
     await r.pass();
     expect(screen.queryByText(STILL)).toBeNull();
-    const later = Date.now() + STILL_MS;
-    vi.spyOn(Date, "now").mockImplementation(() => later);
-    // Nothing else changes: the page looks again by itself.
-    await act(async () => void (await vi.advanceTimersByTimeAsync(60_000)));
+    // The backend's own state brings it, with nothing else changed here.
+    Object.assign(there, { version: 2, run: { ...run, still: [{ slot: "d", what: "open" }] } });
+    await r.pass();
     expect(screen.getAllByText(STILL).length).toBeGreaterThan(0);
   });
 

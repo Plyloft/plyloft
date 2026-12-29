@@ -724,7 +724,9 @@ describe("waking and listening inside a run", () => {
 it("tells a chat that works never to end in silence, and which failures stop it", () => {
   const worker = runMessage("worker", "");
   expect(worker).toContain("Never end your turn on a task you accepted without that report.");
-  expect(worker).toContain("If one needs a permission, such as a commit in this copy, ask me for it here and never work around it.");
+  // It asked in words for the commit its task includes, and gave the task up.
+  expect(worker).toContain("commit them there before you report. I allow that commit, so don't ask me about it here; never push.");
+  expect(worker).toContain("request it with the program's own permission prompt, so that I can answer it, and never work around it.");
   for (const text of [worker, taskInstructions]) expect(text).toMatch(/If a command or a check .*fails?, put it right if you can, or report blocked with the reason\./);
   // Only a failed call of Connect's own stops a chat, not a failed command.
   for (const text of [worker, runMessage("reviewer", ""), taskInstructions]) {

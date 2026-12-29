@@ -259,6 +259,11 @@ impl Room {
         (state != ChatState::YourTurn && !(new && state == ChatState::Background)).then_some("busy")
     }
 
+    /// Why what waits for this chat can't go to it now. For the log.
+    pub(super) fn held_now(&self, to: &str, t: i64) -> Option<&'static str> {
+        self.items.iter().rev().find_map(|x| self.waits_for(x, t).filter(|(_, chat)| *chat == to).and_then(|(lead, _)| self.wake_held(x, lead, to, t)))
+    }
+
     /// The chats that can be woken now, for the tests of a run.
     #[cfg(test)]
     pub(super) fn wake_next_for_tests(&self) -> Vec<String> {
