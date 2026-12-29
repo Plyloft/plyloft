@@ -77,6 +77,7 @@ class Driver {
   private mine = new Set<string>();
   /** Places whose old terminal is being ended: not opened before that. */
   private ending = new Set<string>();
+  /** The tile of a place that no chat has joined yet. */
   private tileBy = new Map<string, string>();
   private since = new Map<string, number>();
   private left = new Map<string, { text?: string; at: number; worked: boolean }>();
@@ -361,6 +362,9 @@ class Driver {
     try {
       await this.act({ op: "joinRun", slot, pty, copy: copy ?? null });
       this.say(slot, null);
+      // From here its terminal can go on to another conversation: the place
+      // is opened again by its own, never by this tile.
+      this.tileBy.delete(slot);
       return true;
     } catch (e) {
       this.say(slot, words(e));

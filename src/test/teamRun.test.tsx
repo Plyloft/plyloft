@@ -593,3 +593,48 @@ it("gives a terminal the id that was named once, and another when it starts agai
   const again = useTiles.getState().restartTile(tile.id)!;
   expect(ptyIdFor(again)).not.toBe("named");
 });
+
+describe("a place that had a chat before", () => {
+  const rows = [{ workspaceId: "a", id: "r1", kind: "claude", cwd: "/p", cliSessionId: "conv-1", startedAt: 1, title: "Work", titleSource: "cli", account: null, live: false, resumable: true }];
+  it.each([["still running", false], ["closed (control)", true]])("after /clear, Resume reopens the saved conversation; old tile %s", async (_, close) => {
+    room = new Room([place("w1", "worker", "Claude")]);
+    const r = mount({ terminal_sessions_history_all: () => ({ sessions: rows, unreadable: [] }), terminal_resume_check: { kind: "ready" } });
+    await pass();
+    const old = waiting()[0];
+    start(old);
+    await pass(8000);
+    expect(slot("w1").state).toBe("on");
+    // left: Rust retired the peer, keeps the conversation, Resume -> toOpen
+    room.nodes = [];
+    if (close) act(() => useTiles.getState().removeTile(old.id));
+    Object.assign(slot("w1"), { state: "toOpen", why: null, chat: null, pty: null, conversation: "conv-1", told: true });
+    room.version++;
+    room.log = [];
+    r.rerender(<Host state={room.state()} />);
+    await pass(4000);
+    for (let i = 0; i < 60; i++) { const w = waiting()[0]; if (w) start(w); await pass(2000); }
+    expect(tiles().some((t) => t.args?.includes("conv-1"))).toBe(true);
+    expect(slot("w1").state).toBe("on");
+  });
+  it("Try again on a conversation slow to come back opens no second one", async () => {
+    room = new Room([{ ...place("w1", "worker", "Claude"), conversation: "conv-1", told: true }]);
+    const r = mount({ terminal_sessions_history_all: () => ({ sessions: rows, unreadable: [] }), terminal_resume_check: { kind: "ready" } });
+    await pass(100_000);
+    expect([slot("w1").state, slot("w1").why]).toEqual(["held", "failed"]);
+    room.control({ action: { op: "slotState", slot: "w1", state: "toOpen" } });
+    r.rerender(<Host state={room.state()} />);
+    await pass(6000);
+    expect(tiles().length).toBe(1);
+  });
+  it("Try again on a chat slow to start opens no second one", async () => {
+    room = new Room([place("w1", "worker", "Codex")]);
+    const r = mount();
+    await pass();
+    await pass(100_000);
+    expect([slot("w1").state, slot("w1").why]).toEqual(["held", "failed"]);
+    room.control({ action: { op: "slotState", slot: "w1", state: "toOpen" } });
+    r.rerender(<Host state={room.state()} />);
+    await pass(6000);
+    expect(tiles().length).toBe(1);
+  });
+});
