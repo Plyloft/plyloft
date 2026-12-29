@@ -59,7 +59,12 @@ fn open(r: &mut Room, key: &str) -> String {
     act(r, claim(key)).unwrap();
     let place = run(r).slots.iter().find(|s| s.slot == key).unwrap().clone();
     let chat = chat(r, &place.provider, place.conversation.clone());
-    let pty = r.peer(&chat).unwrap().pty.clone();
+    // A resumed Claude may go on under another id: known at its first call.
+    let resumed = place.provider == "Claude" && place.conversation.is_some();
+    let node = r.nodes.iter_mut().find(|p| p.id == chat).unwrap();
+    node.pending_resume = resumed;
+    node.resume_source = place.conversation.clone().filter(|_| resumed);
+    let pty = node.pty.clone();
     say(r, key, SlotState::Opening, None, Some(&pty)).unwrap();
     act(r, Action::JoinRun { slot: key.into(), pty, copy: None }).unwrap();
     chat
@@ -70,6 +75,11 @@ fn message(r: &mut Room, key: &str) {
 }
 /// Its first Connect call.
 fn ready(r: &mut Room, chat: &str) {
+    let p = r.peer(chat).unwrap().clone();
+    if p.pending_resume {
+        assert!(r.observe_claude(chat, p.account.as_deref(), p.thread.as_ref().unwrap()));
+        r.expire(now());
+    }
     let p = r.nodes.iter_mut().find(|p| p.id == chat).unwrap();
     p.ready = true;
     p.thread.get_or_insert_with(id);
@@ -890,6 +900,34 @@ fn a_chat_nobody_can_see_opens_again_with_its_tasks() {
     assert!(view(&r).slots.iter().any(|s| s.slot == place.slot && s.state == SlotState::ToOpen));
 }
 
+/// It can't be linked before its first call, and it calls once it is told.
+#[test]
+fn a_resumed_orchestrator_is_told_before_its_links_and_finds_them_at_its_first_call() {
+    for same in [true, false] {
+        let mut r = team(|_| ());
+        let worker = of(&r, Part::Worker);
+        let key = give(&mut r, &worker, "Fix it").unwrap();
+        take(&mut r, &key);
+        let place = slot(&r, Part::Lead);
+        act(&mut r, Action::BringBack { slot: place.slot.clone() }).unwrap();
+        let lead = open(&mut r, &place.slot);
+        assert!(r.peer(&lead).unwrap().pending_resume && r.task_routes().is_empty());
+        assert_eq!(next(&r), Some((place.slot.clone(), "resume")));
+        message(&mut r, &place.slot);
+        // The transport looks at the time between these two, before it answers.
+        let now_in = if same { place.conversation.clone().unwrap() } else { id() };
+        let account = r.peer(&lead).unwrap().account.clone();
+        assert!(r.observe_claude(&lead, account.as_deref(), &now_in));
+        r.expire(now());
+        assert_eq!(r.task_routes().len(), 2, "same id: {same}");
+        ready(&mut r, &lead);
+        assert_eq!(slot(&r, Part::Lead).conversation, Some(now_in));
+        let back: Vec<_> = r.items.iter().filter(|x| x.id == key).collect();
+        assert!(back.len() == 1 && back[0].open() && back[0].resumed && back[0].from == lead);
+        assert!(next(&r).is_none());
+    }
+}
+
 #[test]
 fn without_the_file_everything_else_of_before_is_there() {
     let dir = TempDir::new().unwrap();
@@ -1016,7 +1054,12 @@ fn a_chat_that_died_gets_its_task_back_when_it_is_opened_again() {
     assert!(r.items.iter().any(|x| x.id == key && x.open()), "its task is never taken up");
     // Or the person goes on without it: nothing of it is in hand any more.
     say(&mut without, &place, SlotState::Gone, Some("skipped"), None).unwrap();
-    assert!(!without.waits_kept(&key) && !without.busy(run(&without)));
+    assert!(!without.waits_kept(&key));
+    // What is left is the line that says so, for the orchestrator to read.
+    let left: Vec<_> = without.items.iter_mut().filter(|x| x.status == "sent" || (x.kind == "task" && x.open())).collect();
+    assert!(left.len() == 1 && left[0].kind == "note" && left[0].origin == "plyloft");
+    left.into_iter().for_each(|x| x.status = "received");
+    assert!(!without.busy(run(&without)));
     act(&mut without, Action::PauseRun).unwrap();
     act(&mut without, resume(0, 0)).unwrap();
     assert!(run(&without).slots.iter().any(|s| s.slot == place && s.state == SlotState::Gone), "left out");
