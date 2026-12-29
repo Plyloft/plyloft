@@ -108,18 +108,26 @@ describe("the wake loop", () => {
   describe("on Windows", () => {
     const codex = () => useTiles.setState((s) => ({ byWorkspace: { w: { ...s.byWorkspace.w, tiles: s.byWorkspace.w.tiles.map((t) => ({ ...t, kind: "codex" as const })) } } }));
     const answers = { compare_tile_answer: () => ({ vendor: "codex", conversation: "known", turn: "done", answer: "Private answer" }) as CompareAnswer };
-    /** The box holds the sentence from the write until its Enter. */
+    /** The box holds the sentence from the write until its Enter. It draws
+     *  after the write was answered: one drawn a millisecond before it counts
+     *  as not read yet, and its Enter waits 30 s (`writePasteThenSubmit`). */
     const drawn = (extra: Partial<TileScreenNow> = {}) => {
       let held = false;
       return {
-        wake: () => { held = true; look = idle({ lastOutputAt: Date.now(), holds: () => held, ...extra }); },
+        wake: () => { setTimeout(() => { held = true; look = idle({ lastOutputAt: Date.now(), holds: () => held, ...extra }); }); },
         enter: () => { held = false; look = idle({ lastOutputAt: Date.now(), working: true, holds: () => false }); },
       };
     };
-    const settle = () => act(async () => {
-      await vi.advanceTimersByTimeAsync(5000);
-      await new Promise((done) => setTimeout(done, 3500));
+    /** One look of the loop, then until it did what is waited for, however
+     *  busy the computer. The caller says what it saw. */
+    const until = (seen: () => boolean) => act(async () => {
+      for (const end = Date.now() + 20_000; !seen() && Date.now() < end;) await new Promise((done) => setTimeout(done, 20));
     });
+    const look5 = () => act(() => vi.advanceTimersByTimeAsync(5000));
+    /** Past the time an Enter not taken is sent again (`SUBMIT_CONFIRM_MS`). */
+    const later = () => act(() => new Promise((done) => setTimeout(done, 2000)));
+    const UNSENT = "a d: Plyloft’s sentence is in its box, not sent.";
+    const said = () => screen.getByTestId("held").textContent;
     beforeEach(() => setPlatformForTests("windows"));
 
     it("wakes Claude as on a Mac, with one write", async () => {
@@ -136,11 +144,13 @@ describe("the wake loop", () => {
       r.tauri.fixture("compare_tile_answer", answers.compare_tile_answer);
       r.tauri.fixture("connect_wake", box.wake);
       r.tauri.fixture("connect_wake_enter", box.enter);
-      await settle();
+      await look5();
+      await until(() => r.tauri.callsOf("connect_wake_enter").length > 0);
+      await later();
       expect(r.tauri.callsOf("connect_wake").length).toBe(1);
       expect(r.tauri.callsOf("connect_wake_enter").map((c) => c.args)).toEqual([{ workspaceId: "w", item: "task-1", to: "d" }]);
       expect(r.tauri.callsOf("pty_write")).toEqual([]);
-    }, 10_000);
+    }, 30_000);
 
     it.each<[string, Partial<TileScreenNow>]>([
       ["a question came", { decision: true }],
@@ -152,49 +162,52 @@ describe("the wake loop", () => {
       const r = mount();
       r.tauri.fixture("compare_tile_answer", answers.compare_tile_answer);
       r.tauri.fixture("connect_wake", drawn(change).wake);
-      await settle();
+      await look5();
+      await until(() => said() !== "");
+      await later();
       expect(r.tauri.callsOf("connect_wake").length).toBe(1);
       expect(r.tauri.callsOf("connect_wake_enter")).toEqual([]);
-      expect(screen.getByTestId("held").textContent).toBe("a d: Plyloft’s sentence is in its box, not sent.");
-    }, 10_000);
+      expect(said()).toBe(UNSENT);
+    }, 30_000);
 
     const last = (stopped: "used" | "person" | "paused") =>
       stopped === "paused" ? room({ paused: true, waking: { a: { ...on, left: 0, stopped } } }) : room({ waking: { a: { ...on, left: 0, stopped } } });
     /** The window reads the room again between the sentence and its Enter. */
-    const meanwhile = async (stopped: "used" | "person" | "paused") => {
+    const meanwhile = async (stopped: "used" | "person" | "paused", ended: (r: ReturnType<typeof mount>) => boolean) => {
       codex();
       const box = drawn();
       const r = mount();
       r.tauri.fixture("compare_tile_answer", answers.compare_tile_answer);
       r.tauri.fixture("connect_wake", box.wake);
       r.tauri.fixture("connect_wake_enter", box.enter);
-      await pass();
+      await look5();
+      await until(() => r.tauri.callsOf("connect_wake").length > 0);
       expect([r.tauri.callsOf("connect_wake").length, r.tauri.callsOf("connect_wake_enter").length]).toEqual([1, 0]);
       r.rerender(<Loop state={last(stopped)} />);
-      await act(() => new Promise((done) => setTimeout(done, 3500)));
+      await until(() => ended(r));
+      await later();
       return r;
     };
 
     it("sends the Enter of the last wake, which ended the permission", async () => {
-      const r = await meanwhile("used");
+      const r = await meanwhile("used", (r) => r.tauri.callsOf("connect_wake_enter").length > 0);
       expect(r.tauri.callsOf("connect_wake_enter").length).toBe(1);
       expect(screen.getByTestId("held").textContent).toBe("");
-    }, 10_000);
+    }, 30_000);
 
     it.each(["person", "paused"] as const)("sends no Enter once it is stopped (%s), and says so until the box is empty", async (stopped) => {
-      const r = await meanwhile(stopped);
+      const r = await meanwhile(stopped, () => said() !== "");
       expect(r.tauri.callsOf("connect_wake_enter")).toEqual([]);
-      const says = "a d: Plyloft’s sentence is in its box, not sent.";
-      expect(screen.getByTestId("held").textContent).toBe(says);
+      expect(said()).toBe(UNSENT);
       // Nothing waits there any more, for the backend.
       next = [];
       await pass();
       await pass();
-      expect(screen.getByTestId("held").textContent).toBe(says);
+      expect(said()).toBe(UNSENT);
       look = idle({ holds: () => false });
       await pass();
       expect(screen.getByTestId("held").textContent).toBe("");
-    }, 10_000);
+    }, 30_000);
   });
 });
 
