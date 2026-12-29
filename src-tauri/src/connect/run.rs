@@ -107,6 +107,10 @@ pub(super) struct Slot {
     pub(super) copy_id: Option<String>,
     #[serde(default)]
     pub(super) conversation: Option<String>,
+    /// Where its folder was before its first task: the check scripts there
+    /// are the project's own.
+    #[serde(default)]
+    pub(super) base: Option<String>,
     /// Its role message went: later it gets the other one.
     #[serde(default)]
     pub(super) told: bool,
@@ -266,6 +270,9 @@ pub(super) struct Run {
     pub(super) slots: Vec<Slot>,
     #[serde(default)]
     pub(super) after: Vec<After>,
+    /// The marks of changed check files the person said yes to.
+    #[serde(default)]
+    pub(super) checks_ok: Vec<String>,
     /// What doesn't show in `after`.
     #[serde(default)]
     look: Vec<Look>,
@@ -394,6 +401,7 @@ impl Slot {
             by_lead: false,
             copy_id: None,
             conversation: None,
+            base: None,
             told: false,
             closed: false,
             linked: false,
@@ -535,6 +543,7 @@ impl Room {
             trials: consent.trials,
             slots,
             after: vec![],
+            checks_ok: vec![],
             look: vec![],
             given: 0,
             moment: Moment::default(),
@@ -635,10 +644,14 @@ impl Room {
     }
 
     pub(super) fn set_checks_ok(&mut self, task: &str, ok: bool) -> Result<()> {
-        let a = self.run.as_mut().and_then(|r| r.after_at(task)).filter(|a| a.stage == Stage::AsksChecks);
-        let a = a.ok_or("These checks no longer wait for you.")?;
+        const NO: &str = "These checks no longer wait for you.";
+        let run = self.run.as_mut().ok_or(NO)?;
+        let a = run.after_at(task).filter(|a| a.stage == Stage::AsksChecks).ok_or(NO)?;
         a.checks_ok = Some(ok);
         a.stage = Stage::Reported;
+        if let Some(mark) = a.asked.clone().filter(|_| ok) {
+            run.checks_ok.push(mark);
+        }
         Ok(())
     }
 

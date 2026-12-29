@@ -81,6 +81,7 @@ impl Team {
             trials: HashMap::new(),
             slots: vec![slot("Claude", Part::Lead, "a"), slot("Codex", Part::Worker, "d"), slot("Codex", Part::Reviewer, "f")],
             after: vec![],
+            checks_ok: vec![],
             look: vec![],
             given: 0,
             moment: Default::default(),
@@ -645,4 +646,25 @@ fn what_others_wrote_always_fits_and_holds_no_control_characters() {
         assert_eq!(clean(&text, 4000).as_deref(), Ok(text.as_str()));
     }
     assert!(quoted_end(&format!("{}the end", "x".repeat(9000)), 100).ends_with("the end"));
+}
+
+#[test]
+fn a_no_to_changed_checks_holds_for_the_next_task_and_a_yes_too() {
+    for yes in [false, true] {
+        let team = Team::new(GOOD);
+        let task = team.give("One");
+        team.commit(SCRIPT, "echo mine >> ran\n");
+        team.done(&task);
+        team.stage(&task, Stage::AsksChecks);
+        team.with(|room| room.set_checks_ok(&task, yes)).unwrap();
+        let (review, _) = team.next(&task, Stage::Reviewing);
+        team.report("f", &review, "completed", "ok", Some("approve"));
+        team.stage(&task, Stage::Done);
+        assert_eq!(team.ran(), usize::from(yes));
+        let task = team.give("Two");
+        team.commit("a.txt", "two\n");
+        team.done(&task);
+        let a = team.until("asked or run", &task, |a| matches!(a.stage, Stage::AsksChecks | Stage::Reviewing | Stage::Done));
+        assert_eq!((a.stage, team.ran()), if yes { (Stage::Reviewing, 2) } else { (Stage::AsksChecks, 0) });
+    }
 }

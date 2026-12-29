@@ -194,6 +194,10 @@ struct Case {
     /// Everybody works in the project folder.
     project: bool,
     checks: bool,
+    /// Where its folder was before the first task of its place. A script a
+    /// task before this one changed isn't the project's own.
+    first: Option<String>,
+    checks_ok: Vec<String>,
     reviewer: Reviewer,
     working: bool,
     text: Option<String>,
@@ -270,6 +274,8 @@ impl Job {
                 start: item.filter(|x| !x.resumed && !a.resumed).and_then(|x| x.start.clone()),
                 project: run.place == super::Place::Project,
                 checks: run.checks,
+                first: slot.and_then(|s| s.base.clone()).or_else(|| a.base.clone()),
+                checks_ok: run.checks_ok.clone(),
                 reviewer,
                 working: chat.as_ref().is_some_and(|c| room.state_of(c, now()) == ChatState::Working),
                 text: item.map(|x| x.text.clone()).or_else(|| room.kept.iter().find(|k| k.id == self.task).map(|k| k.text.clone())),
@@ -470,9 +476,9 @@ impl Job {
         if self.means.free(&tree.root).is_some_and(|free| free < DISK) {
             return Checked::Is(Checks::NoDisk);
         }
-        let base = case.a.base.as_deref();
+        let base = case.first.as_deref();
         let files = crate::checks_consent::check_files(&tree.root, base, &pipeline);
-        if !files.as_in_base {
+        if !files.as_in_base && !case.checks_ok.contains(&files.mark) {
             let answer = case.a.checks_ok.filter(|_| case.a.asked.as_ref() == Some(&files.mark));
             match answer {
                 Some(true) => {}

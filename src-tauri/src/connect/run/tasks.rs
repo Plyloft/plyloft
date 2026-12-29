@@ -54,6 +54,11 @@ impl Room {
         let Some(slot) = self.slot_of(&item.to[0]) else { return };
         let (resumed, base) = (item.resumed, start.and_then(facts::Start::commit));
         let run = self.run.as_mut().expect("it keeps the task");
+        if let Ok(place) = run.at(&slot) {
+            if place.base.is_none() {
+                place.base.clone_from(&base);
+            }
+        }
         match run.after_at(key) {
             Some(a) => {
                 a.resumed |= resumed;
