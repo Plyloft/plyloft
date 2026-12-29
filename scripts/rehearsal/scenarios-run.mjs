@@ -303,27 +303,33 @@ export const RUN_SCENARIOS = [
   },
   {
     name: "run-stop-writing",
-    about: "Stop while Plyloft's message is in a chat's box and its Enter isn't: nothing more goes in, and Resume sends each message once, never doubled. The same with the sentence that wakes a chat.",
+    about: "Stop as a chat comes to its prompt, its first message about to be written, and again as Plyloft wakes a chat. A message and its Enter are one write, so there is no half of one: it went in whole or not at all, and Resume sends each once, never doubled.",
     connect: true,
     async run({ ui }) {
       ui.control("checks-pass", "");
       ui.control("draw-ms", 2500);
       const began = await startTeam(ui, `${TASK} two`, { reviewer: "None" });
       const typed = (pid, words) => receivedText(ui, pid, began).includes(words);
-      const first = await until("Plyloft to write in a chat", 180, () => chatsSince(ui, began).find((s) => typed(s.pid, "in Plyloft")), 50);
+      const first = await until("a chat that does the work", 180, () => chatsSince(ui, began)[1], 20);
+      await openConnect(ui);
       await stopTeam(ui);
-      ui.say(toldOf(ui, first.pid).length ? "Stop came after the Enter of the first message." : "Stop came between the first message and its Enter.");
+      const before = toldOf(ui, first.pid).length;
+      ui.say(before ? "Stop came right after the first message." : "Stop came before the first message.");
       await sleep(8000);
       check(toldOf(ui, first.pid).length <= 1, "after Stop the first message went in more than once");
+      check(chatsSince(ui, began).length <= 2, "after Stop another chat opened");
+      const halves = ui.log().filter((e) => e.event === "received" && e.text.includes("\x1b[200~") && !ui.log().some((m) => m.event === "submitted" && m.pid === e.pid && m.at >= e.at && m.at <= e.at + 1000));
+      check(halves.length === 0, "a message is in a box without its Enter");
       await ui.shot("stop-mentre-scrive");
       await pressRun(ui, "resume");
       const chats = await opened(ui, began, 3);
       for (const c of chats) check(toldOf(ui, c.pid).length === 1, `a chat got ${toldOf(ui, c.pid).length} first messages`);
       noDoubles(ui);
 
+      await openConnect(ui);
       const woken = await until("Plyloft to wake a chat", 120, () => chats.find((s) => typed(s.pid, WOKEN)), 50);
       await stopTeam(ui);
-      ui.say(wakesOf(ui, woken.pid).length ? "Stop came after the Enter of the wake." : "Stop came between the wake and its Enter.");
+      ui.say(wakesOf(ui, woken.pid).length ? "Stop came right after the wake." : "Stop came before the wake was taken.");
       await sleep(8000);
       await pressRun(ui, "resume");
       await until("the task's report", 240, () => reported(ui, woken.pid, "completed")).catch(() => check(false, "after Resume the task was never done"));

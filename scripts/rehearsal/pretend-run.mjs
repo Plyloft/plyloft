@@ -82,7 +82,8 @@ async function collect(tools, cwd, told) {
 /** One task each, in order. Who only reviews refuses, and the next is asked. */
 async function giveOut(tools, goal) {
   const { links } = await tools.call("peers");
-  const free = links.filter((l) => l.takesTasks === true).map((l) => l.id);
+  // One that waits for the person gets nothing, as the message says.
+  const free = links.filter((l) => l.takesTasks === true && !["asksPerson", "usageLimit"].includes(l.state)).map((l) => l.id);
   const tasks = goal.split("\n").filter((l) => l.startsWith(TASK)).map((l) => l.slice(TASK.length).trim());
   for (const text of tasks) {
     let given = false;
