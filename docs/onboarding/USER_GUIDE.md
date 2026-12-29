@@ -2192,8 +2192,10 @@ follow the project you're in, not your first card's.
   When the computer is short of memory, new checks wait until there is room
   again, or for about 10 minutes: the card says **Checks waiting for memory**, and
   **Start anyway** runs them at once. Checks already running go on.
-- **Connect** opens a canvas over the grid. Enable it before opening new
-  terminals, on Windows or on an Apple Silicon Mac.
+- **Connect** opens over the grid and asks what you want done: see **Start a
+  team** below. To link chats yourself, open **Link chats yourself** there and
+  enable Connect before opening new terminals, on Windows or on an Apple
+  Silicon Mac.
   On a Mac the experimental tools support Claude Code 2.1.353 and 2.1.358, and
   Codex 0.178.0, 0.179.0 and 0.180.0. On Windows they support Claude Code
   2.1.358 and Codex 0.180.0, and Connect asks you to try any other version, in each workspace and again after every restart

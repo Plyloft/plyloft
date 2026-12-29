@@ -467,7 +467,7 @@ describe("in Terminals", () => {
   });
 
   it("names a team the person had stopped before they quit, not one stopped just now", async () => {
-    const mounted = (chat: string | null) => mount({ ...room({ run: run({ state: "paused", why: "person", slots: [{ slot: "lead", part: "lead", provider: "Claude", role: "", state: chat ? "on" : "gone", why: chat ? null : "closed", pty: null, chat, copyId: null, byLead: false }] }) }), enabled: false, version: 0, nodes: [] });
+    const mounted = (chat: string | null) => mount({ ...room({ run: run({ state: "paused", why: "person", slots: [{ slot: "lead", part: "lead", provider: "Claude", role: "", place: "project", state: chat ? "on" : "gone", why: chat ? null : "closed", pty: null, chat, copyId: null, byLead: false }] }) }), enabled: false, version: 0, nodes: [] });
     const r = mounted("a");
     r.tauri.allowUnhandled();
     await waitFor(() => expect(r.sent).toBeDefined());
