@@ -5,6 +5,7 @@ import { connectWakeNext, DRAFT, HELD, STOPPED, wakeMayFinish, wakingOn, type He
 import { stillUnsent, textInBox, UNSENT, wakeChat } from "../../store/connectSend";
 import { runWaits } from "../../lib/teamRun";
 import { sentenceLeft } from "../../store/teamRunStore";
+import { everyBeat } from "../../lib/connectTick";
 import { CBtn, Select } from "../ux";
 
 export type WakeHeld = { lead: string; to: string; words: string; why: HeldWhy };
@@ -55,7 +56,7 @@ export function useWaking(ws: string, state: ConnectState, now: () => ConnectSta
       }
       return left;
     };
-    const timer = setInterval(async () => {
+    const stop = everyBeat(EVERY, async () => {
       if (running) return;
       running = true;
       try {
@@ -64,10 +65,10 @@ export function useWaking(ws: string, state: ConnectState, now: () => ConnectSta
       } finally {
         running = false;
       }
-    }, EVERY);
+    });
     return () => {
       gone = true;
-      clearInterval(timer);
+      stop();
       setHeld([]);
     };
   }, [ws, on]);

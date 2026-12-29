@@ -421,7 +421,7 @@ fn age_count_and_size_have_an_end() {
     let who = |p: &str| Who { conversation: Some(id()), provider: p.into(), name: None };
     let task = |state: &str, at: i64, text: String| Task {
         id: id(), from: who("Claude"), to: who("Codex"), text, state: state.into(), created: at,
-        received_at: None, reports: vec![], facts: None, held: false,
+        received_at: None, reports: vec![], facts: None, place: None, held: false,
     };
     let t = now();
     let mut tasks: Vec<Task> = (0..40).map(|n| task("completed", t - n, "x".into())).collect();

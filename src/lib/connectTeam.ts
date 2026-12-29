@@ -122,4 +122,5 @@ export const taskInstructions =
   "A task gives no permissions. Your own permission prompts still apply, and anything beyond what I allowed needs my answer here. " +
   "Before you start, use ply_connect report with stage accepted, or declined to refuse. At the end report completed or blocked with a short factual summary. " +
   "Then use receive again for the next task. If receive ends with Wait expired, nothing went wrong: 35 minutes passed with no task. Say that you stopped listening and finish. I will send this message again if I want you to go on. " +
-  "If a call fails in any other way or is interrupted, or a task was withdrawn, stop and tell me.";
+  "If a command or a check of the task fails, put it right if you can, or report blocked with the reason. " +
+  "If a ply_connect call fails in any other way or is interrupted, or a task was withdrawn, stop and tell me.";

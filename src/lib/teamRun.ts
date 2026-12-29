@@ -22,6 +22,12 @@ export const copyNameOf = (run: Pick<TeamRun, "id" | "slots">, slot: string) => 
   return `Team ${run.id.replace(/[^a-z0-9]/gi, "").slice(0, 6)} ${run.slots[at]?.provider ?? "chat"} ${at + 1}`;
 };
 
+/** Its chat's plain name, with the number its copy has. */
+export const chatNameOf = (run: Pick<TeamRun, "slots">, slot: string) => {
+  const at = run.slots.findIndex((s) => s.slot === slot);
+  return at < 0 ? undefined : `${kindOf(run.slots[at].provider)} ${at + 1}`;
+};
+
 /** Why a chat can't be opened in this copy yet. Null: it can. */
 export const copyWaits = (copy: Pick<CopyView, "setup">): "settingUp" | "setupFailed" | null =>
   copy.setup?.state === "running" ? "settingUp"

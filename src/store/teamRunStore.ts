@@ -17,11 +17,12 @@ import { useCallback, useEffect, useState } from "react";
 import { copyCreate, copyList, ptyKill, terminalSessionsHistoryAll, type CopyView } from "../ipc";
 import { connectControl, connectRunDisk, type ConnectState, type RunAction, type RunSlot, type RunTodo, type SlotState, type SlotWhy, type TeamRun } from "../lib/connectIpc";
 import { resumeAccountOf } from "../lib/claudeAccountNames";
+import { everyBeat } from "../lib/connectTick";
 import { plainCopyError } from "../lib/copyWords";
 import { newPtyId } from "../lib/earlyPtyEvents";
 import { samePath } from "../lib/paths";
 import { isWindows } from "../lib/platform";
-import { copyNameOf, copyWaits, kindOf, recordOf, runOn, seenOf, slotIn, type Seen } from "../lib/teamRun";
+import { chatNameOf, copyNameOf, copyWaits, kindOf, recordOf, runOn, seenOf, slotIn, type Seen } from "../lib/teamRun";
 import { resumeMessage, runMessage } from "../lib/teamRunWords";
 import { tileScreenNow } from "../lib/tileScreen";
 import { promptFree, sendRunMessage, stillUnsent } from "./connectSend";
@@ -213,9 +214,8 @@ class Driver {
 
   private async open(id: string, todo: RunTodo): Promise<boolean> {
     const project = useWorkspaces.getState().workspaces.find((w) => w.id === this.ws);
-    // A hidden window starts no terminal: they would all start together when
-    // it comes back.
-    if (!project || !useDoctor.getState().env || document.hidden) return false;
+    // Also in a window nobody sees: `connectTick.ts` keeps the page going.
+    if (!project || !useDoctor.getState().env) return false;
     if (todo.provider === "Codex" && this.codexStarts(todo.place === "project" ? project.cwd : null)) return false;
     const turn = takeTurn();
     if (!turn) return false;
@@ -301,7 +301,9 @@ class Driver {
     }
     const pty = await name();
     if (!pty) return null;
-    const tile = kind === "claude" ? useTiles.getState().addClaudeTile(this.ws, cwd, { pty }) : openCodexTile(this.ws, cwd, env, "codex", { pty });
+    const run = this.run(id);
+    const opts = { pty, plain: run ? chatNameOf(run, slot) : undefined };
+    const tile = kind === "claude" ? useTiles.getState().addClaudeTile(this.ws, cwd, opts) : openCodexTile(this.ws, cwd, env, "codex", opts);
     if (!tile) return this.hold(slot, "failed", told, NO_START);
     this.tileBy.set(slot, tile.id);
     return tile;
@@ -322,6 +324,7 @@ class Driver {
       // The planner's title speaks of the goal. Any other's comes from Plyloft's
       // message, much the same for each: only the person's own name is kept.
       ...(todo.part === "lead" || row.titleSource === "user" ? { title: row.title ?? null, titleSource: row.titleSource ?? null } : { title: null, titleSource: null }), account: resumeAccountOf(row),
+      plain: this.latest?.run ? chatNameOf(this.latest.run, slot) : undefined,
     }, useDoctor.getState().env, { show: false, start: name });
     let out = await again();
     // The one that has it open may be the program Plyloft just ended there.
@@ -421,7 +424,7 @@ class Driver {
       if (at.at === "asks") return void (await this.hold(slot, at.why, told));
       if (at.at !== "starting" && (await this.joined(slot, tile.ptyId!, told.copy))) return;
       await sleep(LOOK_MS);
-      if (!document.hidden) shown += LOOK_MS;
+      shown += LOOK_MS;
     }
   }
 
@@ -607,8 +610,7 @@ export function useTeamRun(ws: string, state: ConnectState, _tiles: readonly Til
   }, [ws, state, run]);
   useEffect(() => {
     if (!run) return;
-    const timer = setInterval(() => void driverOf(ws).go(), BEAT_MS);
-    return () => clearInterval(timer);
+    return everyBeat(BEAT_MS, () => void driverOf(ws).go());
   }, [ws, run]);
   const act = useCallback((action: RunAction) => driverOf(ws).act(action), [ws]);
   return { act, said, hidden };

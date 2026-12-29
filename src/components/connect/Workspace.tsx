@@ -19,6 +19,8 @@ import { listeningOf, listeningWords, renewable, roleMessage } from "../../lib/c
 import { sendRoleMessage } from "../../store/connectSend";
 import type { NotStarted } from "./Listening";
 import { useWaking } from "./Waking";
+import { useStill } from "../../lib/connectStill";
+import { everyBeat } from "../../lib/connectTick";
 import { useTitledTeam } from "../../store/connectTitles";
 import { wakingOn } from "../../lib/connectWaking";
 import { WINDOWS_BY_HAND, WINDOWS_NO_NOTICES, windowsTrial } from "../../lib/connectWindows";
@@ -175,7 +177,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     if (!enabled) return;
     void refresh();
     let running = false;
-    const timer = setInterval(async () => {
+    return everyBeat(1500, async () => {
       if (running || lock.current) return;
       running = true;
       try {
@@ -183,8 +185,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
       } finally {
         running = false;
       }
-    }, 1500);
-    return () => clearInterval(timer);
+    });
   }, [enabled, ws, signature, refresh]);
 
   // The Compare detector can see Codex return to its start screen before
@@ -338,8 +339,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
       if (now) void connectControl(ws, { op: "states", states: JSON.parse(now) }, null).catch(() => {});
     };
     tell();
-    const timer = setInterval(tell, 5000);
-    return () => clearInterval(timer);
+    return everyBeat(5000, tell);
   }, [ws, told, stateKey]);
   const nodes: GraphNode[] = peers.map((p) => {
     const tile = live.get(p.pty)!;
@@ -511,7 +511,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
   };
   const room = useRef(state);
   room.current = state;
-  const wakeHeld = useWaking(ws, state, () => room.current);
+  const wakeHeld = useStill(useWaking(ws, state, () => room.current), state, nodes);
   // One press for the whole team. A chat still waiting begins its wait again
   // with nothing typed. Another gets the message the person sent it before,
   // and only at an empty prompt. One that isn't free is left alone and named.
@@ -732,7 +732,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
           )}
           <CBtn onClick={grid}>Back to grid</CBtn>
         </div>
-        {run && !teamFirst && <RunStatus key={run.id} run={run} now={{ asks: nodes, items: state.items }} act={actRun} onOpenChats={(chats) => onFocus(chats.filter((id) => ids.has(id)))} onEnd={() => setEnding(run)} />}
+        {run && !teamFirst && <RunStatus key={run.id} run={run} now={{ asks: nodes, items: state.items, before: state.before }} act={actRun} onOpenChats={(chats) => onFocus(chats.filter((id) => ids.has(id)))} onEnd={() => setEnding(run)} />}
         {enabled && !teamFirst && (terminals.size > 0 || count > 0) && (
           <div className="ux-connect-strip ux-connect-attention" aria-label="Needs attention" role="group">
             {firstOpen && (

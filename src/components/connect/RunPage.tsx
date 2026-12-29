@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import type { ConnectState, RunAction, TeamRun } from "../../lib/connectIpc";
-import { givenTasks, runLine, runState, taskWords } from "../../lib/connectRunView";
+import { givenTasks, keptTasks, runLine, runState, taskWords } from "../../lib/connectRunView";
 import { copyChangedWords } from "../../lib/copyWords";
 import { useCopies, useWorkspaceCopies } from "../../store/copiesStore";
 import { CBtn } from "../ux";
@@ -21,7 +21,7 @@ export function RunPage(props: Omit<TeamProps, "act" | "ws"> & {
   const { ws, run, state, nodes, act: send, onEnd, onOpenCopies, onFocus, onSlot } = props;
   const { waiting, refused, allowing, setAllowing } = useTeamWaiting({ ...props, act: undefined });
   const resume = useResume(run, send);
-  const now = { asks: nodes, items: state.items };
+  const now = { asks: nodes, items: state.items, before: state.before };
   const line = runLine(run, now);
   const copies = useWorkspaceCopies(ws);
   const over = run.state === "on" && run.ready;
@@ -109,11 +109,13 @@ export function RunPage(props: Omit<TeamProps, "act" | "ws"> & {
 
 /** The tasks the planner gave, each once: its review and fixes are its state. */
 function tasksOf(run: TeamRun, state: ConnectState) {
+  const kept = keptTasks(run, state.before);
   return [
     ...run.after.map((after) => {
       const item = state.items.find((i) => i.id === after.task);
       return { id: after.task, item, after, slot: run.slots.find((s) => s.slot === after.slot), text: item?.text ?? state.before?.find((t) => t.id === after.task)?.text ?? "A task from before" };
     }),
-    ...givenTasks(run, state.items).reverse().map((item) => ({ id: item.id, item, after: undefined, slot: run.slots.find((s) => s.chat === item.to[0]), text: item.text })),
+    ...kept.map((t) => ({ id: t.id, item: undefined, after: undefined, slot: run.slots.find((s) => s.slot === t.slot), text: t.text })),
+    ...givenTasks(run, state.items).filter((i) => !kept.some((t) => t.id === i.id)).reverse().map((item) => ({ id: item.id, item, after: undefined, slot: run.slots.find((s) => s.chat === item.to[0]), text: item.text })),
   ].map((t) => ({ ...t, ...taskWords(run, t.id, t.item?.status, t.after) }));
 }

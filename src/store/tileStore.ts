@@ -243,6 +243,9 @@ export interface CliTileOpts {
   account?: string | null;
   /** 1.191.0: the id of its terminal, named before it starts. */
   pty?: string;
+  /** 1.191.0: its plain name ("claude 2") when nothing here has it: a chat of
+   *  a team keeps the same one when it is opened again. */
+  plain?: string;
 }
 
 const isCliKind = (kind: TileKind) => kind === "claude" || kind === "codex";
@@ -300,6 +303,9 @@ export interface RestartOpts {
 export function resumeArgs(kind: "claude" | "codex", id: string, cwd: string): string[] {
   return kind === "claude" ? ["--resume", id] : ["resume", id, "-C", cwd];
 }
+
+const plainLabel = (tiles: Tile[], kind: "claude" | "codex", wanted?: string) =>
+  wanted && !tiles.some((t) => t.label === wanted) ? wanted : nextLabel(tiles, kind, kind);
 
 /** A label no other tile of the workspace has (`Title · 2`). */
 function uniqueLabel(tiles: Tile[], label: string): string {
@@ -559,7 +565,7 @@ export const useTiles = create<TileStore>((set, get) => ({
       sessionNumber: ++sessionNumber,
       ptyId: null,
       ...(opts?.account ? { account: opts.account } : {}),
-      label: named ? uniqueLabel(ws.tiles, named) : nextLabel(ws.tiles, "claude", "claude"),
+      label: named ? uniqueLabel(ws.tiles, named) : plainLabel(ws.tiles, "claude", opts?.plain),
       ...(named ? { labelSource: opts?.labelSource ?? "auto" } : {}),
       // Challenger round 2: a member's name from the record is theirs here
       // too (a `/clear` passes it on).
@@ -598,7 +604,7 @@ export const useTiles = create<TileStore>((set, get) => ({
       kind: "codex",
       sessionNumber: ++sessionNumber,
       ptyId: null,
-      label: named ? uniqueLabel(ws.tiles, named) : nextLabel(ws.tiles, "codex", "codex"),
+      label: named ? uniqueLabel(ws.tiles, named) : plainLabel(ws.tiles, "codex", opts?.plain),
       ...(named ? { labelSource: opts?.labelSource ?? "auto" } : {}),
       // Challenger round 2: a member's name from the record is theirs here
       // too (a `/clear` passes it on).

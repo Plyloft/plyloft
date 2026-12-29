@@ -34,6 +34,8 @@ export interface ResumeTarget {
    *  its conversation last ran on (`resumeAccount`); absent: Main, or the
    *  one the records say. */
   account?: string | null;
+  /** `CliTileOpts.plain`. */
+  plain?: string;
 }
 
 export type ResumeOutcome =
@@ -114,6 +116,7 @@ export async function resumeConversation(
     cliSessionId: t.cliSessionId,
     ...(account ? { account } : {}),
     ...(pty ? { pty } : {}),
+    ...(t.plain ? { plain: t.plain } : {}),
   };
   const tile =
     t.kind === "claude"

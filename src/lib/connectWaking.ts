@@ -37,8 +37,9 @@ export const STOPPED = {
 } as const;
 
 /** Why a chat waits. `unsent`: Plyloft's sentence is in its box, without its Enter.
- *  `draft`: the person's own text is there, and nothing runs. */
-export type HeldWhy = WakeNext["held"] | "unsent" | "draft";
+ *  `draft`: the person's own text is there, and nothing runs. `still`: of a
+ *  team, and nothing has moved for some minutes (`connectStill.ts`). */
+export type HeldWhy = WakeNext["held"] | "unsent" | "draft" | "still";
 export const DRAFT = "Something is typed in its box. Send it or clear it.";
 type Holds = readonly { to: string; why: HeldWhy }[];
 /** Plyloft would wake this chat and can't, until the person sends it a message. */

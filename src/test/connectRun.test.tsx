@@ -7,7 +7,7 @@ import { forgetRunDrafts, RunHere, RunSheet } from "../components/connect/RunShe
 import { EndTeamSheet, RunAfterRestart, RunStatus } from "../components/connect/RunStatus";
 import { checkedWords } from "../components/connect/RunCopies";
 import { agreeWords, moreFor, reachWords, runLine, runNeeds, runNews, runNewsShort, sizeOf, SIZES, taskWords, wakesReach, withSize } from "../lib/connectRunView";
-import type { ConnectState, Item, Peer, RunAfter, RunLook, RunSlot, RunWhy, SlotWhy, TeamRun } from "../lib/connectIpc";
+import type { ConnectState, Item, KeptTask, Peer, RunAfter, RunLook, RunSlot, RunWhy, SlotWhy, TeamRun } from "../lib/connectIpc";
 import { afterWords, RUN_PAUSED, SLOT_WAITS } from "../lib/teamRunWords";
 import { clock } from "../lib/connectListening";
 import { connectRows } from "../store/connectAttention";
@@ -15,13 +15,16 @@ import { useChecksConsent } from "../store/checksConsentStore";
 import { useCopies } from "../store/copiesStore";
 import { useUi } from "../store/uiStore";
 import type { CopyView } from "../lib/copies";
-import { act } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
+import { STILL, STILL_MS, useStill } from "../lib/connectStill";
+import type { WakeHeld } from "../components/connect/Waking";
 import { renderUi, screen, waitFor, within } from "./render";
 
 const slot = (id: string, extra: Partial<RunSlot> = {}): RunSlot => ({
   slot: id, provider: "Claude", part: "worker", role: null, byLead: false, copyId: null, place: "copies",
   state: "on", why: null, pty: `pty-${id}`, chat: id, ...extra,
 });
+const NONE: WakeHeld[] = [];
 const slots = () => [slot("lead", { part: "lead", place: "project" }), slot("a"), slot("b"), slot("r", { part: "reviewer", provider: "Codex" })];
 const after = (extra: Partial<RunAfter> = {}): RunAfter => ({
   task: "t1", slot: "a", round: 0, stage: "done", now: null, base: "b", commit: "c", checks: "passed", notRun: [],
@@ -229,6 +232,19 @@ describe("the first view of a team", () => {
     show(run({ after: [after()] }), [task("t1", "completed"), task("t2", "sent"), task("t3", "cancelled")]);
     expect(screen.getByText("Working: 1 of 2 tasks done")).toBeTruthy();
   });
+  it("lists a task that waits for its chat after a restart, once, and counts it", () => {
+    const r = run({ after: [after({ stage: "done" })] });
+    const end = (id: string | null) => ({ id, name: null, provider: "Codex" });
+    const kept = (id: string, at: string | null): KeptTask => ({ id, from: end("lead"), to: end(null), text: `Do ${id}`, state: "toResume", received: false, created: 1, at: 1, report: null, facts: null, needs: "chats", slot: at });
+    const before = [kept("t2", r.slots[r.slots.length - 1].slot), kept("t3", null), kept("t4", "not-here")];
+    // It was closed here with its chat, and is kept.
+    const state: ConnectState = { enabled: true, paused: false, version: 1, nodes: [], edges: [], items: [task("t1", "completed"), task("t2", "cancelled")], before, run: r };
+    renderUi(<RunPage ws="w" run={r} now={5} state={state} nodes={[node("lead", "Lead"), node("a", "Search")]} act={async () => true} onEnd={() => {}} onOpenCopies={() => {}} onFocus={() => {}} onOpen={() => {}} />, { fixtures: { copy_list: [], connect_run_tools: OK } });
+    const rows = within(screen.getByRole("region", { name: "Tasks" })).getAllByRole("button").map((b) => b.textContent);
+    expect(rows.length).toBe(2);
+    expect(rows[1]).toMatch(/^Do t2.*Up next$/);
+    expect(screen.getByText("Working: 1 of 2 tasks done")).toBeTruthy();
+  });
   it("puts what waits for the person first, with what to press", async () => {
     const { p, user } = show(held("trust", { chat: "a" }));
     const waits = screen.getByRole("region", { name: "Waits for you" });
@@ -251,6 +267,27 @@ describe("the first view of a team", () => {
     expect([row.querySelector("b")?.textContent, row.dataset.runWhy]).toEqual(["Something is typed in its box. Send it or clear it", "text"]);
     await user.click(within(row).getByRole("button"));
     expect(onFocus).toHaveBeenCalledWith(["lead"]);
+  });
+  it("names a chat that has something open and hasn't moved for some minutes", () => {
+    const state = (status: Item["status"]): ConnectState => ({ enabled: true, paused: false, version: 1, nodes: [], edges: [], items: [task("t1", status)], run: run() });
+    const seen = (chat: string) => [{ id: "lead", chat: "yourTurn" }, { id: "a", chat }];
+    vi.useFakeTimers();
+    try {
+      const { result, rerender } = renderHook(({ s, chat }) => useStill(NONE, s, seen(chat)), { initialProps: { s: state("accepted"), chat: "yourTurn" } });
+      const later = (ms: number, s: ConnectState, chat: string) => { vi.advanceTimersByTime(ms); rerender({ s, chat }); return result.current.map((h) => [h.to, h.words]); };
+      expect(later(STILL_MS - 1, state("accepted"), "unknown")).toEqual([]);
+      expect(later(1, state("accepted"), "unknown")).toEqual([["a", STILL]]);
+      expect(later(1, state("accepted"), "working")).toEqual([]);
+      expect(later(STILL_MS - 1, state("accepted"), "yourTurn")).toEqual([]);
+      expect(later(STILL_MS, state("accepted"), "yourTurn")).toHaveLength(1);
+      expect(later(1, state("completed"), "yourTurn")).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+    const s = state("accepted");
+    renderUi(<RunPage ws="w" run={s.run!} now={5} state={s} nodes={[node("lead", "Lead"), node("a", "Search")]} wakeHeld={[{ lead: "lead", to: "a", why: "still", words: STILL }]}
+      act={async () => true} onEnd={() => {}} onOpenCopies={() => {}} onFocus={() => {}} onOpen={() => {}} />, { fixtures: { copy_list: [], connect_run_tools: OK } });
+    expect(within(screen.getByRole("region", { name: "Waits for you" })).getByText(STILL)).toBeTruthy();
   });
   it("says for which task a chat waits, also a reviewer’s", () => {
     show(run({ slots: [slot("lead", { part: "lead" }), slot("a"), slot("r", { part: "reviewer", state: "held", why: "permission" })], after: [after({ stage: "reviewing", now: "review" })] }),

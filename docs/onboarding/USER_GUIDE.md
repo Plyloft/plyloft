@@ -2348,8 +2348,8 @@ follow the project you're in, not your first card's.
   **Stop** pauses the team at once and keeps its tasks. A chat in the middle
   of a turn finishes it, which still uses your plan. **Resume team** goes on,
   with one turn for each chat; with nothing left it offers more first.
-  Keep Plyloft’s window open and the computer awake: with it closed no new
-  chat opens.
+  Keep Plyloft open and the computer awake. Its window can be minimised or
+  closed: the team goes on.
 - **When the team is over** it says **Ready for you**, or **Finished, with 2
   things to look at** when something was blocked, failed or wasn’t checked or
   reviewed. Neither says that the work is right. **Read the summary** opens

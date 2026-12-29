@@ -62,6 +62,9 @@ pub(in crate::connect) struct CardRun {
 }
 
 impl CardRun {
+    pub(in crate::connect) fn is_on(&self) -> bool {
+        self.why.is_none()
+    }
     pub(super) fn sane(&self) -> bool {
         let id = |s: &str| Uuid::parse_str(s).is_ok();
         id(&self.proposal)

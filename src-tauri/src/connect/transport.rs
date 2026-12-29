@@ -714,10 +714,11 @@ impl Binding {
         };
         // The call itself names the conversation, and its turn what was typed
         // before it (`typed.rs`). Not again later in a long wait.
-        if peer.provider == "Codex" {
-            if let Some(room) = self.hub.0.lock().get_mut(&self.ws) {
+        if let Some(room) = self.hub.0.lock().get_mut(&self.ws) {
+            if peer.provider == "Codex" {
                 room.typed_checked(me, call.turn.as_ref());
             }
+            room.stirred(me);
         }
         if peer.pending_resume {
             let mut rooms = self.hub.0.lock();

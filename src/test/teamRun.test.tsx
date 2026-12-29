@@ -264,13 +264,11 @@ describe("opening a team", () => {
     expect([slot("w2").state, slot("w2").why]).toEqual(["held", "failed"]);
   });
 
-  it("waits for a window in view, and for the sessions reopened in another project", async () => {
+  it("opens in a window nobody sees, after the sessions reopened in another project", async () => {
     room = new Room([place("w1", "worker", "Claude")]);
     hidden = true;
     mount();
-    await pass(10_000);
     act(() => useReopenAll.setState({ run: { queue: ["b"], now: null, done: 0, total: 1, stopping: false } }));
-    hidden = false;
     await pass(10_000);
     expect([tiles().length, room.log]).toEqual([0, []]);
     act(() => useReopenAll.setState({ run: null }));
@@ -551,6 +549,15 @@ describe("Resume", () => {
     mount({ terminal_sessions_history_all: () => ({ sessions: [{ ...rows[0], titleSource }], unreadable: [] }), terminal_resume_check: { kind: "ready" } });
     await pass(3000);
     expect(tiles().map((t) => t.label)).toEqual([label]);
+  });
+
+  it.each([["the number its copy has", null, "claude 2"], ["the next one where that is taken", "claude 2", "claude 3"]])("a chat comes back with %s", async (_, taken, label) => {
+    room = new Room([{ ...place("lead", "lead", "Claude"), state: "gone" }, { ...place("w1", "worker", "Claude", "copies"), conversation: "conv-1", told: true, copyId: "c" }]);
+    if (taken) start(useTiles.getState().addClaudeTile("a", "/copies/x", { plain: taken }));
+    mount({ ...history, terminal_resume_check: { kind: "ready" } });
+    await pass(3000);
+    expect(tiles().slice(-1)[0].label).toBe(label);
+    expect(copyNameOf(room.state().run!, "w1")).toMatch(/ 2$/);
   });
 
   it("uses a tile that already runs it, and opens none", async () => {

@@ -610,6 +610,7 @@ impl Room {
         let Some(mut team) = self.saved.take() else {
             return;
         };
+        team.links.retain(|l| self.outlives(&l.topic));
         for edge in &self.edges {
             let (a, b) = (self.conversations(&edge.from), self.conversations(&edge.to));
             team.links.retain(|l| {
@@ -731,8 +732,13 @@ impl Room {
         Ok(())
     }
 
+    /// An ended team doesn't come back, so its links aren't offered either.
+    fn outlives(&self, topic: &str) -> bool {
+        self.run.is_some() || topic != run::steps::TOPIC
+    }
+
     /// The links as they are, plus what is saved and still undecided.
-    fn team_now(&self) -> Option<Team> {
+    pub(super) fn team_now(&self) -> Option<Team> {
         // One conversation can be open in two tiles. It is one chat here, as
         // the linked tile has it.
         let linked = |p: &Peer| self.edges.iter().any(|e| e.from == p.id || e.to == p.id);
@@ -759,6 +765,7 @@ impl Room {
         let mut links: Vec<Link> = self
             .edges
             .iter()
+            .filter(|e| self.outlives(&e.topic))
             .filter_map(|e| {
                 Some(Link {
                     from: thread(&e.from)?,
@@ -804,7 +811,7 @@ impl Room {
                     }),
                 }
             }
-            for link in &saved.links {
+            for link in saved.links.iter().filter(|l| self.outlives(&l.topic)) {
                 let (from, to) = (current(&link.from), current(&link.to));
                 if from != to && !links.iter().any(|l| l.pair(&from, &to)) {
                     links.push(Link {

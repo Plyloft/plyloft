@@ -325,6 +325,8 @@ export interface KeptTask {
   report: string | null;
   facts: TaskFacts | null;
   needs: "chats" | "links" | "unknown" | null;
+  /** Its place in the run, while somebody can be in it: the team has it. */
+  slot?: string | null;
 }
 
 /** Cards an orchestrator proposes. Untrusted text. */

@@ -46,7 +46,7 @@ export interface RunLine { tone: RunTone; head: string; detail: string }
 
 /** The chats on screen, with what each asks the person, if anything. */
 type Asks = readonly { id: string; attention?: string }[];
-interface OnScreen { asks?: Asks; items?: readonly Item[] }
+interface OnScreen { asks?: Asks; items?: readonly Item[]; before?: ConnectState["before"] }
 /** Tasks the planner gave that Plyloft doesn't follow yet: not started, or
  *  not reported. A review or a fix belongs to its task. */
 export function givenTasks(run: TeamRun, items: readonly Item[]): Item[] {
@@ -55,12 +55,20 @@ export function givenTasks(run: TeamRun, items: readonly Item[]): Item[] {
   const followed = new Set(run.after.flatMap((a) => [a.task, a.now]));
   return items.filter((i) => i.kind === "task" && (i.origin as string) !== "plyloft" && i.from === lead && chats.has(i.to[0]) && !followed.has(i.id));
 }
+/** Tasks given before a restart that wait for their chat: nobody has them in
+ *  hand, and they aren't lost. */
+export const keptTasks = (run: TeamRun | null | undefined, before: ConnectState["before"]) =>
+  (before ?? []).filter((t) => t.state === "toResume" && !!t.slot && !!run?.slots.some((s) => s.slot === t.slot) && !afterOf(run, t.id));
 /** Every task there is to do: a withdrawn one isn't. */
-const tasksIn = (run: TeamRun, items: readonly Item[]) => run.after.length + givenTasks(run, items).filter((i) => i.status !== "cancelled").length;
+const tasksIn = (run: TeamRun, { items = [], before }: OnScreen) => {
+  const kept = keptTasks(run, before);
+  return run.after.length + kept.length + givenTasks(run, items).filter((i) => i.status !== "cancelled" && !kept.some((k) => k.id === i.id)).length;
+};
 /** Nobody plans while the chat that plans waits for the person. */
-const planWaits = (run: TeamRun, { asks = [], items = [] }: OnScreen) => {
+const planWaits = (run: TeamRun, now: OnScreen) => {
+  const { asks = [] } = now;
   const lead = run.slots.find((s) => s.part === "lead");
-  return !tasksIn(run, items) && !!lead && ((lead.state === "held" && !!lead.why && !BY_ITSELF.includes(lead.why)) || asks.some((a) => a.id === lead.chat && !!a.attention));
+  return !tasksIn(run, now) && !!lead && ((lead.state === "held" && !!lead.why && !BY_ITSELF.includes(lead.why)) || asks.some((a) => a.id === lead.chat && !!a.attention));
 };
 
 /** What is going on, in one line, and what a person can want to know next. */
@@ -90,7 +98,7 @@ export function runLine(run: TeamRun, now: OnScreen = {}): RunLine {
   }
   if (planWaits(run, now)) return { tone: "look", head: "Waiting for you", detail };
   const done = run.after.filter((a) => a.stage === "done").length;
-  const all = tasksIn(run, now.items ?? []);
+  const all = tasksIn(run, now);
   return { tone: "work", head: all ? `Working: ${done} of ${n(all, "task")} done` : "Planning the work", detail };
 }
 export const runState = (run: TeamRun, now: OnScreen = {}) => run.state === "paused" ? "paused" : run.ready ? (run.look.length ? "look" : "ready") : run.slots.some(preparing) ? "opening" : planWaits(run, now) ? "waits" : "working";

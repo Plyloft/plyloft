@@ -7,7 +7,7 @@ use super::*;
 const CLAIM: Duration = Duration::from_secs(120);
 /// The orchestrator sits at its prompt this long before the run is over.
 const SETTLED: i64 = 60_000;
-const TOPIC: &str = "The work of this team";
+pub(in crate::connect) const TOPIC: &str = "The work of this team";
 /// What the window may say of a place.
 const FROM_WINDOW: [&str; 15] = [
     "trust", "signIn", "permission", "question", "settingUp", "setupFailed", "noCopy", "disk", "trial", "text", "sentence", "busy", "unclear", "failed",
@@ -171,8 +171,7 @@ impl Room {
             (SlotState::Gone, SlotState::ToOpen) => {
                 (place.state, place.why, place.closed) = (state, None, false);
                 // What its chat had when it ended goes on with it.
-                let ours: Vec<String> = run.slots.iter().filter_map(|s| s.conversation.clone()).collect();
-                self.release_held(&ours);
+                self.release_held();
                 return Ok(());
             }
             // Its chat ended, and the person goes on without it.
@@ -221,10 +220,9 @@ impl Room {
         if lead {
             run.slots.iter_mut().for_each(|s| s.linked = false);
         }
-        let ours: Vec<String> = run.slots.iter().filter_map(|s| s.conversation.clone()).collect();
         self.hold_work(&chat);
         self.remove(&chat);
-        self.release_held(&ours);
+        self.release_held();
         Ok(())
     }
 
@@ -241,7 +239,14 @@ impl Room {
                 self.stop_tasks(i);
             }
         } else {
-            self.run.as_mut().expect("found above").at(slot)?.leave("skipped");
+            let waits = self.kept_for(slot);
+            let run = self.run.as_mut().expect("found above");
+            run.at(slot)?.leave("skipped");
+            if waits {
+                run.note("chatEnded", None, Some(slot.into()));
+                #[cfg(any(test, target_os = "macos", windows))]
+                self.say_to_lead(NOT_DONE);
+            }
         }
         self.slot_closed(Some(slot.into()), "skipped");
         Ok(())

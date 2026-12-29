@@ -224,14 +224,14 @@ export function useTeamWaiting({ ws, state, nodes, now, onFocus, onOpen, onRevie
   });
   const placed = new Set(needs.map((x) => run!.slots.find((s) => s.slot === x.slot && s.state === "held")?.chat).filter(Boolean));
   // Only what a message or an Enter of the person's helps.
-  const stuck = (wakeHeld ?? []).filter((h) => placeOf(h.to) && !placed.has(h.to) && (h.why === "draft" || h.why === "unsent" || h.why === "changed" || h.why === "unverified"));
+  const stuck = (wakeHeld ?? []).filter((h) => placeOf(h.to) && !placed.has(h.to) && (h.why === "draft" || h.why === "unsent" || h.why === "changed" || h.why === "unverified" || h.why === "still"));
   // One line speaks for those that only stopped listening.
   const quiet = (id: string) => listening.stopped.some((s) => s.id === id);
   const told = listening.stopped.length + listening.soon.length > 0 ? 1 : 0;
   const member = (id: string) => team.some((p) => p.id === id);
   const waiting: Waiting[] = [
     ...needRows,
-    ...stuck.map((h) => ({ key: "wake-" + h.to, why: h.why === "draft" ? "text" : undefined, who: name(h.to), what: h.why === "draft" ? SLOT_WAITS.text : `Something waits for it. ${h.words}`, button: "Open chat", open: () => onFocus([h.to]) })),
+    ...stuck.map((h) => ({ key: "wake-" + h.to, why: h.why === "draft" ? "text" : undefined, who: name(h.to), what: h.why === "draft" ? SLOT_WAITS.text : h.why === "still" ? h.words : `Something waits for it. ${h.words}`, button: "Open chat", open: () => onFocus([h.to]) })),
     ...team.flatMap((p) => {
       if (placed.has(p.id)) return [];
       const words = nodes.find((n) => n.id === p.id)?.attention;

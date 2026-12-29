@@ -49,6 +49,12 @@ pub(super) struct Waking {
     stopped: Option<&'static str>,
 }
 
+impl Waking {
+    pub(super) fn is_on(&self) -> bool {
+        self.stopped.is_none()
+    }
+}
+
 /// Codex on Windows gets a paste as keys, and an Enter among them as a new line
 /// (`builderInject.ts`). So its sentence goes first, and the Enter once the
 /// window sees it in the box: this is what that Enter may still be for.

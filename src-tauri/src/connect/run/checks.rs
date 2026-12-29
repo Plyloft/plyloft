@@ -553,6 +553,58 @@ fn a_task_nobody_answers_is_woken_once_more_and_then_given_up() {
 }
 
 #[test]
+fn a_second_wake_that_cannot_be_typed_does_not_hide_the_task() {
+    let mut r = team(|_| ());
+    let worker = of(&r, Part::Worker);
+    let key = give(&mut r, &worker, "Fix it").unwrap();
+    take(&mut r, &key);
+    let used = run(&r).used.wakes;
+    for n in 0..2 {
+        beat(&mut r, ChatState::YourTurn);
+        r.expire(now());
+        assert_eq!(r.second_wake_due(&key), n == 1);
+        assert_eq!(item(&r, &key).status, "received");
+        *r.run.as_mut().unwrap().moment.idle.get_mut(&key).expect("it is timed") -= (n + 1) * 3 * 60_000;
+        r.expire(now());
+    }
+    // The window never found its prompt free.
+    assert_eq!(item(&r, &key).status, "blocked");
+    assert!(!r.second_wake_due(&key));
+    assert_eq!((run(&r).used.wakes, looks(&r)), (used + 1, vec!["noAnswer".to_owned()]));
+}
+
+#[test]
+fn a_covered_window_does_not_start_the_wait_again() {
+    let mut r = team(|_| ());
+    let worker = of(&r, Part::Worker);
+    let key = give(&mut r, &worker, "Fix it").unwrap();
+    take(&mut r, &key);
+    beat(&mut r, ChatState::YourTurn);
+    r.expire(now());
+    let since = run(&r).moment.idle[&key];
+    let ago = |r: &mut Room, ms: i64| r.states.values_mut().for_each(|(_, at)| *at = now() - ms);
+    // Its slowed timers say nothing for half a minute.
+    ago(&mut r, 30_000);
+    r.expire(now());
+    assert_eq!(run(&r).moment.idle.get(&key), Some(&since));
+    r.stirred(&worker);
+    assert!(run(&r).moment.idle.is_empty(), "somebody typed there, or it called");
+    // Nothing is done on an old word.
+    sits(&mut r, &key);
+    assert!(r.second_wake_due(&key));
+    r.second_wake_done(&key);
+    beat(&mut r, ChatState::YourTurn);
+    r.expire(now());
+    *r.run.as_mut().unwrap().moment.idle.get_mut(&key).unwrap() -= 3 * 60_000;
+    ago(&mut r, 30_000);
+    r.expire(now());
+    assert_eq!(item(&r, &key).status, "received");
+    ago(&mut r, 4 * 60_000);
+    r.expire(now());
+    assert!(run(&r).moment.idle.is_empty(), "silent too long to know");
+}
+
+#[test]
 fn finished_is_said_only_when_it_is() {
     let mut r = team(|_| ());
     let worker = of(&r, Part::Worker);
@@ -785,6 +837,116 @@ fn after_a_quit_nothing_starts_and_one_press_goes_on_where_it_was() {
         assert_eq!(run(r).used.wakes, run(&old).used.wakes + 3, "the messages, not the tasks");
     });
     hub.shutdown();
+}
+
+/// The Codex of a team on a menu of its own: it is in the team, and no call
+/// of its has said which conversation it is in. Its place, and its task.
+fn unheard(r: &mut Room) -> (String, String) {
+    start(r, |_| ());
+    for _ in 0..20 {
+        let Some((key, what)) = next(r) else { break };
+        let place = run(r).slots.iter().find(|s| s.slot == key).unwrap().clone();
+        if matches!(what, "open" | "reopen") {
+            open(r, &key);
+        } else if place.provider == "Codex" {
+            act(r, claim(&key)).unwrap();
+            say(r, &key, SlotState::Held, Some("question"), None).unwrap();
+        } else {
+            message(r, &key);
+            ready(r, &place.chat.unwrap());
+        }
+    }
+    let place = run(r).slots.iter().find(|s| s.provider == "Codex").unwrap().clone();
+    assert!(place.state == SlotState::Held && place.conversation.is_none());
+    let key = give(r, &place.chat.unwrap(), "Colours").unwrap();
+    r.changed();
+    (place.slot, key)
+}
+
+#[test]
+fn the_page_is_kept_awake_only_while_something_goes_on() {
+    let dir = TempDir::new().unwrap();
+    let hub = hub(&dir);
+    assert!(!hub.goes_on());
+    within(&hub, |r| {
+        start(r, |_| ());
+        go(r);
+    });
+    assert!(hub.goes_on());
+    hub.apply(WS, Action::PauseRun, None).unwrap();
+    assert!(!hub.goes_on(), "paused");
+    hub.apply(WS, resume(0, 0), None).unwrap();
+    assert!(hub.goes_on());
+    hub.apply(WS, Action::EndRun, None).unwrap();
+    assert!(!hub.goes_on(), "ended");
+}
+
+#[test]
+fn the_links_of_an_ended_team_are_not_offered_after_a_quit() {
+    let mut r = team(|_| ());
+    for (n, p) in r.nodes.iter_mut().enumerate() {
+        (p.pending_resume, p.thread) = (false, Some(format!("00000000-0000-4000-8000-{n:012}")));
+    }
+    let kept = r.team_now().expect("a quit alone keeps them");
+    // As after a quit: the chats are closed, the links are on file.
+    (r.saved, r.edges) = (Some(kept), vec![]);
+    r.settle_team();
+    assert!(r.team.is_some());
+    r.end_run();
+    r.settle_team();
+    assert!(r.team.is_none() && r.team_now().is_none());
+}
+
+#[test]
+fn a_task_of_a_chat_that_never_answered_is_there_after_a_quit() {
+    let dir = TempDir::new().unwrap();
+    let first = hub(&dir);
+    let (place, key) = within(&first, unheard);
+    first.shutdown();
+    let hub = hub(&dir);
+    let before = |r: &mut Room| {
+        r.settle_work();
+        serde_json::to_value(&r.before).unwrap()
+    };
+    hub.apply(WS, resume(0, 0), None).unwrap();
+    within(&hub, |r| {
+        r.expire(now());
+        let kept = before(r);
+        assert_eq!((&kept[0]["id"], &kept[0]["slot"], &kept[0]["needs"]), (&json!(key), &json!(place), &json!("chats")));
+        // The person goes on without it: said to them and to the orchestrator.
+        let mut without = r.clone();
+        say(&mut without, &place, SlotState::Gone, Some("skipped"), None).unwrap();
+        go(&mut without);
+        assert!(looks(&without).contains(&"chatEnded".to_string()), "{:?}", looks(&without));
+        let kept = before(&mut without);
+        assert_eq!((&kept[0]["id"], &kept[0]["slot"]), (&json!(key), &Value::Null));
+        // Handed over once, it is that conversation's and nobody else's.
+        let mut taken = r.clone();
+        taken.kept[0].received_at = Some(1);
+        go(&mut taken);
+        assert!(taken.items.iter().all(|x| x.id != key));
+
+        go(r);
+        r.expire(now());
+        let chat = run(r).slots.iter().find(|s| s.slot == place).unwrap().chat.clone().unwrap();
+        let back = item(r, &key);
+        assert!(back.to == [chat] && back.status == "sent" && back.resumed);
+        assert!(r.kept.is_empty());
+        take(r, &key);
+        assert_eq!(item(r, &key).status, "received");
+    });
+    hub.shutdown();
+}
+
+#[test]
+fn a_task_of_a_chat_that_never_answered_follows_its_place_when_it_opens_again() {
+    let mut r = Room::default();
+    let (place, key) = unheard(&mut r);
+    act(&mut r, Action::BringBack { slot: place.clone() }).unwrap();
+    go(&mut r);
+    r.expire(now());
+    let chat = run(&r).slots.iter().find(|s| s.slot == place).unwrap().chat.clone().unwrap();
+    assert!(item(&r, &key).to == [chat] && item(&r, &key).status == "sent");
 }
 
 fn write(dir: &TempDir, text: &str) {

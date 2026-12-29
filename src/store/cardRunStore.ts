@@ -15,6 +15,7 @@ import { create } from "zustand";
 import type { KanbanCard } from "../ipc";
 import { FIRST_FINISH_SETTLE_MS, FIRST_NOTHING_MS, lineOn, nextToStart, standing, type CardNow } from "../lib/cardRun";
 import { connectControl, type CardRun, type CardStep, type ConnectState, type RunAction } from "../lib/connectIpc";
+import { everyBeat } from "../lib/connectTick";
 import { cardChangedSinceStart } from "../lib/fixRoundActions";
 import { fixRoundCheckOn, fixRoundNext, type FixRound, type FixRoundHold } from "../lib/fixRoundCheck";
 import { useBuilder, type StartOutcome } from "./builderStore";
@@ -304,7 +305,7 @@ export function startCardRuns(): void {
   useKanban.subscribe((s, prev) => {
     if (s.byWorkspace !== prev.byWorkspace) schedule();
   });
-  setInterval(schedule, TICK_MS);
+  everyBeat(TICK_MS, schedule);
 }
 
 /** The line Connect's own readings show, for the driver. */

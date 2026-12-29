@@ -257,6 +257,7 @@ impl Room {
         let key = id();
         let mut item = Item::task(key.clone(), lead, to.into(), text);
         item.origin = "plyloft";
+        item.place = self.slot_of(to);
         self.items.insert(0, item);
         Ok(key)
     }
@@ -344,9 +345,7 @@ impl Room {
     /// The open tasks from before the pause, once both chats are back. Paid
     /// for already.
     fn resume_kept(&mut self) {
-        let run = self.run.as_ref().expect("checked by the caller");
-        let ours: Vec<String> = run.slots.iter().filter_map(|s| s.conversation.clone()).collect();
-        for key in self.kept_ready(&ours) {
+        for key in self.kept_ready() {
             if self.resume_task(&key).is_ok() {
                 let after = self.after_of(&key).map(|a| (a.task == key, a.stage));
                 if let Some(x) = self.items.iter_mut().find(|x| x.id == key) {
@@ -390,22 +389,30 @@ impl Room {
 
     /// A chat at its prompt with a task it was woken for and didn't take, or
     /// took and never reported on: one more wake, then the task is given up.
+    /// Given up too when that wake can't be typed: nobody would know otherwise.
     fn second_wakes(&mut self, t: i64) {
         let run = self.run.as_ref().expect("checked by the caller");
-        let waits: Vec<(String, bool)> = self
+        // The window says it less often while it is covered or hidden: a gap
+        // alone is no work.
+        let rests = |id: &str| self.states.get(id).is_some_and(|(s, at)| *s == ChatState::YourTurn && t >= *at && t - at <= IDLE);
+        let waits: Vec<(String, bool, bool)> = self
             .items
             .iter()
             .filter(|x| self.run_keeps(x))
             .filter(|x| if x.status == "sent" { x.woken } else { matches!(x.status, "received" | "accepted") })
-            .filter(|x| !run.moment.nudge.contains(&x.id))
-            .map(|x| (x.id.clone(), self.state_of(&x.to[0], t) == ChatState::YourTurn && !self.listening.contains(&x.to[0])))
+            .map(|x| {
+                let to = &x.to[0];
+                let rests = rests(to) && !self.listening.contains(to);
+                (x.id.clone(), rests, rests && self.state_of(to, t) == ChatState::YourTurn)
+            })
             .collect();
         let run = self.run.as_mut().expect("checked by the caller");
-        run.moment.idle.retain(|key, at| *at <= t && waits.iter().any(|(k, free)| k == key && *free));
+        run.moment.idle.retain(|key, at| *at <= t && waits.iter().any(|(k, rests, _)| k == key && *rests));
         let mut over = vec![];
-        for (key, _) in waits.into_iter().filter(|(_, free)| *free) {
+        for (key, ..) in waits.into_iter().filter(|(_, _, free)| *free) {
             let since = *run.moment.idle.entry(key.clone()).or_insert(t);
-            if t - since < IDLE {
+            let unsaid = run.moment.nudge.contains(&key);
+            if t - since < if unsaid { 2 * IDLE } else { IDLE } {
                 continue;
             }
             run.moment.idle.remove(&key);
@@ -418,6 +425,13 @@ impl Room {
         }
         for key in over {
             self.give_up(&key);
+        }
+    }
+    /// It was typed to, or it called: it isn't only sitting there.
+    pub(in crate::connect) fn stirred(&mut self, chat: &str) {
+        if let Some(run) = &mut self.run {
+            let items = &self.items;
+            run.moment.idle.retain(|key, _| !items.iter().any(|x| x.id == *key && x.to[0] == chat));
         }
     }
     pub(in crate::connect) fn second_wake_due(&self, key: &str) -> bool {
@@ -469,6 +483,7 @@ impl Room {
     }
 
     fn give_up(&mut self, key: &str) {
+        self.second_wake_done(key);
         let ours = self.run_takes(key, "blocked");
         let was = self.after_of(key).map_or_else(|| (key.to_owned(), Stage::Working), |a| (a.task.clone(), a.stage));
         let Some(item) = self.items.iter_mut().find(|x| x.id == key) else { return };

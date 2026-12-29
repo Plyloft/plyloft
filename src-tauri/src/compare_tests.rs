@@ -106,7 +106,7 @@ fn a_compaction_summary_and_sidechain_lines_are_not_answers() {
 
 #[test]
 fn nothing_sent_yet_is_no_turn_and_no_answer() {
-    assert_eq!(whole(""), Parsed { turn: TurnState::None, found: None, earlier: false, last_entry_ms: None, planning: None, prompt_ms: None, plan_waits: false, plan_answered: false, plan_refused_ms: None, plan_unread: false, asks: None, newest_asks: None });
+    assert_eq!(whole(""), Parsed { turn: TurnState::None, found: None, earlier: false, last_entry_ms: None, last_work_ms: None, planning: None, prompt_ms: None, plan_waits: false, plan_answered: false, plan_refused_ms: None, plan_unread: false, asks: None, newest_asks: None });
 }
 
 // Plan mode, MEASURED on Claude Code 2.1.331 (`MEASURE-planmode.md`): one
@@ -337,13 +337,13 @@ fn a_codex_open_turn_keeps_the_last_answer_and_an_aborted_turn_has_none() {
     );
     assert_eq!((p.turn, text_of(&p)), (TurnState::Done, Some("First.")));
     let p = codex_tail(codex_lines(&[json!({"type":"session_meta","payload":{"id":"c1"}})]).as_bytes(), true);
-    assert_eq!(p, Parsed { turn: TurnState::None, found: None, earlier: false, last_entry_ms: None, planning: None, prompt_ms: None, plan_waits: false, plan_answered: false, plan_refused_ms: None, plan_unread: false, asks: None, newest_asks: None });
+    assert_eq!(p, Parsed { turn: TurnState::None, found: None, earlier: false, last_entry_ms: None, last_work_ms: None, planning: None, prompt_ms: None, plan_waits: false, plan_answered: false, plan_refused_ms: None, plan_unread: false, asks: None, newest_asks: None });
 }
 
 // ── Which conversation ───────────────────────────────────────────────────
 
 fn live(kind: SessionKind, id: Option<&str>, pid_names_it: Option<bool>) -> LiveConversation {
-    LiveConversation { kind, id: id.map(str::to_string), title: Some("Footer".into()), file: None, pid_names_it, newer_elsewhere: false, plans_dir: None }
+    LiveConversation { kind, id: id.map(str::to_string), title: Some("Footer".into()), file: None, pid_names_it, newer_elsewhere: false, plans_dir: None, spawned_ms: None }
 }
 
 #[test]
@@ -1736,4 +1736,37 @@ fn the_relay_cap_is_the_one_the_window_counts_with() {
     assert_eq!(RELAY_CAP, 16_000);
     // A text of exactly the cap is cut: the frame and the leading space need room.
     assert!(prepare(&PasteParts { answer: "a".repeat(16_000), from_label: "F".into(), ..Default::default() }).answer_cut);
+}
+
+// 1.191.0 (walk with the real CLI): Plyloft quit in the middle of a command,
+// and the conversation was opened again. The turn has no end in the file, and
+// what Claude Code writes at the opening isn't work.
+#[test]
+fn a_turn_cut_by_a_quit_is_over_for_the_program_opened_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut meta = prompt("u3", None, json!("Continue from where you left off."));
+    meta["isMeta"] = json!(true);
+    let mut nothing = assistant("a3", "m3", json!([{"type":"text","text":"No response requested."}]), Some("stop_sequence"));
+    nothing["message"]["model"] = json!("<synthetic>");
+    let cut = vec![prompt("u2", None, json!("two")), tool("a2", "m2", "toolu_1", "Bash", json!({"command":"sleep 90"}))];
+    let mut t = stamped(finished_turn(), "2026-12-29T16:50:0");
+    t.extend(stamped(cut, "2026-12-29T16:53:0"));
+    t.extend(stamped(vec![result("r2", "toolu_1", true), meta, nothing], "2026-12-29T16:57:0"));
+    let mut l = plan_tile(dir.path(), &t);
+    let at = |l: &LiveConversation| {
+        let got = tile_answer(Some(l.clone()));
+        (got.turn, got.answer, got.from_earlier_turn)
+    };
+    let one = || Some("Answer one.".to_string());
+    // The same program, or nobody knows since when: it may still work.
+    assert_eq!(at(&l), (TurnState::Open, one(), false));
+    l.spawned_ms = Some(ms("2026-12-29T16:40:00Z"));
+    assert_eq!(at(&l), (TurnState::Open, one(), false));
+    l.spawned_ms = Some(ms("2026-12-29T16:56:00Z"));
+    assert_eq!(at(&l), (TurnState::Done, one(), true));
+    // Something was sent to the new one.
+    t.extend(stamped(vec![prompt("u4", None, json!("go on"))], "2026-12-29T16:58:0"));
+    let mut l = plan_tile(dir.path(), &t);
+    l.spawned_ms = Some(ms("2026-12-29T16:56:00Z"));
+    assert_eq!(at(&l).0, TurnState::Open);
 }

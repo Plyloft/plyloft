@@ -22,6 +22,7 @@ mod restore;
 pub(crate) mod run;
 mod standby;
 mod team;
+mod tick;
 mod topology;
 mod typed;
 pub(crate) use typed::Enter;
@@ -283,6 +284,9 @@ struct Item {
     // It started its chat again once, and never does twice.
     #[serde(skip)]
     woken: bool,
+    // The place of its chat in a run, also once that chat is gone.
+    #[serde(skip)]
+    place: Option<String>,
 }
 impl Item {
     fn task(id: String, from: String, to: String, text: String) -> Self {
@@ -317,6 +321,7 @@ impl Item {
             by_person: false,
             resumed: false,
             woken: false,
+            place: None,
         }
     }
     fn open(&self) -> bool {
@@ -886,6 +891,7 @@ impl Room {
                 by_person: false,
                 resumed: false,
                 woken: false,
+                place: None,
                 delegated: grant.is_some(),
                 held,
                 relayable: false,
@@ -1456,6 +1462,7 @@ impl Hub {
         if let Action::States { states } = action {
             if let Some(room) = self.0.lock().get_mut(ws).filter(|r| r.enabled) {
                 room.set_states(states);
+                room.expire(now());
             }
             return Ok(None);
         }
@@ -1514,6 +1521,7 @@ impl Hub {
             if enter.only_tabs() {
                 continue;
             }
+            room.stirred(&peer.id);
             let mut changed = false;
             if room.standby.get(&peer.id).is_some_and(|s| s.started) {
                 room.standby.remove(&peer.id);

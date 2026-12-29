@@ -302,7 +302,9 @@ impl Room {
         let mut queued = Vec::new();
         for target in to {
             let key = id();
-            self.items.insert(0, Item::task(key.clone(), from.into(), target.clone(), text.clone()));
+            let mut item = Item::task(key.clone(), from.into(), target.clone(), text.clone());
+            item.place = self.slot_of(&target);
+            self.items.insert(0, item);
             queued.push((key, target));
         }
         self.changed();

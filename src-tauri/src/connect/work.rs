@@ -74,11 +74,15 @@ pub(super) struct Task {
     state: String,
     created: i64,
     #[serde(default)]
-    received_at: Option<i64>,
+    pub(super) received_at: Option<i64>,
     #[serde(default)]
     reports: Vec<Said>,
     #[serde(default)]
     facts: Option<Folder>,
+    /// Its place in the run it is of. A chat that never answered has no
+    /// conversation to find it by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    place: Option<String>,
     /// Open until a chat's program ended by itself in this run. Offered at
     /// the next start, and dropped when the person closes that chat.
     #[serde(skip)]
@@ -160,6 +164,8 @@ pub(super) struct Kept {
     /// What a press still needs: `chats` open again, their `links`, or `unknown`:
     /// it was never known which conversation that was.
     pub(super) needs: Option<&'static str>,
+    /// Its place in the run, while somebody can be in it.
+    slot: Option<String>,
 }
 #[derive(Clone, Debug, Serialize)]
 struct End {
@@ -204,6 +210,7 @@ impl Task {
         Uuid::parse_str(&self.id).is_ok()
             && self.from.sane()
             && self.to.sane()
+            && self.place.as_deref().is_none_or(|p| Uuid::parse_str(p).is_ok())
             && word(&self.state).is_some()
             && same(&self.text, MAX_TEXT)
             && self.reports.len() <= 4
@@ -659,6 +666,7 @@ impl Room {
                 files: f.files,
                 uncommitted: f.uncommitted,
             }),
+            place: item.place.clone(),
             held: false,
         }
     }
@@ -771,12 +779,31 @@ impl Room {
         }
     }
 
+    /// The place of a task no chat ever had: whoever is in it can take it. One
+    /// that was handed over goes only to that same conversation.
+    fn place_of(&self, task: &Task) -> Option<&run::Slot> {
+        let place = task.place.as_ref().filter(|_| task.received_at.is_none())?;
+        self.run.as_ref()?.slots.iter().find(|s| s.slot == *place && !s.closed)
+    }
+    /// Between the chats of the run, by conversation or by place.
+    fn of_run(&self, task: &Task) -> bool {
+        let Some(run) = &self.run else { return false };
+        let ours = |who: &Who| who.conversation.is_some() && run.slots.iter().any(|s| s.conversation == who.conversation);
+        ours(&task.from) && (ours(&task.to) || self.place_of(task).is_some())
+    }
+    /// Something waits for whoever is in this place.
+    pub(super) fn kept_for(&self, slot: &str) -> bool {
+        self.kept.iter().any(|k| k.open() && k.place.as_deref() == Some(slot))
+    }
+
     /// The two chats of a task, open again, and what a press still misses.
     fn ends(&self, task: &Task) -> (Option<&Peer>, Option<&Peer>, Option<&'static str>) {
-        let (from, to) = (self.open_as(&task.from), self.open_as(&task.to));
+        let place = self.place_of(task);
+        let there = || self.active(place?.chat.as_deref()?).ok().filter(|p| p.capable && !p.pending_resume);
+        let (from, to) = (self.open_as(&task.from), self.open_as(&task.to).or_else(there));
         let needs = match (from, to) {
             (Some(a), Some(b)) => (!self.takes_tasks(&a.id, &b.id)).then_some("links"),
-            _ if task.from.conversation.is_none() || task.to.conversation.is_none() => Some("unknown"),
+            _ if task.from.conversation.is_none() || (task.to.conversation.is_none() && place.is_none()) => Some("unknown"),
             _ => Some("chats"),
         };
         (from, to, needs)
@@ -807,6 +834,7 @@ impl Room {
                     report: k.reports.last().map(|r| r.text.clone()),
                     facts: k.folder(),
                     needs: needs.filter(|_| k.open()),
+                    slot: k.place.clone().filter(|p| self.run.as_ref().is_some_and(|r| r.slots.iter().any(|s| s.slot == *p && !s.closed))),
                 }
             })
             .collect();
@@ -838,6 +866,7 @@ impl Room {
         // Closed when its chat ended.
         self.items.retain(|x| x.id != key);
         let mut item = Item::task(task.id, from, to, task.text);
+        item.place = self.slot_of(&item.to[0]);
         item.resumed = true;
         item.progress = task
             .reports
@@ -850,13 +879,14 @@ impl Room {
 
     /// The press on a team's Resume takes up again what its chats had when
     /// they ended, without a new start of Plyloft.
-    pub(super) fn release_held(&mut self, chats: &[String]) {
-        self.kept.iter_mut().filter(|k| k.from.is(chats) && k.to.is(chats)).for_each(|k| k.held = false);
+    pub(super) fn release_held(&mut self) {
+        let ours: Vec<String> = self.kept.iter().filter(|k| self.of_run(k)).map(|k| k.id.clone()).collect();
+        self.kept.iter_mut().filter(|k| ours.contains(&k.id)).for_each(|k| k.held = false);
     }
-    /// The open ones between these conversations that nothing holds back.
+    /// The open ones between the chats of the run that nothing holds back.
     #[cfg(any(test, target_os = "macos", windows))]
-    pub(super) fn kept_ready(&self, chats: &[String]) -> Vec<String> {
-        let ours = self.kept.iter().filter(|k| !k.held && k.open() && k.from.is(chats) && k.to.is(chats));
+    pub(super) fn kept_ready(&self) -> Vec<String> {
+        let ours = self.kept.iter().filter(|k| !k.held && k.open() && self.of_run(k));
         ours.filter(|k| self.ends(k).2.is_none()).map(|k| k.id.clone()).collect()
     }
     pub(super) fn waits_kept(&self, key: &str) -> bool {

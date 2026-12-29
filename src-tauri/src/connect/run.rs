@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 pub(super) mod after;
 pub(super) mod cards;
 pub(crate) mod commands;
-mod steps;
+pub(super) mod steps;
 pub(super) mod store;
 #[cfg(any(test, target_os = "macos", windows))]
 mod tasks;
@@ -30,6 +30,8 @@ pub(super) const MAX_ROUNDS: u8 = 3;
 /// Under this, no new copy and no checks.
 pub(super) const DISK: u64 = 10 * 1024 * 1024 * 1024;
 const HOUR: i64 = 60 * 60 * 1000;
+#[cfg(any(test, target_os = "macos", windows))]
+const NOT_DONE: &str = "A chat of this team is no longer open. What it had in hand isn't done: use tasks to see it.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -633,9 +635,8 @@ impl Room {
             let has = |a: &str, b: &str| edges.iter().any(|e| e.pair(a, b) && e.tasks_to.as_deref() == Some(b));
             slot.linked = lead.as_deref().zip(slot.chat.as_deref()).is_some_and(|(a, b)| has(a, b));
         }
-        let ours: Vec<String> = run.slots.iter().filter_map(|s| s.conversation.clone()).collect();
         run.begin();
-        self.release_held(&ours);
+        self.release_held();
         self.enabled = true;
         self.paused = false;
         self.hushed = false;
@@ -702,7 +703,8 @@ impl Room {
     pub(super) fn slot_lost(&mut self, chat: &str, why: &str) {
         let had_work = self.items.iter().any(|x| x.kind == "task" && x.open() && x.to[0] == chat && self.run_keeps(x));
         let had_work = had_work
-            || self.nodes.iter().find(|p| p.id == chat).and_then(|p| p.thread.as_ref()).is_some_and(|c| self.held_for(c));
+            || self.nodes.iter().find(|p| p.id == chat).and_then(|p| p.thread.as_ref()).is_some_and(|c| self.held_for(c))
+            || self.slot_of(chat).is_some_and(|s| self.kept_for(&s));
         let pty = self.nodes.iter().find(|p| p.id == chat).map(|p| p.pty.clone());
         let Some(run) = &mut self.run else { return };
         if let Some(slot) = run.slots.iter_mut().find(|s| s.chat.is_none() && s.pty.is_some() && s.pty == pty) {
@@ -722,7 +724,7 @@ impl Room {
             self.pause_run("lead");
         } else if had_work {
             #[cfg(any(test, target_os = "macos", windows))]
-            self.say_to_lead("A chat of this team is no longer open. What it had in hand isn't done: use tasks to see it.");
+            self.say_to_lead(NOT_DONE);
         }
     }
     /// The plainer word came first, from `slot_lost`.

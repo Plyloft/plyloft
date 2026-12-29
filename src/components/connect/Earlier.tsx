@@ -1,5 +1,5 @@
 import type { ConnectAction, ConnectState, KeptTask, ReadTrouble } from "../../lib/connectIpc";
-import { afterOf } from "../../lib/connectRunView";
+import { afterOf, keptTasks } from "../../lib/connectRunView";
 import { offeredNames, openProposals, proposer, proposes } from "../../lib/connectTeam";
 import { confirmSheet } from "../../store/confirmStore";
 import { CBtn } from "../ux";
@@ -41,7 +41,7 @@ export function ForgetWork({ onForget, busy }: { onForget: () => Promise<unknown
  *  proposals whose chat isn't here. Nothing in it moves without a press. */
 export function Earlier({ state, nodes, act, busy, onReview }: Props & { onReview: (id: string) => void }) {
   // A team takes its own up again by itself, a paused one at its Resume.
-  const tasks = (state.before ?? []).filter((t) => !(t.state === "toResume" && afterOf(state.run, t.id)));
+  const tasks = (state.before ?? []).filter((t) => !(t.state === "toResume" && (afterOf(state.run, t.id) || keptTasks(state.run, [t]).length)));
   const proposals = openProposals(state).filter((p) => p.who);
   if (!tasks.length && !proposals.length) return null;
   const listed = state.team ? offeredNames(state.team, nodes) : [];

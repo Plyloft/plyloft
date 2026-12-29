@@ -1365,6 +1365,7 @@ pub fn run() {
             // Which chats Connect had linked, offered again, never applied.
             connect::run::follow(app.handle());
             app.state::<pty::PtyRegistry>().connect.open_teams(&config_dir);
+            app.state::<pty::PtyRegistry>().connect.keep_page_awake(app.handle().clone());
             // Claude's own questions in the Inbox, only while the setting is on.
             {
                 let (settings, window) = (app.handle().clone(), app.handle().clone());
