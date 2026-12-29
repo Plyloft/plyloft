@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useWaking, WakingRow } from "../components/connect/Waking";
 import type { ConnectState, Peer } from "../lib/connectIpc";
-import { HELD, WAKE_SENTENCE, type WakeNext } from "../lib/connectWaking";
+import { DRAFT, HELD, WAKE_SENTENCE, type WakeNext } from "../lib/connectWaking";
 import type { CompareAnswer } from "../lib/compareIpc";
 import { setPlatformForTests } from "../lib/platform";
 import { registerTileScreen, type TileScreenNow } from "../lib/tileScreen";
@@ -73,6 +73,26 @@ describe("the wake loop", () => {
     await pass();
     expect(r.tauri.callsOf("connect_wake")).toEqual([]);
     expect(screen.getByTestId("held").textContent).toMatch(/^a d: ./);
+  });
+
+  it.each<[string, Partial<TileScreenNow>, WakeNext["held"], boolean]>([
+    ["text in a free box", { draft: true }, null, true],
+    ["text in a box the backend calls busy", { draft: true, working: null }, "busy", true],
+    ["a grey suggestion of the AI", { draft: false }, "busy", false],
+    ["text typed while it works", { draft: true, working: true, promptIdle: false }, "busy", false],
+    ["a menu", { draft: true, decision: true }, "busy", false],
+  ])("tells the person's text from a chat at work: %s", async (_, screenNow, held, draft) => {
+    look = idle(screenNow);
+    next = [{ ...due, held }];
+    const r = mount();
+    await pass();
+    expect(r.tauri.callsOf("connect_wake")).toEqual([]);
+    expect(screen.getByTestId("held").textContent).toBe(`a d: ${draft ? DRAFT : HELD.busy}`);
+    look = idle();
+    next = [due];
+    await pass();
+    expect(r.tauri.callsOf("connect_wake").length).toBe(1);
+    expect(screen.getByTestId("held").textContent).toBe("");
   });
 
   it("goes on to the next chat when the first one isn't free", async () => {

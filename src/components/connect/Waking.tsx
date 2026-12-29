@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConnectAction, ConnectState } from "../../lib/connectIpc";
 import { clock } from "../../lib/connectListening";
-import { connectWakeNext, HELD, STOPPED, wakeMayFinish, wakingOn, type HeldWhy } from "../../lib/connectWaking";
-import { stillUnsent, UNSENT, wakeChat } from "../../store/connectSend";
+import { connectWakeNext, DRAFT, HELD, STOPPED, wakeMayFinish, wakingOn, type HeldWhy } from "../../lib/connectWaking";
+import { stillUnsent, textInBox, UNSENT, wakeChat } from "../../store/connectSend";
 import { runWaits } from "../../lib/teamRun";
 import { sentenceLeft } from "../../store/teamRunStore";
 import { CBtn, Select } from "../ux";
@@ -49,7 +49,9 @@ export function useWaking(ws: string, state: ConnectState, now: () => ConnectSta
           break;
         }
         if (!words || gone || !wakingOn(read.current())) break;
-        left.push({ lead, to, words, why: held });
+        // To the backend a box with text in it is only not free, as one at work.
+        const draft = (!held || held === "busy") && textInBox(pty);
+        left.push({ lead, to, words: draft ? DRAFT : words, why: draft ? "draft" : held });
       }
       return left;
     };

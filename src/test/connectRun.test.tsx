@@ -237,6 +237,21 @@ describe("the first view of a team", () => {
     await user.click(within(waits).getByRole("button"));
     expect(p.onSlot).toHaveBeenCalledWith(expect.objectContaining({ slot: "a" }));
   });
+  it("says that the person's text in a box holds the team, and nothing of a chat that works", async () => {
+    const r = run({ after: [after()] });
+    const state: ConnectState = { enabled: true, paused: false, version: 1, nodes: [], edges: [], items: [task("t1", "completed")], run: r };
+    const onFocus = vi.fn();
+    const page = (why: "draft" | "busy") => renderUi(<RunPage ws="w" run={r} now={5} state={state} nodes={[node("lead", "Lead"), node("a", "Search")]} wakeHeld={[{ lead: "lead", to: "lead", why, words: "x" }]}
+      act={async () => true} onEnd={() => {}} onOpenCopies={() => {}} onFocus={onFocus} onOpen={() => {}} />, { fixtures: { copy_list: [], connect_run_tools: OK } });
+    const busy = page("busy");
+    expect(screen.queryByRole("region", { name: "Waits for you" })).toBeNull();
+    busy.unmount();
+    const { user } = page("draft");
+    const row = screen.getByRole("region", { name: "Waits for you" }).querySelector<HTMLElement>("[data-run-need]")!;
+    expect([row.querySelector("b")?.textContent, row.dataset.runWhy]).toEqual(["Something is typed in its box. Send it or clear it", "text"]);
+    await user.click(within(row).getByRole("button"));
+    expect(onFocus).toHaveBeenCalledWith(["lead"]);
+  });
   it("says for which task a chat waits, also a reviewer’s", () => {
     show(run({ slots: [slot("lead", { part: "lead" }), slot("a"), slot("r", { part: "reviewer", state: "held", why: "permission" })], after: [after({ stage: "reviewing", now: "review" })] }),
       [task("t1", "completed"), task("review", "accepted", { to: ["r"] })]);

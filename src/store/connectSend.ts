@@ -4,6 +4,7 @@ import { compareTileAnswer } from "../lib/compareIpc";
 import { deliveryGate } from "../lib/compareView";
 import { notReachedWords, targetAsksWords, targetEndedWords, targetUnknownWords, type CompareVendor } from "../lib/compareWords";
 import { connectWake, connectWakeEnter, WAKE_SENTENCE } from "../lib/connectWaking";
+import { draftKnown } from "../lib/continueOn";
 import { pasteIntoTile } from "../lib/pasteIntoTile";
 import { isWindows } from "../lib/platform";
 import { ptyWriteOwn } from "../lib/ptyOwnWrite";
@@ -138,4 +139,13 @@ export function stillUnsent(pty: string, text = WAKE_SENTENCE): boolean {
   if (!tile || tile.status !== "running") return false;
   const screen = tileScreenNow(tile.id);
   return !screen || screen.draft !== false || screen.holds(text) === true;
+}
+
+/** The person's text waits in that box and nothing runs: only they can go on.
+ *  Claude's own grey suggestion is no text of theirs. */
+export function textInBox(pty: string): boolean {
+  const tile = useTiles.getState().getTileByPtyId(pty);
+  const screen = tile && tileScreenNow(tile.id);
+  if (!tile || !screen || tile.status !== "running" || screen.working === true || screen.draft === false) return false;
+  return draftKnown(tile.inputDraft, screen, !!tile.question || !!tile.menuInView);
 }
