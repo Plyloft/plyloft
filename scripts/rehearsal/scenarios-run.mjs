@@ -61,7 +61,7 @@ const SAYS = {
   "run-what=noAnswer": "A task got no answer",
   "run=trial-Claude": "Use Claude Code 2.1.999 in this team",
 };
-const saysNow = async (ui, mark) => (await rowOf(ui, mark)) !== null || ui.shows(SAYS[mark]);
+const saysNow = async (ui, mark) => (await rowOf(ui, mark)) !== null;
 async function says(ui, mark, seconds = 15) {
   await until(`the page to say ${mark}`, seconds, () => saysNow(ui, mark), 300).catch((e) => check(false, `${e.message} (“${SAYS[mark]}”)`));
   ui.say(`The page says ${mark}.`);
@@ -285,6 +285,14 @@ export const RUN_SCENARIOS = [
       await openConnect(ui);
       await says(ui, "run-why=trust", 60);
       await ui.shot("una-chat-chiede-fiducia");
+      const whys = [];
+      for (let i = 0; i < 20; i += 1) {
+        const why = /run-why=(\w+)/.exec(await ui.tree("run-why="))?.[1] ?? "none";
+        if (whys.at(-1) !== why) whys.push(why);
+        await sleep(500);
+      }
+      ui.say(`Why it is held, as the page says it over ten seconds: ${whys.join(" → ")}.`);
+      check(whys.at(-1) === "trust", `the chat asks to trust its folder, and the page ends by saying: ${whys.at(-1)}`);
       await until("the other chat's report", 180, () => calls(ui, "report").some((e) => e.pid !== held.pid && e.given.stage === "completed"));
       const all = chatsSince(ui, began);
       check(all.length === 3 && all[0].pid === lead.pid, `${all.length} chats opened`);
@@ -607,7 +615,9 @@ export const RUN_SCENARIOS = [
       ui.control("next-screen", "blank");
       const slow = await until("the slow chat", 120, () => ui.log().find((e) => e.event === "screen" && e.screen === "blank"));
       await openConnect(ui);
-      await until("it to be held", 150, () => ui.refOf('button "Try again'), 1000);
+      // Its 90 s count only while the window is seen, and run slower behind others.
+      await until("it to be held", 360, () => ui.refOf('button "Try again'), 1000);
+      ui.say(`Held ${Math.round((Date.now() - slow.at) / 1000)} s after it started.`);
       await ui.shot("chat-lenta-trattenuta");
       await pressNeed(ui, "Try again");
       await sleep(6000);
