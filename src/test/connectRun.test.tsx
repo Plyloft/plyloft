@@ -143,6 +143,15 @@ describe("what waits for the person", () => {
     if (["trust", "signIn", "permission", "question"].includes(why)) expect(labels).toEqual(["Open chat"]);
     if (["disk", "noCopy", "setupFailed", "failed"].includes(why)) expect(labels).toEqual(["Try again", "Go without it"]);
   });
+  it("never names a step that wasn't run as passed or failed", () => {
+    const not = { notRun: ["/ppvp"], review: null };
+    expect(afterWords(after(not), 2)).toBe("Checks passed, /ppvp not run");
+    expect(afterWords(after({ ...not, checks: "failed" }), 2)).toBe("Checks failed, /ppvp not run");
+    expect(afterWords(after({ ...not, checks: "notRun" }), 2)).toBe("Checks not run: /ppvp");
+    const rows = runNeeds(run({ ready: true, after: [after(not)], look: [{ what: "checksNotRun", task: "t1", slot: "a" }] }));
+    expect(rows.map((r) => r.what)).toEqual(["Checks passed, /ppvp not run"]);
+    expect(afterWords(after({ base: "c", checks: null, review: null }), 2)).toBe("No changes in its copy");
+  });
   it("never goes on without the orchestrator, and offers a lost chat again", () => {
     expect(runNeeds(run({ slots: [slot("lead", { part: "lead", state: "held", why: "failed", chat: null })] }))[0].press.map((x) => x.do)).toEqual(["again"]);
     const gone = (why: SlotWhy) => runNeeds(run({ slots: [slot("a", { state: "gone", why, chat: null })] }));

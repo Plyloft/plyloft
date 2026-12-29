@@ -69,6 +69,8 @@ impl Room {
         }
         let slot = run.at(slot)?;
         slot.state = if writes { SlotState::Messaging } else { SlotState::Opening };
+        // A new conversation knows neither the goal nor its part.
+        slot.told &= todo.act != "open";
         slot.why = None;
         let key = slot.slot.clone();
         run.moment.claims.insert(key, Instant::now());
@@ -132,7 +134,11 @@ impl Room {
         if pty.is_some() && run.slots.iter().any(|s| s.slot != slot && s.pty == pty) {
             return Err(NO.into());
         }
+        let full = run.places() >= MAX_CHATS;
         let place = run.at(slot)?;
+        if full && place.closed && state == SlotState::ToOpen {
+            return Err(format!("A team has up to {MAX_CHATS} chats. Go without another one first."));
+        }
         let was = place.state;
         let refund = was == SlotState::Messaging && match state {
             SlotState::ToMessage => true,
@@ -159,7 +165,19 @@ impl Room {
             }
             (SlotState::On, SlotState::On) => {}
             // The person's press on a place that is empty.
-            (SlotState::Gone, SlotState::ToOpen) => (place.why, place.closed) = (None, false),
+            (SlotState::Gone, SlotState::ToOpen) => {
+                (place.state, place.why, place.closed) = (state, None, false);
+                // What its chat had when it ended goes on with it.
+                let ours: Vec<String> = run.slots.iter().filter_map(|s| s.conversation.clone()).collect();
+                self.release_held(&ours);
+                return Ok(());
+            }
+            // Its chat ended, and the person goes on without it.
+            (SlotState::Gone, SlotState::Gone) if place.part != Part::Lead && why.as_deref() == Some("skipped") => {
+                let had: Vec<String> = place.conversation.iter().cloned().collect();
+                self.forget_held(&had);
+                return self.skip_slot(slot);
+            }
             (SlotState::Gone, _) => return Err(NO.into()),
             (_, SlotState::Held) => {
                 place.why = Some(why.ok_or("Say why it waits.")?);
@@ -319,7 +337,7 @@ impl Room {
     }
 
     /// Something of the team is still in hand.
-    fn busy(&self, run: &Run) -> bool {
+    pub(super) fn busy(&self, run: &Run) -> bool {
         let gone = |slot: &str| run.slots.iter().any(|s| s.slot == slot && s.state == SlotState::Gone);
         self.items.iter().any(|x| self.run_keeps(x) && (x.kind != "task" || x.open()))
             || run.after.iter().any(|a| match a.stage {
@@ -347,21 +365,39 @@ impl Room {
         self.pause_run(why);
     }
 
-    fn look(run: &Run) -> Vec<Look> {
+    fn look(&self, run: &Run) -> Vec<Look> {
         let reviewed = run.slots.iter().any(|s| s.part == Part::Reviewer);
         let mut all = run.look.clone();
+        // By hand, on the canvas. Nothing reaches it, and the run would wait
+        // without a word.
+        let lead = run.lead();
+        let still = |s: &&Slot| {
+            let Some(chat) = s.chat.as_deref() else { return false };
+            self.peer(chat).is_ok_and(|p| p.paused)
+                || self.edges.iter().any(|e| e.paused && lead.is_some_and(|l| e.pair(l, chat)) && e.tasks_to.as_deref() == Some(chat))
+        };
+        for s in run.slots.iter().filter(|_| run.on).filter(still) {
+            all.push(Look { what: "chatPaused".into(), task: None, slot: Some(s.slot.clone()) });
+        }
         for a in run.after.iter().filter(|a| a.stage == Stage::Done) {
             let mut say = |what: &str| {
                 all.push(Look { what: what.into(), task: Some(a.task.clone()), slot: Some(a.slot.clone()) })
             };
+            // Also where the work went to another branch or was taken back.
+            let nothing = a.commit.is_some() && a.commit == a.base;
+            if nothing {
+                say("noChange");
+            }
             match a.checks {
                 Some(Checks::Failed) => say("checksFailed"),
+                // The rest passed, and that isn't all of them.
+                Some(Checks::Passed) if !a.not_run.is_empty() => say("checksNotRun"),
                 Some(Checks::SharedFolder | Checks::NotAllowed | Checks::NoDisk | Checks::NotRun) => say("checksNotRun"),
                 Some(Checks::Passed | Checks::NoneSet) | None => {}
             }
             match a.review {
                 Some(Verdict::Changes) => say("findings"),
-                Some(Verdict::NotDone) if reviewed => say("notReviewed"),
+                Some(Verdict::NotDone) if reviewed && !nothing => say("notReviewed"),
                 _ => {}
             }
         }
@@ -406,7 +442,7 @@ impl Room {
             todo: todo.into_iter().collect(),
             after: run.after.clone(),
             ready,
-            look: Self::look(run),
+            look: self.look(run),
             finishing: if run.on { vec![] } else { chats.filter(|c| self.state_of(c, t) == ChatState::Working).collect() },
             spent: !run.on && run.spent(),
         })

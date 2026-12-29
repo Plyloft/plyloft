@@ -107,6 +107,10 @@ pub(super) struct Slot {
     pub(super) copy_id: Option<String>,
     #[serde(default)]
     pub(super) conversation: Option<String>,
+    /// Where its folder was before its first task: the check scripts there
+    /// are the project's own.
+    #[serde(default)]
+    pub(super) base: Option<String>,
     /// Its role message went: later it gets the other one.
     #[serde(default)]
     pub(super) told: bool,
@@ -194,6 +198,8 @@ pub(super) struct After {
     pub(super) review: Option<Verdict>,
     /// Taken up again after a pause: "no change" since then proves nothing.
     pub(super) resumed: bool,
+    /// Its report came after Plyloft had given it up.
+    pub(super) late: bool,
     /// The orchestrator read the note.
     pub(super) told: bool,
 }
@@ -235,7 +241,8 @@ pub(crate) struct More {
 #[serde(rename_all = "camelCase")]
 pub(super) struct Look {
     /// blocked, declined, noAnswer, findings, checksFailed, checksNotRun,
-    /// notReviewed, chatEnded.
+    /// notReviewed, chatEnded, noChange, lost,
+    /// chatPaused.
     what: String,
     task: Option<String>,
     slot: Option<String>,
@@ -266,6 +273,9 @@ pub(super) struct Run {
     pub(super) slots: Vec<Slot>,
     #[serde(default)]
     pub(super) after: Vec<After>,
+    /// The marks of changed check files the person said yes to.
+    #[serde(default)]
+    pub(super) checks_ok: Vec<String>,
     /// What doesn't show in `after`.
     #[serde(default)]
     look: Vec<Look>,
@@ -294,6 +304,9 @@ struct Moment {
     nudged: HashSet<String>,
     /// Of those, the ones it is still to go to.
     nudge: HashSet<String>,
+    /// Tasks given up because nobody answered, each with the one the
+    /// orchestrator gave and where that was. A late report is still taken.
+    given_up: HashMap<String, (String, Stage)>,
     /// One thread at a time works for it.
     driver: Arc<Mutex<()>>,
     /// Links were drawn that aren't saved yet.
@@ -394,6 +407,7 @@ impl Slot {
             by_lead: false,
             copy_id: None,
             conversation: None,
+            base: None,
             told: false,
             closed: false,
             linked: false,
@@ -417,6 +431,11 @@ impl Run {
     }
     fn lead(&self) -> Option<&str> {
         self.slots.iter().find(|s| s.part == Part::Lead)?.chat.as_deref()
+    }
+    /// The places in use. The orchestrator's is never left out: Resume opens
+    /// it again.
+    fn places(&self) -> usize {
+        self.slots.iter().filter(|s| !s.closed || s.part == Part::Lead).count()
     }
     fn at(&mut self, slot: &str) -> Result<&mut Slot> {
         self.slots.iter_mut().find(|s| s.slot == slot).ok_or_else(|| "This place is no longer in the team.".into())
@@ -464,6 +483,10 @@ impl Run {
             since: Some((now(), Instant::now())),
             claims: std::mem::take(&mut self.moment.claims),
             driver: self.moment.driver.clone(),
+            // Paid for, and not typed yet.
+            nudged: self.moment.nudge.clone(),
+            nudge: std::mem::take(&mut self.moment.nudge),
+            given_up: std::mem::take(&mut self.moment.given_up),
             ..Moment::default()
         };
     }
@@ -535,6 +558,7 @@ impl Room {
             trials: consent.trials,
             slots,
             after: vec![],
+            checks_ok: vec![],
             look: vec![],
             given: 0,
             moment: Moment::default(),
@@ -622,7 +646,7 @@ impl Room {
     pub(super) fn end_run(&mut self) {
         self.pause_cards("team");
         let mine: Vec<String> = self.items.iter().filter(|x| self.run_keeps(x)).map(|x| x.id.clone()).collect();
-        self.run = None;
+        after::forget(self.run.take());
         let t = now();
         for item in self.items.iter_mut().filter(|x| mine.contains(&x.id)) {
             if item.kind == "task" {
@@ -635,10 +659,14 @@ impl Room {
     }
 
     pub(super) fn set_checks_ok(&mut self, task: &str, ok: bool) -> Result<()> {
-        let a = self.run.as_mut().and_then(|r| r.after_at(task)).filter(|a| a.stage == Stage::AsksChecks);
-        let a = a.ok_or("These checks no longer wait for you.")?;
+        const NO: &str = "These checks no longer wait for you.";
+        let run = self.run.as_mut().ok_or(NO)?;
+        let a = run.after_at(task).filter(|a| a.stage == Stage::AsksChecks).ok_or(NO)?;
         a.checks_ok = Some(ok);
         a.stage = Stage::Reported;
+        if let Some(mark) = a.asked.clone().filter(|_| ok) {
+            run.checks_ok.push(mark);
+        }
         Ok(())
     }
 

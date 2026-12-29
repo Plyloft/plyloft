@@ -881,6 +881,7 @@ impl Room {
         if self.run.as_ref().is_some_and(|r| !r.is_on()) {
             self.end_run();
         }
+        self.forget_cards();
         self.proposals.retain(|p| p.who.is_none());
         self.hushed = false;
     }
