@@ -142,6 +142,7 @@ export class App {
     this.asked = null; // When `open` was asked for an app not known by pid yet.
     this.stopping = false;
     this.foreign = null;
+    this.names = new Map();
     this.seen = new Map(); // Every process this app started: pid → start time.
   }
 
@@ -268,6 +269,7 @@ export class App {
     // Windows names the program only. One that ended meanwhile says nothing.
     if (WINDOWS) processes = processes.map((p) => (p.agent ? { ...p, args: windows.argsOf(p.pid) } : p)).filter((p) => !p.agent || p.args || alive(p.pid));
     for (const p of processes) if (!this.seen.has(p.pid)) this.seen.set(p.pid, startOf(p.pid));
+    for (const p of processes) this.names.set(p.pid, String(p.args ?? p.command ?? p.name ?? "").slice(0, 160));
     const foreign = foreignAgents(processes, this.paths.bin);
     if (foreign.length) {
       this.foreign = `a CLI that isn't the pretend one is running: ${foreign.map((p) => p.args ?? p.command).join("; ")}`;
@@ -301,7 +303,7 @@ export class App {
     for (const e of existsSync(this.paths.log) ? this.log() : []) if (e.event === "started" && !pids.has(e.pid)) pids.set(e.pid, null);
     return [...pids]
       .filter(([pid, start]) => alive(pid) && (start ? startOf(pid) === start : commandOf(pid).includes(this.paths.bin)))
-      .map(([pid]) => ({ pid, command: commandOf(pid).slice(0, 160) }));
+      .map(([pid]) => ({ pid, command: commandOf(pid).slice(0, 160) || `${this.names.get(pid) ?? ""} (ending)` }));
   }
 
   /** The app `open` was asked for and that never answered: found by its own
@@ -341,7 +343,8 @@ export class App {
         // Below.
       }
     }
-    await until("the last processes to end", 5, () => (left = this.leftovers()).length === 0).catch(() => {});
+    // Windows' own web view ends a few seconds after the app it was for.
+    await until("the last processes to end", WINDOWS ? 20 : 5, () => (left = this.leftovers()).length === 0).catch(() => {});
     for (const { pid } of left) signal(pid, "SIGKILL");
     return left;
   }
