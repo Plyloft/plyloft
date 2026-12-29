@@ -10,7 +10,7 @@ export const n = (count: number, one: string, many = `${one}s`) => `${count} ${c
 export const PROGRAM: Record<Provider, string> = { Claude: "Claude Code", Codex: "Codex" };
 /** Who receives what that chat reads. */
 export const COMPANY: Record<Provider, string> = { Claude: "Anthropic", Codex: "OpenAI" };
-export const PART: Record<RunPart, string> = { lead: "Orchestrator", worker: "Does the work", reviewer: "Reviewer" };
+export const PART: Record<RunPart, string> = { lead: "Plans the work", worker: "Does the work", reviewer: "Reviews it" };
 
 // The same ceilings as `run.rs`, which has the last word.
 export const MAX_CHATS = 12;
@@ -35,7 +35,7 @@ export function moreFor(run: TeamRun): { wakes: number; hours: number } | null {
   return { wakes: Math.max(0, more.wakes), hours: Math.max(0, more.hours) };
 }
 export const moreWords = (more: { wakes: number; hours: number }) =>
-  [more.wakes && n(more.wakes, "wake"), more.hours && n(more.hours, "hour")].filter(Boolean).join(" and ");
+  [more.wakes && n(more.wakes, "turn"), more.hours && n(more.hours, "hour")].filter(Boolean).join(" and ");
 
 /** Its own copy is still being made ready: nothing for the person to do. */
 const preparing = (s: RunSlot) => s.state === "toOpen" || s.state === "opening" ||
@@ -44,35 +44,66 @@ const preparing = (s: RunSlot) => s.state === "toOpen" || s.state === "opening" 
 export type RunTone = "work" | "ok" | "look" | "off";
 export interface RunLine { tone: RunTone; head: string; detail: string }
 
+/** What is going on, in one line, and what a person can want to know next. */
 export function runLine(run: TeamRun): RunLine {
-  const left = `${wakesLeft(run)} of ${run.limits.wakes} wakes left`;
+  const left = wakesLeft(run);
   if (run.state === "paused") {
     const parts: string[] = [];
-    if (run.finishing.length) parts.push(`${n(run.finishing.length, "chat is", "chats are")} finishing ${run.finishing.length === 1 ? "its" : "their"} turn, which still uses your plan`);
+    if (run.finishing.length) parts.push(`${n(run.finishing.length, "chat is", "chats are")} finishing ${run.finishing.length === 1 ? "its" : "their"} turn, which still uses your plan.`);
     const more = run.spent && moreFor(run);
     if (run.spent) {
       parts.push(more ? `Nothing is left to use. Add ${moreWords(more)}?`
-        : `It used all that one team can have: ${MAX_WAKES} wakes or ${MAX_HOURS} hours. End it, then start another`);
-    } else parts.push(`${n(wakesLeft(run), "wake")} and ${lasts(msLeft(run))} left`);
-    return { tone: run.why === "person" || run.why === "pausedAll" || run.why === "quit" ? "off" : "look", head: run.why ? RUN_PAUSED[run.why] : "Paused", detail: parts.join(" · ") };
+        : `It used all that one team can have: ${MAX_WAKES} turns or ${MAX_HOURS} hours. End it, then start another.`);
+    } else parts.push(`${n(left, "turn")} and ${lasts(msLeft(run))} left.`);
+    return { tone: run.why === "person" || run.why === "pausedAll" || run.why === "quit" ? "off" : "look", head: run.why ? RUN_PAUSED[run.why] : "Paused", detail: parts.join(" ") };
   }
   if (run.ready) {
     return run.look.length
-      ? { tone: "look", head: `Finished, with ${n(run.look.length, "thing")} to look at`, detail: "No task is open. Waits for you lists what isn’t done or wasn’t checked." }
-      : { tone: "ok", head: "Ready for you", detail: "No task is open. Read what the orchestrator says: Plyloft can’t tell whether the work is right." };
+      ? { tone: "look", head: `Finished, with ${n(run.look.length, "thing")} to look at`, detail: "" }
+      : { tone: "ok", head: "Ready for you", detail: "Plyloft can’t tell whether the work is right, so have a look." };
   }
-  const tail = [left, run.until && `until ${clock(run.until)}`].filter(Boolean).join(" · ");
+  // Three turns or fewer: worth knowing before it stops by itself.
+  const detail = [left <= 3 && `${n(left, "turn")} left.`, run.until && `Stops by itself at ${clock(run.until)}.`].filter(Boolean).join(" ");
   const opening = run.slots.filter(preparing);
   if (opening.length) {
     const of = run.slots.filter((s) => s.state !== "gone").length;
-    return { tone: "work", head: `Opening ${of - opening.length + 1} of ${of} chats`, detail: tail };
+    return { tone: "work", head: `Opening the chats: ${of - opening.length} of ${of}`, detail };
   }
-  return { tone: "work", head: "Working", detail: tail };
+  const done = run.after.filter((a) => a.stage === "done").length;
+  return { tone: "work", head: run.after.length ? `Working: ${done} of ${n(run.after.length, "task")} done` : "Planning the work", detail };
 }
+export const runState = (run: TeamRun) => run.state === "paused" ? "paused" : run.ready ? (run.look.length ? "look" : "ready") : run.slots.some(preparing) ? "opening" : "working";
+
+/** Where one task is, in a word or two. Done is never said of what wasn't. */
+export function taskWords(status: Item["status"] | undefined, after: RunAfter | undefined, silent = false): { words: string; tone: RunTone } {
+  if (silent) return { words: "No answer", tone: "look" };
+  if (status === "blocked") return { words: "Blocked", tone: "look" };
+  if (status === "declined") return { words: "Turned down", tone: "look" };
+  if (status === "cancelled") return { words: "Cancelled", tone: "off" };
+  if (status === "expired") return { words: "No answer", tone: "look" };
+  switch (after?.stage) {
+    case "reported": case "checking": return { words: "Being checked", tone: "work" };
+    case "asksChecks": return { words: "Waits for you", tone: "look" };
+    case "reviewing": return { words: "Being reviewed", tone: "work" };
+    case "fixing": return { words: "Being fixed", tone: "work" };
+    case "done": {
+      if (after.checks === "failed") return { words: "Checks failed", tone: "look" };
+      if (after.review === "changes") return { words: "Review found problems", tone: "look" };
+      const checked = after.checks === "passed", reviewed = after.review === "approve";
+      return checked && reviewed ? { words: "Checked and reviewed", tone: "ok" } : checked ? { words: "Checked, not reviewed", tone: "ok" }
+        : reviewed ? { words: "Reviewed, not checked", tone: "ok" } : { words: "Done, not checked", tone: "ok" };
+    }
+  }
+  if (status === "completed") return { words: "Done, not checked", tone: "ok" };
+  return status === "accepted" || status === "received" ? { words: "Working on it", tone: "work" } : { words: "Up next", tone: "off" };
+}
+
+/** Plyloft closed it because its chat never answered: the chat reported nothing. */
+export const unanswered = (run: TeamRun | null | undefined, task: string) => !!run?.look.some((l) => l.what === "noAnswer" && l.task === task);
 
 /** A name for a place whose chat isn't on the canvas (yet). */
 export function placeName(run: TeamRun, slot: RunSlot): string {
-  if (slot.part !== "worker") return `${slot.provider}, ${PART[slot.part].toLowerCase()}`;
+  if (slot.part !== "worker") return `${slot.provider}, ${slot.part === "lead" ? "planner" : "reviewer"}`;
   // "Claude 2" would read as another terminal's own name.
   return `${slot.provider}, worker ${run.slots.filter((s) => s.part === "worker").indexOf(slot) + 1}`;
 }
@@ -133,13 +164,13 @@ export function runNeeds(run: TeamRun): RunNeed[] {
       if (s.state !== "held" || !s.why || BY_ITSELF.includes(s.why)) continue;
       if (IN_TERMINAL.includes(s.why)) row(key, s.slot, null, SLOT_WAITS[s.why], [OPEN], true);
       else if (s.why === "text" || s.why === "sentence" || s.why === "unclear" || s.why === "noAnswer") row(key, s.slot, null, SLOT_WAITS[s.why], [OPEN, AGAIN]);
-      else if (s.why === "trial") row(key, s.slot, null, `${SLOT_WAITS.trial}. Press Stop, then allow it beside Resume team`, skip);
+      else if (s.why === "trial") row(key, s.slot, null, `${SLOT_WAITS.trial}. Press Stop: you can allow it there`, skip);
       else row(key, s.slot, null, SLOT_WAITS[s.why], [AGAIN, ...skip]);
     }
   }
   for (const a of run.after) {
     if (a.stage !== "asksChecks") continue;
-    row("checks-" + a.task, a.slot, a.task, "This task changed the check scripts. Look at the change in its copy first: they run on this computer, outside the chat’s permissions",
+    row("checks-" + a.task, a.slot, a.task, "This task changed the project’s checks. Look at them first: they run on this computer, without the chat’s own prompts",
       [{ do: "runChecks", label: "Run them" }, { do: "skipChecks", label: "Don’t run" }]);
   }
   if (run.checks && run.after.some((a) => a.checks === "notAllowed")) {
@@ -153,7 +184,7 @@ export function runNeeds(run: TeamRun): RunNeed[] {
 }
 function lookWords(look: RunLook, after: RunAfter | undefined): string {
   if (look.what === "checksNotRun" && after?.checks) return checksWords(after);
-  if ((look.what === "findings" || look.what === "checksFailed") && after?.round) return `${RUN_LOOK[look.what]} after ${n(after.round, "fix round")}`;
+  if ((look.what === "findings" || look.what === "checksFailed") && after?.round) return `${RUN_LOOK[look.what]} after ${n(after.round, "fix", "fixes")}`;
   return RUN_LOOK[look.what];
 }
 
@@ -191,10 +222,51 @@ export function wakesReach(c: Pick<RunConsent, "workers" | "reviewer" | "limits"
   const most = least + c.limits.rounds * least;
   return { opens, left, least, most, from: Math.floor(left / most), to: Math.floor(left / least) };
 }
+export function reachWords(c: Pick<RunConsent, "workers" | "reviewer" | "limits">): string {
+  const r = wakesReach(c);
+  const from = Math.max(1, r.from);
+  return r.to < 1 ? "Too few turns for one task" : `About ${from === r.to ? n(r.to, "task") : `${from} to ${r.to} tasks`}. Stops after ${n(c.limits.hours, "hour")}.`;
+}
+
+/** Three sizes in place of four numbers. */
+export type RunSize = "small" | "normal" | "large";
+export const SIZES: Record<RunSize, { workers: number; limits: RunConsent["limits"] }> = {
+  small: { workers: 1, limits: { extra: 0, wakes: 10, hours: 2, rounds: 2 } },
+  normal: { workers: 2, limits: { extra: 2, wakes: 20, hours: 4, rounds: 2 } },
+  large: { workers: 3, limits: { extra: 3, wakes: 40, hours: 8, rounds: 2 } },
+};
+export function sizeOf(c: Pick<RunConsent, "limits">): RunSize | null {
+  const same = (l: RunConsent["limits"]) => (Object.keys(l) as (keyof typeof l)[]).every((k) => l[k] === c.limits[k]);
+  return (Object.keys(SIZES) as RunSize[]).find((k) => same(SIZES[k].limits)) ?? null;
+}
+/** As many chats as that size has, of the AIs already chosen. */
+export function withSize<T extends Pick<RunConsent, "workers" | "limits">>(c: T, size: RunSize): T {
+  const { workers, limits } = SIZES[size];
+  const codex = !c.workers.codex ? 0 : !c.workers.claude ? workers : Math.floor(workers / 2);
+  return { ...c, limits, workers: { claude: workers - codex, codex } };
+}
+
+/** Who does what, as one says it. */
+export function teamSentence(c: Pick<RunConsent, "lead" | "workers" | "reviewer" | "place" | "limits">, branch?: string): string {
+  const { claude, codex } = c.workers;
+  const chats = [claude && n(claude, "Claude chat"), codex && n(codex, "Codex chat")].filter(Boolean).join(" and ");
+  const does = `${chats} ${claude + codex === 1 ? "does" : "do"} it`;
+  const who = c.reviewer ? `${c.lead} plans the work, ${does} and ${c.reviewer} reviews it.` : `${c.lead} plans the work and ${does}.`;
+  const extra = c.limits.extra ? ` Up to ${n(c.limits.extra, "more chat")} can join.` : "";
+  return `${who}${extra} ${c.place === "copies" ? `Each works in its own copy of the project${branch ? `, made from ${branch}` : ""}.` : "They all work in the project folder."}`;
+}
+/** What the person agrees to with Start, and nothing that isn't the case. */
+export function agreeWords(c: Pick<RunConsent, "lead" | "workers" | "reviewer" | "checks">): string {
+  const others = c.lead !== c.reviewer && !(c.reviewer && c.workers[c.reviewer === "Claude" ? "claude" : "codex"]);
+  return [
+    "Uses your plan.",
+    c.checks && "After each task the project’s checks run on this computer, on code the chats wrote, without asking you again.",
+    c.reviewer && others && `${COMPANY[c.reviewer]} receives the changes to review.`,
+    "Claude and Codex still ask you for permissions. Nothing is merged or published.",
+  ].filter(Boolean).join(" ");
+}
+/** What a number of turns is good for. */
 export function wakesWords(c: Pick<RunConsent, "workers" | "reviewer" | "limits">): string {
   const r = wakesReach(c);
-  const each = `A task uses ${n(r.least, "wake")}${c.reviewer ? " with its review" : ""}, up to ${r.most} with fixes.`;
-  const reach = r.to < 1 ? "That leaves too few for one task."
-    : `The other ${r.left} are enough for ${r.from === r.to ? n(r.to, "task") : `${Math.max(1, r.from)} to ${r.to} tasks`}.`;
-  return `Opening the chats uses ${n(r.opens, "wake")}. ${reach} ${each} An extra chat uses one too.`;
+  return `A turn is one time Plyloft gives a chat something to do. Opening the chats uses ${r.opens}, and a task uses ${r.least === r.most ? r.least : `${r.least} to ${r.most}`}.`;
 }

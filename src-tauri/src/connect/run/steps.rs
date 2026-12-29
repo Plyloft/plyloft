@@ -54,8 +54,11 @@ impl Room {
         if let Some(s) = first.or_else(after) {
             return Some(step(s, if s.conversation.is_some() { "reopen" } else { "open" }));
         }
+        // A resumed Claude is linked at its first call (`link_run`), and it
+        // calls only once it has its message: that one can't wait for the link.
         let works = |s: &Slot| {
-            s.part == Part::Worker && s.state == SlotState::On && ready(s) && lead.chat.as_ref().zip(s.chat.as_ref()).is_some_and(|(a, b)| self.takes_tasks(a, b))
+            let linked = |(a, b): (&String, &String)| self.takes_tasks(a, b) || self.active(a).is_ok_and(|p| p.pending_resume);
+            s.part == Part::Worker && s.state == SlotState::On && ready(s) && lead.chat.as_ref().zip(s.chat.as_ref()).is_some_and(linked)
         };
         (lead.state == SlotState::ToMessage && others().any(works)).then(|| message(lead))
     }
@@ -294,7 +297,11 @@ impl Room {
             let Some(chat) = &slot.chat else { continue };
             match self.nodes.iter().find(|p| p.id == *chat) {
                 Some(p) if p.capable => {
-                    if !p.pending_resume && p.thread.is_some() {
+                    // One nobody wrote to has nothing in it, and no record to
+                    // open it from: its place would wait for good.
+                    if slot.state == SlotState::ToMessage && !slot.told {
+                        slot.conversation = None;
+                    } else if !p.pending_resume && p.thread.is_some() {
                         slot.conversation.clone_from(&p.thread);
                     }
                     // It answered, so the message was there after all.

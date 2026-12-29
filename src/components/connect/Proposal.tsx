@@ -199,7 +199,6 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
       lede="Written by a chat. Read them: each text becomes the instructions of whoever builds that card."
       onClose={() => close(false)}
       canDismiss={!creating}
-      footNote={over ? undefined : <span className="ux-connect-proposal-foot">{repo ? `Creates ${chosen.length} ${chosen.length === 1 ? "issue" : "issues"} in ${repo}. Anyone who can read ${repo} can read ${chosen.length === 1 ? "it" : "them"}.` : "They go to the Board. Nothing starts."}</span>}
       leadAction={!gone && !over && (
         <CBtn disabled={creating} onClick={async () => { if (await act({ op: "dismissProposal", id: first.id })) close(true); }}>Dismiss</CBtn>
       )}
@@ -277,6 +276,12 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
           );
         })}
       </ol>
+      {!over && !gone && (
+        <p className="ux-connect-panel-hint">
+          <b>Create {cards(chosen.length)}.</b>{" "}
+          {repo ? `Creates ${chosen.length} ${chosen.length === 1 ? "issue" : "issues"} in ${repo}. Anyone who can read ${repo} can read ${chosen.length === 1 ? "it" : "them"}.` : "They go to the Board. Nothing starts."}
+        </p>
+      )}
       {!over && !gone && <section aria-label={CREATE_AND_START}>
         <p id={`${field}-start`} className="ux-connect-panel-hint">
           <b>{CREATE_AND_START}.</b>{" "}

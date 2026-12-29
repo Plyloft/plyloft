@@ -84,6 +84,10 @@ class Driver {
 
   constructor(readonly ws: string) {}
 
+  opened(pty: string | null | undefined): boolean {
+    return !!pty && this.mine.has(pty);
+  }
+
   see(state: ConnectState): void {
     if (!this.latest || state.version >= this.latest.version) this.latest = state;
   }
@@ -92,7 +96,7 @@ class Driver {
     if (!this.running) this.latest = null;
   }
 
-  /** The person's press: the same conversation, in a tile again. */
+  /** In a tile again: at the person's press, or before its first message. */
   private async bringBack(slot: string): Promise<ConnectState> {
     const pty = this.latest?.run?.slots.find((s) => s.slot === slot)?.pty;
     this.ending.add(slot);
@@ -184,8 +188,13 @@ class Driver {
         this.hide([...this.hidden, pty]);
         continue;
       }
+      // One that had joined leaves the team first: its end would read as
+      // closed by the person, and the orchestrator's pauses the team.
+      if (chat) {
+        await this.bringBack(slot).catch(() => this.hide([...this.hidden, pty]));
+        continue;
+      }
       await ptyKill(pty).catch(() => {});
-      // One that had joined reads as closed by the person until this.
       await this.tell(slot, "toOpen", null, { copy: copyId });
     }
   }
@@ -507,6 +516,9 @@ const driverOf = (ws: string) => {
   if (!d) drivers.set(ws, (d = new Driver(ws)));
   return d;
 };
+
+/** A terminal the team opened, not the person: it never takes them off the page they are on. */
+export const teamOpened = (ws: string, tile: Pick<Tile, "ptyId" | "wantedPty">) => !!drivers.get(ws)?.opened(tile.ptyId ?? tile.wantedPty);
 
 export function sentenceLeft(ws: string, chat: string): void {
   void drivers.get(ws)?.sentenceLeft(chat);

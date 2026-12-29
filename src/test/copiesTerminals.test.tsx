@@ -15,6 +15,11 @@ import { focusTile } from "../store/tileActions";
 import type { CopyView, ShellEnvInfo } from "../ipc";
 import { act, fireEvent, renderUi, screen, waitFor, within } from "./render";
 
+vi.mock("../store/teamRunStore", async (real) => ({
+  ...(await real<typeof import("../store/teamRunStore")>()),
+  teamOpened: (_ws: string, tile: { wantedPty?: string | null }) => tile.wantedPty === "of-the-team",
+}));
+
 vi.mock("../components/Terminal", () => ({ Terminal: () => <div data-testid="terminal" /> }));
 vi.mock("../components/CodexSession", () => ({ CodexSession: () => <div data-testid="codex" /> }));
 
@@ -681,6 +686,13 @@ describe("Terminals › Copies", () => {
     const grid = document.querySelector(".tile-grid")!;
     expect(grid.classList.contains("tile-grid--behind")).toBe(false);
     expect(useTiles.getState().byWorkspace[ws.id].tiles.some((t) => t.cwd.endsWith("card-1"))).toBe(true);
+  });
+
+  it("a chat the team opened leaves the person where they are", async () => {
+    await showCopies([row()]);
+    act(() => { useTiles.getState().addClaudeTile(ws.id, ws.cwd, { pty: "of-the-team" }); });
+    expect(useTiles.getState().byWorkspace[ws.id].tiles).toHaveLength(1);
+    expect(screen.getByRole("heading", { name: "Copies", level: 1 })).toBeTruthy();
   });
 
   it("focusing a tile already open (Show <other>) closes Copies too", async () => {

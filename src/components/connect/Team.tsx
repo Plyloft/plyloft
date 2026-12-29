@@ -1,6 +1,6 @@
 import { useState } from "react";
-import type { ConnectAction, ConnectState, Item, RunAction, RunSlot, TeamFacts } from "../../lib/connectIpc";
-import { afterOf, PART, placeName, placeWords, runNeeds, runReports, type NeedPress, type RunNeed } from "../../lib/connectRunView";
+import type { ConnectAction, ConnectState, Item, RunAction, RunSlot, TeamFacts, TeamRun } from "../../lib/connectIpc";
+import { afterOf, unanswered, PART, placeName, placeWords, runNeeds, runReports, type NeedPress, type RunNeed } from "../../lib/connectRunView";
 import { afterWords } from "../../lib/teamRunWords";
 import { ChecksSheet } from "./ChecksToAllow";
 import { RunCopies } from "./RunCopies";
@@ -8,6 +8,7 @@ import { chatFactWords, sharedWords, taskFactWords, taskPlaceWords, useTeamFacts
 import { requestAge } from "../../lib/connectActivity";
 import { CLOSED_CHAT, isListening, openProposals, openTasksOf, orchestrators, proposer, proposes, takersOf, taskOpen, tasksFrom, teamOf } from "../../lib/connectTeam";
 import { reported, reportedAt, unreadReports, useConnectReports } from "../../store/connectReports";
+import { useTiles } from "../../store/tileStore";
 import { CBtn } from "../ux";
 import { clock, NOT_LISTENING, type TeamListening } from "../../lib/connectListening";
 import { needsMessage, wakesItself } from "../../lib/connectWaking";
@@ -27,6 +28,7 @@ export type TeamActions = {
   /** Why the copy or chat of a place didn’t open, in the words it came with. */
   said?: Readonly<Record<string, string>>;
 };
+export type TeamProps = Props;
 type Props = TeamActions & {
   ws?: string;
   /** The canvas is on screen: folders are read only then. */
@@ -108,13 +110,13 @@ function Member({ peer, state, nodes, facts, now, onFocus }: Omit<Props, keyof T
     <li className="ux-connect-team-row">
       <div>
         <b>{name(peer.id)}</b>
-        <small>{[place && place.part !== "lead" ? PART[place.part] : peer.orchestrator && "Orchestrator", place?.role ?? peer.role, place?.byLead && "Asked for by the orchestrator", status].filter(Boolean).join(" · ")}</small>
+        <small>{[place ? PART[place.part] : peer.orchestrator && "Orchestrator", place?.role ?? peer.role, place?.byLead && "Joined later", status].filter(Boolean).join(" · ")}</small>
         {peer.orchestrator && <p>{given.length ? `${running} of its tasks open` : "No task given yet"}</p>}
         {task ? (
           <>
             <p className="ux-connect-team-task">{task.text}</p>
             <p>
-              {STAGE[task.status]}{at != null && ` · ${age(at, now)}${reported(task) ? " ago" : ""}`}
+              {unanswered(state.run, task.id) ? "No answer" : STAGE[task.status]}{at != null && ` · ${age(at, now)}${reported(task) ? " ago" : ""}`}
               {open.length > 1 && ` · ${open.length - 1} more open`}
             </p>
             {plyloft && <p>Plyloft · {plyloft}</p>}
@@ -140,6 +142,15 @@ const nodeName = (nodes: GraphNode[], id: string) => {
   return node.sessionNumber == null ? node.name : `#${node.sessionNumber} ${node.name}`;
 };
 
+/** What a place's chat is called everywhere else: also one that hasn't joined
+ *  yet, once its terminal is there. */
+export function chatOf(run: TeamRun, slot: RunSlot, nodes: GraphNode[], ws?: string): string {
+  if (slot.chat && nodes.some((n) => n.id === slot.chat)) return nodeName(nodes, slot.chat);
+  const tile = slot.pty && useTiles.getState().byWorkspace[ws ?? ""]?.tiles.find((t) => (t.ptyId ?? t.wantedPty) === slot.pty);
+  if (!tile) return placeName(run, slot);
+  return tile.sessionNumber == null ? tile.label : `#${tile.sessionNumber} ${tile.label}`;
+}
+
 /** Open while a chat still needs its message. Then it is the person's: it
  *  never closes just as the next message is to be copied. */
 function StartPart({ lead, several, state, nodes, onFocus }: Pick<Props, "state" | "nodes" | "onFocus"> & {
@@ -157,7 +168,7 @@ function StartPart({ lead, several, state, nodes, onFocus }: Pick<Props, "state"
   );
 }
 
-type Waiting = { key: string; who: string; what: string; button: string; open: () => void; second?: { button: string; open: () => void } };
+export type Waiting = { why?: string; key: string; who: string; what: string; button: string; open: () => void; second?: { button: string; open: () => void } };
 
 /** The empty tab: the one press that makes a whole team. */
 function NoTeam({ onStartTeam }: { onStartTeam: () => void }) {
@@ -173,11 +184,11 @@ function NoTeam({ onStartTeam }: { onStartTeam: () => void }) {
   );
 }
 
-export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen, onReview, listening = NOT_LISTENING, onListen, act, busy, wakeHeld, runAct, onStartTeam, onSlot, onOpenCopies, said }: Props) {
+/** Everything that goes on only with the person, once each and most urgent first. */
+export function useTeamWaiting({ ws, state, nodes, now, onFocus, onOpen, onReview, listening = NOT_LISTENING, wakeHeld, runAct, onSlot, said }: Props) {
   const run = state.run ?? null;
   const [allowing, setAllowing] = useState(false);
   const [refused, setRefused] = useState("");
-  const facts = useTeamFacts(ws, shown);
   const { seen, see } = useConnectReports();
   const name = (id: string) => nodeName(nodes, id);
   const team = teamOf(state);
@@ -200,13 +211,13 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
   const needs = run ? runNeeds(run) : [];
   const needRows: Waiting[] = needs.map((need) => {
     const slot = run!.slots.find((s) => s.slot === need.slot);
-    const who = slot ? (slot.chat && nodes.some((n) => n.id === slot.chat) ? name(slot.chat) : placeName(run!, slot)) : "Your team";
+    const who = slot ? chatOf(run!, slot, nodes, ws) : "Your team";
     // A task the person can't open here any more: its chat, if it is there.
     const presses = need.press.flatMap((p) => p.do === "read" && !state.items.some((i) => i.id === need.task)
       ? (slot?.pty ? [{ do: "open" as const, label: "Open chat" }] : []) : p.do === "open" && !slot?.pty && !slot?.chat ? [] : [p]);
     const [first, second] = presses;
     return {
-      key: need.key, who, what: [need.what, slot?.state === "held" && need.key.startsWith("place-") && said?.[slot.slot]].filter(Boolean).join(". "), button: first?.label ?? "", open: () => first && press(need, first.do),
+      key: need.key, why: slot?.state === "held" ? slot.why ?? undefined : need.key.startsWith("look-") ? need.key.split("-")[2] : undefined, who, what: [need.what, slot?.state === "held" && need.key.startsWith("place-") && said?.[slot.slot]].filter(Boolean).join(". "), button: first?.label ?? "", open: () => first && press(need, first.do),
       ...(second && { second: { button: second.label, open: () => press(need, second.do) } }),
     };
   });
@@ -262,6 +273,18 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
       }];
     }),
   ];
+  return { waiting, told, reports, see, refused, allowing, setAllowing };
+}
+
+export function TeamView(props: Props) {
+  const { ws, shown = false, state, nodes, now, onFocus, listening = NOT_LISTENING, onListen, act, busy, wakeHeld, onStartTeam, onSlot, onOpenCopies } = props;
+  const run = state.run ?? null;
+  const facts = useTeamFacts(ws, shown);
+  const name = (id: string) => nodeName(nodes, id);
+  const team = teamOf(state);
+  const leads = orchestrators(state);
+  const placeOf = (id: string) => run?.slots.find((s) => s.chat === id);
+  const { waiting, told, reports, see, refused, allowing, setAllowing } = useTeamWaiting(props);
   const away = (run?.slots ?? []).filter((s) => !s.chat || !team.some((p) => p.id === s.chat));
   const byHand = leads.filter((lead) => !placeOf(lead.id) && takersOf(state, lead.id).length > 0);
   if (!run && !leads.length && onStartTeam) return <NoTeam onStartTeam={onStartTeam} />;
@@ -275,7 +298,7 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
         <ul className="ux-connect-team-rows">
             {onListen && <ListeningRow listening={listening} name={name} onListen={onListen} />}
             {waiting.map((w) => (
-              <li key={w.key} className="ux-connect-team-row">
+              <li key={w.key} className="ux-connect-team-row" data-run-need={w.key} data-run-why={w.why}>
                 <span><b>{w.who}</b><small>{w.what}</small></span>
                 {(w.button || w.second) && <span className="ux-connect-earlier-actions">
                   {w.button && <CBtn size="sm" aria-label={`${w.button}: ${w.who}`} onClick={w.open}>{w.button}</CBtn>}
@@ -294,10 +317,10 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
           {away.map((s) => (
             <li key={s.slot} className="ux-connect-team-row">
               <div>
-                <b>{placeName(run!, s)}</b>
-                <small>{[PART[s.part], s.role, s.byLead && "Asked for by the orchestrator", placeWords(s)].filter(Boolean).join(" · ")}</small>
+                <b>{chatOf(run!, s, nodes, ws)}</b>
+                <small>{[PART[s.part], s.role, s.byLead && "Joined later", placeWords(s)].filter(Boolean).join(" · ")}</small>
               </div>
-              {s.pty && s.state !== "gone" && onSlot && <CBtn size="sm" aria-label={`Open chat: ${placeName(run!, s)}`} onClick={() => onSlot(s)}>Open chat</CBtn>}
+              {s.pty && s.state !== "gone" && onSlot && <CBtn size="sm" aria-label={`Open chat: ${chatOf(run!, s, nodes, ws)}`} onClick={() => onSlot(s)}>Open chat</CBtn>}
             </li>
           ))}
         </ul>
@@ -308,7 +331,7 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
       {run && onOpenCopies && (
         <section className="ux-connect-panel-list" aria-label="Where the work is">
           <h3>Where the work is</h3>
-          <RunCopies ws={ws ?? ""} run={run} name={(s) => (s.chat && nodes.some((n) => n.id === s.chat) ? name(s.chat) : placeName(run, s))} onOpenCopies={onOpenCopies} />
+          <RunCopies ws={ws ?? ""} run={run} name={(s) => chatOf(run, s, nodes, ws)} onOpenCopies={onOpenCopies} />
         </section>
       )}
       {allowing && <ChecksSheet ws={ws ?? ""} onClose={() => setAllowing(false)} />}

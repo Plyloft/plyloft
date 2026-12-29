@@ -466,11 +466,25 @@ describe("in Terminals", () => {
     await waitFor(() => expect(r.sent).toContainEqual({ op: "resumeRun" }));
   });
 
+  it("names a team the person had stopped before they quit, not one stopped just now", async () => {
+    const mounted = (chat: string | null) => mount({ ...room({ run: run({ state: "paused", why: "person", slots: [{ slot: "lead", part: "lead", provider: "Claude", role: "", place: "project", state: chat ? "on" : "gone", why: chat ? null : "closed", pty: null, chat, copyId: null, byLead: false }] }) }), enabled: false, version: 0, nodes: [] });
+    const r = mounted("a");
+    r.tauri.allowUnhandled();
+    await waitFor(() => expect(r.sent).toBeDefined());
+    expect(screen.queryByRole("region", { name: "Your team from last time" })).toBeNull();
+    r.unmount();
+    mounted(null).tauri.allowUnhandled();
+    expect(await screen.findByRole("region", { name: "Your team from last time" })).toBeTruthy();
+  });
+
   it("stops a team, and can pause everything, while another change still runs", async () => {
     const r = mount(room({ nodes: [peer("a", { orchestrator: true })], run: run() }), "enable");
     r.tauri.allowUnhandled();
     await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
     await screen.findByRole("region", { name: "Your team" });
+    // The tasks come first, the map and its buttons on a press.
+    expect(screen.queryByRole("button", { name: "Turn off" })).toBeNull();
+    await r.user.click(screen.getByRole("button", { name: "Show the map" }));
     await r.user.click(screen.getByRole("button", { name: "Turn off" }));
     await r.user.click(screen.getByRole("button", { name: "Clear and turn off" }));
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Clear and turn off" }).disabled).toBe(true);
@@ -529,6 +543,7 @@ describe("in Terminals", () => {
       await waitFor(() => expect(r.sent).toEqual([{ op: "hushWork" }]));
       r.unmount();
       const again = mount(off({ hushed: true }));
+      again.tauri.allowUnhandled();
       await act(async () => { await new Promise((done) => setTimeout(done, 50)); });
       expect(screen.queryByRole("region", { name: "Connect links from last time" })).toBeNull();
       await again.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
@@ -544,6 +559,7 @@ describe("in Terminals", () => {
       [["Claude", "Codex"], /Claude Code and Codex\. In each workspace it asks you to try them/],
     ] as const) {
       const r = mount({ ...room({}), enabled: false, version: 0, nodes: [], asksTrial: [...asksTrial] });
+      r.tauri.allowUnhandled();
       await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
       expect((await screen.findByText("On Windows.")).closest("p")!.textContent).toMatch(words);
       r.unmount();
@@ -553,6 +569,7 @@ describe("in Terminals", () => {
   it("shows it on Windows too, and says above the button what isn’t there", async () => {
     setPlatformForTests("windows");
     const r = mount({ ...room({ team: offer }), enabled: false, version: 0, nodes: [] });
+    r.tauri.allowUnhandled();
     expect(await screen.findByRole("region", { name: "Connect links from last time" })).toBeTruthy();
     await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
     const limits = (await screen.findByText("On Windows.")).closest("p")!;
