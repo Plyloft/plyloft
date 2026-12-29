@@ -26,7 +26,7 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 ## v1.190.0 — Connect on Windows with Codex too, and sessions that stay yours
 
-**State.** Not released yet.
+**State.** Released on 2026-12-29 for Mac and Windows.
 
 **What.**
 - **Codex in Connect on Windows.** A Codex chat gets its Connect tools by itself, whether you installed it with npm or with OpenAI's installer. Codex 0.180.0 asks for no trial.
