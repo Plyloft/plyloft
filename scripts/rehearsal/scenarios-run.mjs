@@ -112,6 +112,27 @@ async function stopTeam(ui) {
   await says(ui, "run-state=paused");
 }
 
+/** Presses what a row of "Waits for you" offers. */
+async function pressNeed(ui, label) {
+  await openConnect(ui);
+  await until(`“${label}”`, 60, () => pressFirst(ui, `button "${label}`).then(() => true, () => false), 500);
+}
+/** The terminals of a team that are open: one for each place, no more. */
+function onePerPlace(ui, began, places) {
+  const live = chatsSince(ui, began).filter((s) => alive(s.pid));
+  ui.say(`${chatsSince(ui, began).length} terminals were started since, ${live.length} are open.`);
+  check(live.length <= places, `${live.length} chats are open for ${places} places`);
+  check(new Set(live.map((s) => s.session)).size === live.length, "one conversation is open twice");
+  return live;
+}
+/** The window loads again, as after a crash of its page. */
+async function reload(ui) {
+  await ui.app.call("app.reload", {});
+  await sleep(3000);
+  await until("the window again", 60, () => ui.app.call("ui.mark", {}, 3000).then(() => true, () => false), 500);
+  await ui.page("Terminals");
+}
+
 const openConnect = async (ui) => {
   await ui.page("Terminals");
   await pressFirst(ui, 'button "Connect');
@@ -408,14 +429,11 @@ export const RUN_SCENARIOS = [
     name: "run-reload",
     about: "The window loads again while the team opens: no place gets a second chat, nobody is told twice, and the team still gets to its end.",
     connect: true,
-    async run({ app, ui }) {
+    async run({ ui }) {
       ui.control("checks-pass", "");
       const began = await startTeam(ui, `${TASK} two`, { reviewer: "None" });
       await until("the second chat to start", 180, () => chatsSince(ui, began).length === 2, 30);
-      await app.call("app.reload", {});
-      await sleep(3000);
-      await until("the window again", 60, () => app.call("ui.mark", {}, 3000).then(() => true, () => false), 500);
-      await ui.page("Terminals");
+      await reload(ui);
       await ui.shot("dopo-il-ricaricamento");
       await sleep(60000);
       await openConnect(ui);
@@ -460,6 +478,123 @@ export const RUN_SCENARIOS = [
       const left = app.leftovers();
       check(left.length === 0, `still running after the quit: ${left.map((p) => p.command).join("; ")}`);
       ui.say(`Quit in ${seconds.toFixed(1)} s in the middle of a check; nothing left.`);
+    },
+  },
+  {
+    name: "run-reload-working",
+    about: "The window loads again while the team works: its line and Stop are there, a chat without a tile is named, and Open again ends its old terminal and opens the same conversation, which goes on with its task.",
+    connect: true,
+    async run({ ui }) {
+      ui.control("checks-pass", "");
+      const began = await startTeam(ui, `${TASK} two`, { reviewer: "None" });
+      await until("the three chats", 180, () => {
+        for (const s of chatsSince(ui, began).slice(1)) ui.control(`hold-work-${s.pid}`, "");
+        return chatsSince(ui, began).length === 3;
+      });
+      const chats = await opened(ui, began, 3);
+      const busy = await until("the task half way", 120, () => named(chats, "worker").find((c) => reported(ui, c.pid, "accepted")));
+      await reload(ui);
+      await openConnect(ui);
+      await until("Stop after the reload", 30, async () => (await rowOf(ui, "run=stop")) || ui.refOf('button "Stop"')).catch(() => check(false, "after the reload the page has no Stop"));
+      await ui.shot("ricaricata-mentre-lavora");
+      const again = Date.now();
+      for (let i = 0; i < 3; i += 1) {
+        await pressNeed(ui, "Open again");
+        await until("a conversation back", 120, () => chatsSince(ui, again).length > i);
+      }
+      const back = chatsSince(ui, again);
+      check(back.every((s) => s.resumed && chats.some((c) => c.session === s.session && c.cwd === s.cwd)), "Open again opened another conversation");
+      await until("the old terminals to end", 20, () => chats.every((c) => !alive(c.pid))).catch(() => check(false, "an old terminal goes on beside the new one"));
+      onePerPlace(ui, began, 3);
+      await until("the team to be ready", 300, () => saysNow(ui, "run-state=ready")).catch(() => {});
+      await ui.shot("riaperte-e-pronta");
+      await says(ui, "run-state=ready", 1);
+      check(calls(ui, "assign").length === 1, "the task was given again");
+      check(ui.commitsOf(busy.cwd, WORK).length === 1, `the task left ${ui.commitsOf(busy.cwd, WORK).length} commits`);
+      noDoubles(ui);
+    },
+  },
+  {
+    name: "run-clear",
+    about: "The person clears one of the team's chats, then Stop and Resume: the team's own conversation comes back in a new terminal, not the one the old tile went on to.",
+    connect: true,
+    async run({ ui }) {
+      const began = await startTeam(ui, `${TASK} two`, { reviewer: "None" });
+      await until("the three chats", 180, () => {
+        for (const s of chatsSince(ui, began).slice(1)) ui.control(`hold-work-${s.pid}`, "");
+        return chatsSince(ui, began).length === 3;
+      });
+      const chats = await opened(ui, began, 3);
+      const busy = await until("the task half way", 120, () => named(chats, "worker").find((c) => reported(ui, c.pid, "accepted")));
+      const idle = named(chats, "worker").find((c) => c !== busy);
+      ui.control(`clear-${idle.pid}`, "");
+      const cleared = await until("the cleared chat", 20, () => ui.log().find((e) => e.event === "cleared" && e.pid === idle.pid));
+      await sleep(5000);
+      await openConnect(ui);
+      await ui.shot("dopo-clear");
+      await stopTeam(ui);
+      const again = Date.now();
+      await pressRun(ui, "resume");
+      const back = await until("the team's conversation", 120, () => chatsSince(ui, again).find((s) => s.session === idle.session)).catch(() => check(false, "the team's own conversation didn't come back"));
+      check(back.resumed && back.pid !== idle.pid && back.cwd === idle.cwd, "it came back elsewhere, or in the cleared terminal");
+      await sleep(8000);
+      await ui.shot("dopo-clear-ripresa");
+      check(chatsSince(ui, again).length === 1, `${chatsSince(ui, again).length} terminals were started`);
+      check(!submittedBy(ui.log(), idle.pid).some((m) => m.at > cleared.at), "Plyloft typed into the cleared conversation");
+      ui.say("The conversation of the place came back once; the cleared one was left alone.");
+    },
+  },
+  {
+    name: "run-slow",
+    about: "A chat takes longer than Plyloft waits for it: it is held, and Try again takes that same terminal once it is there, never a second one.",
+    connect: true,
+    async run({ ui }) {
+      const began = await startTeam(ui, `${TASK} two`, { reviewer: "None" });
+      await until("the first chat", 90, () => chatsSince(ui, began).length > 0);
+      ui.control("next-screen", "unknown");
+      const slow = await until("the slow chat", 120, () => ui.log().find((e) => e.event === "screen" && e.screen === "unknown"));
+      await openConnect(ui);
+      await until("it to be held", 150, () => ui.refOf('button "Try again'), 1000);
+      await ui.shot("chat-lenta-trattenuta");
+      await pressNeed(ui, "Try again");
+      await sleep(6000);
+      const place = () => chatsSince(ui, began).filter((s) => s.cwd === ui.log().find((e) => e.event === "started" && e.pid === slow.pid).cwd);
+      check(place().length === 1, `${place().length} terminals for one place after Try again`);
+      const ready = Date.now();
+      await ui.screen(slow.pid, "prompt");
+      await ui.arrivesOnce(slow.pid, ready, [TAKES_TASKS], { seconds: 90 });
+      check(place().length === 1 && alive(slow.pid), "the slow chat was opened a second time");
+      check(chatsSince(ui, began).length === 3, `${chatsSince(ui, began).length} terminals were started for three places`);
+    },
+  },
+  {
+    name: "cards-stop-at-start",
+    about: "Create and start, then Stop in the moment a card starts: no Builder opens after it, and the card goes back to waiting.",
+    connect: true,
+    async run({ ui }) {
+      const titles = ["First step", "Second step", "Third step"];
+      const { lead, terminal } = await linkTwo(ui);
+      await say(ui, terminal.lead, `${ORCHESTRATES} Use ply_connect peers once.`);
+      await until("the orchestrator's first look", 30, () => ui.log().some((e) => e.event === "connectEnded" && e.pid === lead.pid));
+      await say(ui, terminal.lead, `${PROPOSE} ${titles.join(" | ")}`);
+      await until("the proposal", 30, () => connectAnswers(ui, "propose_cards").length === 1);
+      await openConnect(ui);
+      await pressFirst(ui, 'button "Team');
+      await pressFirst(ui, 'button "Review');
+      await ui.expectText("Create and start");
+      const began = Date.now();
+      await ui.press("Create and start", "button");
+      await until("Stop", 20, () => ui.click("Stop", "button").then(() => true, () => false), 20);
+      const pressed = Date.now();
+      await ui.expectText("Paused: you stopped it");
+      await ui.shot("card-fermate-all-avvio");
+      await sleep(12000);
+      const late = sessionsOf(ui.log(), "claude").filter((e) => e.at >= pressed + 1500);
+      const all = sessionsOf(ui.log(), "claude").filter((e) => e.at >= began);
+      ui.say(`Stop came ${pressed - began} ms after the press; ${all.length} Builders opened in all, ${late.length} well after Stop.`);
+      check(late.length === 0, `${late.length} Builders opened after Stop`);
+      await ui.press("Resume", "button");
+      await until("two Builders at work", 90, () => sessionsOf(ui.log(), "claude").filter((e) => e.at >= began).length === 2).catch(() => check(false, "after Resume the cards don't start"));
     },
   },
 ];

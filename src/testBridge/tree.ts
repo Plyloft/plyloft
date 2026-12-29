@@ -249,6 +249,7 @@ function statesOf(el: Element, role: string): string[] {
   // 1.191.0: the rehearsal finds a team's controls by these, not by words.
   for (const { name, value } of Array.from(el.attributes)) {
     if (/^data-run(-|$)/.test(name)) states.push(`${name.slice(5)}=${value}`);
+    if (name === "data-value" && el.closest("[data-run]")) states.push(`run-value=${value}`);
   }
   if (field.readOnly || aria("readonly") === "true") states.push("readonly");
   if (el.ownerDocument.activeElement === el) states.push("focused");

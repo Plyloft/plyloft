@@ -22,6 +22,7 @@
 //   silent-<pid>, hold-work-<pid>   a chat of a team that doesn't answer when
 //                   it is woken, or stays in the middle of its task, while the
 //                   file is there (pretend-run.mjs)
+//   clear-<pid>     that chat goes on to another conversation, as with /clear
 //   log.jsonl       what happened: one JSON object a line, `event` one of
 //                   started, screen, received, submitted, enterAtQuestion,
 //                   ended (`signal`: what ended it), appServer, notASession,
@@ -224,6 +225,7 @@ function session({ vendor, args, log, read, ms, env, root, self }) {
   // conversation a process is in, which Connect asks for.
   let tools = null;
   let sessionFile = null;
+  const nameIt = () => sessionFile && writeFileSync(sessionFile, JSON.stringify({ pid: self, sessionId: parsed.session, cwd: process.cwd(), startedAt: Date.now() }));
   if (vendor === "claude") {
     const config = env.CLAUDE_CONFIG_DIR ?? "";
     if (!config || !existsSync(config) || !(realpathSync(config) + sep).startsWith(realpathSync(root) + sep)) {
@@ -233,16 +235,21 @@ function session({ vendor, args, log, read, ms, env, root, self }) {
     }
     const folder = conversationFolder(config, process.cwd());
     mkdirSync(folder, { recursive: true });
-    const file = join(folder, `${parsed.session || randomUUID()}.jsonl`);
-    transcript = (entry) => appendFileSync(file, `${JSON.stringify({ sessionId: parsed.session, cwd: process.cwd(), timestamp: new Date().toISOString(), ...entry, uuid: randomUUID() })}\n`);
+    parsed.session ||= randomUUID();
+    transcript = (entry) => appendFileSync(join(folder, `${parsed.session}.jsonl`), `${JSON.stringify({ sessionId: parsed.session, cwd: process.cwd(), timestamp: new Date().toISOString(), ...entry, uuid: randomUUID() })}\n`);
     const server = connectServer(args);
     if (server) {
       mkdirSync(join(config, "sessions"), { recursive: true });
       sessionFile = join(config, "sessions", `${self}.json`);
-      writeFileSync(sessionFile, JSON.stringify({ pid: self, sessionId: parsed.session, cwd: process.cwd(), startedAt: Date.now() }));
+      nameIt();
       tools = openTools(server, { log });
     }
   }
+  const takeOnce = (name) => {
+    const there = existsSync(join(root, "control", name));
+    if (there) rmSync(join(root, "control", name), { force: true });
+    return there;
+  };
   // Taken by one session only: the rename says which.
   try {
     renameSync(join(root, "control", "next-screen"), join(root, "control", `screen-${self}`));
@@ -265,6 +272,14 @@ function session({ vendor, args, log, read, ms, env, root, self }) {
     process.stdout.write(`\x1b[2J\x1b[H${rows.map((r) => (r.includes("\x1b") ? r : r.slice(0, width - 1))).join("\r\n")}`);
   };
   const look = () => {
+    // The person's /clear, as in Claude Code: another conversation in the
+    // same process.
+    if (!playing && takeOnce(`clear-${self}`)) {
+      parsed.session = randomUUID();
+      said.length = answered = 0;
+      nameIt();
+      log("cleared", { session: parsed.session });
+    }
     if (!playing && until && Date.now() >= until && answered < said.length) {
       answered = said.length;
       transcript?.({ type: "assistant", message: { id: `m-${randomUUID()}`, role: "assistant", model: "pretend", content: [{ type: "text", text: `PRETEND claude answer ${answered}.` }], stop_reason: "end_turn", usage: { input_tokens: 3, output_tokens: 4 } } });
