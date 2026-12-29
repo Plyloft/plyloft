@@ -269,6 +269,9 @@ no other start of a run ever has, for work off the lock to compare. One
 thread (`connect-run`) keeps the clock while a run or a line of cards is on.
 `run/cards.rs` is the line of *Create and start*: the ticked cards of one
 proposal, in order, at most 3 at a time and 12 hours in all.
+After a reload the window names a chat that goes on without a tile. `bringBack`
+gives its place back with its tasks held; the window then ends the old
+terminal, and only after that opens the same conversation again.
 A stable Claude Code 2.x or Codex 0.x later than the measured ones can be
 tried; a chat on one is woken only with the consent that names its version.
 

@@ -173,6 +173,8 @@ export interface RunSlot {
   pty: string | null;
   /** The chat in it, as in `nodes`. */
   chat: string | null;
+  /** Set by the window: it goes on in a terminal without a tile. */
+  hidden?: boolean;
 }
 /** The one step the window may claim now. */
 export interface RunTodo {
@@ -368,6 +370,8 @@ export type RunAction =
   /** `opening` with `pty` before the terminal is started, and again now and
    *  then: a claim nobody speaks of for two minutes is given back. */
   | { op: "slotState"; slot: string; state: SlotState; why?: SlotWhy | null; pty?: string | null; copy?: string | null }
+  /** The person's press on a chat without a tile. Its terminal is ended after. */
+  | { op: "bringBack"; slot: string }
   | { op: "checksOk"; task: string; ok: boolean }
   | { op: "pauseRun" | "endRun" | "endCards" }
   /** `more` is added. The sum stays within 40 wakes and 12 hours. */

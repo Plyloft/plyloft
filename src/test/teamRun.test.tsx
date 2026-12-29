@@ -6,14 +6,15 @@ import type { ConnectState, Peer, Provider, RunPart, RunPlace, RunSlot, RunTodo,
 import { listeningOf, renewable } from "../lib/connectListening";
 import { wakeMayFinish, wakesItself, wakingOn } from "../lib/connectWaking";
 import { setPlatformForTests } from "../lib/platform";
-import { copyNameOf, copyWaits, runWaits, seenOf } from "../lib/teamRun";
+import { runNeeds } from "../lib/connectRunView";
+import { copyNameOf, copyWaits, runWaits, seenOf, withHidden } from "../lib/teamRun";
 import { resumeMessage, runMessage } from "../lib/teamRunWords";
 import { registerTileScreen, type TileScreenNow } from "../lib/tileScreen";
 import { useWaking } from "../components/connect/Waking";
 import { useDoctor } from "../store/doctorStore";
 import { resetReopenAllForTests, takeTurn, useReopenAll } from "../store/reopenAll";
 import { resetReopenForTests } from "../store/reopenStore";
-import { resetTeamRunForTests, useTeamRun } from "../store/teamRunStore";
+import { resetTeamRunForTests, useTeamRun, type TeamRunHandle } from "../store/teamRunStore";
 import { ptyIdFor, useTiles, type Tile } from "../store/tileStore";
 import { useWorkspaces } from "../store/workspaceStore";
 import { boardWorkspace } from "./boardFixtures";
@@ -70,6 +71,9 @@ class Room {
       const writes = todo.do === "message" || todo.do === "resume";
       if (writes) this.wakes++;
       s.state = writes ? "messaging" : "opening";
+    } else if (a.op === "bringBack") {
+      if (!s.chat) throw NO;
+      Object.assign(s, { state: "toOpen", why: null, pty: null, chat: null });
     } else if (a.op === "joinRun") {
       if (!["opening", "held"].includes(s.state) || s.chat) throw "This place isn’t waiting for a chat.";
       if (!this.nodes.some((n) => n.pty === a.pty)) throw "This chat isn’t open yet.";
@@ -119,8 +123,9 @@ function start(tile: Tile, over: Partial<Tile> = PROMPT, screen = idle()): strin
 }
 const waiting = () => tiles().filter((t) => !t.ptyId);
 
+let handle: TeamRunHandle | null = null;
 function Host({ state }: { state: ConnectState }) {
-  useTeamRun("a", state, []);
+  handle = useTeamRun("a", state, []);
   return null;
 }
 function mount(extra: Record<string, unknown> = {}) {
@@ -462,6 +467,29 @@ describe("a window loaded again", () => {
     await pass(10_000);
     expect(tiles()).toEqual([]);
     expect(r.tauri.callsOf("pty_kill")).toEqual([]);
+  });
+
+  it("names a chat at work that no tile shows, and opens it again only on a press, after its old terminal ended", async () => {
+    room = new Room([place("w1", "worker", "Claude"), place("w2", "worker", "Claude")]);
+    Object.assign(room.slots[0], { state: "on", pty: "busy-pty", chat: "c", conversation: "conv-1", told: true });
+    Object.assign(room.slots[1], { state: "gone", why: "closed" });
+    const rows = [{ workspaceId: "a", id: "r1", kind: "claude", cwd: "/a", cliSessionId: "conv-1", startedAt: 1, title: "Work", titleSource: "cli", live: false, resumable: true }];
+    let end: () => void = () => {};
+    const r = mount({ pty_kill: () => new Promise<void>((done) => { end = done; }), terminal_resume_check: { kind: "ready" }, terminal_sessions_history_all: () => ({ sessions: rows, unreadable: [] }) });
+    await pass(4000);
+    expect(handle!.hidden).toEqual(["busy-pty"]);
+    const shown = withHidden(room.state(), handle!.hidden);
+    expect(runNeeds(shown.run!).map((n) => [n.slot, n.press.map((p) => p.do)])).toEqual([["w1", ["bring"]]]);
+    await act(async () => void handle!.act({ op: "bringBack", slot: "w1" }));
+    await pass(4000);
+    r.rerender(<Host state={room.state()} />);
+    await pass(4000);
+    expect(r.tauri.callsOf("pty_kill").map((c) => c.args.id)).toEqual(["busy-pty"]);
+    expect(tiles(), "not two of one conversation").toEqual([]);
+    end();
+    await pass(4000);
+    expect(tiles().length).toBe(1);
+    expect(handle!.hidden).toEqual([]);
   });
 });
 

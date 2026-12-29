@@ -187,6 +187,25 @@ impl Room {
         Ok(())
     }
 
+    /// The person's press. The window ends the hidden terminal right after
+    /// this: by then it is nobody's, so its tasks aren't given up with it.
+    pub(in crate::connect) fn bring_back(&mut self, slot: &str) -> Result<()> {
+        let run = self.run.as_mut().ok_or("This team is no longer here.")?;
+        let place = run.at(slot)?;
+        let lead = place.part == Part::Lead;
+        let chat = place.chat.take().ok_or("This place changed meanwhile.")?;
+        (place.state, place.why, place.pty, place.linked) = (SlotState::ToOpen, None, None, false);
+        run.moment.claims.remove(slot);
+        if lead {
+            run.slots.iter_mut().for_each(|s| s.linked = false);
+        }
+        let ours: Vec<String> = run.slots.iter().filter_map(|s| s.conversation.clone()).collect();
+        self.hold_work(&chat);
+        self.remove(&chat);
+        self.release_held(&ours);
+        Ok(())
+    }
+
     /// The person goes on without it. The chat itself stays as it is, out of
     /// the team.
     fn skip_slot(&mut self, slot: &str) -> Result<()> {
