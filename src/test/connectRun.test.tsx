@@ -6,7 +6,7 @@ import { RunPage } from "../components/connect/RunPage";
 import { forgetRunDrafts, RunHere, RunSheet } from "../components/connect/RunSheet";
 import { EndTeamSheet, RunAfterRestart, RunStatus } from "../components/connect/RunStatus";
 import { checkedWords } from "../components/connect/RunCopies";
-import { agreeWords, moreFor, reachWords, runLine, runNeeds, runNews, runNewsShort, sizeOf, SIZES, taskWords, wakesReach, withSize } from "../lib/connectRunView";
+import { agreeWords, moreFor, reachWords, runLine, runNeeds, runNews, runNewsShort, runState, sizeOf, SIZES, taskWords, wakesReach, withSize } from "../lib/connectRunView";
 import type { ConnectState, Item, KeptTask, Peer, RunAfter, RunLook, RunSlot, RunWhy, SlotWhy, TeamRun } from "../lib/connectIpc";
 import { afterWords, RUN_PAUSED, SLOT_WAITS } from "../lib/teamRunWords";
 import { clock } from "../lib/connectListening";
@@ -288,6 +288,20 @@ describe("the first view of a team", () => {
     renderUi(<RunPage ws="w" run={s.run!} now={5} state={s} nodes={[node("lead", "Lead"), node("a", "Search")]} wakeHeld={[{ lead: "lead", to: "a", why: "still", words: STILL }]}
       act={async () => true} onEnd={() => {}} onOpenCopies={() => {}} onFocus={() => {}} onOpen={() => {}} />, { fixtures: { copy_list: [], connect_run_tools: OK } });
     expect(within(screen.getByRole("region", { name: "Waits for you" })).getByText(STILL)).toBeTruthy();
+  });
+  it("doesn't call a task nobody finished done, nor a team that only waits for the person working", () => {
+    const over = [after(), after({ task: "t2" })];
+    const gaveUp: RunLook[] = [{ what: "noAnswer", task: "t1", slot: "a" }, { what: "noAnswer", task: "t2", slot: "a" }];
+    const stuck = [slot("lead", { part: "lead" }), slot("a"), slot("b", { state: "held", why: "unclear" })];
+    const says = (r: TeamRun, asks?: { id: string; chat?: string }[]) => [runLine(r, { asks }).head, runLine(r, { asks }).tone, runState(r, { asks })];
+    expect(says(run({ slots: stuck, after: over, look: gaveUp }))).toEqual(["Waiting for you: 0 of 2 tasks done", "look", "waits"]);
+    expect(says(run({ slots: stuck, after: over, look: gaveUp.slice(1) }))[0]).toBe("Waiting for you: 1 of 2 tasks done");
+    // The chat that plans may still give more, and a task may still be going on.
+    expect(says(run({ slots: stuck, after: over, look: gaveUp }), [{ id: "lead", chat: "working" }])).toEqual(["Working: 0 of 2 tasks done", "work", "working"]);
+    expect(says(run({ slots: stuck, after: [after(), after({ task: "t2", stage: "working" })] }))).toEqual(["Working: 1 of 2 tasks done", "work", "working"]);
+    // A place that goes on by itself, or none: not the person's.
+    expect(says(run({ slots: [stuck[0], slot("b", { state: "held", why: "busy" })], after: over }))[2]).toBe("working");
+    expect(says(run({ after: over, look: gaveUp }))).toEqual(["Working: 0 of 2 tasks done", "work", "working"]);
   });
   it("names the chat that plans when it ends its turn and gives no task, and doesn't call that planning", () => {
     const state = (over: Partial<ConnectState> = {}): ConnectState => ({ enabled: true, paused: false, version: 1, nodes: [], edges: [], items: [], run: run(), ...over });

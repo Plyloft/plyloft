@@ -45,7 +45,7 @@ export type RunTone = "work" | "ok" | "look" | "off";
 export interface RunLine { tone: RunTone; head: string; detail: string }
 
 /** The chats on screen, with what each asks the person, if anything. */
-type Asks = readonly { id: string; attention?: string }[];
+type Asks = readonly { id: string; attention?: string; chat?: string }[];
 interface OnScreen { asks?: Asks; items?: readonly Item[]; before?: ConnectState["before"]; held?: readonly { to: string; why: unknown }[] }
 /** Tasks the planner gave that Plyloft doesn't follow yet: not started, or
  *  not reported. A review or a fix belongs to its task. */
@@ -69,6 +69,17 @@ const planWaits = (run: TeamRun, now: OnScreen) => {
   const { asks = [], held = [] } = now;
   const lead = run.slots.find((s) => s.part === "lead");
   return !tasksIn(run, now) && !!lead && ((lead.state === "held" && !!lead.why && !BY_ITSELF.includes(lead.why)) || asks.some((a) => a.id === lead.chat && !!a.attention) || held.some((h) => h.to === lead.chat && h.why === "still"));
+};
+
+/** Over, and not done: nobody finished it. */
+const UNDONE: readonly RunLook["what"][] = ["noAnswer", "lost", "blocked", "declined"];
+/** No task is in anybody's hand, and a place waits for the person: the
+ *  backend doesn't call that finished, and it isn't work either. */
+const stands = (run: TeamRun, now: OnScreen) => {
+  const lead = run.slots.find((s) => s.part === "lead")?.chat;
+  return run.after.length > 0 && run.after.every((a) => a.stage === "done") && tasksIn(run, now) === run.after.length &&
+    run.slots.some((s) => s.state === "held" && !!s.why && !BY_ITSELF.includes(s.why)) &&
+    !now.asks?.some((a) => a.id === lead && a.chat === "working");
 };
 
 /** What is going on, in one line, and what a person can want to know next. */
@@ -97,11 +108,12 @@ export function runLine(run: TeamRun, now: OnScreen = {}): RunLine {
     return { tone: "work", head: `Opening the chats: ${of - opening.length} of ${of}`, detail };
   }
   if (planWaits(run, now)) return { tone: "look", head: "Waiting for you", detail };
-  const done = run.after.filter((a) => a.stage === "done").length;
+  const done = run.after.filter((a) => a.stage === "done" && !run.look.some((l) => l.task === a.task && UNDONE.includes(l.what))).length;
   const all = tasksIn(run, now);
+  if (stands(run, now)) return { tone: "look", head: `Waiting for you: ${done} of ${n(all, "task")} done`, detail };
   return { tone: "work", head: all ? `Working: ${done} of ${n(all, "task")} done` : "Planning the work", detail };
 }
-export const runState = (run: TeamRun, now: OnScreen = {}) => run.state === "paused" ? "paused" : run.ready ? (run.look.length ? "look" : "ready") : run.slots.some(preparing) ? "opening" : planWaits(run, now) ? "waits" : "working";
+export const runState = (run: TeamRun, now: OnScreen = {}) => run.state === "paused" ? "paused" : run.ready ? (run.look.length ? "look" : "ready") : run.slots.some(preparing) ? "opening" : planWaits(run, now) || stands(run, now) ? "waits" : "working";
 
 /** Where one task is, in a word or two, and its colour: the only place that
  *  decides them. Green says that all the person asked for was done and went
