@@ -247,8 +247,10 @@ class Driver {
     const { slot } = todo;
     // One that took too long before may still be there: it is that chat.
     const before = allTiles().find((t) => t.id === this.tileBy.get(slot));
-    if (before && !before.pendingClose && before.status === "running" && before.ptyId) {
-      told.pty = before.ptyId;
+    // Named before it starts: one that has not started yet is there too.
+    const there = before?.ptyId ?? before?.wantedPty;
+    if (before && !before.pendingClose && before.status === "running" && there) {
+      told.pty = there;
       return (await this.tell(slot, "opening", null, told)) ? before : null;
     }
     /** Right before a terminal: named to the backend, and Stop looked at
