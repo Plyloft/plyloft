@@ -74,28 +74,37 @@ export function runLine(run: TeamRun): RunLine {
 }
 export const runState = (run: TeamRun) => run.state === "paused" ? "paused" : run.ready ? (run.look.length ? "look" : "ready") : run.slots.some(preparing) ? "opening" : "working";
 
-/** Where one task is, in a word or two. Done is never said of what wasn't. */
-export function taskWords(status: Item["status"] | undefined, after: RunAfter | undefined, silent = false): { words: string; tone: RunTone } {
-  if (silent) return { words: "No answer", tone: "look" };
-  if (status === "blocked") return { words: "Blocked", tone: "look" };
-  if (status === "declined") return { words: "Turned down", tone: "look" };
+/** Where one task is, in a word or two, and its colour: the only place that
+ *  decides them. Green says that all the person asked for was done and went
+ *  well. With nothing asked there is nothing to call right: no colour. */
+export function taskWords(run: Pick<TeamRun, "checks" | "slots" | "look">, task: string, status: Item["status"] | undefined, after: RunAfter | undefined, waits = false): { words: string; tone: RunTone } {
+  const looks = run.look.filter((l) => l.task === task).map((l) => l.what);
+  const look = (words: string) => ({ words, tone: "look" as const });
+  if (looks.includes("noAnswer")) return look("No answer");
+  if (looks.includes("lost")) return look("Maybe half done");
+  if (status === "blocked") return look("Blocked");
+  if (status === "declined") return look("Turned down");
   if (status === "cancelled") return { words: "Cancelled", tone: "off" };
-  if (status === "expired") return { words: "No answer", tone: "look" };
+  if (status === "expired") return look("No answer");
+  if (waits || after?.stage === "asksChecks") return look("Waits for you");
+  if (looks.includes("chatEnded")) return look("Its chat ended");
   switch (after?.stage) {
     case "reported": case "checking": return { words: "Being checked", tone: "work" };
-    case "asksChecks": return { words: "Waits for you", tone: "look" };
     case "reviewing": return { words: "Being reviewed", tone: "work" };
     case "fixing": return { words: "Being fixed", tone: "work" };
-    case "done": {
-      if (after.checks === "failed") return { words: "Checks failed", tone: "look" };
-      if (after.review === "changes") return { words: "Review found problems", tone: "look" };
-      const checked = after.checks === "passed", reviewed = after.review === "approve";
-      return checked && reviewed ? { words: "Checked and reviewed", tone: "ok" } : checked ? { words: "Checked, not reviewed", tone: "ok" }
-        : reviewed ? { words: "Reviewed, not checked", tone: "ok" } : { words: "Done, not checked", tone: "ok" };
-    }
   }
-  if (status === "completed") return { words: "Done, not checked", tone: "ok" };
-  return status === "accepted" || status === "received" ? { words: "Working on it", tone: "work" } : { words: "Up next", tone: "off" };
+  if (after?.stage !== "done" && status !== "completed")
+    return status === "accepted" || status === "received" ? { words: "Working on it", tone: "work" } : { words: "Up next", tone: "off" };
+  if (after?.checks === "failed") return look("Checks failed");
+  if (after?.review === "changes") return look("Review found problems");
+  const checked = after?.checks === "passed", reviewed = after?.review === "approve";
+  const noCheck = run.checks && !checked, noReview = !reviewed && run.slots.some((s) => s.part === "reviewer");
+  const words = checked && reviewed ? "Checked and reviewed"
+    : checked ? (noReview ? "Checked, not reviewed" : "Checked")
+    : reviewed ? (noCheck ? "Reviewed, not checked" : "Reviewed")
+    : noReview ? (noCheck ? "Not checked or reviewed" : "Not reviewed") : "Done, not checked";
+  if (looks.includes("noChange")) return look("No changes made");
+  return { words, tone: noCheck || noReview || looks.length ? "look" : checked || reviewed ? "ok" : "off" };
 }
 
 /** Plyloft closed it because its chat never answered: the chat reported nothing. */
