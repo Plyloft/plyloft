@@ -73,8 +73,8 @@ export function runLine(run: TeamRun): RunLine {
 /** A name for a place whose chat isn't on the canvas (yet). */
 export function placeName(run: TeamRun, slot: RunSlot): string {
   if (slot.part !== "worker") return `${slot.provider}, ${PART[slot.part].toLowerCase()}`;
-  const alike = run.slots.filter((s) => s.part === "worker" && s.provider === slot.provider);
-  return alike.length > 1 ? `${slot.provider} ${alike.indexOf(slot) + 1}` : slot.provider;
+  // "Claude 2" would read as another terminal's own name.
+  return `${slot.provider}, worker ${run.slots.filter((s) => s.part === "worker").indexOf(slot) + 1}`;
 }
 export function placeWords(slot: RunSlot): string {
   switch (slot.state) {
@@ -161,6 +161,10 @@ export function runNews(run: TeamRun): string | null {
   if (!run.ready) return null;
   return run.look.length ? `Team finished, with ${n(run.look.length, "thing")} to look at` : "Team ready for you";
 }
+
+/** The same in the few words the Connect button has room for. */
+export const runNewsShort = (run: TeamRun) => !runNews(run) ? ""
+  : run.state === "paused" ? "Team paused" : run.look.length ? `Team: ${run.look.length} to look at` : "Team ready";
 
 /** The versions Resume or Start has to ask about, and can't do anything with. */
 export function trialsToAsk(tools: RunTools | null, providers: readonly Provider[], given: RunTrials = {}) {

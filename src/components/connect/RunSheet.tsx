@@ -1,12 +1,10 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { copyStartPoint } from "../../ipc";
-import { copyBranch } from "../../lib/areaPicker";
 import type { CopyStartPoint } from "../../lib/copies";
 import type { Provider, RunConsent, RunPlace, RunTrials } from "../../lib/connectIpc";
 import { chatsOf, COMPANY, GOAL_BYTES, MAX_CHATS, MAX_WORKERS, n, PROGRAM, trialsToAsk, wakesReach, wakesWords } from "../../lib/connectRunView";
 import { stepWords } from "../../lib/checksConsent";
 import { machineWords } from "../../lib/platform";
-import { useAreasView, useCurrentArea } from "../../store/areaStore";
 import { openProjectSetUp } from "../../store/uiStore";
 import { CBtn, CheckLine, Segmented, Select, Sheet } from "../ux";
 import { ChecksToAllow, notScriptsOf, scriptsOf, useProjectChecks } from "./ChecksToAllow";
@@ -68,15 +66,14 @@ export function RunSheet({ ws, onStart, onClose }: {
     });
   }, [tools]);
 
-  const areas = useAreasView(ws);
-  const target = copyBranch(areas, useCurrentArea(ws)?.id ?? null);
   const [start, setStart] = useState<CopyStartPoint | null | undefined>();
   useEffect(() => {
     let live = true;
     setStart(undefined);
-    copyStartPoint(ws, target).then((s) => live && setStart(s)).catch(() => live && setStart(null));
+    // The project's own branch, as the team's copies are made: not the area on screen.
+    copyStartPoint(ws, null).then((s) => live && setStart(s)).catch(() => live && setStart(null));
     return () => { live = false; };
-  }, [ws, target]);
+  }, [ws]);
   const branch = start?.target?.trim();
   const noCopies = start !== undefined && (!branch || !!start?.gone);
 
@@ -98,7 +95,7 @@ export function RunSheet({ ws, onStart, onClose }: {
   const bytes = new TextEncoder().encode(draft.goal.trim()).length;
   const why = !bytes ? "Write what the team should do."
     : bytes > GOAL_BYTES ? "Shorten what the team should do."
-    : all < 1 ? "Choose at least one chat that does the work."
+    : all < 1 ? "Choose at least one working chat."
     : no.length ? `${no.map((p) => PROGRAM[p]).join(" and ")} can’t join a team now.`
     : ask.some((a) => !trials[a.provider]) ? "Tick the version that hasn’t been proved, or choose the other AI."
     : copies && noCopies ? "Set the project up first, or choose the project folder."
@@ -131,7 +128,7 @@ export function RunSheet({ ws, onStart, onClose }: {
       title="Start a team" asIs
       lede="You say what you want done. One chat splits it into tasks, others do them, and Plyloft opens the chats, passes the work along and stops at your limits."
       onClose={onClose} canDismiss={!busy} initialFocusRef={goal}
-      footNote={<span id={`${field}-why`} role="status">{why || `Opens ${n(chats, "chat")}. Stop is always there.`}</span>}
+      footNote={<span className="ux-connect-run-why" id={`${field}-why`} role="status">{why || `Opens ${n(chats, "chat")}. Stop is always there.`}</span>}
       actions={<>
         <CBtn disabled={busy} onClick={onClose}>Cancel</CBtn>
         <CBtn tone="strong" disabled={busy || !!why} aria-describedby={`${field}-why`} onClick={() => void go()}>{busy ? "Starting…" : "Start team"}</CBtn>
@@ -149,11 +146,11 @@ export function RunSheet({ ws, onStart, onClose }: {
         <Line label="Orchestrator" hint="It splits the goal into tasks and reads the reports. It works in the project folder.">
           <Segmented<Provider> label="Orchestrator" value={draft.lead} onChange={(lead) => change({ lead })} options={providerOptions} />
         </Line>
-        <Line label="Chats that do the work">
+        <Line label="Working chats">
           <span className="ux-connect-run-counts">
             {([["claude", "Claude"], ["codex", "Codex"]] as const).map(([key, p]) => (
               <label key={key}>{p}
-                <Select aria-label={`${p} chats that do the work`} value={String(workers[key])} disabled={busy || !usable(p)}
+                <Select aria-label={`Working ${p} chats`} value={String(workers[key])} disabled={busy || !usable(p)}
                   options={counts(0, MAX_WORKERS - (all - workers[key]))}
                   onChange={(v) => change({ workers: { ...workers, [key]: Number(v) } })} />
               </label>
@@ -169,7 +166,7 @@ export function RunSheet({ ws, onStart, onClose }: {
         </Line>
         <Line label="Where they work" hint={copies
           ? noCopies ? (start?.gone ?? "This project has no branch to start a copy from yet.")
-            : `Each copy starts from ${branch ?? "the branch your cards start from"}, without changes you haven’t committed. The chats don’t see each other’s work until you merge it.`
+            : `Each copy starts from ${branch ? `${branch}, the project’s target branch` : "the project’s target branch"}, without changes you haven’t committed. The chats don’t see each other’s work until you merge it.`
           : "They all change the files you have open now, on the branch you are on, and can overwrite each other’s work and yours. Plyloft doesn’t check or review the work there."}>
           <Segmented<RunPlace> label="Where they work" value={draft.place} onChange={(place) => change({ place })}
             options={[{ value: "copies", label: "A copy of the project each" }, { value: "project", label: "The project folder" }]} />
@@ -209,7 +206,7 @@ export function RunSheet({ ws, onStart, onClose }: {
           </div>
         </details>
         <p className="ux-connect-panel-hint">
-          Claude and Codex still ask you for permissions, folder trust and sign-ins, and a chat waits until you answer. Keep Plyloft open and the computer awake. Nothing is merged, pushed or published.
+          Claude and Codex still ask you for permissions, folder trust and sign-ins, and a chat waits until you answer. Keep Plyloft’s window open and the computer awake: with it closed no new chat opens. Plyloft merges, pushes and publishes nothing.
         </p>
         {error && <p role="alert">{error}</p>}
       </div>

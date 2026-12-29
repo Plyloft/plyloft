@@ -24,6 +24,8 @@ export type TeamActions = {
   /** Opens the chat of a place, also one that isn't in Connect yet. */
   onSlot?: (slot: RunSlot) => void;
   onOpenCopies?: () => void;
+  /** Why the copy or chat of a place didn’t open, in the words it came with. */
+  said?: Readonly<Record<string, string>>;
 };
 type Props = TeamActions & {
   ws?: string;
@@ -171,7 +173,7 @@ function NoTeam({ onStartTeam }: { onStartTeam: () => void }) {
   );
 }
 
-export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen, onReview, listening = NOT_LISTENING, onListen, act, busy, wakeHeld, runAct, onStartTeam, onSlot, onOpenCopies }: Props) {
+export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen, onReview, listening = NOT_LISTENING, onListen, act, busy, wakeHeld, runAct, onStartTeam, onSlot, onOpenCopies, said }: Props) {
   const run = state.run ?? null;
   const [allowing, setAllowing] = useState(false);
   const [refused, setRefused] = useState("");
@@ -203,7 +205,7 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
       ? (slot?.pty ? [{ do: "open" as const, label: "Open chat" }] : []) : p.do === "open" && !slot?.pty && !slot?.chat ? [] : [p]);
     const [first, second] = presses;
     return {
-      key: need.key, who, what: need.what, button: first?.label ?? "", open: () => first && press(need, first.do),
+      key: need.key, who, what: [need.what, slot?.state === "held" && need.key.startsWith("place-") && said?.[slot.slot]].filter(Boolean).join(". "), button: first?.label ?? "", open: () => first && press(need, first.do),
       ...(second && { second: { button: second.label, open: () => press(need, second.do) } }),
     };
   });

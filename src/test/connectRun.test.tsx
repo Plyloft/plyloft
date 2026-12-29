@@ -4,7 +4,7 @@ import { ConnectPanel } from "../components/connect/Panel";
 import { forgetRunDrafts, RunSheet } from "../components/connect/RunSheet";
 import { EndTeamSheet, RunAfterRestart, RunStatus } from "../components/connect/RunStatus";
 import { checkedWords } from "../components/connect/RunCopies";
-import { moreFor, runLine, runNeeds, runNews, wakesReach } from "../lib/connectRunView";
+import { moreFor, runLine, runNeeds, runNews, runNewsShort, wakesReach } from "../lib/connectRunView";
 import type { ConnectState, Item, Peer, RunAfter, RunSlot, RunWhy, SlotWhy, TeamRun } from "../lib/connectIpc";
 import { afterWords, RUN_PAUSED, SLOT_WAITS } from "../lib/teamRunWords";
 import { clock } from "../lib/connectListening";
@@ -167,6 +167,8 @@ describe("what waits for the person", () => {
     expect(rows(paused("usageLimit"))).toEqual(["Team paused: a chat reached its usage limit"]);
     expect(JSON.stringify(connectRows("w", [], peers, 5, new Set(), [], [], undefined, run({ ready: true })))).not.toContain("search box");
     expect(runNews(paused("quit"))).toBeNull();
+    expect([run(), paused("person"), paused("time"), run({ ready: true }), run({ ready: true, look: [{ what: "blocked", task: "t1", slot: "a" }] })].map(runNewsShort))
+      .toEqual(["", "", "Team paused", "Team ready", "Team: 1 to look at"]);
   });
 });
 
@@ -179,7 +181,7 @@ describe("the Team tab of a run", () => {
       enabled: true, paused: false, version: 1, nodes: r ? [peer("lead", { orchestrator: true }), peer("a")] : [peer("a")], items, run: r,
       edges: r ? [{ id: "e", from: "lead", to: "a", both: true, topic: "Team", paused: false, delegate: null, tasksTo: "a" }] : [], ...extra,
     };
-    const p = { act: vi.fn(async () => true), runAct: vi.fn(async () => null), onStartTeam: vi.fn(), onSlot: vi.fn(), onOpenCopies: vi.fn(), onFocus: vi.fn() };
+    const p = { act: vi.fn(async () => true), runAct: vi.fn(async () => null), said: { b: "The disk is full." }, onStartTeam: vi.fn(), onSlot: vi.fn(), onOpenCopies: vi.fn(), onFocus: vi.fn() };
     const ui = renderUi(<ConnectPanel ws="w" shown state={state} nodes={[node("lead", "Lead"), node("a", "Search")]} selected={null} selectedEdge={null} draft={null}
       busy onSelect={vi.fn()} onEdge={vi.fn()} onDraft={vi.fn()} {...p} />, {
       fixtures: { connect_team_facts: { chats: {}, tasks: {} }, copy_list: [copy()], checks_consent_view: consentView({ needsOk: true }) },
@@ -212,11 +214,12 @@ describe("the Team tab of a run", () => {
   });
   it("tries a place again from the right step, or goes without it", async () => {
     const { p, user } = await show(run({ slots: [slot("lead", { part: "lead" }), slot("a", { state: "held", why: "noAnswer" }), slot("b", { state: "held", why: "disk", chat: null, pty: null })] }));
+    expect(screen.getByText("Not enough disk space for another copy. The disk is full.")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Try again: Search" }));
     expect(p.runAct).toHaveBeenLastCalledWith({ op: "slotState", slot: "a", state: "toMessage" });
-    await user.click(screen.getByRole("button", { name: "Try again: Claude 2" }));
+    await user.click(screen.getByRole("button", { name: "Try again: Claude, worker 2" }));
     expect(p.runAct).toHaveBeenLastCalledWith({ op: "slotState", slot: "b", state: "toOpen" });
-    await user.click(screen.getByRole("button", { name: "Go without it: Claude 2" }));
+    await user.click(screen.getByRole("button", { name: "Go without it: Claude, worker 2" }));
     expect(p.runAct).toHaveBeenLastCalledWith({ op: "slotState", slot: "b", state: "gone", why: "skipped" });
   });
   it("lists each copy with its branch, files, checks and where to act", async () => {
@@ -250,12 +253,12 @@ describe("the sheet", () => {
   it("starts from the goal alone, typed with the keyboard, and says all it allows", async () => {
     const r = show();
     r.tauri.allowUnhandled();
-    await screen.findByText(/Each copy starts from main/);
+    await screen.findByText(/Each copy starts from main, the project’s target branch/);
     expect(start().disabled).toBe(true);
     expect(screen.getByText("Write what the team should do.")).toBeTruthy();
     await typing();
     await r.user.keyboard("  Add a search box  ");
-    for (const words of [/don’t see each other’s work until you merge it/, /without asking you again/, /OpenAI receives them/, /Nothing is merged, pushed or published/, /still ask you for permissions, folder trust and sign-ins/])
+    for (const words of [/don’t see each other’s work until you merge it/, /without asking you again/, /OpenAI receives them/, /Plyloft merges, pushes and publishes nothing/, /still ask you for permissions, folder trust and sign-ins/, /Keep Plyloft’s window open/])
       expect(screen.getByText(words)).toBeTruthy();
     expect(screen.getByText(/Opening the chats uses 4 wakes/).textContent).toContain("A task uses 2 wakes with its review, up to 6 with fixes.");
     await r.user.click(start());

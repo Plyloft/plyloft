@@ -23,9 +23,9 @@ import { useTitledTeam } from "../../store/connectTitles";
 import { wakingOn } from "../../lib/connectWaking";
 import { WINDOWS_BY_HAND, WINDOWS_NO_NOTICES, windowsTrial } from "../../lib/connectWindows";
 import { reported, unreadReports, useConnectReports } from "../../store/connectReports";
-import { useTeamRun } from "../../store/teamRunStore";
+import { useTeamRun, type TeamRunHandle } from "../../store/teamRunStore";
 import type { RunAction, RunConsent, RunSlot, TeamRun } from "../../lib/connectIpc";
-import { afterOf, runNeeds, runNews, runReports } from "../../lib/connectRunView";
+import { afterOf, runNeeds, runNews, runNewsShort, runReports } from "../../lib/connectRunView";
 import { taskOpen } from "../../lib/connectTeam";
 import { EndTeamSheet, RunAfterRestart, RunStatus } from "./RunStatus";
 import { RunSheet } from "./RunSheet";
@@ -121,7 +121,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
       }
     }
   };
-  const { act: sendRun } = useTeamRun(ws, state, tiles);
+  const { act: sendRun, said }: TeamRunHandle & { said?: Readonly<Record<string, string>> } = useTeamRun(ws, state, tiles);
   /** Null, or why not. None of these waits for another action. */
   const runAct = async (action: RunAction): Promise<string | null> => {
     setError("");
@@ -625,7 +625,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
   const summary = [
     recover.length ? "Account switch failed" : "",
     attention ? `${attention} for you` : "",
-    enabled && news ? news : "",
+    enabled && run ? runNewsShort(run) : "",
     enabled && needs.some((x) => !x.inTerminal && !x.key.startsWith("look-")) ? "Team needs you" : "",
     enabled && terminals.size ? `${terminals.size} in terminal` : "",
     enabled && proposals.length ? `${proposals.length} ${proposals.length === 1 ? "proposal" : "proposals"}` : "",
@@ -912,6 +912,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
                 runAct={runAct}
                 onStartTeam={() => setStarting(true)}
                 onSlot={onSlot}
+                said={said}
                 onOpenCopies={onOpenCopies}
               />
             </div>

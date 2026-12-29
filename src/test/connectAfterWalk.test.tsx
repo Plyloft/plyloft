@@ -167,17 +167,18 @@ describe("in Terminals", () => {
   it("takes the permission to wake back while another action runs", async () => {
     const waking = { a: { left: 1, of: 3, until: Date.now() + 1e6, stopped: null } };
     const edges = [{ id: "e", from: "a", to: "d", both: true, paused: false, topic: "Work", tasksTo: "d", delegate: null }];
-    const r = mount(room({ nodes: [peer("a", "Claude", { orchestrator: true }), peer("d", "Codex")], edges, waking }), ["pause"]);
+    const r = mount(room({ nodes: [peer("a", "Claude", { orchestrator: true }), peer("d", "Codex")], edges, waking }), ["enable"]);
     await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
     await r.pass();
     await r.user.click(screen.getByRole("button", { name: /^Team/ }));
-    await r.user.click(screen.getByRole("button", { name: "Pause all" }));
-    await r.user.click(screen.getByRole("button", { name: "Confirm pause" }));
-    expect(r.sent[r.sent.length - 1].op).toBe("pause");
+    await r.user.click(screen.getByRole("button", { name: "Turn off" }));
+    await r.user.click(screen.getByRole("button", { name: "Clear and turn off" }));
+    expect(r.sent[r.sent.length - 1].op).toBe("enable");
     await r.user.click(screen.getByRole("button", { name: /^Stop waking/ }));
     expect(r.sent[r.sent.length - 1]).toEqual({ op: "stopWaking", id: "a" });
-    // The first one still runs, and still holds the rest.
-    expect(screen.getByRole("button", { name: "Pause all" })).toHaveProperty("disabled", true);
+    // The first one still runs and holds the rest, but never what takes something back.
+    expect(screen.getByRole("button", { name: "Pause all" })).toHaveProperty("disabled", false);
+    expect(screen.getByRole("button", { name: "Clear and turn off" })).toHaveProperty("disabled", true);
   });
 });
 

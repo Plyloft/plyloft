@@ -1348,7 +1348,7 @@ export function ConnectPanel(props: Props) {
             <TeamView ws={props.ws} shown={props.shown} state={state} nodes={nodes} now={props.now ?? Date.now()}
               onFocus={props.onFocus} onOpen={openExchange} onReview={props.onReview} listening={props.listening} onListen={props.onListen}
               act={props.act} busy={props.busy} wakeHeld={props.wakeHeld} runAct={props.runAct}
-              onStartTeam={props.onStartTeam} onSlot={props.onSlot} onOpenCopies={props.onOpenCopies} />
+              onStartTeam={props.onStartTeam} onSlot={props.onSlot} said={props.said} onOpenCopies={props.onOpenCopies} />
           ) : view === "links" ? (
             <>
               {nodes.length < 2 && (

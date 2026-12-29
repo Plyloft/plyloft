@@ -2318,7 +2318,8 @@ follow the project you're in, not your first card's.
   chats do it, up to five, and who reviews it, by default the other AI. The
   AI that reviews receives the changes of each task.
   **Where they work** is a copy of the project for each chat, on a branch of
-  its own. A copy starts without the changes you haven’t committed, and the
+  its own. A copy starts from the project’s target branch, whatever area you
+  are in, without the changes you haven’t committed, and the
   chats don’t see each other’s work until you merge it. In **The project
   folder** they all change the files you have open, can overwrite each other
   and you, and nothing is checked or reviewed.
@@ -2342,7 +2343,8 @@ follow the project you're in, not your first card's.
   **Stop** pauses the team at once and keeps its tasks. A chat in the middle
   of a turn finishes it, which still uses your plan. **Resume team** goes on,
   with one wake for each chat; with nothing left it offers more first.
-  Keep Plyloft open and the computer awake.
+  Keep Plyloft’s window open and the computer awake: with it closed no new
+  chat opens.
 - **When the team is over** the line says **Ready for you**, or **Finished,
   with 2 things to look at** when something was blocked, failed or wasn’t
   checked or reviewed. Neither says that the goal is reached: read what the

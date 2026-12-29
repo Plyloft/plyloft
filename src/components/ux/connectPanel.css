@@ -874,7 +874,7 @@ section.ux-connect-team {
 }
 .ux-connect-team-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 6.5rem;
+  grid-template-columns: minmax(0, 1fr) 7.25rem;
   align-items: start;
   gap: var(--space-sm);
   padding-block: var(--space-sm);

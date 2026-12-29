@@ -400,6 +400,10 @@
 .ux-connect-intro-other {
   margin-top: var(--space-xl);
 }
+/* A sentence, not a path: the kit writes a foot's note in the code font. */
+.ux-sheet-note > .ux-connect-run-why {
+  font-family: var(--font-ui);
+}
 /* The sheet: names on the left, choices on the right, one under the other
    where there is no room. */
 .ux-connect-run-form {
