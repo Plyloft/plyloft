@@ -92,7 +92,7 @@ class Driver {
     if (!this.running) this.latest = null;
   }
 
-  /** The person's press: the same conversation, in a tile again. */
+  /** In a tile again: at the person's press, or before its first message. */
   private async bringBack(slot: string): Promise<ConnectState> {
     const pty = this.latest?.run?.slots.find((s) => s.slot === slot)?.pty;
     this.ending.add(slot);
@@ -184,8 +184,13 @@ class Driver {
         this.hide([...this.hidden, pty]);
         continue;
       }
+      // One that had joined leaves the team first: its end would read as
+      // closed by the person, and the orchestrator's pauses the team.
+      if (chat) {
+        await this.bringBack(slot).catch(() => this.hide([...this.hidden, pty]));
+        continue;
+      }
       await ptyKill(pty).catch(() => {});
-      // One that had joined reads as closed by the person until this.
       await this.tell(slot, "toOpen", null, { copy: copyId });
     }
   }

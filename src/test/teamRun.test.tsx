@@ -437,14 +437,23 @@ describe("a message that stays in the box", () => {
 });
 
 describe("a window loaded again", () => {
-  it.each<[string, Partial<Place>]>([
-    ["a chat that was opening", { state: "opening", pty: "old-pty" }],
-    ["a chat that hadn't got its message", { state: "toMessage", pty: "old-pty", chat: "c" }],
-  ])("ends the terminal nobody can see before its place is opened again, once: %s", async (_, over) => {
-    room = new Room([place("w1", "worker", "Claude")]);
+  it.each<[string, "lead" | "worker", Partial<Place>]>([
+    ["a chat that was opening", "worker", { state: "opening", pty: "old-pty" }],
+    ["a chat that hadn't got its message", "worker", { state: "toMessage", pty: "old-pty", chat: "c" }],
+    ["the orchestrator before its message", "lead", { state: "toMessage", pty: "old-pty", chat: "c" }],
+  ])("ends the terminal nobody can see before its place is opened again, once: %s", async (_, part, over) => {
+    room = new Room([place("w1", part, "Claude")]);
     Object.assign(room.slots[0], over);
-    const r = mount({ pty_kill: () => { Object.assign(room.slots[0], { chat: null, ...(over.chat ? { state: "gone", why: "closed" } : {}) }); } });
+    // The end of a chat still in the team reads as closed by the person, and
+    // the orchestrator's pauses the team.
+    const closed: string[] = [];
+    const r = mount({ pty_kill: () => {
+      if (!room.slots[0].chat) return;
+      closed.push("w1");
+      Object.assign(room.slots[0], { chat: null, state: "gone", why: "closed" });
+    } });
     await pass(6000);
+    expect(closed).toEqual([]);
     expect(r.tauri.callsOf("pty_kill").map((c) => c.args.id)).toEqual(["old-pty"]);
     expect(tiles().length).toBe(1);
     const all = r.tauri.calls.map((c) => (c.cmd === "connect_control" ? (c.args.action as { op: string }).op : c.cmd));
