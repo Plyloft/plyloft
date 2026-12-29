@@ -314,7 +314,9 @@ class Driver {
     }
     const again = () => resumeConversation({
       workspaceId: this.ws, cwd: row.cwd, kind: row.kind, cliSessionId,
-      title: row.title ?? null, titleSource: row.titleSource ?? null, account: resumeAccountOf(row),
+      // The planner's title speaks of the goal. Any other's comes from Plyloft's
+      // message, much the same for each: only the person's own name is kept.
+      ...(todo.part === "lead" || row.titleSource === "user" ? { title: row.title ?? null, titleSource: row.titleSource ?? null } : { title: null, titleSource: null }), account: resumeAccountOf(row),
     }, useDoctor.getState().env, { show: false, start: name });
     let out = await again();
     // The one that has it open may be the program Plyloft just ended there.

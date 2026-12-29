@@ -1,3 +1,4 @@
+import { plyloftsTitle } from "../lib/teamRunWords";
 import { terminalResumeCheck, type ShellEnvInfo, type TileTitle } from "../ipc";
 import {
   FOLDER_GONE,
@@ -104,7 +105,8 @@ export async function resumeConversation(
   }
   const opts = {
     args: resumeArgs(t.kind, t.cliSessionId, t.cwd),
-    label: t.title ?? undefined,
+    // Its tile takes the next plain name instead ("claude 2"), as when it was new.
+    label: t.titleSource !== "user" && plyloftsTitle(t.title) ? undefined : t.title ?? undefined,
     // A name the member gave stays theirs; any other follows the CLI (P2).
     labelSource: t.titleSource === "user" ? ("user" as const) : ("auto" as const),
     cliSessionId: t.cliSessionId,

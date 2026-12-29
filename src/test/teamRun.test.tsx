@@ -543,6 +543,13 @@ describe("Resume", () => {
     expect(text).not.toContain(GOAL);
   });
 
+  it.each([["Claude’s own title", "cli", "claude 1"], ["the person’s name", "user", "Work"]])("a chat that does the work comes back with %s only if it tells it apart", async (_, titleSource, label) => {
+    back();
+    mount({ terminal_sessions_history_all: () => ({ sessions: [{ ...rows[0], titleSource }], unreadable: [] }), terminal_resume_check: { kind: "ready" } });
+    await pass(3000);
+    expect(tiles().map((t) => t.label)).toEqual([label]);
+  });
+
   it("uses a tile that already runs it, and opens none", async () => {
     back();
     const own = useTiles.getState().addClaudeTile("a", "/copies/c", { cliSessionId: "conv-1" });

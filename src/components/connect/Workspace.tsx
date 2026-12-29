@@ -670,7 +670,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
       <Icon name="blockedBy" />
       Connect{count > 0 && !attention ? ` (${count})` : enabled && state.paused ? " · Paused" : ""}
       {summary.length > 0 && (
-        <span className="ux-connect-summary" title={summary.join(" · ")}>
+        <span className="ux-connect-summary" data-calm={(summary.length === 1 && !!run?.ready && !run.look.length && summary[0] === runNewsShort(run)) || undefined} title={summary.join(" · ")}>
           {summary.slice(0, 2).join(" · ")}
           {summary.length > 2 && <>
             <span className="ux-connect-summary-more"> …</span>

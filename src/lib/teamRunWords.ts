@@ -48,6 +48,13 @@ export const runMessage = (part: RunPart, goal: string) =>
 /** The message of a chat opened again. It never repeats the goal. */
 export const resumeMessage = (part: RunPart) => (part === "lead" ? LEAD_AGAIN : WORKER_AGAIN);
 
+/** A saved title that is only the start of a message Plyloft wrote: the same
+ *  for every chat of a team, so it names none of them. */
+export const plyloftsTitle = (title: string | null | undefined) => {
+  const start = title?.trim().replace(/\s+/g, " ").slice(0, 40) ?? "";
+  return start.length === 40 && [LEAD, WORKER, AGAIN].some((m) => m.startsWith(start));
+};
+
 export const RUN_PAUSED: Record<RunWhy, string> = {
   person: "Paused by you",
   time: "Paused: the time is over",

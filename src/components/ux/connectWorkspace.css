@@ -652,3 +652,7 @@
 .ux-connect-run-go > .ux-connect-run-why {
   color: var(--muted);
 }
+/* Good news asks for nothing. */
+.ux-connect-summary[data-calm] {
+  color: var(--muted);
+}
