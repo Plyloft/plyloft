@@ -1039,3 +1039,35 @@ fn a_new_conversation_hears_the_goal_never_the_words_of_resume() {
     }
     assert_eq!(said, ["open", "message"]);
 }
+
+#[test]
+fn every_team_the_limits_allow_is_there_after_a_quit() {
+    let dir = TempDir::new().unwrap();
+    let first = hub(&dir);
+    let n = within(&first, |r| {
+        start(r, |v| {
+            v["workers"] = json!({"claude": 5, "codex": 0});
+            v["reviewer"] = json!("Claude");
+            v["limits"] = json!({"extra": 6, "wakes": 40, "hours": 1, "rounds": 1});
+        });
+        go(r);
+        let lead = of(r, Part::Lead);
+        let ask = |n: usize| json!((0..n).map(|n| json!({"provider": "Claude", "role": format!("{n}")})).collect::<Vec<_>>());
+        r.open_chats(&lead, &ask(5)).unwrap();
+        r.expire(now());
+        go(r);
+        assert!(r.open_chats(&lead, &ask(1)).is_err(), "twelve are open");
+        let place = slot(r, Part::Worker);
+        r.forget_chat(place.pty.as_deref().unwrap());
+        r.open_chats(&lead, &ask(1)).unwrap();
+        r.expire(now());
+        go(r);
+        assert!(say(r, &place.slot, SlotState::ToOpen, None, None).is_err(), "never a thirteenth");
+        assert_eq!(run(r).places(), MAX_CHATS);
+        r.changed();
+        run(r).slots.len()
+    });
+    first.shutdown();
+    let second = hub(&dir);
+    assert!(within(&second, |r| r.run.is_some()), "{n} places: the whole team is gone");
+}

@@ -189,8 +189,7 @@ impl Room {
     }
 
     fn more_chats(&self, run: &Run) -> usize {
-        let here = run.slots.iter().filter(|s| !s.closed).count();
-        usize::from(run.limits.extra.saturating_sub(run.used.extra)).min(MAX_CHATS.saturating_sub(here))
+        usize::from(run.limits.extra.saturating_sub(run.used.extra)).min(MAX_CHATS.saturating_sub(run.places()))
     }
 
     /// The orchestrator asks, and gets only what the person allowed. The role

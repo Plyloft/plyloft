@@ -134,7 +134,11 @@ impl Room {
         if pty.is_some() && run.slots.iter().any(|s| s.slot != slot && s.pty == pty) {
             return Err(NO.into());
         }
+        let full = run.places() >= MAX_CHATS;
         let place = run.at(slot)?;
+        if full && place.closed && state == SlotState::ToOpen {
+            return Err(format!("A team has up to {MAX_CHATS} chats. Go without another one first."));
+        }
         let was = place.state;
         let refund = was == SlotState::Messaging && match state {
             SlotState::ToMessage => true,

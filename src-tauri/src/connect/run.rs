@@ -426,6 +426,11 @@ impl Run {
     fn lead(&self) -> Option<&str> {
         self.slots.iter().find(|s| s.part == Part::Lead)?.chat.as_deref()
     }
+    /// The places in use. The orchestrator's is never left out: Resume opens
+    /// it again.
+    fn places(&self) -> usize {
+        self.slots.iter().filter(|s| !s.closed || s.part == Part::Lead).count()
+    }
     fn at(&mut self, slot: &str) -> Result<&mut Slot> {
         self.slots.iter_mut().find(|s| s.slot == slot).ok_or_else(|| "This place is no longer in the team.".into())
     }

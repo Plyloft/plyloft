@@ -14,6 +14,9 @@ const VERSION: u64 = 1;
 const MAX_BYTES: usize = 256 * 1024;
 const MAX_WORKSPACES: usize = 50;
 const MAX_AGE: i64 = 30 * 24 * HOUR;
+/// Closed ones too. A place opened again is the same place, and the extra
+/// ones are counted for good, so a team never has more.
+const MAX_PLACES: usize = 2 + MAX_WORKERS as usize + MAX_EXTRA as usize;
 /// More than the wakes allow.
 const MAX_AFTER: usize = 100;
 
@@ -68,7 +71,8 @@ impl Run {
         let l = &self.limits;
         clean(&self.goal, 4000).is_ok_and(|g| g == self.goal)
             && Uuid::parse_str(&self.id).is_ok()
-            && (1..=MAX_CHATS).contains(&self.slots.len())
+            && (1..=MAX_PLACES).contains(&self.slots.len())
+            && self.places() <= MAX_CHATS
             && self.slots.iter().enumerate().all(|(i, s)| {
                 s.sane() && (s.part == Part::Lead) == (i == 0) && !self.slots[..i].iter().any(|o| o.slot == s.slot)
             })
