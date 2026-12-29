@@ -392,7 +392,7 @@ export const RUN_SCENARIOS = [
   },
   {
     name: "run-reopen",
-    about: "After a restart the person puts the team off, reopens the sessions by hand and then presses Resume: no conversation stands in two terminals, and the task is done once.",
+    about: "After a restart the person puts the team off, reopens the sessions by hand and then presses Resume, and Try again for each: no conversation stands in two terminals, and the task is done once.",
     connect: true,
     async run({ app, ui }) {
       ui.control("checks-pass", "");
@@ -416,6 +416,18 @@ export const RUN_SCENARIOS = [
       await openConnect(ui);
       await ui.shot("squadra-con-chat-riaperte-a-mano");
       await pressRun(ui, "resume");
+      // Reopened by hand they are outside Connect: only the person's press
+      // closes each and opens its conversation again.
+      const byHand = chatsSince(ui, again);
+      const pressed = Date.now();
+      await until("the page to name them", 150, () => ui.refOf('button "Try again'), 1000);
+      await ui.shot("aperte-senza-connect");
+      check(chatsSince(ui, pressed).length === 0 && byHand.every((s) => alive(s.pid)), "a chat was closed or opened before the person pressed Try again");
+      for (let i = 0; i < 3; i += 1) {
+        await pressNeed(ui, "Try again");
+        await until("a conversation back with Connect", 60, () => chatsSince(ui, pressed).length > i);
+      }
+      await until("the ones opened by hand to end", 20, () => byHand.every((s) => !alive(s.pid))).catch(() => check(false, "a chat opened by hand goes on beside the new one"));
       await until("the team to be ready", 240, () => saysNow(ui, "run-state=ready")).catch(() => {});
       await ui.shot("ripresa-dopo-riapertura-a-mano");
       const since = chatsSince(ui, again);
@@ -616,7 +628,14 @@ export const RUN_SCENARIOS = [
       const slow = await until("the slow chat", 120, () => ui.log().find((e) => e.event === "screen" && e.screen === "blank"));
       await openConnect(ui);
       // Its 90 s count only while the window is seen, and run slower behind others.
-      await until("it to be held", 360, () => ui.refOf('button "Try again'), 1000);
+      await until("it to be held", 200, () => ui.refOf('button "Try again'), 1000).catch(async () => {
+        await ui.shot("chat-lenta-pagina");
+        await pressRun(ui, "map");
+        await sleep(1500);
+        await ui.shot("chat-lenta-mappa");
+        const rows = (await ui.tree()).split("\n").filter((l) => /Waits for its turn|Opening|Getting Plyloft|working\. Plyloft|can.t tell|didn.t open|No task|At its prompt|Working|Starting/.test(l)).map((l) => l.trim());
+        check(false, `the page never says that a chat hasn't drawn anything for ${Math.round((Date.now() - slow.at) / 1000)} s; the map says: ${rows.join(" | ")}`);
+      });
       ui.say(`Held ${Math.round((Date.now() - slow.at) / 1000)} s after it started.`);
       await ui.shot("chat-lenta-trattenuta");
       await pressNeed(ui, "Try again");
