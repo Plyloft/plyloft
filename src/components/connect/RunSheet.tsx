@@ -32,7 +32,7 @@ function Line({ label, hint, help, children }: { label: string; hint?: ReactNode
     <div className="ux-connect-run-field">
       <span>
         {label}
-        {help && <button type="button" className="ux-connect-run-help" aria-expanded={open} aria-label={`About: ${label}`} onClick={() => setOpen(!open)}>?</button>}
+        {help && <CBtn tone="quiet" size="sm" className="ux-connect-run-help" aria-expanded={open} aria-label={`About: ${label}`} onClick={() => setOpen(!open)}>?</CBtn>}
       </span>
       <div>
         {children}
@@ -160,7 +160,7 @@ export function RunSheet({ ws, onStart, onClose }: {
         </div>
         <p className="ux-connect-run-sentence">
           {teamSentence(consent, branch)}{" "}
-          {!open && <button type="button" className="ux-connect-run-change" data-run="change" aria-expanded={false} onClick={() => setOpen(true)}>Change the team</button>}
+          {!open && <CBtn tone="quiet" size="sm" className="ux-connect-run-change" data-run="change" aria-expanded={false} onClick={() => setOpen(true)}>Change the team</CBtn>}
         </p>
         {open && (
           <div className="ux-connect-run-form ux-connect-run-more" role="group" aria-label="Change the team">
@@ -180,12 +180,9 @@ export function RunSheet({ ws, onStart, onClose }: {
             </Line>
             <Line label="Reviews it" hint={!copies && "Only when each chat has its own copy."}
               help="Reads the changes of each finished task. What it finds goes back to be fixed.">
-              <span className="ux-segmented" role="group" aria-label="Reviews it" data-run="reviewer">
-                {(["Claude", "Codex", "None"] as const).map((v) => (
-                  <button key={v} type="button" data-run-value={v} aria-pressed={(reviewer ?? "None") === v} disabled={v !== "None" && (!copies || !usable(v))}
-                    className={(reviewer ?? "None") === v ? "ux-segment ux-segment--active" : "ux-segment"}
-                    onClick={() => change({ reviewer: v === "None" ? null : v })}>{v === "None" ? "Nobody" : v}</button>
-                ))}
+              <span data-run="reviewer">
+                <Segmented label="Reviews it" value={reviewer ?? "None"} onChange={(v) => change({ reviewer: v === "None" ? null : v })}
+                  options={[...providerOptions.map((o) => ({ ...o, disabled: o.disabled || !copies })), { value: "None" as const, label: "Nobody" }]} />
               </span>
             </Line>
             <Line label="Where" hint={!copies && "They can overwrite each other’s changes and yours. Nothing is checked or reviewed."}

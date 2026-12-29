@@ -5,7 +5,6 @@
     "src/components/MachineCpu.tsx",
     "src/components/MachineLoad.tsx",
     "src/components/CardChecksLine.tsx",
-    "src/components/connect/CardRunRow.tsx",
     "src/components/connect/Graph.tsx",
     "src/components/connect/Orchestrator.tsx",
     "src/components/connect/Panel.tsx",

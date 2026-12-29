@@ -9,20 +9,47 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
-## Unreleased — Codex on Windows: no 30-second wait before a message is sent
+## v1.191.0 — A team from one goal, and proposed cards that start in order
+
+**State.** Not released. Walks still to be run: see **Verification**.
 
 **What.**
+- **Start a team, in Connect.** You write what you want done. Plyloft opens a team of Claude and Codex chats, links them and passes the work along, within limits you choose once.
+- **Every report is looked at first.** In a team that works in copies, a finished task has to be in a commit, then your allowed checks run and the reviewer reads the changes. What fails goes back to be fixed, up to the rounds you chose.
+- **Create and start.** Cards proposed by an orchestrator can start in order, a few at a time, with **Stop** and **Resume**.
+- **After a restart.** A team and a line of cards are paused, and one press goes on with what was left.
+- **Newer versions of Claude and Codex.** One that hasn't been proved with this Plyloft can be tried in a team, with a tick.
 - **Messages to Codex on Windows.** Now and then a message Plyloft typed sat in Codex's box for up to 30 seconds before it was sent. It now goes as soon as Codex has read it.
 
 ### In detail
 
 **What.**
-- **Which messages.** The ones Plyloft types into a Codex chat on Windows: Connect's wakes and messages, a card's messages to its Builder, and Compare's **Send**. There the Enter goes by itself, once Codex has drawn the text and has been quiet for half a second. When Codex's last drawing came a moment before Plyloft heard that its text was written, Plyloft took it for an old one and waited for its 30-second limit.
-- **What counts now.** A drawing from while the text was being written counts too, but only when Codex's box shows all of the text. Anything else drawn in that moment, or only the first words, still means Codex is reading. The other checks are the same: no Enter when something is asked, when somebody typed there, or when the box changed.
+- **One consent.** The sheet asks for the goal, the chats and who reviews, where they work, whether checks run, and the limits: wakes (each starts a chat's turn and uses your plan), hours, fix rounds and how many chats the orchestrator may ask for later. In all, also after adding: 12 chats, 40 wakes, 12 hours.
+- **What Plyloft does.** It opens and links the chats one at a time, and types only its own fixed messages and your goal, only into an empty prompt. It answers no question of Claude or Codex: folder trust, sign-ins and permissions stay yours. A chat that waits for you is named, and holds only itself; Codex chats that share a folder open one after the other.
+- **When it stops.** At **Stop**, at any limit, after three tasks in a row blocked or declined, at a usage limit, at **Pause all**, when the orchestrator's chat goes, and at quit. A turn already going finishes. **Resume team** goes on, with one wake for each chat; with nothing left it offers more first. A chat that doesn't answer is woken once more, then its task is given up and the orchestrator is told.
+- **After a report.** Every result is about one commit: if the folder moves meanwhile it counts for nothing and costs no round. Checks run in the one line of all checks. "Checks passed" is said only when a check ran. Check files that the task changed wait for your OK, again whenever their content changes. In a shared folder nothing is asked, checked or reviewed. **Stop** ends a running check and takes a waiting one out of the line.
+- **When it is over.** The line says **Ready for you**, or **Finished, with 2 things to look at**. Neither says that the goal is reached. **Where the work is** lists each copy with its branch, files, checks and review. A team merges, pushes and publishes nothing.
+- **Create and start.** The cards you tick start in order, one to three at a time, for up to 12 hours, each from the branch your cards go to. With a tick, each starts only after you merged the one before. When a Builder finishes, Plyloft presses **Finish and check** once. Nothing is shipped.
+- **Versions.** Any later stable Claude Code 2 or Codex 0 can be tried, for that team only. **Also newer versions** covers one that updates itself meanwhile. A version tried is never taken for a proved one.
+- **Reports nobody read.** In a team they now survive a restart. **Pause all** also works when something in Connect changed a moment before; it was refused.
+- **After the window is loaded again.** A chat of the team that goes on without its terminal in view is named in **Team**, and **Open again** brings the same conversation back with its tasks. That ends the turn it is in.
+- **A file that can't be read.** If the team or the line of cards of last time can't be read, Plyloft says so once, in one line, and says where a damaged file is kept.
+- **Codex on Windows: which messages.** The ones Plyloft types there: Connect's, a card's messages to its Builder, and Compare's **Send**. A last drawing that came a moment before Plyloft heard its text was written was taken for an old one. It now counts, but only when Codex's box shows all of the text. The other checks are the same: no Enter when something is asked, when somebody typed there, or when the box changed.
 
-**Known limits.** When Codex's last drawing came before that answer and its box can't be read, or doesn't show the text in a form Plyloft knows, the wait is still up to 30 seconds, as before.
+**Known limits.**
+- Plyloft's window has to stay open and the computer awake: with it closed no new chat opens.
+- The chats don't see each other's work in their copies until you merge it.
+- A script that an allowed check calls isn't compared with the project's own. A Claude check (such as `/ppvp`) isn't run for a team, and is named as not run. Checks that write files into the folder run twice the first time, and end as "not run" if Plyloft can't see that the chat is at its prompt.
+- **Create and start**: when the line stops during a fix round, Plyloft may forget that round. The card no longer says it is going on, and isn't checked by itself. The Builder's work stays: press **Finish and check** when it is done.
+- After a restart, the note to the orchestrator may lack the last output or findings of a check or review.
+- A program that Claude itself starts from its Bash tool can put a question of its own in the Inbox. Your answer goes only to that program; it allows nothing else.
+- Codex on Windows: when its last drawing came before Plyloft's text was confirmed and its box can't be read, or doesn't show the text in a form Plyloft knows, the wait is still up to 30 seconds.
 
-**Verification.** Automated checks with a simulated clock, for each of the three: failing first, then passing. Not walked yet in Windows with a real Codex.
+**Verification.** Automated checks, focused on this work, on a Mac: Connect's rules with a pretend clock and pretend chats, the window's part and the screens. The Codex wait: failing first, then passing, for Connect, the Builder and Compare. The rest is still to be run, and to be filled in here:
+- [ ] TO FILL IN: the full gate.
+- [ ] TO FILL IN: the rehearsal in the app with pretend chats (a team of four; cards that start by themselves).
+- [ ] TO FILL IN: the walk on a Mac with the real Claude Code and Codex, with their versions.
+- [ ] TO FILL IN: the build, the checks and the walk in Windows 11, and the wait before a message to a real Codex there.
 
 ## v1.190.0 — Connect on Windows with Codex too, and sessions that stay yours
 

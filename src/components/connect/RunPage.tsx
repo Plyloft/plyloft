@@ -68,10 +68,10 @@ export function RunPage(props: Omit<TeamProps, "act" | "ws"> & {
                 const copy = over && copies.find((c) => c.id === slot?.copyId);
                 return (
                   <li key={id}>
-                    <button type="button" className="ux-connect-page-row" title={text} disabled={!node} onClick={() => node && onFocus([node.id])}>
+                    <CBtn tone="quiet" className="ux-connect-page-row" title={text} disabled={!node} onClick={() => node && onFocus([node.id])}>
                       <span><b>{firstLine(text)}</b><small>{[node?.name ?? (slot && placeName(run, slot)), copy && copy.changed.count > 0 && copyChangedWords(copy.changed).split(":")[0]].filter(Boolean).join(" · ")}</small></span>
                       <span className="ux-connect-page-state"><i className="ux-connect-run-dot" data-tone={tone} aria-hidden />{words}</span>
-                    </button>
+                    </CBtn>
                   </li>
                 );
               })}

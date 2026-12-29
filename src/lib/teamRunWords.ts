@@ -72,6 +72,7 @@ export const SLOT_WAITS: Record<SlotWhy, string> = {
   text: "Something is typed in its box. Send it or clear it",
   sentence: "Plyloft’s sentence is in its box. Send it or clear it",
   busy: "It is working. Plyloft writes to it when it’s free",
+  unclear: "Plyloft can’t tell whether its box is free",
   failed: "It didn’t open",
   noAnswer: "It didn’t answer",
   closed: "You closed this chat",

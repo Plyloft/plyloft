@@ -435,6 +435,11 @@ pub(crate) enum Action {
         task: String,
         ok: bool,
     },
+    /// A chat that goes on without a tile, since the window was loaded again:
+    /// its place opens the same conversation, with its tasks.
+    BringBack {
+        slot: String,
+    },
     PauseRun,
     ResumeRun {
         #[serde(default)]
@@ -1013,6 +1018,7 @@ impl Room {
             Action::JoinRun { slot, pty, copy } => self.join_run(&slot, &pty, copy)?,
             Action::SlotState { slot, state, why, pty, copy } => self.set_slot(&slot, state, why, pty, copy)?,
             Action::ChecksOk { task, ok } => self.set_checks_ok(&task, ok)?,
+            Action::BringBack { slot } => self.bring_back(&slot)?,
             Action::PauseRun => self.pause_run("person"),
             Action::ResumeRun { more, trials } => self.resume_run(more, trials)?,
             Action::EndRun => self.end_run(),

@@ -326,6 +326,7 @@ impl Action {
                 | Action::JoinRun { .. }
                 | Action::SlotState { .. }
                 | Action::ChecksOk { .. }
+                | Action::BringBack { .. }
                 | Action::PauseRun
                 | Action::ResumeRun { .. }
                 | Action::EndRun

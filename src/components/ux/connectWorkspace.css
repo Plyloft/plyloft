@@ -503,7 +503,7 @@
   align-items: center;
   gap: var(--space-sm);
   margin: 0 0 var(--space-xs);
-  font-size: var(--text-xl);
+  font-size: var(--type-heading);
 }
 .ux-connect-page-head .ux-connect-run-dot,
 .ux-connect-page-state .ux-connect-run-dot {
@@ -532,7 +532,10 @@
 .ux-connect-team-page li + li {
   border-top: 1px solid var(--border);
 }
-.ux-connect-page-row {
+.ux-connect-team-page .ux-connect-page-row {
+  height: auto;
+  white-space: normal;
+  border-radius: 0;
   display: flex;
   align-items: center;
   gap: var(--space-sm);
@@ -545,10 +548,7 @@
   font: inherit;
   text-align: start;
 }
-button.ux-connect-page-row:enabled {
-  cursor: pointer;
-}
-button.ux-connect-page-row:enabled:hover {
+.ux-connect-team-page button.ux-connect-page-row:enabled:hover {
   background: var(--hover);
 }
 .ux-connect-page-row > span:first-child {
@@ -593,28 +593,21 @@ button.ux-connect-page-row:enabled:hover {
   line-height: 1.55;
 }
 .ux-connect-run-change {
+  height: auto;
   padding: 0;
-  border: 0;
-  background: none;
   color: inherit;
-  font: inherit;
   text-decoration: underline;
   text-underline-offset: 3px;
-  cursor: pointer;
 }
 .ux-connect-run-help {
-  width: 18px;
-  height: 18px;
-  margin-inline-start: var(--space-sm);
+  width: 20px;
+  height: 20px;
+  min-width: 0;
+  margin-inline-start: var(--space-xs);
   padding: 0;
-  border: 1px solid var(--border);
+  justify-content: center;
   border-radius: 50%;
-  background: none;
   color: var(--muted);
-  font: inherit;
-  font-size: var(--text-xs);
-  line-height: 1;
-  cursor: pointer;
 }
 .ux-connect-run-question {
   display: grid;
