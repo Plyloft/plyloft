@@ -1,0 +1,51 @@
+# plyloft compare screen v1
+# vendor: codex
+# cli: Codex 0.180.0
+# platform: macos
+# source: real capture, Mac walk 2026-12-29, a Codex started while the window was closed (116x43): it never learned the terminal's colours and draws its box between two rules; while Codex reviews an approval itself
+# verdict: working
+# cells: plain
+# ----
+ 
+  >_ OpenAI Codex (v0.180.0)
+     ~/plyloft-walk-connect/.plyloft-worktrees/copy-640f8994
+ 
+ 
+› In this folder create the file codex.txt with the single line: hello. Then commit it with git, message: Add       
+  codex.txt. If the commit needs a permission, ask me for it. Nothing else.                                         
+ 
+ 
+• I’ll create codex.txt and commit only that file.
+    ▸ 2 tool calls · Running git add -- codex.txt && git commit -m 'Add codex.txt' -- codex.txt                     
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+• Reviewing approval request (8s • esc to interrupt)
+  └ /bin/zsh -lc "git add -- codex.txt && git commit -m 'Add codex.txt' -- codex.txt"
+ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT-6.3 Astra low · ~/plyloft-walk-connect/.plyloft-worktrees/copy-640f8994 · In this folder create the file
+  codex.txt with the single li…
+  ← for agents · ? for shortcuts

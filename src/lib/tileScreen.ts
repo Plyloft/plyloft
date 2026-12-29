@@ -15,6 +15,7 @@ import {
   promptBoxMatcherFor,
   promptInputEmpty,
   settledTail,
+  withoutCodexRules,
   turnDoneAboveComposer,
   type InputCell,
 } from "./attention.ts";
@@ -719,7 +720,7 @@ function codexJustAsked(rows: readonly string[], above: number): boolean {
  * real X3 screen), and "esc to interrupt" nowhere.
  */
 export function codexBoxProof(screen: readonly string[]): BoxProof {
-  const rows = settledTail(screen, screen.length);
+  const rows = withoutCodexRules(settledTail(screen, screen.length));
   let box = -1;
   for (let i = rows.length - 1; i >= Math.max(0, rows.length - 1 - CODEX_FOOTER_MAX); i--) {
     if (rows[i].startsWith("›")) {

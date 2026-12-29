@@ -295,9 +295,6 @@ fn is_moving_glyph(c: char) -> bool {
 /// cut with `…`. `attention.ts::codexMenuAboveComposer`, the same.
 fn codex_menu_above(rows: &[String], at: usize) -> bool {
     const KEYS: &str = "↑↓chooseenterselect";
-    // The box's own top rule, where Codex never learned the terminal's colours.
-    let ruled = at > 1 && rows[at - 1].trim_end().chars().count() >= 8 && rows[at - 1].trim_end().chars().all(|c| c == '─');
-    let at = if ruled { at - 1 } else { at };
     let above: String = rows[at.saturating_sub(6)..at].join("\n").chars().filter(|c| !is_moving_glyph(*c)).collect();
     let Some(start) = above.rfind("↑↓") else { return false };
     if above[..start].chars().next_back().is_some_and(|c| !c.is_whitespace()) {
@@ -310,6 +307,21 @@ fn codex_menu_above(rows: &[String], at: usize) -> bool {
     // The whole line with other words after it is one left in the transcript.
     let after = line.strip_prefix("↑↓chooseenterselectescdismisstypetocontinue");
     line.starts_with(KEYS) && after.is_none_or(str::is_empty)
+}
+
+/// Codex that never learned the terminal's colours draws its box between two
+/// rules: blank, as the edges of its shaded band are.
+/// `attention.ts::withoutCodexRules`, the same.
+fn without_codex_rules(rows: &[String]) -> Vec<String> {
+    let rule = |row: &String| row.trim_end().chars().count() >= 8 && row.trim_end().chars().all(|c| c == '─');
+    let mut rows = rows.to_vec();
+    let Some(at) = rows.iter().rposition(|row| row.starts_with('›')) else { return rows };
+    let under = rows[at + 1..].iter().position(|row| !row.is_empty() && !row.starts_with(char::is_whitespace)).map(|n| at + 1 + n);
+    if let Some(under) = under.filter(|under| at > 0 && rule(&rows[at - 1]) && rule(&rows[*under])) {
+        rows[at - 1].clear();
+        rows[under].clear();
+    }
+    rows
 }
 
 /// Codex's box: the last `›` row and what is under it.
@@ -351,7 +363,7 @@ fn codex_waits(rows: &[String]) -> Option<Waiting> {
 fn waits(vendor: &str, rows: &[String], windows: bool) -> Option<Waiting> {
     match vendor {
         "claude" => claude_waits(settled(rows), windows),
-        "codex" => codex_waits(settled(rows)),
+        "codex" => codex_waits(&without_codex_rules(settled(rows))),
         _ => None,
     }
 }
@@ -417,7 +429,10 @@ pub(crate) fn holds_text(vendor: &str, rows: &[String], windows: bool) -> bool {
     let rows = settled(rows);
     match vendor {
         "claude" => claude_holds(rows, windows),
-        "codex" => codex_box(rows).is_some_and(|(at, _)| !rows[at].trim_start_matches('›').trim().is_empty()),
+        "codex" => {
+            let rows = &without_codex_rules(rows);
+            codex_box(rows).is_some_and(|(at, _)| !rows[at].trim_start_matches('›').trim().is_empty())
+        }
         _ => false,
     }
 }
@@ -444,15 +459,22 @@ mod tests {
         out
     }
 
-    /// Codex that never learned the terminal's colours draws its box between two rules.
+    /// Its idle and working screens, and the menu above it, are among the recorded ones.
     #[test]
-    fn a_menu_above_a_box_between_two_rules_is_seen() {
+    fn a_codex_box_between_two_rules_holds_what_is_typed_there() {
         let rule = "─".repeat(116);
-        let screen = ["  Your 2026 Codex Recap", "", "› Watch now", "  Don't ask again for 2026", "",
-            "  ↑↓ choose · enter select · esc dismiss · type to continue", "", &rule, "› Ask Codex to do anything", &rule, "  GPT-6.3 Astra low · ~/p",
-            "  ← for agents · ? for shortcuts"].map(str::to_string);
-        assert!(codex_menu_above(&screen, 8));
-        assert!(!takes_text("codex", &screen, false) && !holds_text("codex", &screen, false));
+        let screen = |text: &str| {
+            ["─ Worked for 3s • 11:22", "", &rule, &format!("› {text}"), "  and a second row", &rule, "  GPT-6.3 Astra low · ~/p", "  ? for shortcuts"].map(str::to_string)
+        };
+        let words = screen("my own words");
+        assert!(takes_text("codex", &words, false) && holds_text("codex", &words, false));
+        assert_eq!(box_text("codex", &words, false).as_deref(), Some("my own words"));
+        assert!(!takes_text("codex", &screen("!ls"), false));
+        assert!(!takes_text("codex", &screen("1. Trust and continue"), false));
+        // One rule alone proves no box.
+        let mut open = words.to_vec();
+        open.remove(2);
+        assert!(!takes_text("codex", &open, false) && !holds_text("codex", &open, false));
     }
 
     /// Every recorded screen of both CLIs, Mac and Windows: an idle one takes

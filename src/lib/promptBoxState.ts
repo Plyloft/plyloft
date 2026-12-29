@@ -22,6 +22,7 @@ import {
   codexOverlayOpen,
   decisionMatcherFor,
   settledTail,
+  withoutCodexRules,
 } from "./attention.ts";
 import { boxProof, claudeFooterBusy, claudePickerOpen, claudeQuietBox, codexPickerOpen } from "./tileScreen.ts";
 
@@ -97,7 +98,7 @@ function withoutGlyphs(rows: readonly string[]): string[] {
 export function promptBoxState(vendor: string, screen: readonly string[]): PromptBoxState {
   if (vendor !== "claude" && vendor !== "codex") return "unknown";
   const drawn = settledTail(vendor === "codex" ? withoutGlyphs(screen) : screen, screen.length);
-  const rows = vendor === "claude" ? withoutStatusRows(drawn) : drawn;
+  const rows = vendor === "claude" ? withoutStatusRows(drawn) : withoutCodexRules(drawn);
   if (rows.length === 0) return "unknown";
   const tail = settledTail(rows, 20).join("\n");
   if (asks(vendor, rows, tail)) return "asking";

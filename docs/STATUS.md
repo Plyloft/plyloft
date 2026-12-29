@@ -44,7 +44,6 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - Plyloft has to stay open and the computer awake. Its window can be covered, minimised or closed.
 - A chat that shows work in the background, such as a development server, counts as working. Plyloft doesn't wake it or give its task up until that ends: open the chat if the team seems to wait for it.
 - A chat of a team that is already at work before its first message, for example because you wrote to it, isn't named under **Waits for you**: only the map shows it as working. It gets its message once it is free.
-- A Codex that starts while the window is out of sight can draw its box between two lines, a form Plyloft doesn't write to yet. The team names that chat, and its first message waits.
 - A late report is taken until Plyloft closes, not after.
 - A task that comes back late while its chat already has another isn't checked: both are in the same folder.
 - The chats don't see each other's work in their copies until you merge it.

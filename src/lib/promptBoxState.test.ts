@@ -44,6 +44,19 @@ assert.equal(boxHoldsText("codex", ["─ Worked for 3s • 11:22", "", "› ·",
 
 // Codex on Windows: the Enter goes only once the pasted text is seen in the box.
 const codexBox = (...input: string[]) => ["─ Worked for 3s • 11:22", "", ...input, "", "  gpt-6 high · ~/repo", "  ? for shortcuts"];
+// Codex that never learned the terminal's colours draws the box between two rules.
+const ruledBox = (...input: string[]) => {
+  const rule = "─".repeat(116);
+  return ["─ Worked for 3s • 11:22", "", rule, ...input, rule, "  gpt-6 high · ~/repo", "  ? for shortcuts"];
+};
+// Something typed there is the person's, and one rule alone proves no box.
+assert.equal(promptBoxState("codex", ruledBox("› my own words")), "free");
+assert.equal(boxHoldsText("codex", ruledBox("› my own words")), true);
+assert.equal(boxHoldsText("codex", ruledBox("› Ask Codex to do anything")), false);
+assert.equal(promptBoxState("codex", ruledBox("› !ls")), "unknown");
+assert.equal(promptBoxState("codex", ruledBox("› 1. Trust and continue", "  2. Back")), "asking");
+assert.equal(promptBoxState("codex", ruledBox("›").filter((_, i) => i !== 2)), "unknown");
+assert.equal(promptBoxState("codex", ruledBox("›").filter((_, i) => i !== 4)), "free");
 for (const [text, input, may] of [
   ["Checks passed", ["›"], false],
   ["Checks passed", ["› Ask Codex to do anything"], false],
@@ -55,6 +68,7 @@ for (const [text, input, may] of [
   ["line one\nline two", ["› [Pasted Content 3210 chars]"], true],
 ] as Array<[string, string[], boolean]>) {
   assert.equal(mayEnterAfterPaste(codexBox(...input), text), may, `${text} in ${input[0]}`);
+  assert.equal(mayEnterAfterPaste(ruledBox(...input), text), may, `${text} in ${input[0]}, between two rules`);
 }
 
 // All of the text, not only its first words: Codex may still be reading the rest.
@@ -75,6 +89,7 @@ for (const [text, input, whole] of [
   ["", ["›"], false],
 ] as Array<[string, string[], boolean]>) {
   assert.equal(boxShowsWholePaste(codexBox(...input), text), whole, `${text} in ${input.join("/")}`);
+  assert.equal(boxShowsWholePaste(ruledBox(...input), text), whole, `${text} in ${input.join("/")}, between two rules`);
 }
 for (const q of questions) assert.equal(boxShowsWholePaste(q.rows, "Checks passed"), false, q.name);
 

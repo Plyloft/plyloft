@@ -416,6 +416,18 @@ const CODEX_NOT_AT_COMPOSER =
 const CODEX_MOVING = /[\u2800-\u28ff·.•*+˙]/g;
 
 const CODEX_BOX_RULE = /^─{8,}\s*$/;
+/** Codex that never learned the terminal's colours, as one started in a window
+ *  nobody sees, draws its box between two rules and not on a shaded band
+ *  (0.180.0, `codex-ruled-*.txt`). With both blank, as the band's edges are,
+ *  it reads as any other. `typed_box.rs::without_codex_rules`, the same. */
+export function withoutCodexRules(rows: readonly string[]): readonly string[] {
+  let at = rows.length - 1;
+  while (at >= 0 && !rows[at].startsWith("›")) at--;
+  if (at < 1 || !CODEX_BOX_RULE.test(rows[at - 1])) return rows;
+  const under = rows.findIndex((r, i) => i > at && r.trim() !== "" && !/^\s/.test(r));
+  if (under < 0 || !CODEX_BOX_RULE.test(rows[under])) return rows;
+  return rows.map((r, i) => (i === at - 1 || i === under ? "" : r));
+}
 // Codex 0.179 draws its optional Recap picker *above* a normal-looking
 // composer. Its controls can wrap. Match only a footer immediately above
 // the last composer, never a choice or a title from the transcript alone.
@@ -605,7 +617,7 @@ export function codexComposerHoldsPastedText(tailText: string, message: string):
   if (!tailText) return false;
   const msg = compactText(message);
   if (msg.length < 24) return false;
-  const rows = settledTail(tailText.split("\n"), CODEX_PASTED_TEXT_ROWS);
+  const rows = withoutCodexRules(settledTail(tailText.split("\n"), CODEX_PASTED_TEXT_ROWS));
   let chevron = -1;
   for (let i = rows.length - 1; i >= 0; i--) {
     if (CODEX_COMPOSER_LINE.test(rows[i])) {
