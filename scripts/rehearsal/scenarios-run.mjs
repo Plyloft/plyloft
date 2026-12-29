@@ -498,6 +498,41 @@ export const RUN_SCENARIOS = [
     },
   },
   {
+    name: "run-printing",
+    about: "Every chat draws its screen again all the time, seven times a second, as a clock in a status line does: each message still goes in, once. Then one prints without a pause: whatever Plyloft can't write is written once it is quiet, and never twice.",
+    connect: true,
+    async run({ ui }) {
+      ui.control("checks-pass", "");
+      ui.control("print-ms", 150);
+      const began = await startTeam(ui, `${TASK} one\n${TASK} two`, { reviewer: "None" });
+      const chats = await opened(ui, began, 3).catch((e) => check(false, `with chats that keep printing, ${e.message}`));
+      ui.say(`Printing every 150 ms: first messages ${chats.map((c) => Math.round((toldOf(ui, c.pid)[0].at - c.at) / 1000)).join(", ")} s after each start.`);
+      const given = await until("the tasks given", 60, () => calls(ui, "assign").at(-1));
+      const workers = named(chats, "worker");
+      const first = await until("the first wake", 120, () => workers.find((c) => wakesOf(ui, c.pid).length)).catch(() => check(false, "a chat that prints every 150 ms was never woken"));
+      ui.say(`Printing every 150 ms: woken ${Math.round((wakesOf(ui, first.pid)[0].at - given.at) / 1000)} s after its task.`);
+      const [lead] = named(chats, "lead");
+      await until("both tasks done", 180, () => workers.every((c) => reported(ui, c.pid, "completed"))).catch((e) => check(false, `with chats that keep printing, ${e.message}`));
+      if (!wakesOf(ui, lead.pid).length) {
+        ui.control("print-ms", 5);
+        const flood = Date.now();
+        await sleep(90_000);
+        const went = wakesOf(ui, lead.pid).length;
+        ui.say(`Printing without a pause for 90 s: ${went ? `woken after ${Math.round((wakesOf(ui, lead.pid)[0].at - flood) / 1000)} s` : "not woken"}.`);
+        await openConnect(ui);
+        await ui.shot("stampa-senza-pausa");
+        ui.say(`The page says: ${(await rowOf(ui, "run-state=")) ?? "nothing"}.`);
+      }
+      ui.forget("print-ms");
+      const quiet = Date.now();
+      await until("the wake once it is quiet", 90, () => wakesOf(ui, lead.pid).length).catch(() => check(false, "the chat that printed without a pause was never woken, even once quiet"));
+      ui.say(`Quiet again: the wake was there ${Math.max(0, Math.round((wakesOf(ui, lead.pid)[0].at - quiet) / 1000))} s later.`);
+      noDoubles(ui);
+      await until("the team to be ready", 240, () => saysNow(ui, "run-state=ready")).catch(() => {});
+      await says(ui, "run-state=ready", 1);
+    },
+  },
+  {
     name: "run-silent",
     about: "A chat that is woken and doesn't answer: Plyloft wakes it once more after three minutes, then says that the task got no answer.",
     connect: true,

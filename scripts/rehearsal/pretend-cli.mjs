@@ -17,6 +17,8 @@
 //   codex-ms        how long `codex app-server` takes to answer (300)
 //   draw-ms         how long after reading keys the box shows them (0): until
 //                   then it draws the screen as it was, as a status line does
+//   print-ms        draws its screen again this often (0: only when it changes),
+//                   as a clock or a spinner in a status line does
 //   next-screen     the screen of the next session to start, that one alone
 //   version-claude  another version for Claude than the one below
 //   silent-<pid>, hold-work-<pid>   a chat of a team that doesn't answer when
@@ -321,6 +323,11 @@ function session({ vendor, args, log, read, ms, env, root, self }) {
   if (parsed.prompt) submit(parsed.prompt);
   look();
   setInterval(look, 60);
+  let printed = 0;
+  setInterval(() => {
+    const every = ms("print-ms", 0);
+    if (every && Date.now() - printed >= every) { printed = Date.now(); draw(); }
+  }, 5);
   process.stdout.on("resize", draw);
   let ending = false;
   // A hangup is not the last word: what was typed right before it may still be
