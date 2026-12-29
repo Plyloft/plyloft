@@ -109,7 +109,7 @@ async function main() {
 
   const root = process.env.PLY_REHEARSAL_ROOT;
   if (WINDOWS && !root) fail("PLY_REHEARSAL_ROOT isn't set: the folder of its own for this run");
-  const paths = WINDOWS ? windowsLayout(root, process.env) : layout(join(homedir(), "Library", "Application Support"));
+  const paths = WINDOWS ? windowsLayout(root) : layout(join(homedir(), "Library", "Application Support"));
   const release = await oneAtATime(options.wait);
   const started = new Date();
   const stamp = started.toISOString().replace(/[:T]/g, "-").slice(0, 19);

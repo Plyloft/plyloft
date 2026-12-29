@@ -5,7 +5,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createPublicKey, verify } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, win32 } from "node:path";
 import test from "node:test";
 import * as windows from "./windows.mjs";
 import { fileURLToPath } from "node:url";
@@ -418,28 +418,13 @@ test("the words of what was kept are still the app's", () => {
 
 // ── Windows ─────────────────────────────────────────────────────────────
 
-test("on Windows a run borrows the walks' profile and gives it back, also after a crash", (t) => {
-  const profile = join(temp(t).base, "profile");
-  mkdirSync(profile);
-  writeFileSync(join(profile, "settings.json"), "the walks' own");
-  const theirs = () => existsSync(join(profile, "settings.json"));
-  windows.wipeProfile(profile);
-  assert.ok(theirs(), "one that isn't the rehearsal's is never removed");
-  windows.borrowProfile(profile);
-  assert.equal(theirs(), false);
-  windows.borrowProfile(profile); // The run before never gave it back.
-  assert.equal(theirs(), false);
-  windows.giveProfileBack(profile);
-  assert.ok(theirs());
-  windows.giveProfileBack(profile);
-  assert.ok(theirs());
-});
-
 test("on Windows the app gets nothing of the person's own, and its processes are told", () => {
-  const paths = windows.layout("C:\\r", { APPDATA: "C:\\a", LOCALAPPDATA: "C:\\l" });
+  const paths = windows.layout("C:\\r");
   assert.equal(paths.socket, "C:\\r\\com.mbadv.ply.test\\app-tester\\run\\bridge.port");
-  assert.equal(paths.profile, "C:\\a\\com.mbadv.ply.test");
-  assert.deepEqual(windows.systemEnv({ systemroot: "C:\\Windows", ANTHROPIC_API_KEY: "x", Path: "C:\\npm" }), { SystemRoot: "C:\\Windows" });
+  // Windows finds the profile from USERPROFILE: it is the run's own.
+  assert.equal(paths.profile, win32.join(paths.home, "AppData", "Roaming", "com.mbadv.ply.test"));
+  assert.ok(paths.appLogs.startsWith(paths.home));
+  assert.deepEqual(windows.systemEnv({ systemroot: "C:\\Windows", ANTHROPIC_API_KEY: "x", APPDATA: "C:\\p", Path: "C:\\npm" }), { SystemRoot: "C:\\Windows" });
   assert.ok(!/npm|local|GitHub/i.test(windows.programFolders("C:\\r\\bin")));
   const one = windows.readProcesses('{"ProcessId":7,"ParentProcessId":1,"Name":"atelier.exe","ExecutablePath":"C:\\\\b\\\\debug\\\\atelier.exe","CommandLine":null,"Born":5}');
   assert.deepEqual(one, [{ pid: 7, ppid: 1, start: "5", program: "C:\\b\\debug\\atelier.exe", args: "C:\\b\\debug\\atelier.exe" }]);

@@ -1,10 +1,9 @@
 // What the rehearsal does otherwise on Windows (docs/app-tester/DESIGN.md, "The
-// rehearsal"): where things are, which processes run, and the test profile.
-// There the app asks the system, not the environment, where its profile is, so
-// a run borrows the walks' own: put aside first, put back at the end.
+// rehearsal"): where things are, which processes run, the window out of sight.
+// Windows finds a program's profile from USERPROFILE, so the run's own home has
+// an AppData too and the walks' profile is never touched.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join, win32 } from "node:path";
+import { win32 } from "node:path";
 
 export const WINDOWS = process.platform === "win32";
 
@@ -17,14 +16,18 @@ const SYSTEM = "C:\\Windows";
 export const programFolders = (bin) => [bin, "C:\\Program Files\\Git\\cmd", `${SYSTEM}\\System32`, SYSTEM, `${SYSTEM}\\System32\\Wbem`, `${SYSTEM}\\System32\\WindowsPowerShell\\v1.0`].join(";");
 
 /** Every path of a run. `root`: a folder of the rehearsal's own. */
-export function layout(root, { APPDATA, LOCALAPPDATA }) {
+export function layout(root) {
   const testRoot = win32.join(root, "com.mbadv.ply.test", "app-tester");
   const base = win32.join(testRoot, "rehearsal");
   const control = win32.join(base, "control");
+  const home = win32.join(base, "home");
+  const [appData, localAppData] = ["Roaming", "Local"].map((name) => win32.join(home, "AppData", name));
   return {
     testRoot,
     base,
-    home: win32.join(base, "home"),
+    home,
+    appData,
+    localAppData,
     bin: win32.join(base, "bin"),
     control,
     log: win32.join(control, "log.jsonl"),
@@ -33,45 +36,18 @@ export function layout(root, { APPDATA, LOCALAPPDATA }) {
     codexHome: win32.join(base, "codex-home"),
     repo: win32.join(base, "repo"),
     secondRepo: win32.join(base, "second-repo"),
-    profile: win32.join(APPDATA, "com.mbadv.ply.test"),
-    appLogs: win32.join(LOCALAPPDATA, "com.mbadv.ply.test", "logs"),
+    profile: win32.join(appData, "com.mbadv.ply.test"),
+    appLogs: win32.join(localAppData, "com.mbadv.ply.test", "logs"),
     socket: win32.join(testRoot, "run", "bridge.port"),
     token: win32.join(testRoot, "run", "bridge.token"),
   };
 }
 
 /** What Windows itself needs, and nothing else of the person's. */
-const KEPT = ["SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "TEMP", "TMP", "APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles", "USERNAME", "USERDOMAIN", "COMPUTERNAME", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS"];
+const KEPT = ["SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "TEMP", "TMP", "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles", "USERNAME", "USERDOMAIN", "COMPUTERNAME", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS"];
 export function systemEnv(env) {
   const names = new Map(Object.keys(env).map((name) => [name.toLowerCase(), name]));
   return Object.fromEntries(KEPT.flatMap((name) => (names.has(name.toLowerCase()) ? [[name, env[names.get(name.toLowerCase())]]] : [])));
-}
-
-// ── The walks' profile ──────────────────────────────────────────────────
-
-const OURS = "MADE-BY-REHEARSAL";
-const aside = (profile) => `${profile}.before-rehearsal`;
-
-/** The rehearsal's own profile goes; one that isn't ours stays. */
-export function wipeProfile(profile) {
-  if (existsSync(join(profile, OURS))) rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
-}
-
-/** A fresh profile of ours where the walks' one was. What a run that crashed
- *  left there is ours and goes; what it had put aside stays aside. */
-export function borrowProfile(profile) {
-  wipeProfile(profile);
-  if (existsSync(profile)) {
-    if (existsSync(aside(profile))) throw new Error(`both ${profile} and ${aside(profile)} are there: look at them first`);
-    renameSync(profile, aside(profile));
-  }
-  mkdirSync(profile, { recursive: true });
-  writeFileSync(join(profile, OURS), "Made by scripts/rehearsal; safe to delete.\n");
-}
-
-export function giveProfileBack(profile) {
-  wipeProfile(profile);
-  if (existsSync(aside(profile)) && !existsSync(profile)) renameSync(aside(profile), profile);
 }
 
 // ── Processes ───────────────────────────────────────────────────────────

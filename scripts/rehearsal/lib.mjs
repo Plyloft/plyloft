@@ -111,7 +111,7 @@ export function realCliProblems(folders, bin, { github = false, program = isProg
  *  the login keychain aren't found through it. */
 export function launchEnv(paths, { user }) {
   return {
-    ...(WINDOWS ? { ...windows.systemEnv(process.env), USERPROFILE: paths.home } : { USER: user, LOGNAME: user, SHELL: "/bin/zsh" }),
+    ...(WINDOWS ? { ...windows.systemEnv(process.env), USERPROFILE: paths.home, APPDATA: paths.appData, LOCALAPPDATA: paths.localAppData } : { USER: user, LOGNAME: user, SHELL: "/bin/zsh" }),
     HOME: paths.home,
     LANG: "en_US.UTF-8",
     PATH: programFolders(paths.bin),

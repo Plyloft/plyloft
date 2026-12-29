@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { programFolders } from "./lib.mjs";
 import { MARKER_FILE } from "./pretend-cli.mjs";
 import { LOGIN, REPO } from "./pretend-gh.mjs";
-import { borrowProfile, GIT, giveProfileBack, WINDOWS } from "./windows.mjs";
+import { GIT, WINDOWS } from "./windows.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -118,7 +118,6 @@ const writeJson = (path, value) => {
 export function wipe(paths) {
   if (!paths.base.endsWith(join("com.mbadv.ply.test", "app-tester", "rehearsal"))) throw new Error(`refusing to remove ${paths.base}`);
   rmSync(paths.base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-  if (WINDOWS) giveProfileBack(paths.profile);
 }
 
 export function installPretendClis(paths, { node = process.execPath, github = false, connect = false } = {}) {
@@ -167,9 +166,8 @@ export function git(cwd, args, paths) {
 /** Everything a scenario starts from. */
 export function build(paths, { cards = [], screen = "prompt", second = false, github = false, connect = false } = {}) {
   wipe(paths);
-  if (WINDOWS) borrowProfile(paths.profile);
   installPretendClis(paths, { github, connect });
-  for (const dir of [paths.claudeConfig, paths.codexHome, paths.profile]) mkdirSync(dir, { recursive: true });
+  for (const dir of [paths.home, ...(WINDOWS ? [paths.appData, paths.localAppData] : []), paths.claudeConfig, paths.codexHome, paths.profile]) mkdirSync(dir, { recursive: true });
   writeFileSync(join(paths.control, "screen"), screen);
   writeFileSync(paths.log, "");
   writeFileSync(join(paths.home, ".gitconfig"), "[user]\n\tname = Pretend Person\n\temail = pretend@example.invalid\n[init]\n\tdefaultBranch = main\n" +
