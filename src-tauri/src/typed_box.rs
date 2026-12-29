@@ -116,7 +116,7 @@ fn inner(row: &str) -> &str {
 }
 
 /// A choice: `1. …`, with or without its marker.
-fn is_numbered(row: &str) -> bool {
+pub(crate) fn is_numbered(row: &str) -> bool {
     let row = inner(row).trim_start_matches(['❯', '›', '>']).trim_start();
     let digits = row.chars().take_while(char::is_ascii_digit).count();
     digits > 0 && row[digits..].starts_with(". ")
@@ -193,6 +193,16 @@ fn without_status_rows(rows: &[String]) -> Vec<String> {
     rows[..=bottom].iter().chain([last]).cloned().collect()
 }
 
+/// While its box holds text Claude draws a question above it, no choice marked,
+/// and says how to answer right above the box (2.1.358, measured).
+/// `tileScreen.ts::claudeAnswerHintAbove`, the same.
+fn answer_hint_above(above: &[String]) -> bool {
+    let mut last: Vec<&str> = above.iter().rev().map(|row| row.trim()).filter(|row| !row.is_empty()).take(3).collect();
+    last.reverse();
+    let words = last.join(" ").to_lowercase();
+    words.contains("send or clear your message to") || words.contains("you can answer in a moment")
+}
+
 /// A running turn's words in Claude's footer, whole words: a status line may
 /// name `feature/rescue`, `description-api` or a queue. Claude cuts its last
 /// part short with `…`: a cut part that could start those words counts as
@@ -246,6 +256,9 @@ fn claude_waits(rows: &[String], windows: bool) -> Option<Waiting> {
     }
     // Since the last finished turn: no spinner, no menu drawn over the box.
     let above = &rows[..bottom - 2];
+    if answer_hint_above(above) {
+        return None;
+    }
     let from = above.iter().rposition(|row| row.contains("· done")).map_or(0, |at| at + 1);
     let since = &above[from..];
     if since.iter().any(|row| crate::chat_screen::is_working_line(row)) {
@@ -278,6 +291,9 @@ fn claude_holds(rows: &[String], windows: bool) -> bool {
         // says it is the box, and not a question half drawn under a rule.
         return bottom > 0 && under.len() <= FOOTER_MAX && claude_known(under);
     };
+    if answer_hint_above(&rows[..top]) {
+        return false;
+    }
     let Some(first) = rows.get(top + 1).filter(|_| top + 1 < bottom) else { return false };
     let Some(text) = inner(first).strip_prefix(['❯', '>']) else { return false };
     let command = text.trim_start().starts_with('/');
@@ -392,6 +408,9 @@ pub(crate) fn claude_box_text(rows: &[String], windows: bool) -> Option<String> 
     let rows = &without_status_rows(settled(rows));
     let bottom = claude_bottom(rows, FOOTER_MAX, windows)?;
     let top = rows[..bottom].iter().rposition(|row| is_top_rule(row)).filter(|top| top + 1 < bottom)?;
+    if answer_hint_above(&rows[..top]) {
+        return None;
+    }
     let first = after_chevron(&rows[top + 1])?.trim();
     let first = if first.starts_with("Try \"") { "" } else { first };
     Some(format!("{first} {}", joined(&rows[top + 2..bottom])).trim().to_string())

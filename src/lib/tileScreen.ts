@@ -576,6 +576,15 @@ const CLAUDE_MARKED_CHOICE = /^[\s│|]*❯\s*\d+\.\s/;
  *  spinner, a turn's end. */
 const CLAUDE_TURN_OUTPUT_ROW = /^\s*[⏺●⎿]/;
 
+/** 2.1.358 (measured): while its box holds text, Claude draws a question above
+ *  it with no choice marked, and says so right above the box: "Send or clear
+ *  your message to answer". Once the box is empty it says "You can answer in a
+ *  moment", then the box goes. `typed_box.rs::answer_hint_above`, the same. */
+function claudeAnswerHintAbove(rows: readonly string[], top: number): boolean {
+  const above = rows.slice(0, top).filter((r) => r.trim() !== "").slice(-3).join(" ").replace(/\s+/g, " ");
+  return /\bsend or clear your message to\b|\byou can answer in a moment\b/i.test(above);
+}
+
 /**
  * 1.181.0 (item 4): the check `claudeFooterLostProof` makes on Windows, on
  * every platform, without its words alone: between the screen's last `·
@@ -586,6 +595,7 @@ const CLAUDE_TURN_OUTPUT_ROW = /^\s*[⏺●⎿]/;
  * which Claude often writes in its answers, is never one.
  */
 function claudeMenuAboveBox(rows: readonly string[], top: number): boolean {
+  if (claudeAnswerHintAbove(rows, top)) return true;
   let from = 0;
   for (let i = top - 1; i >= 0; i--) {
     if (CLAUDE_TURN_DONE.test(rows[i])) {
@@ -648,7 +658,7 @@ function claudeFooterLostProof(rows: readonly string[]): BoxProof {
       break;
     }
   }
-  const asks = rows
+  const asks = claudeAnswerHintAbove(rows, top) || rows
     .slice(from, top)
     .some((r) => /do you want to|would you like to/i.test(r) || /^[\s│|]*❯\s*\d+\.\s/.test(r));
   const boxMode = !running && !asks && top + 2 === bottom;

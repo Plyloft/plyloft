@@ -172,7 +172,8 @@ impl ScreenGrids {
     }
 
     /// 1.184.2 (`builder_box.rs`): every row of `source`'s screen now, the
-    /// CLI's own suggestion (faint or grey) left out of its input row.
+    /// CLI's own suggestion (faint or grey) left out of its input row. A menu's
+    /// chosen row keeps its number, which Claude draws grey.
     pub(crate) fn box_rows(&self, source: &ScreenSource, size: Option<(u16, u16)>, now: i64) -> Vec<String> {
         // One lock: the words and their colours are of the same screen.
         let mut grids = self.0.lock();
@@ -181,7 +182,7 @@ impl ScreenGrids {
         let Some(grid) = grids.get(&source.pty_id) else { return rows };
         let screen = grid.parser.screen();
         for (index, row) in rows.iter_mut().enumerate() {
-            if row.trim_start_matches([' ', '│', '|']).starts_with(chevron) {
+            if row.trim_start_matches([' ', '│', '|']).starts_with(chevron) && !crate::typed_box::is_numbered(row) {
                 *row = crate::chat_screen::without_ghost_text(screen, index as u16, screen.size().1, chevron).trim_end().to_string();
             }
         }

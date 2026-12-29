@@ -81,6 +81,7 @@ import { useClaudeAccounts } from "../store/claudeAccountsStore";
 import { screenQuestion } from "../lib/questionText";
 import { registerQuestionReader } from "../store/questionReaders";
 import { codexResumePickerOpen, codexScreenFacts, liveScreenFacts, noteTileInput, registerTileScreen, registerTileSelection, screenShape } from "../lib/tileScreen";
+import { freeBoxWatch, provenFree } from "../lib/freeBoxWatch";
 import { questionRecheck } from "../lib/questionGone";
 import type { TileQuestion } from "../lib/tileStatusLine";
 import { inputRowCells } from "../lib/inputRow";
@@ -847,6 +848,7 @@ export function Terminal({
       workingAtRedraw = scanMemory.lastVerdict === false || now - scanMemory.activityAt < READY_QUIET_MS;
       rebaselineUntil = now + RESIZE_REBASELINE_MS;
     };
+    const boxFree = freeBoxWatch();
     /** On the rows of the last re-read, a menu of any kind. */
     let menuOnRows = true;
     const recheckQuestion = questionRecheck<TileQuestion>({
@@ -900,6 +902,11 @@ export function Terminal({
         if (readinessKind === "codex") noteCodexScreen(id);
         // Nor would it see that a question was answered.
         recheckQuestion(() => settledTail(visibleRows, 40).join("\n"));
+        // Nor that its box is free, under a clock that never stops.
+        if (vendor && boxFree(provenFree(liveScreenFacts(vendor, visibleRows, inputRowCells(term, vendor))), Date.now())) {
+          useTiles.getState().markPromptBox(id, true, promptInputEmpty(vendorCmd, settledTail(visibleRows, PROMPT_BOX_TAIL_ROWS).join("\n")), false);
+          if (!menuDrawn(visibleRows)) useTiles.getState().markMenu(id, false);
+        }
         ({ idle, status, signature, waiting, background, running } = probe);
         welcome = welcomeOnly({ kind: readinessKind, resumed: resumesConversation(readinessKind, args), sent: sentSinceSpawn, rows: visibleRows, cells: readinessKind === "claude" ? inputRowCells(term, "claude") : null });
       }

@@ -6,13 +6,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Terminal } from "../components/Terminal";
 import { setPlatformForTests } from "../lib/platform";
 import { passNameToCli } from "../lib/cliRename";
-import { liveScreenFacts, registerTileScreen, type TileScreenNow } from "../lib/tileScreen";
+import { liveScreenFacts, registerTileScreen, tileScreenNow, type TileScreenNow } from "../lib/tileScreen";
+import type { CompareAnswer } from "../lib/compareIpc";
+import { deliveryGate } from "../lib/compareView";
+import { factsOfTile } from "../store/compareActions";
 import questions from "./fixtures/agentQuestions.json";
 import { Tile as TileView } from "../components/Tile";
 import { useTiles, type Tile } from "../store/tileStore";
 import { lookForTileTitles, lookSoon, stopTileTitlesForTests } from "../store/tileTitles";
 import { act, renderUi, screen, waitFor } from "./render";
 
+let termRows = 4;
 let screenRows: string[] = ["❯ "];
 let memberKey: ((text: string) => void) | undefined;
 // 1.181.0: rows whose cells the test draws (the input row's), each cell dim
@@ -29,7 +33,7 @@ vi.mock("@xterm/xterm", () => {
     });
   class FakeTerm {
     cols = 100;
-    rows = 4;
+    rows = termRows;
     options: Record<string, unknown> = {};
     buffer = {
       active: {
@@ -87,6 +91,7 @@ const IDLE = ["────────────", "❯ ", "─────�
 const bytes = (text: string) => Array.from(new TextEncoder().encode(text));
 
 afterEach(() => {
+  termRows = 4;
   screenCells = {};
   stopTileTitlesForTests();
   act(() => useTiles.setState({ byWorkspace: {} }));
@@ -166,6 +171,63 @@ function drawTyped({ data }: Record<string, unknown>): null {
 }
 const tileScreen = (rows: string[]): TileScreenNow => ({
   ...liveScreenFacts("claude", rows, null), overlay: false, lastOutputAt: 0, lastInputAt: 0, holds: () => null,
+});
+
+/** The person's own status line may have a clock: its row is written again and
+ *  again, and the terminal is never silent. */
+describe("a box under which something always changes", () => {
+  const start = async (kind: "claude" | "codex") => {
+    termRows = 12;
+    act(() => useTiles.setState({ byWorkspace: { ws: { tiles: [{ ...tile(), kind }], expandedTileId: null, detailTileId: null } } }));
+    const view = renderUi(<Terminal cmd={kind} cli={kind} workspaceId="ws" readiness={kind} screenTileId="t1" />, {
+      fixtures: { pty_spawn: "pty-1", cli_fresh_check: null, pty_resize: null, pty_write: null, tile_screen_block: null, terminal_tile_title: null },
+    });
+    view.tauri.allowUnhandled();
+    await waitFor(() => expect(view.tauri.listeners("pty://data")).toBe(1));
+    return view;
+  };
+  const current = () => useTiles.getState().getTileByPtyId("pty-1")!;
+  const gate = (kind: "claude" | "codex") =>
+    deliveryGate(kind, factsOfTile(current(), tileScreenNow("t1")), { conversation: "known", turn: "done" } as CompareAnswer, "send");
+  /** Prints every 150 ms for `ms`; `rows` says what is drawn then. */
+  const print = async (view: Awaited<ReturnType<typeof start>>, ms: number, rows: (n: number) => string[]) => {
+    for (let n = 0; n * 150 < ms; n++) {
+      act(() => {
+        screenRows = rows(n);
+        view.tauri.emit("pty://data", { id: "pty-1", data: bytes("clock") });
+      });
+      await act(async () => new Promise((r) => setTimeout(r, 150)));
+    }
+  };
+  const RULE = "─".repeat(40);
+  const claude = (above: string[], box: string, foot: string) => [...above, RULE, `❯${box}`, RULE, foot, "  ⏵⏵ auto mode on (shift+tab to cycle)"];
+  const DONE = ["⏺ Done.", "", "✻ Worked for 3s · done 9:20 AM", ""];
+
+  it("is known to be free, for Claude and for Codex", async () => {
+    let view = await start("claude");
+    await print(view, 2400, (n) => claude(DONE, "", `  main  ${n}`));
+    expect(current().promptBoxIdle).toBe(true);
+    expect(gate("claude")).toBeNull();
+    view.unmount();
+    view = await start("codex");
+    await print(view, 2400, (n) => ["─ Worked for 3s • 11:22", "", "› Ask Codex to do anything", "", `  gpt high · ~/a${" ".repeat(n % 3)} ⠂`, "  ? for shortcuts"]);
+    expect(current().promptBoxIdle).toBe(true);
+    expect(gate("codex")).toBeNull();
+  }, 20_000);
+
+  it("is not, while it is anything else or only for a moment", async () => {
+    const view = await start("claude");
+    const never: [string, (n: number) => string[]][] = [
+      ["a turn", (n) => claude([`✳ Pondering… (${n}s · esc to interrupt)`, ""], "", "  main")],
+      ["the person's words", (n) => claude(DONE, " my own words", `  main  ${n}`)],
+      ["a question", () => [RULE, " Bash command", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", " Esc to cancel · Tab to amend"]],
+      ["now and then", (n) => (n % 3 === 2 ? claude(["✳ Pondering… (3s)", ""], "", "  main") : claude(DONE, "", `  main  ${n}`))],
+    ];
+    for (const [what, rows] of never) {
+      await print(view, 1650, rows);
+      expect(current().promptBoxIdle, what).not.toBe(true);
+    }
+  }, 20_000);
 });
 
 describe("a member's tile name reaches the CLI", () => {

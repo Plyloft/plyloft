@@ -216,6 +216,18 @@ mod tests {
         }
     }
 
+    /// Claude draws the number of a menu's chosen row grey, as it does its own
+    /// suggestions: without it the row reads as text in a box.
+    #[test]
+    fn a_menu_s_grey_number_stays() {
+        let row = |text: &str| {
+            let capture = Arc::new(Mutex::new(paint(&[RULE, " Do you want to proceed?", text, "   2. No", " tab to amend · esc to cancel"])));
+            ScreenGrids::default().box_rows(&source("claude", &capture), SIZE, 1)[2].clone()
+        };
+        assert_eq!(row(" ❯ \x1b[2m1.\x1b[22m Yes"), " ❯ 1. Yes");
+        assert_eq!(row(" ❯ \x1b[38;5;246m1. \x1b[39mYes"), " ❯ 1. Yes");
+    }
+
     /// The rows the window's tests judge (`src/test/neverAnswer.test.tsx`) are
     /// the ones read here from the CLI's own bytes.
     #[test]
