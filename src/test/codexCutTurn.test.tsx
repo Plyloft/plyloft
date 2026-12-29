@@ -34,9 +34,9 @@ it("takes none over the person's text or a question on the same screen", () => {
   expect(gate(asks, "done")).toBe(targetAsksWords("codex"));
 });
 
-it("a box nobody can read is freed by a message of the person's, not by trying again", () => {
+it("a box nobody can read is the person's to look at, not to try again", () => {
   const slot = { slot: "s-a", provider: "Codex", part: "worker", state: "held", why: "unclear", pty: "p", chat: "a" };
   const [row] = runNeeds({ state: "on", slots: [slot], after: [], look: [], checks: false } as unknown as TeamRun);
-  expect(row.what).toBe("Plyloft can’t tell whether its box is free, so it writes nothing there. Send this chat a short message yourself: the team goes on after its answer");
+  expect(row.what).toBe("Plyloft can’t tell whether its box is free, so it writes nothing there. Open the chat: answer what it asks, or send it a short message yourself");
   expect(row.press.map((p) => p.label)).toEqual(["Open chat", "Go without it"]);
 });
