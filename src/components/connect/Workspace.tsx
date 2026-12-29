@@ -23,7 +23,7 @@ import { useTitledTeam } from "../../store/connectTitles";
 import { wakingOn } from "../../lib/connectWaking";
 import { WINDOWS_BY_HAND, WINDOWS_NO_NOTICES, windowsTrial } from "../../lib/connectWindows";
 import { reported, unreadReports, useConnectReports } from "../../store/connectReports";
-import { useTeamRun, type TeamRunHandle } from "../../store/teamRunStore";
+import { useTeamRun } from "../../store/teamRunStore";
 import type { RunAction, RunConsent, RunSlot, TeamRun } from "../../lib/connectIpc";
 import { afterOf, runNeeds, runNews, runNewsShort, runReports } from "../../lib/connectRunView";
 import { taskOpen } from "../../lib/connectTeam";
@@ -121,7 +121,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
       }
     }
   };
-  const { act: sendRun, said }: TeamRunHandle & { said?: Readonly<Record<string, string>> } = useTeamRun(ws, state, tiles);
+  const { act: sendRun, said } = useTeamRun(ws, state, tiles);
   /** Null, or why not. None of these waits for another action. */
   const runAct = async (action: RunAction): Promise<string | null> => {
     setError("");

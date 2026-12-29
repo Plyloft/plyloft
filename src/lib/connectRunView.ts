@@ -110,7 +110,7 @@ export interface RunNeed {
 }
 const IN_TERMINAL: readonly SlotWhy[] = ["trust", "signIn", "permission", "question"];
 /** Over with nothing to do for the person. */
-const BY_ITSELF: readonly string[] = ["settingUp", "busy"];
+const BY_ITSELF: readonly SlotWhy[] = ["settingUp", "busy"];
 /** It went away without the person having asked for that. */
 const LOST: readonly SlotWhy[] = ["ended", "left", "failed", "noAnswer"];
 const OPEN = { do: "open", label: "Open chat" } as const;

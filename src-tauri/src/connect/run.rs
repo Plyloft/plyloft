@@ -8,8 +8,17 @@
 #![cfg_attr(not(any(test, target_os = "macos", windows)), allow(dead_code))]
 use super::*;
 
+use std::time::{Duration, Instant};
+
 pub(super) mod after;
 pub(super) mod cards;
+pub(crate) mod commands;
+mod steps;
+pub(super) mod store;
+#[cfg(any(test, target_os = "macos", windows))]
+mod tasks;
+#[cfg(any(test, target_os = "macos", windows))]
+pub(super) use tasks::{NO_ASK, WAIT};
 
 pub(super) const MAX_CHATS: usize = 12;
 pub(super) const MAX_WORKERS: u8 = 5;
@@ -20,6 +29,7 @@ pub(super) const MAX_HOURS: u8 = 12;
 pub(super) const MAX_ROUNDS: u8 = 3;
 /// Under this, no new copy and no checks.
 pub(super) const DISK: u64 = 10 * 1024 * 1024 * 1024;
+const HOUR: i64 = 60 * 60 * 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,7 +70,7 @@ pub(super) struct Used {
 /// The versions not measured that the person allowed, for one program.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(super) struct Trial {
+pub(crate) struct Trial {
     pub(super) version: Option<String>,
     /// Newer ones too, while this team lasts. Off unless ticked.
     pub(super) newer: bool,
@@ -97,6 +107,16 @@ pub(super) struct Slot {
     pub(super) copy_id: Option<String>,
     #[serde(default)]
     pub(super) conversation: Option<String>,
+    /// Its role message went: later it gets the other one.
+    #[serde(default)]
+    pub(super) told: bool,
+    /// The person closed it or went on without it: Resume leaves it out.
+    #[serde(default)]
+    pub(super) closed: bool,
+    /// Linked once since the chat is here. A link the person takes away
+    /// afterwards stays away.
+    #[serde(skip)]
+    pub(super) linked: bool,
     #[serde(skip)]
     pub(super) state: SlotState,
     #[serde(skip)]
@@ -169,6 +189,8 @@ pub(super) struct After {
     pub(super) not_run: Vec<String>,
     /// The person's answer when the task changed the checks.
     pub(super) checks_ok: Option<bool>,
+    /// A mark of the check files the person was asked about.
+    pub(super) asked: Option<String>,
     pub(super) review: Option<Verdict>,
     /// Taken up again after a pause: "no change" since then proves nothing.
     pub(super) resumed: bool,
@@ -209,14 +231,73 @@ pub(crate) struct More {
 }
 
 /// One thing to look at before the work is called finished.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Look {
     /// blocked, declined, noAnswer, findings, checksFailed, checksNotRun,
     /// notReviewed, chatEnded.
-    what: &'static str,
+    what: String,
     task: Option<String>,
     slot: Option<String>,
+}
+
+/// The person's consent, with what was used of it and who is in the team.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Run {
+    pub(super) id: String,
+    pub(super) goal: String,
+    pub(super) started_at: i64,
+    /// Read back as false: only a press goes on.
+    #[serde(skip)]
+    on: bool,
+    /// Why it is paused.
+    #[serde(default)]
+    why: Option<String>,
+    pub(super) limits: Limits,
+    #[serde(default)]
+    used: Used,
+    pub(super) place: Place,
+    #[serde(default)]
+    pub(super) checks: bool,
+    #[serde(default)]
+    trials: HashMap<String, Trial>,
+    #[serde(rename = "chats")]
+    pub(super) slots: Vec<Slot>,
+    #[serde(default)]
+    pub(super) after: Vec<After>,
+    /// What doesn't show in `after`.
+    #[serde(default)]
+    look: Vec<Look>,
+    /// Tasks the orchestrator gave.
+    #[serde(default)]
+    given: u32,
+    #[serde(skip)]
+    moment: Moment,
+}
+/// What only this process knows.
+#[derive(Clone, Debug, Default)]
+struct Moment {
+    /// Another one at every pause and resume.
+    turn: u64,
+    since: Option<(i64, Instant)>,
+    /// Something was refused for want of a wake.
+    short: bool,
+    failures: u8,
+    /// By slot: when the window last spoke of the step it took.
+    claims: HashMap<String, Instant>,
+    /// Since when the orchestrator is seen at its prompt.
+    lead_free: Option<i64>,
+    /// By item: since when its chat sits at its prompt without an answer.
+    idle: HashMap<String, i64>,
+    /// Items that had their second wake.
+    nudged: HashSet<String>,
+    /// Of those, the ones it is still to go to.
+    nudge: HashSet<String>,
+    /// One thread at a time works for it.
+    driver: Arc<Mutex<()>>,
+    /// Links were drawn that aren't saved yet.
+    drew: bool,
 }
 
 /// The run as the window may show it. No conversation ID but the ones to open
@@ -226,7 +307,7 @@ pub(super) struct Look {
 pub(super) struct View {
     id: String,
     state: &'static str,
-    why: Option<&'static str>,
+    why: Option<String>,
     goal: String,
     started_at: i64,
     /// While it is on.
@@ -280,83 +361,406 @@ struct Todo {
     conversation: Option<String>,
 }
 
-const SOON: &str = "Not available yet.";
-
-impl Room {
-    pub(super) fn start_run(&mut self, _consent: Consent) -> Result<()> {
-        Err(SOON.into())
-    }
-    pub(super) fn claim_slot(&mut self, _slot: &str) -> Result<()> {
-        Err(SOON.into())
-    }
-    pub(super) fn join_run(&mut self, _slot: &str, _pty: &str, _copy: Option<String>) -> Result<()> {
-        Err(SOON.into())
-    }
-    pub(super) fn set_slot(&mut self, _slot: &str, _state: SlotState, _why: Option<String>, _pty: Option<String>, _copy: Option<String>) -> Result<()> {
-        Err(SOON.into())
-    }
-    pub(super) fn set_checks_ok(&mut self, _task: &str, _ok: bool) -> Result<()> {
-        Err(SOON.into())
-    }
-    pub(super) fn pause_run(&mut self, _why: &'static str) {}
-    pub(super) fn resume_run(&mut self, _more: Option<More>) -> Result<()> {
-        Err(SOON.into())
-    }
-    pub(super) fn end_run(&mut self) {}
-}
-
-/// What `after.rs` calls. Under the room lock, all of them.
-#[cfg(any(test, target_os = "macos", windows))]
-#[allow(dead_code)] // `after.rs` uses them once it is written.
-impl Room {
-    /// The entry of a task, by its own ID or by the fix or review it waits for.
-    pub(super) fn after_of(&mut self, _task: &str) -> Option<&mut After> {
-        None
-    }
-    /// The reviewer chat, while it can take a task.
-    pub(super) fn reviewer(&self) -> Option<String> {
-        None
-    }
-    /// A task for the chat that did the work. Costs one wake and one round,
-    /// and refuses past either. Its ID goes in `now`.
-    pub(super) fn queue_fix(&mut self, _task: &str, _text: &str) -> Result<String> {
-        Err(SOON.into())
-    }
-    /// A task for the reviewer, which has to report with a verdict. Costs one
-    /// wake. Its ID goes in `now`.
-    pub(super) fn queue_review(&mut self, _task: &str, _text: &str) -> Result<String> {
-        Err(SOON.into())
-    }
-    /// The note held back goes to the orchestrator, with what was checked.
-    pub(super) fn tell_lead(&mut self, _task: &str) -> Result<()> {
-        Err(SOON.into())
-    }
-}
-
-#[cfg(any(test, target_os = "macos", windows))]
-#[allow(dead_code)]
-impl Hub {
-    /// Another number at every pause and resume. None: the run isn't on, and
-    /// whatever runs for it has to end. Asked often by a running check.
-    pub(super) fn run_live(&self, _ws: &str) -> Option<u64> {
-        None
-    }
-}
-
 /// Given once at the start: checks need the app's own records.
 pub(super) static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 pub(crate) fn follow(app: &tauri::AppHandle) {
     let _ = APP.set(app.clone());
 }
 
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct Disk {
-    enough: bool,
-    free: Option<u64>,
+/// Every reason for a pause. The window has words for each.
+const WHYS: [&str; 8] = ["person", "time", "used", "usageLimit", "failures", "pausedAll", "lead", "quit"];
+
+fn provider(name: &str) -> Result<&str> {
+    matches!(name, "Claude" | "Codex").then_some(name).ok_or_else(|| "Choose Claude or Codex.".into())
 }
-/// Whether another copy fits, asked before one is made. `folder`: the project.
-#[tauri::command(async)]
-pub(crate) fn connect_run_disk(folder: String) -> Disk {
-    let free = crate::cli_repair_run::free_bytes(std::path::Path::new(&folder));
-    Disk { enough: free.is_none_or(|n| n >= DISK), free }
+
+fn may_all_try(trials: &HashMap<String, Trial>) -> Result<()> {
+    for (name, trial) in trials {
+        provider(name)?;
+        if trial.version.as_deref().is_some_and(|v| !trial_candidate(name, v)) {
+            return Err("This version can’t be tried.".into());
+        }
+    }
+    Ok(())
 }
+
+impl Slot {
+    fn new(provider: &str, part: Part) -> Self {
+        Self {
+            slot: id(),
+            provider: provider.into(),
+            part,
+            role: None,
+            by_lead: false,
+            copy_id: None,
+            conversation: None,
+            told: false,
+            closed: false,
+            linked: false,
+            state: SlotState::ToOpen,
+            why: None,
+            pty: None,
+            chat: None,
+        }
+    }
+    fn leave(&mut self, why: &str) {
+        self.state = SlotState::Gone;
+        self.why = Some(why.into());
+        self.chat = None;
+        self.pty = None;
+    }
+}
+
+impl Run {
+    pub(super) fn is_on(&self) -> bool {
+        self.on
+    }
+    fn lead(&self) -> Option<&str> {
+        self.slots.iter().find(|s| s.part == Part::Lead)?.chat.as_deref()
+    }
+    fn at(&mut self, slot: &str) -> Result<&mut Slot> {
+        self.slots.iter_mut().find(|s| s.slot == slot).ok_or_else(|| "This place is no longer in the team.".into())
+    }
+    fn holding(&self, chat: &str) -> Option<&Slot> {
+        self.slots.iter().find(|s| s.chat.as_deref() == Some(chat))
+    }
+    fn place_of(&self, slot: &Slot) -> Place {
+        if slot.part == Part::Lead { Place::Project } else { self.place }
+    }
+    pub(super) fn wakes_left(&self) -> u8 {
+        self.limits.wakes.saturating_sub(self.used.wakes)
+    }
+    /// Time used until `t`, by the clock that says more: the computer may have
+    /// slept, and somebody may have set it back.
+    fn ms(&self, t: i64) -> i64 {
+        let now = self.moment.since.map_or(0, |(from, at)| (t - from).max(at.elapsed().as_millis() as i64).max(0));
+        self.used.ms.saturating_add(now)
+    }
+    fn whole(&self) -> i64 {
+        i64::from(self.limits.hours) * HOUR
+    }
+    fn spent(&self) -> bool {
+        self.wakes_left() == 0 || self.used.ms >= self.whole()
+    }
+    /// `n` of the number, or the word that there aren't so many.
+    fn pay(&mut self, n: usize) -> Result<()> {
+        if usize::from(self.wakes_left()) < n {
+            self.moment.short = true;
+            return Err("The wakes the user allowed for this team are used up. Say what is open and finish your turn.".into());
+        }
+        self.used.wakes += n as u8;
+        Ok(())
+    }
+    /// One number is never used twice, not even by the next team.
+    fn turn() -> u64 {
+        static TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        TURN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+    fn begin(&mut self) {
+        self.on = true;
+        self.why = None;
+        self.moment = Moment {
+            turn: Self::turn(),
+            since: Some((now(), Instant::now())),
+            claims: std::mem::take(&mut self.moment.claims),
+            driver: self.moment.driver.clone(),
+            ..Moment::default()
+        };
+    }
+    fn after_at(&mut self, task: &str) -> Option<&mut After> {
+        self.after.iter_mut().find(|a| a.task == task || a.now.as_deref() == Some(task))
+    }
+    fn note(&mut self, what: &str, task: Option<String>, slot: Option<String>) {
+        let look = Look { what: what.into(), task, slot };
+        if !self.look.contains(&look) {
+            self.look.push(look);
+        }
+    }
+}
+
+impl Room {
+    /// Whether this version may be tried: ticked by hand for this room, or in
+    /// the consent of the team that is on.
+    pub(super) fn may_try(&self, provider: &str, version: &str) -> bool {
+        self.enabled && (self.trials.get(provider).is_some_and(|v| v == version) || self.run_tries(provider, version))
+    }
+    pub(super) fn run_tries(&self, provider: &str, version: &str) -> bool {
+        self.run.as_ref().filter(|r| r.on).and_then(|r| r.trials.get(provider)).is_some_and(|t| {
+            let at = crate::shell_env::parse_semver;
+            t.version.as_deref() == Some(version)
+                || (t.newer && trial_candidate(provider, version) && t.version.as_deref().is_none_or(|old| at(version) > at(old)))
+        })
+    }
+
+    pub(super) fn start_run(&mut self, consent: Consent) -> Result<()> {
+        if !TOOLS {
+            return Err("Connect tools aren’t available on this system.".into());
+        }
+        if self.run.is_some() {
+            return Err("End the team that is here first.".into());
+        }
+        if self.paused {
+            return Err("Connect is paused. Resume its links first.".into());
+        }
+        let goal = clean(&consent.goal, 4000)?;
+        let lead = provider(&consent.lead)?;
+        let reviewer = consent.reviewer.as_deref().map(provider).transpose()?;
+        let Workers { claude, codex } = consent.workers;
+        let l = consent.limits;
+        let workers = claude.saturating_add(codex);
+        if workers == 0 || workers > MAX_WORKERS {
+            return Err(format!("Choose 1 to {MAX_WORKERS} chats that do the work."));
+        }
+        if l.extra > MAX_EXTRA || l.wakes > MAX_WAKES || l.hours == 0 || l.hours > MAX_HOURS || l.rounds == 0 || l.rounds > MAX_ROUNDS {
+            return Err(format!("Choose up to {MAX_EXTRA} more chats, {MAX_WAKES} wakes, {MAX_HOURS} hours and {MAX_ROUNDS} fix rounds."));
+        }
+        if l.wakes <= 1 + workers + u8::from(reviewer.is_some()) {
+            return Err("Choose more wakes: the first message of each chat takes one.".into());
+        }
+        may_all_try(&consent.trials)?;
+        let mut slots = vec![Slot::new(lead, Part::Lead)];
+        slots.extend((0..claude).map(|_| Slot::new("Claude", Part::Worker)));
+        slots.extend((0..codex).map(|_| Slot::new("Codex", Part::Worker)));
+        slots.extend(reviewer.map(|p| Slot::new(p, Part::Reviewer)));
+        let mut run = Run {
+            id: id(),
+            goal,
+            started_at: now(),
+            on: false,
+            why: None,
+            limits: l,
+            used: Used::default(),
+            place: consent.place,
+            checks: consent.checks,
+            trials: consent.trials,
+            slots,
+            after: vec![],
+            look: vec![],
+            given: 0,
+            moment: Moment::default(),
+        };
+        run.begin();
+        self.run = Some(run);
+        self.enabled = true;
+        self.hushed = false;
+        Ok(())
+    }
+
+    /// Chats at work finish their turn. Nothing new is opened, typed, handed
+    /// out or checked.
+    pub(super) fn pause_run(&mut self, why: &str) {
+        debug_assert!(WHYS.contains(&why));
+        self.pause_cards("team");
+        let Some(run) = self.run.as_mut().filter(|r| r.on) else { return };
+        run.used.ms = run.ms(now());
+        run.on = false;
+        run.why = Some(why.into());
+        run.moment.turn = Run::turn();
+        run.moment.since = None;
+    }
+
+    /// `trials`: ticked with this press, for a version that wasn't there before.
+    pub(super) fn resume_run(&mut self, more: Option<More>, trials: HashMap<String, Trial>) -> Result<()> {
+        may_all_try(&trials)?;
+        let run = self.run.as_mut().ok_or("This team is no longer here.")?;
+        if run.on {
+            return Err("This team is already on.".into());
+        }
+        let mut limits = run.limits;
+        if let Some(more) = more {
+            limits.wakes = limits.wakes.saturating_add(more.wakes);
+            limits.hours = limits.hours.saturating_add(more.hours);
+            if limits.wakes > MAX_WAKES || limits.hours > MAX_HOURS {
+                return Err(format!("A team has up to {MAX_WAKES} wakes and {MAX_HOURS} hours in all. End it and start another."));
+            }
+        }
+        let was = std::mem::replace(&mut run.limits, limits);
+        if run.spent() {
+            run.limits = was;
+            return Err("Nothing is left to use. Add wakes or hours.".into());
+        }
+        run.trials.extend(trials);
+        for a in run.after.iter_mut().filter(|a| a.stage != Stage::Done) {
+            a.resumed = true;
+        }
+        let nodes = &self.nodes;
+        let mut back = vec![];
+        for slot in &mut run.slots {
+            let here = slot.chat.as_ref().is_some_and(|c| nodes.iter().any(|p| p.id == *c && p.capable));
+            // It may have been told that the team is paused.
+            if here && slot.part == Part::Lead && slot.told && slot.state == SlotState::On {
+                slot.state = SlotState::ToMessage;
+            }
+            if here || (slot.closed && slot.part != Part::Lead) {
+                continue;
+            }
+            // One the window was opening keeps its terminal: it says how it went.
+            if slot.pty.is_some() && slot.state != SlotState::Gone {
+                run.moment.claims.insert(slot.slot.clone(), Instant::now());
+                continue;
+            }
+            (slot.state, slot.why, slot.chat, slot.pty, slot.closed) = (SlotState::ToOpen, None, None, None, false);
+            back.push(slot.slot.clone());
+        }
+        run.look.retain(|l| l.what != "chatEnded" || !l.slot.as_ref().is_some_and(|s| back.contains(s)));
+        // A link of its own that is gone is drawn again by this press.
+        let (lead, edges) = (run.lead().map(str::to_owned), &self.edges);
+        for slot in &mut run.slots {
+            let has = |a: &str, b: &str| edges.iter().any(|e| e.pair(a, b) && e.tasks_to.as_deref() == Some(b));
+            slot.linked = lead.as_deref().zip(slot.chat.as_deref()).is_some_and(|(a, b)| has(a, b));
+        }
+        let ours: Vec<String> = run.slots.iter().filter_map(|s| s.conversation.clone()).collect();
+        run.begin();
+        self.release_held(&ours);
+        self.enabled = true;
+        self.paused = false;
+        self.hushed = false;
+        Ok(())
+    }
+
+    /// Its open tasks are cancelled. The chats, their links and copies stay.
+    pub(super) fn end_run(&mut self) {
+        self.pause_cards("team");
+        let mine: Vec<String> = self.items.iter().filter(|x| self.run_keeps(x)).map(|x| x.id.clone()).collect();
+        self.run = None;
+        let t = now();
+        for item in self.items.iter_mut().filter(|x| mine.contains(&x.id)) {
+            if item.kind == "task" {
+                item.withdraw("cancelled");
+            } else {
+                // From here it ends by the clock, like any note.
+                (item.created, item.deadline) = (t, t + TTL);
+            }
+        }
+    }
+
+    pub(super) fn set_checks_ok(&mut self, task: &str, ok: bool) -> Result<()> {
+        let a = self.run.as_mut().and_then(|r| r.after_at(task)).filter(|a| a.stage == Stage::AsksChecks);
+        let a = a.ok_or("These checks no longer wait for you.")?;
+        a.checks_ok = Some(ok);
+        a.stage = Stage::Reported;
+        Ok(())
+    }
+
+    /// The run this chat leads, on or paused.
+    pub(super) fn run_led_by(&self, chat: &str) -> Option<&Run> {
+        self.run.as_ref().filter(|r| r.lead() == Some(chat))
+    }
+    /// For a chat of the run: whether it is on.
+    #[cfg(any(test, target_os = "macos", windows))]
+    pub(super) fn run_member(&self, chat: &str) -> Option<bool> {
+        self.run.as_ref().filter(|r| r.holding(chat).is_some()).map(|r| r.on)
+    }
+
+    /// A task of the run, or Plyloft's note to its orchestrator. None of them
+    /// ends by the clock: the run has its own.
+    pub(super) fn run_keeps(&self, item: &Item) -> bool {
+        let Some(lead) = self.run.as_ref().and_then(Run::lead) else { return false };
+        match item.kind {
+            "task" => item.from == lead,
+            "note" => (item.report.is_some() || item.origin == "plyloft") && item.to[0] == lead && item.status == "sent",
+            _ => false,
+        }
+    }
+
+    pub(super) fn slot_of(&self, chat: &str) -> Option<String> {
+        Some(self.run.as_ref()?.holding(chat)?.slot.clone())
+    }
+    /// Also while its chat isn't in the team yet.
+    pub(super) fn slot_at(&self, pty: &str) -> Option<String> {
+        Some(self.run.as_ref()?.slots.iter().find(|s| s.pty.as_deref() == Some(pty))?.slot.clone())
+    }
+    /// The chat is no longer there. Its place says why. Before its tasks go.
+    pub(super) fn slot_lost(&mut self, chat: &str, why: &str) {
+        let had_work = self.items.iter().any(|x| x.kind == "task" && x.open() && x.to[0] == chat && self.run_keeps(x));
+        let had_work = had_work
+            || self.nodes.iter().find(|p| p.id == chat).and_then(|p| p.thread.as_ref()).is_some_and(|c| self.held_for(c));
+        let pty = self.nodes.iter().find(|p| p.id == chat).map(|p| p.pty.clone());
+        let Some(run) = &mut self.run else { return };
+        if let Some(slot) = run.slots.iter_mut().find(|s| s.chat.is_none() && s.pty.is_some() && s.pty == pty) {
+            // It ended before it was in the team: opening it again is safe.
+            slot.leave("failed");
+            slot.state = SlotState::Held;
+            return;
+        }
+        let Some(slot) = run.slots.iter_mut().find(|s| s.chat.as_deref() == Some(chat)) else { return };
+        slot.leave(why);
+        let (key, lead) = (slot.slot.clone(), slot.part == Part::Lead);
+        run.moment.claims.remove(&key);
+        if had_work {
+            run.note("chatEnded", None, Some(key));
+        }
+        if lead {
+            self.pause_run("lead");
+        } else if had_work {
+            #[cfg(any(test, target_os = "macos", windows))]
+            self.say_to_lead("A chat of this team is no longer open. What it had in hand isn't done: use tasks to see it.");
+        }
+    }
+    /// The plainer word came first, from `slot_lost`.
+    pub(super) fn slot_closed(&mut self, slot: Option<String>, why: &str) {
+        let Some(run) = &mut self.run else { return };
+        let Some(slot) = slot.and_then(|s| run.slots.iter_mut().find(|x| x.slot == s)) else { return };
+        // The orchestrator's place is never empty for good.
+        if slot.part == Part::Lead && slot.state == SlotState::Held {
+            return;
+        }
+        slot.leave(why);
+        slot.closed = why == "closed" || why == "skipped";
+        if slot.closed {
+            // Nobody takes its work up again. A fix it was at ends there.
+            let key = slot.slot.clone();
+            run.after.retain(|a| a.slot != key || a.stage != Stage::Working);
+            for a in run.after.iter_mut().filter(|a| a.slot == key && a.stage == Stage::Fixing) {
+                (a.stage, a.now) = (Stage::Done, None);
+            }
+        }
+    }
+
+    /// At every beat, like the permission to wake.
+    pub(super) fn limit_run(&mut self) {
+        let Some(run) = self.run.as_ref().filter(|r| r.on) else { return };
+        let hit = |s: &Slot| s.chat.as_ref().and_then(|c| self.states.get(c)).is_some_and(|(s, _)| *s == ChatState::UsageLimit);
+        if run.slots.iter().any(hit) {
+            self.pause_run("usageLimit");
+            self.changed();
+        }
+    }
+}
+
+#[cfg(any(test, target_os = "macos", windows))]
+impl Hub {
+    /// Another number at every pause and resume. None: the run isn't on, and
+    /// whatever runs for it has to end. Asked often by a running check.
+    pub(super) fn run_live(&self, ws: &str) -> Option<u64> {
+        self.0.lock().get(ws)?.run.as_ref().filter(|r| r.on).map(|r| r.moment.turn)
+    }
+
+    /// One thread while the run is on. It ends with the pause, and one that
+    /// started meanwhile waits for it.
+    pub(super) fn drive(&self, ws: &str) {
+        let found = self.0.lock().get(ws).and_then(|r| r.run.as_ref()).filter(|r| r.on).map(|r| (r.moment.turn, r.moment.driver.clone()));
+        let Some((turn, driver)) = found else { return };
+        let (hub, ws) = (self.clone(), ws.to_owned());
+        let started = std::thread::Builder::new().name("connect-run".into()).spawn(move || {
+            let _one = driver.lock();
+            while hub.run_live(&ws) == Some(turn) {
+                let drew = hub.0.lock().get_mut(&ws).is_some_and(|room| {
+                    room.expire(now());
+                    room.run.as_mut().is_some_and(|r| std::mem::take(&mut r.moment.drew))
+                });
+                if drew {
+                    hub.remember(&ws);
+                }
+                after::step(&hub, &ws, APP.get());
+                std::thread::sleep(Duration::from_millis(if cfg!(test) { 5 } else { 1000 }));
+            }
+        });
+        if started.is_err() {
+            log::warn!("connect: a team's reports can't be followed: no thread");
+        }
+    }
+}
+
+#[cfg(all(test, any(target_os = "macos", windows)))]
+pub(super) mod checks;

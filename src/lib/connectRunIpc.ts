@@ -14,4 +14,4 @@ export const connectRunChecksAllow = (workspaceId: string, hash: string) =>
 
 /** `trials` replace the ones the team had, by program. */
 export const resumeRun = (more?: { wakes: number; hours: number } | null, trials?: RunTrials): RunAction =>
-  ({ op: "resumeRun", ...(more ? { more } : {}), ...(trials && Object.keys(trials).length ? { trials } : {}) }) as RunAction;
+  ({ op: "resumeRun", ...(more ? { more } : {}), ...(trials && Object.keys(trials).length ? { trials } : {}) });

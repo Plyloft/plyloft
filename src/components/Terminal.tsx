@@ -24,7 +24,7 @@ import { useSettings } from "../store/settingsStore";
 import { zoomKeyAction } from "../lib/textSize";
 import { textSizeNow, useTextSize, zoomText } from "../store/textZoomStore";
 import { REFIT_AFTER_SIZE_MS, followScreenReader, trailing } from "./terminalReading";
-import { useTiles } from "../store/tileStore";
+import { ptyIdFor, useTiles } from "../store/tileStore";
 import { codexStatusCheck } from "../lib/codexStatusCheck";
 import { checkResumedCodex, notifyCodexChange, pendingCliRenameOf } from "../store/tileTitles";
 import { passNameToCli } from "../lib/cliRename";
@@ -34,7 +34,7 @@ import { cliFreshCheck, cliStartVerdict, type TileCli } from "../lib/ptySpawnIpc
 import { codexStartWaitText } from "../lib/codexUpdateNotice";
 import { useDoctor } from "../store/doctorStore";
 import { decodeCliUnavailable } from "../lib/cliUnavailable";
-import { newPtyId, ptyEventGate } from "../lib/earlyPtyEvents";
+import { ptyEventGate } from "../lib/earlyPtyEvents";
 import {
   exitAsksBackend,
   verdictStartFailure,
@@ -979,7 +979,7 @@ export function Terminal({
     // 1.176.0 R7: the tile's PTY id is its own, and it listens before the
     // spawn: what arrives first is held (`lib/earlyPtyEvents`) and handed to
     // the handlers below once the spawn returned, in order, each once.
-    const wantedId = newPtyId();
+    const wantedId = ptyIdFor(tileId ?? screenTileId);
     let spawnAt = 0;
     // The died-at-once facts (`lib/startFailure`): typing, the program's
     // screen set-up, and its first output as text (bounded).

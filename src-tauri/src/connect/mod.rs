@@ -77,6 +77,7 @@ pub(crate) struct Hub(
     Arc<std::sync::OnceLock<crate::coordination::CoordinationRegistry>>,
     Arc<std::sync::OnceLock<proposals::ReadCards>>,
     Arc<work::Store>,
+    Arc<run::store::Store>,
 );
 #[derive(Default, Serialize, Clone)]
 pub(crate) struct Room {
@@ -129,6 +130,8 @@ pub(crate) struct Room {
     #[serde(skip)]
     states: HashMap<String, (ChatState, i64)>,
     // What the person let this team do by itself (`run`).
+    #[serde(skip)]
+    run: Option<run::Run>,
     #[serde(rename = "run")]
     run_view: Option<run::View>,
     #[serde(rename = "cardRun")]
@@ -434,6 +437,8 @@ pub(crate) enum Action {
     ResumeRun {
         #[serde(default)]
         more: Option<run::More>,
+        #[serde(default)]
+        trials: HashMap<String, run::Trial>,
     },
     EndRun,
     StartCards {
@@ -562,6 +567,7 @@ impl Room {
     }
     fn expire(&mut self, t: i64) {
         let mut changed = self.prune_restores(t);
+        let kept: Vec<String> = self.items.iter().filter(|x| self.run_keeps(x)).map(|x| x.id.clone()).collect();
         changed |= self.expire_waking(t);
         let before = self.standby.len();
         self.standby
@@ -573,6 +579,7 @@ impl Room {
                 || item.reportable
                 || (item.held && item.status == "rejected"))
                 && (t < item.created || t >= item.deadline)
+                && !kept.contains(&item.id)
             {
                 item.withdraw("expired");
                 changed = true;
@@ -588,6 +595,7 @@ impl Room {
                 changed = true;
             }
         }
+        changed |= self.tick_run(t);
         if changed {
             self.changed()
         }
@@ -617,7 +625,9 @@ impl Room {
             self.forget_wait(&key);
         }
         self.stop_waking(id, "paused");
-        for item in &mut self.items {
+        // Pause all keeps what a run has in hand: Resume goes on with it.
+        let kept: Vec<String> = self.items.iter().filter(|x| id == "*" && self.run_keeps(x)).map(|x| x.id.clone()).collect();
+        for item in self.items.iter_mut().filter(|x| !kept.contains(&x.id)) {
             if id == "*" || item.involves(id) {
                 item.withdraw("cancelled");
             }
@@ -675,6 +685,7 @@ impl Room {
 
     fn remove(&mut self, id: &str) {
         self.finish_restore_source(id);
+        self.slot_lost(id, "ended");
         self.note_gone(id);
         self.typed.remove(id);
         self.enters.remove(id);
@@ -930,7 +941,7 @@ impl Room {
         done
     }
     fn perform(&mut self, action: Action) -> Result<()> {
-        if !self.enabled && !matches!(action, Action::Enable { .. } | Action::View | Action::DismissTeam | Action::DismissTrouble | Action::ForgetWork | Action::HushWork) {
+        if !self.enabled && !matches!(action, Action::Enable { .. } | Action::View | Action::DismissTeam | Action::DismissTrouble | Action::ForgetWork | Action::HushWork) && !action.of_run() {
             return Err("Enable Connect first.".into());
         }
         match action {
@@ -990,7 +1001,7 @@ impl Room {
                 if peer.provider != "Codex" || peer.pty != pty {
                     return Err("The Codex session has changed.".into());
                 }
-                self.forget_chat(&pty);
+                self.leave_chat(&pty);
                 return Ok(());
             }
             Action::AllowWaking { id, wakes, hours } => self.allow_waking(&id, wakes, hours)?,
@@ -1001,7 +1012,7 @@ impl Room {
             Action::SlotState { slot, state, why, pty, copy } => self.set_slot(&slot, state, why, pty, copy)?,
             Action::ChecksOk { task, ok } => self.set_checks_ok(&task, ok)?,
             Action::PauseRun => self.pause_run("person"),
-            Action::ResumeRun { more } => self.resume_run(more)?,
+            Action::ResumeRun { more, trials } => self.resume_run(more, trials)?,
             Action::EndRun => self.end_run(),
             Action::StartCards { consent } => self.start_cards(consent)?,
             Action::CardStep { id, step } => self.step_card(&id, step)?,
@@ -1075,6 +1086,7 @@ impl Room {
             Action::Enable { enabled } => {
                 self.hushed = false;
                 if !enabled {
+                    self.end_run();
                     self.invalidate("*");
                     self.trials.clear();
                     self.restores.clear();
@@ -1212,6 +1224,7 @@ impl Room {
                 if id == "*" {
                     self.paused = paused;
                     if paused {
+                        self.pause_run("pausedAll");
                         self.invalidate("*")
                     }
                 } else if let Some(i) = self.edges.iter().position(|e| e.id == id) {
@@ -1276,23 +1289,38 @@ impl Room {
         Ok(())
     }
 }
-// Only newer patches in families already measured with the same transport.
 // Strict canonical decimal components exclude prereleases and ambiguous output.
 fn trial_candidate(provider: &str, version: &str) -> bool {
     can_try(provider, version, cfg!(windows))
 }
-/// On Windows from the first patch a Mac measured: that says the CLI can do
-/// it, not that it does there. One proved there goes in the list of
-/// `transport`, which is read first.
+/// Any later stable one of the families measured with this transport: Claude
+/// 2.x and Codex 0.x. Whether its chat is the one it says is checked at every
+/// call, as for a measured one. On Windows from the first a Mac measured: that
+/// says the CLI can do it, not that it does there. One proved there goes in
+/// the list of `transport`, which is read first.
 fn can_try(provider: &str, version: &str, windows: bool) -> bool {
-    let Some((family, patch)) = version.rsplit_once('.') else { return false; };
-    let Ok(n) = patch.parse::<u32>() else { return false; };
-    n.to_string() == patch && match (provider, family) {
-        ("Claude", "2.1") => n > 353 || (windows && n == 353),
-        ("Codex", "0.178") => windows && n == 0,
-        ("Codex", "0.179" | "0.180") => n > 0 || windows,
-        _ => false,
+    let mut parts = [0u32; 3];
+    let mut said = version.split('.');
+    for part in &mut parts {
+        let Some(n) = said.next().and_then(|s| s.parse::<u32>().ok().filter(|n| n.to_string() == s)) else { return false };
+        *part = n;
     }
+    if said.next().is_some() {
+        return false;
+    }
+    let (first, measured): ([u32; 3], &[[u32; 3]]) = match (provider, parts[0]) {
+        ("Claude", 2) => ([2, 1, 353], &[[2, 1, 353]]),
+        ("Codex", 0) => ([0, 178, 0], &[[0, 178, 0], [0, 179, 0], [0, 180, 0]]),
+        _ => return false,
+    };
+    parts >= first && (windows || !measured.contains(&parts))
+}
+/// Whether Plyloft can tell which program this one runs.
+#[cfg(windows)]
+fn told(path: &str, all: &str) -> bool {
+    compatibility::codex_from_npm(path, all)
+        || matches!(crate::platform::launch_argv(path, all).as_slice(),
+            [program] if std::path::Path::new(program).extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")))
 }
 /// One that starts another program Plyloft can't tell is by hand, and asks nothing.
 #[cfg(windows)]
@@ -1304,9 +1332,7 @@ fn asks_trial(env: &crate::shell_env::ShellEnv) -> Vec<&'static str> {
         let version = format!("{a}.{b}.{c}");
         trial_candidate(provider, &version)
             && !transport::compatible(provider, Some(&version))
-            && (compatibility::codex_from_npm(path, &env.path)
-                || matches!(crate::platform::launch_argv(path, &env.path).as_slice(),
-                    [program] if std::path::Path::new(program).extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))))
+            && told(path, &env.path)
     };
     [("Claude", &env.claude_path, &env.claude_version), ("Codex", &env.codex_path, &env.codex_version)]
         .into_iter()
@@ -1321,17 +1347,18 @@ impl Hub {
     }
     #[cfg(any(target_os = "macos", windows))]
     fn trial_allowed(&self, ws: &str, provider: &str, version: &str) -> bool {
-        self.0.lock().get(ws).is_some_and(|r| r.enabled
-            && r.trials.get(provider).is_some_and(|v| v == version))
+        self.0.lock().get(ws).is_some_and(|r| r.may_try(provider, version))
     }
     fn apply(&self, ws: &str, action: Action, version: Option<u64>) -> Result<Room> {
         let ws = &clean(ws, 256)?;
         let remember = action.shapes_team();
+        let drives = matches!(action, Action::StartRun { .. } | Action::ResumeRun { .. });
         // Only the first time, so nothing later waits for a write. Read before
         // the room lock: `remember` takes the two in this order.
         let first = !self.0.lock().get(ws).is_some_and(|r| r.loaded);
         let saved = if first { self.1.team(ws) } else { None };
         let work = if first { self.4.work(ws) } else { None };
+        let run = if first { self.5.run(ws) } else { None };
         let forget = matches!(action, Action::ForgetWork);
         let dismiss = matches!(action, Action::DismissTrouble);
         let (trouble, bell) = (self.4.trouble(), self.4.bell());
@@ -1344,6 +1371,9 @@ impl Hub {
             room.bell = bell;
             if let Some(work) = work {
                 room.load_work(work);
+            }
+            if let Some(run) = run {
+                room.load_run(run);
             }
         }
         room.expire(now());
@@ -1377,11 +1407,18 @@ impl Hub {
             self.4.dismiss_trouble();
         }
         if forget {
+            self.5.forget(ws);
             self.4.forget(ws);
         }
         if remember {
             self.remember(ws);
         }
+        #[cfg(any(test, target_os = "macos", windows))]
+        if drives {
+            self.drive(ws);
+        }
+        #[cfg(not(any(test, target_os = "macos", windows)))]
+        let _ = drives;
         Ok(view)
     }
     /// What the window's call gets back. Runs on the main thread.
@@ -1510,7 +1547,7 @@ impl Hub {
             match (key, session) {
                 (Some(key), Some(id)) => {
                     if !room.observe_claude(&key, account, id) {
-                        room.forget_chat(pty);
+                        room.leave_chat(pty);
                         room.left.insert(pty.into());
                     }
                 }
@@ -1522,7 +1559,7 @@ impl Hub {
                         room.changed();
                     }
                     if room.ended_elsewhere(pty, id) {
-                        return room.forget_chat(pty);
+                        return room.leave_chat(pty);
                     }
                 }
                 (None, _) => {}
@@ -1535,7 +1572,7 @@ impl Hub {
     // file cannot be updated. A stale event must never retire Claude.
     pub(crate) fn retire_codex(&self, pty: &str) {
         self.each_room(|room| {
-            room.nodes.iter().any(|p| p.pty == pty && p.provider == "Codex") && room.forget_chat(pty)
+            room.nodes.iter().any(|p| p.pty == pty && p.provider == "Codex") && room.leave_chat(pty)
         });
     }
 
@@ -1568,6 +1605,7 @@ impl Hub {
     }
     /// Chats end with Plyloft from here on. What is saved stays as it is.
     pub(crate) fn quitting(&self) {
+        self.5.close(&self.0);
         self.4.close(&self.0);
         self.1.close();
     }
