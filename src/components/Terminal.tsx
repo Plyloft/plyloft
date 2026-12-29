@@ -107,7 +107,7 @@ import {
   tileHeaderStatusFor,
   type ReadinessKind,
 } from "../lib/tileHeaderStatus";
-import { drawNow, followDrawn, type DrawnStream } from "../lib/ptyDrawn";
+import { clearsScreen, drawNow, followDrawn, screenLost, type DrawnStream } from "../lib/ptyDrawn";
 import { createWriteBatcher, parseAtOnce } from "../lib/xtermBatch";
 import {
   readinessNotedOnScreenChange,
@@ -414,7 +414,7 @@ export function Terminal({
       let counted = false;
       const parsed = () => {
         counted = true;
-        drawnStream?.drew(data.length);
+        drawnStream?.drew(data.length, screenLost(ptyId) && clearsScreen(data));
         const scrolled = scrolledInBatch;
         scrolledInBatch = false;
         // One read of the screen for both.
@@ -438,9 +438,9 @@ export function Terminal({
         term.write(data, parsed);
       } catch (e) {
         if (counted) throw e;
-        // xterm refuses more than 50 MB that wait. It is never drawn, and
-        // would keep the screen behind for good.
-        drawnStream?.drew(data.length);
+        // xterm refuses more than 50 MB that wait. The screen is an old one
+        // until the program draws all of it again.
+        drawnStream?.refused(data.length);
       }
     });
 
@@ -709,11 +709,13 @@ export function Terminal({
         if (!ptyId) return;
         // The time runs from the bytes, not from their drawing: in a hidden
         // window xterm draws later, and nothing would look again.
-        if (!drawNow(ptyId)) return schedulePromptBoxScan();
+        if (!drawNow(ptyId)) return screenLost(ptyId) ? undefined : schedulePromptBoxScan();
         void settle();
       }, delay);
     };
-    const settle = async (): Promise<void> => {
+    /** `looks`: asked by somebody who only wants to know. It types nothing,
+     *  and what else a scan starts waits for the scan. */
+    const settle = async (looks = false): Promise<void> => {
         if (!ptyId) return;
         let judged: Promise<void> | null = null;
         // #47: the settled tail, not the last raw rows — an inline TUI
@@ -739,7 +741,7 @@ export function Terminal({
         }
         // 1.177.0 Compare: a Codex tile whose buffer is back at its start
         // screen after a turn was on it started a new conversation (`/new`).
-        if (vendor === "codex") {
+        if (vendor === "codex" && !looks) {
           const buf = term.buffer.active;
           noteCodexScreen(ptyId);
           const current = useTiles.getState().getTileByPtyId(ptyId);
@@ -778,7 +780,7 @@ export function Terminal({
         // only that grey text (`renameMayType`, review S1-2): never a paste
         // or image placeholder, a character under the cursor, or a row
         // whose cells can't be read.
-        if (!renaming && idleNow && renameMayType(emptyNow, cells)) {
+        if (!looks && !renaming && idleNow && renameMayType(emptyNow, cells)) {
           const id = ptyId;
           const tile = useTiles.getState().getTileByPtyId(id);
           const name = tile?.pendingCliRename;
@@ -807,7 +809,7 @@ export function Terminal({
             });
           }
         }
-        if (dictationTarget?.mode === "shell") {
+        if (dictationTarget?.mode === "shell" && !looks) {
           const id = ptyId;
           ptyPromptIdle(id)
             .then((idle) => {
@@ -822,9 +824,7 @@ export function Terminal({
     const unregisterSettle = screenTileId && vendor
       ? registerTileSettle(screenTileId, async () => {
           if (!ptyId || Date.now() - lastDataStamp < PROMPT_BOX_SETTLE_MS || !drawNow(ptyId)) return;
-          if (promptBoxTimer) clearTimeout(promptBoxTimer);
-          promptBoxTimer = null;
-          await settle();
+          await settle(true);
         })
       : null;
     // Terminals block P2 walk: a name the member has just given is typed as

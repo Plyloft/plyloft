@@ -1,16 +1,18 @@
 import type { ClaudeChatReadiness } from "./claudeChatReadiness";
 import type { ChatState, ConnectState, Edge, Item, Peer, Proposal, TeamOffer } from "./connectIpc";
+import { screenLost } from "./ptyDrawn";
 import { tileHeaderStatusFor } from "./tileHeaderStatus";
 import { idleWarning, STARTING_MS } from "./tileStatusLine";
 import type { Tile } from "../store/tileStore";
 
 type Observed = Pick<Tile, "kind" | "status" | "startedAt"> &
-  Partial<Pick<Tile, "question" | "menuInView" | "readiness" | "lastOutputAt" | "pendingClose">>;
+  Partial<Pick<Tile, "question" | "menuInView" | "readiness" | "lastOutputAt" | "pendingClose" | "ptyId">>;
 
 /** One closed word for an orchestrator, from what the tile's header already
  *  shows. Never screen text. Unknown whenever the header itself isn't sure. */
 export function chatState(tile: Observed, stage: ClaudeChatReadiness | undefined, now: number): ChatState {
   if ((tile.kind !== "claude" && tile.kind !== "codex") || tile.status !== "running" || tile.pendingClose) return "unknown";
+  if (screenLost(tile.ptyId)) return "unknown";
   if (tile.question === "usageLimit") return "usageLimit";
   if (tile.question || tile.menuInView || stage === "setup") return "asksPerson";
   const r = tile.readiness;

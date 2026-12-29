@@ -245,7 +245,7 @@ export interface TeamRun {
    *  whatever the reason (`run/still.rs`). */
   still?: RunStill[];
 }
-export interface RunStill { slot: string; what: "open" | "background" | "plan" | "start" | "check" | "rest" }
+export interface RunStill { slot: string; what: "open" | "background" | "plan" | "start" | "check" | "line" | "copy" | "rest" }
 /** What the person's sheet says, whole. */
 export interface RunConsent {
   goal: string;

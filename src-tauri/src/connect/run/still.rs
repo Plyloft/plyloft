@@ -13,8 +13,9 @@ const NO_PLAN: i64 = 60_000;
 /// With nothing due at all, later than a team left with something running
 /// takes to be ready.
 const REST: i64 = STILL + 60_000;
-/// Each step of a check has a limit of its own.
-const CHECKING: i64 = 30 * 60_000;
+/// The line of all checks, or a copy being made ready: both can be slow and
+/// go on by themselves.
+const SLOW: i64 = 30 * 60_000;
 /// A program at work prints more often than this.
 const PRINTS: i64 = 60_000;
 /// A computer that slept did nothing meanwhile.
@@ -39,6 +40,10 @@ pub(super) enum What {
     Start,
     /// Finished work that Plyloft is to look at.
     Check,
+    /// Its checks still wait for their turn or for memory.
+    Line,
+    /// Its copy is still being made ready.
+    Copy,
     /// Nothing is due, and the team isn't ready either.
     Rest,
 }
@@ -52,8 +57,15 @@ pub(super) struct Still {
 struct Due {
     slot: String,
     what: What,
+    /// What the row says: it can change without starting the wait again.
+    says: What,
     mark: String,
     wait: i64,
+}
+impl Due {
+    fn new(slot: &Slot, what: What, mark: String, wait: i64) -> Self {
+        Self { slot: slot.slot.clone(), what, says: what, mark, wait }
+    }
 }
 #[derive(Clone, Debug, Default)]
 pub(super) struct Waits {
@@ -88,10 +100,15 @@ impl Room {
         let by_itself = |s: &Slot| matches!(s.why.as_deref(), Some("settingUp" | "busy"));
         let asks = run.slots.iter().any(|s| s.state == SlotState::Held && !by_itself(s));
         let states: String = run.slots.iter().map(|s| format!("{:?}{:?} ", s.state, s.why)).collect();
+        let copies = |s: &Slot| s.state == SlotState::Held && s.why.as_deref() == Some("settingUp");
+        let preparing = run.slots.iter().any(copies);
         for s in &run.slots {
             let starts = matches!(s.state, SlotState::ToOpen | SlotState::Opening | SlotState::ToMessage | SlotState::Messaging);
-            if (s.state == SlotState::Held && by_itself(s)) || (starts && !(asks && s.part == Part::Lead)) {
-                all.push(Due { slot: s.slot.clone(), what: What::Start, mark: states.clone(), wait: STILL });
+            if copies(s) {
+                all.push(Due::new(s, What::Copy, String::new(), SLOW));
+            // The one that plans is written to once a chat that works is there.
+            } else if (s.state == SlotState::Held && by_itself(s)) || (starts && !((asks || preparing) && s.part == Part::Lead)) {
+                all.push(Due::new(s, What::Start, states.clone(), STILL));
             }
             let Some(chat) = s.chat.as_deref().filter(|_| s.state == SlotState::On) else { continue };
             let new = |x: &&Item| x.status == "sent" && x.received.is_empty();
@@ -112,21 +129,27 @@ impl Room {
             }
             let mark = open.iter().map(|x| format!("{} {} ", x.id, x.status)).collect();
             let what = if left_on(chat) { What::Background } else { What::Open };
-            all.push(Due { slot: s.slot.clone(), what, mark, wait: STILL });
+            all.push(Due::new(s, what, mark, STILL));
         }
-        let on = |slot: &str| run.slots.iter().any(|s| s.slot == slot);
         let noted = |a: &After| self.items.iter().any(|x| x.status == "sent" && x.report.as_ref().is_some_and(|r| r.task == a.task));
-        for a in run.after.iter().filter(|a| on(&a.slot)) {
+        for a in &run.after {
+            let Some(slot) = run.slots.iter().find(|s| s.slot == a.slot) else { continue };
             let wait = match a.stage {
                 Stage::Reported if !asks => STILL,
-                Stage::Checking => CHECKING,
+                // One that runs ends by itself.
+                Stage::Checking if after::runs(&a.task) => continue,
+                Stage::Checking => SLOW,
                 // Its report waits at the orchestrator's place.
                 Stage::Done if !a.told && !noted(a) => STILL,
                 Stage::Reviewing | Stage::Fixing if a.now.is_none() => STILL,
                 // The person's row, the chat's own, or over.
                 Stage::Reported | Stage::AsksChecks | Stage::Working | Stage::Reviewing | Stage::Fixing | Stage::Done => continue,
             };
-            all.push(Due { slot: a.slot.clone(), what: What::Check, mark: format!("{} {:?} {}", a.task, a.stage, a.round), wait });
+            let mut due = Due::new(slot, What::Check, format!("{} {:?} {}", a.task, a.stage, a.round), wait);
+            if a.stage == Stage::Checking && after::in_line(&a.task) {
+                due.says = What::Line;
+            }
+            all.push(due);
         }
         let lead = run.slots.iter().find(|s| s.part == Part::Lead && s.state == SlotState::On);
         let works = |s: &Slot| s.chat.as_deref().is_some_and(|c| self.moves(run, c, t) || self.listening.contains(c));
@@ -139,7 +162,7 @@ impl Room {
                     ChatState::YourTurn => (What::Plan, NO_PLAN),
                     _ => (What::Plan, STILL),
                 };
-                all.push(Due { slot: lead.slot.clone(), what, mark: format!("{}", state == ChatState::YourTurn), wait });
+                all.push(Due::new(lead, what, format!("{}", state == ChatState::YourTurn), wait));
             }
         }
         all
@@ -160,7 +183,7 @@ impl Room {
                 _ => 0,
             };
             if waited >= due.wait && !named.iter().any(|n| n.slot == key.0) {
-                named.push(Still { slot: key.0.clone(), what: key.1 });
+                named.push(Still { slot: key.0.clone(), what: due.says });
             }
             since.insert(key, (due.mark, waited));
         }

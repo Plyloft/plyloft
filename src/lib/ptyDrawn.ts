@@ -12,33 +12,45 @@ export const PTY_BUSY = "The session hasn't read what was typed before this, so 
 /** Nothing was written, and why. */
 export class HeldBack extends Error {}
 
-/** `stuck`: it didn't catch up in the whole time once, and hasn't since. */
-type Stream = { end: number; behind: number; stuck: boolean; flush: () => void; wake: Set<() => void> };
+/** `stuck`: it didn't catch up in the whole time once, and hasn't since.
+ *  `lost`: xterm refused some output, so the screen is an old one. */
+type Stream = { end: number; behind: number; stuck: boolean; lost: boolean; flush: () => void; wake: Set<() => void> };
 const streams = new Map<string, Stream>();
 
 export interface DrawnStream {
   /** Output came in; `offset`: where it starts in the terminal's own. */
   arrived(length: number, offset?: number): void;
-  /** xterm has parsed this much more, or refused it: it is never drawn. */
-  drew(length: number): void;
+  /** xterm has parsed this much more. `whole`: with it the program cleared the
+   *  screen and drew it again (`clearsScreen`). */
+  drew(length: number, whole?: boolean): void;
+  /** xterm refused this much: it is never drawn. */
+  refused(length: number): void;
   end(): void;
 }
 
 /** `flush` hands xterm what waits for the next frame. */
 export function followDrawn(pty: string, flush: () => void): DrawnStream {
-  const s: Stream = { end: 0, behind: 0, stuck: false, flush, wake: new Set() };
+  const s: Stream = { end: 0, behind: 0, stuck: false, lost: false, flush, wake: new Set() };
   streams.set(pty, s);
   const tell = () => [...s.wake].forEach((f) => f());
+  const less = (length: number) => {
+    s.behind -= length;
+    if (s.behind > 0) return;
+    s.stuck = false;
+    tell();
+  };
   return {
     arrived(length, offset) {
       s.end = (offset ?? s.end) + length;
       s.behind += length;
     },
-    drew(length) {
-      s.behind -= length;
-      if (s.behind > 0) return;
-      s.stuck = false;
-      tell();
+    drew(length, whole) {
+      if (whole) s.lost = false;
+      less(length);
+    },
+    refused(length) {
+      s.lost = true;
+      less(length);
     },
     end() {
       if (streams.get(pty) === s) streams.delete(pty);
@@ -50,16 +62,29 @@ export function followDrawn(pty: string, flush: () => void): DrawnStream {
 /** The bytes on the screen, when they are all there are; else undefined. */
 export function drawnNow(pty: string): number | undefined {
   const s = streams.get(pty);
-  return s && s.behind === 0 ? s.end : undefined;
+  return s && s.behind === 0 && !s.lost ? s.end : undefined;
+}
+
+/** The screen lacks output that will never be drawn: it says nothing of now,
+ *  until its program draws it all again. */
+export const screenLost = (pty: string | null | undefined): boolean => !!pty && streams.get(pty)?.lost === true;
+
+/** The program clears the whole screen (or the terminal) in this output.
+ *  Split between two pieces it isn't seen, and the screen stays lost. */
+export function clearsScreen(data: Uint8Array): boolean {
+  for (let i = data.indexOf(27); i >= 0; i = data.indexOf(27, i + 1)) {
+    if (data[i + 1] === 99 || (data[i + 1] === 91 && data[i + 2] === 50 && data[i + 3] === 74)) return true;
+  }
+  return false;
 }
 
 /** Hands xterm all that came. False: some of it isn't on the screen yet, and
  *  what the screen shows is from before. */
 export function drawNow(pty: string): boolean {
   const s = streams.get(pty);
-  if (!s || s.behind === 0) return true;
-  s.flush();
-  return s.behind === 0;
+  if (!s) return true;
+  if (s.behind > 0) s.flush();
+  return s.behind === 0 && !s.lost;
 }
 
 type Sleep = (ms: number) => Promise<void>;
@@ -75,13 +100,15 @@ export async function drawnAll(pty: string, sleep: Sleep = plainSleep): Promise<
   const until = Date.now() + (streams.get(pty)?.stuck ? STUCK_MS : DRAW_MS);
   for (;;) {
     const s = streams.get(pty);
-    if (!s || s.behind === 0) return true;
+    if (!s) return true;
+    if (s.lost && s.behind === 0) return false;
+    if (s.behind === 0) return true;
     if (Date.now() >= until) {
       s.stuck = true;
       return false;
     }
     s.flush();
-    if (s.behind === 0) return true;
+    if (s.behind === 0) return !s.lost;
     let heard = () => {};
     const drew = new Promise<void>((done) => s.wake.add((heard = done)));
     await Promise.race([drew, sleep(500)]);

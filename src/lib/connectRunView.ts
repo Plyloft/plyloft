@@ -351,10 +351,11 @@ export function teamSentence(c: Pick<RunConsent, "lead" | "workers" | "reviewer"
   return `${who}${extra} ${c.place === "copies" ? `Each works in its own copy of the project${branch ? `, made from ${branch}` : ""}.` : "They all work in the project folder."}`;
 }
 /** What the person agrees to with Start, and nothing that isn't the case. */
-export function agreeWords(c: Pick<RunConsent, "lead" | "workers" | "reviewer" | "checks">): string {
+export function agreeWords(c: Pick<RunConsent, "lead" | "workers" | "reviewer" | "checks" | "place">): string {
   const others = c.lead !== c.reviewer && !(c.reviewer && c.workers[c.reviewer === "Claude" ? "claude" : "codex"]);
   return [
     "Uses your plan.",
+    c.place === "copies" && "Each chat commits its work in its own copy.",
     c.checks && "After each task the project’s checks run on this computer, on code the chats wrote, without asking you again.",
     c.reviewer && others && `${COMPANY[c.reviewer]} receives the changes to review.`,
     "Claude and Codex still ask you for permissions.",

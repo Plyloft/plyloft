@@ -17,6 +17,8 @@ export const STILL_WORDS: Record<RunStill["what"], string> = {
   plan: NO_PLAN,
   start: "It hasn’t started, and nothing has moved for some minutes",
   check: "Its finished work still waits to be checked, and nothing has moved for some minutes",
+  line: "Its checks still wait for their turn, or for free memory",
+  copy: "Its copy of the project is still being prepared",
   rest: "Nothing has moved in this team for some minutes",
 };
 

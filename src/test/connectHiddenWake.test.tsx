@@ -6,6 +6,7 @@
 import { Terminal as XTerm } from "@xterm/xterm";
 import { afterEach, expect, it, vi } from "vitest";
 import { Terminal } from "../components/Terminal";
+import { chatState } from "../lib/connectTeam";
 import { promptFree } from "../store/connectSend";
 import { useTiles, type Tile } from "../store/tileStore";
 import { act, renderUi } from "./render";
@@ -101,22 +102,53 @@ it.each(["slowed", "suspended"] as const)("and one whose turn still runs there c
   }
 });
 
-it("a chat whose output xterm refused once can be written to when it draws again", async () => {
-  const view = await team("slowed", [WORKING]);
-  const refuse = vi.spyOn(XTerm.prototype, "write").mockImplementation(() => { throw new Error("write data discarded"); });
+it("a chat whose output xterm refused is not written to until its program draws the whole screen again", async () => {
+  const view = await team("slowed", [OVER]);
   const print = async (text: string) => act(async () => {
     const data = Array.from(new TextEncoder().encode(text));
     view.tauri.emit("pty://data", { id: view.id, data, offset: view.next(data.length) });
     await vi.advanceTimersByTimeAsync(5 * SECOND);
   });
+  const free = async () => {
+    const asked = promptFree(view.id, () => null, true);
+    await act(() => vi.advanceTimersByTimeAsync(8 * SECOND));
+    return (await asked).ok;
+  };
+  const state = () => chatState(useTiles.getState().getTileByPtyId(view.id)!, undefined, Date.now());
   try {
-    await print("lost");
+    expect(await free()).toBe(true);
+    expect(state()).toBe("background");
+    const refuse = vi.spyOn(XTerm.prototype, "write").mockImplementation(() => { throw new Error("write data discarded"); });
+    await print("\x1b[HA question that is never drawn");
     expect(refuse).toHaveBeenCalled();
     refuse.mockRestore();
+    // The old screen still looks free.
+    expect(await free()).toBe(false);
+    await print("\x1b[1;1Ha row");
+    expect(await free()).toBe(false);
+    expect(state()).toBe("unknown");
+    expect(view.tauri.callsOf("connect_refused").map((c) => c.args.why)).toEqual(["notDrawn"]);
     await print(OVER);
-    const free = promptFree(view.id, () => null, true);
-    await act(() => vi.advanceTimersByTimeAsync(8 * SECOND));
-    expect(await free).toMatchObject({ ok: true });
+    expect(await free()).toBe(true);
+    expect(state()).toBe("background");
+  } finally {
+    view.restore();
+    view.unmount();
+  }
+});
+
+it("looking whether a chat is free writes nothing there, also with a name that waits to be typed", async () => {
+  // No timer runs: only the look itself could.
+  const view = await team("suspended", [OVER]);
+  try {
+    act(() => useTiles.setState((s) => ({ byWorkspace: { ws: { ...s.byWorkspace.ws, tiles: s.byWorkspace.ws.tiles.map((t) => ({ ...t, pendingCliRename: "Search" })) } } })));
+    for (let i = 0; i < 3; i++) {
+      const free = promptFree(view.id, () => null, true);
+      await act(() => vi.advanceTimersByTimeAsync(8 * SECOND));
+      expect(await free).toMatchObject({ ok: true });
+    }
+    expect(view.tauri.callsOf("pty_write")).toEqual([]);
+    expect(useTiles.getState().getTileByPtyId(view.id)?.pendingCliRename).toBe("Search");
   } finally {
     view.restore();
     view.unmount();

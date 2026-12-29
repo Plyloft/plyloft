@@ -144,6 +144,8 @@ fn step_with(hub: &Hub, ws: &str, means: &Arc<dyn Means>) {
 #[derive(Default)]
 struct Memo {
     busy: bool,
+    /// Its checks run now. Each of their steps has a limit of its own.
+    runs: bool,
     since: Option<Instant>,
     not_before: Option<Instant>,
     /// Results spoiled in a row, and readings that failed in a row.
@@ -159,6 +161,21 @@ static MEMOS: std::sync::LazyLock<Mutex<HashMap<String, Memo>>> = std::sync::Laz
 pub(super) fn forget(run: Option<super::Run>) {
     let mut memos = MEMOS.lock();
     run.iter().flat_map(|r| &r.after).for_each(|a| drop(memos.remove(&a.task)));
+}
+
+/// Its checks run now, and don't wait in the line.
+pub(super) fn runs(task: &str) -> bool {
+    MEMOS.lock().get(task).is_some_and(|m| m.runs)
+}
+/// They wait for their turn there, or for memory.
+pub(super) fn in_line(task: &str) -> bool {
+    MEMOS.lock().get(task).is_some_and(|m| m.busy && !m.runs)
+}
+#[cfg(test)]
+pub(super) fn doing(task: &str, busy: bool, runs: bool) {
+    let mut memos = MEMOS.lock();
+    let memo = memos.entry(task.into()).or_default();
+    (memo.busy, memo.runs) = (busy, runs);
 }
 
 /// One thread at a time for a task.
@@ -177,7 +194,7 @@ impl Busy {
 impl Drop for Busy {
     fn drop(&mut self) {
         if let Some(memo) = MEMOS.lock().get_mut(&self.0) {
-            memo.busy = false;
+            (memo.busy, memo.runs) = (false, false);
         }
     }
 }
@@ -517,7 +534,9 @@ impl Job {
         let Some(before) = same.filter(|_| crate::checks_consent::check_files(&tree.root, base, &pipeline) == files) else {
             return Checked::NotNow;
         };
+        self.memo(|m| m.runs = true);
         let (done, calm) = self.run(turn, &pipeline, &tree.root, chat);
+        self.memo(|m| m.runs = false);
         if done.stopped || !self.live() {
             return Checked::NotNow;
         }

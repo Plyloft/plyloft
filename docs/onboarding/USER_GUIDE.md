@@ -2322,7 +2322,8 @@ follow the project you're in, not your first card's.
   The team uses your plan. Plyloft merges, pushes and publishes nothing.
 - **Change the team** opens the rest; each **?** explains its line.
   **A copy each** gives every chat its own copy of the project, on a branch
-  of its own. It starts from the project’s target branch, whatever area you
+  of its own, and each chat commits its work there. The copy starts from the
+  project’s target branch, whatever area you
   are in, without the changes you haven’t committed, and the chats don’t see
   each other’s work until you merge it. In **The project folder** they all
   change the files you have open, can overwrite each other and you, and

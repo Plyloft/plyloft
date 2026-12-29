@@ -435,6 +435,7 @@ fn a_pause_kills_the_check_and_a_resume_starts_it_again() {
     team.commit("a.txt", "two\n");
     team.done(&task);
     team.wait_for("pid");
+    assert!(runs(&task) && !in_line(&task), "it runs");
     let at = Instant::now();
     team.with(|room| room.pause_run("person"));
     while team.project.line.status() != Default::default() {
@@ -472,6 +473,7 @@ fn a_pause_takes_a_waiting_check_out_of_the_line() {
         assert!(Instant::now() < end);
         std::thread::sleep(Duration::from_millis(5));
     }
+    assert!(in_line(&task) && !runs(&task), "it waits for its turn");
     team.with(|room| room.pause_run("person"));
     while waiting() != 0 {
         assert!(Instant::now() < end);

@@ -133,14 +133,20 @@ fn a_chat_that_never_opens_or_never_gets_its_message_is_named_and_one_the_person
             goes_by(&mut r, STILL + 2 * STEP, ChatState::YourTurn, false);
             let mine = slot(&r, Part::Worker).slot;
             let there = r.run.as_ref().unwrap().moment.waits.named.iter().any(|n| n.slot == mine && n.what == What::Start);
-            assert_eq!(there, state != SlotState::Held || why != "trust", "{state:?} {why}");
+            assert_eq!(there, state != SlotState::Held || why == "busy", "{state:?} {why}");
+            // A copy can take long: nobody is called for it before that.
+            if state == SlotState::Held && why == "settingUp" {
+                assert!(named(&r).is_empty());
+                goes_by(&mut r, SLOW - STILL, ChatState::YourTurn, false);
+                assert_eq!(named(&r), [What::Copy]);
+            }
         }
     }
 }
 
 #[test]
-fn work_nobody_looks_at_is_named_and_a_check_that_runs_has_longer() {
-    for (stage, wait) in [(Stage::Reported, STILL), (Stage::Checking, CHECKING), (Stage::Reviewing, STILL), (Stage::Fixing, STILL), (Stage::Done, STILL)] {
+fn work_nobody_looks_at_is_named_and_a_check_that_waits_has_longer() {
+    for (stage, wait) in [(Stage::Reported, STILL), (Stage::Checking, SLOW), (Stage::Reviewing, STILL), (Stage::Fixing, STILL), (Stage::Done, STILL)] {
         let mut r = team(|_| ());
         let place = slot(&r, Part::Worker).slot;
         r.run.as_mut().unwrap().after.push(After { task: "t".into(), slot: place, stage, ..After::default() });
@@ -149,6 +155,27 @@ fn work_nobody_looks_at_is_named_and_a_check_that_runs_has_longer() {
         goes_by(&mut r, 3 * STEP, ChatState::YourTurn, false);
         assert_eq!(named(&r), [What::Check], "{stage:?}");
     }
+}
+
+#[test]
+fn a_check_that_runs_is_never_called_still_and_one_in_the_line_is_called_that() {
+    let mut r = team(|_| ());
+    let place = slot(&r, Part::Worker).slot;
+    let task = id();
+    r.run.as_mut().unwrap().after.push(After { task: task.clone(), slot: place, stage: Stage::Checking, ..After::default() });
+    after::doing(&task, true, false);
+    goes_by(&mut r, SLOW - STEP, ChatState::YourTurn, false);
+    assert!(named(&r).is_empty());
+    goes_by(&mut r, 3 * STEP, ChatState::YourTurn, false);
+    assert_eq!(named(&r), [What::Line]);
+    // Its turn came: hours of slow steps, each within its own limit.
+    after::doing(&task, true, true);
+    goes_by(&mut r, 4 * SLOW, ChatState::YourTurn, false);
+    assert!(named(&r).is_empty());
+    // Nobody has it in hand any more.
+    after::doing(&task, false, false);
+    goes_by(&mut r, SLOW + 2 * STEP, ChatState::YourTurn, false);
+    assert_eq!(named(&r), [What::Check]);
 }
 
 #[test]
