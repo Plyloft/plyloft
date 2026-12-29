@@ -107,7 +107,7 @@ export function RunStatus({ run, act, onOpenChats, onEnd }: {
 }
 
 const cut = (goal: string) => {
-  const first = goal.trim().split("\n")[0];
+  const first = goal.trim().split("\n")[0].trimEnd().replace(/\.$/, "");
   return [...first].length > 90 ? `${[...first].slice(0, 90).join("").trimEnd()}…` : first;
 };
 

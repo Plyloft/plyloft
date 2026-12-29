@@ -170,8 +170,8 @@ export function RunSheet({ ws, onStart, onClose }: {
           : "They all change the files you have open now, on the branch you are on, and can overwrite each other’s work and yours. Plyloft doesn’t check or review the work there."}>
           <Segmented<RunPlace> label="Where they work" value={draft.place} onChange={(place) => change({ place })}
             options={[{ value: "copies", label: "A copy of the project each" }, { value: "project", label: "The project folder" }]} />
-          {copies && noCopies && <CBtn onClick={() => { onClose(); openProjectSetUp(ws); }}>Set up the project</CBtn>}
         </Line>
+        {copies && noCopies && <Line label=""><CBtn onClick={() => { onClose(); openProjectSetUp(ws); }}>Set up the project</CBtn></Line>}
         {copies && (scripts.length > 0 || others.length > 0 || checks) && (
           <Line label="Checks">
             {scripts.length ? <>
