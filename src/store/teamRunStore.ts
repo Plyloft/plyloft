@@ -1,12 +1,513 @@
-import { connectControl, type ConnectState, type RunAction } from "../lib/connectIpc";
-import type { Tile } from "./tileStore";
+/**
+ * 1.191.0: the window's part of a Connect team that works by itself. The
+ * backend decides (`connect/run.rs`) and lists one step at a time; this opens
+ * that chat, in its copy once the copy is ready, and types Plyloft's constant
+ * message at a prompt proven empty.
+ *
+ * - One chat at a time in the whole app (`takeTurn`).
+ * - A step is claimed only when it can be done now. The terminal's id is told
+ *   to the backend before the terminal starts, so a window loaded again never
+ *   opens a second one.
+ * - Whatever a chat asks holds that chat alone, with its reason, and is never
+ *   answered here. The others go on.
+ * - After Stop nothing is opened or typed. A terminal that was starting ends
+ *   its start and joins the team; Resume goes on from there.
+ */
+import { useCallback, useEffect, useState } from "react";
+import { copyCreate, copyList, ptyKill, terminalSessionsHistoryAll, type CopyView } from "../ipc";
+import { connectControl, connectRunDisk, type ConnectState, type RunAction, type RunSlot, type RunTodo, type SlotState, type SlotWhy, type TeamRun } from "../lib/connectIpc";
+import { resumeAccountOf } from "../lib/claudeAccountNames";
+import { plainCopyError } from "../lib/copyWords";
+import { newPtyId } from "../lib/earlyPtyEvents";
+import { samePath } from "../lib/paths";
+import { isWindows } from "../lib/platform";
+import { copyNameOf, copyWaits, kindOf, recordOf, runOn, seenOf, slotIn, type Seen } from "../lib/teamRun";
+import { resumeMessage, runMessage } from "../lib/teamRunWords";
+import { tileScreenNow } from "../lib/tileScreen";
+import { promptFree, sendRunMessage, stillUnsent } from "./connectSend";
+import { useCopies } from "./copiesStore";
+import { useDoctor } from "./doctorStore";
+import { openCodexTile } from "./openCodexTile";
+import { isUp, takeTurn } from "./reopenAll";
+import { holdReopen, settleReopen, useReopen } from "./reopenStore";
+import { resumeConversation } from "./resumeConversation";
+import { useTiles, type Tile } from "./tileStore";
+import { useWorkspaces } from "./workspaceStore";
 
 export interface TeamRunHandle {
   /** The state after it, or the backend's words as the rejection. */
   act: (action: RunAction) => Promise<ConnectState>;
+  /** By place: why its copy or its chat couldn't be opened, in words. */
+  said: Readonly<Record<string, string>>;
+}
+
+const BEAT_MS = 2000;
+const LOOK_MS = 500;
+/** Within the two minutes after which the backend gives a step back. */
+const SPEAK_MS = 30_000;
+/** A chat still without a prompt by then lets the others go on. */
+const OPEN_MS = 90_000;
+/** The same, for a prompt that isn't free for the message. */
+const FREE_MS = 20_000;
+/** A chat that got the message calls Connect sooner than this. */
+const ANSWER_MS = 15_000;
+const COPY_MS = 5000;
+const DISK_MS = 30_000;
+
+// Until `SlotWhy` has it.
+const BUSY = "busy" as SlotWhy;
+const NOT_THERE = "Its conversation isn’t in this project’s record any more.";
+const NO_START = "Its program can’t start on this computer now.";
+
+const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+const words = (e: unknown) => (typeof e === "string" ? e : "Plyloft couldn’t do it.");
+const allTiles = () => Object.values(useTiles.getState().byWorkspace).flatMap((w) => w.tiles);
+const tileOf = (pty: string) => allTiles().find((t) => t.ptyId === pty || (!t.ptyId && t.wantedPty === pty));
+const seen = (tile: Tile): Seen => seenOf(tile, tileScreenNow(tile.id));
+
+class Driver {
+  latest: ConnectState | null = null;
+  said: Record<string, string> = {};
+  /** How many hooks show it: none, and nothing new is begun. */
+  shown = 0;
+  changed: (() => void) | null = null;
+  private running = false;
+  /** The terminals this window knows. Any other is from before a reload. */
+  private mine = new Set<string>();
+  private tileBy = new Map<string, string>();
+  private since = new Map<string, number>();
+  private left = new Map<string, { text?: string; at: number; worked: boolean }>();
+
+  constructor(readonly ws: string) {}
+
+  see(state: ConnectState): void {
+    if (!this.latest || state.version >= this.latest.version) this.latest = state;
+  }
+
+  forget(): void {
+    if (!this.running) this.latest = null;
+  }
+
+  async act(action: RunAction): Promise<ConnectState> {
+    const next = await connectControl(this.ws, action, null);
+    if (next) this.see(next);
+    return next;
+  }
+
+  private async view(): Promise<void> {
+    const next = await connectControl(this.ws, { op: "view" }, null).catch(() => null);
+    if (next) this.see(next);
+  }
+
+  private run(id: string): TeamRun | null {
+    return this.shown > 0 && this.latest?.run?.id === id ? this.latest.run : null;
+  }
+  private slot(run: string, slot: string): RunSlot | null {
+    return this.latest ? slotIn(this.latest, run, slot) : null;
+  }
+  private goesOn = (id: string) => !!this.run(id) && runOn(this.latest!);
+
+  /** False: the backend didn't take it. The place is no longer ours. */
+  private async tell(slot: string, state: SlotState, why: SlotWhy | null = null, more: { pty?: string; copy?: string | null } = {}): Promise<boolean> {
+    return this.act({ op: "slotState", slot, state, why, ...(more.pty ? { pty: more.pty } : {}), ...(more.copy ? { copy: more.copy } : {}) })
+      .then(() => true, () => false);
+  }
+  private say(slot: string, text: string | null): void {
+    if ((this.said[slot] ?? null) === text) return;
+    const { [slot]: _, ...rest } = this.said;
+    this.said = text ? { ...rest, [slot]: text } : rest;
+    this.changed?.();
+  }
+  /** True once in `ms` for this key. */
+  private due(key: string, ms: number): boolean {
+    const now = Date.now();
+    if (now - (this.since.get(key) ?? -Infinity) < ms) return false;
+    this.since.set(key, now);
+    return true;
+  }
+
+  async go(): Promise<void> {
+    const id = this.latest?.run?.id;
+    if (this.running || !id || !this.run(id)) return;
+    this.running = true;
+    try {
+      await this.recover(id);
+      if (this.goesOn(id)) await this.lookAtHeld(id);
+      let last = "";
+      while (this.goesOn(id)) {
+        const todo: RunTodo | undefined = this.latest!.run!.todo[0];
+        const key = todo && `${todo.slot} ${todo.do}`;
+        if (!todo || key === last) break;
+        last = key;
+        const message = todo.do === "message" || todo.do === "resume";
+        if (!(await (message ? this.message(id, todo) : this.open(id, todo)))) break;
+      }
+    } finally {
+      this.running = false;
+    }
+  }
+
+  /** A terminal without a tile was started before this window was loaded
+   *  again: nobody can see it or answer it. One that got no message yet is
+   *  ended before its place is opened again, so there are never two. */
+  private async recover(id: string): Promise<void> {
+    for (const { slot, pty, state, chat, copyId } of this.run(id)?.slots ?? []) {
+      if (!pty || this.mine.has(pty)) continue;
+      this.mine.add(pty);
+      if (tileOf(pty) || state === "on" || state === "messaging" || state === "gone" || (chat && state !== "toMessage")) continue;
+      await ptyKill(pty).catch(() => {});
+      // One that had joined reads as closed by the person until this.
+      await this.tell(slot, "toOpen", null, { copy: copyId });
+    }
+  }
+
+  // ── Opening ───────────────────────────────────────────────────────
+
+  private async open(id: string, todo: RunTodo): Promise<boolean> {
+    const project = useWorkspaces.getState().workspaces.find((w) => w.id === this.ws);
+    // A hidden window starts no terminal: they would all start together when
+    // it comes back.
+    if (!project || !useDoctor.getState().env || document.hidden) return false;
+    if (todo.provider === "Codex" && this.codexStarts(todo.place === "project" ? project.cwd : null)) return false;
+    const turn = takeTurn();
+    if (!turn) return false;
+    try {
+      await this.act({ op: "claimSlot", slot: todo.slot });
+    } catch {
+      turn();
+      return false;
+    }
+    this.say(todo.slot, null);
+    const told: { pty?: string; copy?: string | null } = { copy: todo.copyId };
+    const speak = setInterval(() => void this.tell(todo.slot, "opening", null, told), SPEAK_MS);
+    // Its own tiles don't put away what is offered to reopen here.
+    const offered = (useReopen.getState().byWorkspace[this.ws] ?? []).find((r) => todo.conversation && r.cliSessionId === todo.conversation);
+    const settled = new Map<string, string | null>();
+    holdReopen(this.ws);
+    try {
+      const tile = await this.start(id, todo, project.cwd, told);
+      if (tile) {
+        if (offered) settled.set(offered.id, tile.id);
+        await this.join(id, todo, tile.id, told);
+      }
+    } catch (e) {
+      this.say(todo.slot, words(e));
+      await this.tell(todo.slot, "held", "failed", told);
+    } finally {
+      clearInterval(speak);
+      settleReopen(this.ws, settled);
+      turn();
+    }
+    return true;
+  }
+
+  /** Windows can't tell apart two Codex that begin together in one folder:
+   *  one the person opened there comes up first. */
+  private codexStarts(folder: string | null): boolean {
+    return isWindows() && !!folder && allTiles().some((t) => t.kind === "codex" && samePath(t.cwd, folder) && !isUp(t) && Date.now() - t.startedAt < OPEN_MS);
+  }
+
+  private async hold(slot: string, why: SlotWhy, told: { pty?: string; copy?: string | null }, text: string | null = null): Promise<null> {
+    this.say(slot, text);
+    await this.tell(slot, "held", why, told);
+    return null;
+  }
+
+  /** The tile of this place, or null once the backend heard why not. */
+  private async start(id: string, todo: RunTodo, project: string, told: { pty?: string; copy?: string | null }): Promise<Tile | null> {
+    const { slot } = todo;
+    // One that took too long before may still be there: it is that chat.
+    const before = allTiles().find((t) => t.id === this.tileBy.get(slot));
+    if (before && !before.pendingClose && before.status === "running" && before.ptyId) {
+      told.pty = before.ptyId;
+      return (await this.tell(slot, "opening", null, told)) ? before : null;
+    }
+    /** Right before a terminal: named to the backend, and Stop looked at
+     *  once more. Null: nothing is opened, the copy stays its place's. */
+    const name = async (): Promise<string | null> => {
+      const pty = newPtyId();
+      if (!this.goesOn(id)) {
+        await this.tell(slot, "toOpen", null, told);
+        return null;
+      }
+      told.pty = pty;
+      if (!(await this.tell(slot, "opening", null, told))) return null;
+      if (this.goesOn(id)) {
+        this.mine.add(pty);
+        return pty;
+      }
+      delete told.pty;
+      await this.tell(slot, "toOpen", null, told);
+      return null;
+    };
+    const env = useDoctor.getState().env;
+    const kind = kindOf(todo.provider);
+    if (todo.do === "reopen") return this.reopen(id, todo, told, name);
+    let cwd = project;
+    if (todo.place === "copies") {
+      const copy = await this.copy(id, todo, project, told);
+      if (!copy) return null;
+      cwd = copy.path;
+    }
+    const pty = await name();
+    if (!pty) return null;
+    const tile = kind === "claude" ? useTiles.getState().addClaudeTile(this.ws, cwd, { pty }) : openCodexTile(this.ws, cwd, env, "codex", { pty });
+    if (!tile) return this.hold(slot, "failed", told, NO_START);
+    this.tileBy.set(slot, tile.id);
+    return tile;
+  }
+
+  private async reopen(id: string, todo: RunTodo, told: { pty?: string; copy?: string | null }, name: () => Promise<string | null>): Promise<Tile | null> {
+    const { slot } = todo;
+    const all = await terminalSessionsHistoryAll().catch(() => null);
+    const row = all && todo.conversation ? recordOf(all.sessions, this.ws, todo.provider, todo.conversation) : undefined;
+    if (!row?.cliSessionId) return this.hold(slot, "failed", told, NOT_THERE);
+    if (!this.goesOn(id)) {
+      await this.tell(slot, "toOpen", null, told);
+      return null;
+    }
+    const out = await resumeConversation({
+      workspaceId: this.ws, cwd: row.cwd, kind: row.kind, cliSessionId: row.cliSessionId,
+      title: row.title ?? null, titleSource: row.titleSource ?? null, account: resumeAccountOf(row),
+    }, useDoctor.getState().env, { show: false, start: name });
+    if (out.kind === "failed") return out.stopped ? null : this.hold(slot, out.folderGone && todo.place === "copies" ? "noCopy" : "failed", told, out.message);
+    this.tileBy.set(slot, out.tileId);
+    return allTiles().find((t) => t.id === out.tileId) ?? null;
+  }
+
+  /** Its copy, ready to work in: the one it has, the one a window loaded
+   *  again was making for it, or a new one. */
+  private async copy(id: string, todo: RunTodo, project: string, told: { copy?: string | null }): Promise<CopyView | null> {
+    const { slot } = todo;
+    const name = copyNameOf(this.latest!.run!, slot);
+    const rows = await copyList(this.ws);
+    let copy = rows.find((r) => r.state === "active" && r.present && (r.id === todo.copyId || r.name === name));
+    if (!copy) {
+      const disk = await connectRunDisk(project).catch(() => null);
+      if (disk && !disk.enough) return this.hold(slot, "disk", {});
+      if (!this.goesOn(id)) {
+        await this.tell(slot, "toOpen");
+        return null;
+      }
+      try {
+        copy = await copyCreate(this.ws, name, kindOf(todo.provider));
+      } catch (e) {
+        return this.hold(slot, "noCopy", {}, plainCopyError(e).body);
+      }
+      useCopies.getState().upsert(this.ws, copy);
+    }
+    told.copy = copy.id;
+    const why = copyWaits(copy);
+    return why ? this.hold(slot, why, told) : copy;
+  }
+
+  /** Until it is at its prompt, asks something, or ended. Stop doesn't cut
+   *  it short: a terminal that has started is seen through. */
+  private async join(id: string, todo: RunTodo, tileId: string, told: { pty?: string; copy?: string | null }): Promise<void> {
+    const { slot } = todo;
+    let shown = 0;
+    for (;;) {
+      // The team ended: the chat stays, as any other.
+      if (!this.run(id)) return;
+      const tile = allTiles().find((t) => t.id === tileId);
+      if (!tile || tile.pendingClose) {
+        if (todo.part === "lead") await this.tell(slot, "held", "failed", told);
+        else await this.tell(slot, "gone", "skipped", told);
+        return;
+      }
+      if (tile.ptyId && told.pty !== tile.ptyId) {
+        told.pty = tile.ptyId;
+        this.mine.add(tile.ptyId);
+        if (!(await this.tell(slot, "opening", null, told))) return;
+      }
+      const at = seen(tile);
+      if (at.at === "ended" || shown >= OPEN_MS) return void (await this.hold(slot, "failed", told));
+      if (at.at === "asks") return void (await this.hold(slot, at.why, told));
+      if (at.at !== "starting" && (await this.joined(slot, tile.ptyId!, told.copy))) return;
+      await sleep(LOOK_MS);
+      if (!document.hidden) shown += LOOK_MS;
+    }
+  }
+
+  private async joined(slot: string, pty: string, copy?: string | null): Promise<boolean> {
+    try {
+      await this.act({ op: "joinRun", slot, pty, copy: copy ?? null });
+      this.say(slot, null);
+      return true;
+    } catch (e) {
+      this.say(slot, words(e));
+      return false;
+    }
+  }
+
+  // ── The message ───────────────────────────────────────────────────
+
+  private async message(id: string, todo: RunTodo): Promise<boolean> {
+    const { slot, pty } = todo;
+    const tile = pty ? tileOf(pty) : undefined;
+    if (!pty || !tile) return false;
+    const key = `free ${slot} ${pty}`;
+    const still = () => {
+      const now = this.slot(id, slot);
+      return this.goesOn(id) && now?.pty === pty && (now.state === "toMessage" || now.state === "messaging") ? null : "The team was stopped.";
+    };
+    // Proven before the step is taken: each message costs a wake.
+    const free = await promptFree(pty, still, true);
+    if (!free.ok) {
+      if (still()) return false;
+      const at = seen(tile);
+      if (!this.since.has(key)) this.since.set(key, Date.now());
+      const late = Date.now() - this.since.get(key)! >= FREE_MS;
+      // The backend pauses the team at a usage limit, and sees an end.
+      if (at.at === "limit" || at.at === "ended") return false;
+      const why: SlotWhy | null = at.at === "asks" ? at.why : at.at === "text" ? "text" : !late ? null : at.at === "working" ? BUSY : "question";
+      if (!why) return false;
+      this.since.delete(key);
+      return this.tell(slot, "held", why);
+    }
+    this.since.delete(key);
+    await this.view();
+    if (still()) return false;
+    try {
+      await this.act({ op: "claimSlot", slot });
+    } catch {
+      return false;
+    }
+    const run = this.run(id);
+    const text = run && (todo.do === "message" ? runMessage(todo.part, run.goal) : resumeMessage(todo.part));
+    const speak = setInterval(() => void this.tell(slot, "messaging"), SPEAK_MS);
+    try {
+      const out = text ? await sendRunMessage(pty, text, still) : { sent: false as const, left: false };
+      if (out.sent) await this.tell(slot, "on");
+      else if (out.left) {
+        this.left.set(slot, { text: text!, at: Date.now(), worked: false });
+        await this.tell(slot, "held", "sentence");
+      } else await this.tell(slot, "toMessage");
+    } finally {
+      clearInterval(speak);
+    }
+    return true;
+  }
+
+  /** The sentence of a wake stands in that chat's box, without its Enter. */
+  async sentenceLeft(chat: string): Promise<void> {
+    const slot = this.latest?.run?.slots.find((s) => s.chat === chat)?.slot;
+    if (!slot) return;
+    this.left.set(slot, { at: Date.now(), worked: false });
+    await this.tell(slot, "held", "sentence");
+  }
+
+  // ── What waits for the person ─────────────────────────────────────
+
+  /** Looks whether what held a place is over. Nothing is answered. */
+  private async lookAtHeld(id: string): Promise<void> {
+    for (const s of (this.run(id)?.slots ?? []).filter((x) => x.state === "held")) {
+      if (!this.goesOn(id)) return;
+      if (!s.pty) await this.lookAtFolder(s);
+      else if (s.why === "sentence") await this.lookAtSentence(s, s.pty);
+      else await this.lookAtChat(s, s.pty);
+    }
+  }
+
+  private async lookAtFolder(s: RunSlot): Promise<void> {
+    if (s.why === "disk") {
+      const project = useWorkspaces.getState().workspaces.find((w) => w.id === this.ws);
+      if (!project || !this.due(`disk ${s.slot}`, DISK_MS)) return;
+      const disk = await connectRunDisk(project.cwd).catch(() => null);
+      if (disk?.enough) await this.tell(s.slot, "toOpen");
+      return;
+    }
+    if (s.why !== "settingUp" && s.why !== "setupFailed") return;
+    if (!this.due(`copy ${s.slot}`, COPY_MS)) return;
+    const rows = await copyList(this.ws).catch(() => null);
+    if (!rows) return;
+    const copy = rows.find((r) => r.id === s.copyId && r.state === "active" && r.present);
+    const why = copy ? copyWaits(copy) : "noCopy";
+    if (!why) await this.tell(s.slot, "toOpen", null, { copy: s.copyId });
+    else if (why !== s.why) await this.tell(s.slot, "held", why, { copy: s.copyId });
+  }
+
+  private async lookAtChat(s: RunSlot, pty: string): Promise<void> {
+    const tile = tileOf(pty);
+    if (!tile) return;
+    const peer = this.latest?.nodes.find((n) => n.pty === pty);
+    // By hand until it is opened again.
+    if (s.why === "trial" && !peer?.capable) return;
+    // The backend's own reason, until the chat answers it.
+    if (s.why === "noAnswer") return;
+    const at = seen(tile);
+    if (at.at === "asks") {
+      if (at.why !== s.why) await this.tell(s.slot, "held", at.why);
+      return;
+    }
+    if (at.at === "starting" || at.at === "ended" || at.at === "limit") return;
+    if (!s.chat) {
+      if (this.due(`join ${s.slot}`, COPY_MS)) await this.joined(s.slot, pty, s.copyId);
+      return;
+    }
+    if (at.at === "prompt" && (await promptFree(pty, () => null, true)).ok) await this.tell(s.slot, "toMessage");
+  }
+
+  /** Its box is empty again: the person sent what stood there, or took it
+   *  away. A role message taken away is written again, a wake isn't. */
+  private async lookAtSentence(s: RunSlot, pty: string): Promise<void> {
+    const left = this.left.get(s.slot);
+    const tile = tileOf(pty);
+    if (!tile) return;
+    if (seen(tile).at === "working" && left) left.worked = true;
+    if (stillUnsent(pty, left?.text)) return;
+    const done = async (state: "on" | "toMessage") => {
+      if (await this.tell(s.slot, state)) this.left.delete(s.slot);
+    };
+    if (!left?.text) return done("on");
+    const sent = left.worked || (tile.submittedAt ?? 0) > left.at;
+    if (sent && this.latest?.nodes.find((n) => n.pty === pty)?.ready) return done("on");
+    if (sent && Date.now() - left.at < ANSWER_MS) return;
+    if ((await promptFree(pty, () => null, true)).ok) return done("toMessage");
+  }
+}
+
+const drivers = new Map<string, Driver>();
+const driverOf = (ws: string) => {
+  let d = drivers.get(ws);
+  if (!d) drivers.set(ws, (d = new Driver(ws)));
+  return d;
+};
+
+export function sentenceLeft(ws: string, chat: string): void {
+  void drivers.get(ws)?.sentenceLeft(chat);
 }
 
 /** Does the steps the backend lists for a run, one at a time. */
-export function useTeamRun(ws: string, _state: ConnectState, _tiles: readonly Tile[]): TeamRunHandle {
-  return { act: (action) => connectControl(ws, action, null) };
+export function useTeamRun(ws: string, state: ConnectState, _tiles: readonly Tile[]): TeamRunHandle {
+  const [said, setSaid] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const d = driverOf(ws);
+    // A workspace opened again counts its versions from the start.
+    if (!d.shown) d.forget();
+    d.shown += 1;
+    d.changed = () => setSaid(d.said);
+    setSaid(d.said);
+    return () => {
+      d.shown -= 1;
+      if (!d.shown) d.changed = null;
+    };
+  }, [ws]);
+  const run = state.run?.id;
+  useEffect(() => {
+    const d = driverOf(ws);
+    d.see(state);
+    if (run) void d.go();
+  }, [ws, state, run]);
+  useEffect(() => {
+    if (!run) return;
+    const timer = setInterval(() => void driverOf(ws).go(), BEAT_MS);
+    return () => clearInterval(timer);
+  }, [ws, run]);
+  const act = useCallback((action: RunAction) => driverOf(ws).act(action), [ws]);
+  return { act, said };
+}
+
+export function resetTeamRunForTests(): void {
+  drivers.clear();
 }

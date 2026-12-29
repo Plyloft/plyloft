@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ReopenAllOffer } from "../components/ReopenAllOffer";
 import type { ShellEnvInfo, TerminalSession } from "../ipc";
 import { useDoctor } from "../store/doctorStore";
-import { reopenProjects, resetReopenAllForTests, UP_WAIT_MS, useReopenAll, useWarmAsk } from "../store/reopenAll";
+import { reopenProjects, resetReopenAllForTests, takeTurn, UP_WAIT_MS, useReopenAll, useWarmAsk } from "../store/reopenAll";
 import { resetReopenForTests, useReopen } from "../store/reopenStore";
 import { useTiles } from "../store/tileStore";
 import { useToasts } from "../store/toastStore";
@@ -112,6 +112,17 @@ describe("the Inbox's offer to reopen the sessions of the last quit", () => {
     await r.user.click(button(/^Reopen it: Project b/));
     await waitFor(() => expect(names()).toEqual(["One", "Three"]));
     expect(useReopen.getState().byWorkspace.a.map((x) => x.title)).toEqual(["Two"]);
+  });
+
+  it("waits while a Connect team opens a chat, so two never start together", async () => {
+    const giveBack = takeTurn()!;
+    const r = show({ a: [row("1", "One")] });
+    await r.user.click(screen.getByRole("button", { name: /^Reopen it/ }));
+    await new Promise((done) => setTimeout(done, 30));
+    expect(names()).toEqual([]);
+    expect(takeTurn()).toBeNull();
+    act(giveBack);
+    await waitFor(() => expect(names()).toEqual(["One"]));
   });
 
   it("one that couldn't be checked this time stays offered", async () => {
