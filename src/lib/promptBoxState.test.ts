@@ -3,7 +3,7 @@
 //     node --experimental-strip-types src/lib/promptBoxState.test.ts
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { boxHoldsText, mayEnterAfterPaste, promptBoxState } from "./promptBoxState.ts";
+import { boxHoldsText, boxShowsWholePaste, mayEnterAfterPaste, promptBoxState } from "./promptBoxState.ts";
 import { boxFree } from "./writeAtFreeBox.ts";
 
 const root = new URL("../../", import.meta.url);
@@ -56,6 +56,27 @@ for (const [text, input, may] of [
 ] as Array<[string, string[], boolean]>) {
   assert.equal(mayEnterAfterPaste(codexBox(...input), text), may, `${text} in ${input[0]}`);
 }
+
+// All of the text, not only its first words: Codex may still be reading the rest.
+const LONG = "First words of a message that goes on.\n\nThen a second part, and the very last words of it.";
+for (const [text, input, whole] of [
+  ["Checks passed", ["›"], false],
+  ["Checks passed", ["› Checks pas"], false],
+  ["Checks passed", ["› Checks passed"], true],
+  ["a longer message that wraps in a narrow box", ["› a longer message", "  that wraps in a", "  narrow"], false],
+  ["a longer message that wraps in a narrow box", ["› a longer message", "  that wraps in a", "  narrow box"], true],
+  [LONG, ["› First words of a message that goes on."], false],
+  [LONG, ["› First words of a message that goes on.", "", "  Then a second part, and the"], false],
+  [LONG, ["› First words of a message that goes on.", "", "  Then a second part, and the very last words of it."], true],
+  // Scrolled to its end.
+  [LONG, ["›", "  Then a second part, and the very last words of it."], true],
+  [LONG, ["› [Pasted Content 3210 chars]"], true],
+  [LONG, ["› my own words"], false],
+  ["", ["›"], false],
+] as Array<[string, string[], boolean]>) {
+  assert.equal(boxShowsWholePaste(codexBox(...input), text), whole, `${text} in ${input.join("/")}`);
+}
+for (const q of questions) assert.equal(boxShowsWholePaste(q.rows, "Checks passed"), false, q.name);
 
 const RULE = "─".repeat(40);
 const claude = (input: string, footer: string, above: string[] = []) => promptBoxState("claude", [...above, RULE, input, RULE, footer]);

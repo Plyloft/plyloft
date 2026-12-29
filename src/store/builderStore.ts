@@ -41,7 +41,7 @@ import {
 import { FINISH_LABEL, noNewSnapshotToast } from "../lib/cardLifecycle";
 import { codexComposerHoldsPaste, codexOverlayOpen, outputRestartsSilence } from "../lib/attention";
 import { builderBoxRead, builderBoxWrite, type BuilderBoxRead } from "../lib/builderBoxIpc";
-import { boxHoldsText, mayEnterAfterPaste, promptBoxState } from "../lib/promptBoxState";
+import { boxHoldsText, boxShowsWholePaste, mayEnterAfterPaste, promptBoxState } from "../lib/promptBoxState";
 import { BOX_NOT_FREE_ERROR, boxFree, boxUnproven, isBoxNotFree, writeWhen, type FreeBoxDeps } from "../lib/writeAtFreeBox";
 import {
   codexScreenHelp,
@@ -1122,6 +1122,8 @@ export async function writePaste(ptyId: string, text: string, typing: (on: boole
         composerHoldsPaste: () => composerHoldsPasteNow(cardId, plainForKeys(text)),
         alreadyPasted: () => unsentPastes.get(ptyId) === text,
         overlayOpen: () => overlayOpenNow(cardId),
+        // The backend's own screen: it is there with no terminal open too.
+        pasteShown: async () => boxShowsWholePaste((await builderBoxRead(ptyId))?.rows ?? [], plainForKeys(text)),
         resubmitted: (n) => console.warn(`builder: ${cardId}: the paste was still unsent; Enter sent again (${n})`),
         now: () => Date.now(),
         sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

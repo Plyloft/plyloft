@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useWaking, WakingRow } from "../components/connect/Waking";
 import type { ConnectState, Peer } from "../lib/connectIpc";
-import { HELD, type WakeNext } from "../lib/connectWaking";
+import { HELD, WAKE_SENTENCE, type WakeNext } from "../lib/connectWaking";
 import type { CompareAnswer } from "../lib/compareIpc";
 import { setPlatformForTests } from "../lib/platform";
 import { registerTileScreen, type TileScreenNow } from "../lib/tileScreen";
@@ -109,8 +109,7 @@ describe("the wake loop", () => {
     const codex = () => useTiles.setState((s) => ({ byWorkspace: { w: { ...s.byWorkspace.w, tiles: s.byWorkspace.w.tiles.map((t) => ({ ...t, kind: "codex" as const })) } } }));
     const answers = { compare_tile_answer: () => ({ vendor: "codex", conversation: "known", turn: "done", answer: "Private answer" }) as CompareAnswer };
     /** The box holds the sentence from the write until its Enter. It draws
-     *  after the write was answered: one drawn a millisecond before it counts
-     *  as not read yet, and its Enter waits 30 s (`writePasteThenSubmit`). */
+     *  after the write was answered (before it: the test further down). */
     const drawn = (extra: Partial<TileScreenNow> = {}) => {
       let held = false;
       return {
@@ -150,6 +149,33 @@ describe("the wake loop", () => {
       expect(r.tauri.callsOf("connect_wake").length).toBe(1);
       expect(r.tauri.callsOf("connect_wake_enter").map((c) => c.args)).toEqual([{ workspaceId: "w", item: "task-1", to: "d" }]);
       expect(r.tauri.callsOf("pty_write")).toEqual([]);
+    }, 30_000);
+
+    it("counts what Codex drew before the write was answered, once all of the sentence is there", async () => {
+      codex();
+      const box = (text: string) => ["─ Worked for 3s • 11:22", "", `› ${text}`, "", "  gpt-6 high · ~/repo", "  ? for shortcuts"].join("\n");
+      let sent = false;
+      const show = (text: string) => { look = idle({ lastOutputAt: Date.now(), blockTail: box(text), holds: () => !sent && text !== "" }); };
+      const r = mount();
+      r.tauri.fixture("compare_tile_answer", answers.compare_tile_answer);
+      // Its first words only, then nothing more for longer than the quiet.
+      r.tauri.fixture("connect_wake", async () => {
+        show(WAKE_SENTENCE.slice(0, 40));
+        await new Promise((done) => setTimeout(done, 20));
+      });
+      r.tauri.fixture("connect_wake_enter", () => { sent = true; });
+      await look5();
+      await until(() => r.tauri.callsOf("connect_wake").length > 0);
+      await later();
+      expect(r.tauri.callsOf("connect_wake_enter")).toEqual([]);
+      // The rest is there, and its drawing is still the one before the answer.
+      const { lastOutputAt } = look;
+      show(WAKE_SENTENCE);
+      look = { ...look, lastOutputAt };
+      await act(() => new Promise((done) => setTimeout(done, 1000)));
+      expect(r.tauri.callsOf("connect_wake_enter").length).toBe(1);
+      await later();
+      expect(said()).toBe("");
     }, 30_000);
 
     it.each<[string, Partial<TileScreenNow>]>([

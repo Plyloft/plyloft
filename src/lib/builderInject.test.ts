@@ -300,6 +300,73 @@ async function simulateF1(opts: {
   check("F1: ...on the first look after it", looks === 2);
 }
 
+// ── A drawing that came while the write was being answered ─────────────
+//
+// The write's answer reaches the window a little after Codex got the keys, so
+// Codex's last drawing can be older than the answer. It counts only when the
+// box shows all of the text: anything else drawn meanwhile (the box's moving
+// dots, the write's own stamp) says nothing about our keys.
+
+/** The write is answered at 1000; the session draws at `drawings`. */
+async function simulateDuringWrite(opts: { drawings: number[]; shown?: (at: number) => boolean | Promise<boolean>; wanted?: () => boolean }) {
+  const ANSWERED = 1_000;
+  let clock = 0;
+  const asked: number[] = [];
+  const enters: number[] = [];
+  let error: unknown = null;
+  const result = await writePasteThenSubmit(msg, {
+    write: async (bytes) => {
+      if (new TextDecoder().decode(bytes) === "\r") enters.push(clock - ANSWERED);
+      else clock = ANSWERED;
+    },
+    lastOutputAt: async () => Math.max(-5_000, ...opts.drawings.filter((at) => at <= clock)),
+    pasteShown: opts.shown && (() => {
+      asked.push(clock);
+      return opts.shown!(clock);
+    }),
+    stillWanted: opts.wanted,
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+  }).catch((e) => {
+    error = e;
+    return null;
+  });
+  return { result, enters, asked, error };
+}
+for (const early of [0, 1, 5, 400]) {
+  const r = await simulateDuringWrite({ drawings: [1_000 - early], shown: () => true });
+  check(`drawn ${early} ms before the answer, all in the box: the Enter goes at once`, r.result === "settled" && r.enters.join() === "500");
+}
+{
+  // Something else drew; Codex reads our keys 1.2 s later.
+  const r = await simulateDuringWrite({ drawings: [995, 2_400, 2_800], shown: (at) => at >= 2_800 });
+  check("something else's drawing: the Enter waits for ours", r.enters.length === 1 && r.enters[0] >= 1_800 + PASTE_SETTLE_QUIET_MS && r.enters[0] <= 1_800 + PASTE_SETTLE_QUIET_MS + PASTE_SETTLE_POLL_MS);
+}
+{
+  // All of it is there, and Codex is still drawing: the quiet counts from the last one.
+  const r = await simulateDuringWrite({ drawings: [995, 1_300, 1_700], shown: () => true });
+  check("still drawing: the Enter waits for the quiet", r.enters.join() === "1200");
+}
+for (const [name, shown] of [
+  ["never shown", () => false],
+  ["can't be read", () => Promise.reject(new Error("gone"))],
+  ["no reader", undefined],
+] as Array<[string, (() => boolean | Promise<boolean>) | undefined]>) {
+  const r = await simulateDuringWrite({ drawings: [995], shown });
+  check(`a drawing during the write, ${name}: as if not read`, r.result === "capped" && r.enters.join() === String(PASTE_SETTLE_MAX_MS));
+}
+{
+  // Drawn before the write began: never ours, whatever the box shows.
+  const r = await simulateDuringWrite({ drawings: [-1], shown: () => true });
+  check("a drawing from before the write never counts", r.result === "capped" && r.asked.length === 0);
+}
+{
+  const r = await simulateDuringWrite({ drawings: [995], shown: () => true, wanted: () => false });
+  check("no longer wanted: no Enter", r.enters.length === 0 && r.error instanceof Error);
+}
+
 // The screens behind the confirmation (codex-cli 0.157.0 under ConPTY,
 // Windows 11 VM; rows as `translateToString(true)` reads them).
 const MESSAGE = "You are the Builder for the Plyloft card \"Add a triple function\". You are working in this copy.";

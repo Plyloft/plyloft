@@ -101,6 +101,35 @@ describe("writePaste", () => {
     }
   });
 
+  // The backend stamps its own write too, and Codex may draw before the write
+  // is answered: the box, not the stamp, says whether Codex read the text.
+  it.each<[string, string[], number]>([
+    ["all of it is in the box", codexHolding(msg), 0],
+    ["the box is still empty", FREE_BOX.codex, 3_000],
+    ["only its first line is in the box", codexHolding(msg.split("\n")[0]), 3_000],
+  ])("stamped before the write's answer, %s", async (_, first, readAfter) => {
+    setPlatformForTests("windows");
+    attach("codex");
+    let stamp = 0;
+    let readAt = 0;
+    tauri().fixture("pty_write", async () => {
+      if (stamp > 0) return;
+      stamp = Date.now();
+      readAt = stamp + readAfter;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    tauri().fixture("builder_last_output_at", () => (readAfter > 0 && Date.now() >= readAt ? readAt : stamp));
+    tauri().fixture("builder_box_read", () =>
+      boxOf("codex", stamp === 0 ? FREE_BOX.codex : Date.now() >= readAt ? codexHolding(msg) : first),
+    );
+    const done = writePaste("pty1", msg);
+    await vi.advanceTimersByTimeAsync(readAfter + 400);
+    expect(writes()).toEqual([`${PASTE_START}${msg}${PASTE_END}`]);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(writes()).toEqual([`${PASTE_START}${msg}${PASTE_END}`, "\r"]);
+    await done;
+  });
+
   // 1.170.0 F1 (Windows walk 2026-10-26): the live screen still shows the
   // paste unsent after the Enter — the Enter goes once more, nothing else.
   it("sends the Enter again while Codex's composer on screen still holds the paste", async () => {

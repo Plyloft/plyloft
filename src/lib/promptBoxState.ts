@@ -15,7 +15,9 @@
 import {
   choiceMenuInView,
   claudeTurnRunning,
+  CODEX_PASTED_BLOCK,
   codexComposerHoldsPaste,
+  codexComposerHoldsPastedText,
   codexMenuAboveComposer,
   codexOverlayOpen,
   decisionMatcherFor,
@@ -148,6 +150,20 @@ export function mayEnterAfterPaste(screen: readonly string[], text: string): boo
   while (at >= 0 && !rows[at].startsWith("›")) at--;
   const start = compact(text).slice(0, 24);
   return at >= 0 && start !== "" && compact(rows.slice(at).join(" ")).startsWith(`›${start}`);
+}
+
+/** The same, and all of that text is there, not only its first words: Codex
+ *  has read the whole paste (its `[Pasted …]` block comes once the burst is
+ *  over). A long text drawn as text is scrolled to its end. */
+export function boxShowsWholePaste(screen: readonly string[], text: string): boolean {
+  if (!mayEnterAfterPaste(screen, text)) return false;
+  const rows = settledTail(screen, screen.length);
+  let at = rows.length - 1;
+  while (at >= 0 && !rows[at].startsWith("›")) at--;
+  if (at < 0) return false;
+  if (CODEX_PASTED_BLOCK.test(rows[at]) || codexComposerHoldsPastedText(rows.join("\n"), text)) return true;
+  const compact = (words: string) => words.replace(CODEX_GLYPHS, "").replace(/[\s│|]+/g, "");
+  return compact(rows.slice(at).join(" ")).startsWith(`›${compact(text)}`);
 }
 
 /** Whether a command Plyloft typed is still in the CLI's input row, on a

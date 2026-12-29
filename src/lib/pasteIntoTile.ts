@@ -21,6 +21,7 @@ import {
   writePasteThenSubmit,
 } from "./builderInject.ts";
 import { notReachedWords, reachedNotSentWords, type CompareVendor } from "./compareWords.ts";
+import { boxShowsWholePaste } from "./promptBoxState.ts";
 import type { TileScreenNow } from "./tileScreen.ts";
 
 export interface PasteTileDeps {
@@ -87,6 +88,7 @@ export async function pasteIntoTile(
             const s = deps.screen();
             return s ? s.overlay : null;
           },
+          pasteShown: () => boxShowsWholePaste((deps.screen()?.blockTail ?? "").split("\n"), plainForKeys(text)),
           // No Enter if the member typed into the tile since the paste began:
           // it would submit their keys with ours (ConPTY interleaves them).
           // 1.184.2: nor when a question came since: that Enter would answer it.

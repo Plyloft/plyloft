@@ -9,6 +9,21 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
+## Unreleased — Codex on Windows: no 30-second wait before a message is sent
+
+**What.**
+- **Messages to Codex on Windows.** Now and then a message Plyloft typed sat in Codex's box for up to 30 seconds before it was sent. It now goes as soon as Codex has read it.
+
+### In detail
+
+**What.**
+- **Which messages.** The ones Plyloft types into a Codex chat on Windows: Connect's wakes and messages, a card's messages to its Builder, and Compare's **Send**. There the Enter goes by itself, once Codex has drawn the text and has been quiet for half a second. When Codex's last drawing came a moment before Plyloft heard that its text was written, Plyloft took it for an old one and waited for its 30-second limit.
+- **What counts now.** A drawing from while the text was being written counts too, but only when Codex's box shows all of the text. Anything else drawn in that moment, or only the first words, still means Codex is reading. The other checks are the same: no Enter when something is asked, when somebody typed there, or when the box changed.
+
+**Known limits.** When Codex's last drawing came before that answer and its box can't be read, or doesn't show the text in a form Plyloft knows, the wait is still up to 30 seconds, as before.
+
+**Verification.** Automated checks with a simulated clock, for each of the three: failing first, then passing. Not walked yet in Windows with a real Codex.
+
 ## v1.190.0 — Connect on Windows with Codex too, and sessions that stay yours
 
 **State.** Not released yet.
