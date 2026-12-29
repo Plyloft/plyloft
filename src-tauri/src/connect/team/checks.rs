@@ -125,7 +125,7 @@ fn every_withdrawal_stops_a_queued_and_a_running_task() {
             let key = give(&mut r, "d").unwrap();
             if running {
                 collect(&mut r, &key);
-                r.report_task("d", &key, "accepted", "on it").unwrap();
+                r.report_task("d", &key, "accepted", "on it", None).unwrap();
             }
             let edge = r.edges[0].id.clone();
             let pause = |id: &str| Action::Pause { id: id.into(), paused: true };
@@ -154,7 +154,7 @@ fn every_withdrawal_stops_a_queued_and_a_running_task() {
             }
             let expected = if event == "expiry" { "expired" } else { "cancelled" };
             assert_eq!(status(&r, &key), expected, "{event}");
-            let told = r.report_task("d", &key, "completed", "done").unwrap_err();
+            let told = r.report_task("d", &key, "completed", "done", None).unwrap_err();
             assert_eq!(status(&r, &key), expected, "{event}");
             // Who stopped it, only where Plyloft knows: a chat that ended may
             // have crashed, and time ran out by itself. A muted worker is
@@ -187,20 +187,20 @@ fn reports_follow_one_order_and_only_from_the_recipient() {
     let mut r = team();
     let key = give(&mut r, "d").unwrap();
     // Nothing before the text was collected.
-    assert!(r.report_task("d", &key, "accepted", "on it").is_err());
+    assert!(r.report_task("d", &key, "accepted", "on it", None).is_err());
     collect(&mut r, &key);
-    assert!(r.report_task("f", &key, "accepted", "not mine").is_err());
-    assert!(r.report_task("a", &key, "accepted", "not mine").is_err());
-    assert!(r.report_task("d", &id(), "accepted", "forged").is_err());
-    assert!(r.report_task("d", &key, "completed", "too early").is_err());
-    assert!(r.report_task("d", &key, "approved", "no such stage").is_err());
-    r.report_task("d", &key, "accepted", "on it").unwrap();
+    assert!(r.report_task("f", &key, "accepted", "not mine", None).is_err());
+    assert!(r.report_task("a", &key, "accepted", "not mine", None).is_err());
+    assert!(r.report_task("d", &id(), "accepted", "forged", None).is_err());
+    assert!(r.report_task("d", &key, "completed", "too early", None).is_err());
+    assert!(r.report_task("d", &key, "approved", "no such stage", None).is_err());
+    r.report_task("d", &key, "accepted", "on it", None).unwrap();
     assert_eq!(status(&r, &key), "accepted");
     assert_eq!(r.items.len(), 1); // accepting queues no message
-    assert!(r.report_task("d", &key, "declined", "too late").is_err());
-    r.report_task("d", &key, "completed", "tests pass").unwrap();
+    assert!(r.report_task("d", &key, "declined", "too late", None).is_err());
+    r.report_task("d", &key, "completed", "tests pass", None).unwrap();
     assert_eq!(status(&r, &key), "completed");
-    assert!(r.report_task("d", &key, "blocked", "again").is_err());
+    assert!(r.report_task("d", &key, "blocked", "again", None).is_err());
     let note = &r.items[0];
     assert_eq!((note.kind, note.from.as_str(), note.to[0].as_str()), ("note", "d", "a"));
     assert!(note.text.contains(&key) && note.text.contains("tests pass"));
@@ -209,7 +209,7 @@ fn reports_follow_one_order_and_only_from_the_recipient() {
     for stage in ["declined", "blocked"] {
         let key = give(&mut r, "d").unwrap();
         collect(&mut r, &key);
-        r.report_task("d", &key, stage, "no").unwrap();
+        r.report_task("d", &key, stage, "no", None).unwrap();
         assert_eq!(status(&r, &key), stage);
     }
 }
@@ -247,10 +247,10 @@ fn counts_sizes_and_lifetimes_are_bounded() {
     let queued = r.items.last().unwrap().deadline;
     collect(&mut r, &first);
     assert!(r.items.last().unwrap().deadline > queued);
-    r.report_task("d", &first, "accepted", "ok").unwrap();
-    assert!(r.report_task("d", &first, "completed", &"x".repeat(2001)).is_err());
+    r.report_task("d", &first, "accepted", "ok", None).unwrap();
+    assert!(r.report_task("d", &first, "completed", &"x".repeat(2001), None).is_err());
     assert!(assign(&mut r, 5).is_err()); // accepted work still counts
-    r.report_task("d", &first, "completed", "ok").unwrap();
+    r.report_task("d", &first, "completed", "ok", None).unwrap();
     assign(&mut r, 5).unwrap();
     // Twenty for one orchestrator, whoever they go to.
     let mut r = fixture();
@@ -297,7 +297,7 @@ fn the_task_list_is_the_orchestrators_own_and_fits_one_frame() {
         let text = format!("{n}{}", "é\"".repeat(1200));
         for (key, to) in r.assign("a", all.clone(), &text).unwrap() {
             collect(&mut r, &key);
-            r.report_task(&to, &key, "accepted", &"\"".repeat(1900)).unwrap();
+            r.report_task(&to, &key, "accepted", &"\"".repeat(1900), None).unwrap();
         }
     }
     let view = r.tasks_view("a", &HashMap::new()).unwrap();

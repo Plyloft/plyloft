@@ -163,6 +163,9 @@ impl Room {
     /// The links stay. Tasks it gave out close, and none can follow.
     pub(super) fn stop_orchestrating(&mut self, key: &str) -> Result<()> {
         self.peer(key)?;
+        if self.run_led_by(key).is_some() {
+            self.pause_run("person");
+        }
         for i in 0..self.edges.len() {
             let given = self.edges[i].tasks_to.as_deref().is_some_and(|to| to != key);
             if given && (self.edges[i].from == key || self.edges[i].to == key) {
@@ -192,7 +195,7 @@ impl Room {
         let nodes = &self.nodes;
         let states: HashMap<_, _> = states.into_iter().filter(|(id, state)| !self.too_soon(id, *state, at)).collect();
         let free: Vec<String> = states.iter().filter(|(_, s)| **s == ChatState::YourTurn).map(|(id, _)| id.clone()).collect();
-        self.states = if nodes.iter().any(|p| p.orchestrator) {
+        self.states = if self.run.is_some() || nodes.iter().any(|p| p.orchestrator) {
             states
                 .into_iter()
                 .filter(|(id, _)| nodes.iter().any(|p| p.id == *id))
@@ -204,6 +207,7 @@ impl Room {
         free.iter().for_each(|id| self.nothing_waits(id, at));
         typed::keep_time();
         self.limit_waking();
+        self.limit_run();
     }
 
     /// The person marked `from`, linked it both ways and let `to` take tasks.
@@ -294,6 +298,7 @@ impl Room {
             return Err("Up to 20 tasks can be open at once. Wait for reports.".into());
         }
         self.reserve(to.len())?;
+        self.run_assigns(from, &to, &text)?;
         let mut queued = Vec::new();
         for target in to {
             let key = id();
@@ -306,7 +311,8 @@ impl Room {
 
     /// The recipient's own word, on a task it collected. The stored state is
     /// what the orchestrator reads. The note only lets a receive end.
-    pub(super) fn report_task(&mut self, by: &str, key: &str, stage: &str, text: &str) -> Result<()> {
+    /// `verdict`: on a review Plyloft asked for, what it came to.
+    pub(super) fn report_task(&mut self, by: &str, key: &str, stage: &str, text: &str, verdict: Option<&str>) -> Result<()> {
         self.expire(now());
         self.active(by)?;
         let i = self
@@ -334,7 +340,9 @@ impl Room {
         if !self.takes_tasks(&from, by) {
             return Err("The orchestrator or the link changed. Stop working on this task and tell the user.".into());
         }
-        let note = if status == "accepted" {
+        let verdict = self.verdict_of(key, stage, verdict)?;
+        let taken = self.run_takes(key, status);
+        let note = if status == "accepted" || taken {
             String::new()
         } else {
             let body = format!("Task report · {status} · {key}\n{text}");
@@ -360,6 +368,7 @@ impl Room {
             if let Some(x) = self.items.iter_mut().find(|x| x.id == told) {
                 x.report = Some(TaskReport { task: key.into(), state: status, facts: None });
             }
+            self.run_reported(key, status, verdict, taken);
         }
         self.changed();
         Ok(())
@@ -407,6 +416,9 @@ impl Room {
                     read = left;
                     entry["plyloftFacts"] = facts;
                 }
+            }
+            if let Some(after) = self.after_for_agent(&item.id) {
+                entry["plyloftAfter"] = after;
             }
         }
         for (entry, item) in tasks.iter_mut().zip(&listed) {

@@ -50,13 +50,18 @@ export type ResumeOutcome =
       /** 1.186.0: nothing to try again: its folder, its conversation or its
        *  account is gone. */
       gone?: boolean;
+      /** 1.191.0: `start` said no. Nothing was opened. */
+      stopped?: boolean;
     };
 
 export async function resumeConversation(
   t: ResumeTarget,
   env: ShellEnvInfo | null | undefined,
   /** 1.186.0: `show: false` opens it where it is, the page as it was. */
-  how: { anyway?: boolean; show?: boolean } = {},
+  how: { anyway?: boolean; show?: boolean;
+    /** 1.191.0: asked right before a new tile, never for one that is shown:
+     *  the id of its terminal, or null to open nothing. */
+    start?: () => Promise<string | null> } = {},
 ): Promise<ResumeOutcome> {
   const show = (ptyId: string | null | undefined): ResumeOutcome | null => {
     const live = ptyId ? useTiles.getState().getTileByPtyId(ptyId) : null;
@@ -85,6 +90,8 @@ export async function resumeConversation(
   if (check.kind === "folderGone") return { kind: "failed", message: FOLDER_GONE, folderGone: true, gone: true };
   if (check.kind === "conversationGone") return { kind: "failed", message: goneMessage(t.kind), gone: true };
   if (check.kind === "accountRemoved") return { kind: "failed", message: ACCOUNT_REMOVED, gone: true };
+  const pty = how.start ? await how.start() : undefined;
+  if (pty === null) return { kind: "failed", message: "", stopped: true };
   // Asked for twice while the first tile's terminal is still being prepared:
   // the records name it only once it runs.
   const opening = Object.values(useTiles.getState().byWorkspace)
@@ -102,6 +109,7 @@ export async function resumeConversation(
     labelSource: t.titleSource === "user" ? ("user" as const) : ("auto" as const),
     cliSessionId: t.cliSessionId,
     ...(account ? { account } : {}),
+    ...(pty ? { pty } : {}),
   };
   const tile =
     t.kind === "claude"

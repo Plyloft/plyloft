@@ -3,6 +3,8 @@ import type { ConnectAction, ConnectState } from "../../lib/connectIpc";
 import { clock } from "../../lib/connectListening";
 import { connectWakeNext, HELD, STOPPED, wakeMayFinish, wakingOn, type HeldWhy } from "../../lib/connectWaking";
 import { stillUnsent, UNSENT, wakeChat } from "../../store/connectSend";
+import { runWaits } from "../../lib/teamRun";
+import { sentenceLeft } from "../../store/teamRunStore";
 import { CBtn, Select } from "../ux";
 
 export type WakeHeld = { lead: string; to: string; words: string; why: HeldWhy };
@@ -37,8 +39,11 @@ export function useWaking(ws: string, state: ConnectState, now: () => ConnectSta
     const look = async (): Promise<WakeHeld[]> => {
       const left: WakeHeld[] = [];
       for (const { lead, to, item, pty, held } of await connectWakeNext(ws)) {
+        // Its first message comes before any wake.
+        if (runWaits(read.current(), to)) continue;
         // Null: it was woken.
         const words = held ? HELD[held] : await wakeChat(ws, item, to, pty, () => stopped(lead));
+        if (words === UNSENT) sentenceLeft(ws, to);
         if (words === UNSENT && here.current === ws) {
           setUnsent((u) => [...u.filter((x) => x.to !== to), { lead, to, pty, words, why: "unsent" }]);
           break;

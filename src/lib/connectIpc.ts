@@ -156,7 +156,7 @@ export type SlotState = "toOpen" | "opening" | "toMessage" | "messaging" | "on" 
 /** Why a place waits (`held`) or is empty (`gone`). `noAnswer`, `closed`,
  *  `ended` and `left` come from the backend. */
 export type SlotWhy = "trust" | "signIn" | "permission" | "question" | "settingUp" | "setupFailed" | "noCopy" | "disk" |
-  "trial" | "text" | "sentence" | "failed" | "skipped" | "noAnswer" | "closed" | "ended" | "left";
+  "trial" | "text" | "sentence" | "busy" | "failed" | "skipped" | "noAnswer" | "closed" | "ended" | "left";
 /** The place of one chat in the team, also while no chat is in it. */
 export interface RunSlot {
   slot: string;
@@ -368,7 +368,8 @@ export type RunAction =
   | { op: "checksOk"; task: string; ok: boolean }
   | { op: "pauseRun" | "endRun" | "endCards" }
   /** `more` is added. The sum stays within 40 wakes and 12 hours. */
-  | { op: "resumeRun"; more?: { wakes: number; hours: number } | null }
+  /** `trials`: ticked with this press, in place of the ones of that program. */
+  | { op: "resumeRun"; more?: { wakes: number; hours: number } | null; trials?: RunTrials }
   | { op: "startCards"; consent: { proposal: string; ids: string[]; atOnce: number; afterMerge: boolean; hours: number } }
   /** `starting` is refused when it was already taken. */
   | { op: "cardStep"; id: string; step: CardStep }

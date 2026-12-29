@@ -44,6 +44,16 @@ export const useReopenAll = create<{ run: ReopenRun | null }>(() => ({ run: null
 /** Projects whose terminals are needed though nobody is looking at them. */
 export const useWarmAsk = create<{ ids: readonly string[] }>(() => ({ ids: [] }));
 
+/** 1.191.0: one session starts at a time also between this line and the chats
+ *  of a Connect team, of any project. */
+const useTeamTurn = create<{ taken: boolean }>(() => ({ taken: false }));
+/** The turn to open one chat, with the way to give it back. Null: not now. */
+export function takeTurn(): (() => void) | null {
+  if (useTeamTurn.getState().taken || useReopenAll.getState().run) return null;
+  useTeamTurn.setState({ taken: true });
+  return () => useTeamTurn.setState({ taken: false });
+}
+
 function askWarm(workspaceId: string): void {
   useWarmAsk.setState((s) => (s.ids.includes(workspaceId) ? s : { ids: [...s.ids, workspaceId] }));
 }
@@ -96,7 +106,7 @@ export async function reopenProjects(workspaceIds: readonly string[], env: Shell
       holdReopen(workspaceId);
       const rows = useReopen.getState().byWorkspace[workspaceId] ?? [];
       for (const r of knownOf(workspaceId, env)) {
-        await untilSeen();
+        await untilSeen(true);
         if (useReopenAll.getState().run?.stopping) break;
         patch({ now: { workspaceId, title: conversationTitle(r) } });
         const tileId = await reopenOne(workspaceId, r, env, failed);
@@ -158,15 +168,17 @@ export function isUp(t: Tile | undefined): boolean {
 
 /** A hidden window draws no terminal and starts none: the line waits, or they
  *  would all start together when it comes back. Stop ends the wait. */
-function untilSeen(): Promise<void> {
+function untilSeen(turn = false): Promise<void> {
   return new Promise((resolve) => {
     const look = () => {
-      if (document.hidden && !useReopenAll.getState().run?.stopping) return;
+      if ((document.hidden || (turn && useTeamTurn.getState().taken)) && !useReopenAll.getState().run?.stopping) return;
       document.removeEventListener("visibilitychange", look);
       unsubscribe();
+      unfollow();
       resolve();
     };
     const unsubscribe = useReopenAll.subscribe(look);
+    const unfollow = useTeamTurn.subscribe(look);
     document.addEventListener("visibilitychange", look);
     look();
   });
@@ -196,4 +208,5 @@ function untilUp(workspaceId: string, tileId: string): Promise<void> {
 export function resetReopenAllForTests(): void {
   useReopenAll.setState({ run: null });
   useWarmAsk.setState({ ids: [] });
+  useTeamTurn.setState({ taken: false });
 }

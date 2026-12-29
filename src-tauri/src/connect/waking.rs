@@ -85,6 +85,9 @@ impl Room {
         if wakes == 0 || wakes > MAX_WAKES || hours == 0 || hours > MAX_HOURS {
             return Err(format!("Choose up to {MAX_WAKES} wakes and {MAX_HOURS} hours."));
         }
+        if self.run_led_by(lead).is_some() {
+            return Err("This team has its own limits. Add to them when you resume it.".into());
+        }
         if !self.active(lead)?.orchestrator || !self.task_routes().iter().any(|(from, _)| from == lead) {
             return Err("Choose an orchestrator with a chat that takes its tasks.".into());
         }
@@ -160,7 +163,8 @@ impl Room {
     /// Taking the permission back never waits for anything.
     pub(super) fn same_team(&self, action: &Action, seen: Option<u64>) -> bool {
         match action {
-            Action::StopWaking { .. } => true,
+            Action::StopWaking { .. } | Action::Revoke { .. } | Action::Pause { paused: true, .. } | Action::Enable { enabled: false } => true,
+            _ if action.of_run() => true,
             Action::AllowWaking { .. } => seen.is_some_and(|v| v >= self.shaped.0 && v <= self.version),
             _ => false,
         }
@@ -196,11 +200,19 @@ impl Room {
         let to = item.to.first()?.as_str();
         let lead = match item.kind {
             "task" => item.from.as_str(),
-            "note" if item.report.is_some() => to,
+            "note" if item.report.is_some() || item.origin == "plyloft" => to,
             _ => return None,
         };
         let worker = if lead == to { item.from.as_str() } else { to };
-        let waits = item.status == "sent" && item.received.is_empty() && !item.claimed.contains(to) && !item.woken;
+        let fresh = item.status == "sent" && item.received.is_empty() && !item.claimed.contains(to);
+        // A run paid for its tasks when they were assigned.
+        if let Some(run) = self.run_led_by(lead) {
+            let again = self.second_wake_due(&item.id);
+            let waits = if again { fresh || matches!(item.status, "received" | "accepted") } else { fresh && !item.woken };
+            let routed = if worker == lead { self.active(lead).is_ok_and(|p| p.capable) } else { self.takes_tasks(lead, worker) };
+            return (run.is_on() && waits && routed && t - item.created >= PATIENCE && self.run_hands(item, to)).then_some((lead, to));
+        }
+        let waits = fresh && !item.woken;
         let allowed = self.waking.get(lead).is_some_and(|w| {
             w.stopped.is_none() && (w.left > 0 || w.counted.contains(task_of(item))) && t >= w.from && t < w.until
         });
@@ -210,10 +222,15 @@ impl Room {
     /// Everything about the chat that is known here. None: it can be woken.
     fn wake_held(&self, lead: &str, to: &str, t: i64) -> Option<&'static str> {
         let Ok(peer) = self.active(to) else { return Some("closed") };
-        if !peer.capable || !peer.ready || peer.trial || peer.pending_resume || peer.thread.is_none() {
+        // A trial version is woken only where the person allowed that too.
+        let trial = peer.trial && !peer.version.as_deref().is_some_and(|v| self.run_tries(&peer.provider, v));
+        if !peer.capable || !peer.ready || trial || peer.pending_resume || peer.thread.is_none() {
             return Some("unverified");
         }
-        if self.team_has(lead, ChatState::AsksPerson) {
+        // In a run each chat has its own work: a question holds only the chat
+        // that asks it.
+        let run = self.run_led_by(lead).is_some();
+        if if run { self.state_of(to, t) == ChatState::AsksPerson } else { self.team_has(lead, ChatState::AsksPerson) } {
             return Some("question");
         }
         if self.listening.contains(to) || self.standby.contains_key(to) {
@@ -230,6 +247,16 @@ impl Room {
             return Some("changed");
         }
         (self.state_of(to, t) != ChatState::YourTurn).then_some("busy")
+    }
+
+    /// The chats that can be woken now, for the tests of a run.
+    #[cfg(test)]
+    pub(super) fn wake_next_for_tests(&self) -> Vec<String> {
+        self.wake_next(now()).into_iter().filter(|n| n.held.is_none()).map(|n| n.to).collect()
+    }
+    #[cfg(test)]
+    pub(super) fn wake_for_tests(&mut self, key: &str, seen: &Peer) -> Result<()> {
+        self.wake_now(key, seen, false, |_| Ok(()))
     }
 
     /// Every chat something waits for, the longest wait first, one item each.
@@ -280,6 +307,7 @@ impl Room {
         self.states.remove(&to);
         self.woke.insert(to, t);
         let task = task_of(&self.items[i]).to_owned();
+        self.second_wake_done(key);
         if let Some(w) = self.waking.get_mut(&lead) {
             if w.counted.insert(task) {
                 w.left = w.left.saturating_sub(1);
@@ -298,11 +326,17 @@ impl Room {
         let half = self.half_woken.get(to).filter(|h| h.item == key && h.left > 0 && std::time::Instant::now() < h.until).cloned();
         let ok = half.as_ref().is_some_and(|h| {
             let same = self.active(to).is_ok_and(|p| (p.epoch, &p.thread, p.pid, p.ready, p.capable) == (h.seen.epoch, &h.seen.thread, h.seen.pid, true, true));
-            let allowed = self.enabled && !self.paused && self.waking.get(&h.lead).is_some_and(|w| matches!(w.stopped, None | Some("used")));
-            let waits = self.items.iter().any(|x| x.id == key && x.status == "sent" && x.received.is_empty() && !x.claimed.contains(to));
+            let run = self.run_led_by(&h.lead);
+            let allowed = self.enabled && !self.paused
+                && run.map_or_else(|| self.waking.get(&h.lead).is_some_and(|w| matches!(w.stopped, None | Some("used"))), run::Run::is_on);
+            let waits = self.items.iter().any(|x| {
+                x.id == key && ((x.status == "sent" && x.received.is_empty() && !x.claimed.contains(to))
+                    || (run.is_some() && matches!(x.status, "received" | "accepted")))
+            });
+            let asks = if run.is_some() { self.state_of(to, t) == ChatState::AsksPerson } else { self.team_has(&h.lead, ChatState::AsksPerson) };
             let alone = h.seen.provider != "Codex" || self.typed.get(to).is_some_and(|typed| typed.last() == h.at);
             same && allowed && waits && alone
-                && !self.team_has(&h.lead, ChatState::AsksPerson)
+                && !asks
                 && !self.listening.contains(to) && !self.standby.contains_key(to)
                 && !self.items.iter().any(|x| x.protected_review(to))
         });

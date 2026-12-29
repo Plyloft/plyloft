@@ -69,7 +69,7 @@ pub(super) struct Task {
     pub(super) id: String,
     pub(super) from: Who,
     pub(super) to: Who,
-    text: String,
+    pub(super) text: String,
     /// The state it was in, in the room's own word.
     state: String,
     created: i64,
@@ -360,8 +360,8 @@ fn name_of(path: Option<PathBuf>) -> Option<String> {
 
 /// The copies Plyloft made beside the file, with when. Nothing else has
 /// exactly such a name, and a link or a folder isn't one.
-fn copies(path: &Path) -> Vec<(PathBuf, i64)> {
-    let prefix = format!("{FILE}{}", crate::atomic::UNREADABLE_SUFFIX);
+pub(super) fn copies(path: &Path) -> Vec<(PathBuf, i64)> {
+    let prefix = format!("{}{}", path.file_name().unwrap_or_default().to_string_lossy(), crate::atomic::UNREADABLE_SUFFIX);
     let all = path.parent().and_then(|dir| std::fs::read_dir(dir).ok()).into_iter().flatten().flatten();
     all.filter_map(|entry| {
         let name = entry.file_name().into_string().ok()?;
@@ -374,7 +374,7 @@ fn copies(path: &Path) -> Vec<(PathBuf, i64)> {
 
 /// Whether a copy may hold something of one of these projects. One that can't
 /// be read as projects may hold anybody's.
-fn may_hold(copy: &Path, projects: &[String]) -> bool {
+pub(super) fn may_hold(copy: &Path, projects: &[String]) -> bool {
     let small = std::fs::metadata(copy).is_ok_and(|m| m.len() <= 8 * MAX_BYTES as u64);
     let value = small.then(|| std::fs::read(copy).ok()).flatten().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
     let all = value.as_ref().and_then(|v| v["workspaces"].as_object());
@@ -417,7 +417,8 @@ impl Store {
         }
     }
 
-    pub(super) fn open(self: &Arc<Self>, path: PathBuf, rooms: &Arc<Rooms>) {
+    /// `runs`: saved by the same thread (`run::store`).
+    pub(super) fn open(self: &Arc<Self>, path: PathBuf, rooms: &Arc<Rooms>, runs: &Arc<run::store::Store>) {
         {
             let found = Self::read(&path);
             let mut saved = self.0.lock();
@@ -436,7 +437,7 @@ impl Store {
         if self.1.set(bell).is_err() {
             return;
         }
-        let (store, rooms) = (Arc::downgrade(self), Arc::downgrade(rooms));
+        let (store, rooms, runs) = (Arc::downgrade(self), Arc::downgrade(rooms), Arc::downgrade(runs));
         let _ = std::thread::Builder::new().name("connect-work".into()).spawn(move || {
             let mut again = false;
             loop {
@@ -447,7 +448,7 @@ impl Store {
                 }
                 while rx.try_recv().is_ok() {}
                 let (Some(store), Some(rooms)) = (store.upgrade(), rooms.upgrade()) else { return };
-                again = store.save(&rooms);
+                again = store.save(&rooms) | runs.upgrade().is_some_and(|runs| runs.save(&rooms));
             }
         });
     }
@@ -828,12 +829,14 @@ impl Room {
             (.., Some("links")) => return Err("Link these chats again first, with tasks ticked.".into()),
             _ => return Err("Open both conversations again first.".into()),
         };
-        if self.items.iter().any(|x| x.id == key) {
+        if self.items.iter().any(|x| x.id == key && x.open()) {
             return Err("This task is already here.".into());
         }
         self.room_for_task(&from, &to)?;
         self.reserve(1)?;
         let task = self.kept.remove(i);
+        // Closed when its chat ended.
+        self.items.retain(|x| x.id != key);
         let mut item = Item::task(task.id, from, to, task.text);
         item.resumed = true;
         item.progress = task
@@ -845,10 +848,39 @@ impl Room {
         Ok(())
     }
 
+    /// The press on a team's Resume takes up again what its chats had when
+    /// they ended, without a new start of Plyloft.
+    pub(super) fn release_held(&mut self, chats: &[String]) {
+        self.kept.iter_mut().filter(|k| k.from.is(chats) && k.to.is(chats)).for_each(|k| k.held = false);
+    }
+    /// The open ones between these conversations that nothing holds back.
+    #[cfg(any(test, target_os = "macos", windows))]
+    pub(super) fn kept_ready(&self, chats: &[String]) -> Vec<String> {
+        let ours = self.kept.iter().filter(|k| !k.held && k.open() && k.from.is(chats) && k.to.is(chats));
+        ours.filter(|k| self.ends(k).2.is_none()).map(|k| k.id.clone()).collect()
+    }
+    pub(super) fn waits_kept(&self, key: &str) -> bool {
+        self.kept.iter().any(|k| k.id == key && k.open())
+    }
+    /// Whether a chat that ended had something in hand.
+    pub(super) fn held_for(&self, conversation: &str) -> bool {
+        self.kept.iter().any(|k| k.held && k.open() && k.to.conversation.as_deref() == Some(conversation))
+    }
+    /// How a finished task of last time ended.
+    #[cfg(any(test, target_os = "macos", windows))]
+    pub(super) fn kept_report(&self, key: &str) -> Option<(&'static str, String, Option<facts::TaskFacts>)> {
+        let k = self.kept.iter().find(|k| k.id == key && !k.open())?;
+        Some((word(&k.state)?, k.reports.last()?.text.clone(), k.folder()))
+    }
+
     /// The person's press: what is left of last time, also with Connect off.
     /// What this run has in hand isn't that.
     pub(super) fn forget_work(&mut self) {
         self.kept.clear();
+        // A run waiting to be resumed is of last time too.
+        if self.run.as_ref().is_some_and(|r| !r.is_on()) {
+            self.end_run();
+        }
         self.proposals.retain(|p| p.who.is_none());
         self.hushed = false;
     }

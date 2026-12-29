@@ -73,12 +73,12 @@ fn before_quit(dir: &TempDir) -> (Room, HashMap<&'static str, String>) {
                 take(r, &key);
             }
             match state {
-                "accepted" => r.report_task("d", &key, "accepted", "On it").unwrap(),
+                "accepted" => r.report_task("d", &key, "accepted", "On it", None).unwrap(),
                 "completed" | "blocked" => {
-                    r.report_task("d", &key, "accepted", "On it").unwrap();
-                    r.report_task("d", &key, state, &format!("Report {state}")).unwrap();
+                    r.report_task("d", &key, "accepted", "On it", None).unwrap();
+                    r.report_task("d", &key, state, &format!("Report {state}"), None).unwrap();
                 }
-                "declined" => r.report_task("d", &key, "declined", "Report declined").unwrap(),
+                "declined" => r.report_task("d", &key, "declined", "Report declined", None).unwrap(),
                 "cancelled" => r.control(Action::Cancel { id: key.clone() }).unwrap(),
                 _ => {}
             }
@@ -189,8 +189,8 @@ fn only_a_press_queues_a_task_again_and_only_on_its_own_route() {
     // It goes on like any task.
     within(&hub, |r| {
         take(r, &key);
-        r.report_task("new-d", &key, "accepted", "Looking").unwrap();
-        r.report_task("new-d", &key, "completed", "Done").unwrap();
+        r.report_task("new-d", &key, "accepted", "Looking", None).unwrap();
+        r.report_task("new-d", &key, "completed", "Done", None).unwrap();
     });
 }
 
@@ -306,8 +306,8 @@ fn a_finished_task_outlives_its_chat_with_its_name() {
     within(&first, |r| {
         let key = give(r, "Fix it");
         take(r, &key);
-        r.report_task("d", &key, "accepted", "On it").unwrap();
-        r.report_task("d", &key, "completed", "Done").unwrap();
+        r.report_task("d", &key, "accepted", "On it", None).unwrap();
+        r.report_task("d", &key, "completed", "Done", None).unwrap();
         give(r, "Another");
     });
     first.end("pty-d");
