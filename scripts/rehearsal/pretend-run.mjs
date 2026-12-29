@@ -5,6 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { GIT } from "./windows.mjs";
 
 /** Words of the messages Plyloft types (src/lib/teamRunWords.ts, waking.rs). */
 export const STARTED = "I started this team in Plyloft, with limits I chose";
@@ -32,7 +33,7 @@ export function runPartOf(text) {
   return text.includes("You are the orchestrator of my chats in Plyloft.") ? "starts" : "joins";
 }
 
-const git = (cwd, ...args) => execFileSync("/usr/bin/git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+const git = (cwd, ...args) => execFileSync(GIT, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
 /** Leaves the work as the task asks, in one commit of its own. */
 export function doWork(text, cwd) {

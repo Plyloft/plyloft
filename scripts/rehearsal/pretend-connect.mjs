@@ -32,7 +32,7 @@ export function connectServer(args) {
   try {
     const { mcpServers } = JSON.parse(args[args.lastIndexOf("--mcp-config") + 1]);
     const { command, args: given } = mcpServers.ply_connect;
-    return basename(command) === "ply-mcp" && given[0] === "--connect" && given.length === 2 ? { command, args: given } : null;
+    return basename(command).replace(/\.exe$/i, "") === "ply-mcp" && given[0] === "--connect" && given.length === 2 ? { command, args: given } : null;
   } catch {
     return null;
   }

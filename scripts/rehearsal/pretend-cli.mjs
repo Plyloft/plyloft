@@ -153,8 +153,7 @@ export function parseClaudeArgs(args) {
 /** Claude keeps one folder of conversations per folder it runs in. */
 export const conversationFolder = (config, cwd) => join(config, "projects", cwd.replace(/[^A-Za-z0-9]/g, "-"));
 
-function main() {
-  const [vendor, ...args] = process.argv.slice(2);
+export function main(vendor, args) {
   const env = process.env;
   const why = vendor === "claude" || vendor === "codex" ? refusal(env) : "call it as claude or codex";
   if (why) {
@@ -351,4 +350,4 @@ function session({ vendor, args, log, read, ms, env, root, self }) {
   process.stdin.on("error", () => setTimeout(end, LAST_READ_MS));
 }
 
-if (basename(process.argv[1] ?? "") === "pretend-cli.mjs") main();
+if (basename(process.argv[1] ?? "") === "pretend-cli.mjs") main(process.argv[2], process.argv.slice(3));

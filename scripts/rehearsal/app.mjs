@@ -1,11 +1,13 @@
 // "Plyloft Test" as the rehearsal runs it: one at a time, a clean environment,
 // a home of its own, and nothing left running at the end.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { Bridge } from "./bridge.mjs";
 import { foreignAgents, launchEnv, parseLog, realCliProblems } from "./lib.mjs";
+import * as windows from "./windows.mjs";
+import { WINDOWS } from "./windows.mjs";
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -27,7 +29,7 @@ const ps = (args) => {
     throw error;
   }
 };
-const startOf = (pid) => ps(["-o", "lstart=", "-p", String(pid)]).trim();
+const startOf = (pid) => WINDOWS ? windows.startOf(pid) : ps(["-o", "lstart=", "-p", String(pid)]).trim();
 const signal = (pid, name) => {
   try {
     process.kill(pid, name);
@@ -35,13 +37,18 @@ const signal = (pid, name) => {
     // Gone meanwhile.
   }
 };
+/** The program and its arguments. */
+const commandOf = (pid) => WINDOWS ? windows.argsOf(pid) : ps(["-ww", "-o", "args=", "-p", String(pid)]).trim();
 export const alive = (pid) => {
+  if (WINDOWS) return windows.alive(pid);
   const state = ps(["-o", "stat=", "-p", String(pid)]).trim();
   return state !== "" && !state.startsWith("Z");
 };
 
 /** The pids of any Plyloft Test, the Member copy included. */
-export function runningTests(listing = ps(["-axo", "pid=,comm="])) {
+export function runningTests(listing = null) {
+  if (WINDOWS && listing === null) return windows.runningTests();
+  listing ??= ps(["-axo", "pid=,comm="]);
   return listing
     .split("\n")
     .filter((l) => /Plyloft Test( Member)?\.app\/Contents\/MacOS\/(atelier|Plyloft)/.test(l))
@@ -118,6 +125,7 @@ export function familyOf(pid, listing = ps(["-axo", "pid=,ppid="])) {
 
 /** Why the rehearsal can't start with this app, or null. */
 export function appProblem(app) {
+  if (WINDOWS) return app && windows.isTestApp(app) && existsSync(app) ? null : `no Plyloft Test at ${app}: pass --app …\\debug\\atelier.exe`;
   if (!app) return "no Plyloft Test named: pass --app, or build one with scripts/app-tester/build-app.sh";
   const plist = join(app, "Contents", "Info.plist");
   if (!existsSync(plist)) return `no app at ${app}`;
@@ -167,7 +175,12 @@ export class App {
     const args = ["-n", this.app];
     for (const [name, value] of Object.entries(env)) args.push("--env", `${name}=${value}`);
     this.began = this.asked = Date.now();
-    execFileSync("/usr/bin/open", args, { env: { PATH: "/usr/bin:/bin", HOME: homedir() } });
+    if (WINDOWS) {
+      const started = spawn(this.app, [], { env, cwd: dirname(this.app), detached: true, stdio: "ignore" });
+      started.on("error", () => {}); // Said by the wait below.
+      started.unref();
+      this.born = started.pid ?? null;
+    } else execFileSync("/usr/bin/open", args, { env: { PATH: "/usr/bin:/bin", HOME: homedir() } });
     const info = await until("Plyloft Test to start", 90, async () => {
       if (this.stopping) throw new Error("stopped");
       if (!existsSync(this.paths.token) || !existsSync(this.paths.socket)) return null;
@@ -251,7 +264,9 @@ export class App {
 
   /** Remembers what runs under the app, and stops at a real CLI. */
   async noteProcesses() {
-    const { processes } = await this.call("app.state", { kind: "processes" });
+    let { processes } = await this.call("app.state", { kind: "processes" });
+    // Windows names the program only. One that ended meanwhile says nothing.
+    if (WINDOWS) processes = processes.map((p) => (p.agent ? { ...p, args: windows.argsOf(p.pid) } : p)).filter((p) => !p.agent || p.args || alive(p.pid));
     for (const p of processes) if (!this.seen.has(p.pid)) this.seen.set(p.pid, startOf(p.pid));
     const foreign = foreignAgents(processes, this.paths.bin);
     if (foreign.length) {
@@ -285,18 +300,18 @@ export class App {
     const pids = new Map(this.seen);
     for (const e of existsSync(this.paths.log) ? this.log() : []) if (e.event === "started" && !pids.has(e.pid)) pids.set(e.pid, null);
     return [...pids]
-      .filter(([pid, start]) => alive(pid) && (start ? startOf(pid) === start : ps(["-ww", "-o", "args=", "-p", String(pid)]).includes(this.paths.bin)))
-      .map(([pid]) => ({ pid, command: ps(["-ww", "-o", "args=", "-p", String(pid)]).trim().slice(0, 160) }));
+      .filter(([pid, start]) => alive(pid) && (start ? startOf(pid) === start : commandOf(pid).includes(this.paths.bin)))
+      .map(([pid]) => ({ pid, command: commandOf(pid).slice(0, 160) }));
   }
 
   /** The app `open` was asked for and that never answered: found by its own
    *  program and start time, and ended with what it had started. */
   async endUnanswered(seconds = 10) {
     const { asked } = this;
-    const pid = await until("the app that was starting", seconds, () => bornSince(this.app, asked)).catch(() => null);
+    const pid = await until("the app that was starting", seconds, () => WINDOWS ? this.born : bornSince(this.app, asked)).catch(() => null);
     this.asked = null;
     if (!pid) return;
-    for (const p of familyOf(pid)) this.seen.set(p, startOf(p));
+    for (const p of WINDOWS ? familyOf(pid, windows.processes({ fresh: true }).map((q) => `${q.pid} ${q.ppid}`).join("\n")) : familyOf(pid)) this.seen.set(p, startOf(p));
     // Its normal way out, if it gets as far as answering.
     this.pid = pid;
     await until("it to answer", 10, () => !alive(pid) || (existsSync(this.paths.token) && existsSync(this.paths.socket) && this.call("app.info", {}, 2000).then(() => true, () => false)), 200).catch(() => {});

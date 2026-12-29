@@ -6,6 +6,10 @@ import { alive, sleep, until } from "./app.mjs";
 import { Bridge, CheckFailed } from "./bridge.mjs";
 import { onceInOrder, outOfReach, receivedBy, sessionsOf, submittedBy, writtenTo } from "./lib.mjs";
 import { git } from "./sandbox.mjs";
+import { WINDOWS } from "./windows.mjs";
+
+/** A label with its keys, as the page draws them here (formatKeys). */
+const chord = (name) => (WINDOWS && name ? name.replace("⌘⇧", "Ctrl+Shift+").replace("⌘", "Ctrl+") : name);
 
 export const check = (ok, message, more) => {
   if (!ok) throw new CheckFailed(message, more);
@@ -44,7 +48,7 @@ export class Ui {
   // ── The page ──────────────────────────────────────────────────────────
 
   async click(name, role, index) {
-    return this.app.call("ui.click", { name, role, index });
+    return this.app.call("ui.click", { name: chord(name), role, index });
   }
 
   /** Clicks once the control is there: a menu or a sheet still opening. */
@@ -63,7 +67,7 @@ export class Ui {
   }
 
   async shows(text) {
-    return (await this.app.call("ui.check", { text })).present;
+    return (await this.app.call("ui.check", { text: chord(text) })).present;
   }
 
   /** Something the scenario needs before it can go on. */
@@ -104,7 +108,7 @@ export class Ui {
 
   /** Where a control is, brought into view if a scroll can. */
   async locate(name, role, index) {
-    return this.app.call("ui.locate", { name, role, index });
+    return this.app.call("ui.locate", { name: chord(name), role, index });
   }
 
   /** A person could press it: whole, inside the window, nothing over it. */
@@ -270,7 +274,7 @@ export class Ui {
   }
 
   checksRunning(session) {
-    return existsSync(join(this.paths.control, `checks-running-${session.cwd.split("/").at(-1)}`));
+    return existsSync(join(this.paths.control, `checks-running-${basename(session.cwd)}`));
   }
 
   async checksStarted(session) {
@@ -278,7 +282,7 @@ export class Ui {
   }
 
   async passChecks(session) {
-    this.control(`checks-pass-${session.cwd.split("/").at(-1)}`, "");
+    this.control(`checks-pass-${basename(session.cwd)}`, "");
     await until("the card's checks to end", 10, () => !this.checksRunning(session));
   }
 

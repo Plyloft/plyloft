@@ -29,7 +29,8 @@ export class Bridge {
     if (this.connection) return Promise.resolve();
     return new Promise((resolve, reject) => {
       const token = readFileSync(this.tokenFile, "utf8").trim();
-      const connection = createConnection(this.path);
+      // Windows: the loopback port the app wrote in place of a socket.
+      const connection = this.path.endsWith(".port") ? createConnection(Number(readFileSync(this.path, "utf8")), "127.0.0.1") : createConnection(this.path);
       connection.setEncoding("utf8");
       connection.once("connect", () => {
         this.connection = connection;

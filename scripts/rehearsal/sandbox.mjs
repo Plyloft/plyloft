@@ -2,18 +2,22 @@
 // the pretend CLIs, made fresh for each scenario under the test profile's own
 // app-tester/rehearsal/ and removed at the end.
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { programFolders } from "./lib.mjs";
 import { MARKER_FILE } from "./pretend-cli.mjs";
 import { LOGIN, REPO } from "./pretend-gh.mjs";
+import { borrowProfile, GIT, giveProfileBack, WINDOWS } from "./windows.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
 /** The verification script of the throwaway project: it ends when the runner
  *  opens the gate, so a scenario decides when the checks finish. */
-export const verifyScript = (control) => `#!/bin/sh
+/** A path as a script a file: address takes it, on Windows too. */
+const slashes = (path) => path.replaceAll("\\", "/");
+
+export const verifyScript = (folder, control = slashes(folder)) => `#!/bin/sh
 copy="$(basename "$PWD")"
 : > "${control}/checks-running-$copy"
 n=0
@@ -113,13 +117,20 @@ const writeJson = (path, value) => {
 export function wipe(paths) {
   if (!paths.base.endsWith(join("com.mbadv.ply.test", "app-tester", "rehearsal"))) throw new Error(`refusing to remove ${paths.base}`);
   rmSync(paths.base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  if (WINDOWS) giveProfileBack(paths.profile);
 }
 
 export function installPretendClis(paths, { node = process.execPath, github = false, connect = false } = {}) {
   mkdirSync(paths.bin, { recursive: true });
   mkdirSync(paths.control, { recursive: true });
   writeFileSync(join(paths.base, MARKER_FILE), "Made by scripts/rehearsal; safe to delete.\n");
-  for (const file of ["pretend-cli.mjs", "pretend-connect.mjs", "pretend-run.mjs", "pretend-gh.mjs"]) copyFileSync(join(HERE, file), join(paths.bin, file));
+  for (const file of ["pretend-cli.mjs", "pretend-connect.mjs", "pretend-run.mjs", "pretend-gh.mjs", "windows.mjs"]) copyFileSync(join(HERE, file), join(paths.bin, file));
+  if (WINDOWS) {
+    if (github) throw new Error("a GitHub board isn't rehearsed on Windows yet");
+    // One program for both, by its name (windows-tiles.sh).
+    for (const name of ["claude", "codex"]) copyFileSync(process.env.PLY_PRETEND_TILE ?? join(HERE, "pretend-tile.exe"), join(paths.bin, `${name}.exe`));
+    return;
+  }
   // A copy of Node's path, not a lookup: Node's folder may hold a real CLI.
   const script = (name, ...run) => {
     const file = join(paths.bin, name);
@@ -144,10 +155,10 @@ function buildTile(out, { node, script, vendor }) {
 }
 
 export function git(cwd, args, paths) {
-  return execFileSync("/usr/bin/git", args, {
+  return execFileSync(GIT, args, {
     cwd,
     encoding: "utf8",
-    env: { HOME: paths.home, PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" },
+    env: { ...(WINDOWS ? { SystemRoot: process.env.SystemRoot, USERPROFILE: paths.home, PATH: programFolders(paths.bin) } : { PATH: "/usr/bin:/bin" }), HOME: paths.home, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" },
     stdio: ["ignore", "pipe", "pipe"],
   });
 }
@@ -155,13 +166,17 @@ export function git(cwd, args, paths) {
 /** Everything a scenario starts from. */
 export function build(paths, { cards = [], screen = "prompt", second = false, github = false, connect = false } = {}) {
   wipe(paths);
+  if (WINDOWS) borrowProfile(paths.profile);
   installPretendClis(paths, { github, connect });
   for (const dir of [paths.claudeConfig, paths.codexHome, paths.profile]) mkdirSync(dir, { recursive: true });
   writeFileSync(join(paths.control, "screen"), screen);
   writeFileSync(paths.log, "");
   writeFileSync(join(paths.home, ".gitconfig"), "[user]\n\tname = Pretend Person\n\temail = pretend@example.invalid\n[init]\n\tdefaultBranch = main\n" +
+    // The checks' script keeps its own line ends, as a project's .gitattributes has it.
+    (WINDOWS ? "[core]\n\tautocrlf = false\n" : "") +
     // git reaches no GitHub: what would go there finds nothing here.
     `[url "file://${paths.base}/no-github/"]\n\tinsteadOf = https://github.com/\n\tinsteadOf = git@github.com:\n\tinsteadOf = ssh://git@github.com/\n`);
+  if (WINDOWS) writeFileSync(join(paths.home, ".gitconfig"), readFileSync(join(paths.home, ".gitconfig"), "utf8").replace(`file://${paths.base}`, `file:///${slashes(paths.base)}`));
   // Every shell of the run finds the pretend CLIs first, login or not.
   const shell = `export PATH="${programFolders(paths.bin)}"\nPS1='rehearsal %% '\n`;
   for (const file of [".zprofile", ".zshrc", ".bash_profile"]) writeFileSync(join(paths.home, file), shell);

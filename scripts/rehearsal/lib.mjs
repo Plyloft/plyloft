@@ -3,6 +3,8 @@
 import { CheckFailed } from "./bridge.mjs";
 import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
 import { delimiter, join, sep } from "node:path";
+import * as windows from "./windows.mjs";
+import { WINDOWS } from "./windows.mjs";
 
 export const USAGE = `usage: node scripts/rehearsal/run.mjs [options] [scenario…]
 
@@ -78,7 +80,7 @@ export function layout(support) {
 
 /** The programs Plyloft Test may find: the pretend ones, then the system's.
  *  No Homebrew, no ~/.local/bin: nothing else can answer as claude or codex. */
-export const programFolders = (bin) => [bin, "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter);
+export const programFolders = (bin) => (WINDOWS ? windows.programFolders(bin) : [bin, "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter));
 
 const isProgram = (path) => {
   try {
@@ -96,8 +98,8 @@ export function realCliProblems(folders, bin, { github = false, program = isProg
   const problems = [];
   const own = real(bin) + sep;
   for (const name of ["claude", "codex", "gh"]) {
-    const found = folders.split(delimiter).filter(Boolean).map((d) => join(d, name)).filter(program);
-    if ((name !== "gh" || github) && !found.some((p) => p === join(bin, name))) problems.push(`the pretend ${name} is missing from ${bin}`);
+    const found = folders.split(delimiter).filter(Boolean).flatMap((d) => (WINDOWS ? [".exe", ".cmd", ".bat"] : [""]).map((end) => join(d, name + end))).filter(program);
+    if ((name !== "gh" || github) && !found.some((p) => p === join(bin, WINDOWS ? `${name}.exe` : name))) problems.push(`the pretend ${name} is missing from ${bin}`);
     for (const p of found) if (!real(p).startsWith(own)) problems.push(`a real ${name} would be found: ${p}`);
   }
   return problems;
@@ -109,10 +111,8 @@ export function realCliProblems(folders, bin, { github = false, program = isProg
  *  the login keychain aren't found through it. */
 export function launchEnv(paths, { user }) {
   return {
+    ...(WINDOWS ? { ...windows.systemEnv(process.env), USERPROFILE: paths.home } : { USER: user, LOGNAME: user, SHELL: "/bin/zsh" }),
     HOME: paths.home,
-    USER: user,
-    LOGNAME: user,
-    SHELL: "/bin/zsh",
     LANG: "en_US.UTF-8",
     PATH: programFolders(paths.bin),
     CLAUDE_CONFIG_DIR: paths.claudeConfig,

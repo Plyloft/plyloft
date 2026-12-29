@@ -951,10 +951,15 @@ walks' reports, or to `--report <folder>`.
   draws; real mouse and keys; the sheet before quitting (the bridge quits
   without it); the Reviewer, pull requests, the real GitHub and sign-in; whether
   a real AI follows Connect's messages.
-- **Windows.** The scenarios and the pretend CLI are plain Node, but the runner
-  stops there with a message. Missing: `.cmd` wrappers for the two CLIs, a way
-  to stop a process as `SIGSTOP` does, the bridge's TCP port, and starting,
-  listing and ending the app without `open`, `ps` and signals.
+- **Windows.** `run.mjs` also runs inside the VM, started there with
+  `PLY_REHEARSAL_ROOT` (a folder of its own) and `PLY_PRETEND_TILE` (one
+  program that is Claude or Codex by its name, made on the Mac by
+  `windows-tiles.sh`: Connect wants the checked program itself to start the
+  tool server). What differs is in `windows.mjs`. The app asks Windows where
+  its profile is, so a run puts the walks' test profile aside and gives it back
+  at the end, also after a crash. Not there yet: the scenarios that stop a
+  program with `SIGSTOP`, a GitHub board, pictures, and the trace of what
+  Plyloft wrote (there "0 bytes" rests on the pretend CLI's own log).
 
 Its own logic is tested in the gate (`lib.test.mjs`, `team.test.mjs`); the
 rehearsal isn't, as it

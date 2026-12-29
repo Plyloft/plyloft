@@ -11,6 +11,7 @@ import { ORCHESTRATES, PROPOSE, TAKES_TASKS } from "./pretend-connect.mjs";
 import { AGAIN, BROKEN, FAULTY, FINISHED, REVIEWS, TASK, UNFINISHED, WORK, WOKEN } from "./pretend-run.mjs";
 import { linkTwo, pressFirst, say } from "./scenarios-team.mjs";
 import { check } from "./ui.mjs";
+import { processes, WINDOWS } from "./windows.mjs";
 
 const connectAnswers = (ui, tool, since = 0) => ui.log().filter((e) => e.event === "connectAnswer" && e.tool === tool && e.ok && e.at >= since);
 const calls = (ui, tool, since = 0) => ui.log().filter((e) => e.event === "connect" && e.tool === tool && e.at >= since);
@@ -102,7 +103,7 @@ async function opened(ui, began, count, seconds = 240) {
 const named = (chats, part) => chats.filter((c) => c.part === part);
 const reported = (ui, pid, stage) => calls(ui, "report").some((e) => e.pid === pid && e.given.stage === stage);
 /** The checks' own processes. */
-const checkers = () => execFileSync("/bin/ps", ["-axo", "pid=,args="], { encoding: "utf8" }).split("\n").filter((l) => /^\s*\d+ (\/bin\/)?(ba)?sh .*verify\.sh/.test(l)).map((l) => l.trim());
+const checkers = () => WINDOWS ? processes({ fresh: true }).filter((p) => /(ba)?sh(\.exe)?"? .*verify\.sh/i.test(p.args)).map((p) => `${p.pid} ${p.args}`) : execFileSync("/bin/ps", ["-axo", "pid=,args="], { encoding: "utf8" }).split("\n").filter((l) => /^\s*\d+ (\/bin\/)?(ba)?sh .*verify\.sh/.test(l)).map((l) => l.trim());
 /** Nobody was told anything twice in one message. */
 function noDoubles(ui) {
   const twice = ui.log().filter((e) => e.event === "submitted" && [WOKEN, AGAIN, TAKES_TASKS, ORCHESTRATES].some((w) => e.text.split(w).length > 2));
