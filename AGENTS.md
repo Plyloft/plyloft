@@ -99,10 +99,25 @@ touching live state; an implementation request does not authorize resetting it.
   it, never a default, suggested or completed answer; permissions, plans,
   folder trust and sign-ins stay in the chat; in doubt, and as soon as the
   person looks at that chat, the question goes back to it.
-- Connect in Terminals keeps its graph and requests in memory, scoped to a
-  workspace. Keep Compare manual. Connect never writes to the PTY or answers
-  CLI prompts. Reviews cannot grant tool permissions. See the [runtime
+- Connect in Terminals keeps its graph and messages in memory, scoped to a
+  workspace; links, tasks, proposals and the record of a run are saved on this
+  computer. Keep Compare manual. Connect types into a chat only Plyloft's own
+  fixed messages, plus the goal the person wrote, only at a prompt proven
+  empty, and only on the person's press or inside a run they started. No text
+  of an agent is ever typed. Connect answers no question of a CLI: permissions,
+  folder trust, sign-ins, plans and usage limits stay the person's. Reviews
+  cannot grant tool permissions. See the [runtime
   invariants](docs/agent-collab/PROJECT_RUNTIME_INVARIANTS.md).
+- A run (owner, 2026-12-29, 1.191.0) is one consent of the person with limits
+  they see: goal, kinds and number of chats, folders, extra chats, wakes, hours
+  and fix rounds. Within it Plyloft may open and link chats, wake them, run the
+  project's allowed checks and pass a review's findings back. It never adds a
+  permission flag to a chat, raises its own limits, merges, pushes, opens a
+  pull request or publishes. It pauses at Stop, at any limit and at quit, and
+  goes on only with the person's press.
+- *Create and start* (owner, 2026-12-29) starts the cards the person read and
+  ticked, in their order, a few at a time, and presses *Finish and check* once
+  for each at a clean end of turn. Shipping stays the person's.
 - Tauri plugin permissions are opt-in through `src-tauri/capabilities/default.json`.
 - Rust changes in `tauri dev` trigger rebuilds and reset running window/pane state.
 
@@ -347,7 +362,8 @@ cargo test --workspace --lib
     status label follows its card to Done (U33, owner, 2026-11-03: with the
     label retries, at most 25 writes a Sync) — this
     Mac's local cards are turned into issues, claiming a card (also Start
-    build's claim) assigns the member (`kanban_card_claim`), and a card's
+    build's claim) assigns the member, also for each
+    card a *Create and start* run starts (`kanban_card_claim`), and a card's
     outcome is posted as an issue comment.
     From 1.175.0 (owner, 2026-11-09) Plyloft also takes the member's own name
     off an issue (`github::issue_remove_assignee_me`: `gh issue edit
