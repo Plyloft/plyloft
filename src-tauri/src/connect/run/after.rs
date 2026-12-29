@@ -155,6 +155,12 @@ struct Memo {
 }
 static MEMOS: std::sync::LazyLock<Mutex<HashMap<String, Memo>>> = std::sync::LazyLock::new(Mutex::default);
 
+/// The team ended: nothing is looked at any more.
+pub(super) fn forget(run: Option<super::Run>) {
+    let mut memos = MEMOS.lock();
+    run.iter().flat_map(|r| &r.after).for_each(|a| drop(memos.remove(&a.task)));
+}
+
 /// One thread at a time for a task.
 struct Busy(String);
 impl Busy {

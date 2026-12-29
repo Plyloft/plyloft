@@ -646,7 +646,7 @@ impl Room {
     pub(super) fn end_run(&mut self) {
         self.pause_cards("team");
         let mine: Vec<String> = self.items.iter().filter(|x| self.run_keeps(x)).map(|x| x.id.clone()).collect();
-        self.run = None;
+        after::forget(self.run.take());
         let t = now();
         for item in self.items.iter_mut().filter(|x| mine.contains(&x.id)) {
             if item.kind == "task" {
