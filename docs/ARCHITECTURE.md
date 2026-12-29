@@ -242,6 +242,36 @@ can't be read refuses and changes nothing, another ID takes the chat out. A
 Codex chat with an Enter that no Connect call followed is refused, and one with
 an Enter that wasn't at a free prompt (a queued `/new`) until another one is.
 
+**A run (1.191.0).** `connect/run.rs` holds the one consent a person gives a
+team (`Room.run`: goal, chats, folders and the limits on extra chats, wakes,
+hours and fix rounds). Every limit is checked in Rust, under the room lock:
+at most 12 chats, 40 wakes and 12 hours, also after Resume adds some. `run/steps.rs` gives
+the window one step at a time (`run_view.todo`): open or reopen a chat, type
+its constant message, type the resume message. A step is granted once
+(`claimSlot`) and comes back after 2 minutes; one whose message may have been
+typed waits for the person instead (`noAnswer`). A place held by a question of
+the CLI is named and doesn't hold the others, except chats of Codex that share
+a folder, which open one after the other. The links are drawn once, by
+Plyloft. `run/tasks.rs` follows the tasks: the role message, the resume
+message, a task with its report, a fix, a review and a second wake cost one
+each. In a run nothing expires by the clock, `receive` returns after 20
+seconds, and `ask` is refused. A task whose chat stays at its prompt for 3
+minutes is woken once more, then closed as blocked and told to the
+orchestrator. While a finished task is being looked at (`after`), its chat gets
+nothing but its fix. `open_chats` asks for more chats within the maximum, only
+of the kinds the person chose. `run_view.ready` needs every place filled or given up, at
+least one task given, none open and every report read; `run_view.look` lists
+what still needs the person.
+A run pauses at Stop, at a limit, at three tasks blocked or declined in a row,
+at a usage limit, at Pause all, when its orchestrator goes, and at quit. Only
+`resumeRun` goes on, with the wakes and hours that were left. `Hub::run_live` gives a number that
+no other start of a run ever has, for work off the lock to compare. One
+thread (`connect-run`) keeps the clock while a run or a line of cards is on.
+`run/cards.rs` is the line of *Create and start*: the ticked cards of one
+proposal, in order, at most 3 at a time and 12 hours in all.
+A stable Claude Code 2.x or Codex 0.x later than the measured ones can be
+tried; a chat on one is woken only with the consent that names its version.
+
 After workspace opt-in, the tile preflight probes the selected
 CLI with a bounded version check. Each proof belongs to one workspace,
 provider and PTY. The spawn checks the executable, PATH and process image.
@@ -1280,6 +1310,12 @@ The navigation sidebar and mode-switched center are the current shell. `gridVisi
 │                                                            wasn't recreated) and its workspace.
 ├── connect-work.json                                Connect tasks and proposed cards (`connect/work.rs`): {version 1,
 │                                                    workspaces}; 1 MiB, 30 days
+├── connect-runs.json                                Connect runs (`connect/run/store.rs`, 1.191.0): {version 1,
+│                                                    workspaces: {<ws>: {savedAt, team?, cards?}}}; 256 KB, 30 days.
+│                                                    The goal, limits, what was used, the chats' conversations and
+│                                                    each task's look; no message or credential. Read as paused. A
+│                                                    damaged file is set aside, a newer one left alone. Goes with
+│                                                    Forget and with its workspace
 ├── projects/<ws>/copies.json                        1.173.0 A2  {schemaVersion 1, copies[{ id copy-<short8>, name,
 │                                                            branch plyloft/copy-…, path, baseBranch, baseCommit,
 │                                                            baseSource?, baseNote?, createdAt, state active|trashed,
