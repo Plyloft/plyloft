@@ -108,6 +108,7 @@ function noDoubles(ui) {
   check(twice.length === 0, `a message went in doubled: ${twice[0]?.text.slice(0, 200)}`);
 }
 async function stopTeam(ui) {
+  await openConnect(ui);
   await pressRun(ui, "stop");
   await says(ui, "run-state=paused");
 }
@@ -135,7 +136,8 @@ async function reload(ui) {
 
 const openConnect = async (ui) => {
   await ui.page("Terminals");
-  await pressFirst(ui, 'button "Connect');
+  // Its button also goes back to the terminals.
+  if (!(await ui.refOf('button "Back to grid"'))) await pressFirst(ui, 'button "Connect');
 };
 
 export const RUN_SCENARIOS = [
@@ -177,7 +179,9 @@ export const RUN_SCENARIOS = [
       const again = Date.now();
       await app.start();
       await ui.page("Terminals");
-      await says(ui, "run=again");
+      await ui.shot("dopo-il-riavvio-terminali");
+      await openConnect(ui);
+      await says(ui, "run-state=paused");
       await ui.shot("dopo-il-riavvio");
       await nothingHappens(ui, again, 8, "After the restart");
       check(!copies.some((c) => running(ui, c)), "a check started by itself after the restart");
@@ -355,6 +359,8 @@ export const RUN_SCENARIOS = [
       const again = Date.now();
       await app.start();
       await ui.page("Terminals");
+      await says(ui, "run=again");
+      await ui.shot("riga-dopo-il-riavvio");
       await nothingHappens(ui, again, 6, "After the restart");
       await pressRun(ui, "resume");
       await openConnect(ui);
