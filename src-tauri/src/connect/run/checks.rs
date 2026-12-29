@@ -1165,3 +1165,20 @@ fn a_task_lost_between_the_two_files_is_said() {
     assert!(note.text.contains("blocked") && note.text.contains("half done"));
     assert_eq!(run(&back).moment.failures, 0, "no chat failed");
 }
+
+#[test]
+fn forget_takes_a_paused_line_of_cards_too() {
+    let mut r = fixture();
+    r.control(Action::Orchestrate { id: "a".into(), topic: "Team".into(), links: vec![Member { id: "b".into(), tasks: true }] }).unwrap();
+    r.propose_cards("a", &json!([{"title": "One", "text": "Do it"}])).unwrap();
+    r.proposals[0].cards[0].created = true;
+    let ids = [r.proposals[0].cards[0].id.clone()];
+    let consent = json!({"proposal": r.proposals[0].id, "ids": ids, "atOnce": 1, "afterMerge": false, "hours": 1});
+    r.control(Action::StartCards { consent: serde_json::from_value(consent).unwrap() }).unwrap();
+    let mut on = r.clone();
+    act(&mut on, Action::ForgetWork).unwrap();
+    assert!(on.card_run.is_some(), "it is at work now");
+    act(&mut r, Action::PauseCards { why: "person".into() }).unwrap();
+    act(&mut r, Action::ForgetWork).unwrap();
+    assert!(r.card_run.is_none());
+}
