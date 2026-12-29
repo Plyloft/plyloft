@@ -7,7 +7,7 @@ import { forgetRunDrafts, RunHere, RunSheet } from "../components/connect/RunShe
 import { EndTeamSheet, RunAfterRestart, RunStatus } from "../components/connect/RunStatus";
 import { checkedWords } from "../components/connect/RunCopies";
 import { agreeWords, moreFor, reachWords, runLine, runNeeds, runNews, runNewsShort, sizeOf, SIZES, taskWords, wakesReach, withSize } from "../lib/connectRunView";
-import type { ConnectState, Item, Peer, RunAfter, RunSlot, RunWhy, SlotWhy, TeamRun } from "../lib/connectIpc";
+import type { ConnectState, Item, Peer, RunAfter, RunLook, RunSlot, RunWhy, SlotWhy, TeamRun } from "../lib/connectIpc";
 import { afterWords, RUN_PAUSED, SLOT_WAITS } from "../lib/teamRunWords";
 import { clock } from "../lib/connectListening";
 import { connectRows } from "../store/connectAttention";
@@ -328,15 +328,45 @@ describe("a size, in place of four numbers", () => {
 });
 
 describe("one task in a word or two", () => {
-  it("never calls done what wasn't checked", () => {
-    expect(taskWords("completed", after()).words).toBe("Checked and reviewed");
-    expect(taskWords("completed", after({ checks: "notRun" })).words).toBe("Reviewed, not checked");
-    expect(taskWords("completed", after({ review: null })).words).toBe("Checked, not reviewed");
-    expect(taskWords("completed", after({ checks: null, review: null })).words).toBe("Done, not checked");
-    expect(taskWords("completed", after({ checks: "failed" }))).toEqual({ words: "Checks failed", tone: "look" });
-    expect(taskWords("blocked", after()).words).toBe("Blocked");
-    expect(taskWords("accepted", after({ stage: "working" })).words).toBe("Working on it");
-    expect(taskWords("sent", undefined).words).toBe("Up next");
+  const words = (status: Item["status"] | undefined, a?: RunAfter, extra: Partial<TeamRun> = {}, waits = false) => taskWords(run({ checks: true, ...extra }), "t1", status, a, waits);
+  const team = (reviewer: boolean) => [slot("lead", { part: "lead" }), slot("a"), ...(reviewer ? [slot("r", { part: "reviewer" })] : [])];
+  it("is green only when all that was asked for was done and went well", () => {
+    const checks: RunAfter["checks"][] = ["passed", "failed", "sharedFolder", "notAllowed", "noneSet", "noDisk", "notRun", null];
+    const reviews: RunAfter["review"][] = ["approve", "changes", "notDone", null];
+    const kinds: RunLook["what"][] = ["blocked", "declined", "noAnswer", "findings", "checksFailed", "checksNotRun", "notReviewed", "chatEnded", "noChange", "lost", "chatPaused"];
+    for (const askChecks of [true, false]) for (const askReview of [true, false]) for (const c of checks) for (const v of reviews) {
+      const asked = { checks: askChecks, slots: team(askReview) };
+      const a = after({ checks: c, review: v });
+      const got = words("completed", a, asked);
+      const bad = c === "failed" || v === "changes" || (askChecks && c !== "passed") || (askReview && v !== "approve");
+      const name = JSON.stringify([askChecks, askReview, c, v, got.words]);
+      expect(got.tone, name).toBe(bad ? "look" : c === "passed" || v === "approve" ? "ok" : "off");
+      // The words never claim what the colour doesn't, nor miss what is missing.
+      if (got.tone === "ok") expect(got.words, name).not.toMatch(/not|No /i);
+      for (const what of kinds) expect(words("completed", a, { ...asked, look: [{ what, task: "t1", slot: "a" }] }).tone, `${name} ${what}`).toBe("look");
+      // Another task's trouble is not this one's.
+      expect(words("completed", a, { ...asked, look: [{ what: "blocked", task: "t2", slot: "a" }] }), name).toEqual(got);
+    }
+  });
+  it("is never green before it is over, whatever its chat says", () => {
+    const states: (Item["status"] | undefined)[] = [undefined, "sent", "received", "accepted", "completed", "blocked", "declined", "cancelled", "expired"];
+    const stages: RunAfter["stage"][] = ["working", "reported", "asksChecks", "checking", "reviewing", "fixing"];
+    for (const status of states) for (const stage of stages) if (!(status === "completed" && stage === "working"))
+      expect(words(status, after({ stage })).tone, `${status} ${stage}`).not.toBe("ok");
+    for (const status of states) expect(words(status, undefined).tone, String(status)).not.toBe("ok");
+  });
+  it("says it in everyday words", () => {
+    const say = (c: RunAfter["checks"], v: RunAfter["review"], reviewer = true, checks = true) => words("completed", after({ checks: c, review: v }), { checks, slots: team(reviewer) }).words;
+    expect(say("passed", "approve")).toBe("Checked and reviewed");
+    expect(say("notRun", "approve")).toBe("Reviewed, not checked");
+    expect(say("passed", "notDone")).toBe("Checked, not reviewed");
+    expect(say("passed", null, false)).toBe("Checked");
+    expect(say(null, "approve", true, false)).toBe("Reviewed");
+    expect(say("noDisk", "notDone")).toBe("Not checked or reviewed");
+    expect(say(null, null, false, false)).toBe("Done, not checked");
+    expect(words("accepted", after({ stage: "working" })).words).toBe("Working on it");
+    expect(words("accepted", after({ stage: "working" }), {}, true)).toEqual({ words: "Waits for you", tone: "look" });
+    expect(words("sent").words).toBe("Up next");
   });
 });
 
