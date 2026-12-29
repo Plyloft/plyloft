@@ -120,14 +120,15 @@ export async function assign(tools, task) {
   return tools.call("tasks");
 }
 
-/** Plays `part`; `text` is the person's message. Ends when the turn would. */
-export async function play(part, tools, text) {
+/** Plays `part`; `text` is the person's message, `told(name)` whether the
+ *  scenario asked this chat for something. Ends when the turn would. */
+export async function play(part, tools, text, told = () => false) {
   if (part === "worker") return work(tools);
   if (part === "orchestrator") return tools.call("peers");
   if (part === "proposes") {
     const titles = text.slice(text.indexOf(PROPOSE) + PROPOSE.length).split("|").map((t) => t.trim());
     return tools.call("propose_cards", { cards: titles.map((title) => ({ title, text: `A pretend card: ${title}.` })) });
   }
-  if (part !== "assigns") return playRun(part, tools, text);
+  if (part !== "assigns") return playRun(part, tools, text, { told });
   return assign(tools, text.slice(text.indexOf(HAVE_IT_DONE) + HAVE_IT_DONE.length).trim());
 }

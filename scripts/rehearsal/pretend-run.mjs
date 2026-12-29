@@ -60,7 +60,7 @@ export function doReview(text, cwd) {
 }
 
 /** Collects what waits, then ends the turn: `receive` says when nothing does. */
-async function collect(tools, cwd) {
+async function collect(tools, cwd, told) {
   const { links } = await tools.call("peers");
   for (let i = 0; i < 20; i += 1) {
     const got = await tools.call("receive");
@@ -72,6 +72,7 @@ async function collect(tools, cwd) {
       continue;
     }
     await tools.call("report", { request, stage: "accepted", text: "PRETEND report: starting." });
+    while (told("hold-work")) await new Promise((resolve) => setTimeout(resolve, 200));
     const end = got.review ? doReview(text, cwd) : { stage: "completed", text: doWork(text, cwd) };
     await tools.call("report", { request, ...end });
   }
@@ -97,9 +98,9 @@ async function giveOut(tools, goal) {
 }
 
 /** Plays one turn of such a team. Ends when the turn would. */
-export async function playRun(part, tools, text, cwd = process.cwd()) {
+export async function playRun(part, tools, text, { cwd = process.cwd(), told = () => false } = {}) {
   if (part === "starts") return giveOut(tools, text);
-  if (part === "woken") return collect(tools, cwd);
+  if (part === "woken") return told("silent") ? undefined : collect(tools, cwd, told);
   await tools.call("peers");
   // Opened again: an orchestrator reads its tasks first and assigns none twice.
   if (part === "again" && text.includes("ply_connect tasks")) await tools.call("tasks");

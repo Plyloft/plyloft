@@ -299,12 +299,12 @@ test("a team of four by rote: a failed check, a finding, their fixes, and the re
   const passes = () => spawnSync("/bin/sh", ["verify.sh"], { cwd: repo }).status === 0;
 
   const lead = chat([]);
-  await playRun("starts", lead, `${ORCHESTRATES} ${STARTED}\n\n${TASK} ${FAULTY} one\n${TASK} two`, repo);
+  await playRun("starts", lead, `${ORCHESTRATES} ${STARTED}\n\n${TASK} ${FAULTY} one\n${TASK} two`, { cwd: repo });
   assert.deepEqual(lead.calls.filter(([tool]) => tool === "assign").map(([, g]) => g), [{ to: "reviewer", text: `${FAULTY} one` }, { to: "a", text: `${FAULTY} one` }, { to: "b", text: "two" }]);
 
   const turn = async (text, review) => {
     const one = chat([{ kind: "task", request: "r", from: "lead", untrustedText: text, ...(review && { review }) }]);
-    await playRun("woken", one, WOKEN, repo);
+    await playRun("woken", one, WOKEN, { cwd: repo });
     return reports(one);
   };
   const review = () => turn(`Only read.\nThe changes: git diff ${base}..${run("rev-parse", "HEAD")}`, "Plyloft asks for this review.");
@@ -335,6 +335,12 @@ test("a chat of a team declines who isn't its orchestrator, and ends its turn wh
   const again = chat([]);
   await playRun("again", again, `${AGAIN} Then use ply_connect tasks before anything else.`);
   assert.deepEqual(again.calls.map(([tool]) => tool), ["peers", "tasks"]);
+});
+
+test("a chat of a team can be told to stay silent", async () => {
+  const one = chat([{ kind: "task", request: "r", from: "lead", untrustedText: "x" }]);
+  await playRun("woken", one, WOKEN, { told: (name) => name === "silent" });
+  assert.deepEqual(one.calls, []);
 });
 
 // ── The small window, and the words the scenarios press ─────────────────
@@ -381,7 +387,7 @@ test("the words these scenarios press are still the app's", () => {
   const app = ["connect/Workspace.tsx", "connect/Orchestrator.tsx", "connect/Panel.tsx", "connect/Team.tsx", "connect/Graph.tsx", "KanbanBoard.tsx", "CardDetailPanel.tsx", "CardDeleteDialog.tsx"].map((f) => source(`src/components/${f}`)).join("\n");
   for (const words of ["Enable Connect here", "Back to grid", "Select ${node.name}", "Make this the orchestrator", "Make orchestrator${makes}", "Takes tasks:", "Reported completed", "Listening", "Review", "New card title", "More for the Board", "Sync with GitHub", "More for this card", "Delete card…", "Delete card?", "backed by GitHub issue"]) assert.ok(app.includes(words), words);
   assert.ok(source("src/store/kanbanStore.ts").includes("The card wasn't deleted"));
-  assert.ok(FIRST_ISSUE && SCENARIOS.filter((s) => s.github).length === 1 && SCENARIOS.filter((s) => s.connect).length === 3);
+  assert.ok(FIRST_ISSUE && SCENARIOS.filter((s) => s.github).length === 1 && SCENARIOS.filter((s) => s.connect).length >= 3);
 });
 
 // ── The Reviewer's findings, written as Plyloft leaves them ─────────────

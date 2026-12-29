@@ -17,6 +17,11 @@
 //   codex-ms        how long `codex app-server` takes to answer (300)
 //   draw-ms         how long after reading keys the box shows them (0): until
 //                   then it draws the screen as it was, as a status line does
+//   next-screen     the screen of the next session to start, that one alone
+//   version-claude  another version for Claude than the one below
+//   silent-<pid>, hold-work-<pid>   a chat of a team that doesn't answer when
+//                   it is woken, or stays in the middle of its task, while the
+//                   file is there (pretend-run.mjs)
 //   log.jsonl       what happened: one JSON object a line, `event` one of
 //                   started, screen, received, submitted, enterAtQuestion,
 //                   ended (`signal`: what ended it), appServer, notASession,
@@ -26,7 +31,7 @@
 // like a turn or a menu), plainstatus. Questions, where nothing may arrive:
 // trust, permission, plan, unknown; menus without numbers under Claude's empty
 // box: menu, names, second, continue; Codex's Recap: recap, recapcut.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { basename, join, sep } from "node:path";
 import { connectServer, openTools, partOf, play } from "./pretend-connect.mjs";
@@ -162,7 +167,7 @@ function main() {
   const read = (name) => { try { return readFileSync(join(control, name), "utf8").trim(); } catch { return ""; } };
   const ms = (name, or) => Number(read(name) || or);
 
-  if (args.includes("--version") || args.includes("-v") || args.includes("-V")) return void console.log(VERSIONS[vendor]);
+  if (args.includes("--version") || args.includes("-v") || args.includes("-V")) return void console.log(vendor === "claude" && read("version-claude") ? `${read("version-claude")} (Claude Code)` : VERSIONS[vendor]);
   if (args[0] === "auth" && args[1] === "status") return void console.log('{"loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "max"}');
   if (args[0] === "login" && args[1] === "status") return void console.log("Logged in using ChatGPT");
   if (vendor === "codex" && args[0] === "app-server") return appServer({ log, ms });
@@ -238,6 +243,12 @@ function session({ vendor, args, log, read, ms, env, root, self }) {
       tools = openTools(server, { log });
     }
   }
+  // Taken by one session only: the rename says which.
+  try {
+    renameSync(join(root, "control", "next-screen"), join(root, "control", `screen-${self}`));
+  } catch {
+    // None asked for.
+  }
   const wanted = () => read(`screen-${self}`) || read("screen") || "prompt";
   const box = makeBox();
   const said = [];
@@ -274,7 +285,7 @@ function session({ vendor, args, log, read, ms, env, root, self }) {
     const part = tools && !playing ? partOf(text) : null;
     if (!part) return;
     playing = true;
-    play(part, tools, text)
+    play(part, tools, text, (name) => existsSync(join(root, "control", `${name}-${self}`)))
       .then(() => log("connectEnded", { part }), (error) => log("connectEnded", { part, error: error.message }))
       .finally(() => { playing = false; });
   };

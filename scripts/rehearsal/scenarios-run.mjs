@@ -4,8 +4,9 @@
 // rules.
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { sleep, until } from "./app.mjs";
-import { sessionsOf, submittedBy } from "./lib.mjs";
+import { execFileSync } from "node:child_process";
+import { alive, sleep, until } from "./app.mjs";
+import { receivedBy, sessionsOf, submittedBy } from "./lib.mjs";
 import { ORCHESTRATES, PROPOSE, TAKES_TASKS } from "./pretend-connect.mjs";
 import { AGAIN, BROKEN, FAULTY, FINISHED, REVIEWS, TASK, UNFINISHED, WORK, WOKEN } from "./pretend-run.mjs";
 import { linkTwo, pressFirst, say } from "./scenarios-team.mjs";
@@ -36,6 +37,50 @@ async function nothingHappens(ui, since, seconds, why) {
   ui.say(`${why}: nothing opened and nothing was typed in ${seconds} s.`);
 }
 
+/** Presses Start a team…, fills the sheet and presses Start team. */
+async function startTeam(ui, goal, { reviewer = "Claude", shot = false, before = null } = {}) {
+  await openConnect(ui);
+  await pressFirst(ui, 'button "Start a team…');
+  await ui.waitText('dialog "Start a team"');
+  await ui.type("What should the team do?", goal);
+  await choose(ui, "Reviewer", reviewer);
+  await before?.();
+  if (shot) await ui.shot("foglio-start-a-team");
+  const began = Date.now();
+  await ui.press("Start team", "button");
+  return began;
+}
+/** What reached a chat's terminal, sent or not. */
+const receivedText = (ui, pid, since) => receivedBy(ui.log(), pid, since).map((e) => e.text).join("");
+const chatsSince = (ui, since) => sessionsOf(ui.log(), "claude").filter((e) => e.at >= since);
+const toldOf = (ui, pid) => submittedBy(ui.log(), pid).filter((m) => !m.text.includes(WOKEN));
+const wakesOf = (ui, pid) => submittedBy(ui.log(), pid).filter((m) => m.text.includes(WOKEN));
+const partOf = (ui, { pid }) => {
+  const text = toldOf(ui, pid)[0]?.text ?? "";
+  return text.includes(ORCHESTRATES) ? "lead" : text.includes(REVIEWS) ? "reviewer" : text.includes(TAKES_TASKS) ? "worker" : null;
+};
+/** The chats once every one has its first message. */
+async function opened(ui, began, count, seconds = 240) {
+  await until(`${count} chats with their first message`, seconds, () => {
+    const all = chatsSince(ui, began);
+    return all.length >= count && all.every((s) => partOf(ui, s));
+  }, 300);
+  return chatsSince(ui, began).map((s) => ({ ...s, part: partOf(ui, s) }));
+}
+const named = (chats, part) => chats.filter((c) => c.part === part);
+const reported = (ui, pid, stage) => calls(ui, "report").some((e) => e.pid === pid && e.given.stage === stage);
+/** The checks' own processes. */
+const checkers = () => execFileSync("/bin/ps", ["-axo", "pid=,args="], { encoding: "utf8" }).split("\n").filter((l) => /^\s*\d+ (\/bin\/)?(ba)?sh .*verify\.sh/.test(l)).map((l) => l.trim());
+/** Nobody was told anything twice in one message. */
+function noDoubles(ui) {
+  const twice = ui.log().filter((e) => e.event === "submitted" && [WOKEN, AGAIN, TAKES_TASKS, ORCHESTRATES].some((w) => e.text.split(w).length > 2));
+  check(twice.length === 0, `a message went in doubled: ${twice[0]?.text.slice(0, 200)}`);
+}
+async function stopTeam(ui) {
+  await ui.press("Stop", "button");
+  await ui.expectText("Paused: you stopped it");
+}
+
 const openConnect = async (ui) => {
   await ui.page("Terminals");
   await pressFirst(ui, 'button "Connect');
@@ -48,23 +93,18 @@ export const RUN_SCENARIOS = [
     connect: true,
     async run({ app, ui }) {
       const goal = `${TASK} ${FAULTY} one\n${TASK} two`;
-      await openConnect(ui);
-      await pressFirst(ui, 'button "Start a team…');
-      await ui.waitText('dialog "Start a team"');
-      await ui.type("What should the team do?", goal);
-      await choose(ui, "Reviewer", "Claude");
-      const began = Date.now();
-      await ui.press("Start team", "button");
+      const began = await startTeam(ui, goal, { shot: true });
 
       const four = await until("the four chats", 180, () => {
         const open = sessionsOf(ui.log(), "claude").filter((e) => e.at >= began);
         return open.length >= 4 && open;
       });
+      await ui.shot("squadra-aperta");
       const messages = (pid) => submittedBy(ui.log(), pid, began).filter((m) => !m.text.includes(WOKEN));
       await until("each chat's first message", 90, () => four.every((s) => messages(s.pid).length > 0));
-      const partOf = ({ pid }) => { const [{ text }] = messages(pid); return text.includes(ORCHESTRATES) ? "lead" : text.includes(REVIEWS) ? "reviewer" : text.includes(TAKES_TASKS) ? "worker" : "unknown"; };
-      const parts = Object.groupBy(four, partOf);
-      check(parts.lead?.length === 1 && parts.worker?.length === 2 && parts.reviewer?.length === 1, `the chats are ${four.map(partOf).join(", ")}`);
+      const role = ({ pid }) => { const [{ text }] = messages(pid); return text.includes(ORCHESTRATES) ? "lead" : text.includes(REVIEWS) ? "reviewer" : text.includes(TAKES_TASKS) ? "worker" : "unknown"; };
+      const parts = Object.groupBy(four, role);
+      check(parts.lead?.length === 1 && parts.worker?.length === 2 && parts.reviewer?.length === 1, `the chats are ${four.map(role).join(", ")}`);
       check(four.every((s) => messages(s.pid).length === 1), "a chat got its first message twice");
       check(new Set(four.map((s) => s.cwd)).size === 4, "two chats work in one folder");
       ui.say("Four chats in four folders, each told its part once.");
@@ -74,9 +114,11 @@ export const RUN_SCENARIOS = [
       await until("the first check", 120, () => copies.some((c) => running(ui, c)));
       await until("both reports", 90, () => calls(ui, "report").filter((e) => e.given.stage === "completed").length === 2);
       check(calls(ui, "assign").length === 2, `${calls(ui, "assign").length} tasks were given`);
+      await ui.shot("controllo-in-corso");
 
       await ui.press("Stop", "button");
       await ui.expectText("Paused: you stopped it");
+      await ui.shot("fermata");
       await sleep(1500);
       await nothingHappens(ui, Date.now(), 8, "After Stop");
       await app.quit();
@@ -85,6 +127,7 @@ export const RUN_SCENARIOS = [
       await app.start();
       await ui.page("Terminals");
       await ui.expectText("Your team was working on");
+      await ui.shot("dopo-il-riavvio");
       await nothingHappens(ui, again, 8, "After the restart");
       check(!copies.some((c) => running(ui, c)), "a check started by itself after the restart");
 
@@ -98,6 +141,7 @@ export const RUN_SCENARIOS = [
 
       await openConnect(ui);
       await until("the team to be ready", 300, () => ui.shows("Ready for you")).catch(() => {});
+      await ui.shot("pronta");
       await ui.expectText("Ready for you", 1);
       const failed = ui.log().find((e) => e.event === "connectEnded" && e.error);
       check(!failed, `a chat's turn ended with: ${failed?.error}`);
@@ -136,6 +180,7 @@ export const RUN_SCENARIOS = [
       await pressFirst(ui, 'button "Team');
       await pressFirst(ui, 'button "Review');
       await ui.expectText("3 Builder sessions start, 2 at a time");
+      await ui.shot("foglio-create-and-start");
       const began = Date.now();
       await ui.press("Create and start", "button");
 
@@ -153,6 +198,7 @@ export const RUN_SCENARIOS = [
       ui.say("The first card's checks began without a press.");
 
       await openConnect(ui);
+      await ui.shot("card-in-corso");
       await ui.press("Stop", "button");
       await ui.expectText("Paused: you stopped it");
       await app.quit();
@@ -162,12 +208,228 @@ export const RUN_SCENARIOS = [
       await openConnect(ui);
       await ui.expectText("Paused: you stopped it");
       await nothingHappens(ui, again, 8, "After the restart");
+      await ui.shot("card-in-pausa-dopo-riavvio");
       await ui.press("Resume", "button");
       const third = await until("the third card", 90, () => builders().find((b) => b.at >= again && b.title));
       check(third.title === titles[2], `Resume started ${third.title}`);
       await sleep(5000);
       check(builders().filter((b) => b.at >= again).length === 1, "Resume opened a card that was half way");
       ui.say("Resume started the third card, and left the two others to the person.");
+    },
+  },
+  {
+    name: "run-held",
+    about: "The chats of a team open one at a time. One asks to trust its folder: it is held alone, nothing is typed there, the others go on, and once the person answered it gets its message once.",
+    connect: true,
+    async run({ ui }) {
+      const began = await startTeam(ui, `${TASK} two`, { reviewer: "None" });
+      const [lead] = await until("the first chat", 90, () => chatsSince(ui, began).length > 0 && chatsSince(ui, began));
+      ui.control("next-screen", "trust");
+      const held = await until("the chat that asks", 120, () => ui.log().find((e) => e.event === "screen" && e.screen === "trust"));
+      await openConnect(ui);
+      await ui.expectText("Asks to trust the folder", 60);
+      await ui.shot("una-chat-chiede-fiducia");
+      await until("the other chat's report", 180, () => calls(ui, "report").some((e) => e.pid !== held.pid && e.given.stage === "completed"));
+      const all = chatsSince(ui, began);
+      check(all.length === 3 && all[0].pid === lead.pid, `${all.length} chats opened`);
+      for (let i = 1; i < all.length; i += 1) {
+        const before = ui.log().find((e) => e.pid === all[i - 1].pid && e.event === "screen" && e.screen !== "working");
+        check(before && before.at < all[i].at, `chat ${i + 1} opened before chat ${i} was there`);
+      }
+      ui.say(`Opened at ${all.map((s) => new Date(s.at).toTimeString().slice(0, 8)).join(", ")}: one at a time.`);
+      check(submittedBy(ui.log(), held.pid).length === 0, "a message went to the chat that asks");
+      ui.nothingSince(held.pid, 0, "While it asks to trust the folder");
+      ui.say("The task went to the other chat, was done and reported; the one that asks got nothing.");
+      const answered = Date.now();
+      await ui.screen(held.pid, "prompt");
+      await ui.arrivesOnce(held.pid, answered, [TAKES_TASKS], { seconds: 90 });
+      await until("the row to go", 60, async () => !(await ui.shows("Asks to trust the folder"))).catch(() => check(false, "the row about the folder stays after the answer"));
+    },
+  },
+  {
+    name: "run-stop-writing",
+    about: "Stop while Plyloft's message is in a chat's box and its Enter isn't: nothing more goes in, and Resume sends each message once, never doubled. The same with the sentence that wakes a chat.",
+    connect: true,
+    async run({ ui }) {
+      ui.control("checks-pass", "");
+      ui.control("draw-ms", 2500);
+      const began = await startTeam(ui, `${TASK} two`, { reviewer: "None" });
+      const typed = (pid, words) => receivedText(ui, pid, began).includes(words);
+      const first = await until("Plyloft to write in a chat", 180, () => chatsSince(ui, began).find((s) => typed(s.pid, "in Plyloft")), 50);
+      await stopTeam(ui);
+      ui.say(toldOf(ui, first.pid).length ? "Stop came after the Enter of the first message." : "Stop came between the first message and its Enter.");
+      await sleep(8000);
+      check(toldOf(ui, first.pid).length <= 1, "after Stop the first message went in more than once");
+      await ui.shot("stop-mentre-scrive");
+      await ui.press("Resume team", "button");
+      const chats = await opened(ui, began, 3);
+      for (const c of chats) check(toldOf(ui, c.pid).length === 1, `a chat got ${toldOf(ui, c.pid).length} first messages`);
+      noDoubles(ui);
+
+      const woken = await until("Plyloft to wake a chat", 120, () => chats.find((s) => typed(s.pid, WOKEN)), 50);
+      await stopTeam(ui);
+      ui.say(wakesOf(ui, woken.pid).length ? "Stop came after the Enter of the wake." : "Stop came between the wake and its Enter.");
+      await sleep(8000);
+      await ui.press("Resume team", "button");
+      await until("the task's report", 240, () => reported(ui, woken.pid, "completed")).catch(() => check(false, "after Resume the task was never done"));
+      noDoubles(ui);
+      ui.control("draw-ms", 0);
+      await ui.expectText("Ready for you", 180);
+      check(calls(ui, "report").filter((e) => e.given.stage === "completed").length === 1, "the task was done twice");
+      ui.say(`The chat was woken with ${wakesOf(ui, woken.pid).length} messages, none doubled.`);
+    },
+  },
+  {
+    name: "run-quit-half",
+    about: "Quit with one task half done and the report of the other still unread. After Resume the half task goes on in the same chat and is done once, and each report reaches the orchestrator once.",
+    connect: true,
+    async run({ app, ui }) {
+      ui.control("checks-pass", "");
+      const began = await startTeam(ui, `${TASK} one\n${TASK} two`, { reviewer: "None" });
+      await until("the three chats", 180, () => chatsSince(ui, began).length === 3);
+      const second = chatsSince(ui, began)[2];
+      ui.control(`hold-work-${second.pid}`, "");
+      const chats = await opened(ui, began, 3);
+      const [lead] = named(chats, "lead");
+      await until("both tasks given", 60, () => ui.log().some((e) => e.event === "connectEnded" && e.pid === lead.pid && e.part === "starts"));
+      ui.control(`screen-${lead.pid}`, "working");
+      const other = named(chats, "worker").find((c) => c.pid !== second.pid);
+      await until("one task done", 180, () => reported(ui, other.pid, "completed"));
+      await until("the other half way", 180, () => reported(ui, second.pid, "accepted"));
+      await sleep(15000);
+      check(!connectAnswers(ui, "receive").some((e) => json(e).taskReport), "the orchestrator had the report already");
+      await openConnect(ui);
+      await ui.shot("meta-compito-prima-di-chiudere");
+      await app.quit();
+      const again = Date.now();
+      await app.start();
+      await ui.page("Terminals");
+      await nothingHappens(ui, again, 6, "After the restart");
+      await ui.press("Resume team", "button");
+      await openConnect(ui);
+      await until("the team to be ready", 300, () => ui.shows("Ready for you")).catch(() => {});
+      await ui.shot("meta-compito-ripreso");
+      await ui.expectText("Ready for you", 1);
+      const reports = connectAnswers(ui, "receive").map(json).filter((m) => m.taskReport?.state === "completed").map((m) => m.taskReport.task);
+      check(reports.length === 2 && new Set(reports).size === 2, `the orchestrator got ${reports.length} reports of ${new Set(reports).size} tasks`);
+      check(calls(ui, "assign").length === 2, "a task was given again by the orchestrator");
+      for (const c of named(chats, "worker")) check(ui.commitsOf(c.cwd, WORK).length === 1, `a task left ${ui.commitsOf(c.cwd, WORK).length} commits`);
+      noDoubles(ui);
+      ui.say("Two tasks, two commits, two reports read once each.");
+    },
+  },
+  {
+    name: "run-silent",
+    about: "A chat that is woken and doesn't answer: Plyloft wakes it once more after three minutes, then says that the task got no answer.",
+    connect: true,
+    async run({ ui }) {
+      const began = await startTeam(ui, `${TASK} two`, { reviewer: "None" });
+      await until("the three chats", 180, () => {
+        for (const s of chatsSince(ui, began).slice(1)) ui.control(`silent-${s.pid}`, "");
+        return chatsSince(ui, began).length === 3;
+      });
+      const chats = await opened(ui, began, 3);
+      const woken = await until("the first wake", 90, () => named(chats, "worker").find((c) => wakesOf(ui, c.pid).length === 1));
+      const wakes = () => wakesOf(ui, woken.pid);
+      await until("the second wake", 330, () => wakes().length === 2, 500).catch(() => check(false, "no second wake in five and a half minutes"));
+      const wait = (wakes()[1].at - wakes()[0].at) / 1000;
+      check(wait >= 170 && wait <= 240, `the second wake came after ${Math.round(wait)} s`);
+      await openConnect(ui);
+      await ui.expectText("A task got no answer", 330);
+      await ui.shot("compito-senza-risposta");
+      const told = (Date.now() - wakes()[1].at) / 1000;
+      check(wakes().length === 2, `it was woken ${wakes().length} times`);
+      ui.say(`Second wake after ${Math.round(wait)} s, “A task got no answer” ${Math.round(told)} s later; two wakes in all.`);
+    },
+  },
+  {
+    name: "run-versions",
+    about: "A version of Claude not proved here: the team starts only once the person ticked it, and works with it. A chat that opens with a newer one than the ticked is held, gets no message and isn't woken.",
+    connect: true,
+    async run({ app, ui }) {
+      await app.quit();
+      ui.control("version-claude", "2.1.999");
+      ui.control("checks-pass", "");
+      await app.start();
+      let waited = false;
+      const began = await startTeam(ui, `${TASK} two`, { reviewer: "None", before: async () => {
+        await ui.expectText("Use Claude Code 2.1.999 in this team");
+        waited = await ui.shows("Tick the version that hasn’t been proved");
+        await ui.shot("versione-da-spuntare");
+        const ref = await ui.refOf('checkbox "Use Claude Code 2.1.999');
+        await ui.app.call("ui.click", { ref });
+      } });
+      check(waited, "the sheet doesn't wait for the tick");
+      await until("two chats", 180, () => chatsSince(ui, began).length === 2);
+      await until("the second chat to be known", 60, () => submittedBy(ui.log(), chatsSince(ui, began)[1].pid).length > 0);
+      ui.control("version-claude", "2.2.0");
+      await until("the third chat", 180, () => chatsSince(ui, began).length === 3);
+      const third = chatsSince(ui, began)[2];
+      await until("the task done by the other chat", 240, () => calls(ui, "report").some((e) => e.given.stage === "completed"));
+      check(!reported(ui, third.pid, "completed"), "the chat with the newer version did the task");
+      await openConnect(ui);
+      await ui.expectText("This version hasn’t been proved with this Plyloft", 60);
+      await ui.shot("versione-nuova-trattenuta");
+      check(submittedBy(ui.log(), third.pid).length === 0, "a message went to the chat with the newer version");
+      ui.say("The ticked version worked and was woken; the newer one, not ticked, got nothing.");
+    },
+  },
+  {
+    name: "run-reload",
+    about: "The window loads again while the team opens: no place gets a second chat, nobody is told twice, and the team still gets to its end.",
+    connect: true,
+    async run({ app, ui }) {
+      ui.control("checks-pass", "");
+      const began = await startTeam(ui, `${TASK} two`, { reviewer: "None" });
+      await until("the second chat to start", 180, () => chatsSince(ui, began).length === 2, 30);
+      await app.call("app.reload", {});
+      await sleep(3000);
+      await until("the window again", 60, () => app.call("ui.mark", {}, 3000).then(() => true, () => false), 500);
+      await ui.page("Terminals");
+      await ui.shot("dopo-il-ricaricamento");
+      await sleep(60000);
+      await openConnect(ui);
+      await ui.shot("un-minuto-dopo-il-ricaricamento");
+      const live = chatsSince(ui, began).filter((s) => alive(s.pid));
+      ui.say(`${chatsSince(ui, began).length} chats were opened, ${live.length} are open: ${live.map((s) => partOf(ui, s) ?? "no message").join(", ")}.`);
+      check(live.length <= 3, `${live.length} chats are open for three places`);
+      for (const s of live) check(toldOf(ui, s.pid).length <= 1, "a chat was told its part twice");
+      check(new Set(live.map((s) => s.session)).size === live.length, "one conversation is open twice");
+      check(new Set(live.map((s) => s.cwd)).size === live.length, "two chats work in one folder");
+      await until("the team to be ready", 240, () => ui.shows("Ready for you")).catch(() => check(false, "four minutes after the window was loaded again the team isn't ready"));
+      check(calls(ui, "assign").length === 1, `the task was given ${calls(ui, "assign").length} times`);
+    },
+  },
+  {
+    name: "run-off-in-check",
+    about: "Turn off while a task is being checked, then, in a new team, quit while one is: the check ends at once and no process stays.",
+    connect: true,
+    async run({ app, ui }) {
+      const toCheck = async () => {
+        const began = await startTeam(ui, `${TASK} two`, { reviewer: "None" });
+        await until("the check", 300, () => chatsSince(ui, began).some((s) => partOf(ui, s) === "worker" && running(ui, basename(s.cwd))));
+        check(checkers().length > 0, "the check has no process to look at");
+        return began;
+      };
+      const began = await toCheck();
+      await openConnect(ui);
+      await ui.press("Turn off", "button");
+      await ui.shot("spegnere-durante-un-controllo");
+      const off = Date.now();
+      await ui.press("Clear and turn off", "button");
+      await until("the check to end", 15, () => checkers().length === 0).catch(() => check(false, `15 s after Turn off the check still runs: ${checkers().join("; ")}`));
+      ui.say(`The check ended ${((Date.now() - off) / 1000).toFixed(1)} s after Turn off.`);
+      await nothingHappens(ui, Date.now(), 5, "After Turn off");
+      check(chatsSince(ui, began).every((s) => alive(s.pid)), "Turn off closed a chat");
+      for (const s of chatsSince(ui, began)) ui.forget(`checks-running-${basename(s.cwd)}`);
+
+      await toCheck();
+      const seconds = await app.quit();
+      await sleep(1500);
+      check(checkers().length === 0, `a check outlived Plyloft: ${checkers().join("; ")}`);
+      const left = app.leftovers();
+      check(left.length === 0, `still running after the quit: ${left.map((p) => p.command).join("; ")}`);
+      ui.say(`Quit in ${seconds.toFixed(1)} s in the middle of a check; nothing left.`);
     },
   },
 ];
