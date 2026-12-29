@@ -70,7 +70,8 @@ async function says(ui, mark, seconds = 15) {
 /** Presses Start a team…, fills the sheet and presses Start team. */
 async function startTeam(ui, goal, { reviewer = "Claude", shot = false, before = null } = {}) {
   await openConnect(ui);
-  await pressFirst(ui, 'button "Start a team…');
+  // The first page asks for it; beside chats linked by hand it is a sheet.
+  await until("where a team begins", 15, async () => (await rowOf(ui, "run=goal")) || pressFirst(ui, 'button "Start a team…').then(() => true, () => false), 300);
   const field = await until("the sheet of a new team", 15, async () => refIn(await rowOf(ui, "run=goal")) ?? ui.refOf(`textbox "${LABELS.goal}`), 300);
   await ui.app.call("ui.type", { ref: field, text: goal });
   if (await rowOf(ui, "run=change")) await pressRun(ui, "change");
@@ -473,6 +474,7 @@ export const RUN_SCENARIOS = [
       };
       const began = await toCheck();
       await openConnect(ui);
+      if (!(await ui.refOf('button "Turn off"'))) await pressRun(ui, "map");
       await ui.press("Turn off", "button");
       await ui.shot("spegnere-durante-un-controllo");
       const off = Date.now();
