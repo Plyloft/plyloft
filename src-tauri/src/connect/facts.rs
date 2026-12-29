@@ -27,14 +27,55 @@ const MAX_NAME: usize = 100;
 
 /// The files that differ from the commit, each with a stamp of its content.
 #[derive(Debug, PartialEq)]
-struct Tree {
-    root: PathBuf,
-    commit: Option<String>,
+pub(super) struct Tree {
+    pub(super) root: PathBuf,
+    pub(super) commit: Option<String>,
     branch: Option<String>,
-    files: BTreeMap<String, u64>,
+    files: Files,
     /// It holds another repository that differs, and git doesn't say in what:
     /// a change more in there can't be seen.
     opaque: bool,
+}
+
+/// Files that differ from the commit, each with its stamp.
+pub(super) type Files = BTreeMap<String, u64>;
+
+impl Tree {
+    /// Files not in the commit that neither were there like this at the start
+    /// of the task nor come from the checks (`own`).
+    pub(super) fn left_open(&self, start: Option<&Start>, own: &Files) -> usize {
+        let before = match start.map(|s| &s.reading) {
+            Some(Reading::Git(then)) if then.root == self.root => Some(&then.files),
+            _ => None,
+        };
+        let known = |path: &String, stamp: &u64| {
+            own.get(path) == Some(stamp) || before.is_some_and(|files| files.get(path) == Some(stamp))
+        };
+        self.files.iter().filter(|(path, stamp)| !known(path, stamp)).count()
+    }
+    /// Whether git can say all that differs in there.
+    pub(super) fn is_sure(&self) -> bool {
+        !self.opaque
+    }
+    /// The files that aren't as they were in `before`, at the same commit.
+    /// None: the commit moved, or what is in there can't be compared.
+    pub(super) fn moved_since(&self, before: &Tree) -> Option<Files> {
+        if self.root != before.root || self.commit != before.commit || self.branch != before.branch || self.opaque || before.opaque {
+            return None;
+        }
+        let gone = before.files.keys().filter(|path| !self.files.contains_key(*path)).map(|path| (path.clone(), 0));
+        let other = self.files.iter().filter(|(path, stamp)| before.files.get(*path) != Some(stamp)).map(|(p, s)| (p.clone(), *s));
+        Some(gone.chain(other).collect())
+    }
+}
+
+/// A folder right now, never a reading from before. None: not known, or in no
+/// repository.
+pub(super) fn tree_now(cwd: &Path) -> Option<Arc<Tree>> {
+    match read(cwd, Instant::now() + ALL) {
+        Reading::Git(tree) => Some(tree),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -55,6 +96,9 @@ pub(super) struct Start {
 }
 
 impl Start {
+    pub(super) fn at(&self) -> i64 {
+        self.at
+    }
     /// The commit the folder was at. None: not known.
     #[allow(dead_code)] // `run` keeps it as a task's base.
     pub(super) fn commit(&self) -> Option<String> {
@@ -369,6 +413,7 @@ impl TaskFacts {
         serde_json::json!({
             "folder": self.folder, "branch": self.branch, "commit": self.commit,
             "changeSinceReceived": self.change, "filesChanged": self.files,
+            "uncommitted": self.uncommitted,
             "sharedFolder": if self.shared.any() { Some(true) } else { self.shared.sharing_known.then_some(false) },
         })
     }
@@ -412,6 +457,26 @@ impl Hub {
         let from = start.as_ref().map_or_else(now, |s| s.at);
         let shared = shared(self.2.get(), &seats, &me.pty, from);
         Some(task_facts(&me.cwd, start.as_deref(), &end, shared, until))
+    }
+
+    /// Whether another AI session was in this chat's folder since `from`. A
+    /// chat beside it in the same checkout counts, however its folder was
+    /// written down. None: the chat is no longer here.
+    pub(super) fn beside_chat(&self, ws: &str, chat: &str, from: i64) -> Option<bool> {
+        let seats = seats(self.0.lock().get(ws)?);
+        let me = seats.iter().find(|s| s.id == chat)?;
+        let mine = crate::check_queue::checkout_of(&me.cwd);
+        let near = seats.iter().any(|s| s.id != me.id && crate::check_queue::checkout_of(&s.cwd) == mine);
+        Some(near || shared(self.2.get(), &seats, &me.pty, from).any())
+    }
+
+    /// What Plyloft read of the folder last, on the task and on its note.
+    pub(super) fn facts_again(&self, ws: &str, chat: &str, start: Option<&Start>, tree: &Arc<Tree>) -> Option<TaskFacts> {
+        let seats = seats(self.0.lock().get(ws)?);
+        let me = seats.iter().find(|s| s.id == chat)?;
+        let from = start.map_or_else(now, |s| s.at);
+        let shared = shared(self.2.get(), &seats, &me.pty, from);
+        Some(task_facts(&me.cwd, start, &Reading::Git(tree.clone()), shared, Instant::now() + ONE))
     }
 
     /// The folders of a team, for the window (`leader` None: every chat in a
