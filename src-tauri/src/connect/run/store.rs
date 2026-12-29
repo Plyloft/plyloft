@@ -261,5 +261,18 @@ impl Room {
     pub(in crate::connect) fn load_run(&mut self, (team, cards): Kept) {
         self.run = team;
         self.card_run = cards;
+        // The tasks have a file of their own, and a sudden end can come
+        // between the two.
+        let kept: HashSet<String> = self.kept.iter().map(|k| k.id.clone()).collect();
+        let Some(run) = &mut self.run else { return };
+        let gone = |a: &&mut After| a.stage == Stage::Working && !kept.contains(&a.task);
+        let mut lost = vec![];
+        for a in run.after.iter_mut().filter(gone) {
+            a.stage = Stage::Done;
+            lost.push((a.task.clone(), a.slot.clone()));
+        }
+        for (task, slot) in lost {
+            run.note("lost", Some(task), Some(slot));
+        }
     }
 }

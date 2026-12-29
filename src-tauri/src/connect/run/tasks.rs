@@ -11,6 +11,7 @@ pub(in crate::connect) const WAIT: Duration = Duration::from_secs(20);
 pub(in crate::connect) const NO_ASK: &str = "In this team, reviews go through Plyloft. Put your question in a report, or tell the user and finish your turn.";
 
 const GIVEN_UP: &str = "Plyloft woke this chat again and it didn't answer. Its work may be half done.";
+const LOST: &str = "Plyloft closed suddenly and no longer has this task. Its work may be half done: look at it before you give it again.";
 const LATE: &str = "This report came late: Plyloft had already said that this chat didn't answer.";
 
 impl Room {
@@ -306,7 +307,9 @@ impl Room {
         }
         let known = self.items.iter().find(|x| x.id == task && !x.open());
         let live = known.map(|x| (x.status, x.progress.last().map(|p| p.text.clone()).unwrap_or_default(), x.facts.clone()));
-        let (state, text, facts) = live.or_else(|| self.kept_report(&task)).unwrap_or(("completed", String::new(), None));
+        let lost = self.run.as_ref().is_some_and(|r| r.look.iter().any(|l| l.what == "lost" && l.task.as_ref() == Some(&task)));
+        let nothing = if lost { ("blocked", LOST.into(), None) } else { ("completed", String::new(), None) };
+        let (state, text, facts) = live.or_else(|| self.kept_report(&task)).unwrap_or(nothing);
         let report = TaskReport { task: task.clone(), state, facts };
         let first = if late { format!("{LATE}\n") } else { String::new() };
         self.note_to_lead(chat, format!("Task report · {state} · {task}\n{first}{text}"), Some(report))

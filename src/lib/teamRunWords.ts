@@ -91,6 +91,7 @@ export const RUN_LOOK: Record<RunLook["what"], string> = {
   notReviewed: "The changes weren’t reviewed",
   chatEnded: "A chat ended before its task was over",
   noChange: "The task left no changes in its copy",
+  lost: "A task was lost when Plyloft closed suddenly. Its work may be half done",
 };
 
 export const AFTER_CHECKS: Record<NonNullable<RunAfter["checks"]>, string> = {

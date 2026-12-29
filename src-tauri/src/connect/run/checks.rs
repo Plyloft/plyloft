@@ -1145,3 +1145,23 @@ fn work_seen_in_the_background_isnt_given_up_and_a_late_report_is_taken() {
     r.report_task(&worker, &second, "blocked", "Can't", None).unwrap();
     assert!(r.report_task(&worker, &second, "completed", "After all", None).is_err());
 }
+
+#[test]
+fn a_task_lost_between_the_two_files_is_said() {
+    let mut r = team(|_| ());
+    let worker = of(&r, Part::Worker);
+    let key = give(&mut r, &worker, "Fix it").unwrap();
+    take(&mut r, &key);
+    act(&mut r, Action::PauseRun).unwrap();
+    let saved = r.run_now(now()).unwrap();
+    // Its file has the run, the other one doesn't have the task yet.
+    let mut back = Room::default();
+    back.load_run(super::store::kept(&saved));
+    act(&mut back, resume(0, 0)).unwrap();
+    assert_eq!(looks(&back), ["lost"]);
+    go(&mut back);
+    back.expire(now());
+    let note = back.items.iter().find(|x| x.report.as_ref().is_some_and(|t| t.task == key)).expect("the orchestrator is told");
+    assert!(note.text.contains("blocked") && note.text.contains("half done"));
+    assert_eq!(run(&back).moment.failures, 0, "no chat failed");
+}
