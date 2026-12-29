@@ -2444,7 +2444,7 @@ follow the project you're in, not your first card's.
   is slow, the sheet says that the issues follow in a moment. One that GitHub
   didn’t get arrives at the next Sync. The
   new cards wait in Not started like any other: nothing starts by
-  itself. **Dismiss** creates nothing. A proposal goes with its chat: if you
+  itself, unless you press **Create and start**. **Dismiss** creates nothing. A proposal goes with its chat: if you
   use **Continue on** before you decide, or Plyloft can’t verify the chat any
   more, the Inbox and Connect say that the cards weren’t created. Ask the
   orchestrator again. The orchestrator can then read how
@@ -2452,6 +2452,19 @@ follow the project you're in, not your first card's.
   a proposal you hadn’t decided on is still there to review, and the
   orchestrator follows its cards again once the same conversation is open and
   is the orchestrator.
+- **Create and start**, in the same sheet, also starts the cards you ticked,
+  in their order. **At a time** says how many are built together, from one to
+  three, and **For** how many hours new ones may start. Each card starts from
+  the branch your cards go to, so it doesn’t have the work of a card you
+  haven’t merged: tick **Start each card only after I merged the one before**
+  when they build on each other. When a Builder finishes, Plyloft presses
+  **Finish and check** once. Nothing is shipped: that stays your press. On a
+  GitHub Issues board your name goes on each issue as its card starts. All of
+  it uses your plans, and you still answer permissions in the sessions.
+  Connect then shows how the cards are going. **Stop** starts no other card,
+  and the Builders at work go on. **Resume** goes on, also after a restart.
+  **Start no more** ends it, and the cards stay on the Board. If a card
+  doesn’t start or needs you, **Open the card** takes you there.
 - **Messages** lists each task with its state: queued, received, working on
   it, reported completed or blocked, or declined. States and reports are the
   chat’s own word, so check the work that matters. **Cancel task** closes a
@@ -2465,6 +2478,10 @@ follow the project you're in, not your first card's.
   and how many tasks are open. **Resume team** turns Connect on, opens its
   chats again one at a time in the same conversations and gives them their
   tasks back. **Not now** puts the line away: the team stays in Connect.
+  A chat you reopened yourself before that has no Connect: the team says so,
+  and **Try again** closes it and opens the same conversation with Connect.
+  When only Plyloft’s window was loaded again, a chat whose terminal isn’t
+  shown has **Open again**. It ends the turn that chat is in.
   Chats you linked yourself don’t talk until you say so either. If
   Connect had links here, Terminals says so. Choose **Turn on Connect** before you
   reopen the chats, then open Connect. **Recreate the links from last
