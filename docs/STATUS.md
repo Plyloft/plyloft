@@ -48,6 +48,7 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - **Create and start**: **Finish and check** is pressed at a clean end of turn with changes. A Builder that ends with a question in plain words is checked and reviewed too. Nothing is shipped.
 - A file that git ignores (`.gitignore`, or the copy's own list) doesn't count as work left out of a commit, and nothing says so when other work was committed.
 - The orchestrator can give a chat the same text twice at most. That count starts again after a restart; the limit on turns doesn't.
+- After a restart, checks and reviews start again only once the orchestrator has made its first Connect call. If it waits for an answer from you, they wait too.
 - After a restart, the note to the orchestrator may lack the last output or findings of a check or review.
 - A program that Claude itself starts from its Bash tool can put a question of its own in the Inbox. Your answer goes only to that program; it allows nothing else.
 - Codex on Windows: when its last drawing came before Plyloft's text was confirmed and its box can't be read, or doesn't show the text in a form Plyloft knows, the wait is still up to 30 seconds.
