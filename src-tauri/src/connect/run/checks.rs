@@ -1001,3 +1001,41 @@ fn a_chat_that_died_gets_its_task_back_when_it_is_opened_again() {
     act(&mut without, resume(0, 0)).unwrap();
     assert!(run(&without).slots.iter().any(|s| s.slot == place && s.state == SlotState::Gone), "left out");
 }
+
+#[test]
+fn a_new_conversation_hears_the_goal_never_the_words_of_resume() {
+    let mut r = Room::default();
+    start(&mut r, |v| v["lead"] = json!("Codex"));
+    for _ in 0..40 {
+        let Some((key, what)) = next(&r) else { break };
+        if matches!(what, "open" | "reopen") {
+            open(&mut r, &key);
+            continue;
+        }
+        message(&mut r, &key);
+        let s = run(&r).slots.iter().find(|s| s.slot == key).unwrap().clone();
+        // The orchestrator never makes its first Connect call.
+        if s.part != Part::Lead {
+            ready(&mut r, &s.chat.unwrap());
+        }
+    }
+    let lead = slot(&r, Part::Lead);
+    assert!(lead.told && lead.conversation.is_none());
+    r.set_aside(lead.chat.as_deref().unwrap());
+    r.expire(now());
+    assert_eq!(why(&r).as_deref(), Some("lead"));
+    act(&mut r, resume(0, 0)).unwrap();
+    let mut said = vec![];
+    for _ in 0..10 {
+        let Some((key, what)) = next(&r) else { break };
+        if key == lead.slot {
+            said.push(what);
+        }
+        if matches!(what, "open" | "reopen") {
+            open(&mut r, &key);
+        } else {
+            message(&mut r, &key);
+        }
+    }
+    assert_eq!(said, ["open", "message"]);
+}

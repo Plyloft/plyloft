@@ -69,6 +69,8 @@ impl Room {
         }
         let slot = run.at(slot)?;
         slot.state = if writes { SlotState::Messaging } else { SlotState::Opening };
+        // A new conversation knows neither the goal nor its part.
+        slot.told &= todo.act != "open";
         slot.why = None;
         let key = slot.slot.clone();
         run.moment.claims.insert(key, Instant::now());
