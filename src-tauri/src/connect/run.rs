@@ -198,6 +198,8 @@ pub(super) struct After {
     pub(super) review: Option<Verdict>,
     /// Taken up again after a pause: "no change" since then proves nothing.
     pub(super) resumed: bool,
+    /// Its report came after Plyloft had given it up.
+    pub(super) late: bool,
     /// The orchestrator read the note.
     pub(super) told: bool,
 }
@@ -301,6 +303,9 @@ struct Moment {
     nudged: HashSet<String>,
     /// Of those, the ones it is still to go to.
     nudge: HashSet<String>,
+    /// Tasks given up because nobody answered, each with the one the
+    /// orchestrator gave and where that was. A late report is still taken.
+    given_up: HashMap<String, (String, Stage)>,
     /// One thread at a time works for it.
     driver: Arc<Mutex<()>>,
     /// Links were drawn that aren't saved yet.
@@ -477,6 +482,10 @@ impl Run {
             since: Some((now(), Instant::now())),
             claims: std::mem::take(&mut self.moment.claims),
             driver: self.moment.driver.clone(),
+            // Paid for, and not typed yet.
+            nudged: self.moment.nudge.clone(),
+            nudge: std::mem::take(&mut self.moment.nudge),
+            given_up: std::mem::take(&mut self.moment.given_up),
             ..Moment::default()
         };
     }

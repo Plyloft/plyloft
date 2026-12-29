@@ -148,6 +148,26 @@ fn why(r: &Room) -> Option<String> {
     assert_eq!(run(r).on, run(r).why.is_none());
     run(r).why.clone()
 }
+/// Its chat sits at the prompt over it, long enough for the next step.
+fn sits(r: &mut Room, key: &str) {
+    beat(r, ChatState::YourTurn);
+    r.expire(now());
+    if let Some(at) = r.run.as_mut().unwrap().moment.idle.get_mut(key) {
+        *at -= 3 * 60_000;
+    }
+    r.expire(now());
+}
+fn given_up(r: &mut Room, chat: &str, key: &str) {
+    sits(r, key);
+    age(r, key);
+    r.woke.clear();
+    r.typed.clear();
+    let seen = r.peer(chat).unwrap().clone();
+    r.wake_for_tests(key, &seen).unwrap();
+    sits(r, key);
+    assert_eq!(item(r, key).status, "blocked");
+    r.expire(now());
+}
 fn age(r: &mut Room, key: &str) {
     item_mut(r, key).created -= OLD;
 }
@@ -1070,4 +1090,58 @@ fn every_team_the_limits_allow_is_there_after_a_quit() {
     first.shutdown();
     let second = hub(&dir);
     assert!(within(&second, |r| r.run.is_some()), "{n} places: the whole team is gone");
+}
+
+#[test]
+fn a_second_wake_that_was_paid_and_not_typed_survives_a_pause() {
+    let mut r = team(|_| ());
+    let worker = of(&r, Part::Worker);
+    let key = give(&mut r, &worker, "Fix it").unwrap();
+    take(&mut r, &key);
+    age(&mut r, &key);
+    sits(&mut r, &key);
+    let used = run(&r).used.wakes;
+    assert!(r.second_wake_due(&key));
+    act(&mut r, Action::PauseRun).unwrap();
+    act(&mut r, resume(0, 0)).unwrap();
+    assert!(r.second_wake_due(&key));
+    sits(&mut r, &key);
+    assert_eq!((run(&r).used.wakes, item(&r, &key).status), (used, "received"), "not paid again");
+}
+
+#[test]
+fn work_seen_in_the_background_isnt_given_up_and_a_late_report_is_taken() {
+    let mut r = team(|_| ());
+    let worker = of(&r, Part::Worker);
+    let key = give(&mut r, &worker, "Build it").unwrap();
+    take(&mut r, &key);
+    // The window says `working` while the chat shows work in the background.
+    for _ in 0..3 {
+        beat(&mut r, ChatState::Working);
+        r.expire(now() + 5_000);
+    }
+    assert!(run(&r).moment.idle.is_empty() && !r.second_wake_due(&key));
+    given_up(&mut r, &worker, &key);
+    assert_eq!((item(&r, &key).status, looks(&r)), ("blocked", vec!["noAnswer".to_owned()]));
+    let failures = run(&r).moment.failures;
+    r.report_task(&worker, &key, "completed", "Built", None).unwrap();
+    assert_eq!((item(&r, &key).status, run(&r).after[0].stage), ("completed", Stage::Reported), "looked at as any other");
+    r.expire(now());
+    assert!(looks(&r).is_empty() && run(&r).moment.failures < failures);
+    r.tell_lead(&key).unwrap();
+    let notes: Vec<&Item> = r.items.iter().filter(|x| x.kind == "note" && x.status == "sent").collect();
+    assert!(notes.len() == 1 && notes[0].text.contains("completed") && notes[0].text.contains("came late") && notes[0].text.ends_with("Built"));
+    assert!(r.report_task(&worker, &key, "completed", "Again", None).is_err(), "once");
+    // It has another task by now: both are in its folder.
+    let first = give(&mut r, &worker, "One").unwrap();
+    take(&mut r, &first);
+    given_up(&mut r, &worker, &first);
+    let second = give(&mut r, &worker, "Two").unwrap();
+    take(&mut r, &second);
+    r.report_task(&worker, &first, "completed", "One is done", None).unwrap();
+    let a = run(&r).after.iter().find(|a| a.task == first).unwrap();
+    assert_eq!((a.stage, a.checks, a.review), (Stage::Done, Some(Checks::NotRun), Some(Verdict::NotDone)));
+    // One the chat itself called blocked stays so.
+    r.report_task(&worker, &second, "blocked", "Can't", None).unwrap();
+    assert!(r.report_task(&worker, &second, "completed", "After all", None).is_err());
 }

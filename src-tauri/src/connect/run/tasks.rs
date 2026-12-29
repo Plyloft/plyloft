@@ -10,6 +10,9 @@ const IDLE: i64 = 3 * 60_000;
 pub(in crate::connect) const WAIT: Duration = Duration::from_secs(20);
 pub(in crate::connect) const NO_ASK: &str = "In this team, reviews go through Plyloft. Put your question in a report, or tell the user and finish your turn.";
 
+const GIVEN_UP: &str = "Plyloft woke this chat again and it didn't answer. Its work may be half done.";
+const LATE: &str = "This report came late: Plyloft had already said that this chat didn't answer.";
+
 impl Room {
     /// Right before the tasks are queued, once everything else was checked.
     pub(in crate::connect) fn run_assigns(&mut self, from: &str, to: &[String], text: &str) -> Result<()> {
@@ -138,7 +141,9 @@ impl Room {
         let run = self.run.as_mut().expect("it has the task");
         if status == "completed" {
             run.moment.failures = 0;
-            after::on_completed(self, key);
+            if stage == Stage::Reviewing || !self.late_beside(&task) {
+                after::on_completed(self, key);
+            }
             return;
         }
         if taken {
@@ -180,7 +185,7 @@ impl Room {
     /// Beside a report, apart from the chat's words.
     pub(in crate::connect) fn after_for_agent(&self, task: &str) -> Option<serde_json::Value> {
         let a = self.run.as_ref()?.after.iter().find(|a| a.task == task)?;
-        Some(serde_json::json!({"stage":a.stage,"checks":a.checks,"notRun":a.not_run,"review":a.review,"rounds":a.round,"base":a.base,"commit":a.commit}))
+        Some(serde_json::json!({"stage":a.stage,"checks":a.checks,"notRun":a.not_run,"review":a.review,"rounds":a.round,"late":a.late,"base":a.base,"commit":a.commit}))
     }
 
     pub(in crate::connect) fn run_for_agent(&self, me: &str) -> Option<serde_json::Value> {
@@ -293,7 +298,7 @@ impl Room {
             a.review = Some(Verdict::NotDone);
         }
         (a.stage, a.now) = (Stage::Done, None);
-        let (task, slot, told) = (a.task.clone(), a.slot.clone(), a.told);
+        let (task, slot, told, late) = (a.task.clone(), a.slot.clone(), a.told, a.late);
         let chat = run.at(&slot).ok().and_then(|s| s.chat.clone());
         let noted = |x: &Item| x.report.as_ref().is_some_and(|r| r.task == task) && x.status == "sent";
         if told || self.items.iter().any(noted) {
@@ -303,7 +308,8 @@ impl Room {
         let live = known.map(|x| (x.status, x.progress.last().map(|p| p.text.clone()).unwrap_or_default(), x.facts.clone()));
         let (state, text, facts) = live.or_else(|| self.kept_report(&task)).unwrap_or(("completed", String::new(), None));
         let report = TaskReport { task: task.clone(), state, facts };
-        self.note_to_lead(chat, format!("Task report · {state} · {task}\n{text}"), Some(report))
+        let first = if late { format!("{LATE}\n") } else { String::new() };
+        self.note_to_lead(chat, format!("Task report · {state} · {task}\n{first}{text}"), Some(report))
     }
 
     fn note_to_lead(&mut self, from: Option<String>, text: String, report: Option<TaskReport>) -> Result<()> {
@@ -420,8 +426,48 @@ impl Room {
         }
     }
 
+    /// The chat was at work out of Plyloft's sight. Its task is open again, so
+    /// this report goes the way of any other.
+    pub(in crate::connect) fn take_late(&mut self, key: &str, accepts: bool) {
+        let Some(run) = &mut self.run else { return };
+        let Some((task, stage)) = run.moment.given_up.remove(key) else { return };
+        let Some(a) = run.after.iter_mut().find(|a| a.task == task) else { return };
+        (a.stage, a.late, a.told) = (stage, true, false);
+        a.now = (key != task).then(|| key.into());
+        a.review = None;
+        if stage != Stage::Reviewing {
+            a.checks = None;
+        }
+        run.moment.failures = run.moment.failures.saturating_sub(1);
+        run.look.retain(|l| l.what != "noAnswer" || l.task.as_ref() != Some(&task));
+        // The note that nobody answered is no longer true, if it still waits.
+        let old = |x: &Item| x.status == "sent" && x.report.as_ref().is_some_and(|r| r.task == task);
+        self.items.iter_mut().filter(|x| old(x)).for_each(|x| x.close("expired"));
+        if let Some(x) = self.items.iter_mut().find(|x| x.id == key) {
+            x.status = if accepts { "received" } else { "accepted" };
+            x.progress.retain(|p| p.text != GIVEN_UP);
+        }
+    }
+    pub(in crate::connect) fn may_be_late(&self, key: &str) -> bool {
+        self.run.as_ref().is_some_and(|r| r.moment.given_up.contains_key(key))
+    }
+    /// The chat already has another task: its folder holds both, so nothing
+    /// is said of this one alone.
+    fn late_beside(&mut self, key: &str) -> bool {
+        let Some(run) = &mut self.run else { return false };
+        let Some(at) = run.after.iter().position(|a| a.task == key && a.late) else { return false };
+        let slot = run.after[at].slot.clone();
+        if !run.after.iter().any(|a| a.task != key && a.slot == slot && a.stage != Stage::Done) {
+            return false;
+        }
+        (run.after[at].checks, run.after[at].review) = (Some(Checks::NotRun), Some(Verdict::NotDone));
+        let _ = self.tell_lead(key);
+        true
+    }
+
     fn give_up(&mut self, key: &str) {
         let ours = self.run_takes(key, "blocked");
+        let was = self.after_of(key).map_or_else(|| (key.to_owned(), Stage::Working), |a| (a.task.clone(), a.stage));
         let Some(item) = self.items.iter_mut().find(|x| x.id == key) else { return };
         let (task, to) = (item.kind == "task", item.to[0].clone());
         if !task {
@@ -435,11 +481,12 @@ impl Room {
             }
         } else if ours {
             item.close("blocked");
+            self.run.as_mut().expect("it takes the task").moment.given_up.insert(key.into(), was);
             after::on_refused(self, key);
         } else {
             item.progress.push(Progress {
                 stage: "blocked".into(),
-                text: "Plyloft woke this chat again and it didn't answer. Its work may be half done.".into(),
+                text: GIVEN_UP.into(),
                 at: now(),
                 note: String::new(),
             });
@@ -450,6 +497,9 @@ impl Room {
                 run.after.push(After { task: key.into(), slot, ..After::default() });
             }
             self.unfinished(key, "noAnswer");
+            if let Some(run) = &mut self.run {
+                run.moment.given_up.insert(key.into(), was);
+            }
         }
         self.changed();
     }
