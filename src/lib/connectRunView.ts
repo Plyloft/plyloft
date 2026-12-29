@@ -75,7 +75,8 @@ export function runLine(run: TeamRun): RunLine {
 export const runState = (run: TeamRun) => run.state === "paused" ? "paused" : run.ready ? (run.look.length ? "look" : "ready") : run.slots.some(preparing) ? "opening" : "working";
 
 /** Where one task is, in a word or two. Done is never said of what wasn't. */
-export function taskWords(status: Item["status"] | undefined, after: RunAfter | undefined): { words: string; tone: RunTone } {
+export function taskWords(status: Item["status"] | undefined, after: RunAfter | undefined, silent = false): { words: string; tone: RunTone } {
+  if (silent) return { words: "No answer", tone: "look" };
   if (status === "blocked") return { words: "Blocked", tone: "look" };
   if (status === "declined") return { words: "Turned down", tone: "look" };
   if (status === "cancelled") return { words: "Cancelled", tone: "off" };
@@ -96,6 +97,9 @@ export function taskWords(status: Item["status"] | undefined, after: RunAfter | 
   if (status === "completed") return { words: "Done, not checked", tone: "ok" };
   return status === "accepted" || status === "received" ? { words: "Working on it", tone: "work" } : { words: "Up next", tone: "off" };
 }
+
+/** Plyloft closed it because its chat never answered: the chat reported nothing. */
+export const unanswered = (run: TeamRun | null | undefined, task: string) => !!run?.look.some((l) => l.what === "noAnswer" && l.task === task);
 
 /** A name for a place whose chat isn't on the canvas (yet). */
 export function placeName(run: TeamRun, slot: RunSlot): string {

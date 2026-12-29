@@ -1,6 +1,6 @@
 import { useState } from "react";
-import type { ConnectAction, ConnectState, Item, RunAction, RunSlot, TeamFacts } from "../../lib/connectIpc";
-import { afterOf, PART, placeName, placeWords, runNeeds, runReports, type NeedPress, type RunNeed } from "../../lib/connectRunView";
+import type { ConnectAction, ConnectState, Item, RunAction, RunSlot, TeamFacts, TeamRun } from "../../lib/connectIpc";
+import { afterOf, unanswered, PART, placeName, placeWords, runNeeds, runReports, type NeedPress, type RunNeed } from "../../lib/connectRunView";
 import { afterWords } from "../../lib/teamRunWords";
 import { ChecksSheet } from "./ChecksToAllow";
 import { RunCopies } from "./RunCopies";
@@ -8,6 +8,7 @@ import { chatFactWords, sharedWords, taskFactWords, taskPlaceWords, useTeamFacts
 import { requestAge } from "../../lib/connectActivity";
 import { CLOSED_CHAT, isListening, openProposals, openTasksOf, orchestrators, proposer, proposes, takersOf, taskOpen, tasksFrom, teamOf } from "../../lib/connectTeam";
 import { reported, reportedAt, unreadReports, useConnectReports } from "../../store/connectReports";
+import { useTiles } from "../../store/tileStore";
 import { CBtn } from "../ux";
 import { clock, NOT_LISTENING, type TeamListening } from "../../lib/connectListening";
 import { needsMessage, wakesItself } from "../../lib/connectWaking";
@@ -115,7 +116,7 @@ function Member({ peer, state, nodes, facts, now, onFocus }: Omit<Props, keyof T
           <>
             <p className="ux-connect-team-task">{task.text}</p>
             <p>
-              {STAGE[task.status]}{at != null && ` · ${age(at, now)}${reported(task) ? " ago" : ""}`}
+              {unanswered(state.run, task.id) ? "No answer" : STAGE[task.status]}{at != null && ` · ${age(at, now)}${reported(task) ? " ago" : ""}`}
               {open.length > 1 && ` · ${open.length - 1} more open`}
             </p>
             {plyloft && <p>Plyloft · {plyloft}</p>}
@@ -140,6 +141,15 @@ const nodeName = (nodes: GraphNode[], id: string) => {
   if (!node) return CLOSED_CHAT;
   return node.sessionNumber == null ? node.name : `#${node.sessionNumber} ${node.name}`;
 };
+
+/** What a place's chat is called everywhere else: also one that hasn't joined
+ *  yet, once its terminal is there. */
+export function chatOf(run: TeamRun, slot: RunSlot, nodes: GraphNode[], ws?: string): string {
+  if (slot.chat && nodes.some((n) => n.id === slot.chat)) return nodeName(nodes, slot.chat);
+  const tile = slot.pty && useTiles.getState().byWorkspace[ws ?? ""]?.tiles.find((t) => (t.ptyId ?? t.wantedPty) === slot.pty);
+  if (!tile) return placeName(run, slot);
+  return tile.sessionNumber == null ? tile.label : `#${tile.sessionNumber} ${tile.label}`;
+}
 
 /** Open while a chat still needs its message. Then it is the person's: it
  *  never closes just as the next message is to be copied. */
@@ -175,7 +185,7 @@ function NoTeam({ onStartTeam }: { onStartTeam: () => void }) {
 }
 
 /** Everything that goes on only with the person, once each and most urgent first. */
-export function useTeamWaiting({ state, nodes, now, onFocus, onOpen, onReview, listening = NOT_LISTENING, wakeHeld, runAct, onSlot, said }: Props) {
+export function useTeamWaiting({ ws, state, nodes, now, onFocus, onOpen, onReview, listening = NOT_LISTENING, wakeHeld, runAct, onSlot, said }: Props) {
   const run = state.run ?? null;
   const [allowing, setAllowing] = useState(false);
   const [refused, setRefused] = useState("");
@@ -201,7 +211,7 @@ export function useTeamWaiting({ state, nodes, now, onFocus, onOpen, onReview, l
   const needs = run ? runNeeds(run) : [];
   const needRows: Waiting[] = needs.map((need) => {
     const slot = run!.slots.find((s) => s.slot === need.slot);
-    const who = slot ? (slot.chat && nodes.some((n) => n.id === slot.chat) ? name(slot.chat) : placeName(run!, slot)) : "Your team";
+    const who = slot ? chatOf(run!, slot, nodes, ws) : "Your team";
     // A task the person can't open here any more: its chat, if it is there.
     const presses = need.press.flatMap((p) => p.do === "read" && !state.items.some((i) => i.id === need.task)
       ? (slot?.pty ? [{ do: "open" as const, label: "Open chat" }] : []) : p.do === "open" && !slot?.pty && !slot?.chat ? [] : [p]);
@@ -307,10 +317,10 @@ export function TeamView(props: Props) {
           {away.map((s) => (
             <li key={s.slot} className="ux-connect-team-row">
               <div>
-                <b>{placeName(run!, s)}</b>
+                <b>{chatOf(run!, s, nodes, ws)}</b>
                 <small>{[PART[s.part], s.role, s.byLead && "Joined later", placeWords(s)].filter(Boolean).join(" · ")}</small>
               </div>
-              {s.pty && s.state !== "gone" && onSlot && <CBtn size="sm" aria-label={`Open chat: ${placeName(run!, s)}`} onClick={() => onSlot(s)}>Open chat</CBtn>}
+              {s.pty && s.state !== "gone" && onSlot && <CBtn size="sm" aria-label={`Open chat: ${chatOf(run!, s, nodes, ws)}`} onClick={() => onSlot(s)}>Open chat</CBtn>}
             </li>
           ))}
         </ul>
@@ -321,7 +331,7 @@ export function TeamView(props: Props) {
       {run && onOpenCopies && (
         <section className="ux-connect-panel-list" aria-label="Where the work is">
           <h3>Where the work is</h3>
-          <RunCopies ws={ws ?? ""} run={run} name={(s) => (s.chat && nodes.some((n) => n.id === s.chat) ? name(s.chat) : placeName(run, s))} onOpenCopies={onOpenCopies} />
+          <RunCopies ws={ws ?? ""} run={run} name={(s) => chatOf(run, s, nodes, ws)} onOpenCopies={onOpenCopies} />
         </section>
       )}
       {allowing && <ChecksSheet ws={ws ?? ""} onClose={() => setAllowing(false)} />}

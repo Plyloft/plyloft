@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GraphNode } from "../components/connect/Graph";
 import { ConnectPanel } from "../components/connect/Panel";
+import { useTiles } from "../store/tileStore";
 import { RunPage } from "../components/connect/RunPage";
 import { forgetRunDrafts, RunHere, RunSheet } from "../components/connect/RunSheet";
 import { EndTeamSheet, RunAfterRestart, RunStatus } from "../components/connect/RunStatus";
@@ -216,6 +217,15 @@ describe("the first view of a team", () => {
       [task("t1", "completed"), task("review", "accepted", { to: ["r"] })]);
     expect(document.querySelector('[data-run-need="place-r"]')?.textContent).toContain("Do t1");
     expect(within(screen.getByRole("region", { name: "Tasks" })).getByRole("button").textContent).toBe("Do t1SearchWaits for you");
+  });
+  it("never says that a silent chat reported, and calls a chat as its tile is called", () => {
+    useTiles.setState({ byWorkspace: {} });
+    const tile = useTiles.getState().addClaudeTile("w", "/p", { pty: "pty-new" });
+    show(run({ slots: [slot("lead", { part: "lead" }), slot("a"), slot("n", { chat: null, pty: "pty-new", state: "held", why: "trial" })],
+      after: [after({ checks: null, review: null })], look: [{ what: "noAnswer", task: "t1", slot: "a" }] }), [task("t1", "blocked")]);
+    expect(within(screen.getByRole("region", { name: "Tasks" })).getByRole("button").textContent).toBe("Do t1SearchNo answer");
+    expect(document.querySelector('[data-run-need="place-n"] small')?.textContent).toBe(tile.label);
+    useTiles.setState({ byWorkspace: {} });
   });
   it("says at the end what was done, where it is, and one next step", async () => {
     const r = run({ ready: true, slots: [slot("lead", { part: "lead" }), slot("a", { copyId: "c1" })], after: [after()] });
