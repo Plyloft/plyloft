@@ -194,6 +194,9 @@ struct Case {
     /// The chat that did the work, with its folder.
     chat: Option<(String, PathBuf)>,
     gone: bool,
+    /// Opened again, and not linked yet: the orchestrator's first call does
+    /// that. A fix sent now would be refused, and given up for good.
+    unlinked: bool,
     /// The folder right before the task. None after a restart: what was there
     /// then may be the task's own.
     start: Option<Arc<Start>>,
@@ -272,11 +275,12 @@ impl Job {
             let reviewer = match run.slots.iter().find(|s| s.part == Part::Reviewer && s.state != SlotState::Gone) {
                 None => Reviewer::None,
                 Some(_) if room.reviewer().is_some() => Reviewer::Ready,
-                Some(s) if s.state != SlotState::On => Reviewer::Later,
+                Some(s) if s.state != SlotState::On || !s.linked => Reviewer::Later,
                 Some(_) => Reviewer::None,
             };
             Case {
                 gone: slot.is_none_or(|s| s.state == SlotState::Gone),
+                unlinked: slot.is_some_and(|s| s.state != SlotState::Gone && !s.linked),
                 start: item.filter(|x| !x.resumed && !a.resumed).and_then(|x| x.start.clone()),
                 project: run.place == super::Place::Project,
                 checks: run.checks,
@@ -293,6 +297,9 @@ impl Job {
 
     fn go(&self) {
         let Some(case) = self.case() else { return };
+        if case.unlinked {
+            return self.later(SOON);
+        }
         let a = &case.a;
         // `on_completed` leaves the review here until its verdict is used.
         let verdict = a.now.as_ref().and(a.review).filter(|v| *v != Verdict::NotDone);

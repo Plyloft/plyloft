@@ -547,6 +547,45 @@ fn a_report_that_comes_while_paused_waits_for_the_resume() {
     assert_eq!(team.after(&task).round, 1);
 }
 
+/// After a restart the links come back at the orchestrator's first call. Until
+/// then nothing can be sent to anybody, and that isn't a refusal.
+#[test]
+fn nothing_is_given_up_while_the_orchestrator_is_still_coming_back() {
+    // A check that fails, work in no commit, and a review: whose link waits.
+    for (name, only) in [("a.txt", None), ("open.txt", None), ("a.txt", Some("f"))] {
+        let team = Team::new(PICKY);
+        let task = team.give("Make a.txt good");
+        match (name, only) {
+            ("a.txt", None) => drop(team.commit(name, "bad\n")),
+            ("a.txt", _) => drop(team.commit(name, "good\n")),
+            _ => team.write(name, "left out\n"),
+        }
+        team.done(&task);
+        team.with(|room| {
+            room.nodes.iter_mut().find(|p| p.id == "a").unwrap().pending_resume = true;
+            let far = |id: &str| only.is_none_or(|x| x == id);
+            room.edges.retain(|e| !far(&e.from) && !far(&e.to));
+            let run = room.run.as_mut().unwrap();
+            run.slots.iter_mut().filter(|s| s.chat.as_deref().is_some_and(far)).for_each(|s| s.linked = false);
+        });
+        let end = Instant::now() + Duration::from_millis(1500);
+        while Instant::now() < end {
+            MEMOS.lock().entry(task.clone()).and_modify(|m| m.not_before = None);
+            team.look();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let a = team.after(&task);
+        assert!(a.stage != Stage::Done && a.round == 0, "{name} {only:?}: {a:?}");
+        // Its first call: the time is looked at right after it.
+        team.with(|room| {
+            room.nodes.iter_mut().find(|p| p.id == "a").unwrap().pending_resume = false;
+            room.expire(now());
+        });
+        let next = if only.is_some() { Stage::Reviewing } else { Stage::Fixing };
+        assert!(team.stage(&task, next).now.is_some());
+    }
+}
+
 #[test]
 fn a_review_nobody_does_is_said_and_one_that_can_come_is_waited_for() {
     let team = Team::new(GOOD);
