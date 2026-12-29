@@ -373,7 +373,7 @@ describe("the card page of a pull request review", () => {
     // The store's start (its claim, set-up and toasts) has tests of its own.
     const started: string[] = [];
     const realStart = useBuilder.getState().start;
-    useBuilder.setState({ start: async (_ws, id) => void started.push(id) });
+    useBuilder.setState({ start: async (_ws, id) => (started.push(id), "started") });
     onTestFinished(() => useBuilder.setState({ start: realStart }));
     const { tauri } = renderUi(<PrReviewPanel card={asked} onOpenSession={() => {}} />, {
       fixtures: {

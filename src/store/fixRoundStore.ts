@@ -31,6 +31,7 @@ import { cardFixRoundChanged, cardFixRoundSelfChecksSet } from "../lib/fixRoundA
 import { cardTrustQuestion } from "../lib/trustQuestion";
 import { cardIdOfSessionKey } from "../lib/buildBoth";
 import { builderDraftInTheWay, useBuilder } from "./builderStore";
+import { isFollowed, seenSession, type SeenSession } from "./cardRunFollowed";
 import { useKanban } from "./kanbanStore";
 import { usePrAutoFix } from "./prAutoFixStore";
 import { useSettings } from "./settingsStore";
@@ -82,12 +83,18 @@ export function fixRoundSessionOf(card: Pick<KanbanCard, "id" | "builder">): Fix
   const rt = b.byCard[card.id];
   const attached = Boolean(rt && card.builder?.ptyId && rt.ptyId === card.builder.ptyId);
   const blocked = Object.keys(b.sessionBlocks).some((k) => cardIdOfSessionKey(k) === card.id);
-  return {
+  // 1.191.0: nobody opens the cards of a line, so their sessions are read
+  // off screen too. Every other card is read as before.
+  const seen: SeenSession = isFollowed(card.id) ? seenSession(card) : {
     attached,
     turnIdle: rt?.turnIdle === true,
     turnIdleAt: rt?.turnIdleAt ?? null,
-    asking: Boolean(rt?.questionInView) || cardTrustQuestion(card.id, b.trustAsking) != null || blocked,
+    asking: Boolean(rt?.questionInView),
     interrupted: rt?.turnCutOff === true,
+  };
+  return {
+    ...seen,
+    asking: seen.asking || cardTrustQuestion(card.id, b.trustAsking) != null || blocked,
     draft:
       rt?.composerDraft === true ||
       rt?.composerEscaped === true ||
@@ -123,7 +130,8 @@ async function startCheck(card: KanbanCard, round: LiveRound, now: number): Prom
     return { rounds, stopped, checking: { ...s.checking, [card.id]: { since: now, snapshots } } };
   });
   void round;
-  await useBuilder.getState().done(card.workspaceId, card.id);
+  if (isFollowed(card.id)) await useBuilder.getState().done(card.workspaceId, card.id, { unwatched: true });
+  else await useBuilder.getState().done(card.workspaceId, card.id);
 }
 
 /** One card: the round's next step, the check's end, the count after a review. */

@@ -883,6 +883,17 @@ walks' reports, or to `--report <folder>`.
   and a script that runs Node isn't. The chats speak to Plyloft's real Connect
   server and play the two parts by rote (`pretend-connect.mjs`), from the
   person's own messages. Without Apple's Command Line Tools it is BROKEN.
+- **A team Plyloft starts.** `connect-run` presses *Start team* once: Plyloft
+  opens an orchestrator, two chats that do the work and a reviewer, all the
+  pretend CLI (`pretend-run.mjs`). They really commit in their copies, so the
+  project's checks really fail once, then the reviewer finds something, and
+  each is fixed. The team is stopped while a check runs, Plyloft quits, opens
+  again and Resume goes on. All four are Claude: Codex's own way of saying
+  which conversation it is in isn't pretended.
+- **Cards that start by themselves.** `cards-start` presses *Create and start*
+  on three proposed cards: order, two at a time, the first Finish and check
+  without a press, Stop, a restart and Resume. The review isn't in it, for the
+  reason below.
 - **Findings left at a quit.** `findings-send` and `findings-discard` start a
   card's pretend Builder, have it checked and quit; then the runner writes into
   the board file Plyloft saved a review that asks for changes and is still to

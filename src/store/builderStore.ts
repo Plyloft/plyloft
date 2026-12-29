@@ -25,6 +25,8 @@ import {
   type BuildDone,
   type SelfCheckRecord,
   type ReviewRejection,
+  kanbanCardClaimState,
+  worktreeEnvProposal,
 } from "../ipc";
 import {
   canDeliver,
@@ -139,7 +141,9 @@ const FIX_SESSION_WAIT_MS = 20_000;
 import { useSettings } from "./settingsStore";
 import { fixRoundCheckOn } from "../lib/fixRoundCheck";
 import { cardPrDraftForget, cardPrDraftPrepare, cardPrDraftRead } from "../lib/prDraftIpc";
-import { ensureCardArea } from "./cardAreaStore";
+import { ensureCardArea, useCardArea } from "./cardAreaStore";
+import { useWorkspaces } from "./workspaceStore";
+import { areaAsk } from "../lib/cardArea";
 import { openRepair } from "../lib/openRepair";
 import { pushErrorToast } from "../lib/errorToast";
 
@@ -413,15 +417,21 @@ interface BuilderStore {
 
   /** `retry` (1.169.0 A3): "Retry on…" — this start's model and effort,
    *  this once; only this press carries it. `account` (1.179.0 C3): Start
-   *  fresh on {name}'s Claude account; absent: the current one. */
-  start: (workspaceId: string, cardId: string, retry?: RetryChoice, account?: string) => Promise<void>;
+   *  fresh on {name}'s Claude account; absent: the current one.
+   *  1.191.0: it says how it went; a start the backend refuses still
+   *  rejects. `byItself`: nobody pressed for this card now, so a question
+   *  it would open isn't opened: the answer is "asked". */
+  start: (workspaceId: string, cardId: string, retry?: RetryChoice, account?: string, opts?: { byItself?: boolean }) => Promise<StartOutcome>;
   resume: (workspaceId: string, cardId: string) => Promise<void>;
   /** Build done. With the repository's self-check on and a live session,
    *  it first sends the Builder the self-check and resolves with null; the
    *  snapshot, Verify and the Challenger follow by themselves once the
    *  Builder is back at its prompt (or on Skip, or after the timeout).
-   *  Otherwise resolves with the backend result. */
-  done: (workspaceId: string, cardId: string) => Promise<BuildDone | null>;
+   *  Otherwise resolves with the backend result.
+   *  1.191.0: `unwatched` (a card of *Create and start*): with no terminal
+   *  showing the session the self-check could only wait for its time limit,
+   *  so it is left out. */
+  done: (workspaceId: string, cardId: string, opts?: { unwatched?: boolean }) => Promise<BuildDone | null>;
   /** ADR 0006 (third card): Skip on a running self-check — straight on to
    *  the snapshot and Verify. */
   skipSelfCheck: (cardId: string) => Promise<void>;
@@ -509,6 +519,21 @@ interface BuilderStore {
       laterRequest?: { text: string; source: "notRight" | "changes" | "chat" };
     },
   ) => Promise<ChangesOutcome>;
+}
+
+/** 1.191.0: how a Start build ended. `asked`: it waits for an answer of the
+ *  person's (an area, the `.env` files, an issue somebody else holds). */
+export type StartOutcome = "started" | "refused" | "asked";
+
+/** What a start nobody watches would ask, read without asking it. A reading
+ *  that fails asks nothing: the start itself decides, as for a press. */
+async function startWouldAsk(workspaceId: string, cardId: string): Promise<boolean> {
+  const files = await worktreeEnvProposal(workspaceId, cardId).catch(() => []);
+  if (Array.isArray(files) && files.length > 0) return true;
+  const ws = useWorkspaces.getState().workspaces.find((w) => w.id === workspaceId);
+  if (ws?.kanbanSyncMode !== "githubIssues") return false;
+  const read = await kanbanCardClaimState(workspaceId, cardId).catch(() => null);
+  return read != null && (read.holder.kind === "others" || Boolean(read.card.ghClaim && !read.card.ghClaimHere));
 }
 
 const STAMP_COALESCE_MS = 1000;
@@ -1808,7 +1833,7 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
     startHeldValve(cardId);
   },
 
-  start: async (workspaceId, cardId, retry, account) => {
+  start: async (workspaceId, cardId, retry, account, opts) => {
     // GH #135: `Skip review` does not outlive its press — a new session is
     // a new decision, and a choice made for a Build done that never came
     // must not surprise the next one.
@@ -1855,7 +1880,7 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
                   : useUi.getState().openSettingsSection("diagnostics"),
             },
       });
-      return;
+      return "refused";
     }
     // GH #66: Start build on a card someone else claimed asks first.
     // GH #117: an unassigned issue is claimed in the same press, and the
@@ -1864,12 +1889,16 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
     // says it is starting — the `.env` question, the claim, a set-up and its
     // retry included — so the button never turns back into an enabled Start
     // build in between, and a second press can't start a second run.
-    if (get().startBusy[cardId]) return;
+    if (get().startBusy[cardId]) return "refused";
     set((s) => ({ startBusy: { ...s.startBusy, [cardId]: true } }));
     try {
       // 1.173.0 (B3): a card with no area to start in asks first (Retry
       // too), before the claim and any worktree; the backend refuses it too.
-      if (!(await ensureCardArea(workspaceId, cardId, "start"))) return;
+      if (!(await ensureCardArea(workspaceId, cardId, "start"))) {
+        return areaAsk(useCardArea.getState().byCard[cardId] ?? null).kind === "held" ? "refused" : "asked";
+      }
+      if (opts?.byItself && (await startWouldAsk(workspaceId, cardId))) return "asked";
+      let leftIt = false;
       const started = await startBuildWithClaim({
         // SL-4: the one-time question about git-ignored `.env` files comes
         // before the card's first worktree is made, so the answer counts for
@@ -1880,7 +1909,11 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
         // n16: a repository not set up is set up once, then the start goes on.
         autoSetUp: () => autoSetUpForStart(workspaceId, cardId),
         onPlanRefusal: (e) => showPlanRefusal(e),
-        claimStep: () => useKanban.getState().claimBeforeBuild(workspaceId, cardId),
+        claimStep: async () => {
+          const claim = await useKanban.getState().claimBeforeBuild(workspaceId, cardId);
+          leftIt = claim === "cancel";
+          return claim;
+        },
         start: async () => {
           // UX P-C: the guided first card asks for its mode (Rust decides
           // again); every other card, and this one rewritten, starts as today.
@@ -1905,6 +1938,7 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
       // 1.172 A3: an earlier refusal of this card says nothing true now.
       if (started) dismissStartRefusalToasts(cardId);
       console.info(`builder: start of ${cardId}: ${started ? "started" : "not started, nothing thrown"}`);
+      return started ? "started" : leftIt ? "asked" : "refused";
     } catch (e) {
       console.warn(`builder: start of ${cardId} refused:`, e);
       throw e;
@@ -1932,13 +1966,14 @@ export const useBuilder = create<BuilderStore>((set, get) => ({
     }
   },
 
-  done: async (workspaceId, cardId) => {
+  done: async (workspaceId, cardId, opts) => {
     if (get().doneBusy[cardId]) return null;
     const skipReview = skipReviewFor(get().skipReviewPref, cardId);
     // ADR 0006 (third card): the self-check comes before Verify and the
     // Challenger, so it runs only when the review will, into a live
     // session that can answer; Build done then goes on by itself.
-    if (!skipReview && get().byCard[cardId] && !get().selfCheck[cardId]) {
+    const unwatched = opts?.unwatched === true && !isBuilderObserved(cardId);
+    if (!skipReview && !unwatched && get().byCard[cardId] && !get().selfCheck[cardId]) {
       if (selfCheckStarting.has(cardId)) return null;
       selfCheckStarting.add(cardId);
       let result: BuildDone | null = null;

@@ -13,7 +13,8 @@ import * as lib from "./lib.mjs";
 import { pretendPlan } from "./plan.mjs";
 import { assign, connectServer, DONE, HAVE_IT_DONE, ORCHESTRATES, partOf, TAKES_TASKS, work } from "./pretend-connect.mjs";
 import { answer, LOGIN, parseGh, readIssues, REPO } from "./pretend-gh.mjs";
-import { FIRST_ISSUE, git, installPretendClis, settings, TEAM_REPO, workspaces } from "./sandbox.mjs";
+import { AGAIN, BROKEN, CHECKS_FAILED, COMMIT, doReview, doWork, FAULTY, FINISHED, FOUND, playRun, REVIEWS, runPartOf, STARTED, TASK, UNFINISHED, WOKEN, WORK } from "./pretend-run.mjs";
+import { FIRST_ISSUE, git, installPretendClis, settings, TEAM_REPO, verifyScript, workspaces } from "./sandbox.mjs";
 import { SCENARIOS } from "./scenarios.mjs";
 import { FINDINGS, LINE, owingFindings, ROW } from "./scenarios-kept.mjs";
 import { SMALLEST } from "./scenarios-team.mjs";
@@ -246,6 +247,96 @@ test("the pretend CLI as a program of its own: one process, its Connect tools, a
   assert.equal(existsSync(file), false);
 });
 
+// ── A team Plyloft starts itself ────────────────────────────────────────
+
+test("the parts of a team Plyloft starts come from its own messages", () => {
+  const messages = source("src/lib/teamRunWords.ts");
+  for (const words of [STARTED, REVIEWS, AGAIN, TAKES_TASKS, ORCHESTRATES, "ply_connect tasks"]) assert.ok(messages.includes(words), `src/lib/teamRunWords.ts no longer says “${words}”: change pretend-run.mjs with it`);
+  assert.ok(source("src-tauri/src/connect/waking.rs").includes(WOKEN));
+  assert.equal(partOf(`${ORCHESTRATES} ${STARTED}.\n\n${TASK} x`), "starts");
+  assert.equal(partOf(`${TAKES_TASKS} ${STARTED}.`), "joins");
+  assert.equal(partOf(`${WOKEN} Use it.`), "woken");
+  assert.equal(partOf(`${AGAIN} Go on.`), "again");
+  assert.equal(runPartOf(`${TAKES_TASKS} Use ply_connect peers once.`), null);
+});
+
+test("what Plyloft sends back to a chat of a team is still known", (t) => {
+  const after = source("src-tauri/src/connect/run/after.rs");
+  if (!after.includes("const FINDINGS")) return t.skip("the step after a report isn't in this copy yet");
+  for (const words of [CHECKS_FAILED, FOUND, COMMIT, "git diff {base}..{commit}"]) assert.ok(after.includes(words), words);
+  const [status, sheet] = ["RunStatus", "RunSheet"].map((f) => source(`src/components/connect/${f}.tsx`));
+  for (const words of ["What should the team do?", "Start team", 'label="Reviewer"']) assert.ok(sheet.includes(words), words);
+  for (const words of ["Resume team", "Your team was working on", ">Stop<"]) assert.ok(status.includes(words), words);
+});
+
+/** One chat of such a team: what waits for it, and what it said. */
+function chat(waiting) {
+  const calls = [];
+  return { calls, async call(tool, given = {}) {
+    calls.push([tool, given]);
+    if (tool === "peers") return { links: [{ id: "lead", assignsTasks: true }, { id: "reviewer", takesTasks: true }, { id: "a", takesTasks: true }, { id: "b", takesTasks: true }] };
+    if (tool === "assign" && given.to === "reviewer") throw new Error("One recipient only reviews: Plyloft gives it the finished work. Choose another chat.");
+    return tool === "receive" ? waiting.shift() ?? { text: "Nothing waits for you. Finish your turn." } : {};
+  } };
+}
+const reports = ({ calls }) => calls.filter(([tool]) => tool === "report").map(([, r]) => [r.stage, r.verdict].filter(Boolean).join(" "));
+
+test("a team of four by rote: a failed check, a finding, their fixes, and the reviewer's word on each", async (t) => {
+  const paths = temp(t);
+  const repo = join(paths.base, "copy");
+  mkdirSync(repo);
+  mkdirSync(paths.control);
+  writeFileSync(join(paths.home, ".gitconfig"), "[user]\n\tname = P\n\temail = p@example.invalid\n");
+  const run = (...args) => git(repo, args, paths).trim();
+  run("init", "-q", "-b", "main");
+  run("config", "user.name", "P");
+  run("config", "user.email", "p@example.invalid");
+  writeFileSync(join(repo, "verify.sh"), verifyScript(paths.control));
+  writeFileSync(join(paths.control, "checks-pass"), "");
+  run("add", "-A");
+  run("commit", "-q", "-m", "start");
+  const base = run("rev-parse", "HEAD");
+  const passes = () => spawnSync("/bin/sh", ["verify.sh"], { cwd: repo }).status === 0;
+
+  const lead = chat([]);
+  await playRun("starts", lead, `${ORCHESTRATES} ${STARTED}\n\n${TASK} ${FAULTY} one\n${TASK} two`, repo);
+  assert.deepEqual(lead.calls.filter(([tool]) => tool === "assign").map(([, g]) => g), [{ to: "reviewer", text: `${FAULTY} one` }, { to: "a", text: `${FAULTY} one` }, { to: "b", text: "two" }]);
+
+  const turn = async (text, review) => {
+    const one = chat([{ kind: "task", request: "r", from: "lead", untrustedText: text, ...(review && { review }) }]);
+    await playRun("woken", one, WOKEN, repo);
+    return reports(one);
+  };
+  const review = () => turn(`Only read.\nThe changes: git diff ${base}..${run("rev-parse", "HEAD")}`, "Plyloft asks for this review.");
+  assert.deepEqual(await turn(`${FAULTY} one`), ["accepted", "completed"]);
+  assert.equal(passes(), false);
+  assert.deepEqual(await turn(`${CHECKS_FAILED} Fix it.`), ["accepted", "completed"]);
+  assert.equal(passes(), true);
+  assert.deepEqual(await review(), ["accepted", "completed changes"]);
+  assert.deepEqual(await turn(`${FOUND} Fix it.`), ["accepted", "completed"]);
+  assert.deepEqual(await review(), ["accepted", "completed approve"]);
+  assert.equal(run("log", "--reverse", "--format=%s", "--", WORK), [BROKEN, UNFINISHED, FINISHED].map((w) => `pretend: ${w}`).join("\n"));
+  assert.equal(run("status", "--porcelain"), "");
+
+  // Given again after a restart, it isn't done twice; what was left out of a
+  // commit goes in; and a review without commits is refused.
+  assert.match(doWork("two", repo), /already/);
+  writeFileSync(join(repo, WORK), "left\n");
+  doWork(`Your last task isn't finished: ${COMMIT}.`, repo);
+  assert.equal(run("status", "--porcelain"), "");
+  assert.equal(doReview("nothing named", repo).stage, "blocked");
+});
+
+test("a chat of a team declines who isn't its orchestrator, and ends its turn when nothing waits", async () => {
+  const one = chat([{ kind: "task", request: "r", from: "other", untrustedText: "x" }, { kind: "note", request: "n", from: "a" }]);
+  await playRun("woken", one, WOKEN);
+  assert.deepEqual(reports(one), ["declined"]);
+  assert.equal(one.calls.filter(([tool]) => tool === "receive").length, 3);
+  const again = chat([]);
+  await playRun("again", again, `${AGAIN} Then use ply_connect tasks before anything else.`);
+  assert.deepEqual(again.calls.map(([tool]) => tool), ["peers", "tasks"]);
+});
+
 // ── The small window, and the words the scenarios press ─────────────────
 
 test("out of reach: cut by the window, covered, or without a size", () => {
@@ -288,9 +379,9 @@ test("the first control whose line starts so", async () => {
 
 test("the words these scenarios press are still the app's", () => {
   const app = ["connect/Workspace.tsx", "connect/Orchestrator.tsx", "connect/Panel.tsx", "connect/Team.tsx", "connect/Graph.tsx", "KanbanBoard.tsx", "CardDetailPanel.tsx", "CardDeleteDialog.tsx"].map((f) => source(`src/components/${f}`)).join("\n");
-  for (const words of ["Enable Connect here", "Back to grid", "Select ${node.name}", "Make this the orchestrator", "Make orchestrator${makes}", "Takes tasks:", "Reported completed", "Listening", "New card title", "More for the Board", "Sync with GitHub", "More for this card", "Delete card…", "Delete card?", "backed by GitHub issue"]) assert.ok(app.includes(words), words);
+  for (const words of ["Enable Connect here", "Back to grid", "Select ${node.name}", "Make this the orchestrator", "Make orchestrator${makes}", "Takes tasks:", "Reported completed", "Listening", "Review", "New card title", "More for the Board", "Sync with GitHub", "More for this card", "Delete card…", "Delete card?", "backed by GitHub issue"]) assert.ok(app.includes(words), words);
   assert.ok(source("src/store/kanbanStore.ts").includes("The card wasn't deleted"));
-  assert.ok(FIRST_ISSUE && SCENARIOS.filter((s) => s.github).length === 1 && SCENARIOS.filter((s) => s.connect).length === 1);
+  assert.ok(FIRST_ISSUE && SCENARIOS.filter((s) => s.github).length === 1 && SCENARIOS.filter((s) => s.connect).length === 3);
 });
 
 // ── The Reviewer's findings, written as Plyloft leaves them ─────────────

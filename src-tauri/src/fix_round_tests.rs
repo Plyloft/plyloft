@@ -61,6 +61,34 @@ fn whether_the_builder_changed_anything_since_the_snapshot() {
     assert_eq!(changed_since_snapshot(&no_snap), None);
 }
 
+/// 1.191.0: a first build, before any snapshot, against where its copy began.
+#[test]
+fn whether_a_first_build_changed_anything_since_its_copy_was_made() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git_in(dir, &["init", "-q"]);
+    std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+    git_in(dir, &["add", "."]);
+    git_in(dir, &["commit", "-q", "-m", "one"]);
+    let mut card = card_on(dir, "");
+    card.builder.as_mut().unwrap().snapshots.clear();
+    assert_eq!(changed_since_start(&card), None, "no record of where it began");
+    card.worktree_base = Some(
+        serde_json::from_value(serde_json::json!({
+            "commit": git_in(dir, &["rev-parse", "HEAD"]), "refName": "main", "source": "localOffline"
+        }))
+        .unwrap(),
+    );
+    assert_eq!(changed_since_start(&card), Some(false));
+    std::fs::write(dir.join("b.txt"), "new\n").unwrap();
+    assert_eq!(changed_since_start(&card), Some(true));
+    git_in(dir, &["add", "."]);
+    git_in(dir, &["commit", "-q", "-m", "two"]);
+    assert_eq!(changed_since_start(&card), Some(true));
+    // The rounds' own question doesn't change: no snapshot, no answer.
+    assert_eq!(changed_since_snapshot(&card), None);
+}
+
 /// F5 (owner I6): the count of checks started by itself, kept on the card;
 /// never on a card that reviews somebody else's pull request.
 #[test]
