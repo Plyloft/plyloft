@@ -217,9 +217,26 @@ fn forget_recycled(landed: &Path) {
     }
 }
 
+#[cfg(all(target_os = "macos", not(test)))]
+use system_trash as trash_item;
+
+/// The tests' own Trash, a temporary folder: whatever a test throws away
+/// never lands in the Trash of who runs it.
+#[cfg(all(target_os = "macos", test))]
+fn trash_item(path: &Path) -> Result<PathBuf, String> {
+    static BIN: std::sync::LazyLock<tempfile::TempDir> =
+        std::sync::LazyLock::new(|| tempfile::Builder::new().prefix("plyloft-test-trash-").tempdir().expect("a temporary folder"));
+    let name = path.file_name().ok_or("the path has no name")?;
+    let place = BIN.path().join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&place).map_err(|e| e.to_string())?;
+    let landed = place.join(name);
+    std::fs::rename(path, &landed).map_err(|e| e.to_string())?;
+    Ok(landed)
+}
+
 /// One item to the Trash, answering where it landed.
 #[cfg(target_os = "macos")]
-fn trash_item(path: &Path) -> Result<PathBuf, String> {
+fn system_trash(path: &Path) -> Result<PathBuf, String> {
     use objc2_foundation::{NSFileManager, NSString, NSURL};
 
     let text = path.to_str().ok_or_else(|| "the path isn't UTF-8".to_string())?;
@@ -649,7 +666,7 @@ mod tests {
         let path = tmp.path().join("ply-trash-test.md");
         std::fs::write(&path, b"# mine\n").unwrap();
 
-        let landed = match trash_item(&path) {
+        let landed = match system_trash(&path) {
             Ok(landed) => landed,
             // Only "there is no Trash here" is skipped. Any other refusal is a
             // defect and fails, rather than passing over an untested path.
