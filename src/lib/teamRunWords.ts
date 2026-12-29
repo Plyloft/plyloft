@@ -90,6 +90,7 @@ export const RUN_LOOK: Record<RunLook["what"], string> = {
   checksNotRun: "The checks weren’t run",
   notReviewed: "The changes weren’t reviewed",
   chatEnded: "A chat ended before its task was over",
+  chatPaused: "You paused this chat in Connect. The team waits until you resume it",
   noChange: "The task left no changes in its copy",
   lost: "A task was lost when Plyloft closed suddenly. Its work may be half done",
 };

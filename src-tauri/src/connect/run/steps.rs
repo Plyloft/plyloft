@@ -368,6 +368,17 @@ impl Room {
     fn look(&self, run: &Run) -> Vec<Look> {
         let reviewed = run.slots.iter().any(|s| s.part == Part::Reviewer);
         let mut all = run.look.clone();
+        // By hand, on the canvas. Nothing reaches it, and the run would wait
+        // without a word.
+        let lead = run.lead();
+        let still = |s: &&Slot| {
+            let Some(chat) = s.chat.as_deref() else { return false };
+            self.peer(chat).is_ok_and(|p| p.paused)
+                || self.edges.iter().any(|e| e.paused && lead.is_some_and(|l| e.pair(l, chat)) && e.tasks_to.as_deref() == Some(chat))
+        };
+        for s in run.slots.iter().filter(|_| run.on).filter(still) {
+            all.push(Look { what: "chatPaused".into(), task: None, slot: Some(s.slot.clone()) });
+        }
         for a in run.after.iter().filter(|a| a.stage == Stage::Done) {
             let mut say = |what: &str| {
                 all.push(Look { what: what.into(), task: Some(a.task.clone()), slot: Some(a.slot.clone()) })

@@ -1182,3 +1182,23 @@ fn forget_takes_a_paused_line_of_cards_too() {
     act(&mut r, Action::ForgetWork).unwrap();
     assert!(r.card_run.is_none());
 }
+
+#[test]
+fn a_chat_paused_by_hand_never_holds_the_team_in_silence() {
+    for part in [Part::Lead, Part::Worker] {
+        let mut r = team(|_| ());
+        let worker = of(&r, Part::Worker);
+        let key = give(&mut r, &worker, "Fix it").unwrap();
+        take(&mut r, &key);
+        let place = slot(&r, part);
+        let said = |r: &Room| view(r).look.iter().filter(|l| l.what == "chatPaused").map(|l| l.slot.clone().unwrap()).collect::<Vec<_>>();
+        assert!(said(&r).is_empty());
+        for id in [place.chat.clone().unwrap(), r.edges.iter().find(|e| e.tasks_to.as_ref() == Some(&worker)).unwrap().id.clone()] {
+            let mut r = r.clone();
+            act(&mut r, Action::Pause { id: id.clone(), paused: true }).unwrap();
+            assert!(run(&r).on && said(&r).len() == 1, "{id}");
+            act(&mut r, Action::Pause { id, paused: false }).unwrap();
+            assert!(run(&r).on && said(&r).is_empty());
+        }
+    }
+}
