@@ -49,13 +49,13 @@ export const runMessage = (part: RunPart, goal: string) =>
 export const resumeMessage = (part: RunPart) => (part === "lead" ? LEAD_AGAIN : WORKER_AGAIN);
 
 export const RUN_PAUSED: Record<RunWhy, string> = {
-  person: "Paused: you stopped it",
+  person: "Paused by you",
   time: "Paused: the time is over",
-  used: "Paused: every wake was used",
+  used: "Paused: its turns are used up",
   usageLimit: "Paused: a chat reached its usage limit",
   failures: "Paused: three tasks in a row were blocked",
   pausedAll: "Paused with all links",
-  lead: "Paused: the orchestrator’s chat closed",
+  lead: "Paused: the chat that plans was closed",
   quit: "Paused: Plyloft was closed",
 };
 
@@ -109,10 +109,10 @@ export const AFTER_REVIEW: Record<NonNullable<RunAfter["review"]>, string> = {
 export function afterWords(after: RunAfter, rounds: number): string {
   switch (after.stage) {
     case "working": return "";
-    case "reported": case "checking": return "Checking";
+    case "reported": case "checking": return "Being checked";
     case "asksChecks": return "This task changed the checks";
-    case "reviewing": return "In review";
-    case "fixing": return `Fixing, round ${after.round} of ${rounds}`;
+    case "reviewing": return "Being reviewed";
+    case "fixing": return `Being fixed, ${after.round} of ${rounds}`;
     case "done": {
       const checks = after.checks && AFTER_CHECKS[after.checks];
       const named = after.notRun.length ? `${checks}: ${after.notRun.join(", ")}` : checks;

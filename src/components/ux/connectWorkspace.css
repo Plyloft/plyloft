@@ -463,3 +463,170 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.ux-connect-body[hidden],
+.ux-connect-intro[hidden] {
+  display: none;
+}
+/* A team at first sight: one column, nothing tinted. */
+.ux-connect-team-page {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-2xl) var(--space-xl);
+}
+.ux-connect-team-page > section {
+  display: grid;
+  gap: var(--space-xl);
+  max-width: 680px;
+  margin: 0 auto;
+}
+.ux-connect-team-page p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.ux-connect-page-head,
+.ux-connect-page-next,
+.ux-connect-page-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-lg);
+}
+.ux-connect-page-head > div,
+.ux-connect-page-next > p,
+.ux-connect-page-foot > small {
+  flex: 1;
+  min-width: 0;
+}
+.ux-connect-page-head h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: 0 0 var(--space-xs);
+  font-size: var(--text-xl);
+}
+.ux-connect-page-head .ux-connect-run-dot,
+.ux-connect-page-state .ux-connect-run-dot {
+  align-self: center;
+  margin: 0;
+}
+.ux-connect-page-head p {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ux-connect-page-foot small {
+  color: var(--muted);
+}
+.ux-connect-team-page .ux-connect-panel-list {
+  margin: 0;
+}
+.ux-connect-team-page ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ux-connect-team-page .ux-connect-panel-list > p {
+  padding: var(--space-lg);
+}
+.ux-connect-team-page li + li {
+  border-top: 1px solid var(--border);
+}
+.ux-connect-page-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-md) var(--space-lg);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+button.ux-connect-page-row:enabled {
+  cursor: pointer;
+}
+button.ux-connect-page-row:enabled:hover {
+  background: var(--hover);
+}
+.ux-connect-page-row > span:first-child {
+  display: grid;
+  flex: 1;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+.ux-connect-page-row b {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.ux-connect-page-row small {
+  color: var(--muted);
+}
+.ux-connect-page-row > .cbtn {
+  flex: none;
+}
+.ux-connect-page-row > .cbtn--strong {
+  min-width: 7rem;
+  justify-content: center;
+}
+.ux-connect-page-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-sm);
+  color: var(--muted);
+}
+/* The sheet at first sight. */
+.ux-connect-run-size {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) var(--space-md);
+}
+.ux-connect-run-size > span {
+  color: var(--muted);
+}
+.ux-connect-run-form > .ux-connect-run-sentence {
+  margin: 0;
+  line-height: 1.55;
+}
+.ux-connect-run-change {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.ux-connect-run-help {
+  width: 18px;
+  height: 18px;
+  margin-inline-start: var(--space-sm);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  line-height: 1;
+  cursor: pointer;
+}
+.ux-connect-run-question {
+  display: grid;
+  gap: var(--space-sm);
+  padding-top: var(--space-md);
+  border-top: 1px solid var(--border);
+}
+.ux-connect-run-question > p {
+  margin: 0;
+}
+.ux-connect-run-question > span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}

@@ -27,6 +27,7 @@ export type TeamActions = {
   /** Why the copy or chat of a place didn’t open, in the words it came with. */
   said?: Readonly<Record<string, string>>;
 };
+export type TeamProps = Props;
 type Props = TeamActions & {
   ws?: string;
   /** The canvas is on screen: folders are read only then. */
@@ -108,7 +109,7 @@ function Member({ peer, state, nodes, facts, now, onFocus }: Omit<Props, keyof T
     <li className="ux-connect-team-row">
       <div>
         <b>{name(peer.id)}</b>
-        <small>{[place && place.part !== "lead" ? PART[place.part] : peer.orchestrator && "Orchestrator", place?.role ?? peer.role, place?.byLead && "Asked for by the orchestrator", status].filter(Boolean).join(" · ")}</small>
+        <small>{[place && place.part !== "lead" ? PART[place.part] : peer.orchestrator && "Orchestrator", place?.role ?? peer.role, place?.byLead && "Joined later", status].filter(Boolean).join(" · ")}</small>
         {peer.orchestrator && <p>{given.length ? `${running} of its tasks open` : "No task given yet"}</p>}
         {task ? (
           <>
@@ -157,7 +158,7 @@ function StartPart({ lead, several, state, nodes, onFocus }: Pick<Props, "state"
   );
 }
 
-type Waiting = { key: string; who: string; what: string; button: string; open: () => void; second?: { button: string; open: () => void } };
+export type Waiting = { why?: string; key: string; who: string; what: string; button: string; open: () => void; second?: { button: string; open: () => void } };
 
 /** The empty tab: the one press that makes a whole team. */
 function NoTeam({ onStartTeam }: { onStartTeam: () => void }) {
@@ -173,11 +174,11 @@ function NoTeam({ onStartTeam }: { onStartTeam: () => void }) {
   );
 }
 
-export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen, onReview, listening = NOT_LISTENING, onListen, act, busy, wakeHeld, runAct, onStartTeam, onSlot, onOpenCopies, said }: Props) {
+/** Everything that goes on only with the person, once each and most urgent first. */
+export function useTeamWaiting({ state, nodes, now, onFocus, onOpen, onReview, listening = NOT_LISTENING, wakeHeld, runAct, onSlot, said }: Props) {
   const run = state.run ?? null;
   const [allowing, setAllowing] = useState(false);
   const [refused, setRefused] = useState("");
-  const facts = useTeamFacts(ws, shown);
   const { seen, see } = useConnectReports();
   const name = (id: string) => nodeName(nodes, id);
   const team = teamOf(state);
@@ -205,7 +206,7 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
       ? (slot?.pty ? [{ do: "open" as const, label: "Open chat" }] : []) : p.do === "open" && !slot?.pty && !slot?.chat ? [] : [p]);
     const [first, second] = presses;
     return {
-      key: need.key, who, what: [need.what, slot?.state === "held" && need.key.startsWith("place-") && said?.[slot.slot]].filter(Boolean).join(". "), button: first?.label ?? "", open: () => first && press(need, first.do),
+      key: need.key, why: slot?.state === "held" ? slot.why ?? undefined : need.key.startsWith("look-") ? need.key.split("-")[2] : undefined, who, what: [need.what, slot?.state === "held" && need.key.startsWith("place-") && said?.[slot.slot]].filter(Boolean).join(". "), button: first?.label ?? "", open: () => first && press(need, first.do),
       ...(second && { second: { button: second.label, open: () => press(need, second.do) } }),
     };
   });
@@ -261,6 +262,18 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
       }];
     }),
   ];
+  return { waiting, told, reports, see, refused, allowing, setAllowing };
+}
+
+export function TeamView(props: Props) {
+  const { ws, shown = false, state, nodes, now, onFocus, listening = NOT_LISTENING, onListen, act, busy, wakeHeld, onStartTeam, onSlot, onOpenCopies } = props;
+  const run = state.run ?? null;
+  const facts = useTeamFacts(ws, shown);
+  const name = (id: string) => nodeName(nodes, id);
+  const team = teamOf(state);
+  const leads = orchestrators(state);
+  const placeOf = (id: string) => run?.slots.find((s) => s.chat === id);
+  const { waiting, told, reports, see, refused, allowing, setAllowing } = useTeamWaiting(props);
   const away = (run?.slots ?? []).filter((s) => !s.chat || !team.some((p) => p.id === s.chat));
   const byHand = leads.filter((lead) => !placeOf(lead.id) && takersOf(state, lead.id).length > 0);
   if (!run && !leads.length && onStartTeam) return <NoTeam onStartTeam={onStartTeam} />;
@@ -274,7 +287,7 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
         <ul className="ux-connect-team-rows">
             {onListen && <ListeningRow listening={listening} name={name} onListen={onListen} />}
             {waiting.map((w) => (
-              <li key={w.key} className="ux-connect-team-row">
+              <li key={w.key} className="ux-connect-team-row" data-run-need={w.key} data-run-why={w.why}>
                 <span><b>{w.who}</b><small>{w.what}</small></span>
                 {(w.button || w.second) && <span className="ux-connect-earlier-actions">
                   {w.button && <CBtn size="sm" aria-label={`${w.button}: ${w.who}`} onClick={w.open}>{w.button}</CBtn>}
@@ -294,7 +307,7 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
             <li key={s.slot} className="ux-connect-team-row">
               <div>
                 <b>{placeName(run!, s)}</b>
-                <small>{[PART[s.part], s.role, s.byLead && "Asked for by the orchestrator", placeWords(s)].filter(Boolean).join(" · ")}</small>
+                <small>{[PART[s.part], s.role, s.byLead && "Joined later", placeWords(s)].filter(Boolean).join(" · ")}</small>
               </div>
               {s.pty && s.state !== "gone" && onSlot && <CBtn size="sm" aria-label={`Open chat: ${placeName(run!, s)}`} onClick={() => onSlot(s)}>Open chat</CBtn>}
             </li>

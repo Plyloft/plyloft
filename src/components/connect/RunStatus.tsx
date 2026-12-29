@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Provider, RunAction, RunTrials, TeamRun } from "../../lib/connectIpc";
 import { connectRunTools, resumeRun, type RunTools } from "../../lib/connectRunIpc";
-import { lasts, moreFor, moreWords, msLeft, n, PROGRAM, runLine, trialsToAsk, wakesLeft } from "../../lib/connectRunView";
+import { lasts, moreFor, moreWords, msLeft, n, PROGRAM, runLine, runState, trialsToAsk, wakesLeft } from "../../lib/connectRunView";
 import { CBtn, CheckLine, Sheet } from "../ux";
 import { RunCopies } from "./RunCopies";
 
@@ -31,7 +31,7 @@ export function TrialLines({ ask, given, onChange }: {
           if (yes) next[provider] = { version, newer: false };
           else delete next[provider];
           onChange(next);
-        }} hint={`${PROGRAM[provider]} ${version} hasn’t been proved with this Plyloft. It may not work, and then its chat waits.`}>
+        }} hint={`${PROGRAM[provider]} ${version} is newer than what this Plyloft was tried with. If it doesn’t work, its chat waits.`}>
           Use {PROGRAM[provider]} {version} in this team
         </CheckLine>
         {on && <CheckLine checked={on.newer} onChange={(newer) => onChange({ ...given, [provider]: { version, newer } })}
@@ -46,7 +46,7 @@ export function TrialLines({ ask, given, onChange }: {
 type Act = (action: RunAction) => Promise<boolean>;
 
 /** Resume, with what it needs first. */
-function useResume(run: TeamRun, act: Act) {
+export function useResume(run: TeamRun, act: Act) {
   const tools = useRunTools(run.state === "paused");
   const [given, setGiven] = useState<RunTrials>({});
   const [busy, setBusy] = useState(false);
@@ -55,7 +55,7 @@ function useResume(run: TeamRun, act: Act) {
   const stuck = run.spent && !more;
   const waits = ask.some((a) => !given[a.provider]);
   const button = stuck ? null : (
-    <CBtn tone="strong" disabled={busy || waits} title={waits ? "Tick the version first, or end the team." : undefined} onClick={async () => {
+    <CBtn tone="strong" data-run="resume" disabled={busy || waits} title={waits ? "Tick the version first, or end the team." : undefined} onClick={async () => {
       setBusy(true);
       try {
         await act(resumeRun(more, given));
@@ -82,7 +82,7 @@ export function RunStatus({ run, act, onOpenChats, onEnd }: {
   const lead = run.slots.find((s) => s.part === "lead")?.chat;
   const over = run.state === "on" && run.ready;
   return (
-    <section className="ux-connect-run" aria-label="Your team">
+    <section className="ux-connect-run" aria-label="Your team" data-run-state={runState(run)} data-run-why={run.why ?? undefined}>
       <div className="ux-connect-run-line">
         <span className="ux-connect-run-dot" data-tone={line.tone} aria-hidden />
         <div className="ux-connect-run-words">
@@ -93,12 +93,12 @@ export function RunStatus({ run, act, onOpenChats, onEnd }: {
         <div className="ux-connect-run-actions">
           {run.state === "paused" ? <>
             {run.finishing.length > 0 && <CBtn onClick={() => onOpenChats(run.finishing.slice(0, 3))}>{run.finishing.length === 1 ? "Open chat" : "Open chats"}</CBtn>}
-            <CBtn onClick={onEnd}>End team…</CBtn>
+            <CBtn data-run="end" onClick={onEnd}>End team…</CBtn>
             {resume.button}
           </> : over ? <>
-            <CBtn onClick={onEnd}>End team…</CBtn>
-            {lead && <CBtn tone="strong" onClick={() => onOpenChats([lead])}>Open chat</CBtn>}
-          </> : <CBtn onClick={() => void act({ op: "pauseRun" })}>Stop</CBtn>}
+            <CBtn data-run="end" onClick={onEnd}>End team…</CBtn>
+            {lead && <CBtn tone="strong" data-run="open-lead" onClick={() => onOpenChats([lead])}>Open chat</CBtn>}
+          </> : <CBtn data-run="stop" onClick={() => void act({ op: "pauseRun" })}>Stop</CBtn>}
         </div>
       </div>
       {resume.extra}
@@ -116,13 +116,13 @@ export function RunAfterRestart({ run, tasks, act, onLater }: { run: TeamRun; ta
   const resume = useResume(run, act);
   const chats = run.slots.filter((s) => s.why !== "closed" && s.why !== "skipped").length;
   return (
-    <section className="ux-connect-restore" aria-label="Your team from last time">
+    <section className="ux-connect-restore" aria-label="Your team from last time" data-run="again">
       <div className="ux-connect-restore-head">
         <span className="ux-connect-run-again">
           <span title={run.goal}>Your team was working on “{cut(run.goal)}”. {tasks ? `${n(tasks, "task is", "tasks are")} open.` : "No task is open."}</span>
           <small>
-            {resume.more ? `Nothing is left to use: this adds ${moreWords(resume.more)}. ` : run.spent ? "It used all that one team can have. End it in Connect. " : `${n(wakesLeft(run), "wake")} and ${lasts(msLeft(run))} left. `}
-            {resume.button && `Resume opens its ${n(chats, "chat")} one at a time and types Plyloft’s message in each: ${n(chats, "wake")}.`}
+            {resume.more ? `Nothing is left to use: this adds ${moreWords(resume.more)}. ` : run.spent ? "It used all that one team can have. End it in Connect. " : `${n(wakesLeft(run), "turn")} and ${lasts(msLeft(run))} left. `}
+            {resume.button && `Resume opens its ${n(chats, "chat")} again and sends each a message, which uses ${n(chats, "turn")}.`}
           </small>
         </span>
         <div className="ux-connect-restore-actions">

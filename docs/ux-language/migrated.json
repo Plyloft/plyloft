@@ -23,6 +23,7 @@
     "src/components/connect/CardRunRow.tsx",
     "src/components/connect/ChecksToAllow.tsx",
     "src/components/connect/RunCopies.tsx",
+    "src/components/connect/RunPage.tsx",
     "src/components/connect/RunSheet.tsx",
     "src/components/connect/RunStatus.tsx",
     "src/components/CompareBar.tsx",

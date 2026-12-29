@@ -55,7 +55,7 @@ export function RunCopies({ ws, run, name, onOpenCopies }: {
         })}
       </ul>
       <div className="ux-connect-run-foot">
-        <p className="ux-connect-panel-hint">Each copy has only its own chat’s work. Nothing is merged until you do it: in Copies you can make a card of one, open a pull request or throw it away.</p>
+        <p className="ux-connect-panel-hint">Nothing is merged yet. In Copies you can make a card of one, open a pull request or throw it away.</p>
         <CBtn size="sm" onClick={onOpenCopies}>Open Copies</CBtn>
       </div>
       {pr && <CopyPrSheet workspaceId={ws} copy={pr} onClose={() => setPr(null)} onMakeCard={() => { setPr(null); onOpenCopies(); }} />}
