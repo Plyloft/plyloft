@@ -39,6 +39,7 @@ export function settings(paths, { github = false } = {}) {
     shell: { pathOverride: programFolders(paths.bin), tileShell: null },
     behavior: {
       openOn: "inbox",
+      ...(WINDOWS ? { windowsCloseAction: "tray" } : {}),
       builderVendor: "claude",
       lastBuilderVendor: "claude",
       cardChecksAtOnce: 1,

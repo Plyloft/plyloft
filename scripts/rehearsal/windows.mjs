@@ -2,7 +2,7 @@
 // rehearsal"): where things are, which processes run, and the test profile.
 // There the app asks the system, not the environment, where its profile is, so
 // a run borrows the walks' own: put aside first, put back at the end.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, win32 } from "node:path";
 
@@ -83,11 +83,12 @@ export function readProcesses(text) {
 }
 const ASK = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine,@{n='Born';e={$_.CreationDate.ToFileTimeUtc()}} | ConvertTo-Json -Compress";
 
+const POWERSHELL = `${SYSTEM}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
 let last = { at: 0, rows: [] };
 /** Every process. It takes about a second: `fresh` reads it again. */
 export function processes({ fresh = false } = {}) {
   if (fresh || Date.now() - last.at > 2000) {
-    const text = execFileSync(`${SYSTEM}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`, ["-NoProfile", "-NonInteractive", "-Command", ASK], { encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+    const text = execFileSync(POWERSHELL, ["-NoProfile", "-NonInteractive", "-Command", ASK], { encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
     last = { at: Date.now(), rows: readProcesses(text) };
   }
   return last.rows;
@@ -106,3 +107,24 @@ export const alive = (pid) => {
 /** A Plyloft Test is a debug build, as the app tester's helper takes it too. */
 export const isTestApp = (program) => /\\debug\\atelier\.exe$/i.test(program);
 export const runningTests = (rows = processes({ fresh: true })) => rows.filter((p) => isTestApp(p.program)).map((p) => p.pid);
+
+// ── The window out of sight ─────────────────────────────────────────────
+
+const shell = (command) => ["-NoProfile", "-NonInteractive", "-Command", command];
+/** Puts the app's window out of sight as a person does: `minimised`, `closed`
+ *  to the tray, or `covered` by another program's window. Returns the way back. */
+export function outOfSight(pid, how) {
+  const user32 = "Add-Type -Name W -Namespace U -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool ShowWindowAsync(IntPtr h,int n); [DllImport(\"user32.dll\")] public static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l); [DllImport(\"user32.dll\")] public static extern bool IsIconic(IntPtr h); [DllImport(\"user32.dll\")] public static extern bool IsWindowVisible(IntPtr h);';";
+  const ask = (command) => execFileSync(POWERSHELL, shell(user32 + command), { encoding: "utf8", windowsHide: true }).trim();
+  const handle = ask(`(Get-Process -Id ${pid}).MainWindowHandle.ToInt64()`);
+  if (!Number(handle)) throw new Error("the app's window wasn't found");
+  if (how === "covered") {
+    const cover = spawn(POWERSHELL, shell("Add-Type -AssemblyName System.Windows.Forms; $f=New-Object Windows.Forms.Form; $f.Text='Rehearsal cover'; $f.FormBorderStyle='None'; $f.WindowState='Maximized'; $f.TopMost=$true; [Windows.Forms.Application]::Run($f)"), { stdio: "ignore" });
+    return { state: () => `another window over it: ${cover.exitCode === null}`, back: () => void cover.kill() };
+  }
+  ask(how === "minimised" ? `[void][U.W]::ShowWindowAsync(${handle},6)` : `[void][U.W]::PostMessage(${handle},0x10,0,0)`);
+  return {
+    state: () => ask(`"minimised: $([U.W]::IsIconic(${handle})), visible: $([U.W]::IsWindowVisible(${handle}))"`),
+    back: () => void ask(`[void][U.W]::ShowWindowAsync(${handle},${how === "minimised" ? 9 : 5})`),
+  };
+}

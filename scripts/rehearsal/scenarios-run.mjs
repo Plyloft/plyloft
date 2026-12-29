@@ -11,7 +11,7 @@ import { ORCHESTRATES, PROPOSE, TAKES_TASKS } from "./pretend-connect.mjs";
 import { AGAIN, BROKEN, FAULTY, FINISHED, REVIEWS, TASK, UNFINISHED, WORK, WOKEN } from "./pretend-run.mjs";
 import { linkTwo, pressFirst, say } from "./scenarios-team.mjs";
 import { check } from "./ui.mjs";
-import { processes, WINDOWS } from "./windows.mjs";
+import { outOfSight, processes, WINDOWS } from "./windows.mjs";
 
 const connectAnswers = (ui, tool, since = 0) => ui.log().filter((e) => e.event === "connectAnswer" && e.tool === tool && e.ok && e.at >= since);
 const calls = (ui, tool, since = 0) => ui.log().filter((e) => e.event === "connect" && e.tool === tool && e.at >= since);
@@ -141,6 +141,53 @@ const openConnect = async (ui) => {
   // Its button also goes back to the terminals.
   if (!(await ui.refOf('button "Back to grid"'))) await pressFirst(ui, 'button "Connect');
 };
+
+/** A team whose window goes out of sight as soon as it is started. Only the
+ *  pretend chats' log is read meanwhile: asking the page would wake it. */
+const unseen = (how) => ({
+  name: `run-${how}`,
+  about: `The window is ${how} right after Start team, for more than five minutes: the chats open, are woken, checked, reviewed and fixed all the same, and at no point does a step wait for the window.`,
+  connect: true,
+  async run({ app, ui }) {
+    ui.control("checks-pass", "");
+    const began = await startTeam(ui, `${TASK} ${FAULTY} one\n${TASK} two`);
+    const sight = outOfSight(app.pid, how);
+    const hidden = Date.now();
+    const at = () => `${Math.round((Date.now() - hidden) / 1000)} s`;
+    try {
+      await until("the second chat", 180, () => chatsSince(ui, began).length > 1).catch((e) => check(false, `out of sight, ${e.message}`));
+      const slow = chatsSince(ui, began)[1];
+      ui.control(`hold-work-${slow.pid}`, "");
+      ui.say(`${sight.state()}`);
+      const chats = await opened(ui, began, 4).catch((e) => check(false, `out of sight, ${e.message}`));
+      ui.say(`The four chats had their first message after ${at()}.`);
+      const [lead] = named(chats, "lead");
+      const other = named(chats, "worker").find((c) => c.pid !== slow.pid);
+      await until("the first task done", 180, () => reported(ui, other.pid, "completed")).catch((e) => check(false, `out of sight, ${e.message}`));
+      ui.say(`The first task was reported after ${at()}.`);
+      // Past the five minutes after which a page's timers are slowed.
+      await sleep(Math.max(0, 330_000 - (Date.now() - hidden)));
+      const late = Date.now();
+      ui.forget(`hold-work-${slow.pid}`);
+      const verdicts = () => calls(ui, "report").filter((e) => e.given.verdict).length;
+      const told = () => connectAnswers(ui, "receive").filter((e) => e.pid === lead.pid && json(e).taskReport?.state === "completed").length;
+      await until("both reports with the orchestrator", 420, () => told() === 2).catch((e) => check(false, `out of sight, ${e.message}`));
+      ui.say(`${sight.state()} · all done after ${at()}, with ${verdicts()} reviews.`);
+      // Each wake against what it was for: 15 s are Plyloft's own patience.
+      const gaps = ui.log().filter((e) => e.event === "submitted" && e.at >= began && e.text.includes(WOKEN)).map((w) => {
+        const cause = ui.log().filter((e) => e.at < w.at && e.pid !== w.pid && ((e.event === "connect" && ["assign", "report"].includes(e.tool)) || e.event === "connectEnded")).at(-1);
+        return { after: Math.round((w.at - (cause?.at ?? began)) / 1000), late: w.at > late };
+      });
+      ui.say(`Seconds from the last thing another chat did to each wake: ${gaps.filter((g) => !g.late).map((g) => g.after).join(", ")}; past five minutes: ${gaps.filter((g) => g.late).map((g) => g.after).join(", ")}.`);
+      check(gaps.every((g) => g.after <= 45), `a wake came ${Math.max(...gaps.map((g) => g.after))} s after its reason`);
+      noDoubles(ui);
+    } finally {
+      sight.back();
+    }
+    await sleep(1500);
+    await says(ui, "run-state=ready", 120);
+  },
+});
 
 export const RUN_SCENARIOS = [
   {
@@ -680,4 +727,5 @@ export const RUN_SCENARIOS = [
       await until("two Builders at work", 90, () => sessionsOf(ui.log(), "claude").filter((e) => e.at >= began).length === 2).catch(() => check(false, "after Resume the cards don't start"));
     },
   },
+  ...(WINDOWS ? ["minimised", "covered", "closed"].map(unseen) : []),
 ];
