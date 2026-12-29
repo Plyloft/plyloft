@@ -54,8 +54,6 @@ const ANSWER_MS = 15_000;
 const COPY_MS = 5000;
 const DISK_MS = 30_000;
 
-// Until `SlotWhy` has it.
-const BUSY = "busy" as SlotWhy;
 const NOT_THERE = "Its conversation isn’t in this project’s record any more.";
 const NO_START = "Its program can’t start on this computer now.";
 
@@ -360,7 +358,7 @@ class Driver {
       const late = Date.now() - this.since.get(key)! >= FREE_MS;
       // The backend pauses the team at a usage limit, and sees an end.
       if (at.at === "limit" || at.at === "ended") return false;
-      const why: SlotWhy | null = at.at === "asks" ? at.why : at.at === "text" ? "text" : !late ? null : at.at === "working" ? BUSY : "question";
+      const why: SlotWhy | null = at.at === "asks" ? at.why : at.at === "text" ? "text" : !late ? null : at.at === "working" ? "busy" : "question";
       if (!why) return false;
       this.since.delete(key);
       return this.tell(slot, "held", why);
