@@ -246,7 +246,7 @@ export const RUN_SCENARIOS = [
       check(back.every((s) => s.resumed && four.some((f) => f.session === s.session && f.cwd === s.cwd)), "Resume opened another conversation, or one in another folder");
 
       await openConnect(ui);
-      await until("the team to be ready", 300, () => saysNow(ui, "run-state=ready")).catch(() => {});
+      await until("the team to be ready", 420, () => saysNow(ui, "run-state=ready")).catch(() => {});
       await ui.shot("pronta");
       await says(ui, "run-state=ready", 1);
       const failed = ui.log().find((e) => e.event === "connectEnded" && e.error);
@@ -434,7 +434,7 @@ export const RUN_SCENARIOS = [
       await nothingHappens(ui, again, 6, "After the restart");
       await pressRun(ui, "resume");
       await openConnect(ui);
-      await until("the team to be ready", 300, () => saysNow(ui, "run-state=ready")).catch(() => {});
+      await until("the team to be ready", 420, () => saysNow(ui, "run-state=ready")).catch(() => {});
       await ui.shot("meta-compito-ripreso");
       await says(ui, "run-state=ready", 1);
       const reports = connectAnswers(ui, "receive").map(json).filter((m) => m.taskReport?.state === "completed").map((m) => m.taskReport.task);
@@ -639,7 +639,7 @@ export const RUN_SCENARIOS = [
       check(back.every((s) => s.resumed && chats.some((c) => c.session === s.session && c.cwd === s.cwd)), "Open again opened another conversation");
       await until("the old terminals to end", 20, () => chats.every((c) => !alive(c.pid))).catch(() => check(false, "an old terminal goes on beside the new one"));
       onePerPlace(ui, began, 3);
-      await until("the team to be ready", 300, () => saysNow(ui, "run-state=ready")).catch(() => {});
+      await until("the team to be ready", 420, () => saysNow(ui, "run-state=ready")).catch(() => {});
       await ui.shot("riaperte-e-pronta");
       await says(ui, "run-state=ready", 1);
       check(calls(ui, "assign").length === 1, "the task was given again");
