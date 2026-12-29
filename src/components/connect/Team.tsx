@@ -1,5 +1,9 @@
 import { useState } from "react";
-import type { ConnectAction, ConnectState, Item, TeamFacts } from "../../lib/connectIpc";
+import type { ConnectAction, ConnectState, Item, RunAction, RunSlot, TeamFacts } from "../../lib/connectIpc";
+import { afterOf, PART, placeName, placeWords, runNeeds, runReports, type NeedPress, type RunNeed } from "../../lib/connectRunView";
+import { afterWords } from "../../lib/teamRunWords";
+import { ChecksSheet } from "./ChecksToAllow";
+import { RunCopies } from "./RunCopies";
 import { chatFactWords, sharedWords, taskFactWords, taskPlaceWords, useTeamFacts } from "../../lib/connectFacts";
 import { requestAge } from "../../lib/connectActivity";
 import { CLOSED_CHAT, isListening, openProposals, openTasksOf, orchestrators, proposer, proposes, takersOf, taskOpen, tasksFrom, teamOf } from "../../lib/connectTeam";
@@ -12,7 +16,18 @@ import { ListeningRow, type NotStarted } from "./Listening";
 import { readiness, StartTeam } from "./StartTeam";
 import { WakingRow, type WakeHeld } from "./Waking";
 
-type Props = {
+/** What a team that works to the end adds. Absent where there can't be one. */
+export type TeamActions = {
+  /** Null, or why not. */
+  runAct?: (action: RunAction) => Promise<string | null>;
+  onStartTeam?: () => void;
+  /** Opens the chat of a place, also one that isn't in Connect yet. */
+  onSlot?: (slot: RunSlot) => void;
+  onOpenCopies?: () => void;
+  /** Why the copy or chat of a place didn’t open, in the words it came with. */
+  said?: Readonly<Record<string, string>>;
+};
+type Props = TeamActions & {
   ws?: string;
   /** The canvas is on screen: folders are read only then. */
   shown?: boolean;
@@ -71,7 +86,7 @@ export function TaskFactLines({ facts, ended, name }: {
   );
 }
 
-function Member({ peer, state, nodes, facts, now, onFocus }: Omit<Props, "ws" | "shown" | "onOpen" | "onReview" | "listening" | "onListen" | "act" | "busy" | "wakeHeld"> & {
+function Member({ peer, state, nodes, facts, now, onFocus }: Omit<Props, keyof TeamActions | "ws" | "shown" | "onOpen" | "onReview" | "listening" | "onListen" | "act" | "busy" | "wakeHeld"> & {
   peer: ConnectState["nodes"][number]; facts: TeamFacts;
 }) {
   const node = nodes.find((n) => n.id === peer.id);
@@ -84,11 +99,16 @@ function Member({ peer, state, nodes, facts, now, onFocus }: Omit<Props, "ws" | 
   const folder = facts.chats[peer.id];
   const given = peer.orchestrator ? state.items.filter((i) => i.kind === "task" && i.from === peer.id) : [];
   const running = given.filter(taskOpen).length;
+  const place = state.run?.slots.find((s) => s.chat === peer.id);
+  const after = afterOf(state.run, task?.id);
+  const plyloft = state.run && after ? afterWords(after, state.run.limits.rounds) : "";
+  const status = state.run?.finishing.includes(peer.id) ? "Finishing its turn"
+    : place && place.state !== "on" ? placeWords(place) : chat;
   return (
     <li className="ux-connect-team-row">
       <div>
         <b>{name(peer.id)}</b>
-        <small>{[peer.orchestrator && "Orchestrator", peer.role, chat].filter(Boolean).join(" · ")}</small>
+        <small>{[place && place.part !== "lead" ? PART[place.part] : peer.orchestrator && "Orchestrator", place?.role ?? peer.role, place?.byLead && "Asked for by the orchestrator", status].filter(Boolean).join(" · ")}</small>
         {peer.orchestrator && <p>{given.length ? `${running} of its tasks open` : "No task given yet"}</p>}
         {task ? (
           <>
@@ -97,6 +117,7 @@ function Member({ peer, state, nodes, facts, now, onFocus }: Omit<Props, "ws" | 
               {STAGE[task.status]}{at != null && ` · ${age(at, now)}${reported(task) ? " ago" : ""}`}
               {open.length > 1 && ` · ${open.length - 1} more open`}
             </p>
+            {plyloft && <p>Plyloft · {plyloft}</p>}
             {(task.status === "received" || task.status === "accepted" || task.status === "completed" || task.status === "blocked") &&
               <TaskFactLines facts={task.facts ?? facts.tasks[task.id]} ended={reported(task)} name={name} />}
           </>
@@ -136,21 +157,70 @@ function StartPart({ lead, several, state, nodes, onFocus }: Pick<Props, "state"
   );
 }
 
-type Waiting = { key: string; who: string; what: string; button: string; open: () => void };
+type Waiting = { key: string; who: string; what: string; button: string; open: () => void; second?: { button: string; open: () => void } };
 
-export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen, onReview, listening = NOT_LISTENING, onListen, act, busy, wakeHeld }: Props) {
+/** The empty tab: the one press that makes a whole team. */
+function NoTeam({ onStartTeam }: { onStartTeam: () => void }) {
+  return (
+    <section className="ux-connect-panel-list" aria-label="Start a team">
+      <h3>No team here yet</h3>
+      <div className="ux-connect-run-foot">
+        <p className="ux-connect-panel-hint">Say what you want done. Plyloft opens the chats, passes the work along and stops at your limits.</p>
+        <CBtn onClick={onStartTeam}>Start a team…</CBtn>
+        <p className="ux-connect-panel-hint">Or make one from chats already open: in Links, select a chat and choose Make this the orchestrator.</p>
+      </div>
+    </section>
+  );
+}
+
+export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen, onReview, listening = NOT_LISTENING, onListen, act, busy, wakeHeld, runAct, onStartTeam, onSlot, onOpenCopies, said }: Props) {
+  const run = state.run ?? null;
+  const [allowing, setAllowing] = useState(false);
+  const [refused, setRefused] = useState("");
   const facts = useTeamFacts(ws, shown);
   const { seen, see } = useConnectReports();
   const name = (id: string) => nodeName(nodes, id);
   const team = teamOf(state);
   const leads = orchestrators(state);
-  const reports = unreadReports(state.items, state.nodes, seen);
+  const forLead = new Set(runReports(run, state.items));
+  const reports = unreadReports(state.items, state.nodes, seen).filter((i) => !forLead.has(i.id));
+  // Plyloft follows the chats of a run itself: no message of the person's.
+  const placeOf = (id: string) => run?.slots.find((s) => s.chat === id);
+  const press = (need: RunNeed, what: NeedPress) => {
+    const slot = run?.slots.find((s) => s.slot === need.slot);
+    const send = async (action: RunAction) => setRefused((await runAct?.(action)) ?? "");
+    if (what === "open" && slot) onSlot?.(slot);
+    else if (what === "again" && slot) void send({ op: "slotState", slot: slot.slot, state: slot.chat ? "toMessage" : "toOpen" });
+    else if (what === "skip" && slot) void send({ op: "slotState", slot: slot.slot, state: "gone", why: "skipped" });
+    else if ((what === "runChecks" || what === "skipChecks") && need.task) void send({ op: "checksOk", task: need.task, ok: what === "runChecks" });
+    else if (what === "seeChecks") setAllowing(true);
+    else if (what === "read" && need.task) onOpen(need.task);
+  };
+  const needs = run ? runNeeds(run) : [];
+  const needRows: Waiting[] = needs.map((need) => {
+    const slot = run!.slots.find((s) => s.slot === need.slot);
+    const who = slot ? (slot.chat && nodes.some((n) => n.id === slot.chat) ? name(slot.chat) : placeName(run!, slot)) : "Your team";
+    // A task the person can't open here any more: its chat, if it is there.
+    const presses = need.press.flatMap((p) => p.do === "read" && !state.items.some((i) => i.id === need.task)
+      ? (slot?.pty ? [{ do: "open" as const, label: "Open chat" }] : []) : p.do === "open" && !slot?.pty && !slot?.chat ? [] : [p]);
+    const [first, second] = presses;
+    return {
+      key: need.key, who, what: [need.what, slot?.state === "held" && need.key.startsWith("place-") && said?.[slot.slot]].filter(Boolean).join(". "), button: first?.label ?? "", open: () => first && press(need, first.do),
+      ...(second && { second: { button: second.label, open: () => press(need, second.do) } }),
+    };
+  });
+  const placed = new Set(needs.map((x) => run!.slots.find((s) => s.slot === x.slot && s.state === "held")?.chat).filter(Boolean));
+  // Only what a message or an Enter of the person's helps.
+  const stuck = (wakeHeld ?? []).filter((h) => placeOf(h.to) && !placed.has(h.to) && (h.why === "unsent" || h.why === "changed" || h.why === "unverified"));
   // One line speaks for those that only stopped listening.
   const quiet = (id: string) => listening.stopped.some((s) => s.id === id);
   const told = listening.stopped.length + listening.soon.length > 0 ? 1 : 0;
   const member = (id: string) => team.some((p) => p.id === id);
   const waiting: Waiting[] = [
+    ...needRows,
+    ...stuck.map((h) => ({ key: "wake-" + h.to, who: name(h.to), what: `Something waits for it. ${h.words}`, button: "Open chat", open: () => onFocus([h.to]) })),
     ...team.flatMap((p) => {
+      if (placed.has(p.id)) return [];
       const words = nodes.find((n) => n.id === p.id)?.attention;
       return words ? [{ key: "ask-" + p.id, who: name(p.id), what: words, button: "Open chat", open: () => onFocus([p.id]) }] : [];
     }),
@@ -166,6 +236,7 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
         button: "Read", open: () => onOpen(i.id),
       })),
     ...leads.flatMap((p) => {
+      if (placeOf(p.id)) return [];
       const node = nodes.find((n) => n.id === p.id);
       const queued = state.items.filter((i) => i.report && i.status === "sent" && i.to[0] === p.id && !i.received.includes(p.id));
       if (!queued.length || wakesItself(state, wakeHeld ?? [], p.id, queued, now) || quiet(p.id) || node?.attention || node?.chat === "working" || isListening(state, p.id)) return [];
@@ -175,6 +246,7 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
       }];
     }),
     ...team.flatMap((p) => {
+      if (placeOf(p.id)) return [];
       const node = nodes.find((n) => n.id === p.id);
       const open = openTasksOf(state, p.id);
       if (!open.length || quiet(p.id) || node?.attention || isListening(state, p.id)) return [];
@@ -189,6 +261,9 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
       }];
     }),
   ];
+  const away = (run?.slots ?? []).filter((s) => !s.chat || !team.some((p) => p.id === s.chat));
+  const byHand = leads.filter((lead) => !placeOf(lead.id) && takersOf(state, lead.id).length > 0);
+  if (!run && !leads.length && onStartTeam) return <NoTeam onStartTeam={onStartTeam} />;
   return (
     <>
       <section className="ux-connect-panel-list" aria-label="Waits for you">
@@ -201,26 +276,46 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
             {waiting.map((w) => (
               <li key={w.key} className="ux-connect-team-row">
                 <span><b>{w.who}</b><small>{w.what}</small></span>
-                <CBtn size="sm" aria-label={`${w.button}: ${w.who}`} onClick={w.open}>{w.button}</CBtn>
+                {(w.button || w.second) && <span className="ux-connect-earlier-actions">
+                  {w.button && <CBtn size="sm" aria-label={`${w.button}: ${w.who}`} onClick={w.open}>{w.button}</CBtn>}
+                  {w.second && <CBtn size="sm" aria-label={`${w.second.button}: ${w.who}`} onClick={w.second.open}>{w.second.button}</CBtn>}
+                </span>}
               </li>
             ))}
         </ul>
+        {refused && <p role="alert" className="ux-connect-panel-hint">{refused}</p>}
         {!waiting.length && !told && <p className="ux-connect-panel-hint">Nothing waits for you in this team.</p>}
       </section>
       <section className="ux-connect-panel-list" aria-label="Team">
         <h3>Team</h3>
         <ul className="ux-connect-team-rows">
           {team.map((p) => <Member key={p.id} peer={p} state={state} nodes={nodes} facts={facts} now={now} onFocus={onFocus} />)}
+          {away.map((s) => (
+            <li key={s.slot} className="ux-connect-team-row">
+              <div>
+                <b>{placeName(run!, s)}</b>
+                <small>{[PART[s.part], s.role, s.byLead && "Asked for by the orchestrator", placeWords(s)].filter(Boolean).join(" · ")}</small>
+              </div>
+              {s.pty && s.state !== "gone" && onSlot && <CBtn size="sm" aria-label={`Open chat: ${placeName(run!, s)}`} onClick={() => onSlot(s)}>Open chat</CBtn>}
+            </li>
+          ))}
         </ul>
         <p className="ux-connect-panel-hint">
           States and reports are the chat’s own word. Plyloft reads the folder each chat was opened in, without the files git ignores. Neither says that the work is right.
         </p>
       </section>
-      {act && leads.some((lead) => takersOf(state, lead.id).length > 0) && (
+      {run && onOpenCopies && (
+        <section className="ux-connect-panel-list" aria-label="Where the work is">
+          <h3>Where the work is</h3>
+          <RunCopies ws={ws ?? ""} run={run} name={(s) => (s.chat && nodes.some((n) => n.id === s.chat) ? name(s.chat) : placeName(run, s))} onOpenCopies={onOpenCopies} />
+        </section>
+      )}
+      {allowing && <ChecksSheet ws={ws ?? ""} onClose={() => setAllowing(false)} />}
+      {act && byHand.length > 0 && (
         <section className="ux-connect-panel-list" aria-label="Wake stopped chats">
           <h3>Wake stopped chats</h3>
           <ul className="ux-connect-team-rows">
-            {leads.map((lead) => takersOf(state, lead.id).length > 0 && (
+            {byHand.map((lead) => (
               <WakingRow key={lead.id} lead={lead.id} who={name(lead.id)} waking={state.waking?.[lead.id]} held={wakeHeld} name={name} act={act} busy={busy} />
             ))}
           </ul>
@@ -229,7 +324,7 @@ export function TeamView({ ws, shown = false, state, nodes, now, onFocus, onOpen
           </p>
         </section>
       )}
-      {leads.map((lead) => takersOf(state, lead.id).length > 0 && (
+      {byHand.map((lead) => (
         <StartPart key={lead.id} lead={lead} several={leads.length > 1} state={state} nodes={nodes} onFocus={onFocus} />
       ))}
     </>

@@ -204,7 +204,7 @@ export function TileGrid({ env, workspace }: Props) {
   );
   const setExpanded = useTiles((s) => s.setExpanded);
   const claudeReadiness = useClaudeChatReadiness(tiles, observeContinueLaunch);
-  const connect = useConnect(ws.id, tiles, (id) => { setView("tiles"); setExpanded(ws.id, id ?? null); }, claudeReadiness);
+  const connect = useConnect(ws.id, tiles, (id) => { setView("tiles"); setExpanded(ws.id, id ?? null); }, claudeReadiness, () => setView("copies"));
   const backToGrid = connect.grid;
   const returnToCompare = compareOn && connect.visible;
   const toggleCompare = () => {

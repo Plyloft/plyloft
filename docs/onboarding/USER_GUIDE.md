@@ -2312,7 +2312,48 @@ follow the project you're in, not your first card's.
   available for ordinary receipt. Changing a participating link, muting
   a participant or submitting a new prompt after listening starts can
   also end the window. An item already handed off cannot be recalled.
-- **The orchestrator** is a chat you choose to give tasks to
+- **Start a team…**, in Connect, makes a whole team from what you want done.
+  Write the goal and press **Start team**: the rest is already chosen. You can
+  change who splits the work (the **orchestrator**), how many Claude and Codex
+  chats do it, up to five, and who reviews it, by default the other AI. The
+  AI that reviews receives the changes of each task.
+  **Where they work** is a copy of the project for each chat, on a branch of
+  its own. A copy starts from the project’s target branch, whatever area you
+  are in, without the changes you haven’t committed, and the
+  chats don’t see each other’s work until you merge it. In **The project
+  folder** they all change the files you have open, can overwrite each other
+  and you, and nothing is checked or reviewed.
+  **Run the project’s checks after each task** runs them on this computer, on
+  the project’s code as the chats changed it. If a task changes the check
+  scripts, Plyloft asks you first. It can’t see a change in what they start,
+  such as tests. Checks that Claude runs aren’t run by a team.
+  **Limits** hold how many times Plyloft may start a chat’s turn (**wakes**),
+  for how many hours, how many chats the orchestrator may ask for later, and
+  how often a task goes back to be fixed. Opening each chat uses one wake, and
+  each wake uses your plan. A turn already going has no time limit.
+  If your Claude Code or Codex hasn’t been proved with this Plyloft, the sheet
+  asks for a tick before it uses it in this team.
+- **While the team works**, a line at the top of Connect says what it is doing
+  and what is left. Plyloft opens the chats, sends each its message, passes
+  tasks and reports along, runs the checks, asks for the review and gives a
+  task back when there is something to fix. **Team** shows what Plyloft is
+  doing with each task beside it. You still answer folder trust, sign-ins and
+  permissions in the chat: it waits until you do, and **Waits for you** says
+  so. If a chat can’t open, choose **Try again** or **Go without it**.
+  **Stop** pauses the team at once and keeps its tasks. A chat in the middle
+  of a turn finishes it, which still uses your plan. **Resume team** goes on,
+  with one wake for each chat; with nothing left it offers more first.
+  Keep Plyloft’s window open and the computer awake: with it closed no new
+  chat opens.
+- **When the team is over** the line says **Ready for you**, or **Finished,
+  with 2 things to look at** when something was blocked, failed or wasn’t
+  checked or reviewed. Neither says that the goal is reached: read what the
+  orchestrator says and look at the work. **Where the work is** lists each
+  copy with its branch, changed files, checks and review. Open a pull request
+  there, or choose **Open Copies** for the rest. Plyloft merges, pushes and
+  publishes nothing by itself. **End team…** cancels the tasks still open.
+  The chats stay open and the copies stay in **Terminals › Copies**.
+- **The orchestrator** can also be a chat you choose, to give tasks to
   the others and follow them. Select its card and open **Make this the
   orchestrator**. Tick the chats that take tasks. **Make orchestrator**
   creates the two-way links they don’t have yet in one go. Links you already
@@ -2347,7 +2388,7 @@ follow the project you're in, not your first card's.
   details to add it. One orchestrator is usually enough. You can make
   another with **Make this another orchestrator**. **Stop being the
   orchestrator…** keeps the links and cancels its open tasks.
-- **Team**, beside **Messages**, is there while a chat is the orchestrator.
+- **Team** is beside **Messages**. Without a team it offers **Start a team…**.
   **Waits for you** comes first: a question in a terminal, a decision, a
   report you haven’t opened, a chat that has a task but isn’t listening, and
   an orchestrator that has a report to pick up but isn’t listening.
@@ -2387,7 +2428,7 @@ follow the project you're in, not your first card's.
   for a review** opens a review request already filled in. Check it and send
   it yourself. The commit is filled in only when it holds all of the work;
   otherwise it says so, and you ask the chat to commit first. **Run the checks** is there when the chat works in a card’s own
-  copy. Plyloft runs checks only for a card, so otherwise ask the chat.
+  copy. Plyloft runs checks only for a card or a team you started, so otherwise ask the chat.
 - **Cards for the Board.** Ask the orchestrator to split work into cards. It
   proposes up to 10 at a time, and nothing is created yet: **Waits for you**
   and the Inbox say **Proposes 3 cards**. Choose **Review**, read each text,
@@ -2416,7 +2457,11 @@ follow the project you're in, not your first card's.
   Pausing, muting, disconnecting, replacing the link or starting a new
   conversation also cancels its tasks. A chat can hold up to 5 open tasks
   and an orchestrator up to 20.
-- **After a restart** the chats don’t talk until you say so. If
+- **After a restart** a team is paused. Terminals says what it was working on
+  and how many tasks are open. **Resume team** turns Connect on, opens its
+  chats again one at a time in the same conversations and gives them their
+  tasks back. **Not now** puts the line away: the team stays in Connect.
+  Chats you linked yourself don’t talk until you say so either. If
   Connect had links here, Terminals says so. Choose **Turn on Connect** before you
   reopen the chats, then open Connect. **Recreate the links from last
   time?** lists the chats, what is missing and every link with its direction,
@@ -2439,8 +2484,8 @@ follow the project you're in, not your first card's.
   under them. Nothing is sent again by
   itself. **Resume** needs both chats open and their link recreated. It gives
   the task to the same chat once more and says that it may have begun already.
-  **The texts of tasks, reports and proposed cards stay on this computer for
-  up to 30 days**, in Plyloft’s app data, never in your project. **Forget
+  **The texts of tasks, reports and proposed cards, and the goal of a team,
+  stay on this computer for up to 30 days**, in Plyloft’s app data, never in your project. **Forget
   them**, above the terminals or where you turn Connect on, deletes them at
   once, also with Connect off. So does removing the project from Plyloft.
   **Not now** puts the line above the terminals away for good, until you use
@@ -2495,6 +2540,7 @@ follow the project you're in, not your first card's.
   **Awaiting review** means the recipient received it and owes a reply.
 - The **Inbox** and sidebar count each request once when it needs your
   decision, or after ten minutes if it still awaits a reply, check or delivery.
+  A team is there when it is over, paused by a limit, or needs you.
   A task reported completed or blocked, or declined, is there at once and
   stays until you open it or choose **Mark reports as read** in **Team**.
   Choose **Open in Connect** to see that exchange, or **Review** to read
@@ -2502,7 +2548,8 @@ follow the project you're in, not your first card's.
   enabled, Plyloft also sends a reminder at ten minutes if you are away from
   that workspace. It leaves out names and message text.
 - **Pause all** cancels pending exchanges and revokes delegations and wake notices.
-  **Turn off** clears the workspace's links and messages for good. Quitting
+  A team you started pauses too, and keeps its tasks for **Resume team**.
+  **Turn off** clears the workspace's links and messages for good, and ends the team. Quitting
   clears them too, and the next launch can offer the links again.
   Each CLI can retain its own history. Reconnect after switching accounts.
 <!-- tour:terminals.layouts -->
