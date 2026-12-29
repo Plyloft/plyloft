@@ -277,6 +277,7 @@ describe("the state an orchestrator reads", () => {
   it("is one closed word, and unknown whenever the header isn't sure", () => {
     expect(chatState(tile, undefined, at)).toBe("yourTurn");
     expect(chatState({ ...tile, readiness: { ...idle, running: true } }, undefined, at)).toBe("working");
+    expect(chatState({ ...tile, readiness: { ...idle, background: true } }, undefined, at), "never given up").toBe("working");
     expect(chatState({ ...tile, readiness: { ...idle, waiting: true } }, undefined, at)).toBe("asksPerson");
     expect(chatState({ ...tile, question: "decision" }, undefined, at)).toBe("asksPerson");
     expect(chatState({ ...tile, menuInView: true }, undefined, at)).toBe("asksPerson");
@@ -470,6 +471,9 @@ describe("in Terminals", () => {
     r.tauri.allowUnhandled();
     await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
     await screen.findByRole("region", { name: "Your team" });
+    // The tasks come first, the map and its buttons on a press.
+    expect(screen.queryByRole("button", { name: "Turn off" })).toBeNull();
+    await r.user.click(screen.getByRole("button", { name: "Show the map" }));
     await r.user.click(screen.getByRole("button", { name: "Turn off" }));
     await r.user.click(screen.getByRole("button", { name: "Clear and turn off" }));
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Clear and turn off" }).disabled).toBe(true);

@@ -212,7 +212,7 @@ export interface RunAfter {
 }
 export type RunWhy = "person" | "time" | "used" | "usageLimit" | "failures" | "pausedAll" | "lead" | "quit";
 export interface RunLook {
-  what: "blocked" | "declined" | "noAnswer" | "findings" | "checksFailed" | "checksNotRun" | "notReviewed" | "chatEnded";
+  what: "blocked" | "declined" | "noAnswer" | "findings" | "checksFailed" | "checksNotRun" | "notReviewed" | "chatEnded" | "noChange" | "lost" | "chatPaused";
   task: string | null;
   slot: string | null;
 }

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GraphNode } from "../components/connect/Graph";
 import { ConnectPanel } from "../components/connect/Panel";
+import { RunPage } from "../components/connect/RunPage";
 import { forgetRunDrafts, RunSheet } from "../components/connect/RunSheet";
 import { EndTeamSheet, RunAfterRestart, RunStatus } from "../components/connect/RunStatus";
 import { checkedWords } from "../components/connect/RunCopies";
@@ -145,6 +146,15 @@ describe("what waits for the person", () => {
     if (["trust", "signIn", "permission", "question"].includes(why)) expect(labels).toEqual(["Open chat"]);
     if (["disk", "noCopy", "setupFailed", "failed"].includes(why)) expect(labels).toEqual(["Try again", "Go without it"]);
   });
+  it("never names a step that wasn't run as passed or failed", () => {
+    const not = { notRun: ["/ppvp"], review: null };
+    expect(afterWords(after(not), 2)).toBe("Checks passed, /ppvp not run");
+    expect(afterWords(after({ ...not, checks: "failed" }), 2)).toBe("Checks failed, /ppvp not run");
+    expect(afterWords(after({ ...not, checks: "notRun" }), 2)).toBe("Checks not run: /ppvp");
+    const rows = runNeeds(run({ ready: true, after: [after(not)], look: [{ what: "checksNotRun", task: "t1", slot: "a" }] }));
+    expect(rows.map((r) => r.what)).toEqual(["Checks passed, /ppvp not run"]);
+    expect(afterWords(after({ base: "c", checks: null, review: null }), 2)).toBe("No changes in its copy");
+  });
   it("never goes on without the orchestrator, and offers a lost chat again", () => {
     expect(runNeeds(run({ slots: [slot("lead", { part: "lead", state: "held", why: "failed", chat: null })] }))[0].press.map((x) => x.do)).toEqual(["again"]);
     const gone = (why: SlotWhy) => runNeeds(run({ slots: [slot("a", { state: "gone", why, chat: null })] }));
@@ -171,6 +181,46 @@ describe("what waits for the person", () => {
     expect(runNews(paused("quit"))).toBeNull();
     expect([run(), paused("person"), paused("time"), run({ ready: true }), run({ ready: true, look: [{ what: "blocked", task: "t1", slot: "a" }] })].map(runNewsShort))
       .toEqual(["", "", "Team paused", "Team ready", "Team: 1 to look at"]);
+  });
+});
+
+describe("the first view of a team", () => {
+  const node = (id: string, name: string): GraphNode => ({ id, name, provider: "Claude", account: "", status: "", detail: "", paused: false, ready: true, chat: "working" });
+  const task = (id: string, status: Item["status"], extra: Partial<Item> = {}): Item => ({ id, from: "lead", to: ["a"], text: `Do ${id}`, revision: "", kind: "task", status, reviews: [], received: ["a"], created: 1, delegated: false, ...extra });
+  const show = (r: TeamRun, items: Item[] = []) => {
+    const state: ConnectState = { enabled: true, paused: false, version: 1, nodes: [], edges: [], items, run: r };
+    const p = { act: vi.fn(async () => true), runAct: vi.fn(async () => null), onEnd: vi.fn(), onSlot: vi.fn(), onOpenCopies: vi.fn(), onFocus: vi.fn(), onOpen: vi.fn() };
+    return { p, ...renderUi(<RunPage ws="w" run={r} now={5} state={state} nodes={[node("lead", "Lead"), node("a", "Search")]} {...p} />, { fixtures: { copy_list: [copy()], connect_run_tools: OK } }) };
+  };
+  it("is the tasks, who does each and where it is, and Stop", async () => {
+    const { p, user } = show(run({ after: [after({ stage: "reviewing", now: "review" })] }), [task("t1", "completed"), task("review", "accepted"), task("t2", "sent")]);
+    const rows = within(screen.getByRole("region", { name: "Tasks" })).getAllByRole("button");
+    // The review of a task is its state, not a task of its own.
+    expect(rows.map((b) => b.textContent)).toEqual(["Do t1SearchBeing reviewed", "Do t2SearchUp next"]);
+    await user.click(rows[0]);
+    expect(p.onFocus).toHaveBeenCalledWith(["a"]);
+    expect(screen.queryByRole("region", { name: "Waits for you" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    expect(p.act).toHaveBeenCalledWith({ op: "pauseRun" });
+  });
+  it("puts what waits for the person first, with what to press", async () => {
+    const { p, user } = show(held("trust", { chat: "a" }));
+    const waits = screen.getByRole("region", { name: "Waits for you" });
+    expect(waits.compareDocumentPosition(screen.getByRole("region", { name: "Tasks" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(waits.querySelector("[data-run-need]")?.getAttribute("data-run-why")).toBe("trust");
+    await user.click(within(waits).getByRole("button"));
+    expect(p.onSlot).toHaveBeenCalledWith(expect.objectContaining({ slot: "a" }));
+  });
+  it("says at the end what was done, where it is, and one next step", async () => {
+    const r = run({ ready: true, slots: [slot("lead", { part: "lead" }), slot("a", { copyId: "c1" })], after: [after()] });
+    const { p, user } = show(r, [task("t1", "completed")]);
+    expect(await screen.findByText("The work is in a copy of the project. Nothing is merged yet.")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Tasks" })).getByRole("button").textContent).toBe("Do t1Search · 2 files changedChecked and reviewed");
+    await user.click(screen.getByRole("button", { name: "Read the summary" }));
+    expect(p.onSlot).toHaveBeenCalledWith(expect.objectContaining({ part: "lead" }));
+    await user.click(screen.getByRole("button", { name: "See the copies" }));
+    expect(p.onOpenCopies).toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
   });
 });
 

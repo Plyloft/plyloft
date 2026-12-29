@@ -148,6 +148,26 @@ fn why(r: &Room) -> Option<String> {
     assert_eq!(run(r).on, run(r).why.is_none());
     run(r).why.clone()
 }
+/// Its chat sits at the prompt over it, long enough for the next step.
+fn sits(r: &mut Room, key: &str) {
+    beat(r, ChatState::YourTurn);
+    r.expire(now());
+    if let Some(at) = r.run.as_mut().unwrap().moment.idle.get_mut(key) {
+        *at -= 3 * 60_000;
+    }
+    r.expire(now());
+}
+fn given_up(r: &mut Room, chat: &str, key: &str) {
+    sits(r, key);
+    age(r, key);
+    r.woke.clear();
+    r.typed.clear();
+    let seen = r.peer(chat).unwrap().clone();
+    r.wake_for_tests(key, &seen).unwrap();
+    sits(r, key);
+    assert_eq!(item(r, key).status, "blocked");
+    r.expire(now());
+}
 fn age(r: &mut Room, key: &str) {
     item_mut(r, key).created -= OLD;
 }
@@ -978,4 +998,207 @@ fn cards_start_in_order_a_few_at_a_time_and_each_once() {
     step(&mut r, 0, Merged).unwrap();
     assert!(step(&mut r, 0, Ready).is_err());
     step(&mut r, 1, Starting).unwrap();
+}
+
+#[test]
+fn a_chat_that_died_gets_its_task_back_when_it_is_opened_again() {
+    let mut r = team(|_| ());
+    let worker = of(&r, Part::Worker);
+    let key = give(&mut r, &worker, "Fix it").unwrap();
+    take(&mut r, &key);
+    r.set_aside(&worker);
+    r.expire(now());
+    let place = run(&r).slots.iter().find(|s| s.state == SlotState::Gone).unwrap().slot.clone();
+    let mut without = r.clone();
+    say(&mut r, &place, SlotState::ToOpen, None, None).unwrap();
+    go(&mut r);
+    r.expire(now());
+    assert!(r.items.iter().any(|x| x.id == key && x.open()), "its task is never taken up");
+    // Or the person goes on without it: nothing of it is in hand any more.
+    say(&mut without, &place, SlotState::Gone, Some("skipped"), None).unwrap();
+    assert!(!without.waits_kept(&key) && !without.busy(run(&without)));
+    act(&mut without, Action::PauseRun).unwrap();
+    act(&mut without, resume(0, 0)).unwrap();
+    assert!(run(&without).slots.iter().any(|s| s.slot == place && s.state == SlotState::Gone), "left out");
+}
+
+#[test]
+fn a_new_conversation_hears_the_goal_never_the_words_of_resume() {
+    let mut r = Room::default();
+    start(&mut r, |v| v["lead"] = json!("Codex"));
+    for _ in 0..40 {
+        let Some((key, what)) = next(&r) else { break };
+        if matches!(what, "open" | "reopen") {
+            open(&mut r, &key);
+            continue;
+        }
+        message(&mut r, &key);
+        let s = run(&r).slots.iter().find(|s| s.slot == key).unwrap().clone();
+        // The orchestrator never makes its first Connect call.
+        if s.part != Part::Lead {
+            ready(&mut r, &s.chat.unwrap());
+        }
+    }
+    let lead = slot(&r, Part::Lead);
+    assert!(lead.told && lead.conversation.is_none());
+    r.set_aside(lead.chat.as_deref().unwrap());
+    r.expire(now());
+    assert_eq!(why(&r).as_deref(), Some("lead"));
+    act(&mut r, resume(0, 0)).unwrap();
+    let mut said = vec![];
+    for _ in 0..10 {
+        let Some((key, what)) = next(&r) else { break };
+        if key == lead.slot {
+            said.push(what);
+        }
+        if matches!(what, "open" | "reopen") {
+            open(&mut r, &key);
+        } else {
+            message(&mut r, &key);
+        }
+    }
+    assert_eq!(said, ["open", "message"]);
+}
+
+#[test]
+fn every_team_the_limits_allow_is_there_after_a_quit() {
+    let dir = TempDir::new().unwrap();
+    let first = hub(&dir);
+    let n = within(&first, |r| {
+        start(r, |v| {
+            v["workers"] = json!({"claude": 5, "codex": 0});
+            v["reviewer"] = json!("Claude");
+            v["limits"] = json!({"extra": 6, "wakes": 40, "hours": 1, "rounds": 1});
+        });
+        go(r);
+        let lead = of(r, Part::Lead);
+        let ask = |n: usize| json!((0..n).map(|n| json!({"provider": "Claude", "role": format!("{n}")})).collect::<Vec<_>>());
+        r.open_chats(&lead, &ask(5)).unwrap();
+        r.expire(now());
+        go(r);
+        assert!(r.open_chats(&lead, &ask(1)).is_err(), "twelve are open");
+        let place = slot(r, Part::Worker);
+        r.forget_chat(place.pty.as_deref().unwrap());
+        r.open_chats(&lead, &ask(1)).unwrap();
+        r.expire(now());
+        go(r);
+        assert!(say(r, &place.slot, SlotState::ToOpen, None, None).is_err(), "never a thirteenth");
+        assert_eq!(run(r).places(), MAX_CHATS);
+        r.changed();
+        run(r).slots.len()
+    });
+    first.shutdown();
+    let second = hub(&dir);
+    assert!(within(&second, |r| r.run.is_some()), "{n} places: the whole team is gone");
+}
+
+#[test]
+fn a_second_wake_that_was_paid_and_not_typed_survives_a_pause() {
+    let mut r = team(|_| ());
+    let worker = of(&r, Part::Worker);
+    let key = give(&mut r, &worker, "Fix it").unwrap();
+    take(&mut r, &key);
+    age(&mut r, &key);
+    sits(&mut r, &key);
+    let used = run(&r).used.wakes;
+    assert!(r.second_wake_due(&key));
+    act(&mut r, Action::PauseRun).unwrap();
+    act(&mut r, resume(0, 0)).unwrap();
+    assert!(r.second_wake_due(&key));
+    sits(&mut r, &key);
+    assert_eq!((run(&r).used.wakes, item(&r, &key).status), (used, "received"), "not paid again");
+}
+
+#[test]
+fn work_seen_in_the_background_isnt_given_up_and_a_late_report_is_taken() {
+    let mut r = team(|_| ());
+    let worker = of(&r, Part::Worker);
+    let key = give(&mut r, &worker, "Build it").unwrap();
+    take(&mut r, &key);
+    // The window says `working` while the chat shows work in the background.
+    for _ in 0..3 {
+        beat(&mut r, ChatState::Working);
+        r.expire(now() + 5_000);
+    }
+    assert!(run(&r).moment.idle.is_empty() && !r.second_wake_due(&key));
+    given_up(&mut r, &worker, &key);
+    assert_eq!((item(&r, &key).status, looks(&r)), ("blocked", vec!["noAnswer".to_owned()]));
+    let failures = run(&r).moment.failures;
+    r.report_task(&worker, &key, "completed", "Built", None).unwrap();
+    assert_eq!((item(&r, &key).status, run(&r).after[0].stage), ("completed", Stage::Reported), "looked at as any other");
+    r.expire(now());
+    assert!(looks(&r).is_empty() && run(&r).moment.failures < failures);
+    r.tell_lead(&key).unwrap();
+    let notes: Vec<&Item> = r.items.iter().filter(|x| x.kind == "note" && x.status == "sent").collect();
+    assert!(notes.len() == 1 && notes[0].text.contains("completed") && notes[0].text.contains("came late") && notes[0].text.ends_with("Built"));
+    assert!(r.report_task(&worker, &key, "completed", "Again", None).is_err(), "once");
+    // It has another task by now: both are in its folder.
+    let first = give(&mut r, &worker, "One").unwrap();
+    take(&mut r, &first);
+    given_up(&mut r, &worker, &first);
+    let second = give(&mut r, &worker, "Two").unwrap();
+    take(&mut r, &second);
+    r.report_task(&worker, &first, "completed", "One is done", None).unwrap();
+    let a = run(&r).after.iter().find(|a| a.task == first).unwrap();
+    assert_eq!((a.stage, a.checks, a.review), (Stage::Done, Some(Checks::NotRun), Some(Verdict::NotDone)));
+    // One the chat itself called blocked stays so.
+    r.report_task(&worker, &second, "blocked", "Can't", None).unwrap();
+    assert!(r.report_task(&worker, &second, "completed", "After all", None).is_err());
+}
+
+#[test]
+fn a_task_lost_between_the_two_files_is_said() {
+    let mut r = team(|_| ());
+    let worker = of(&r, Part::Worker);
+    let key = give(&mut r, &worker, "Fix it").unwrap();
+    take(&mut r, &key);
+    act(&mut r, Action::PauseRun).unwrap();
+    let saved = r.run_now(now()).unwrap();
+    // Its file has the run, the other one doesn't have the task yet.
+    let mut back = Room::default();
+    back.load_run(super::store::kept(&saved));
+    act(&mut back, resume(0, 0)).unwrap();
+    assert_eq!(looks(&back), ["lost"]);
+    go(&mut back);
+    back.expire(now());
+    let note = back.items.iter().find(|x| x.report.as_ref().is_some_and(|t| t.task == key)).expect("the orchestrator is told");
+    assert!(note.text.contains("blocked") && note.text.contains("half done"));
+    assert_eq!(run(&back).moment.failures, 0, "no chat failed");
+}
+
+#[test]
+fn forget_takes_a_paused_line_of_cards_too() {
+    let mut r = fixture();
+    r.control(Action::Orchestrate { id: "a".into(), topic: "Team".into(), links: vec![Member { id: "b".into(), tasks: true }] }).unwrap();
+    r.propose_cards("a", &json!([{"title": "One", "text": "Do it"}])).unwrap();
+    r.proposals[0].cards[0].created = true;
+    let ids = [r.proposals[0].cards[0].id.clone()];
+    let consent = json!({"proposal": r.proposals[0].id, "ids": ids, "atOnce": 1, "afterMerge": false, "hours": 1});
+    r.control(Action::StartCards { consent: serde_json::from_value(consent).unwrap() }).unwrap();
+    let mut on = r.clone();
+    act(&mut on, Action::ForgetWork).unwrap();
+    assert!(on.card_run.is_some(), "it is at work now");
+    act(&mut r, Action::PauseCards { why: "person".into() }).unwrap();
+    act(&mut r, Action::ForgetWork).unwrap();
+    assert!(r.card_run.is_none());
+}
+
+#[test]
+fn a_chat_paused_by_hand_never_holds_the_team_in_silence() {
+    for part in [Part::Lead, Part::Worker] {
+        let mut r = team(|_| ());
+        let worker = of(&r, Part::Worker);
+        let key = give(&mut r, &worker, "Fix it").unwrap();
+        take(&mut r, &key);
+        let place = slot(&r, part);
+        let said = |r: &Room| view(r).look.iter().filter(|l| l.what == "chatPaused").map(|l| l.slot.clone().unwrap()).collect::<Vec<_>>();
+        assert!(said(&r).is_empty());
+        for id in [place.chat.clone().unwrap(), r.edges.iter().find(|e| e.tasks_to.as_ref() == Some(&worker)).unwrap().id.clone()] {
+            let mut r = r.clone();
+            act(&mut r, Action::Pause { id: id.clone(), paused: true }).unwrap();
+            assert!(run(&r).on && said(&r).len() == 1, "{id}");
+            act(&mut r, Action::Pause { id, paused: false }).unwrap();
+            assert!(run(&r).on && said(&r).is_empty());
+        }
+    }
 }

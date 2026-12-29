@@ -187,6 +187,11 @@ impl Room {
         self.card_run = None;
     }
 
+    /// Only a line that waits for the person: one at work isn't of last time.
+    pub(in crate::connect) fn forget_cards(&mut self) {
+        self.card_run = self.card_run.take().filter(|r| r.why.is_none() && r.going());
+    }
+
     pub(super) fn tick_cards(&mut self, t: i64) -> bool {
         let over = self.card_run.as_ref().is_some_and(|r| r.why.is_none() && r.going() && r.ms(t) >= r.whole());
         if over {

@@ -320,6 +320,11 @@ impl Room {
             .iter()
             .position(|x| x.kind == "task" && x.id == key && x.to.iter().any(|p| p == by))
             .ok_or("No task with this ID for this conversation.")?;
+        #[cfg(any(test, target_os = "macos", windows))]
+        if self.items[i].status == "blocked" && self.may_be_late(key) && self.takes_tasks(&self.items[i].from, by) {
+            clean(text, 2000)?;
+            self.take_late(key, matches!(stage, "accepted" | "declined"));
+        }
         let status = match (self.items[i].status, stage) {
             ("cancelled", _) if self.items[i].by_person => {
                 return Err("The user cancelled this task in Plyloft. The orchestrator didn't withdraw it. Stop working on it and tell the user.".into())

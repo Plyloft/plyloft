@@ -81,6 +81,7 @@ impl Team {
             trials: HashMap::new(),
             slots: vec![slot("Claude", Part::Lead, "a"), slot("Codex", Part::Worker, "d"), slot("Codex", Part::Reviewer, "f")],
             after: vec![],
+            checks_ok: vec![],
             look: vec![],
             given: 0,
             moment: Default::default(),
@@ -186,6 +187,13 @@ impl Team {
             self.look();
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+    /// What the person is asked to look at, once the run is over.
+    fn looks(&self) -> Vec<String> {
+        self.with(|room| {
+            room.expire(now());
+            room.run_view.as_ref().unwrap().look.iter().map(|l| l.what.clone()).collect()
+        })
     }
     fn at_prompt(&self) {
         self.with(|room| room.states.insert("d".into(), (ChatState::YourTurn, now())));
@@ -312,6 +320,7 @@ fn only_a_folder_that_surely_didnt_change_skips_the_rest() {
     team.done(&task);
     let a = team.stage(&task, Stage::Done);
     assert_eq!((a.checks, a.review, team.ran()), (None, None, 0));
+    assert_eq!(team.looks(), ["noChange"], "said, not judged");
     assert_eq!(team.notes().len(), 1);
     // Taken up again after a restart, with its commit already there.
     let base = team.head();
@@ -645,4 +654,77 @@ fn what_others_wrote_always_fits_and_holds_no_control_characters() {
         assert_eq!(clean(&text, 4000).as_deref(), Ok(text.as_str()));
     }
     assert!(quoted_end(&format!("{}the end", "x".repeat(9000)), 100).ends_with("the end"));
+}
+
+#[test]
+fn a_no_to_changed_checks_holds_for_the_next_task_and_a_yes_too() {
+    for yes in [false, true] {
+        let team = Team::new(GOOD);
+        let task = team.give("One");
+        team.commit(SCRIPT, "echo mine >> ran\n");
+        team.done(&task);
+        team.stage(&task, Stage::AsksChecks);
+        team.with(|room| room.set_checks_ok(&task, yes)).unwrap();
+        let (review, _) = team.next(&task, Stage::Reviewing);
+        team.report("f", &review, "completed", "ok", Some("approve"));
+        team.stage(&task, Stage::Done);
+        assert_eq!(team.ran(), usize::from(yes));
+        let task = team.give("Two");
+        team.commit("a.txt", "two\n");
+        team.done(&task);
+        let a = team.until("asked or run", &task, |a| matches!(a.stage, Stage::AsksChecks | Stage::Reviewing | Stage::Done));
+        assert_eq!((a.stage, team.ran()), if yes { (Stage::Reviewing, 2) } else { (Stage::AsksChecks, 0) });
+    }
+}
+
+#[test]
+fn a_step_that_wasnt_run_is_among_the_things_to_look_at() {
+    let team = Team::new(GOOD);
+    *team.project.pipeline.lock() = vec![VerifyKind::SlashCommand { name: "ppvp".into(), args: vec![] }, VerifyKind::Script { path: SCRIPT.into() }];
+    let task = team.give("One");
+    team.commit("a.txt", "x\n");
+    team.done(&task);
+    let (review, _) = team.next(&task, Stage::Reviewing);
+    team.report("f", &review, "completed", "ok", Some("approve"));
+    let a = team.stage(&task, Stage::Done);
+    assert_eq!((a.checks, a.not_run), (Some(Checks::Passed), vec!["/ppvp".to_owned()]));
+    assert_eq!(team.looks(), ["checksNotRun"]);
+}
+
+#[test]
+fn work_that_isnt_in_the_copy_is_never_done_in_silence() {
+    // On another branch.
+    let team = Team::new(PICKY);
+    let task = team.give("One");
+    git(team.copy(), &["checkout", "-qb", "side"]);
+    team.commit("a.txt", "bad\n");
+    git(team.copy(), &["checkout", "-q", "main"]);
+    team.done(&task);
+    team.stage(&task, Stage::Done);
+    assert_eq!(team.looks(), ["noChange"]);
+    // In a file git was told to ignore.
+    let task = team.give("Two");
+    std::fs::write(team.copy().join(".git/info/exclude"), "secret.txt\n").unwrap();
+    team.write("secret.txt", "left out");
+    team.done(&task);
+    team.stage(&task, Stage::Done);
+    assert_eq!(team.looks(), ["noChange", "noChange"]);
+}
+
+#[test]
+fn failed_checks_dont_vanish_when_the_work_is_taken_back() {
+    let team = Team::new(PICKY);
+    let base = team.head();
+    let task = team.give("One");
+    team.commit("a.txt", "bad\n");
+    team.done(&task);
+    let (fix, _) = team.next(&task, Stage::Fixing);
+    git(team.copy(), &["reset", "-q", "--hard", &base]);
+    team.done(&fix);
+    // The checks run on what is there now, and fail there too.
+    let (fix, _) = team.next(&task, Stage::Fixing);
+    team.done(&fix);
+    let a = team.stage(&task, Stage::Done);
+    assert_eq!((a.checks, a.round), (Some(Checks::Failed), 2));
+    assert_eq!(team.looks(), ["noChange", "checksFailed"]);
 }

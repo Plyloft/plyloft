@@ -1,7 +1,7 @@
 import type { Item, Provider, RunAfter, RunConsent, RunLook, RunPart, RunSlot, RunTrials, SlotWhy, TeamRun } from "./connectIpc";
 import type { RunTools } from "./connectRunIpc";
 import { clock } from "./connectListening";
-import { AFTER_CHECKS, RUN_LOOK, RUN_PAUSED, SLOT_WAITS } from "./teamRunWords";
+import { checksWords, RUN_LOOK, RUN_PAUSED, SLOT_WAITS } from "./teamRunWords";
 
 // What a team's state says to the person, in words. Nothing here decides
 // anything: the backend says what the state is.
@@ -179,7 +179,7 @@ export function runNeeds(run: TeamRun): RunNeed[] {
   return rows;
 }
 function lookWords(look: RunLook, after: RunAfter | undefined): string {
-  if (look.what === "checksNotRun" && after?.checks) return after.notRun.length ? `${AFTER_CHECKS[after.checks]}: ${after.notRun.join(", ")}` : AFTER_CHECKS[after.checks];
+  if (look.what === "checksNotRun" && after?.checks) return checksWords(after);
   if ((look.what === "findings" || look.what === "checksFailed") && after?.round) return `${RUN_LOOK[look.what]} after ${n(after.round, "fix", "fixes")}`;
   return RUN_LOOK[look.what];
 }
