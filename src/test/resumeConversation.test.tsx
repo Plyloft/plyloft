@@ -10,6 +10,7 @@ import { useTiles } from "../store/tileStore";
 import { useWorkspaces, type Workspace } from "../store/workspaceStore";
 import type { ShellEnvInfo, TerminalConversation } from "../ipc";
 import { RESUME_EMPTY } from "../lib/terminalConversations";
+import { runMessage } from "../lib/teamRunWords";
 import { act, renderUi, screen, waitFor, within } from "./render";
 
 vi.mock("../components/Terminal", () => ({ Terminal: () => <div data-testid="terminal" /> }));
@@ -60,6 +61,25 @@ async function openResume(fixtures: Record<string, unknown>) {
   await r.user.click(screen.getByRole("menuitem", { name: /^Resume…/ }));
   return r;
 }
+
+describe("a conversation that began with Plyloft's own message", () => {
+  it("opens as a plain numbered chat, unless the person named it", async () => {
+    renderUi(<div />, { fixtures: { terminal_resume_check: { kind: "ready" } } }).tauri.allowUnhandled();
+    act(() => useTiles.setState({ byWorkspace: {} }));
+    const cut = (part: "worker" | "reviewer" | "lead") => `${runMessage(part, "").slice(0, 60)}…`;
+    const open = (cliSessionId: string, title: string, titleSource: "first-message" | "user") =>
+      resumeConversation({ workspaceId: ws.id, cwd: ws.cwd, kind: "claude", cliSessionId, title, titleSource }, env);
+    await open("t-1", cut("worker"), "first-message");
+    await open("t-2", cut("reviewer"), "first-message");
+    await open("t-3", cut("lead"), "first-message");
+    await open("t-4", "Search box", "first-message");
+    await open("t-5", cut("worker"), "user");
+    const labels = tiles().map((t) => t.label);
+    expect(labels.slice(0, 3)).toEqual(["claude 1", "claude 2", "claude 3"]);
+    expect(labels[3]).toBe("Search box");
+    expect(labels[4]).toMatch(/^I allow this chat/);
+  });
+});
 
 // Its terminal takes a while to be prepared, and the window goes on: until it
 // runs, the records don't know that a tile has the conversation.

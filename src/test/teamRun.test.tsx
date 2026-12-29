@@ -511,7 +511,8 @@ describe("a window loaded again", () => {
     Object.assign(room.slots[0], { state: "on", pty: "busy-pty", chat: "c", conversation: "conv-1", told: true });
     const rows = [{ workspaceId: "a", id: "r1", kind: "claude", cwd: "/a", cliSessionId: "conv-1", startedAt: 1, title: "Work", titleSource: "cli", live: false, resumable: true }];
     let left = busy;
-    const r = mount({ terminal_resume_check: () => (left-- > 0 ? { kind: "elsewhere" } : { kind: "ready" }), terminal_sessions_history_all: () => ({ sessions: rows, unreadable: [] }) });
+    // First Plyloft's own record of that terminal, then the program's.
+    const r = mount({ terminal_resume_check: () => (left-- <= 0 ? { kind: "ready" } : left % 2 ? { kind: "elsewhere" } : { kind: "inTile", workspaceId: "a", ptyId: "busy-pty" }), terminal_sessions_history_all: () => ({ sessions: rows, unreadable: [] }) });
     await pass(4000);
     await act(async () => void handle!.act({ op: "bringBack", slot: "w1" }));
     r.rerender(<Host state={room.state()} />);
@@ -519,6 +520,8 @@ describe("a window loaded again", () => {
     expect([slot("w1").state, tiles().length]).toEqual(["opening", state === "opening" ? 1 : 0]);
     await pass(12_000);
     expect(slot("w1").state).toBe(state);
+    // The team has no button to open it anyway.
+    if (state === "held") expect(handle!.said.w1).toBe("Its conversation looks open somewhere else on this computer. Close it there first");
   });
 });
 
@@ -543,6 +546,13 @@ describe("Resume", () => {
     expect(text).not.toContain(GOAL);
   });
 
+  it.each([["Claude’s own title", "cli", "claude 1"], ["the person’s name", "user", "Work"]])("a chat that does the work comes back with %s only if it tells it apart", async (_, titleSource, label) => {
+    back();
+    mount({ terminal_sessions_history_all: () => ({ sessions: [{ ...rows[0], titleSource }], unreadable: [] }), terminal_resume_check: { kind: "ready" } });
+    await pass(3000);
+    expect(tiles().map((t) => t.label)).toEqual([label]);
+  });
+
   it("uses a tile that already runs it, and opens none", async () => {
     back();
     const own = useTiles.getState().addClaudeTile("a", "/copies/c", { cliSessionId: "conv-1" });
@@ -551,6 +561,47 @@ describe("Resume", () => {
     await pass(8000);
     expect(tiles().length).toBe(1);
     expect([slot("w1").state, slot("w1").pty]).toEqual(["on", pty]);
+  });
+
+  describe("a chat reopened by hand without Connect", () => {
+    const open = async (screen = idle()) => {
+      back();
+      const own = useTiles.getState().addClaudeTile("a", "/copies/c", { cliSessionId: "conv-1" });
+      const pty = start(own, PROMPT, screen);
+      room.nodes[0].capable = false;
+      let there = true;
+      const r = mount({ ...history,
+        terminal_resume_check: () => (there ? { kind: "inTile", workspaceId: "a", ptyId: pty } : { kind: "ready" }),
+        pty_kill: () => { there = false; setTimeout(() => act(() => useTiles.getState().removeTile(own.id)), 700); } });
+      await pass(8000);
+      expect([slot("w1").state, slot("w1").why, tiles().length]).toEqual(["held", "failed", 1]);
+      expect(handle!.said.w1).toContain("without Connect");
+      expect(r.tauri.callsOf("pty_kill"), "never by itself").toEqual([]);
+      const again = async () => {
+        room.control({ action: { op: "slotState", slot: "w1", state: "toOpen" } });
+        r.rerender(<Host state={room.state()} />);
+        await pass(6000);
+      };
+      return { r, own, pty, again };
+    };
+
+    it("is closed by Try again, which says so, and opened once with Connect", async () => {
+      const { r, own, pty, again } = await open();
+      await again();
+      expect(r.tauri.callsOf("pty_kill").map((c) => c.args.id)).toEqual([pty]);
+      expect(tiles().map((t) => [t.id === own.id, t.args])).toEqual([[false, ["--resume", "conv-1"]]]);
+      start(tiles()[0]);
+      await pass(8000);
+      expect(slot("w1").state).toBe("on");
+    });
+
+    it.each([["works", { promptIdle: false, working: true }], ["holds text", { draft: true }], ["asks something", { promptIdle: false, decision: true }]])("is left alone while it %s", async (_, screen) => {
+      const { r, again } = await open(idle(screen));
+      await again();
+      expect(r.tauri.callsOf("pty_kill")).toEqual([]);
+      expect([slot("w1").state, tiles().length]).toEqual(["held", 1]);
+      expect(handle!.said.w1).toContain("busy");
+    });
   });
 
   it.each([

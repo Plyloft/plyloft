@@ -1,3 +1,4 @@
+import { plyloftsTitle } from "../lib/teamRunWords";
 import { terminalResumeCheck, type ShellEnvInfo, type TileTitle } from "../ipc";
 import {
   FOLDER_GONE,
@@ -50,6 +51,8 @@ export type ResumeOutcome =
       /** 1.186.0: nothing to try again: its folder, its conversation or its
        *  account is gone. */
       gone?: boolean;
+      /** 1.191.0: a program has it open now. One that is ending lets it go. */
+      busy?: boolean;
       /** 1.191.0: `start` said no. Nothing was opened. */
       stopped?: boolean;
     };
@@ -84,9 +87,9 @@ export async function resumeConversation(
   if (check.kind === "inTile") {
     const there = show(check.ptyId);
     if (there) return there;
-    return { kind: "failed", message: OPEN_ELSEWHERE };
+    return { kind: "failed", message: OPEN_ELSEWHERE, busy: true };
   }
-  if (check.kind === "elsewhere" && !how.anyway) return { kind: "failed", message: OPEN_ELSEWHERE, canOpenAnyway: true };
+  if (check.kind === "elsewhere" && !how.anyway) return { kind: "failed", message: OPEN_ELSEWHERE, canOpenAnyway: true, busy: true };
   if (check.kind === "folderGone") return { kind: "failed", message: FOLDER_GONE, folderGone: true, gone: true };
   if (check.kind === "conversationGone") return { kind: "failed", message: goneMessage(t.kind), gone: true };
   if (check.kind === "accountRemoved") return { kind: "failed", message: ACCOUNT_REMOVED, gone: true };
@@ -104,7 +107,8 @@ export async function resumeConversation(
   }
   const opts = {
     args: resumeArgs(t.kind, t.cliSessionId, t.cwd),
-    label: t.title ?? undefined,
+    // Its tile takes the next plain name instead ("claude 2"), as when it was new.
+    label: t.titleSource !== "user" && plyloftsTitle(t.title) ? undefined : t.title ?? undefined,
     // A name the member gave stays theirs; any other follows the CLI (P2).
     labelSource: t.titleSource === "user" ? ("user" as const) : ("auto" as const),
     cliSessionId: t.cliSessionId,
