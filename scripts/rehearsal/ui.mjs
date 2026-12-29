@@ -226,6 +226,11 @@ export class Ui {
     git(session.cwd, ["commit", "-q", "-a", "-m", line], this.paths);
   }
 
+  /** What the pretend chats of a team committed of one file, oldest first. */
+  commitsOf(folder, file) {
+    return git(folder, ["log", "--reverse", "--format=%s", "--", file], this.paths).split("\n").filter(Boolean).map((s) => s.replace("pretend: ", ""));
+  }
+
   /** Presses “Finish and check”, the Reviewer left out: it needs an AI. */
   async startChecks() {
     await this.press("Other ways: Finish and check", "button", { seconds: 15 });

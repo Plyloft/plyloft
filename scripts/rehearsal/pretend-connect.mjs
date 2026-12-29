@@ -4,18 +4,25 @@
 // chat takes its part only from the message the person sends it.
 import { spawn } from "node:child_process";
 import { basename } from "node:path";
+import { playRun, runPartOf } from "./pretend-run.mjs";
 
 /** The words of the person's two messages (src/lib/connectTeam.ts) that give a
  *  chat its part, and the one that gives the orchestrator work. */
 export const TAKES_TASKS = "I allow this chat to take tasks from my orchestrator in Plyloft.";
 export const ORCHESTRATES = "You are the orchestrator of my chats in Plyloft.";
 export const HAVE_IT_DONE = "PRETEND TASK:";
+/** The one that has it propose cards: a title a line. */
+export const PROPOSE = "PRETEND CARDS:";
 export const DONE = "PRETEND report: the task is done.";
 
 /** The part a message gives, or null. */
 export function partOf(text) {
+  // A team Plyloft started: its messages also hold the words below.
+  const run = runPartOf(text);
+  if (run) return run;
   if (text.includes(TAKES_TASKS)) return "worker";
   if (text.includes(ORCHESTRATES)) return "orchestrator";
+  if (text.includes(PROPOSE)) return "proposes";
   return text.includes(HAVE_IT_DONE) ? "assigns" : null;
 }
 
@@ -117,5 +124,10 @@ export async function assign(tools, task) {
 export async function play(part, tools, text) {
   if (part === "worker") return work(tools);
   if (part === "orchestrator") return tools.call("peers");
+  if (part === "proposes") {
+    const titles = text.slice(text.indexOf(PROPOSE) + PROPOSE.length).split("|").map((t) => t.trim());
+    return tools.call("propose_cards", { cards: titles.map((title) => ({ title, text: `A pretend card: ${title}.` })) });
+  }
+  if (part !== "assigns") return playRun(part, tools, text);
   return assign(tools, text.slice(text.indexOf(HAVE_IT_DONE) + HAVE_IT_DONE.length).trim());
 }

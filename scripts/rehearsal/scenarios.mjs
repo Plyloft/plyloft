@@ -6,6 +6,7 @@ import { alive, sleep, until } from "./app.mjs";
 import { endOf, sessionsOf, submittedBy } from "./lib.mjs";
 import { SECOND } from "./sandbox.mjs";
 import { KEPT_SCENARIOS } from "./scenarios-kept.mjs";
+import { RUN_SCENARIOS } from "./scenarios-run.mjs";
 import { TEAM_SCENARIOS } from "./scenarios-team.mjs";
 import { check } from "./ui.mjs";
 
@@ -455,4 +456,5 @@ export const SCENARIOS = [
   },
   ...KEPT_SCENARIOS,
   ...TEAM_SCENARIOS,
+  ...RUN_SCENARIOS,
 ];

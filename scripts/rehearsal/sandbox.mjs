@@ -22,6 +22,10 @@ while [ ! -e "${control}/checks-pass" ] && [ ! -e "${control}/checks-pass-$copy"
   sleep 0.2
 done
 rm -f "${control}/checks-running-$copy" "${control}/checks-pass-$copy"
+if grep -q "^BROKEN" work.txt 2>/dev/null; then
+  echo "pretend checks failed: work.txt is broken"
+  exit 1
+fi
 echo "pretend checks passed"
 `;
 
@@ -115,7 +119,7 @@ export function installPretendClis(paths, { node = process.execPath, github = fa
   mkdirSync(paths.bin, { recursive: true });
   mkdirSync(paths.control, { recursive: true });
   writeFileSync(join(paths.base, MARKER_FILE), "Made by scripts/rehearsal; safe to delete.\n");
-  for (const file of ["pretend-cli.mjs", "pretend-connect.mjs", "pretend-gh.mjs"]) copyFileSync(join(HERE, file), join(paths.bin, file));
+  for (const file of ["pretend-cli.mjs", "pretend-connect.mjs", "pretend-run.mjs", "pretend-gh.mjs"]) copyFileSync(join(HERE, file), join(paths.bin, file));
   // A copy of Node's path, not a lookup: Node's folder may hold a real CLI.
   const script = (name, ...run) => {
     const file = join(paths.bin, name);
