@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { exchangeWaits, summarizeWaits } from "../lib/connectActivity";
-import type { Item, LostProposal, Proposal } from "../lib/connectIpc";
+import type { Item, LostProposal, Proposal, TeamRun } from "../lib/connectIpc";
+import { placeName, runNeeds, runNews } from "../lib/connectRunView";
 import { listeningWords, NOT_LISTENING, type TeamListening } from "../lib/connectListening";
 import { CLOSED_CHAT, openProposals, proposer, proposes } from "../lib/connectTeam";
 import type { WaitingSession } from "../lib/needsYou";
@@ -12,6 +13,9 @@ type PeerLabel = { tileId: string; label: string; provider: string };
 
 /** The one row of a team that stops listening. */
 export const LISTENING = "listening";
+
+/** How the rows of a team that works by itself begin. They open the Team tab. */
+export const RUN = "run:";
 
 const REPORTS: Partial<Record<Item["status"], string>> = {
   completed: "Reported completed",
@@ -25,8 +29,9 @@ export function connectRows(ws: string, items: Item[], peers: Map<string, PeerLa
   seen: ReadonlySet<string> = new Set(), proposals: Proposal[] = [],
   /** With the terminal each was in, when it is still there. */
   lost: { proposal: LostProposal; chat: PeerLabel }[] = [],
-  listening: TeamListening = NOT_LISTENING): Row[] {
+  listening: TeamListening = NOT_LISTENING, run: TeamRun | null = null): Row[] {
   const rows: Row[] = [];
+  if (run) rows.push(...runRows(ws, run, peers, now));
   const waits = [...listening.stopped, ...listening.soon].filter((w) => peers.has(w.id));
   if (waits.length) {
     const first = peers.get(waits[0].id)!;
@@ -105,6 +110,31 @@ export function connectRows(ws: string, items: Item[], peers: Map<string, PeerLa
     });
   }
   return rows;
+}
+
+/** One row for the team itself, and one for each thing no terminal's own row
+ *  says already. The goal and the texts of its tasks stay out. */
+function runRows(ws: string, run: TeamRun, peers: Map<string, PeerLabel>, now: number): Row[] {
+  const lead = run.slots.find((s) => s.part === "lead");
+  const row = (id: string, label: string, slot = lead): Row => {
+    const chat = slot?.chat ? peers.get(slot.chat) : undefined;
+    return {
+      id: "connect:" + RUN + id,
+      workspaceId: ws,
+      agent: slot?.provider ?? "Claude",
+      where: chat?.label ?? (slot ? placeName(run, slot) : "Your team"),
+      since: now,
+      target: { kind: "tile", tileId: chat?.tileId ?? "" },
+      connect: { request: RUN + id, label, deadline: Number.MAX_SAFE_INTEGER },
+    };
+  };
+  const news = runNews(run);
+  // What is left to look at is counted in the team's own row.
+  const needs = runNeeds(run).filter((x) => !x.inTerminal && !x.key.startsWith("look-"));
+  return [
+    ...(news ? [row("team", news)] : []),
+    ...needs.map((x) => row(x.key, x.what.split(/[.:] /)[0], run.slots.find((s) => s.slot === x.slot))),
+  ];
 }
 
 type Attention = {

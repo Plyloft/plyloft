@@ -1,0 +1,344 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { GraphNode } from "../components/connect/Graph";
+import { ConnectPanel } from "../components/connect/Panel";
+import { forgetRunDrafts, RunSheet } from "../components/connect/RunSheet";
+import { EndTeamSheet, RunAfterRestart, RunStatus } from "../components/connect/RunStatus";
+import { checkedWords } from "../components/connect/RunCopies";
+import { moreFor, runLine, runNeeds, runNews, wakesReach } from "../lib/connectRunView";
+import type { ConnectState, Item, Peer, RunAfter, RunSlot, RunWhy, SlotWhy, TeamRun } from "../lib/connectIpc";
+import { afterWords, RUN_PAUSED, SLOT_WAITS } from "../lib/teamRunWords";
+import { clock } from "../lib/connectListening";
+import { connectRows } from "../store/connectAttention";
+import { useChecksConsent } from "../store/checksConsentStore";
+import { useCopies } from "../store/copiesStore";
+import type { CopyView } from "../lib/copies";
+import { renderUi, screen, waitFor, within } from "./render";
+
+const slot = (id: string, extra: Partial<RunSlot> = {}): RunSlot => ({
+  slot: id, provider: "Claude", part: "worker", role: null, byLead: false, copyId: null, place: "copies",
+  state: "on", why: null, pty: `pty-${id}`, chat: id, ...extra,
+});
+const slots = () => [slot("lead", { part: "lead", place: "project" }), slot("a"), slot("b"), slot("r", { part: "reviewer", provider: "Codex" })];
+const after = (extra: Partial<RunAfter> = {}): RunAfter => ({
+  task: "t1", slot: "a", round: 0, stage: "done", now: null, base: "b", commit: "c", checks: "passed", notRun: [],
+  checksOk: null, review: "approve", resumed: false, told: true, ...extra,
+});
+const UNTIL = new Date(2026, 11, 29, 18, 40).getTime();
+const run = (extra: Partial<TeamRun> = {}): TeamRun => ({
+  id: "run-1", state: "on", why: null, goal: "Add a search box", startedAt: 1, until: UNTIL,
+  limits: { extra: 2, wakes: 20, hours: 4, rounds: 2 }, used: { extra: 0, wakes: 6, ms: 40 * 60_000 },
+  place: "copies", checks: true, trials: {}, slots: slots(), todo: [], after: [], ready: false, look: [], finishing: [], spent: false, ...extra,
+});
+const paused = (why: RunWhy, extra: Partial<TeamRun> = {}) => run({ state: "paused", why, until: null, ...extra });
+const held = (why: SlotWhy, extra: Partial<RunSlot> = {}) => run({ slots: [slot("lead", { part: "lead" }), slot("a", { state: "held", why, chat: null, ...extra })] });
+const OK = { Claude: { version: "2.1.358", state: "ok" }, Codex: { version: "0.180.0", state: "ok" } };
+const checks = (extra = {}) => ({ needsOk: false, firstTime: true, approved: [], current: [{ claude: false, text: "scripts/check.sh" }], hash: "h1", who: null, changedAt: null, ...extra });
+const consentView = (extra = {}) => ({ checks: checks(extra), install: { needsOk: false, approved: null, current: null, who: null, changedAt: null, waiting: null } });
+const copy = (extra: Partial<CopyView> = {}): CopyView => ({
+  id: "c1", name: "Search box", branch: "plyloft/copy-search", path: "/c/1", baseBranch: "main", baseCommit: "x", createdAt: 1, state: "active",
+  changed: { count: 2, files: ["src/a.ts", "src/b.ts"] }, terminals: 1, present: true, restorable: false, saved: 1, ...extra,
+});
+
+afterEach(() => {
+  forgetRunDrafts();
+  useChecksConsent.setState({ byWorkspace: {} });
+  useCopies.setState({ byWorkspace: {} });
+});
+
+describe("the state of a team in one line", () => {
+  const words = (r: TeamRun) => { const l = runLine(r); return `${l.head} | ${l.detail}`; };
+  it("says how far opening is, and a copy being set up is still opening", () => {
+    const four = slots();
+    four[1] = slot("a", { state: "held", why: "settingUp", chat: null });
+    four[2] = slot("b", { state: "toOpen", chat: null, pty: null });
+    expect(words(run({ slots: four }))).toBe(`Opening 3 of 4 chats | 14 of 20 wakes left · until ${clock(UNTIL)}`);
+  });
+  it("doesn't call it opening when a chat still open only gets its message again", () => {
+    expect(runLine(run({ slots: [slot("lead", { part: "lead", state: "toMessage" }), slot("a")] })).head).toBe("Working");
+  });
+  it("keeps ready apart from finished with things to look at, and vouches for neither", () => {
+    expect(words(run({ ready: true }))).toContain("Ready for you | No task is open. Read what the orchestrator says: Plyloft can’t tell");
+    const look = [{ what: "blocked", task: "t1", slot: "a" }, { what: "checksNotRun", task: "t2", slot: "a" }] as TeamRun["look"];
+    expect(runLine(run({ ready: true, look }))).toMatchObject({ head: "Finished, with 2 things to look at", tone: "look" });
+    expect(runLine(run({ ready: true, look: look.slice(1) })).head).toBe("Finished, with 1 thing to look at");
+  });
+  it.each(Object.keys(RUN_PAUSED) as RunWhy[])("says why it is paused and what is left: %s", (why) => {
+    expect(words(paused(why))).toBe(`${RUN_PAUSED[why]} | 14 wakes and 3 hours 20 minutes left`);
+  });
+  it("says that chats finish their turn after Stop, and that it still costs", () => {
+    expect(runLine(paused("person", { finishing: ["a", "b"] })).detail).toContain("2 chats are finishing their turn, which still uses your plan");
+    expect(runLine(paused("person", { finishing: ["a"] })).detail).toContain("1 chat is finishing its turn");
+  });
+  it("offers more only up to the most one team can have", () => {
+    const used = { extra: 0, wakes: 20, ms: 0 };
+    expect(words(paused("used", { spent: true, used }))).toContain("Nothing is left to use. Add 10 wakes and 2 hours?");
+    const top = { extra: 2, wakes: 40, hours: 4, rounds: 2 };
+    expect(moreFor(paused("used", { spent: true, limits: top, used: { ...used, wakes: 40 } }))).toBeNull();
+    expect(moreFor(paused("time", { spent: true, limits: { ...top, wakes: 40, hours: 11 }, used: { extra: 0, wakes: 1, ms: 11 * 3_600_000 } }))).toEqual({ wakes: 0, hours: 1 });
+  });
+  it("counts the wakes as they are spent", () => {
+    const c = { workers: { claude: 2, codex: 0 }, reviewer: "Codex" as const, limits: { extra: 2, wakes: 20, hours: 4, rounds: 2 } };
+    expect(wakesReach(c)).toEqual({ opens: 4, left: 16, least: 2, most: 6, from: 2, to: 8 });
+    expect(wakesReach({ ...c, reviewer: null })).toMatchObject({ opens: 3, least: 1, most: 3 });
+  });
+});
+
+describe("the line's buttons", () => {
+  const show = (r: TeamRun, tools: unknown = OK) => {
+    const p = { act: vi.fn(async (_: unknown) => true), onOpenChats: vi.fn(), onEnd: vi.fn() };
+    return { p, ...renderUi(<RunStatus run={r} {...p} />, { fixtures: { connect_run_tools: tools } }) };
+  };
+  const names = () => screen.getAllByRole("button").map((b) => b.textContent);
+  it("has Stop while it works, by keyboard too", async () => {
+    const { p, user } = show(run());
+    expect(names()).toEqual(["Stop"]);
+    await user.tab();
+    await user.keyboard("{Enter}");
+    expect(p.act).toHaveBeenCalledWith({ op: "pauseRun" });
+  });
+  it("leads to the orchestrator once it is over", async () => {
+    const { p, user } = show(run({ ready: true }));
+    expect(names()).toEqual(["End team…", "Open chat"]);
+    await user.click(screen.getByRole("button", { name: "Open chat" }));
+    expect(p.onOpenChats).toHaveBeenCalledWith(["lead"]);
+  });
+  it("resumes with what is left, or with more on the same press", async () => {
+    const one = show(paused("person", { finishing: ["a"] }));
+    expect(names()).toEqual(["Open chat", "End team…", "Resume team"]);
+    await one.user.click(screen.getByRole("button", { name: "Resume team" }));
+    expect(one.p.act).toHaveBeenCalledWith({ op: "resumeRun" });
+    one.unmount();
+    const two = show(paused("used", { spent: true, used: { extra: 0, wakes: 20, ms: 0 } }));
+    await two.user.click(screen.getByRole("button", { name: "Add and resume" }));
+    expect(two.p.act).toHaveBeenCalledWith({ op: "resumeRun", more: { wakes: 10, hours: 2 } });
+  });
+  it("can only end when nothing more can be added", () => {
+    show(paused("used", { spent: true, limits: { extra: 0, wakes: 40, hours: 12, rounds: 1 }, used: { extra: 0, wakes: 40, ms: 0 } }));
+    expect(names()).toEqual(["End team…"]);
+    expect(screen.getByText(/all that one team can have/)).toBeTruthy();
+  });
+  it("asks for a version that changed meanwhile before it resumes", async () => {
+    const { p, user } = show(paused("quit"), { ...OK, Claude: { version: "2.1.360", state: "trial" } });
+    const tick = await screen.findByRole("checkbox", { name: "Use Claude Code 2.1.360 in this team" });
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Resume team" }).disabled).toBe(true);
+    await user.click(tick);
+    await user.click(screen.getByRole("checkbox", { name: "Also newer versions of Claude Code during this team" }));
+    await user.click(screen.getByRole("button", { name: "Resume team" }));
+    expect(p.act).toHaveBeenCalledWith({ op: "resumeRun", trials: { Claude: { version: "2.1.360", newer: true } } });
+  });
+  it("doesn't ask again for what the team already allows", async () => {
+    show(paused("quit", { trials: { Claude: { version: "2.1.359", newer: true } } }), { ...OK, Claude: { version: "2.1.360", state: "trial" } });
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Resume team" }).disabled).toBe(false));
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+});
+
+describe("what waits for the person", () => {
+  it.each((Object.keys(SLOT_WAITS) as SlotWhy[]).map((why) => [why] as const))("names a held place once, or leaves it to Plyloft: %s", (why) => {
+    const rows = runNeeds(held(why));
+    if (why === "settingUp" || (why as string) === "busy") return expect(rows).toEqual([]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].what).toContain(SLOT_WAITS[why]);
+    const labels = rows[0].press.map((x) => x.label);
+    if (["trust", "signIn", "permission", "question"].includes(why)) expect(labels).toEqual(["Open chat"]);
+    if (["disk", "noCopy", "setupFailed", "failed"].includes(why)) expect(labels).toEqual(["Try again", "Go without it"]);
+  });
+  it("never goes on without the orchestrator, and offers a lost chat again", () => {
+    expect(runNeeds(run({ slots: [slot("lead", { part: "lead", state: "held", why: "failed", chat: null })] }))[0].press.map((x) => x.do)).toEqual(["again"]);
+    const gone = (why: SlotWhy) => runNeeds(run({ slots: [slot("a", { state: "gone", why, chat: null })] }));
+    expect(gone("ended")[0].press[0].label).toBe("Open again");
+    expect(gone("closed")).toEqual([]);
+    expect(gone("skipped")).toEqual([]);
+  });
+  it("says what is left at the end with its reason", () => {
+    const rows = runNeeds(run({ ready: true, after: [after({ review: "changes", round: 2 }), after({ task: "t2", checks: "notRun", notRun: ["/ppvp"] })],
+      look: [{ what: "findings", task: "t1", slot: "a" }, { what: "checksNotRun", task: "t2", slot: "a" }] }));
+    expect(rows.map((r) => r.what)).toEqual(["The review still has findings after 2 fix rounds", "Checks not run: /ppvp"]);
+  });
+  it("is one Inbox row for each thing, with no goal and none where the terminal has its own", () => {
+    const peers = new Map([["lead", { tileId: "t", label: "Lead", provider: "Claude" }]]);
+    const rows = (r: TeamRun) => connectRows("w", [], peers, 5, new Set(), [], [], undefined, r).map((x) => x.connect.label);
+    expect(rows(run())).toEqual([]);
+    expect(rows(held("trust"))).toEqual([]);
+    expect(rows(held("disk"))).toEqual(["Not enough disk space for another copy"]);
+    expect(rows(run({ ready: true }))).toEqual(["Team ready for you"]);
+    expect(rows(run({ ready: true, look: [{ what: "blocked", task: "t1", slot: "a" }] }))).toEqual(["Team finished, with 1 thing to look at"]);
+    expect(rows(paused("person"))).toEqual([]);
+    expect(rows(paused("usageLimit"))).toEqual(["Team paused: a chat reached its usage limit"]);
+    expect(JSON.stringify(connectRows("w", [], peers, 5, new Set(), [], [], undefined, run({ ready: true })))).not.toContain("search box");
+    expect(runNews(paused("quit"))).toBeNull();
+  });
+});
+
+describe("the Team tab of a run", () => {
+  const peer = (id: string, extra: Partial<Peer> = {}): Peer => ({ id, pty: `pty-${id}`, provider: "Claude", account: null, cwd: "/p", ready: true, capable: true, paused: false, ...extra });
+  const node = (id: string, name: string): GraphNode => ({ id, name, provider: "Claude", account: "", status: "", detail: "", paused: false, ready: true, chat: "working" });
+  const task = (id: string, status: Item["status"]): Item => ({ id, from: "lead", to: ["a"], text: `Do ${id}`, revision: "", kind: "task", status, reviews: [], received: ["a"], created: 1, delegated: false });
+  const show = async (r: TeamRun | null, items: Item[] = [], extra: Partial<ConnectState> = {}) => {
+    const state: ConnectState = {
+      enabled: true, paused: false, version: 1, nodes: r ? [peer("lead", { orchestrator: true }), peer("a")] : [peer("a")], items, run: r,
+      edges: r ? [{ id: "e", from: "lead", to: "a", both: true, topic: "Team", paused: false, delegate: null, tasksTo: "a" }] : [], ...extra,
+    };
+    const p = { act: vi.fn(async () => true), runAct: vi.fn(async () => null), onStartTeam: vi.fn(), onSlot: vi.fn(), onOpenCopies: vi.fn(), onFocus: vi.fn() };
+    const ui = renderUi(<ConnectPanel ws="w" shown state={state} nodes={[node("lead", "Lead"), node("a", "Search")]} selected={null} selectedEdge={null} draft={null}
+      busy onSelect={vi.fn()} onEdge={vi.fn()} onDraft={vi.fn()} {...p} />, {
+      fixtures: { connect_team_facts: { chats: {}, tasks: {} }, copy_list: [copy()], checks_consent_view: consentView({ needsOk: true }) },
+    });
+    await ui.user.click(screen.getByRole("button", { name: /^Team/ }));
+    return { p, ...ui };
+  };
+  it("starts from its empty tab", async () => {
+    const { p, user } = await show(null);
+    await user.click(screen.getByRole("button", { name: "Start a team…" }));
+    expect(p.onStartTeam).toHaveBeenCalled();
+  });
+  it("says beside the task what Plyloft does with it, and asks for no message by hand", async () => {
+    const a = after({ stage: "fixing", round: 1 });
+    await show(run({ after: [a] }), [task("t1", "accepted")]);
+    expect(screen.getByText(`Plyloft · ${afterWords(a, 2)}`)).toBeTruthy();
+    expect(screen.queryByText("Wake stopped chats")).toBeNull();
+    expect(screen.queryByText(/Start or restart the chats/)).toBeNull();
+    expect(screen.getByText("Codex, reviewer")).toBeTruthy();
+  });
+  it("doesn't ask to read each report of the run", async () => {
+    await show(run({ after: [after()] }), [task("t1", "completed")]);
+    expect(screen.getByText("Nothing waits for you in this team.")).toBeTruthy();
+  });
+  it("asks before it runs checks a task changed, also while something else runs", async () => {
+    const { p, user } = await show(run({ after: [after({ stage: "asksChecks" })] }), [task("t1", "completed")]);
+    expect(screen.getByText(/Look at the change in its copy first/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Don’t run: Search" }));
+    expect(p.runAct).toHaveBeenCalledWith({ op: "checksOk", task: "t1", ok: false });
+  });
+  it("tries a place again from the right step, or goes without it", async () => {
+    const { p, user } = await show(run({ slots: [slot("lead", { part: "lead" }), slot("a", { state: "held", why: "noAnswer" }), slot("b", { state: "held", why: "disk", chat: null, pty: null })] }));
+    await user.click(screen.getByRole("button", { name: "Try again: Search" }));
+    expect(p.runAct).toHaveBeenLastCalledWith({ op: "slotState", slot: "a", state: "toMessage" });
+    await user.click(screen.getByRole("button", { name: "Try again: Claude 2" }));
+    expect(p.runAct).toHaveBeenLastCalledWith({ op: "slotState", slot: "b", state: "toOpen" });
+    await user.click(screen.getByRole("button", { name: "Go without it: Claude 2" }));
+    expect(p.runAct).toHaveBeenLastCalledWith({ op: "slotState", slot: "b", state: "gone", why: "skipped" });
+  });
+  it("lists each copy with its branch, files, checks and where to act", async () => {
+    const { p, user } = await show(run({ slots: [slot("lead", { part: "lead" }), slot("a", { copyId: "c1" })], after: [after()] }));
+    const where = within(screen.getByRole("region", { name: "Where the work is" }));
+    expect(await where.findByText("Branch plyloft/copy-search")).toBeTruthy();
+    expect(where.getByText("2 files changed: a.ts, b.ts")).toBeTruthy();
+    expect(where.getByText("Checks passed · Review approved")).toBeTruthy();
+    expect(where.getByRole("button", { name: "Open a pull request: Search box" })).toBeTruthy();
+    await user.click(where.getByRole("button", { name: "Open Copies" }));
+    expect(p.onOpenCopies).toHaveBeenCalled();
+  });
+  it("shows the worst of a copy's tasks, never the best", () => {
+    expect(checkedWords([after(), after({ checks: "failed", review: "changes" })])).toBe("Checks failed · Review found something to fix");
+    expect(checkedWords([after({ checks: null, review: null })])).toBe("Checks not run · Not reviewed");
+    expect(checkedWords([after(), after({ stage: "checking" })])).toBe("A task there isn’t over yet");
+    expect(checkedWords([])).toBe("No finished task there");
+  });
+});
+
+describe("the sheet", () => {
+  const show = (extra: Record<string, unknown> = {}, onStart = vi.fn(async (_: unknown): Promise<string | null> => null)) => {
+    const onClose = vi.fn();
+    return { onStart, onClose, ...renderUi(<RunSheet ws="w" onStart={onStart} onClose={onClose} />, {
+      fixtures: { connect_run_tools: OK, copy_start_point: { target: "main", fromGitHub: true }, checks_consent_view: consentView(), areas_view: null, ...extra },
+    }) };
+  };
+  /** The sheet puts the caret there by itself, a moment after it opens. */
+  const typing = () => waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("What should the team do?")));
+  const start = () => screen.getByRole<HTMLButtonElement>("button", { name: "Start team" });
+  it("starts from the goal alone, typed with the keyboard, and says all it allows", async () => {
+    const r = show();
+    r.tauri.allowUnhandled();
+    await screen.findByText(/Each copy starts from main/);
+    expect(start().disabled).toBe(true);
+    expect(screen.getByText("Write what the team should do.")).toBeTruthy();
+    await typing();
+    await r.user.keyboard("  Add a search box  ");
+    for (const words of [/don’t see each other’s work until you merge it/, /without asking you again/, /OpenAI receives them/, /Nothing is merged, pushed or published/, /still ask you for permissions, folder trust and sign-ins/])
+      expect(screen.getByText(words)).toBeTruthy();
+    expect(screen.getByText(/Opening the chats uses 4 wakes/).textContent).toContain("A task uses 2 wakes with its review, up to 6 with fixes.");
+    await r.user.click(start());
+    expect(r.onStart).toHaveBeenCalledWith({
+      goal: "Add a search box", lead: "Claude", workers: { claude: 2, codex: 0 }, reviewer: "Codex", place: "copies",
+      limits: { extra: 2, wakes: 20, hours: 4, rounds: 2 }, checks: true,
+    });
+    expect(r.onClose).toHaveBeenCalled();
+  });
+  it("keeps what was written when it is closed or refused", async () => {
+    const r = show({}, vi.fn(async () => "Connect changed."));
+    r.tauri.allowUnhandled();
+    await typing();
+    await r.user.keyboard("Tidy up");
+    await r.user.click(start());
+    expect((await screen.findByRole("alert")).textContent).toBe("Connect changed.");
+    expect(r.onClose).not.toHaveBeenCalled();
+    r.unmount();
+    show().tauri.allowUnhandled();
+    expect(screen.getByLabelText<HTMLTextAreaElement>("What should the team do?").value).toBe("Tidy up");
+  });
+  it("allows an unproved version only with its tick, newer ones only with another", async () => {
+    const r = show({ connect_run_tools: { ...OK, Codex: { version: "0.181.0", state: "trial" } } });
+    r.tauri.allowUnhandled();
+    await typing();
+    await r.user.keyboard("Go");
+    const tick = await screen.findByRole("checkbox", { name: "Use Codex 0.181.0 in this team" });
+    expect(start().disabled).toBe(true);
+    await r.user.click(tick);
+    await r.user.click(start());
+    expect(r.onStart).toHaveBeenCalledWith(expect.objectContaining({ trials: { Codex: { version: "0.181.0", newer: false } } }));
+  });
+  it("works with one of the two AIs", async () => {
+    const r = show({ connect_run_tools: { ...OK, Claude: { version: null, state: "missing" } } });
+    r.tauri.allowUnhandled();
+    await typing();
+    await r.user.keyboard("Go");
+    await waitFor(() => expect(start().disabled).toBe(false));
+    await r.user.click(start());
+    expect(r.onStart).toHaveBeenCalledWith(expect.objectContaining({ lead: "Codex", reviewer: "Codex", workers: { claude: 0, codex: 2 } }));
+  });
+  it("offers a way on where no copy can be made", async () => {
+    const r = show({ copy_start_point: { target: "", fromGitHub: false } });
+    r.tauri.allowUnhandled();
+    await typing();
+    await r.user.keyboard("Go");
+    expect(await screen.findByRole("button", { name: "Set up the project" })).toBeTruthy();
+    expect(start().disabled).toBe(true);
+    await r.user.click(screen.getByRole("button", { name: "The project folder" }));
+    expect(screen.getByText(/can overwrite each other’s work and yours/)).toBeTruthy();
+    await r.user.click(start());
+    expect(r.onStart).toHaveBeenCalledWith(expect.objectContaining({ place: "project", reviewer: null, checks: false }));
+  });
+  it("lets the person read and allow the checks here", async () => {
+    let allowed = false;
+    const r = show({ checks_consent_view: () => consentView({ needsOk: !allowed }), connect_run_checks_allow: () => { allowed = true; return null; } });
+    r.tauri.allowUnhandled();
+    await r.user.click(await screen.findByRole("button", { name: "Allow these checks" }));
+    expect(r.tauri.callsOf("connect_run_checks_allow")[0].args).toEqual({ workspaceId: "w", hash: "h1" });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Allow these checks" })).toBeNull());
+  });
+});
+
+describe("after a restart, and at the end", () => {
+  it("says what one press does, and that nothing began", async () => {
+    const act = vi.fn(async () => true), later = vi.fn();
+    const { user } = renderUi(<RunAfterRestart run={paused("quit", { goal: `${"x".repeat(200)}\nmore` })} tasks={3} act={act} onLater={later} />, { fixtures: { connect_run_tools: OK } });
+    expect(screen.getByText(/3 tasks are open\./).textContent).toContain("x…”");
+    expect(screen.getByText(/types Plyloft’s message in each: 4 wakes\./)).toBeTruthy();
+    expect(act).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Not now" }));
+    expect(later).toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Resume team" }));
+    expect(act).toHaveBeenCalledWith({ op: "resumeRun" });
+  });
+  it("shows where the work is before the team ends, with the focus on keeping it", async () => {
+    const act = vi.fn(async () => true), close = vi.fn();
+    const { user } = renderUi(<EndTeamSheet ws="w" run={run({ slots: [slot("a", { copyId: "c1" })] })} open={2} act={act} onClose={close} onOpenCopies={vi.fn()} />, { fixtures: { copy_list: [copy()] } });
+    expect(screen.getByText(/2 open tasks are cancelled\./)).toBeTruthy();
+    expect(await screen.findByText("Branch plyloft/copy-search")).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Keep team" })));
+    await user.click(screen.getByRole("button", { name: "End team" }));
+    expect(act).toHaveBeenCalledWith({ op: "endRun" });
+    expect(close).toHaveBeenCalled();
+  });
+});

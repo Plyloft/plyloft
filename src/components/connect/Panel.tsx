@@ -6,6 +6,8 @@ import { reported, unreadReports, useConnectReports } from "../../store/connectR
 import { listeningWords, type TeamListening } from "../../lib/connectListening";
 import type { NotStarted } from "./Listening";
 import type { WakeHeld } from "./Waking";
+import type { TeamActions } from "./Team";
+import { runNeeds } from "../../lib/connectRunView";
 import { NextStep, type ReviewStart } from "./NextStep";
 import { RuleEditor, WorkDetails, describeRule, validRules } from "./Prerequisites";
 import { Icon } from "../ux/Icon";
@@ -46,7 +48,7 @@ type Props = {
   listening?: TeamListening;
   onListen?: () => Promise<NotStarted>;
   wakeHeld?: WakeHeld[];
-};
+} & TeamActions;
 
 function name(nodes: GraphNode[], id: string) {
   const node = nodes.find(n => n.id === id);
@@ -952,13 +954,15 @@ function ItemCard({
         </span>
         {pending && <span className="ux-connect-age" data-long={activity?.long || undefined} title="Time since exchange was posted">{requestAge(item.created, now)} old</span>}
         <span>
-          {item.origin === "member" ? "Posted by you · " : item.origin === "agent" ? "Agent · " : ""}
+          {(item.origin as string) === "plyloft" ? "Plyloft, for your team · " : item.origin === "member" ? "Posted by you · " : item.origin === "agent" ? "Agent · " : ""}
           {ask ? "Review request" : task ? "Task" : item.report ? "Task report" : "Message"}
         </span>
       </div>
       <strong className="ux-connect-pair-title">
-        <span title={name(nodes, item.from)}>{name(nodes, item.from)}</span>
-        <Icon name="opens" size="sm" label="To" />
+        {(item.origin as string) !== "plyloft" && <>
+          <span title={name(nodes, item.from)}>{name(nodes, item.from)}</span>
+          <Icon name="opens" size="sm" label="To" />
+        </>}
         <span title={item.to.map((id) => name(nodes, id)).join(", ")}>{item.to.map((id) => name(nodes, id)).join(", ")}</span>
       </strong>
       {item.topic && item.topic !== item.text && (
@@ -1222,12 +1226,14 @@ export function ConnectPanel(props: Props) {
     setDecision(null);
     setView("team");
   }
-  const hasTeam = teamShown(state);
+  const hasTeam = teamShown(state) || (state.enabled && (!!state.run || (!state.paused && !!props.onStartTeam)));
   if (view === "team" && !hasTeam) setView("links");
   const unread = useConnectReports((s) => unreadReports(state.items, state.nodes, s.seen).length);
   const quiet = props.listening ? listeningWords(props.listening) : "";
   const proposed = openProposals(state).length;
+  const forRun = state.run ? runNeeds(state.run).length : 0;
   const teamWaits = [
+    forRun && `${forRun} for you`,
     proposed && `${proposed} ${proposed === 1 ? "proposal" : "proposals"}`,
     unread && `${unread} ${unread === 1 ? "report" : "reports"}`,
     quiet,
@@ -1324,7 +1330,7 @@ export function ConnectPanel(props: Props) {
         </CBtn>
         {hasTeam && (
           <CBtn active={view === "team"} aria-pressed={view === "team"} onClick={() => setView("team")}>
-            Team {teamWaits.length > 0 && <span data-pending aria-label={teamWaits.join(", ")}>{unread + proposed + (quiet ? 1 : 0)}</span>}
+            Team {teamWaits.length > 0 && <span data-pending aria-label={teamWaits.join(", ")}>{forRun + unread + proposed + (quiet ? 1 : 0)}</span>}
           </CBtn>
         )}
       </div>
@@ -1334,14 +1340,15 @@ export function ConnectPanel(props: Props) {
         <>
           {state.paused && (
             <p className="ux-connect-panel-alert">
-              Workspace paused. Outstanding exchanges were cancelled and delegations revoked. Running terminal
-              work continues.
+              {state.run ? "All links are paused. Your team keeps its tasks: Resume team goes on with them."
+                : "Workspace paused. Outstanding exchanges were cancelled and delegations revoked. Running terminal work continues."}
             </p>
           )}
           {view === "team" ? (
             <TeamView ws={props.ws} shown={props.shown} state={state} nodes={nodes} now={props.now ?? Date.now()}
               onFocus={props.onFocus} onOpen={openExchange} onReview={props.onReview} listening={props.listening} onListen={props.onListen}
-              act={props.act} busy={props.busy} wakeHeld={props.wakeHeld} />
+              act={props.act} busy={props.busy} wakeHeld={props.wakeHeld} runAct={props.runAct}
+              onStartTeam={props.onStartTeam} onSlot={props.onSlot} onOpenCopies={props.onOpenCopies} />
           ) : view === "links" ? (
             <>
               {nodes.length < 2 && (

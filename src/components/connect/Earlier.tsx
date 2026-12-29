@@ -1,4 +1,5 @@
 import type { ConnectAction, ConnectState, KeptTask } from "../../lib/connectIpc";
+import { afterOf } from "../../lib/connectRunView";
 import { offeredNames, openProposals, proposer, proposes } from "../../lib/connectTeam";
 import { confirmSheet } from "../../store/confirmStore";
 import { CBtn } from "../ux";
@@ -28,7 +29,7 @@ export function ForgetWork({ onForget, busy }: { onForget: () => Promise<unknown
     <CBtn size="sm" tone="quiet" disabled={busy} onClick={async () => {
       if (await confirmSheet({
         title: "Forget the tasks, reports and proposed cards of last time?",
-        body: "Their texts are deleted from this computer. If Plyloft kept a copy of a damaged file, that copy is deleted too, and it may hold other projects’ texts. Your links and the cards on the Board stay.",
+        body: "Their texts are deleted from this computer, with the goal of a paused team, which can’t be resumed then. If Plyloft kept a copy of a damaged file, that copy is deleted too, and it may hold other projects’ texts. Your links and the cards on the Board stay.",
         confirmLabel: "Forget them",
         destructive: true,
       })) await onForget();
@@ -39,7 +40,8 @@ export function ForgetWork({ onForget, busy }: { onForget: () => Promise<unknown
 /** What is left of the last time Plyloft ran: tasks to resume or read, and
  *  proposals whose chat isn't here. Nothing in it moves without a press. */
 export function Earlier({ state, nodes, act, busy, onReview }: Props & { onReview: (id: string) => void }) {
-  const tasks = state.before ?? [];
+  // A paused team takes its own up again: one press, not one for each.
+  const tasks = (state.before ?? []).filter((t) => !(state.run?.state === "paused" && t.state === "toResume" && afterOf(state.run, t.id)));
   const proposals = openProposals(state).filter((p) => p.who);
   if (!tasks.length && !proposals.length) return null;
   const listed = state.team ? offeredNames(state.team, nodes) : [];
