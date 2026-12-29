@@ -285,7 +285,8 @@ impl Saved {
 impl Hub {
     pub(crate) fn open_teams(&self, config_dir: &Path) {
         self.1.open(config_dir.join(FILE));
-        self.4.open(config_dir.join(work::FILE), &self.0);
+        self.5.open(config_dir.join(run::store::FILE));
+        self.4.open(config_dir.join(work::FILE), &self.0, &self.5);
     }
     pub(crate) fn forget_workspace(&self, ws: &str) {
         let mut store = self.1 .0.lock();
@@ -293,6 +294,7 @@ impl Hub {
         store.put(ws, None);
         drop(store);
         self.1.retry();
+        self.5.forget(ws);
         self.4.forget(ws);
     }
     /// The store lock is held from the picture to the write, so an older
@@ -314,6 +316,26 @@ impl Hub {
 }
 
 impl Action {
+    /// The person's own consent, taken back or given: it doesn't need Connect
+    /// on, and says whole what it changes.
+    pub(super) fn of_run(&self) -> bool {
+        matches!(
+            self,
+            Action::StartRun { .. }
+                | Action::ClaimSlot { .. }
+                | Action::JoinRun { .. }
+                | Action::SlotState { .. }
+                | Action::ChecksOk { .. }
+                | Action::PauseRun
+                | Action::ResumeRun { .. }
+                | Action::EndRun
+                | Action::StartCards { .. }
+                | Action::CardStep { .. }
+                | Action::PauseCards { .. }
+                | Action::ResumeCards { .. }
+                | Action::EndCards
+        )
+    }
     /// A cancelled task is this choice's doing.
     pub(super) fn ends_tasks(&self) -> bool {
         matches!(
@@ -474,7 +496,16 @@ impl Room {
     /// links in use go, also those kept since a CLI ended. The offer stays:
     /// reopening a chat with Connect can need its tile closed first.
     pub(super) fn forget_chat(&mut self, pty: &str) -> bool {
+        self.forget_as(pty, "closed")
+    }
+    /// It went on to another conversation.
+    pub(super) fn leave_chat(&mut self, pty: &str) -> bool {
+        self.forget_as(pty, "left")
+    }
+    fn forget_as(&mut self, pty: &str, why: &str) -> bool {
         let live = self.nodes.iter().find(|p| p.pty == pty).map(|p| p.id.clone());
+        let slot = self.slot_at(pty);
+        let leads = live.as_ref().is_some_and(|key| self.run_led_by(key).is_some());
         let ids = match &live {
             Some(key) => self.conversations(key),
             None => match self.ended.remove(pty) {
@@ -483,9 +514,16 @@ impl Room {
             },
         };
         if let Some(key) = live {
+            // The team waits for its orchestrator: Resume opens it again.
+            if leads {
+                self.hold_work(&key);
+            }
             self.remove(&key);
         }
-        self.forget_held(&ids);
+        self.slot_closed(slot, why);
+        if !leads {
+            self.forget_held(&ids);
+        }
         if let Some(team) = &mut self.saved {
             team.links
                 .retain(|l| !(l.held && (ids.contains(&l.from) || ids.contains(&l.to))));

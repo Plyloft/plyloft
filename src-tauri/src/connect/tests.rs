@@ -121,7 +121,7 @@ fn a_link_never_implies_a_reverse_or_cross_workspace_route() {
         .items
         .is_empty());
     assert!(hub
-        .apply("one", Action::Enable { enabled: false }, Some(0))
+        .apply("one", Action::Enable { enabled: true }, Some(0))
         .is_err());
     hub.end("pty-d");
     assert!(hub
@@ -1008,19 +1008,21 @@ fn trial_only_covers_new_canonical_patches() {
     assert!(trial_candidate("Claude", "2.1.355"));
     assert!(trial_candidate("Codex", "0.179.1"));
     assert!(!can_try("Claude", "2.1.353", false));
-    for s in ["2.1.352", "2.1.0999", "2.1.+355", "2.1.355-rc", "2.1.355+1", "2.2.0", "2.1.355\n"] {
+    for s in ["2.1.352", "2.1.0999", "2.1.+355", "2.1.355-rc", "2.1.355+1", "3.0.0", "2.1", "2.1.355.1", "2.1.355\n"] {
         assert!(!trial_candidate("Claude", s));
     }
     // On Windows nothing is inherited: what a Mac measured is tried there too.
-    for (provider, version) in [("Claude", "2.1.353"), ("Claude", "2.1.358"), ("Codex", "0.178.0"), ("Codex", "0.179.0"), ("Codex", "0.180.0"), ("Codex", "0.180.1")] {
+    for (provider, version) in [("Claude", "2.1.353"), ("Claude", "2.1.358"), ("Codex", "0.178.0"), ("Codex", "0.179.0"), ("Codex", "0.180.0"), ("Codex", "0.180.1"), ("Claude", "2.2.0"), ("Codex", "0.181.0")] {
         assert!(can_try(provider, version, true), "{provider} {version}");
     }
-    for (provider, version) in [("Claude", "2.1.352"), ("Claude", "2.2.0"), ("Codex", "0.178.1"), ("Codex", "0.181.0"), ("Codex", "0.180.0-rc")] {
+    for (provider, version) in [("Claude", "2.1.352"), ("Claude", "3.0.0"), ("Codex", "0.177.9"), ("Codex", "1.0.0"), ("Codex", "0.180.0-rc")] {
         assert!(!can_try(provider, version, true), "{provider} {version}");
     }
     assert!(trial_candidate("Codex", "0.180.1"));
     assert!(!can_try("Codex", "0.180.0", false));
-    assert!(!trial_candidate("Codex", "0.181.0"));
+    // A later one is tried, never taken for measured.
+    assert!(trial_candidate("Codex", "0.181.0") && trial_candidate("Claude", "2.2.0"));
+    assert!(!transport::compatible("Codex", Some("0.181.0")) && !transport::compatible("Claude", Some("2.2.0")));
     assert!(!trial_candidate("Other", "0.179.1"));
 }
 

@@ -625,7 +625,7 @@ pub fn view(store: &ProjectConfigStore, workspace_id: &str) -> ConsentView {
     }
 }
 
-fn emit_changed<R: tauri::Runtime>(app: &tauri::AppHandle<R>, workspace_id: &str) {
+pub(crate) fn emit_changed<R: tauri::Runtime>(app: &tauri::AppHandle<R>, workspace_id: &str) {
     use tauri::Emitter;
     let _ = app.emit(CHANGED_EVENT, workspace_id);
 }

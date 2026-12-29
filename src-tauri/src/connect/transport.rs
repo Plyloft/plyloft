@@ -235,6 +235,9 @@ impl Room {
         if leads {
             result["identity"]["orchestrator"] = json!(true);
         }
+        if let Some(team) = self.run_for_agent(me) {
+            result["team"] = team;
+        }
         if let Some(window) = self.standby.get(me) {
             result["standby"] = json!({"ticket":window.ticket,"remaining":window.remaining,
                 "until":window.until,"sources":window.sources});
@@ -470,6 +473,8 @@ impl Binding {
                             stopped = remaining.is_none();
                         }
                     }
+                    let (after, review) = room.run_beside(id);
+                    let mut handed = false;
                     // A task also needs the person's mark and tick at this
                     // very moment, not only when it was queued.
                     let routed = room
@@ -477,6 +482,9 @@ impl Binding {
                         .iter()
                         .find(|x| &x.id == id)
                         .is_none_or(|x| x.kind != "task" || room.takes_tasks(&x.from, &self.key));
+                    // The person paused the team, or Plyloft looks at another
+                    // task of this chat: it stays where it is.
+                    let kept_back = room.items.iter().find(|x| &x.id == id).is_some_and(|x| !room.run_hands(x, &self.key));
                     if let Some(item) = room.items.iter_mut().find(|x| &x.id == id) {
                         // A manual opinion can arrive during validation. Retire
                         // this pickup only, preserving the other reviewers.
@@ -501,7 +509,7 @@ impl Binding {
                                     json!({"ok":true,"text":item.advisory_result(&room.nodes)});
                             }
                             item.held = false;
-                        } else if stopped || superseded {
+                        } else if stopped || superseded || kept_back {
                             item.claimed.remove(&self.key);
                         } else {
                             delivered = allowed
@@ -511,6 +519,7 @@ impl Binding {
                                 && !item.reviews.iter().any(|r| r.by == self.key);
                         }
                         if delivered && receiving.is_some() {
+                            handed = item.kind == "task";
                             let topic = room
                                 .edges
                                 .iter()
@@ -530,8 +539,14 @@ impl Binding {
                                     body["factsScope"] = json!(super::facts::NOTE);
                                 }
                             }
+                            if let Some(after) = &after {
+                                body["plyloftAfter"] = after.clone();
+                            }
+                            if review {
+                                body["review"] = json!("Plyloft asks for this review. Only read. Report completed with verdict approve or changes.");
+                            }
                             if item.kind == "task" {
-                                item.start = start;
+                                item.start = start.clone();
                                 body["sender"]["orchestrator"] = json!(true);
                                 if item.resumed {
                                     body["resumed"] = json!("The user resumed this task after Plyloft restarted. You may have begun it already: check what is there before doing anything twice.");
@@ -543,14 +558,22 @@ impl Binding {
                         if !delivered
                             && !stopped
                             && !superseded
+                            && !kept_back
                             && matches!(item.status, "sent" | "waiting" | "manual" | "approved")
                         {
                             item.close("cancelled");
                         }
+                        if handed {
+                            room.run_handed(id, start.as_deref());
+                        }
                         room.changed();
                     }
                     if !delivered {
-                        response = json!({"ok":false,"text":"Exchange changed or unverified. Stop and check Connect."});
+                        let rest = room.run_rest(&self.key, super::run::WAIT).filter(|_| kept_back);
+                        response = rest.map_or_else(
+                            || json!({"ok":false,"text":"Exchange changed or unverified. Stop and check Connect."}),
+                            |text| json!({"ok":true,"text":text}),
+                        );
                     }
                 }
                 if response.to_string().len() > MAX_REPLY && !delivered {
@@ -564,6 +587,7 @@ impl Binding {
             let ack = sent.and_then(|_| confirmed(&stream, &mut reader));
             if delivered {
                 if let Some(room) = self.hub.0.lock().get_mut(&self.ws) {
+                    let mut read = None;
                     if let Some(x) = room.items.iter_mut().find(|x| Some(&x.id) == key) {
                         if ack.is_err() {
                             x.reportable = false;
@@ -576,12 +600,16 @@ impl Binding {
                                 Room::task_received(x);
                             } else if x.status == "sent" && x.received.len() == x.to.len() {
                                 x.close("read");
+                                read = Some(x.id.clone());
                             }
                         }
                         if ack.is_ok() && x.status == "approved" {
                             if let Some(request) = pending.as_deref() {
                                 room.acknowledge_decision(request);
                             }
+                        }
+                        if let Some(note) = read {
+                            room.run_read(&note);
                         }
                         room.changed();
                     }
@@ -782,6 +810,9 @@ impl Binding {
                     }
                     "send" | "ask" => {
                         let ask = call.tool == "ask";
+                        if ask && pending.is_none() && room.run_member(me).is_some() {
+                            return Err(super::run::NO_ASK.into());
+                        }
                         if pending.is_none() {
                             let topic =
                                 call.args.get("topic").map(|_| field("topic")).transpose()?;
@@ -837,6 +868,9 @@ impl Binding {
                             return Ok(String::new()); // materialized under lock at handoff
                         }
                     }
+                    "standby" if room.run_member(me).is_some() => {
+                        return Ok(room.run_rest(me, super::run::WAIT).unwrap_or_default());
+                    }
                     "receive" | "pickup" | "standby" => {
                         let ticket = if call.tool == "standby" {
                             Some(field("ticket")?)
@@ -852,7 +886,7 @@ impl Binding {
                         } else {
                             None
                         };
-                        if let Some(item) = room.items.iter_mut().rev().find(|x| {
+                        let found = room.items.iter().rposition(|x| {
                             if sources.as_ref().is_some_and(|ids| !ids.contains(&x.from)) {
                                 return false;
                             }
@@ -865,7 +899,9 @@ impl Binding {
                                 && x.to.contains(me)
                                 && !x.received.contains(me)
                                 && !x.reviews.iter().any(|r| r.by == *me)
-                        }) {
+                                && room.run_hands(x, me)
+                        });
+                        if let Some(item) = found.map(|i| &mut room.items[i]) {
                             item.claimed.insert(me.clone());
                             *receiving = Some(item.id.clone());
                             return Ok(String::new()); // materialized under lock at handoff
@@ -876,7 +912,10 @@ impl Binding {
                         if listening.is_none() {
                             let left = super::listening::WAIT.saturating_sub(began.elapsed()).as_millis() as i64;
                             let window = ticket.as_ref().and_then(|_| room.standby.get(me)).map_or(i64::MAX, |s| s.until);
-                            room.wait_began(me, (now() + left).min(window));
+                            // A chat of a run doesn't listen: Plyloft wakes it.
+                            if room.run_member(me).is_none() {
+                                room.wait_began(me, (now() + left).min(window));
+                            }
                             if ticket.is_some() {
                                 room.standby.get_mut(me).expect("checked above").waiting = true;
                             } else {
@@ -895,13 +934,14 @@ impl Binding {
                             .collect::<Vec<_>>();
                         return Ok(json!({"tasks":tasks,"scope":"Queued, not collected yet. Follow them with tasks, or use receive for their reports."}).to_string());
                     }
+                    "open_chats" => return Ok(room.open_chats(me, &call.args["chats"])?.to_string()),
                     "propose_cards" => return Ok(room.propose_cards(me, &call.args["cards"])?.to_string()),
                     "cards" => return Ok(room.cards_view(me, &live_cards)?.to_string()),
                     "tasks" => return Ok(room.tasks_view(me, &live)?.to_string()),
                     "report" => {
                         let key = field("request")?;
                         if room.items.iter().any(|x| x.kind == "task" && x.id == key) {
-                            room.report_task(me, &key, &field("stage")?, &field("text")?)?;
+                            room.report_task(me, &key, &field("stage")?, &field("text")?, call.args["verdict"].as_str())?;
                             if let Some(facts) = ended {
                                 room.keep_facts(&key, facts);
                             }
@@ -925,6 +965,11 @@ impl Binding {
                     _ => return Err("Unsupported tool.".into()),
                 }
                 previous = room.version;
+            }
+            if call.tool == "receive" && receiving.is_none() {
+                if let Some(rest) = rooms.get(&self.ws).and_then(|room| room.run_rest(me, began.elapsed())) {
+                    return Ok(rest);
+                }
             }
             drop(rooms);
             std::thread::sleep(Duration::from_millis(300));

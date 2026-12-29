@@ -144,7 +144,7 @@ fn task(hub: &Hub, to: &str) -> String {
     let item = room.items.iter_mut().find(|x| x.id == key).unwrap();
     item.start = start;
     Room::task_received(item);
-    room.report_task(to, &key, "accepted", "on it").unwrap();
+    room.report_task(to, &key, "accepted", "on it", None).unwrap();
     drop(rooms);
     key
 }
@@ -152,7 +152,7 @@ fn report(hub: &Hub, by: &str, key: &str) -> serde_json::Value {
     let facts = hub.task_end("w", by, key, "completed").unwrap();
     let mut rooms = hub.0.lock();
     let room = rooms.get_mut("w").unwrap();
-    room.report_task(by, key, "completed", "All done, tests pass").unwrap();
+    room.report_task(by, key, "completed", "All done, tests pass", None).unwrap();
     room.keep_facts(key, facts);
     room.tasks_view("a", &HashMap::new()).unwrap()["tasks"]
         .as_array()
