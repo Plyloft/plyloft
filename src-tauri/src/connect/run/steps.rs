@@ -297,7 +297,11 @@ impl Room {
             let Some(chat) = &slot.chat else { continue };
             match self.nodes.iter().find(|p| p.id == *chat) {
                 Some(p) if p.capable => {
-                    if !p.pending_resume && p.thread.is_some() {
+                    // One nobody wrote to has nothing in it, and no record to
+                    // open it from: its place would wait for good.
+                    if slot.state == SlotState::ToMessage && !slot.told {
+                        slot.conversation = None;
+                    } else if !p.pending_resume && p.thread.is_some() {
                         slot.conversation.clone_from(&p.thread);
                     }
                     // It answered, so the message was there after all.

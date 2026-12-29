@@ -900,6 +900,38 @@ fn a_chat_nobody_can_see_opens_again_with_its_tasks() {
     assert!(view(&r).slots.iter().any(|s| s.slot == place.slot && s.state == SlotState::ToOpen));
 }
 
+/// The window was loaded again between a chat's start and its message.
+#[test]
+fn a_chat_that_was_never_written_to_opens_as_a_new_one_and_the_team_goes_on() {
+    let mut r = Room::default();
+    start(&mut r, |_| ());
+    while next(&r).is_some_and(|n| n.1 == "open") {
+        let key = next(&r).unwrap().0;
+        open(&mut r, &key);
+    }
+    let lead = slot(&r, Part::Lead);
+    assert_eq!((lead.state, lead.told), (SlotState::ToMessage, false));
+    act(&mut r, Action::BringBack { slot: lead.slot.clone() }).unwrap();
+    assert!(!r.forget_chat(lead.pty.as_deref().unwrap()));
+    r.expire(now());
+    assert!(run(&r).on, "nobody closed it");
+    // Its conversation has nothing in it, and no record to open it from.
+    let mut steps = vec![];
+    while let Some((key, what)) = next(&r) {
+        steps.push((key == lead.slot, what));
+        if matches!(what, "open" | "reopen") {
+            open(&mut r, &key);
+        } else {
+            message(&mut r, &key);
+            let chat = run(&r).slots.iter().find(|s| s.slot == key).unwrap().chat.clone().unwrap();
+            ready(&mut r, &chat);
+        }
+        assert!(steps.len() < 20);
+    }
+    assert!(steps.contains(&(true, "open")) && steps.last() == Some(&(true, "message")), "{steps:?}");
+    assert_eq!((run(&r).used.wakes, r.task_routes().len()), (3, 2));
+}
+
 /// It can't be linked before its first call, and it calls once it is told.
 #[test]
 fn a_resumed_orchestrator_is_told_before_its_links_and_finds_them_at_its_first_call() {
