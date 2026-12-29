@@ -26,8 +26,7 @@ import { reported, unreadReports, useConnectReports } from "../../store/connectR
 import { useTeamRun } from "../../store/teamRunStore";
 import { withHidden } from "../../lib/teamRun";
 import type { RunAction, RunConsent, RunSlot, TeamRun } from "../../lib/connectIpc";
-import { afterOf, runNeeds, runNews, runNewsShort, runReports } from "../../lib/connectRunView";
-import { taskOpen } from "../../lib/connectTeam";
+import { openTasks, runNeeds, runNews, runNewsShort, runReports } from "../../lib/connectRunView";
 import { EndTeamSheet, RunAfterRestart, RunStatus } from "./RunStatus";
 import { RunPage } from "./RunPage";
 import { RunHere, RunSheet } from "./RunSheet";
@@ -695,7 +694,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
       {sheet}
       {starting && <RunSheet ws={ws} onStart={onStart} onClose={() => setStarting(false)} />}
       {ending && <EndTeamSheet ws={ws} run={run?.id === ending.id ? run : ending} act={actRun}
-        open={state.items.filter((i) => taskOpen(i) && afterOf(run, i.id)).length || (state.before ?? []).filter((t) => t.state === "toResume" && afterOf(run, t.id)).length}
+        open={openTasks(run?.id === ending.id ? run : ending, state)}
         onClose={() => setEnding(null)} onOpenCopies={() => { setEnding(null); onOpenCopies(); }} />}
     </Fragment>
   );
@@ -798,7 +797,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
         {enabled && <LostProposals state={state} nameOf={lostName} act={act} busy={busy} />}
         <WorkTrouble state={state} act={act} busy={busy} />
         <CardRunRow ws={ws} state={state} act={act} busy={busy} />
-        {run?.why !== "quit" && <TeamRestore ws={ws} state={state} nodes={nodes} act={act} busy={busy} />}
+        {!run && <TeamRestore ws={ws} state={state} nodes={nodes} act={act} busy={busy} />}
         {enabled && !state.paused && !teamFirst && <Earlier state={state} nodes={nodes} act={act} busy={busy} onReview={onReview} />}
         </div>
         {error && (
@@ -955,11 +954,13 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     focusTiles: focusing ? focusTiles : [],
     badges,
     selectTile,
+    /** Chats that Resume team opens again, while that is offered. */
+    toResume: again && !later && !visible ? again.slots.filter((s) => s.why !== "closed" && s.why !== "skipped").length : 0,
     // Chats reopened before Connect is on come back without its tools.
     teamLine: !visible && (state.trouble || state.runTrouble || (again && !later) || (!enabled && !later && keptLine)) ? (<>
       <WorkTrouble state={state} act={act} busy={busy} />
       {again && !later && <RunAfterRestart run={again} onLater={() => setLater(true)}
-        tasks={(state.before ?? []).filter((t) => t.state === "toResume").length}
+        tasks={openTasks(again, state)}
         act={async (action) => {
           const done = await actRun(action);
           if (!done) setMode("map");

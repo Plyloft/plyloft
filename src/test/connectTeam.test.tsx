@@ -477,6 +477,18 @@ describe("in Terminals", () => {
     expect(await screen.findByRole("region", { name: "Your team from last time" })).toBeTruthy();
   });
 
+  it("asks one thing after a restart: Resume, not the links too, and counts tasks still being checked", async () => {
+    const checking = (task: string) => ({ task, slot: "s", round: 0, stage: "checking", now: null, base: null, commit: null, checks: null, notRun: [], checksOk: null, review: null, resumed: false, told: false }) as TeamRun["after"][number];
+    const slots = [{ slot: "s", provider: "Claude", part: "lead", role: null, byLead: false, copyId: null, place: "project", state: "toOpen", why: null, pty: null, chat: null }] as TeamRun["slots"];
+    const r = mount({ ...room({ team: offer, run: run({ state: "paused", why: "person", slots, after: [checking("t1"), checking("t2")] }) }), enabled: false, version: 0, nodes: [] });
+    r.tauri.allowUnhandled();
+    expect((await screen.findByRole("region", { name: "Your team from last time" })).textContent).toContain("2 tasks are open.");
+    await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
+    expect(await screen.findByRole("region", { name: "Your team" })).toBeTruthy();
+    expect(screen.queryByText(/last time/)).toBeNull();
+    expect(screen.queryByText(/recreate/)).toBeNull();
+  });
+
   it("stops a team, and can pause everything, while another change still runs", async () => {
     const r = mount(room({ nodes: [peer("a", { orchestrator: true })], run: run() }), "enable");
     r.tauri.allowUnhandled();

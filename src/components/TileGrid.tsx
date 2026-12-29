@@ -369,7 +369,10 @@ export function TileGrid({ env, workspace }: Props) {
     <CopiesView workspaceId={ws.id} env={env} onShowTerminals={() => setView("tiles")} />
   );
 
-  const reopenOffer = useReopenOffer(ws.id, env);
+  const allToReopen = useReopenOffer(ws.id, env);
+  // The team's own row brings the same chats back, and it goes on with them.
+  const byTeam = !allToReopen.busy && !allToReopen.choice && allToReopen.offered.length <= connect.toResume;
+  const reopenOffer = byTeam ? { ...allToReopen, offered: [] } : allToReopen;
   const choice = reopenOffer.choice;
   const resumeSheet = resumeOpen || choice ? (
     <ResumeConversationSheet

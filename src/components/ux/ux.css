@@ -1432,7 +1432,7 @@
   color: var(--fg);
   font-weight: 600;
 }
-:is(.ux-page, .ux-surface, .ux-sheet) .ux-segment:focus-visible {
+.ux-segmented > .ux-segment:focus-visible {
   outline: var(--focus-w) solid var(--claude-accent);
   outline-offset: calc(-1 * var(--focus-w));
 }
