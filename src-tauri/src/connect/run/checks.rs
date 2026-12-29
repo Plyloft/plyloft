@@ -882,6 +882,45 @@ fn the_page_is_kept_awake_only_while_something_goes_on() {
 }
 
 #[test]
+fn an_allowed_wake_or_a_line_of_cards_alone_keeps_the_page_awake() {
+    let team = || {
+        let mut r = fixture();
+        r.control(Action::Orchestrate { id: "a".into(), topic: "Team".into(), links: vec![Member { id: "b".into(), tasks: true }] }).unwrap();
+        r
+    };
+    let dir = TempDir::new().unwrap();
+    let hub = hub(&dir);
+    let on = |r: &Room| {
+        hub.0.lock().insert(WS.into(), r.clone());
+        hub.goes_on()
+    };
+    let mut r = team();
+    assert!(!on(&r), "links alone");
+    r.allow_waking("a", 3, 1).unwrap();
+    assert!(on(&r));
+    r.stop_waking("*", "person");
+    assert!(!on(&r));
+
+    let mut r = team();
+    r.propose_cards("a", &json!([{"title": "One", "text": "Do it"}])).unwrap();
+    r.proposals[0].cards[0].created = true;
+    let consent = json!({"proposal": r.proposals[0].id, "ids": [r.proposals[0].cards[0].id], "atOnce": 1, "afterMerge": false, "hours": 1});
+    r.control(Action::StartCards { consent: serde_json::from_value(consent).unwrap() }).unwrap();
+    assert!(on(&r));
+    r.control(Action::PauseCards { why: "person".into() }).unwrap();
+    assert!(!on(&r));
+}
+
+/// The window listens for this name, and only `lib.rs` starts it.
+#[test]
+fn the_tick_is_started_at_launch_under_the_name_the_window_knows() {
+    let setup = include_str!("../../lib.rs").replace(char::is_whitespace, "");
+    assert!(setup.contains(".connect.keep_page_awake(app.handle().clone());"));
+    let window = include_str!("../../../../src/lib/connectTick.ts");
+    assert!(window.contains(&format!("export const TICK = \"{}\";", super::super::tick::TICK)));
+}
+
+#[test]
 fn the_links_of_an_ended_team_are_not_offered_after_a_quit() {
     let mut r = team(|_| ());
     for (n, p) in r.nodes.iter_mut().enumerate() {
@@ -920,6 +959,22 @@ fn a_task_of_a_chat_that_never_answered_is_there_after_a_quit() {
         assert!(looks(&without).contains(&"chatEnded".to_string()), "{:?}", looks(&without));
         let kept = before(&mut without);
         assert_eq!((&kept[0]["id"], &kept[0]["slot"]), (&json!(key), &Value::Null));
+        // Its new chat ends before the task is given to it: said too.
+        let mut ended = r.clone();
+        let chat = loop {
+            let (key, what) = next(&ended).unwrap();
+            if key == place {
+                break open(&mut ended, &key);
+            }
+            if matches!(what, "open" | "reopen") {
+                open(&mut ended, &key);
+            } else {
+                message(&mut ended, &key);
+            }
+        };
+        ended.remove(&chat);
+        ended.expire(now());
+        assert!(looks(&ended).contains(&"chatEnded".to_string()), "{:?}", looks(&ended));
         // Handed over once, it is that conversation's and nobody else's.
         let mut taken = r.clone();
         taken.kept[0].received_at = Some(1);

@@ -6,7 +6,9 @@ import type { GraphNode } from "../components/connect/Graph";
 import { ProposalSheet } from "../components/connect/Proposal";
 import { TeamRestore } from "../components/connect/Restore";
 import { TileGrid } from "../components/TileGrid";
-import type { ConnectAction, ConnectState, KeptTask, Peer, Proposal, StateBeat, TeamOffer } from "../lib/connectIpc";
+import type { ConnectAction, ConnectState, KeptTask, Peer, Proposal, StateBeat, TeamOffer, TeamRun } from "../lib/connectIpc";
+import { STILL, STILL_MS } from "../lib/connectStill";
+import { TICK } from "../lib/connectTick";
 import type { ShellEnvInfo } from "../ipc";
 import { resetCopiesListenerForTests } from "../store/copiesStore";
 import { useAreas } from "../store/areaStore";
@@ -45,6 +47,7 @@ const rule = (file: string, selector: string) =>
   [...css(file).matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].trim() === selector).map((m) => m[2]).join("\n");
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   useReopen.setState({ byWorkspace: {} });
   useTiles.setState({ byWorkspace: {} });
@@ -154,6 +157,40 @@ describe("in Terminals", () => {
     await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
     await r.pass();
     expect(r.sent.find((a) => a.op === "states")).toEqual({ op: "states", states: { d: "unknown" } });
+  });
+
+  it("reads the team and tells the chats' states at the backend's tick, while the page's own timers stand still", async () => {
+    const r = mount(room({ nodes: [peer("a", "Claude", { orchestrator: true }), peer("d", "Codex")] }));
+    await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
+    await r.pass();
+    const ops = () => r.tauri.callsOf("connect_control").map((c) => (c.args.action as { op: string }).op);
+    const count = (op: string) => ops().filter((x) => x === op).length;
+    const settle = () => act(async () => void (await new Promise((done) => setTimeout(done, 20))));
+    const later = Date.now() + 60_000;
+    vi.spyOn(Date, "now").mockImplementation(() => later);
+    await settle();
+    const before = [count("view"), count("states")];
+    await settle();
+    expect([count("view"), count("states")]).toEqual(before);
+    act(() => r.tauri.emit(TICK, null));
+    await settle();
+    expect([count("view"), count("states")]).toEqual(before.map((n) => n + 1));
+  });
+
+  it("says by itself that a chat of the team hasn't moved for some minutes", async () => {
+    const slot = (id: string, part: string) => ({ slot: id, provider: id === "a" ? "Claude" : "Codex", part, role: null, byLead: false, copyId: null, place: "project", state: "on", why: null, pty: "pty-" + id, chat: id });
+    const run = { id: "run-1", state: "on", why: null, goal: "Do it", startedAt: 1, until: null, limits: { extra: 0, wakes: 20, hours: 4, rounds: 2 }, used: { extra: 0, wakes: 0, ms: 0 },
+      place: "project", checks: false, trials: {}, slots: [slot("a", "lead"), slot("d", "worker")], todo: [], after: [], ready: false, look: [], finishing: [], spent: false } as unknown as TeamRun;
+    const open = { id: "t1", kind: "task", from: "a", to: ["d"], text: "Do it", status: "accepted", created: 1, received: ["d"], origin: "agent" } as unknown as ConnectState["items"][number];
+    const r = mount(room({ nodes: [peer("a", "Claude", { orchestrator: true }), peer("d", "Codex")], items: [open], run }));
+    await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
+    await r.pass();
+    expect(screen.queryByText(STILL)).toBeNull();
+    const later = Date.now() + STILL_MS;
+    vi.spyOn(Date, "now").mockImplementation(() => later);
+    // Nothing else changes: the page looks again by itself.
+    await act(async () => void (await vi.advanceTimersByTimeAsync(60_000)));
+    expect(screen.getAllByText(STILL).length).toBeGreaterThan(0);
   });
 
   it.each([["on", null, true], ["over", "used", false]] as const)("says that pausing ends the permission to wake: %s", async (_, stopped, said) => {

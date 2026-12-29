@@ -1,14 +1,15 @@
 // 1.191.0: Create and start. The rules, then the driver against a pretend
 // backend that keeps the line as `connect/run/cards.rs` does.
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CardRunRow } from "../components/connect/CardRunRow";
 import type { KanbanCard } from "../ipc";
 import { lineWords, nextToStart, pausedWords, sessionsWords, standing, STILL_MS, type CardNow } from "../lib/cardRun";
 import type { CardRun, CardStep, ConnectState } from "../lib/connectIpc";
+import { TICK } from "../lib/connectTick";
 import { setPlatformForTests } from "../lib/platform";
 import { refreshBuilderScreens, useBuilder, type StartOutcome } from "../store/builderStore";
 import { isFollowed } from "../store/cardRunFollowed";
-import { noteLine, resetCardRunForTests, resumeLine, startLine, stepLine, stopLine, useCardRun } from "../store/cardRunStore";
+import { noteLine, resetCardRunForTests, resumeLine, startCardRuns, startLine, stepLine, stopLine, useCardRun } from "../store/cardRunStore";
 import { fixRoundSessionOf, resetFixRoundForTests } from "../store/fixRoundStore";
 import { useKanban } from "../store/kanbanStore";
 import { useHiddenBuilders } from "../store/sessionStates";
@@ -140,6 +141,27 @@ beforeEach(async () => {
 });
 
 describe("the driver of the line", () => {
+  it("looks at the backend's tick while the page's own timers stand still", async () => {
+    const none = vi.spyOn(globalThis, "setInterval").mockReturnValue(0 as never);
+    startCardRuns();
+    none.mockRestore();
+    // Longer than the short wait before a look, twice: a start asks for one more.
+    const settle = () => new Promise((r) => setTimeout(r, 700));
+    await begin(2, { atOnce: 1 });
+    await settle();
+    // A second place, which nothing but the next look sees.
+    line = { ...line!, atOnce: 2 };
+    version += 1;
+    noteLine(WS, state());
+    const later = Date.now() + 60_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => later);
+    await settle();
+    expect(starts.map((s) => s.id)).toEqual(["c1"]);
+    tauri().emit(TICK, null);
+    await waitFor(() => expect(starts.map((s) => s.id)).toEqual(["c1", "c2"]));
+    clock.mockRestore();
+  });
+
   it("starts two of three in order; the press answers questions only for the first", async () => {
     await begin(3);
     await look(); await look(); await look();

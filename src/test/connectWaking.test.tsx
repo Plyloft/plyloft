@@ -3,6 +3,7 @@ import { useWaking, WakingRow } from "../components/connect/Waking";
 import type { ConnectState, Peer } from "../lib/connectIpc";
 import { DRAFT, HELD, WAKE_SENTENCE, type WakeNext } from "../lib/connectWaking";
 import type { CompareAnswer } from "../lib/compareIpc";
+import { TICK } from "../lib/connectTick";
 import { setPlatformForTests } from "../lib/platform";
 import { registerTileScreen, type TileScreenNow } from "../lib/tileScreen";
 import { useTiles, type Tile } from "../store/tileStore";
@@ -42,6 +43,7 @@ describe("the wake loop", () => {
   });
   afterEach(() => {
     off();
+    vi.restoreAllMocks();
     vi.useRealTimers();
     setPlatformForTests(null);
     useTiles.setState({ byWorkspace: {} });
@@ -60,6 +62,18 @@ describe("the wake loop", () => {
     await pass();
     expect(r.tauri.callsOf("connect_wake").map((c) => c.args)).toEqual([{ workspaceId: "w", item: "task-1", to: "d" }]);
     expect(r.tauri.callsOf("pty_write")).toEqual([]);
+  });
+
+  it("wakes at the backend's tick while the page's own timers stand still", async () => {
+    const r = mount();
+    const later = Date.now() + 60_000;
+    vi.spyOn(Date, "now").mockImplementation(() => later);
+    const settle = () => act(async () => void (await new Promise((done) => setTimeout(done, 20))));
+    await settle();
+    expect(r.tauri.callsOf("connect_wake")).toEqual([]);
+    act(() => r.tauri.emit(TICK, null));
+    await settle();
+    expect(r.tauri.callsOf("connect_wake")).toHaveLength(1);
   });
 
   it.each<[string, () => void]>([

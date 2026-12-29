@@ -4,12 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CopyView, ShellEnvInfo } from "../ipc";
 import type { ConnectState, Peer, Provider, RunPart, RunPlace, RunSlot, RunTodo, SlotState, SlotWhy, TeamRun } from "../lib/connectIpc";
 import { listeningOf, renewable } from "../lib/connectListening";
+import { taskInstructions } from "../lib/connectTeam";
 import { wakeMayFinish, wakesItself, wakingOn } from "../lib/connectWaking";
 import { setPlatformForTests } from "../lib/platform";
 import { runNeeds } from "../lib/connectRunView";
 import { copyNameOf, copyWaits, runWaits, seenOf, withHidden } from "../lib/teamRun";
 import { resumeMessage, runMessage } from "../lib/teamRunWords";
 import { liveScreenFacts, registerTileScreen, type TileScreenNow } from "../lib/tileScreen";
+import { TICK } from "../lib/connectTick";
 import { useWaking } from "../components/connect/Waking";
 import { useDoctor } from "../store/doctorStore";
 import { resetReopenAllForTests, takeTurn, useReopenAll } from "../store/reopenAll";
@@ -275,6 +277,30 @@ describe("opening a team", () => {
     await pass(3000);
     expect(tiles().length).toBe(1);
     expect(takeTurn()).toBeNull();
+  });
+
+  it("goes on at the backend's tick while the page's own timers stand still", async () => {
+    room = new Room([place("w1", "worker", "Claude")]);
+    const r = mount();
+    act(() => useReopenAll.setState({ run: { queue: ["b"], now: null, done: 0, total: 1, stopping: false } }));
+    await pass(4000);
+    act(() => useReopenAll.setState({ run: null }));
+    vi.setSystemTime(Date.now() + 5000);
+    await pass(10);
+    expect(tiles().length).toBe(0);
+    act(() => r.tauri.emit(TICK, null));
+    await pass(10);
+    expect(tiles().length).toBe(1);
+  });
+
+  it("names each chat with the number of its place, not the next one free", async () => {
+    room = new Room([place("lead", "lead", "Codex"), place("w1", "worker", "Claude"), place("w2", "worker", "Codex")]);
+    mount();
+    for (let n = 0; n < 3; n++) {
+      await pass(6000);
+      start(waiting()[0]);
+    }
+    expect(tiles().map((t) => t.label)).toEqual(["codex 1", "claude 2", "codex 3"]);
   });
 
   it("on Windows a Codex waits for the one the person is opening in the same folder", async () => {
@@ -663,6 +689,18 @@ describe("waking and listening inside a run", () => {
     const soon = { ...s, listening: ["d"], waits: { d: { until: at + 60_000, ended: null, ranOut: false } } };
     expect([renewable(soon, at), renewable({ ...soon, run: null }, at)]).toEqual([[], ["d"]]);
   });
+});
+
+it("tells a chat that works never to end in silence, and which failures stop it", () => {
+  const worker = runMessage("worker", "");
+  expect(worker).toContain("Never end your turn on a task you accepted without that report.");
+  expect(worker).toContain("If one needs a permission, such as a commit in this copy, ask me for it here and never work around it.");
+  for (const text of [worker, taskInstructions]) expect(text).toMatch(/If a command or a check .*fails?, put it right if you can, or report blocked with the reason\./);
+  // Only a failed call of Connect's own stops a chat, not a failed command.
+  for (const text of [worker, runMessage("reviewer", ""), taskInstructions]) {
+    expect(text).toMatch(/If a ply_connect call fails .*stop and tell me\.$/);
+    expect(text).not.toContain("If a call fails");
+  }
 });
 
 it("reads a copy's setup and a sign-in only where they are", () => {
