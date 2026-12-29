@@ -159,7 +159,19 @@ impl Room {
             }
             (SlotState::On, SlotState::On) => {}
             // The person's press on a place that is empty.
-            (SlotState::Gone, SlotState::ToOpen) => (place.why, place.closed) = (None, false),
+            (SlotState::Gone, SlotState::ToOpen) => {
+                (place.state, place.why, place.closed) = (state, None, false);
+                // What its chat had when it ended goes on with it.
+                let ours: Vec<String> = run.slots.iter().filter_map(|s| s.conversation.clone()).collect();
+                self.release_held(&ours);
+                return Ok(());
+            }
+            // Its chat ended, and the person goes on without it.
+            (SlotState::Gone, SlotState::Gone) if place.part != Part::Lead && why.as_deref() == Some("skipped") => {
+                let had: Vec<String> = place.conversation.iter().cloned().collect();
+                self.forget_held(&had);
+                return self.skip_slot(slot);
+            }
             (SlotState::Gone, _) => return Err(NO.into()),
             (_, SlotState::Held) => {
                 place.why = Some(why.ok_or("Say why it waits.")?);

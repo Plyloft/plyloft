@@ -979,3 +979,25 @@ fn cards_start_in_order_a_few_at_a_time_and_each_once() {
     assert!(step(&mut r, 0, Ready).is_err());
     step(&mut r, 1, Starting).unwrap();
 }
+
+#[test]
+fn a_chat_that_died_gets_its_task_back_when_it_is_opened_again() {
+    let mut r = team(|_| ());
+    let worker = of(&r, Part::Worker);
+    let key = give(&mut r, &worker, "Fix it").unwrap();
+    take(&mut r, &key);
+    r.set_aside(&worker);
+    r.expire(now());
+    let place = run(&r).slots.iter().find(|s| s.state == SlotState::Gone).unwrap().slot.clone();
+    let mut without = r.clone();
+    say(&mut r, &place, SlotState::ToOpen, None, None).unwrap();
+    go(&mut r);
+    r.expire(now());
+    assert!(r.items.iter().any(|x| x.id == key && x.open()), "its task is never taken up");
+    // Or the person goes on without it: nothing of it is in hand any more.
+    say(&mut without, &place, SlotState::Gone, Some("skipped"), None).unwrap();
+    assert!(!without.waits_kept(&key) && !without.busy(run(&without)));
+    act(&mut without, Action::PauseRun).unwrap();
+    act(&mut without, resume(0, 0)).unwrap();
+    assert!(run(&without).slots.iter().any(|s| s.slot == place && s.state == SlotState::Gone), "left out");
+}
