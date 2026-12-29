@@ -478,6 +478,8 @@
 }
 .ux-connect-team-page > section {
   display: grid;
+  /* Never as wide as its longest line: Stop would be past the edge. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-xl);
   max-width: 680px;
   margin: 0 auto;
@@ -563,12 +565,22 @@
   gap: var(--space-2xs);
   min-width: 0;
 }
+/* A task can be a whole paragraph: two lines, the rest in its tooltip. */
+.ux-connect-page-row b,
+.ux-connect-page-row small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
 .ux-connect-page-row b {
   font-weight: 500;
   overflow-wrap: anywhere;
 }
 .ux-connect-page-row small {
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .ux-connect-page-row > .cbtn {
   flex: none;

@@ -74,15 +74,15 @@ export function useResume(run: TeamRun, act: Act) {
 }
 
 /** One line on the team, and what the person can do in that state. */
-export function RunStatus({ run, act, onOpenChats, onEnd }: {
-  run: TeamRun; act: Act; onOpenChats: (ids: string[]) => void; onEnd: () => void;
+export function RunStatus({ run, now, act, onOpenChats, onEnd }: {
+  run: TeamRun; now?: Parameters<typeof runLine>[1]; act: Act; onOpenChats: (ids: string[]) => void; onEnd: () => void;
 }) {
-  const line = runLine(run);
+  const line = runLine(run, now);
   const resume = useResume(run, act);
   const lead = run.slots.find((s) => s.part === "lead")?.chat;
   const over = run.state === "on" && run.ready;
   return (
-    <section className="ux-connect-run" aria-label="Your team" data-run-state={runState(run)} data-run-why={run.why ?? undefined}>
+    <section className="ux-connect-run" aria-label="Your team" data-run-state={runState(run, now)} data-run-why={run.why ?? undefined}>
       <div className="ux-connect-run-line">
         <span className="ux-connect-run-dot" data-tone={line.tone} aria-hidden />
         <div className="ux-connect-run-words">

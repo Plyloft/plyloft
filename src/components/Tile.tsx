@@ -977,7 +977,8 @@ export function Tile({ tile, env, workspaceCwd, hidden, position, connectNumber,
         (claudeReadiness === "setup" || (claudeReadiness === "starting" && tile.args?.includes("--resume"))) && (
           <div className="ux-tile-start-failed" role="status" data-ply-claude-opening={claudeReadiness}>
             <span>{claudeReadiness === "setup"
-              ? "Finish Claude setup in this terminal to open the chat."
+              ? tile.question === "trust" ? "Answer the question in this terminal to open the chat."
+                : "Finish Claude setup in this terminal to open the chat."
               : "Opening the conversation on the selected Claude account…"}</span>
           </div>
         )

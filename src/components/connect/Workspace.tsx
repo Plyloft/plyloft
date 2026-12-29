@@ -344,7 +344,8 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
   const nodes: GraphNode[] = peers.map((p) => {
     const tile = live.get(p.pty)!;
     const stage = readiness?.get(tile.id);
-    const needsPerson = stage === "setup" ? "Finish Claude setup"
+    // Its first screen can be the folder question: that is the one to name.
+    const needsPerson = stage === "setup" && tile.question !== "trust" ? "Finish Claude setup"
       : tile.question ? tileQuestionWords(tile.kind, tile.question, tile.questionResetsAt)
       : tile.menuInView ? "Check terminal menu" : "";
     if (needsPerson) terminals.set(p.id, needsPerson);
@@ -731,7 +732,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
           )}
           <CBtn onClick={grid}>Back to grid</CBtn>
         </div>
-        {run && !teamFirst && <RunStatus key={run.id} run={run} act={actRun} onOpenChats={(chats) => onFocus(chats.filter((id) => ids.has(id)))} onEnd={() => setEnding(run)} />}
+        {run && !teamFirst && <RunStatus key={run.id} run={run} now={{ asks: nodes, items: state.items }} act={actRun} onOpenChats={(chats) => onFocus(chats.filter((id) => ids.has(id)))} onEnd={() => setEnding(run)} />}
         {enabled && !teamFirst && (terminals.size > 0 || count > 0) && (
           <div className="ux-connect-strip ux-connect-attention" aria-label="Needs attention" role="group">
             {firstOpen && (

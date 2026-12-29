@@ -8,7 +8,9 @@ import {
 } from "../../lib/connectRunView";
 import { stepWords } from "../../lib/checksConsent";
 import { machineWords } from "../../lib/platform";
-import { openProjectSetUp } from "../../store/uiStore";
+import { autoSetUpForStart } from "../../lib/autoSetUp";
+import { useChecksConsent } from "../../store/checksConsentStore";
+import { openProjectSetUp, useUi } from "../../store/uiStore";
 import { CBtn, CheckLine, Segmented, Select, Sheet } from "../ux";
 import { ChecksToAllow, notScriptsOf, scriptsOf, useProjectChecks } from "./ChecksToAllow";
 import { useRunTools } from "./RunStatus";
@@ -107,13 +109,37 @@ function useRunForm({ ws, onStart }: RunFormProps, onClose?: () => void) {
   }, [tools]);
 
   const [start, setStart] = useState<CopyStartPoint | null | undefined>();
+  const [reads, setReads] = useState(0);
+  // The checks first: Start must not open while the ones just found aren't known here.
+  const readAgain = async () => {
+    await useChecksConsent.getState().load(ws);
+    setReads((r) => r + 1);
+  };
+  useEffect(() => setStart(undefined), [ws]);
   useEffect(() => {
     let live = true;
-    setStart(undefined);
     // The project's own branch, as the team's copies are made: not the area on screen.
     copyStartPoint(ws, null).then((s) => live && setStart(s)).catch(() => live && setStart(null));
     return () => { live = false; };
-  }, [ws]);
+  }, [ws, reads]);
+  // The project can have been set up, or changed, in Settings.
+  const settingsOpen = useUi((s) => s.settingsOverlayOpen);
+  const wasOpen = useRef(settingsOpen);
+  useEffect(() => {
+    if (wasOpen.current && !settingsOpen) void readAgain();
+    wasOpen.current = settingsOpen;
+  }, [settingsOpen]);
+  // "no": Plyloft couldn't choose by itself, so the person does it in Settings.
+  const [setUp, setSetUp] = useState<"busy" | "no" | null>(null);
+  const setUpHere = async () => {
+    setSetUp("busy");
+    const said = await autoSetUpForStart(ws).catch(() => null);
+    if (said) {
+      await readAgain();
+      said();
+    }
+    setSetUp(said ? null : "no");
+  };
   const branch = start?.target?.trim();
   const noCopies = start !== undefined && (!branch || !!start?.gone);
 
@@ -235,10 +261,14 @@ function useRunForm({ ws, onStart }: RunFormProps, onClose?: () => void) {
           <div className="ux-connect-run-question" id={`${field}-question`} role="group" aria-label="One thing first" data-run-question={question}>
             {question === "missing" && <p>{no.map((p) => PROGRAM[p]).join(" and ")} can’t be in a team now. Choose the other AI in Change the team.</p>}
             {question === "setUp" && <>
-              <p>{start?.gone ?? "This project isn’t set up yet, so Plyloft can’t make copies of it."}</p>
+              <p role="status">{start?.gone ?? (setUp === "no"
+                ? "Plyloft couldn’t set up this project by itself. In Settings, press Re-detect next to “Read the repository again”, then come back here."
+                : "This project isn’t set up yet, so Plyloft can’t make copies of it.")}</p>
               <span>
-                <CBtn onClick={() => { onClose?.(); openProjectSetUp(ws); }}>Set up the project</CBtn>
-                <CBtn tone="quiet" onClick={() => change({ place: "project" })}>Use the project folder</CBtn>
+                {start?.gone || setUp === "no"
+                  ? <CBtn onClick={() => { onClose?.(); openProjectSetUp(ws); }}>Open Settings</CBtn>
+                  : <CBtn disabled={setUp === "busy"} onClick={() => void setUpHere()}>{setUp === "busy" ? "Setting up…" : "Set up the project"}</CBtn>}
+                <CBtn tone="quiet" disabled={setUp === "busy"} onClick={() => change({ place: "project" })}>Use the project folder</CBtn>
               </span>
             </>}
             {question === "trial" && asks && <>

@@ -13,7 +13,9 @@ import { clock } from "../lib/connectListening";
 import { connectRows } from "../store/connectAttention";
 import { useChecksConsent } from "../store/checksConsentStore";
 import { useCopies } from "../store/copiesStore";
+import { useUi } from "../store/uiStore";
 import type { CopyView } from "../lib/copies";
+import { act } from "@testing-library/react";
 import { renderUi, screen, waitFor, within } from "./render";
 
 const slot = (id: string, extra: Partial<RunSlot> = {}): RunSlot => ({
@@ -43,6 +45,7 @@ const copy = (extra: Partial<CopyView> = {}): CopyView => ({
 
 afterEach(() => {
   forgetRunDrafts();
+  useUi.setState({ settingsOverlayOpen: false });
   useChecksConsent.setState({ byWorkspace: {} });
   useCopies.setState({ byWorkspace: {} });
 });
@@ -203,6 +206,28 @@ describe("the first view of a team", () => {
     expect(screen.queryByRole("region", { name: "Waits for you" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Stop" }));
     expect(p.act).toHaveBeenCalledWith({ op: "pauseRun" });
+  });
+  it("doesn't say it plans while the chat that plans waits for the person, and calls one question by one name", () => {
+    const r = run({ slots: [slot("lead", { part: "lead" }), slot("a", { state: "held", why: "trust" })] });
+    const peer = (id: string): Peer => ({ id, pty: `pty-${id}`, provider: "Claude", ready: true, capable: true, paused: false, orchestrator: id === "lead" } as Peer);
+    const state: ConnectState = { enabled: true, paused: false, version: 1, nodes: [peer("lead"), peer("a")], edges: [{ id: "e", from: "lead", to: "a", both: true, topic: "Team", paused: false, delegate: null, tasksTo: "a" } as ConnectState["edges"][number]], items: [], run: r };
+    const nodes = [{ ...node("lead", "Lead"), attention: "Claude asks to trust the folder" }, node("a", "Search")];
+    renderUi(<RunPage ws="w" run={r} now={5} state={state} nodes={nodes} act={async () => true} onEnd={() => {}} onOpenCopies={() => {}} onFocus={() => {}} onOpen={() => {}} />, { fixtures: { copy_list: [], connect_run_tools: OK } });
+    expect(screen.getByText("Waiting for you")).toBeTruthy();
+    expect(screen.queryByText("Planning the work")).toBeNull();
+    expect(document.querySelector("[data-run-state]")?.getAttribute("data-run-state")).toBe("waits");
+    const rows = [...screen.getByRole("region", { name: "Waits for you" }).querySelectorAll<HTMLElement>("[data-run-need]")];
+    expect(rows.map((x) => [x.querySelector("b")?.textContent, x.dataset.runWhy])).toEqual([["Asks to trust the folder", "trust"], ["Asks to trust the folder", "trust"]]);
+  });
+  it("says the same of a planner held at its first message, and goes back to work with a task", () => {
+    const lead = slot("lead", { part: "lead", state: "held", why: "trust" });
+    expect(runLine(run({ slots: [lead, slot("a")] }))).toMatchObject({ head: "Waiting for you", tone: "look" });
+    expect(runLine(run({ slots: [{ ...lead, why: "busy" }, slot("a")] })).head).toBe("Planning the work");
+    expect(runLine(run({ slots: [lead, slot("a")], after: [after({ stage: "working" })] })).head).toBe("Working: 0 of 1 task done");
+  });
+  it("counts every task it lists, also one that hasn't started", () => {
+    show(run({ after: [after()] }), [task("t1", "completed"), task("t2", "sent"), task("t3", "cancelled")]);
+    expect(screen.getByText("Working: 1 of 2 tasks done")).toBeTruthy();
   });
   it("puts what waits for the person first, with what to press", async () => {
     const { p, user } = show(held("trust", { chat: "a" }));
@@ -465,6 +490,39 @@ describe("the sheet", () => {
     await r.user.click(start());
     expect(r.onStart).toHaveBeenCalledWith(expect.objectContaining({ place: "project", reviewer: null, checks: false }));
   });
+  const setUpFixtures = (branches: string[], branch: string) => {
+    let saved = false;
+    return {
+      copy_start_point: () => ({ target: saved ? branch : "", fromGitHub: false }),
+      checks_consent_view: () => consentView(saved ? { needsOk: true } : { current: [] }),
+      workspace_definition_get: null,
+      project_detect_for_setup: { state: "proposal", config: { schemaVersion: 2, targetBranch: branch, versionFiles: [], installScript: null, verifyPipeline: null, createdAt: 1, updatedAt: 1 },
+        branches, suggestedBranch: null, branchFrom: "head", head: "branch", headBranch: branch, detectedVerify: null, version: null, readOnly: false },
+      project_local_origin: { hasOrigin: false, defaultBranch: null },
+      project_config_set: () => { saved = true; return null; },
+      project_config_list: [],
+    };
+  };
+  it("sets the project up in one press, then asks about the checks it found", async () => {
+    const r = show(setUpFixtures(["main"], "main"));
+    await typing();
+    await r.user.keyboard("Go");
+    await r.user.click(await screen.findByRole("button", { name: "Set up the project" }));
+    await waitFor(() => expect(question()).toBe("checks"));
+    expect(r.tauri.callsOf("project_config_set")).toHaveLength(1);
+    expect(useUi.getState().settingsOverlayOpen).toBe(false);
+    expect(r.onClose).not.toHaveBeenCalled();
+    await r.user.click(screen.getByRole("button", { name: "Go without checks" }));
+    expect(start().disabled).toBe(false);
+  });
+  it("names the button to press where it can't choose the branch by itself", async () => {
+    const r = show(setUpFixtures(["main", "feature"], "feature"));
+    await r.user.click(await screen.findByRole("button", { name: "Set up the project" }));
+    await screen.findByText(/press Re-detect next to/);
+    expect(r.tauri.callsOf("project_config_set")).toHaveLength(0);
+    await r.user.click(screen.getByRole("button", { name: "Open Settings" }));
+    expect(useUi.getState().settingsOverlayOpen).toBe(true);
+  });
   it("lets the person read and allow the checks here", async () => {
     let allowed = false;
     const r = show({ checks_consent_view: () => consentView({ needsOk: !allowed }), connect_run_checks_allow: () => { allowed = true; return null; } });
@@ -475,6 +533,18 @@ describe("the sheet", () => {
 });
 
 describe("the same form as the first page of Connect", () => {
+  it("knows the project is set up as soon as Settings closes", async () => {
+    let target = "";
+    const r = renderUi(<RunHere ws="w" onStart={async () => null} />, { fixtures: { connect_run_tools: OK, copy_start_point: () => ({ target, fromGitHub: false }), checks_consent_view: consentView(), areas_view: null } });
+    r.tauri.allowUnhandled();
+    await r.user.type(screen.getByLabelText("What do you want done?"), "Go");
+    await screen.findByRole("button", { name: "Set up the project" });
+    act(() => useUi.setState({ settingsOverlayOpen: true }));
+    target = "main";
+    act(() => useUi.setState({ settingsOverlayOpen: false }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Set up the project" })).toBeNull());
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Start team" }).disabled).toBe(false);
+  });
   const show = (onStart = vi.fn(async (_: unknown): Promise<string | null> => null)) => {
     const r = renderUi(<RunHere ws="w" onStart={onStart} />, { fixtures: { connect_run_tools: OK, copy_start_point: { target: "main", fromGitHub: true }, checks_consent_view: consentView(), areas_view: null } });
     r.tauri.allowUnhandled();

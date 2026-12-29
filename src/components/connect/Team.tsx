@@ -1,7 +1,8 @@
 import { useState } from "react";
 import type { ConnectAction, ConnectState, Item, RunAction, RunSlot, TeamFacts, TeamRun } from "../../lib/connectIpc";
 import { afterOf, unanswered, PART, placeName, placeWords, runNeeds, runReports, type NeedPress, type RunNeed } from "../../lib/connectRunView";
-import { afterWords } from "../../lib/teamRunWords";
+import { afterWords, SLOT_WAITS } from "../../lib/teamRunWords";
+import { tileQuestionWords } from "../../lib/tileStatusLine";
 import { ChecksSheet } from "./ChecksToAllow";
 import { RunCopies } from "./RunCopies";
 import { chatFactWords, sharedWords, taskFactWords, taskPlaceWords, useTeamFacts } from "../../lib/connectFacts";
@@ -234,7 +235,9 @@ export function useTeamWaiting({ ws, state, nodes, now, onFocus, onOpen, onRevie
     ...team.flatMap((p) => {
       if (placed.has(p.id)) return [];
       const words = nodes.find((n) => n.id === p.id)?.attention;
-      return words ? [{ key: "ask-" + p.id, who: name(p.id), what: words, button: "Open chat", open: () => onFocus([p.id]) }] : [];
+      // One question, one name: as a place that is held on it says it.
+      const trust = words === tileQuestionWords(p.provider === "Codex" ? "codex" : "claude", "trust");
+      return words ? [{ key: "ask-" + p.id, why: trust ? "trust" : undefined, who: name(p.id), what: trust ? SLOT_WAITS.trust : words, button: "Open chat", open: () => onFocus([p.id]) }] : [];
     }),
     ...state.items.filter((i) => i.status === "manual" && [i.from, ...i.to].some(member)).map((i) => ({
       key: i.id, who: name(i.from), what: "Needs your decision", button: "Decide", open: () => onOpen(i.id),

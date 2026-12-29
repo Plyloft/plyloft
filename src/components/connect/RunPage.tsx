@@ -1,6 +1,6 @@
 import { useEffect } from "react";
-import type { ConnectState, Item, RunAction, TeamRun } from "../../lib/connectIpc";
-import { runLine, runState, taskWords } from "../../lib/connectRunView";
+import type { ConnectState, RunAction, TeamRun } from "../../lib/connectIpc";
+import { givenTasks, runLine, runState, taskWords } from "../../lib/connectRunView";
 import { copyChangedWords } from "../../lib/copyWords";
 import { useCopies, useWorkspaceCopies } from "../../store/copiesStore";
 import { CBtn } from "../ux";
@@ -21,7 +21,8 @@ export function RunPage(props: Omit<TeamProps, "act" | "ws"> & {
   const { ws, run, state, nodes, act: send, onEnd, onOpenCopies, onFocus, onSlot } = props;
   const { waiting, refused, allowing, setAllowing } = useTeamWaiting({ ...props, act: undefined });
   const resume = useResume(run, send);
-  const line = runLine(run);
+  const now = { asks: nodes, items: state.items };
+  const line = runLine(run, now);
   const copies = useWorkspaceCopies(ws);
   const over = run.state === "on" && run.ready;
   useEffect(() => { if (over) void useCopies.getState().refresh(ws); }, [ws, over]);
@@ -37,7 +38,7 @@ export function RunPage(props: Omit<TeamProps, "act" | "ws"> & {
   const kept = used.filter((s) => copies.some((c) => c.id === s.copyId && c.state === "active" && (c.changed.count > 0 || c.saved > 0)));
   return (
     <div className="ux-connect-team-page">
-      <section aria-label="Your team" data-run-state={runState(run)} data-run-why={run.why ?? undefined}>
+      <section aria-label="Your team" data-run-state={runState(run, now)} data-run-why={run.why ?? undefined}>
         <header className="ux-connect-page-head">
           <div>
             <h2 role="status"><i className="ux-connect-run-dot" data-tone={line.tone} aria-hidden />{line.head}</h2>
@@ -108,16 +109,11 @@ export function RunPage(props: Omit<TeamProps, "act" | "ws"> & {
 
 /** The tasks the planner gave, each once: its review and fixes are its state. */
 function tasksOf(run: TeamRun, state: ConnectState) {
-  const lead = run.slots.find((s) => s.part === "lead")?.chat;
-  const chats = new Set(run.slots.map((s) => s.chat));
-  const inside = new Set(run.after.map((a) => a.now).filter(Boolean));
-  const known = new Set(run.after.map((a) => a.task));
-  const given = state.items.filter((i: Item) => i.kind === "task" && (i.origin as string) !== "plyloft" && i.from === lead && chats.has(i.to[0]) && !inside.has(i.id) && !known.has(i.id));
   return [
     ...run.after.map((after) => {
       const item = state.items.find((i) => i.id === after.task);
       return { id: after.task, item, after, slot: run.slots.find((s) => s.slot === after.slot), text: item?.text ?? state.before?.find((t) => t.id === after.task)?.text ?? "A task from before" };
     }),
-    ...given.reverse().map((item) => ({ id: item.id, item, after: undefined, slot: run.slots.find((s) => s.chat === item.to[0]), text: item.text })),
+    ...givenTasks(run, state.items).reverse().map((item) => ({ id: item.id, item, after: undefined, slot: run.slots.find((s) => s.chat === item.to[0]), text: item.text })),
   ].map((t) => ({ ...t, ...taskWords(run, t.id, t.item?.status, t.after) }));
 }
