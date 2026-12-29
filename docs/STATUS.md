@@ -44,7 +44,7 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 **Known limits.**
 - Plyloft has to stay open and the computer awake. Its window can be covered, minimised or closed.
-- A chat that shows work in the background, such as a development server, counts as working. Plyloft doesn't wake it or give its task up until that ends: open the chat if the team seems to wait for it.
+- A chat at its prompt with something still running, such as a development server, is woken for new work like any other. A task it already has isn't hurried or given up, since what runs may be its tests: after 6 minutes the team's page names the chat. A team whose orchestrator left something running is "Ready for you" after 6 minutes, not one.
 - A chat of a team that is already at work before its first message, for example because you wrote to it, isn't named under **Waits for you**: only the map shows it as working. It gets its message once it is free.
 - After a restart the chats of a team can have other numbers in their names, when chats of an earlier team were open before.
 - A late report is taken until Plyloft closes, not after.

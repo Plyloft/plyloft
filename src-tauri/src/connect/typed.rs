@@ -138,7 +138,7 @@ impl Room {
         let rested = last.is_some_and(|l| l.rested && (!l.tabbed || enter.at - l.at >= BEGUN));
         // A turn may run by now, begun by the Tab.
         let tabbed = last.is_some_and(|l| l.tabbed);
-        let free = self.state_of(id, t) == ChatState::YourTurn && (rested || last.is_none());
+        let free = self.state_of(id, t).at_prompt() && (rested || last.is_none());
         let sent = enter.sends.saturating_add(enter.tabs);
         let typed = self.typed.entry(id.to_owned()).or_default();
         typed.open = if rested { sent } else { typed.open.saturating_add(sent) };
@@ -184,7 +184,7 @@ impl Room {
     }
     /// The window may not have seen that Enter yet when it says "your turn".
     pub(super) fn too_soon(&self, id: &str, state: ChatState, t: i64) -> bool {
-        state == ChatState::YourTurn && self.enters.get(id).is_some_and(|at| t >= *at && t - at < SETTLE)
+        state.at_prompt() && self.enters.get(id).is_some_and(|at| t >= *at && t - at < SETTLE)
     }
 }
 

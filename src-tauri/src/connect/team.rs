@@ -19,9 +19,22 @@ const STATE_MS: i64 = 20_000;
 pub(crate) enum ChatState {
     Working,
     YourTurn,
+    /// At its prompt, while something it started still runs: a server, or
+    /// tests it goes on from by itself.
+    Background,
     AsksPerson,
     UsageLimit,
     Unknown,
+}
+impl ChatState {
+    /// What is typed there begins at once.
+    pub(super) fn at_prompt(self) -> bool {
+        matches!(self, Self::YourTurn | Self::Background)
+    }
+    /// It may go on by itself.
+    pub(super) fn at_work(self) -> bool {
+        matches!(self, Self::Working | Self::Background)
+    }
 }
 
 #[derive(Deserialize, Clone)]
@@ -194,7 +207,7 @@ impl Room {
         let at = now();
         let nodes = &self.nodes;
         let states: HashMap<_, _> = states.into_iter().filter(|(id, state)| !self.too_soon(id, *state, at)).collect();
-        let free: Vec<String> = states.iter().filter(|(_, s)| **s == ChatState::YourTurn).map(|(id, _)| id.clone()).collect();
+        let free: Vec<String> = states.iter().filter(|(_, s)| s.at_prompt()).map(|(id, _)| id.clone()).collect();
         self.states = if self.run.is_some() || nodes.iter().any(|p| p.orchestrator) {
             states
                 .into_iter()

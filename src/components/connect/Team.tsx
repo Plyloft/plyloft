@@ -56,7 +56,7 @@ const STAGE: Partial<Record<Item["status"], string>> = {
   completed: "Reported completed", blocked: "Reported blocked", declined: "Declined",
   cancelled: "Cancelled", expired: "Expired", uncertain: "Receipt uncertain",
 };
-const CHAT: Record<string, string> = { working: "Working", yourTurn: "At its prompt", usageLimit: "At its usage limit" };
+const CHAT: Record<string, string> = { working: "Working", yourTurn: "At its prompt", background: "At its prompt, with something still running", usageLimit: "At its usage limit" };
 
 const until = (state: ConnectState, id: string) => {
   const at = state.waits?.[id]?.until;
@@ -159,7 +159,7 @@ function StartPart({ lead, several, state, nodes, onFocus }: Pick<Props, "state"
 }) {
   const [open, setOpen] = useState(() => [lead, ...takersOf(state, lead.id)].some((p) => {
     const node = nodes.find((n) => n.id === p.id);
-    return node?.chat !== "working" && readiness(state, node, p.id) === "Not listening";
+    return node?.chat !== "working" && node?.chat !== "background" && readiness(state, node, p.id) === "Not listening";
   }));
   return (
     <details className="ux-connect-panel-help" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>

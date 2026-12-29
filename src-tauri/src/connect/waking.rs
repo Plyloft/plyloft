@@ -226,7 +226,7 @@ impl Room {
     }
 
     /// Everything about the chat that is known here. None: it can be woken.
-    fn wake_held(&self, lead: &str, to: &str, t: i64) -> Option<&'static str> {
+    fn wake_held(&self, item: &Item, lead: &str, to: &str, t: i64) -> Option<&'static str> {
         let Ok(peer) = self.active(to) else { return Some("closed") };
         // A trial version is woken only where the person allowed that too.
         let trial = peer.trial && !peer.version.as_deref().is_some_and(|v| self.run_tries(&peer.provider, v));
@@ -252,7 +252,11 @@ impl Room {
         if peer.provider == "Codex" && self.unsettled(to) {
             return Some("changed");
         }
-        (self.state_of(to, t) != ChatState::YourTurn).then_some("busy")
+        // A server left on doesn't keep new work from it. A task it already
+        // has may be what runs there: that one isn't hurried.
+        let new = item.status == "sent" && item.received.is_empty() && !item.claimed.contains(to);
+        let state = self.state_of(to, t);
+        (state != ChatState::YourTurn && !(new && state == ChatState::Background)).then_some("busy")
     }
 
     /// The chats that can be woken now, for the tests of a run.
@@ -272,7 +276,7 @@ impl Room {
         let mut all: Vec<Next> = vec![];
         for item in self.items.iter().rev() {
             let Some((lead, to)) = self.waits_for(item, t) else { continue };
-            let why = self.wake_held(lead, to, t);
+            let why = self.wake_held(item, lead, to, t);
             // One that listens takes it by itself.
             if matches!(why, Some("listening" | "justWoken")) {
                 continue;
@@ -296,7 +300,7 @@ impl Room {
         let i = self.items.iter().position(|x| x.id == key).ok_or_else(gone)?;
         let (lead, to) = self.waits_for(&self.items[i], t).map(|(a, b)| (a.to_owned(), b.to_owned())).ok_or_else(gone)?;
         let peer = self.peer(&to)?.clone();
-        if to != seen.id || peer.epoch != seen.epoch || peer.thread != seen.thread || peer.pid != seen.pid || self.wake_held(&lead, &to, t).is_some() {
+        if to != seen.id || peer.epoch != seen.epoch || peer.thread != seen.thread || peer.pid != seen.pid || self.wake_held(&self.items[i], &lead, &to, t).is_some() {
             return Err("This chat can’t be woken now.".into());
         }
         write(&peer.pty)?;

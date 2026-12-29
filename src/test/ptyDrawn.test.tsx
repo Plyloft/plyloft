@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { drawnAll, drawnNow, followDrawn, HeldBack, PTY_MOVED, writeWhenDrawn, type DrawnStream } from "../lib/ptyDrawn";
 import { ptyWriteOwn } from "../lib/ptyOwnWrite";
 import { pageWait } from "../lib/connectTick";
+import { createWriteBatcher, parseAtOnce } from "../lib/xtermBatch";
+import { Terminal } from "@xterm/xterm";
 import { tauri } from "./tauri";
 
 let s: DrawnStream | null = null;
@@ -55,6 +57,45 @@ describe("a screen that is behind", () => {
     expect(tauri().callsOf("pty_write")).toHaveLength(8);
     await expect(writeWhenDrawn("p", () => "No", async () => {})).rejects.toBeInstanceOf(HeldBack);
   });
+});
+
+it("a terminal that prints often is up to date at once in a hidden window, whose timers come late", async () => {
+  vi.useFakeTimers();
+  const term = new Terminal({ allowProposedApi: true, cols: 20, rows: 4 });
+  // As a hidden page's: on the next whole second.
+  const own = globalThis.setTimeout;
+  vi.stubGlobal("setTimeout", ((f: () => void, ms = 0) => own(f, ms + 1000 - ((Date.now() + ms) % 1000))) as typeof setTimeout);
+  vi.stubGlobal("requestAnimationFrame", () => 1);
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  try {
+    const batcher = createWriteBatcher((data) => term.write(data, () => s!.drew(data.length)));
+    s = followDrawn("p", () => {
+      parseAtOnce(term);
+      batcher.flush();
+    });
+    let at = 0;
+    const print = () => {
+      const data = new TextEncoder().encode("\rmenu " + (at % 10));
+      s!.arrived(data.length, at);
+      at += data.length;
+      batcher.push(data);
+    };
+    const prints = setInterval(print, 100);
+    await vi.advanceTimersByTimeAsync(1950);
+    print();
+    const up = drawnAll("p", (ms) => new Promise((done) => own(done, ms)));
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(await up).toBe(true);
+    print();
+    // Nothing waits in xterm now: no timer at all.
+    expect(await Promise.race([drawnAll("p"), Promise.resolve().then(() => Promise.resolve()).then(() => "late")])).toBe(true);
+    expect(drawnNow("p")).toBe(at);
+    expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe("menu " + ((at - 7) % 10));
+    clearInterval(prints);
+  } finally {
+    vi.unstubAllGlobals();
+    term.dispose();
+  }
 });
 
 it("a hidden window waits by the backend's clock, a visible one by its own", async () => {

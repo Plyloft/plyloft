@@ -52,6 +52,9 @@ const SPEAK_MS = 30_000;
 const OPEN_MS = 90_000;
 /** The same, for a prompt that isn't free for the message. */
 const FREE_MS = 20_000;
+/** One that prints so often that nothing could be written is tried this often
+ *  once that was said. */
+const AGAIN_MS = 10_000;
 /** A chat that got the message calls Connect sooner than this. */
 const ANSWER_MS = 15_000;
 const COPY_MS = 5000;
@@ -480,10 +483,17 @@ class Driver {
     const speak = setInterval(() => void this.tell(slot, "messaging"), SPEAK_MS);
     try {
       const out = text ? await sendRunMessage(pty, text, still) : { sent: false as const, left: false };
+      const refused = `refused ${slot} ${pty}`;
+      if (out.sent || out.left) this.since.delete(refused);
+      else if (!still() && !this.since.has(refused)) this.since.set(refused, Date.now());
       if (out.sent) await this.tell(slot, "on");
       else if (out.left) {
         this.left.set(slot, { text: text!, at: Date.now(), worked: false });
         await this.tell(slot, "held", "sentence");
+      } else if (!still() && Date.now() - this.since.get(refused)! >= FREE_MS) {
+        // Its prompt reads free each time, and each time the write is refused.
+        this.since.set(`again ${slot}`, Date.now());
+        await this.tell(slot, "held", "unclear");
       } else await this.tell(slot, "toMessage");
     } finally {
       clearInterval(speak);
@@ -547,6 +557,7 @@ class Driver {
       if (this.due(`join ${s.slot}`, COPY_MS)) await this.joined(s.slot, pty, s.copyId);
       return;
     }
+    if (this.since.has(`refused ${s.slot} ${pty}`) && !this.due(`again ${s.slot}`, AGAIN_MS)) return;
     if (at.at === "prompt" && (await promptFree(pty, () => null, true)).ok) await this.tell(s.slot, "toMessage");
   }
 

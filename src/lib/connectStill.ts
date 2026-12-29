@@ -13,6 +13,8 @@ type Seen = { id: string; chat?: string; attention?: string | null };
  *  words, or stopped. Nobody else has anything to do. */
 export const NO_PLAN_MS = 60_000;
 export const NO_PLAN = "It ended its turn and gave no task. It may wait for your answer";
+/** Only something it started still runs there: a server left on, or tests. */
+export const STILL_ON = "It has something open, and only something in the background still runs";
 type Since = Map<string, { what: string; at: number }>;
 const PLAN = "plan";
 const waitOf = (s: { what: string }) => s.what === PLAN ? NO_PLAN_MS : STILL_MS;
@@ -22,15 +24,17 @@ const waitOf = (s: { what: string }) => s.what === PLAN ? NO_PLAN_MS : STILL_MS;
 export function stillSince(before: Since, state: ConnectState, nodes: readonly Seen[], now: number): Since {
   const next: Since = new Map();
   if (!runOn(state)) return next;
+  const rests = (chat?: string) => chat === "yourTurn" || chat === "background";
   const idle = !state.run!.ready && !tasksIn(state.run!, state);
   for (const { chat: id, part, state: at } of state.run!.slots) {
     if (!id) continue;
     const node = nodes.find((n) => n.id === id);
     const notes = state.items.filter((i) => i.kind === "note" && i.status === "sent" && i.to[0] === id && !i.received.includes(id));
     const open = [...openTasksOf(state, id), ...notes];
-    const plans = part === "lead" && at === "on" && idle && !open.length && node?.chat === "yourTurn";
+    const plans = part === "lead" && at === "on" && idle && !open.length && rests(node?.chat);
     if (!node || (!open.length && !plans) || node.attention || node.chat === "working" || isListening(state, id)) continue;
-    const what = plans ? PLAN : open.map((i) => `${i.id} ${i.status}`).join();
+    // An orchestrator may go on by itself from what it left running.
+    const what = plans ? (node.chat === "background" ? `${PLAN} later` : PLAN) : open.map((i) => `${i.id} ${i.status}`).join();
     const was = before.get(id);
     next.set(id, was?.what === what && was.at <= now ? was : { what, at: now });
   }
@@ -42,13 +46,15 @@ export function useStill(held: WakeHeld[], state: ConnectState, nodes: readonly 
   const since = useRef<Since>(new Map());
   const now = Date.now();
   since.current = stillSince(since.current, state, nodes, now);
-  const still = [...since.current].filter(([, s]) => now - s.at >= waitOf(s)).map(([id]) => id).join();
+  const still = [...since.current].filter(([, s]) => now - s.at >= waitOf(s)).map(([id, s]) => `${s.what.startsWith(PLAN) ? "plan" : nodes.find((n) => n.id === id)?.chat === "background" ? "on" : "still"} ${id}`).join();
   return useMemo(() => {
     const lead = leadOfRun(state);
     if (!still || !lead) return held;
-    const ids = still.split(",");
+    const words: Record<string, string> = { plan: NO_PLAN, on: STILL_ON, still: STILL };
+    const by = new Map(still.split(",").map((x) => [x.slice(x.indexOf(" ") + 1), words[x.slice(0, x.indexOf(" "))]]));
+    const ids = [...by.keys()];
     const named = (h: WakeHeld) => h.why === "draft" || h.why === "unsent" || h.why === "changed" || h.why === "unverified";
     return [...held.filter((h) => named(h) || !ids.includes(h.to)),
-      ...ids.filter((id) => !held.some((h) => h.to === id && named(h))).map((to) => ({ lead, to, words: since.current.get(to)?.what === PLAN ? NO_PLAN : STILL, why: "still" as const }))];
+      ...ids.filter((id) => !held.some((h) => h.to === id && named(h))).map((to) => ({ lead, to, words: by.get(to)!, why: "still" as const }))];
   }, [held, still, state]);
 }

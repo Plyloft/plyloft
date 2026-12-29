@@ -224,7 +224,9 @@ impl Room {
                         if let Some(reviews) = reviews {
                             link["teamPart"] = json!(if reviews { "reviewer" } else { "worker" });
                         }
-                        link["state"] = json!(self.state_of(target, now()));
+                        // The agents know no word for work left in the background.
+                        let state = self.state_of(target, now());
+                        link["state"] = json!(if state.at_work() { ChatState::Working } else { state });
                     }
                     if self.takes_tasks(target, me) {
                         link["assignsTasks"] = json!(true);

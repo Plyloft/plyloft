@@ -107,7 +107,7 @@ import {
   type ReadinessKind,
 } from "../lib/tileHeaderStatus";
 import { followDrawn, type DrawnStream } from "../lib/ptyDrawn";
-import { createWriteBatcher } from "../lib/xtermBatch";
+import { createWriteBatcher, parseAtOnce } from "../lib/xtermBatch";
 import {
   readinessNotedOnScreenChange,
   readinessNotesDraw,
@@ -983,7 +983,10 @@ export function Terminal({
     // spawn: what arrives first is held (`lib/earlyPtyEvents`) and handed to
     // the handlers below once the spawn returned, in order, each once.
     const wantedId = ptyIdFor(tileId ?? screenTileId);
-    drawnStream = followDrawn(wantedId, () => batcher.flush());
+    drawnStream = followDrawn(wantedId, () => {
+      parseAtOnce(term);
+      batcher.flush();
+    });
     let spawnAt = 0;
     // The died-at-once facts (`lib/startFailure`): typing, the program's
     // screen set-up, and its first output as text (bounded).

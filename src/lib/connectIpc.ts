@@ -24,7 +24,8 @@ export interface Peer {
 }
 
 /** The only words about a chat's screen that ever leave the window. */
-export type ChatState = "working" | "yourTurn" | "asksPerson" | "usageLimit" | "unknown";
+/** `background`: at its prompt, while something it started still runs. */
+export type ChatState = "working" | "yourTurn" | "background" | "asksPerson" | "usageLimit" | "unknown";
 
 export interface Requirement {
   repo: string;

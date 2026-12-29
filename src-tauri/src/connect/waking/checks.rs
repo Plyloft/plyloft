@@ -574,3 +574,15 @@ fn the_last_wake_still_gets_its_enter_for_the_task_and_for_its_report() {
     r.control(Action::Pause { id: "*".into(), paused: true }).unwrap();
     assert!(r.wake_enter(&report, "a", |_| panic!("paused")).is_err());
 }
+
+#[test]
+fn a_server_left_on_keeps_no_new_work_from_a_chat_at_its_prompt() {
+    let mut r = team();
+    let key = give(&mut r, "b", "Fix it");
+    allow(&mut r, 3);
+    beat(&mut r, "b", ChatState::Working);
+    assert_eq!((due(&r), why(&r)), (None, Some("busy")));
+    beat(&mut r, "b", ChatState::Background);
+    assert_eq!(due(&r), Some((key.clone(), "b".into())));
+    assert_eq!(press(&mut r, &key, "b"), Ok(1));
+}

@@ -38,7 +38,7 @@ export function listeningOf(state: ConnectState, chat: (id: string) => string | 
     }
     if (wait.ended == null || openTasksOf(state, p.id).some((t) => t.status !== "sent")) continue;
     const word = chat(p.id);
-    if (word === "working" || (!wait.ranOut && (word !== "yourTurn" || now - wait.ended < BETWEEN))) continue;
+    if (word === "working" || word === "background" || (!wait.ranOut && (word !== "yourTurn" || now - wait.ended < BETWEEN))) continue;
     if (!seen.has(stoppedKey({ id: p.id, at: wait.ended }))) all.stopped.push({ id: p.id, at: wait.ended });
   }
   return all;

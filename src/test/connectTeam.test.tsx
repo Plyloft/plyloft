@@ -278,7 +278,9 @@ describe("the state an orchestrator reads", () => {
   it("is one closed word, and unknown whenever the header isn't sure", () => {
     expect(chatState(tile, undefined, at)).toBe("yourTurn");
     expect(chatState({ ...tile, readiness: { ...idle, running: true } }, undefined, at)).toBe("working");
-    expect(chatState({ ...tile, readiness: { ...idle, background: true } }, undefined, at), "never given up").toBe("working");
+    expect(chatState({ ...tile, readiness: { ...idle, background: true } }, undefined, at), "a server left on").toBe("background");
+    expect(chatState({ ...tile, readiness: { ...idle, matcherIdle: false, background: true } }, undefined, at)).toBe("working");
+    expect(chatState({ ...tile, readiness: { ...idle, matcherIdle: null, background: true } }, undefined, at)).toBe("working");
     expect(chatState({ ...tile, readiness: { ...idle, waiting: true } }, undefined, at)).toBe("asksPerson");
     expect(chatState({ ...tile, question: "decision" }, undefined, at)).toBe("asksPerson");
     expect(chatState({ ...tile, menuInView: true }, undefined, at)).toBe("asksPerson");

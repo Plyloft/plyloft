@@ -287,7 +287,7 @@ impl Job {
                 first: slot.and_then(|s| s.base.clone()).or_else(|| a.base.clone()),
                 checks_ok: run.checks_ok.clone(),
                 reviewer,
-                working: chat.as_ref().is_some_and(|c| room.state_of(c, now()) == ChatState::Working),
+                working: chat.as_ref().is_some_and(|c| room.state_of(c, now()).at_work()),
                 text: item.map(|x| x.text.clone()).or_else(|| room.kept.iter().find(|k| k.id == self.task).map(|k| k.text.clone())),
                 chat: chat.and_then(|c| room.peer(&c).ok().map(|p| (c, PathBuf::from(&p.cwd)))),
                 a,

@@ -64,11 +64,15 @@ export const tasksIn = (run: TeamRun, { items = [], before }: OnScreen) => {
   const kept = keptTasks(run, before);
   return run.after.length + kept.length + givenTasks(run, items).filter((i) => i.status !== "cancelled" && !kept.some((k) => k.id === i.id)).length;
 };
+const needsPerson = (s: RunSlot) => s.state === "held" && !!s.why && !BY_ITSELF.includes(s.why);
 /** Nobody plans while the chat that plans waits for the person. */
 const planWaits = (run: TeamRun, now: OnScreen) => {
   const { asks = [], held = [] } = now;
   const lead = run.slots.find((s) => s.part === "lead");
-  return !tasksIn(run, now) && !!lead && ((lead.state === "held" && !!lead.why && !BY_ITSELF.includes(lead.why)) || asks.some((a) => a.id === lead.chat && !!a.attention) || held.some((h) => h.to === lead.chat && h.why === "still"));
+  // Its goal comes once a chat that does the work is ready.
+  const workers = run.slots.filter((s) => s.part === "worker" && s.state !== "gone");
+  const nobody = lead?.state === "toMessage" && workers.length > 0 && workers.every(needsPerson);
+  return !tasksIn(run, now) && !!lead && (nobody || needsPerson(lead) || asks.some((a) => a.id === lead.chat && !!a.attention) || held.some((h) => h.to === lead.chat && h.why === "still"));
 };
 
 /** Over, and not done: nobody finished it. */
@@ -78,7 +82,7 @@ const UNDONE: readonly RunLook["what"][] = ["noAnswer", "lost", "blocked", "decl
 const stands = (run: TeamRun, now: OnScreen) => {
   const lead = run.slots.find((s) => s.part === "lead")?.chat;
   return run.after.length > 0 && run.after.every((a) => a.stage === "done") && tasksIn(run, now) === run.after.length &&
-    run.slots.some((s) => s.state === "held" && !!s.why && !BY_ITSELF.includes(s.why)) &&
+    run.slots.some(needsPerson) &&
     !now.asks?.some((a) => a.id === lead && a.chat === "working");
 };
 

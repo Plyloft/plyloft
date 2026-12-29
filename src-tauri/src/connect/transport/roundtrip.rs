@@ -1251,6 +1251,8 @@ fn real_sidecars_assign_report_and_follow_a_task() {
     assert_eq!(peers["identity"]["orchestrator"], true);
     assert_eq!(peers["links"][0]["takesTasks"], true);
     assert_eq!(peers["links"][0]["state"], "yourTurn");
+    act(Action::States { states: HashMap::from([("f".into(), ChatState::Background)]), drafts: Default::default() });
+    assert_eq!(data(d.call("peers", json!({})))["links"][0]["state"], "working", "a word the agents know");
     let worker = data(f.call("peers", json!({})));
     assert_eq!(worker["links"][0]["assignsTasks"], true);
     assert!(worker["links"][0].get("state").is_none());

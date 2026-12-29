@@ -16,7 +16,7 @@ import { useCopies } from "../store/copiesStore";
 import { useUi } from "../store/uiStore";
 import type { CopyView } from "../lib/copies";
 import { act, renderHook } from "@testing-library/react";
-import { NO_PLAN, NO_PLAN_MS, STILL, STILL_MS, useStill } from "../lib/connectStill";
+import { NO_PLAN, NO_PLAN_MS, STILL, STILL_MS, STILL_ON, useStill } from "../lib/connectStill";
 import type { WakeHeld } from "../components/connect/Waking";
 import { renderUi, screen, waitFor, within } from "./render";
 
@@ -288,6 +288,36 @@ describe("the first view of a team", () => {
     renderUi(<RunPage ws="w" run={s.run!} now={5} state={s} nodes={[node("lead", "Lead"), node("a", "Search")]} wakeHeld={[{ lead: "lead", to: "a", why: "still", words: STILL }]}
       act={async () => true} onEnd={() => {}} onOpenCopies={() => {}} onFocus={() => {}} onOpen={() => {}} />, { fixtures: { copy_list: [], connect_run_tools: OK } });
     expect(within(screen.getByRole("region", { name: "Waits for you" })).getByText(STILL)).toBeTruthy();
+  });
+  it("names a chat with a task open where only a server left on still runs, and a chat that plans the same, later", () => {
+    const base: ConnectState = { enabled: true, paused: false, version: 1, nodes: [], edges: [], items: [], run: run() };
+    const after6 = (s: ConnectState, lead: string, a: string) => {
+      vi.useFakeTimers();
+      try {
+        const { result, rerender } = renderHook(() => useStill(NONE, s, [{ id: "lead", chat: lead }, { id: "a", chat: a }]));
+        vi.advanceTimersByTime(STILL_MS - 1);
+        rerender();
+        expect(result.current).toEqual([]);
+        vi.advanceTimersByTime(1);
+        rerender();
+        return result.current.map((h) => [h.to, h.words]);
+      } finally {
+        vi.useRealTimers();
+      }
+    };
+    expect(after6({ ...base, items: [task("t1", "sent")] }, "yourTurn", "background")).toEqual([["a", STILL_ON]]);
+    expect(after6({ ...base, items: [task("t1", "accepted")] }, "yourTurn", "background")).toEqual([["a", STILL_ON]]);
+    expect(after6({ ...base, items: [task("t1", "accepted")] }, "yourTurn", "working")).toEqual([]);
+    expect(after6(base, "background", "yourTurn")).toEqual([["lead", NO_PLAN]]);
+  });
+  it("waits for the person, and doesn't plan, while the only chats that work are held and the goal isn't given", () => {
+    const lead = slot("lead", { part: "lead", state: "toMessage" });
+    const says = (...slots: RunSlot[]) => [runLine(run({ slots: [lead, ...slots] })).head, runState(run({ slots: [lead, ...slots] }))];
+    expect(says(slot("a", { state: "held", why: "text" }))).toEqual(["Waiting for you", "waits"]);
+    expect(says(slot("a", { state: "held", why: "text" }), slot("b", { state: "gone" }), slot("r", { part: "reviewer" }))[1]).toBe("waits");
+    expect(says(slot("a", { state: "held", why: "text" }), slot("b"))[1]).toBe("working");
+    expect(says(slot("a", { state: "held", why: "busy" }))[1]).toBe("working");
+    expect(runState(run({ slots: [slot("lead", { part: "lead" }), slot("a", { state: "held", why: "text" })] }))).toBe("working");
   });
   it("doesn't call a task nobody finished done, nor a team that only waits for the person working", () => {
     const over = [after(), after({ task: "t2" })];

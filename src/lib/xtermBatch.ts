@@ -23,6 +23,14 @@ export type WriteBatcher = {
   dispose(): void;
 };
 
+/** xterm parses what is written to it next at once, as after a key, not after
+ *  a timer of its own: in a hidden window that one comes a second late, and a
+ *  terminal that prints now and then would never be up to date. Bytes that
+ *  already wait in xterm keep their timer. */
+export function parseAtOnce(term: unknown): void {
+  (term as { _core?: { _writeBuffer?: { handleUserInput?: () => void } } })._core?._writeBuffer?.handleUserInput?.();
+}
+
 export function concatChunks(chunks: Uint8Array[]): Uint8Array {
   let total = 0;
   for (const c of chunks) total += c.length;

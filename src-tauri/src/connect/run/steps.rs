@@ -7,6 +7,8 @@ use super::*;
 const CLAIM: Duration = Duration::from_secs(120);
 /// The orchestrator sits at its prompt this long before the run is over.
 const SETTLED: i64 = 60_000;
+/// As long as the window waits before it says that nothing moves.
+const LEFT_ON: i64 = 5 * 60_000;
 pub(in crate::connect) const TOPIC: &str = "The work of this team";
 /// What the window may say of a place.
 const FROM_WINDOW: [&str; 15] = [
@@ -370,7 +372,7 @@ impl Room {
         } else if run.moment.short && !self.busy(run) {
             "used"
         } else {
-            let free = run.lead().is_some_and(|l| self.state_of(l, t) == ChatState::YourTurn && !self.listening.contains(l));
+            let free = run.lead().is_some_and(|l| self.state_of(l, t).at_prompt() && !self.listening.contains(l));
             if let Some(run) = &mut self.run {
                 run.moment.lead_free = free.then(|| run.moment.lead_free.filter(|at| *at <= t).unwrap_or(t));
             }
@@ -421,6 +423,8 @@ impl Room {
     /// All the person asked for is done, for this long at least.
     fn ready_for(&self, t: i64, more: i64) -> bool {
         let Some(run) = &self.run else { return false };
+        // With something still running it may go on by itself, or never.
+        let more = more + if run.lead().is_some_and(|l| self.state_of(l, t) == ChatState::Background) { LEFT_ON } else { 0 };
         let settled = self.todo().is_none() && run.slots.iter().all(|s| matches!(s.state, SlotState::On | SlotState::Gone));
         run.on && run.given > 0 && settled && !self.busy(run) && run.moment.lead_free.is_some_and(|at| t - at >= SETTLED + more)
     }
@@ -467,7 +471,7 @@ impl Room {
             after: run.after.clone(),
             ready,
             look: self.look(run),
-            finishing: if run.on { vec![] } else { chats.filter(|c| self.state_of(c, t) == ChatState::Working).collect() },
+            finishing: if run.on { vec![] } else { chats.filter(|c| self.state_of(c, t).at_work()).collect() },
             spent: !run.on && run.spent(),
         })
     }

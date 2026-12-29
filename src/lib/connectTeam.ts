@@ -16,12 +16,14 @@ export function chatState(tile: Observed, stage: ClaudeChatReadiness | undefined
   const r = tile.readiness;
   if (!r || stage === "starting" || stage === "ended") return "unknown";
   if (r.waiting) return "asksPerson";
-  if (r.running || r.background) return "working";
+  if (r.running) return "working";
   // null: the prompt matcher can't answer. The header may still guess Ready
   // from silence; another chat is never told that guess.
+  if (r.background && r.matcherIdle == null) return "working";
   if (r.viewingUsage || r.matcherIdle == null || tile.lastOutputAt == null) return "unknown";
   const header = tileHeaderStatusFor(tile.kind, r, tile.startedAt, now);
-  if (header.ready) return "yourTurn";
+  if (header.ready) return r.background ? "background" : "yourTurn";
+  if (r.background) return "working";
   if (header.workingSince <= tile.startedAt && now - tile.startedAt < STARTING_MS) return "unknown";
   // A long silence is the header's own "No output for…", not work.
   if (idleWarning(Math.max(tile.lastOutputAt, header.workingSince), now)) return "unknown";

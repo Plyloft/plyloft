@@ -1595,3 +1595,36 @@ fn the_orchestrator_can_tell_who_works_from_who_reviews() {
     let mine = r.peers_view(&of(&r, Part::Worker)).unwrap();
     assert!(mine["links"][0].get("teamPart").is_none(), "only the orchestrator chooses");
 }
+
+#[test]
+fn a_task_a_chat_already_has_is_not_hurried_while_something_it_started_runs() {
+    let mut r = team(|_| ());
+    let worker = of(&r, Part::Worker);
+    let key = give(&mut r, &worker, "Fix it").unwrap();
+    take(&mut r, &key);
+    beat(&mut r, ChatState::YourTurn);
+    r.expire(now());
+    *r.run.as_mut().unwrap().moment.idle.get_mut(&key).expect("it is timed") -= 3 * 60_000;
+    r.expire(now());
+    assert!(r.second_wake_due(&key));
+    r.items.iter_mut().for_each(|x| x.created -= 60_000);
+    beat(&mut r, ChatState::Background);
+    assert!(r.wake_next_for_tests().is_empty(), "its tests may run there");
+    beat(&mut r, ChatState::YourTurn);
+    assert_eq!(r.wake_next_for_tests(), [worker]);
+}
+
+#[test]
+fn a_team_whose_orchestrator_left_something_running_is_ready_later_and_not_never() {
+    let mut r = team(|_| ());
+    r.run.as_mut().unwrap().given = 1;
+    r.run.as_mut().unwrap().slots.iter_mut().for_each(|s| s.state = SlotState::On);
+    beat(&mut r, ChatState::Background);
+    r.expire(now());
+    *r.run.as_mut().unwrap().moment.lead_free.as_mut().expect("it is at its prompt") -= 61_000;
+    r.expire(now());
+    assert!(!view(&r).ready, "it may go on by itself");
+    *r.run.as_mut().unwrap().moment.lead_free.as_mut().unwrap() -= 5 * 60_000;
+    r.expire(now());
+    assert!(view(&r).ready);
+}

@@ -84,7 +84,7 @@ class Room {
       if (a.state === "opening" && (s.state !== "opening" || (s.pty && a.pty && s.pty !== a.pty))) throw NO;
       if (a.state === "toOpen" && (!["opening", "held", "gone"].includes(s.state) || s.chat)) throw NO;
       if (a.state === "toMessage" && (!["messaging", "held"].includes(s.state) || !s.chat)) throw NO;
-      if (a.state === "toMessage" && s.state === "messaging") this.wakes--;
+      if (s.state === "messaging" && (a.state === "toMessage" || (a.state === "held" && a.why !== "sentence"))) this.wakes--;
       if (a.state === "on" && s.state === "messaging") s.told = true;
       Object.assign(s, { state: a.state, why: a.why ?? null, pty: a.state === "toOpen" ? null : a.pty ?? s.pty, copyId: a.copy ?? s.copyId });
     }
@@ -407,6 +407,36 @@ describe("Stop between two steps", () => {
     await pass(10_000);
     expect(typed(r)).toEqual([]);
     expect([claims, slot("w1").state, room.wakes]).toEqual([2, "toMessage", 0]);
+  });
+});
+
+describe("a chat that prints so often that nothing can be written", () => {
+  it("is said after 20 seconds, lets the others go on, and gets its message once it can", async () => {
+    room = new Room([place("w1", "worker", "Claude"), place("w2", "worker", "Claude")]);
+    const r = mount();
+    let prints: string | null = null;
+    const got: unknown[] = [];
+    r.tauri.fixture("pty_write", (a: Record<string, unknown>) => {
+      if (a.id === prints) throw "The screen changed meanwhile, so nothing was written.";
+      got.push(a.id);
+    });
+    await pass();
+    prints = waiting()[0].wantedPty ?? null;
+    start(waiting()[0]);
+    await pass(12_000);
+    expect(slot("w1").state).not.toBe("held");
+    await pass(20_000);
+    expect([slot("w1").state, slot("w1").why, room.wakes]).toEqual(["held", "unclear", 0]);
+    for (const t of waiting()) start(t);
+    await pass(12_000);
+    expect(slot("w2").state).toBe("on");
+    expect([slot("w1").state, slot("w1").why]).toEqual(["held", "unclear"]);
+    expect(got).not.toContain(prints);
+    const id = prints;
+    prints = null;
+    await pass(15_000);
+    expect(slot("w1").state).toBe("on");
+    expect(got.filter((x) => x === id)).toHaveLength(1);
   });
 });
 
