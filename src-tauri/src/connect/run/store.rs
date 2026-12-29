@@ -88,7 +88,7 @@ impl Run {
 
 /// What was read of one project, ready for its room.
 pub(in crate::connect) type Kept = (Option<Run>, Option<CardRun>);
-fn kept(v: &Value) -> Kept {
+pub(super) fn kept(v: &Value) -> Kept {
     let team = serde_json::from_value::<Run>(v["team"].clone()).ok().filter(Run::sane).map(|mut run| {
         run.why.get_or_insert_with(|| "quit".into());
         run
@@ -243,7 +243,7 @@ impl Saved {
 }
 
 impl Room {
-    fn run_now(&self, t: i64) -> Option<Value> {
+    pub(super) fn run_now(&self, t: i64) -> Option<Value> {
         let team = self.run.as_ref().map(|r| {
             let mut run = r.clone();
             run.used.ms = r.ms(t);
