@@ -37,6 +37,12 @@ function tree(): string {
 }
 
 describe("the controls tree", () => {
+  it("says a team control's own marks, whatever its words", () => {
+    html(`<section aria-label="Your team" data-run-state="paused" data-run-why="time"><button data-run="resume">Go on</button></section>`);
+    expect(tree()).toMatch(/region "Your team" .*\(run-state=paused, run-why=time\)/);
+    expect(tree()).toMatch(/button "Go on" .*\(run=resume\)/);
+  });
+
   it("names controls the way assistive tech does and skips what is hidden", () => {
     html(`
       <section aria-label="Board">

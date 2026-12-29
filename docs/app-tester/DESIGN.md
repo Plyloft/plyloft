@@ -905,6 +905,18 @@ walks' reports, or to `--report <folder>`.
   Settings draws it. It passes on builds from before the 1.187.0 fix too: the
   key was lost only now and then, so the proof is the unit test
   (`followedText.test.tsx`), and this only watches the real page.
+- **What goes wrong in a team.** `run-held` (a chat asks to trust its folder),
+  `run-stop-writing`, `run-quit-half`, `run-reopen`, `run-silent` (about seven minutes),
+  `run-versions`, `run-reload` and `run-reload-working` (`app.reload`, dev-only,
+  loads the page again), `run-clear`, `run-slow`, `run-off-in-check` and
+  `cards-stop-at-start`. They steer one pretend chat at a time, by files named
+  after its process (`pretend-cli.mjs` lists them). Plyloft writes a message and
+  its Enter at once, so no scenario stops it between the two.
+- **Controls by their marks.** The team's controls and states carry `data-run`
+  attributes; the controls tree shows them, and the scenarios look for them
+  before the words.
+- **Pictures.** With `PLY_REHEARSAL_SHOTS=<folder>` and the test helper serving,
+  the scenarios keep pictures of the window, named by the time.
 - **The smallest window.** `narrow-window` sizes the window to the app's own
   minimum (`app.resize`, dev-only) and asks of each control that it is whole,
   inside the window and not covered (`ui.locate`).

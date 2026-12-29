@@ -340,6 +340,12 @@ fn handle_line(line: &str, token: &str, app: &AppHandle) -> (Value, bool, bool) 
         "app.state" => app_state(app, &request.params),
         // The rehearsal's narrow window. Dev builds only.
         "app.resize" => app_resize(app, &request.params),
+        // The rehearsal loads the window again in the middle of something, as
+        // a crash of the page does. Dev builds only.
+        "app.reload" => match app.get_webview_window("main") {
+            Some(window) => window.eval("location.reload()").map(|()| json!({ "reloading": true })).map_err(|e| e.to_string()),
+            None => Err("there is no main window".into()),
+        },
         "app.quit" => return (success(request.id, json!({"quitting": true})), true, true),
         // Skills hub H2 (§12 testability): the background pull's cadence in
         // seconds for a walk; 0 puts the real 10 minutes back. Dev builds only.

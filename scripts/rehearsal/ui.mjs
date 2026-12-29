@@ -1,9 +1,9 @@
 // What the scenarios press and read, through the test bridge's DOM input: no
 // real mouse, no real keys, no clipboard.
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { alive, sleep, until } from "./app.mjs";
-import { CheckFailed } from "./bridge.mjs";
+import { Bridge, CheckFailed } from "./bridge.mjs";
 import { onceInOrder, outOfReach, receivedBy, sessionsOf, submittedBy, writtenTo } from "./lib.mjs";
 import { git } from "./sandbox.mjs";
 
@@ -16,6 +16,29 @@ export class Ui {
     this.app = app;
     this.paths = app.paths;
     this.say = say; // One line of evidence for the report.
+  }
+
+  /** A picture of the window, when the run was asked for them and the helper
+   *  that may take them is open (tools/ply-test-helper). Never a step. */
+  async shot(name) {
+    const folder = process.env.PLY_REHEARSAL_SHOTS;
+    const run = join(this.paths.testRoot, "run");
+    if (!folder || !existsSync(join(run, "helper.sock"))) return;
+    const helper = new Bridge({ socket: join(run, "helper.sock"), token: join(run, "helper.token") });
+    try {
+      await sleep(400);
+      const at = new Date().toTimeString().slice(0, 8).replaceAll(":", "");
+      const { files } = await helper.call("screenshot", { pid: this.app.pid, dir: join(this.paths.testRoot, "shots-tmp"), name: `${at}-${name}` });
+      mkdirSync(folder, { recursive: true });
+      for (const { path } of files) {
+        copyFileSync(path, join(folder, basename(path)));
+        unlinkSync(path);
+      }
+    } catch (error) {
+      this.say(`No picture of ${name}: ${error.message}`);
+    } finally {
+      helper.close();
+    }
   }
 
   // ── The page ──────────────────────────────────────────────────────────
