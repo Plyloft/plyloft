@@ -136,6 +136,12 @@ async function startOne(ws: string, id: string): Promise<void> {
   starting.set(ws, id);
   try {
     if (!(await step(ws, id, "starting"))) return;
+    // Stop, or the end of the line, came while the leave to start was given.
+    const line = useCardRun.getState().lines[ws]?.run;
+    if (!line || !lineOn(line, Date.now())) {
+      await step(ws, id, "waiting");
+      return;
+    }
     const asks = mayAsk.delete(ws);
     let outcome: StartOutcome = "refused";
     // The person was quicker: at work, built, shipped or put away by hand.
