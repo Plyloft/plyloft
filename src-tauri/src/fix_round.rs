@@ -62,19 +62,30 @@ pub(crate) fn set_self_checks(store: &KanbanStore, workspace_id: &str, card_id: 
 /// or a change git sees (ignored files aside). `None` when it can't be told
 /// (no copy, no snapshot, git failed): the window then doesn't start a
 /// check by itself on a guess, and says so as it does for any wait.
+/// `since_start`: for a first build (`changed_since_start`).
 #[tauri::command(async)]
 pub fn card_fix_round_changed(
     kanban: State<'_, KanbanStore>,
     workspace_id: String,
     card_id: String,
+    since_start: Option<bool>,
 ) -> Result<Option<bool>, String> {
     let card = kanban.get_card(&workspace_id, &card_id)?;
-    Ok(changed_since_snapshot(&card))
+    Ok(if since_start == Some(true) { changed_since_start(&card) } else { changed_since_snapshot(&card) })
+}
+
+/// 1.191.0: the same for a first build, which has no snapshot yet: against
+/// the commit the card's copy was made at. `None` when that isn't known.
+pub(crate) fn changed_since_start(card: &KanbanCard) -> Option<bool> {
+    changed_since(card, &card.worktree_base.as_ref()?.commit)
 }
 
 pub(crate) fn changed_since_snapshot(card: &KanbanCard) -> Option<bool> {
+    changed_since(card, &card.builder.as_ref()?.snapshots.last()?.sha)
+}
+
+fn changed_since(card: &KanbanCard, last: &str) -> Option<bool> {
     let path = std::path::PathBuf::from(card.worktree_path.as_deref()?);
-    let last = card.builder.as_ref()?.snapshots.last()?.sha.clone();
     if !path.is_dir() || last.trim().is_empty() {
         return None;
     }
