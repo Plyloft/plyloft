@@ -22,10 +22,12 @@ const readFileIf = (path) => { try { return readFileSync(path, "utf8"); } catch 
 /** One of the choices of a group on the sheet, by the group's name. */
 async function choose(ui, group, choice) {
   const rows = (await ui.tree()).split("\n");
+  const marked = refIn(rows.find((l) => l.includes(`run-value=${choice}`)));
+  if (marked) return ui.app.call("ui.click", { ref: marked });
   const at = rows.findIndex((l) => l.includes(`group "${group}"`));
   const ref = /\[ref=(e\d+)\]/.exec(rows.slice(at + 1).find((l) => l.includes(`button "${choice}`)) ?? "")?.[1];
   if (at < 0 || !ref) throw new Error(`no “${choice}” under “${group}”`);
-  await ui.app.call("ui.click", { ref });
+  return ui.app.call("ui.click", { ref });
 }
 
 /** Nothing opens and nothing is typed for `seconds`. */
@@ -37,17 +39,46 @@ async function nothingHappens(ui, since, seconds, why) {
   ui.say(`${why}: nothing opened and nothing was typed in ${seconds} s.`);
 }
 
+/** What a team's controls are called when they have no `data-run` (the first
+ *  builds of 1.191.0). */
+const LABELS = { start: "Start team", stop: "Stop", resume: "Resume team", goal: "What should the team do?" };
+const refIn = (row) => /\[ref=(e\d+)\]/.exec(row ?? "")?.[1] ?? null;
+const rowOf = async (ui, mark) => (await ui.tree()).split("\n").find((l) => new RegExp(`[(, ]${mark}[,)]`).test(l) && refIn(l)) ?? null;
+/** Presses a control of the team by what it does. */
+async function pressRun(ui, what) {
+  await until(`the team's “${what}”`, 20, async () => {
+    const ref = refIn(await rowOf(ui, `run=${what}`));
+    return (ref ? ui.app.call("ui.click", { ref }) : ui.click(LABELS[what], "button")).then(() => true, () => false);
+  }, 300);
+}
+/** What the page says of the team: by its mark, or by today's words. */
+const SAYS = {
+  "run-state=paused": "Paused: you stopped it",
+  "run-state=ready": "Ready for you",
+  "run=again": "Your team was working on",
+  "run-why=trust": "Asks to trust the folder",
+  "run-why=trial": "This version hasn’t been proved with this Plyloft",
+  "run-what=noAnswer": "A task got no answer",
+  "run=trial-Claude": "Use Claude Code 2.1.999 in this team",
+};
+const saysNow = async (ui, mark) => (await rowOf(ui, mark)) !== null || ui.shows(SAYS[mark]);
+async function says(ui, mark, seconds = 15) {
+  await until(`the page to say ${mark}`, seconds, () => saysNow(ui, mark), 300).catch((e) => check(false, `${e.message} (“${SAYS[mark]}”)`));
+  ui.say(`The page says ${mark}.`);
+}
+
 /** Presses Start a team…, fills the sheet and presses Start team. */
 async function startTeam(ui, goal, { reviewer = "Claude", shot = false, before = null } = {}) {
   await openConnect(ui);
   await pressFirst(ui, 'button "Start a team…');
-  await ui.waitText('dialog "Start a team"');
-  await ui.type("What should the team do?", goal);
+  const field = await until("the sheet of a new team", 15, async () => refIn(await rowOf(ui, "run=goal")) ?? ui.refOf(`textbox "${LABELS.goal}`), 300);
+  await ui.app.call("ui.type", { ref: field, text: goal });
+  if (await rowOf(ui, "run=change")) await pressRun(ui, "change");
   await choose(ui, "Reviewer", reviewer);
   await before?.();
   if (shot) await ui.shot("foglio-start-a-team");
   const began = Date.now();
-  await ui.press("Start team", "button");
+  await pressRun(ui, "start");
   return began;
 }
 /** What reached a chat's terminal, sent or not. */
@@ -77,8 +108,8 @@ function noDoubles(ui) {
   check(twice.length === 0, `a message went in doubled: ${twice[0]?.text.slice(0, 200)}`);
 }
 async function stopTeam(ui) {
-  await ui.press("Stop", "button");
-  await ui.expectText("Paused: you stopped it");
+  await pressRun(ui, "stop");
+  await says(ui, "run-state=paused");
 }
 
 const openConnect = async (ui) => {
@@ -116,8 +147,7 @@ export const RUN_SCENARIOS = [
       check(calls(ui, "assign").length === 2, `${calls(ui, "assign").length} tasks were given`);
       await ui.shot("controllo-in-corso");
 
-      await ui.press("Stop", "button");
-      await ui.expectText("Paused: you stopped it");
+      await stopTeam(ui);
       await ui.shot("fermata");
       await sleep(1500);
       await nothingHappens(ui, Date.now(), 8, "After Stop");
@@ -126,13 +156,13 @@ export const RUN_SCENARIOS = [
       const again = Date.now();
       await app.start();
       await ui.page("Terminals");
-      await ui.expectText("Your team was working on");
+      await says(ui, "run=again");
       await ui.shot("dopo-il-riavvio");
       await nothingHappens(ui, again, 8, "After the restart");
       check(!copies.some((c) => running(ui, c)), "a check started by itself after the restart");
 
       ui.control("checks-pass", "");
-      await ui.press("Resume team", "button");
+      await pressRun(ui, "resume");
       const back = await until("the four chats again", 180, () => {
         const open = sessionsOf(ui.log(), "claude").filter((e) => e.at >= again);
         return open.length >= 4 && open;
@@ -140,9 +170,9 @@ export const RUN_SCENARIOS = [
       check(back.every((s) => s.resumed && four.some((f) => f.session === s.session && f.cwd === s.cwd)), "Resume opened another conversation, or one in another folder");
 
       await openConnect(ui);
-      await until("the team to be ready", 300, () => ui.shows("Ready for you")).catch(() => {});
+      await until("the team to be ready", 300, () => saysNow(ui, "run-state=ready")).catch(() => {});
       await ui.shot("pronta");
-      await ui.expectText("Ready for you", 1);
+      await says(ui, "run-state=ready", 1);
       const failed = ui.log().find((e) => e.event === "connectEnded" && e.error);
       check(!failed, `a chat's turn ended with: ${failed?.error}`);
       check(sessionsOf(ui.log(), "claude").filter((e) => e.at >= again).length === 4, "a chat was opened twice");
@@ -227,7 +257,7 @@ export const RUN_SCENARIOS = [
       ui.control("next-screen", "trust");
       const held = await until("the chat that asks", 120, () => ui.log().find((e) => e.event === "screen" && e.screen === "trust"));
       await openConnect(ui);
-      await ui.expectText("Asks to trust the folder", 60);
+      await says(ui, "run-why=trust", 60);
       await ui.shot("una-chat-chiede-fiducia");
       await until("the other chat's report", 180, () => calls(ui, "report").some((e) => e.pid !== held.pid && e.given.stage === "completed"));
       const all = chatsSince(ui, began);
@@ -243,7 +273,7 @@ export const RUN_SCENARIOS = [
       const answered = Date.now();
       await ui.screen(held.pid, "prompt");
       await ui.arrivesOnce(held.pid, answered, [TAKES_TASKS], { seconds: 90 });
-      await until("the row to go", 60, async () => !(await ui.shows("Asks to trust the folder"))).catch(() => check(false, "the row about the folder stays after the answer"));
+      await until("the row to go", 60, async () => !(await saysNow(ui, "run-why=trust"))).catch(() => check(false, "the row about the folder stays after the answer"));
     },
   },
   {
@@ -261,7 +291,7 @@ export const RUN_SCENARIOS = [
       await sleep(8000);
       check(toldOf(ui, first.pid).length <= 1, "after Stop the first message went in more than once");
       await ui.shot("stop-mentre-scrive");
-      await ui.press("Resume team", "button");
+      await pressRun(ui, "resume");
       const chats = await opened(ui, began, 3);
       for (const c of chats) check(toldOf(ui, c.pid).length === 1, `a chat got ${toldOf(ui, c.pid).length} first messages`);
       noDoubles(ui);
@@ -270,11 +300,11 @@ export const RUN_SCENARIOS = [
       await stopTeam(ui);
       ui.say(wakesOf(ui, woken.pid).length ? "Stop came after the Enter of the wake." : "Stop came between the wake and its Enter.");
       await sleep(8000);
-      await ui.press("Resume team", "button");
+      await pressRun(ui, "resume");
       await until("the task's report", 240, () => reported(ui, woken.pid, "completed")).catch(() => check(false, "after Resume the task was never done"));
       noDoubles(ui);
       ui.control("draw-ms", 0);
-      await ui.expectText("Ready for you", 180);
+      await says(ui, "run-state=ready", 180);
       check(calls(ui, "report").filter((e) => e.given.stage === "completed").length === 1, "the task was done twice");
       ui.say(`The chat was woken with ${wakesOf(ui, woken.pid).length} messages, none doubled.`);
     },
@@ -305,11 +335,11 @@ export const RUN_SCENARIOS = [
       await app.start();
       await ui.page("Terminals");
       await nothingHappens(ui, again, 6, "After the restart");
-      await ui.press("Resume team", "button");
+      await pressRun(ui, "resume");
       await openConnect(ui);
-      await until("the team to be ready", 300, () => ui.shows("Ready for you")).catch(() => {});
+      await until("the team to be ready", 300, () => saysNow(ui, "run-state=ready")).catch(() => {});
       await ui.shot("meta-compito-ripreso");
-      await ui.expectText("Ready for you", 1);
+      await says(ui, "run-state=ready", 1);
       const reports = connectAnswers(ui, "receive").map(json).filter((m) => m.taskReport?.state === "completed").map((m) => m.taskReport.task);
       check(reports.length === 2 && new Set(reports).size === 2, `the orchestrator got ${reports.length} reports of ${new Set(reports).size} tasks`);
       check(calls(ui, "assign").length === 2, "a task was given again by the orchestrator");
@@ -335,7 +365,7 @@ export const RUN_SCENARIOS = [
       const wait = (wakes()[1].at - wakes()[0].at) / 1000;
       check(wait >= 170 && wait <= 240, `the second wake came after ${Math.round(wait)} s`);
       await openConnect(ui);
-      await ui.expectText("A task got no answer", 330);
+      await says(ui, "run-what=noAnswer", 330);
       await ui.shot("compito-senza-risposta");
       const told = (Date.now() - wakes()[1].at) / 1000;
       check(wakes().length === 2, `it was woken ${wakes().length} times`);
@@ -353,10 +383,10 @@ export const RUN_SCENARIOS = [
       await app.start();
       let waited = false;
       const began = await startTeam(ui, `${TASK} two`, { reviewer: "None", before: async () => {
-        await ui.expectText("Use Claude Code 2.1.999 in this team");
-        waited = await ui.shows("Tick the version that hasn’t been proved");
+        await says(ui, "run=trial-Claude");
+        waited = /\(.*disabled/.test((await rowOf(ui, "run=start")) ?? (await ui.tree('button "Start team')));
         await ui.shot("versione-da-spuntare");
-        const ref = await ui.refOf('checkbox "Use Claude Code 2.1.999');
+        const ref = refIn(await rowOf(ui, "run=trial-Claude")) ?? await ui.refOf('checkbox "Use Claude Code 2.1.999');
         await ui.app.call("ui.click", { ref });
       } });
       check(waited, "the sheet doesn't wait for the tick");
@@ -368,7 +398,7 @@ export const RUN_SCENARIOS = [
       await until("the task done by the other chat", 240, () => calls(ui, "report").some((e) => e.given.stage === "completed"));
       check(!reported(ui, third.pid, "completed"), "the chat with the newer version did the task");
       await openConnect(ui);
-      await ui.expectText("This version hasn’t been proved with this Plyloft", 60);
+      await says(ui, "run-why=trial", 60);
       await ui.shot("versione-nuova-trattenuta");
       check(submittedBy(ui.log(), third.pid).length === 0, "a message went to the chat with the newer version");
       ui.say("The ticked version worked and was woken; the newer one, not ticked, got nothing.");
@@ -396,7 +426,7 @@ export const RUN_SCENARIOS = [
       for (const s of live) check(toldOf(ui, s.pid).length <= 1, "a chat was told its part twice");
       check(new Set(live.map((s) => s.session)).size === live.length, "one conversation is open twice");
       check(new Set(live.map((s) => s.cwd)).size === live.length, "two chats work in one folder");
-      await until("the team to be ready", 240, () => ui.shows("Ready for you")).catch(() => check(false, "four minutes after the window was loaded again the team isn't ready"));
+      await until("the team to be ready", 240, () => saysNow(ui, "run-state=ready")).catch(() => check(false, "four minutes after the window was loaded again the team isn't ready"));
       check(calls(ui, "assign").length === 1, `the task was given ${calls(ui, "assign").length} times`);
     },
   },
