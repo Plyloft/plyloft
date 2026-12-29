@@ -264,9 +264,9 @@ test("what Plyloft sends back to a chat of a team is still known", (t) => {
   const after = source("src-tauri/src/connect/run/after.rs");
   if (!after.includes("const FINDINGS")) return t.skip("the step after a report isn't in this copy yet");
   for (const words of [CHECKS_FAILED, FOUND, COMMIT, "git diff {base}..{commit}"]) assert.ok(after.includes(words), words);
-  const [status, sheet] = ["RunStatus", "RunSheet"].map((f) => source(`src/components/connect/${f}.tsx`));
-  for (const words of ["What should the team do?", "Start team", 'label="Reviewer"']) assert.ok(sheet.includes(words), words);
-  for (const words of ["Resume team", "Your team was working on", ">Stop<"]) assert.ok(status.includes(words), words);
+  const page = ["RunPage", "RunSheet", "RunStatus", "Workspace"].map((f) => source(`src/components/connect/${f}.tsx`)).join("\n");
+  for (const mark of ["goal", "start", "change", "reviewer", "stop", "resume", "map", "again"]) assert.ok(page.includes(`data-run="${mark}"`), mark);
+  for (const mark of ["data-run-state=", "data-run-why=", "data-run-what=", "`trial-${"]) assert.ok(page.includes(mark), mark);
 });
 
 /** One chat of such a team: what waits for it, and what it said. */
