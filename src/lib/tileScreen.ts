@@ -549,7 +549,9 @@ export function claudeBoxProof(screen: readonly string[]): BoxProof {
   // The last one: a person's own row above it may look the same.
   let modeRowAt = footer.length - 1;
   while (modeRowAt >= 0 && !CLAUDE_MODE_FOOTER.test(footer[modeRowAt].trim())) modeRowAt--;
-  const modeAt = claudeRowsAsk(footer.slice(0, Math.max(0, modeRowAt))) ? -1 : modeRowAt;
+  // "enter to view tasks": the down arrow left the box, Enter isn't its own.
+  const taskChosen = /\benter to\b/i.test(footerText);
+  const modeAt = taskChosen || claudeRowsAsk(footer.slice(0, Math.max(0, modeRowAt))) ? -1 : modeRowAt;
   const modeRow = modeRowAt < 0 ? "" : footer[modeRowAt].trim();
   const mode = modeAt < 0 ? "" : footer.slice(modeAt).join(" ").replace(/\s+/g, " ").trim();
   const running =
@@ -576,6 +578,7 @@ export function claudeBoxProof(screen: readonly string[]): BoxProof {
     quiet &&
     !asks &&
     !claudeRowsCutAsk(footer) &&
+    !taskChosen &&
     top + 2 === bottom &&
     (CLAUDE_IDLE_FOOTER.test(footerText) || (bareMode && (turnOver || claudeCommandResultAbove(rows, top))));
   // Round 9: the box itself — one row between its rules, Claude's mode line

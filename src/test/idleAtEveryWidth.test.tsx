@@ -241,3 +241,19 @@ it("Claude's own list of background agents, with the keys in it, takes nothing",
     if (name.startsWith("box")) expect(gate("claude", noClock, { turn: "done" }), name).toBeNull();
   }
 });
+
+it("a Claude whose footer takes Enter for its background tasks takes nothing", () => {
+  // REAL: Claude 2.1.358 with a shell running, a clock, before and after the
+  // person's down arrow: Enter would open the task, not send the message.
+  const { box, "its task": task, list } = JSON.parse(readFileSync("src/test/fixtures/claude-task-chosen.json", "utf8")) as Record<string, string[]>;
+  const noClock = (rows: string[]) => rows.filter((r) => !/^  \d\d:\d\d:\d\d$/.test(r));
+  expect(task[task.length - 1]).toBe("  ⏵⏵ auto mode on · 1 shell · enter to view tasks");
+  for (const rows of [box, noClock(box)]) expect(gate("claude", rows, { turn: "done" })).toBeNull();
+  for (const rows of [task, noClock(task), list, noClock(list)])
+    for (const turn of ["none", "done"] as const) expect(gate("claude", rows, { turn })).toBe(targetUnknownWords("claude"));
+  // COMPOSED: narrower, cut as its other rows are.
+  for (const width of WIDTHS) {
+    const last = `  ${cutTo("⏵⏵ auto mode on · 1 shell · enter to view tasks", width - 4)}`;
+    expect(gate("claude", [...task.slice(0, -1), last], { turn: "done" }), last).not.toBeNull();
+  }
+});

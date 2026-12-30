@@ -1,0 +1,36 @@
+{
+ "box": [
+  "✻ Baked for 3s · done 1:43 AM · 1 shell still running",
+  "",
+  "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+  "❯ stop the background sleep command",
+  "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+  "  01:43:49",
+  "  ⏵⏵ auto mode on · 1 shell · ↓ to manage"
+ ],
+ "its task": [
+  "✻ Baked for 3s · done 1:43 AM · 1 shell still running",
+  "",
+  "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+  "❯ stop the background sleep command",
+  "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+  "  01:43:52",
+  "  ⏵⏵ auto mode on · 1 shell · enter to view tasks"
+ ],
+ "list": [
+  "✻ Waiting for 4 background agents to finish",
+  "",
+  "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+  "❯",
+  "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+  "  01:42:51",
+  "  ⏵⏵ auto mode on · 5 background tasks · enter to view tasks",
+  "",
+  "  ⏺ main",
+  "  ◯ general-purpose  waiting on 1 shell · Sleep 420 then done · since 1:39 AM",
+  "  ◯ general-purpose  Eseguendo sleep 400 in Bash                                            1m 2s · ↓ 32.6k tokens",
+  "  ◯ general-purpose  Eseguendo sleep 400 con Bash                                           1m 2s · ↓ 32.6k tokens",
+  "  ◯ general-purpose  Eseguendo sleep 400 con Bash                                           1m 2s · ↓ 32.6k tokens",
+  "  ◯ general-purpose  Eseguendo sleep 400 con Bash                                           1m 2s · ↓ 32.6k tokens"
+ ]
+}
