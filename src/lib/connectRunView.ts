@@ -2,6 +2,7 @@ import type { ConnectState, Item, Provider, RunAfter, RunConsent, RunLook, RunPa
 import type { RunTools } from "./connectRunIpc";
 import { clock } from "./connectListening";
 import { STILL_WORDS } from "./connectStill";
+import { waitsForPerson } from "./connectWaking";
 import { checksWords, RUN_LOOK, RUN_PAUSED, SLOT_WAITS } from "./teamRunWords";
 
 // What a team's state says to the person, in words. Nothing here decides
@@ -89,10 +90,10 @@ const stands = (run: TeamRun, now: OnScreen) => {
 
 /** Every chat that could go on asks the person something or is held for them:
  *  the others have nothing in hand, and Plyloft looks at no finished work. */
-const allWait = (run: TeamRun, { asks = [], items = [] }: OnScreen) => {
+const allWait = (run: TeamRun, { asks = [], items = [], held = [] }: OnScreen) => {
   const chats = run.slots.filter((s) => s.state !== "gone");
   const seen = (s: RunSlot) => asks.find((a) => a.id === s.chat);
-  const waits = (s: RunSlot) => needsPerson(s) || (!!s.chat && !!seen(s)?.attention);
+  const waits = (s: RunSlot) => needsPerson(s) || (!!s.chat && (!!seen(s)?.attention || held.some((h) => h.to === s.chat && waitsForPerson(h.why))));
   const workers = chats.filter((s) => s.part === "worker");
   const has = (s: RunSlot) => items.some((i) => i.kind === "task" && i.to[0] === s.chat && ["sent", "received", "accepted"].includes(i.status));
   const rests = (s: RunSlot) => s.state === "on" ? ["yourTurn", "background"].includes(seen(s)?.chat ?? "") && !has(s)

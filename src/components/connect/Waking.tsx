@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConnectAction, ConnectState } from "../../lib/connectIpc";
 import { clock } from "../../lib/connectListening";
-import { connectWakeNext, DRAFT, HELD, STOPPED, wakeMayFinish, wakingOn, type HeldWhy } from "../../lib/connectWaking";
+import { connectWakeNext, DRAFT, HELD, LATE, STOPPED, wakeMayFinish, wakingOn, type HeldWhy } from "../../lib/connectWaking";
 import { stillUnsent, textInBox, UNSENT, wakeChat } from "../../store/connectSend";
 import { runWaits } from "../../lib/teamRun";
 import { sentenceLeft } from "../../store/teamRunStore";
 import { everyBeat } from "../../lib/connectTick";
 import { CBtn, Select } from "../ux";
 
-export type WakeHeld = { lead: string; to: string; words: string; why: HeldWhy };
+/** `item`: what waits for it. */
+export type WakeHeld = { lead: string; to: string; words: string; why: HeldWhy; item?: string };
 type Unsent = WakeHeld & { pty: string };
 const EVERY = 5000;
 
@@ -36,10 +37,15 @@ export function useWaking(ws: string, state: ConnectState, now: () => ConnectSta
     let gone = false;
     let running = false;
     // Not `gone`: the last wake turns the permission off before its Enter.
+    // Since when a free chat's screen hasn't shown it, by chat.
+    const since = new Map<string, { item: string; at: number }>();
     const stopped = (lead: string) => (here.current !== ws || !wakeMayFinish(read.current(), lead) ? "Off" : null);
     const look = async (): Promise<WakeHeld[]> => {
       const left: WakeHeld[] = [];
-      for (const { lead, to, item, pty, held } of await connectWakeNext(ws)) {
+      const next = await connectWakeNext(ws);
+      // Nothing waits for it any more: its time begins again.
+      for (const to of since.keys()) if (!next.some((n) => n.to === to)) since.delete(to);
+      for (const { lead, to, item, pty, held } of next) {
         // Its first message comes before any wake.
         if (runWaits(read.current(), to)) continue;
         // Null: it was woken.
@@ -49,10 +55,14 @@ export function useWaking(ws: string, state: ConnectState, now: () => ConnectSta
           setUnsent((u) => [...u.filter((x) => x.to !== to), { lead, to, pty, words, why: "unsent" }]);
           break;
         }
+        if (!words) since.delete(to);
         if (!words || gone || !wakingOn(read.current())) break;
         // To the backend a box with text in it is only not free, as one at work.
         const draft = (!held || held === "busy") && textInBox(pty);
-        left.push({ lead, to, words: draft ? DRAFT : words, why: draft ? "draft" : held });
+        if (held || draft) since.delete(to);
+        else if (since.get(to)?.item !== item) since.set(to, { item, at: Date.now() });
+        const late = Date.now() - (since.get(to)?.at ?? Infinity) >= LATE;
+        left.push({ lead, to, item, words: draft ? DRAFT : words, why: draft ? "draft" : late ? "unclear" : held });
       }
       return left;
     };

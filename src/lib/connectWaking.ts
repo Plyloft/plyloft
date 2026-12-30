@@ -41,9 +41,14 @@ export const STOPPED = {
 } as const;
 
 /** Why a chat waits. `unsent`: Plyloft's sentence is in its box, without its Enter.
- *  `draft`: the person's own text is there, and nothing runs. `still`: of a
- *  team, and nothing has moved for some minutes (`run/still.rs`). */
-export type HeldWhy = WakeNext["held"] | "unsent" | "draft" | "still";
+ *  `draft`: the person's own text is there, and nothing runs. `unclear`: free
+ *  for the backend, and for {@link LATE} its screen hasn't shown it. `still`:
+ *  of a team, and nothing has moved for some minutes (`run/still.rs`). */
+export type HeldWhy = WakeNext["held"] | "unsent" | "draft" | "unclear" | "still";
+/** A free chat has its task within half a minute. */
+export const LATE = 60_000;
+/** What a message or an Enter of the person's helps, and nothing else. */
+export const waitsForPerson = (why: unknown) => why === "draft" || why === "unsent" || why === "changed" || why === "unverified" || why === "unclear";
 export const DRAFT = "Something is typed in its box. Send it or clear it.";
 type Holds = readonly { to: string; why: HeldWhy }[];
 /** Plyloft would wake this chat and can't, until the person sends it a message. */

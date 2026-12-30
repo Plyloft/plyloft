@@ -12,7 +12,7 @@ import { reported, reportedAt, unreadReports, useConnectReports } from "../../st
 import { useTiles } from "../../store/tileStore";
 import { CBtn } from "../ux";
 import { clock, NOT_LISTENING, type TeamListening } from "../../lib/connectListening";
-import { needsMessage, wakesItself } from "../../lib/connectWaking";
+import { needsMessage, waitsForPerson, wakesItself } from "../../lib/connectWaking";
 import type { GraphNode } from "./Graph";
 import { ListeningRow, type NotStarted } from "./Listening";
 import { readiness, StartTeam } from "./StartTeam";
@@ -169,7 +169,8 @@ function StartPart({ lead, several, state, nodes, onFocus }: Pick<Props, "state"
   );
 }
 
-export type Waiting = { why?: string; key: string; who: string; what: string; button: string; open: () => void; second?: { button: string; open: () => void } };
+/** `item`: the task, where that isn't the chat's own. */
+export type Waiting = { why?: string; key: string; item?: string; who: string; what: string; button: string; open: () => void; second?: { button: string; open: () => void } };
 
 /** The empty tab: the one press that makes a whole team. */
 function NoTeam({ onStartTeam }: { onStartTeam: () => void }) {
@@ -222,16 +223,18 @@ export function useTeamWaiting({ ws, state, nodes, now, onFocus, onOpen, onRevie
       ...(second && { second: { button: second.label, open: () => press(need, second.do) } }),
     };
   });
+  const member = (id: string) => team.some((p) => p.id === id);
   const placed = new Set(needs.map((x) => run!.slots.find((s) => s.slot === x.slot && s.state === "held")?.chat).filter(Boolean));
   // Only what a message or an Enter of the person's helps.
-  const stuck = (wakeHeld ?? []).filter((h) => placeOf(h.to) && !placed.has(h.to) && (h.why === "draft" || h.why === "unsent" || h.why === "changed" || h.why === "unverified" || h.why === "still"));
+  const stuck = (wakeHeld ?? []).filter((h) => placeOf(h.to) && !placed.has(h.to) && (waitsForPerson(h.why) || h.why === "still") &&
+    // What it asks has its own row.
+    !(h.why === "unclear" && member(h.to) && nodes.find((n) => n.id === h.to)?.attention));
   // One line speaks for those that only stopped listening.
   const quiet = (id: string) => listening.stopped.some((s) => s.id === id);
   const told = listening.stopped.length + listening.soon.length > 0 ? 1 : 0;
-  const member = (id: string) => team.some((p) => p.id === id);
   const waiting: Waiting[] = [
     ...needRows,
-    ...stuck.map((h) => ({ key: "wake-" + h.to, why: h.why === "draft" ? "text" : undefined, who: name(h.to), what: h.why === "draft" ? SLOT_WAITS.text : h.why === "still" ? h.words : `Something waits for it. ${h.words}`, button: "Open chat", open: () => onFocus([h.to]) })),
+    ...stuck.map((h) => ({ key: "wake-" + h.to, why: h.why === "draft" ? "text" : undefined, who: name(h.to), what: h.why === "draft" ? SLOT_WAITS.text : h.why === "still" ? h.words : `Something waits for it. ${h.why === "unclear" ? SLOT_WAITS.unclear : h.words}`, item: h.item, button: "Open chat", open: () => onFocus([h.to]) })),
     ...team.flatMap((p) => {
       if (placed.has(p.id)) return [];
       const words = nodes.find((n) => n.id === p.id)?.attention;

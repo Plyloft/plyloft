@@ -24,7 +24,7 @@ const due: WakeNext = { lead: "a", item: "task-1", to: "d", pty: "pty-d", held: 
 
 function Loop({ state }: { state: ConnectState }) {
   const held = useWaking("w", state, () => state);
-  return <p data-testid="held">{held.map((h) => `${h.lead} ${h.to}: ${h.words}`).join("|")}</p>;
+  return <p data-testid="held" data-why={held.map((h) => `${h.to} ${h.why} ${h.item}`).join("|")}>{held.map((h) => `${h.lead} ${h.to}: ${h.words}`).join("|")}</p>;
 }
 
 describe("the wake loop", () => {
@@ -89,6 +89,33 @@ describe("the wake loop", () => {
     await pass();
     expect(r.tauri.callsOf("connect_wake")).toEqual([]);
     expect(screen.getByTestId("held").textContent).toMatch(/^a d: ./);
+  });
+
+  it("says so when a free chat's screen hasn't shown it for a minute, and never of one at work", async () => {
+    // 2026-12-30: a task waited 8 minutes for a Codex, and the page said "Up next".
+    let t = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => t);
+    look = idle({ promptIdle: null, readyBox: null });
+    const r = mount();
+    const why = async (seconds = 0) => { t += seconds * 1000; await pass(); return screen.getByTestId("held").dataset.why; };
+    expect(await why()).toBe("d null task-1");
+    expect(await why(55)).toBe("d null task-1");
+    expect(await why(10)).toBe("d unclear task-1");
+    // The time is of this task, in a chat that is free all along.
+    next = [{ ...due, item: "task-2" }];
+    expect(await why()).toBe("d null task-2");
+    next = [{ ...due, item: "task-2", held: "busy" }];
+    expect(await why(300)).toBe("d busy task-2");
+    next = [{ ...due, item: "task-2" }];
+    expect(await why()).toBe("d null task-2");
+    expect(await why(65)).toBe("d unclear task-2");
+    // Another chat that is woken in the meantime doesn't start it again.
+    next = [{ ...due, item: "task-3", to: "e", pty: "pty-e" }, { ...due, item: "task-2" }];
+    expect(await why()).toContain("d unclear task-2");
+    expect(r.tauri.callsOf("connect_wake")).toEqual([]);
+    look = idle();
+    expect(await why()).not.toContain("unclear");
+    expect(r.tauri.callsOf("connect_wake").length).toBeGreaterThan(0);
   });
 
   it.each<[string, Partial<TileScreenNow>, WakeNext["held"], boolean]>([
