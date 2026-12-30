@@ -160,12 +160,13 @@ describe("the wake loop", () => {
   describe("on Windows", () => {
     const codex = () => useTiles.setState((s) => ({ byWorkspace: { w: { ...s.byWorkspace.w, tiles: s.byWorkspace.w.tiles.map((t) => ({ ...t, kind: "codex" as const })) } } }));
     const answers = { compare_tile_answer: () => ({ vendor: "codex", conversation: "known", turn: "done", answer: "Private answer" }) as CompareAnswer };
+    const codexBox = (text: string) => ["─ Worked for 3s • 11:22", "", `› ${text}`, "", "  gpt-6 high · ~/repo", "  ? for shortcuts"].join("\n");
     /** The box holds the sentence from the write until its Enter. It draws
      *  after the write was answered (before it: the test further down). */
     const drawn = (extra: Partial<TileScreenNow> = {}) => {
       let held = false;
       return {
-        wake: () => { setTimeout(() => { held = true; look = idle({ lastOutputAt: Date.now(), holds: () => held, ...extra }); }); },
+        wake: () => { setTimeout(() => { held = true; look = idle({ lastOutputAt: Date.now(), blockTail: codexBox(WAKE_SENTENCE), holds: () => held, ...extra }); }); },
         enter: () => { held = false; look = idle({ lastOutputAt: Date.now(), working: true, holds: () => false }); },
       };
     };
@@ -205,9 +206,8 @@ describe("the wake loop", () => {
 
     it("counts what Codex drew before the write was answered, once all of the sentence is there", async () => {
       codex();
-      const box = (text: string) => ["─ Worked for 3s • 11:22", "", `› ${text}`, "", "  gpt-6 high · ~/repo", "  ? for shortcuts"].join("\n");
       let sent = false;
-      const show = (text: string) => { look = idle({ lastOutputAt: Date.now(), blockTail: box(text), holds: () => !sent && text !== "" }); };
+      const show = (text: string) => { look = idle({ lastOutputAt: Date.now(), blockTail: codexBox(text), holds: () => !sent && text !== "" }); };
       const r = mount();
       r.tauri.fixture("compare_tile_answer", answers.compare_tile_answer);
       // Its first words only, then nothing more for longer than the quiet.
