@@ -29,7 +29,7 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - What your plan includes isn't known before a chat starts: a model it doesn't have is refused by Claude or Codex in that chat's terminal.
 - The model of a team that is already there can't be changed from its page. In a chat, Claude's or Codex's own `/model` works; when Plyloft opens that chat again it is back on the team's choice.
 
-**Verification.** VERIFY
+**Verification.** The short check on the changed parts is green. On a Mac, in Plyloft Test with real tiles: a team of Claude Haiku 5.5 and Codex GPT-6-Luna, both at low effort, opened with exactly those arguments, finished its task, and after quitting and **Resume team** went on with the same ones; a team left as set passed no model and no effort; no process was left after quitting. Still to do: the full gate, the same walk on Windows, a reviewer and a chat that joins later with a chosen model, and the page in the dark theme and in a narrow window.
 
 ## v1.191.0 — A team from one goal, and proposed cards that start in order
 
