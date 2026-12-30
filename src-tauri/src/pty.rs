@@ -470,7 +470,7 @@ fn run_reader_loop(
             Ok(0) => break,
             Ok(n) => {
                 if let Some(input) = &input {
-                    input.printed(n);
+                    input.printed_these(&buf[..n]);
                 }
                 stamp_activity(&activity);
                 if let Some(cap) = &capture {
@@ -1848,7 +1848,7 @@ impl PtyRegistry {
         kind: InputKind,
         automatic_rename: bool,
         drawn: Option<u64>,
-        permission: Option<crate::pty_answers::OnPermission>,
+        seen: Option<crate::pty_answers::KeySeen>,
         done: Done,
     ) -> Result<(), String> {
         let (input, activity) = {
@@ -1860,13 +1860,13 @@ impl PtyRegistry {
             return Err("connect-rename-deferred".into());
         }
         let enter = crate::connect::Enter::of(&data);
-        let (bytes, printed) = (data.clone(), input.printed_so_far());
+        let (bytes, shown) = (data.clone(), input.shown());
         input.push_at(data, kind, drawn, written_hook(id, activity), done).map_err(|e| match e.as_str() {
             PTY_BUSY if automatic_rename => "connect-rename-deferred".into(),
             _ => e,
         })?;
         // Only what was accepted is a submission.
-        let answered = input.answered(&bytes, permission, printed);
+        let answered = input.answered(&bytes, seen, shown, kind);
         if let Some(mut enter) = enter {
             enter.answered = answered;
             self.connect.sent(id, enter);
@@ -1887,7 +1887,7 @@ impl PtyRegistry {
         };
         let bytes = data.clone();
         input.push_at(data, InputKind::Own, Some(drawn), written_hook(id, activity), Box::new(|_| {}))?;
-        input.answered(&bytes, None, drawn);
+        input.answered(&bytes, None, drawn, InputKind::Own);
         Ok(())
     }
 
@@ -3567,7 +3567,8 @@ impl PtySessions {
     /// Plyloft's own `data`, handed over whole or refused, as
     /// [`PtyRegistry::write`] — but not waited for: `Ok` says its writer has
     /// it with nothing before it, not that the program read it. For a caller
-    /// that holds a lock.
+    /// that holds a lock. Only for Claude: a write to a Codex terminal is
+    /// counted ([`PtyInput::answered`] and `connect.sent`).
     pub(crate) fn post(&self, id: &str, data: &[u8]) -> Result<(), String> {
         let (input, activity) = {
             let guard = self.0.lock();

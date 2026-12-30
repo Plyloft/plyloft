@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { OnPermission } from "./codexPermission";
+import type { KeySeen } from "./codexPermission";
 import { writeWhenDrawn } from "./ptyDrawn";
 
 /** Plyloft's own words into a session (a Compare pass, a message for the
@@ -18,7 +18,7 @@ export function ptyWriteRename(id: string, data: Uint8Array, refuse: () => strin
   return writeWhenDrawn(id, refuse, (drawn) => invoke<void>("pty_write", { id, data: Array.from(data), automaticRename: true, drawn }));
 }
 
-/** A key the person pressed on Codex's own permission question. */
-export function ptyWriteAnswer(id: string, data: Uint8Array, permission: OnPermission) {
-  return invoke<void>("pty_write", { id, data: Array.from(data), permission });
+/** A key the person pressed in a Codex terminal, with what its screen showed. */
+export function ptyWriteSeen(id: string, data: Uint8Array, seen: KeySeen) {
+  return invoke<void>("pty_write", { id, data: Array.from(data), seen });
 }

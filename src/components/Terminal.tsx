@@ -121,8 +121,8 @@ import { drawShown, holdHiddenDraws } from "../lib/hiddenDraw";
 import { tellInputFull } from "../lib/ptyInputFull";
 import { fitGrid, gridFor } from "../lib/gpuGrid";
 import { gridSender } from "../lib/builderResize";
-import { onPermission } from "../lib/codexPermission";
-import { ptyWriteAnswer } from "../lib/ptyOwnWrite";
+import { keySeen } from "../lib/codexPermission";
+import { ptyWriteSeen } from "../lib/ptyOwnWrite";
 import { guardPty, isPtyClosing, type GuardedPty } from "../lib/ptyGone";
 import { handleAltArrowKey, handleTerminalClipboardKey, terminalKeyAction } from "../lib/terminalKeys";
 import { terminalFormShortcut } from "../lib/shortcuts";
@@ -1180,7 +1180,7 @@ export function Terminal({
         // and the grid's reflow must not reach a gone session (lib/ptyGone).
         // A size the PTY has already isn't sent again (`lib/builderResize`).
         const sendGrid = gridSender((cols, rows) => ptyResize(ptyId ?? wantedId, cols, rows), spawned);
-        if (ptyId) pty = guardPty(ptyId, { write: (id, data, permission) => (permission ? ptyWriteAnswer(id, data, permission) : ptyWrite(id, data)), refused: tellInputFull, resize: (_id, cols, rows) => sendGrid(cols, rows) });
+        if (ptyId) pty = guardPty(ptyId, { write: (id, data, seen) => (seen ? ptyWriteSeen(id, data, seen) : ptyWrite(id, data)), refused: tellInputFull, resize: (_id, cols, rows) => sendGrid(cols, rows) });
         if (onPtyId && ptyId) onPtyId(ptyId);
         // GH #70: a shell already idle at its prompt is judged by the
         // foreground probe, whatever it printed (now never lost: R7).
@@ -1195,7 +1195,7 @@ export function Terminal({
           // (its echo window would hide real output), never a submitted line.
           const input = memberInput(data);
           // Read before anything else moves: an answer to Codex sends nothing.
-          const permission = vendor === "codex" && ptyId ? onPermission(ptyId, data, () => screenRows(term)) : undefined;
+          const seen = vendor === "codex" && ptyId ? keySeen(ptyId, data, () => screenRows(term)) : undefined;
           if (input.typed) {
             inputRevision++;
             if (statusCheck && ptyId) {
@@ -1232,7 +1232,7 @@ export function Terminal({
               }
             }
           }
-          pty?.write(enc.encode(data), permission);
+          pty?.write(enc.encode(data), seen);
         };
         // R7: what came before the spawn returned, in order — after the
         // input path exists, so xterm's replies to a held query (a DA1, a

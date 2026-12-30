@@ -342,26 +342,29 @@ fn an_answered_permission_is_told_from_a_message_sent() {
     let registry = PtyRegistry::default();
     registry.connect.codex_for_tests();
     let (mut child, _printed) = started(&registry, "pty-d", ECHOES);
-    let enter = |typed: &[u8], sees: bool| {
-        types(&registry, "pty-d", b"\r");
+    let press = |marked: Option<u8>| {
+        thread::sleep(Duration::from_millis(200));
+        let drawn = registry.printed_so_far()["pty-d"];
+        let seen = marked.map(|marked| crate::pty_answers::KeySeen { drawn, marked });
+        registry.queue_key("pty-d", b"\r".to_vec(), crate::pty_io::InputKind::Typed, false, None, seen, Box::new(|_| {})).unwrap();
+    };
+    // Whether the conversation is still known after Enter with this in view.
+    let enter = |typed: &[u8], marked: Option<u8>| {
+        press(Some(0));
         registry.connect.call_for_tests();
         assert!(registry.connect.known_for_tests(), "the control");
         if !typed.is_empty() {
             types(&registry, "pty-d", typed);
         }
-        thread::sleep(Duration::from_millis(200));
-        let drawn = registry.printed_so_far()["pty-d"];
-        let permission = sees.then_some(crate::pty_answers::OnPermission { drawn, marked: 1 });
-        registry.queue_key("pty-d", b"\r".to_vec(), crate::pty_io::InputKind::Typed, false, None, permission, Box::new(|_| {})).unwrap();
-        // What the next look at that chat finds, free again.
+        press(marked);
         let known = registry.connect.known_for_tests();
         registry.connect.codex_for_tests();
         known
     };
-    assert!(enter(b"", true));
-    assert!(!enter(b"", false));
-    assert!(!enter(b"/new", true));
-    assert!(enter(b"", true), "what was typed went with that Enter");
+    assert!(enter(b"", Some(1)));
+    assert!(!enter(b"", None) && !enter(b"", Some(0)));
+    assert!(!enter(b"/new", Some(1)));
+    assert!(enter(b"", Some(1)), "what was typed went with that Enter at the box");
     registry.kill_all();
     let _ = child.wait();
 }

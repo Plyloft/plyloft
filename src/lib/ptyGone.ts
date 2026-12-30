@@ -13,7 +13,7 @@
 // session went — is ignored when it says "pty not found". Any other error
 // still rejects, unhandled, as before: nothing else is swallowed.
 
-import type { OnPermission } from "./codexPermission.ts";
+import type { KeySeen } from "./codexPermission.ts";
 
 /** Rust's words for a session that is no longer in the registry (`pty.rs`). */
 export const PTY_GONE = "pty not found";
@@ -45,7 +45,7 @@ export function isPtyClosing(id: string): boolean {
 }
 
 export interface PtyCalls {
-  write: (id: string, data: Uint8Array, permission?: OnPermission) => Promise<unknown>;
+  write: (id: string, data: Uint8Array, seen?: KeySeen) => Promise<unknown>;
   resize: (id: string, cols: number, rows: number) => Promise<unknown>;
   /** A refused write the caller tells the person about: true when it did. */
   refused?: (id: string, error: unknown, data: Uint8Array) => boolean;
@@ -53,7 +53,7 @@ export interface PtyCalls {
 
 export interface GuardedPty {
   /** Sent unless the PTY is closing or gone; "pty not found" is ignored. */
-  write: (data: Uint8Array, permission?: OnPermission) => void;
+  write: (data: Uint8Array, seen?: KeySeen) => void;
   resize: (cols: number, rows: number) => void;
   /** The PTY exited, or its terminal is being disposed: stop calling it. */
   close: () => void;
@@ -75,8 +75,8 @@ export function guardPty(id: string, calls: PtyCalls): GuardedPty {
     });
   };
   return {
-    write(data, permission) {
-      if (live()) settle(permission ? calls.write(id, data, permission) : calls.write(id, data), data);
+    write(data, seen) {
+      if (live()) settle(seen ? calls.write(id, data, seen) : calls.write(id, data), data);
     },
     resize(cols, rows) {
       if (live()) settle(calls.resize(id, cols, rows));

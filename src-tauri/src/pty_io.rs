@@ -12,7 +12,7 @@
 //!   moved: with anything still waiting, or typed and not drawn yet
 //!   (`pty_typed.rs`), it is refused ([`PTY_BUSY`]).
 
-use crate::pty_answers::{Answers, OnPermission};
+use crate::pty_answers::{Answers, KeySeen};
 use crate::pty_typed::Typed;
 use parking_lot::{Condvar, Mutex};
 use portable_pty::{MasterPty, PtySize};
@@ -119,6 +119,8 @@ struct Input {
     answers: Mutex<Answers>,
     /// Bytes read from the terminal so far: the `offset` its events end at.
     printed: std::sync::atomic::AtomicU64,
+    /// Where the last of them that wasn't only a title ended.
+    shown: std::sync::atomic::AtomicU64,
     /// The terminal it goes to, to ask what its program hasn't read.
     master: OnceLock<Weak<Master>>,
 }
@@ -203,8 +205,8 @@ impl PtyInput {
 
     /// These bytes were taken for the program, whoever wrote them. True for an
     /// Enter that only answered Codex's permission ([`Answers`]).
-    pub(crate) fn answered(&self, data: &[u8], seen: Option<OnPermission>, printed: u64) -> bool {
-        self.0.answers.lock().wrote(data, seen, printed)
+    pub(crate) fn answered(&self, data: &[u8], seen: Option<KeySeen>, shown: u64, kind: InputKind) -> bool {
+        self.0.answers.lock().wrote(data, seen, shown, kind == InputKind::Own)
     }
 
     /// The box isn't known, whatever the screen shows: the program has yet to
@@ -248,6 +250,21 @@ impl PtyInput {
     /// else hears of them.
     pub fn printed(&self, n: usize) {
         self.0.printed.fetch_add(n as u64, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// [`Self::printed`], of these. A window's title changes nothing on its
+    /// screen, and Codex sets one every second while it asks.
+    pub(crate) fn printed_these(&self, data: &[u8]) {
+        if !crate::pty_answers::only_titles(data) {
+            // Said first: whoever looks in between finds a screen too old.
+            self.0.shown.store(self.printed_so_far() + data.len() as u64, std::sync::atomic::Ordering::SeqCst);
+        }
+        self.printed(data.len());
+    }
+
+    /// A window that has drawn this much shows all there is to see.
+    pub(crate) fn shown(&self) -> u64 {
+        self.0.shown.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     pub fn printed_so_far(&self) -> u64 {

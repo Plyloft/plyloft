@@ -43,7 +43,7 @@ async function keys(kind: "codex" | "claude", shown: string, pressed: string[]) 
     act(() => pressed.forEach((key) => opened[opened.length - 1].input(key)));
     await act(() => vi.advanceTimersByTimeAsync(100));
     const said = view.tauri.callsOf("pty_write").slice(before).map(({ args }) => ({
-      key: new TextDecoder().decode(new Uint8Array(args.data as number[])), permission: args.permission,
+      key: new TextDecoder().decode(new Uint8Array(args.data as number[])), seen: args.seen,
     }));
     return { said, printed: data.length };
   } finally {
@@ -54,11 +54,12 @@ async function keys(kind: "codex" | "claude", shown: string, pressed: string[]) 
 
 it("says with the key that Codex's permission was on the screen", async () => {
   const { said, printed } = await keys("codex", ASKS, ["\r", "y", "/"]);
-  const permission = { drawn: printed, marked: 1 };
-  expect(said).toEqual([{ key: "\r", permission }, { key: "y", permission }, { key: "/", permission: undefined }]);
+  const seen = { drawn: printed, marked: 1 };
+  expect(said).toEqual([{ key: "\r", seen }, { key: "y", seen }, { key: "/", seen: undefined }]);
 });
 
-it("says nothing at Codex's prompt, nor of a question in another program", async () => {
-  expect((await keys("codex", FREE, ["\r"])).said).toEqual([{ key: "\r", permission: undefined }]);
-  expect((await keys("claude", ASKS, ["\r"])).said).toEqual([{ key: "\r", permission: undefined }]);
+it("says that Codex's box was there, and nothing of a question in another program", async () => {
+  const { said, printed } = await keys("codex", FREE, ["\r"]);
+  expect(said).toEqual([{ key: "\r", seen: { drawn: printed, marked: 0 } }]);
+  expect((await keys("claude", ASKS, ["\r"])).said).toEqual([{ key: "\r", seen: undefined }]);
 });

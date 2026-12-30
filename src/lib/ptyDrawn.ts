@@ -65,6 +65,13 @@ export function drawnNow(pty: string): number | undefined {
   return s && s.behind === 0 && !s.lost ? s.end : undefined;
 }
 
+/** How far the screen shows what was printed, also with more on its way;
+ *  undefined when some of it is never drawn. */
+export function drawnSoFar(pty: string): number | undefined {
+  const s = streams.get(pty);
+  return s && !s.lost ? s.end - s.behind : undefined;
+}
+
 /** The screen lacks output that will never be drawn: it says nothing of now,
  *  until its program draws it all again. */
 export const screenLost = (pty: string | null | undefined): boolean => !!pty && streams.get(pty)?.lost === true;
