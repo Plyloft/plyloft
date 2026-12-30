@@ -69,6 +69,17 @@ async function says(ui, mark, seconds = 15) {
   ui.say(`The page says ${mark}.`);
 }
 
+/** `None`, or the AI that reviews, as the person set it there. */
+async function reviewedBy(ui, who) {
+  const menu = () => rowOf(ui, "run-pick=reviewer");
+  // Builds before 1.192.0 have a group of buttons.
+  if (!(await menu())) return choose(ui, "Reviewer", who);
+  if (who === "None") return pressRun(ui, "no-reviewer");
+  await ui.app.call("ui.click", { ref: refIn(await menu()) });
+  await ui.app.call("ui.click", { ref: refIn(await rowOf(ui, `run-model=${who}`)) });
+  return ui.app.call("ui.click", { ref: refIn(await menu()) });
+}
+
 /** Presses Start a team…, fills the sheet and presses Start team. */
 async function startTeam(ui, goal, { reviewer = "Claude", shot = false, before = null } = {}) {
   await openConnect(ui);
@@ -77,7 +88,7 @@ async function startTeam(ui, goal, { reviewer = "Claude", shot = false, before =
   const field = await until("the sheet of a new team", 15, async () => refIn(await rowOf(ui, "run=goal")) ?? ui.refOf(`textbox "${LABELS.goal}`), 300);
   await ui.app.call("ui.type", { ref: field, text: goal });
   if (await rowOf(ui, "run=change")) await pressRun(ui, "change");
-  await choose(ui, "Reviewer", reviewer);
+  await reviewedBy(ui, reviewer);
   await before?.();
   if (shot) await ui.shot("foglio-start-a-team");
   const began = Date.now();
