@@ -197,6 +197,8 @@ const clocks = ([name, every, how, whole, narrow]) => ({
   name,
   about: `${whole ? "Every chat draws its whole screen again" : "Under every chat's box a clock changes"} every ${every} ms${how ? `, with the window ${how}` : ""}${narrow ? ", above a mode line cut by a narrow terminal" : ""}: each message still goes in, once. Then without a pause: whatever Plyloft can't write is written once it is quiet, and never twice.`,
   connect: true,
+  // The smallest window leaves 54 columns of the usual text on Windows.
+  textSize: narrow && WINDOWS ? 18 : null,
   async run({ app, ui }) {
     ui.control("checks-pass", "");
     ui.control("print-ms", every);
@@ -211,9 +213,10 @@ const clocks = ([name, every, how, whole, narrow]) => ({
       const chats = await opened(ui, began, 3).catch((e) => check(false, `with a clock every ${every} ms, ${e.message}`));
       ui.say(`A clock every ${every} ms: first messages ${chats.map((c) => Math.round((toldOf(ui, c.pid)[0].at - c.at) / 1000)).join(", ")} s after each start.`);
       if (narrow) {
-        // Below 43 columns Claude drops its mode line's hint.
+        // Below 43 columns Claude drops its mode line's hint. The last of three
+        // chats has a row of its own, and may be wide.
         const columns = chats.map((c) => ui.log().filter((e) => e.event === "size" && e.pid === c.pid && e.at <= toldOf(ui, c.pid)[0].at).at(-1)?.columns);
-        check(columns.every((n) => n < 43), `the terminals were ${columns.join(", ")} columns wide: not the narrow screen`);
+        check(columns.slice(0, 2).every((n) => n < 43), `the terminals were ${columns.join(", ")} columns wide: not the narrow screen`);
         ui.say(`The terminals were ${columns.join(", ")} columns wide.`);
         await ui.shot("chat-strette");
       }
@@ -374,7 +377,7 @@ export const RUN_SCENARIOS = [
       ui.control("turn-ms", 3000);
       const began = Date.now();
       await ui.press("Create and start", "button");
-      const builders = () => sessionsOf(ui.log(), "claude").filter((e) => e.at >= began && submittedBy(ui.log(), e.pid).some((m) => titles.some((t) => m.text.includes(t))));
+      const builders = () => sessionsOf(ui.log(), "claude").filter((e) => e.at >= began && submittedBy(ui.log(), e.pid, e.at).some((m) => titles.some((t) => m.text.includes(t))));
       await until("two Builders", 90, () => builders().length === 2);
       const [first] = builders();
       await openConnect(ui);
@@ -415,7 +418,7 @@ export const RUN_SCENARIOS = [
       const began = Date.now();
       await ui.press("Create and start", "button");
 
-      const builders = () => sessionsOf(ui.log(), "claude").filter((e) => e.at >= began).map((s) => ({ ...s, title: titles.find((t) => submittedBy(ui.log(), s.pid).some((m) => m.text.includes(t))) }));
+      const builders = () => sessionsOf(ui.log(), "claude").filter((e) => e.at >= began).map((s) => ({ ...s, title: titles.find((t) => submittedBy(ui.log(), s.pid, s.at).some((m) => m.text.includes(t))) })); // from its start: Windows gives a number again
       await until("two Builders", 90, () => builders().filter((b) => b.title).length === 2);
       const [first, second] = builders();
       check(first.title === titles[0] && second.title === titles[1], `the cards started as ${first.title}, ${second.title}`);

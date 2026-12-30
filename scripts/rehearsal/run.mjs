@@ -55,7 +55,7 @@ async function rehearse(scenario, { app, paths, folder, keep }) {
   const cards = github ? [] : ["Card A", "Card B"];
   let running;
   try {
-    build(paths, { cards, second: scenario.secondProject === true, github, connect: scenario.connect === true });
+    build(paths, { cards, second: scenario.secondProject === true, github, connect: scenario.connect === true, textSize: scenario.textSize });
     running = new App({ app, paths, user: userInfo().username, plan: github ? pretendPlan(paths) : null });
   } catch (caught) {
     return { ...scenario, outcome: outcome(scenario, caught), error: caught.message, evidence, seconds: (Date.now() - began) / 1000, files: null };

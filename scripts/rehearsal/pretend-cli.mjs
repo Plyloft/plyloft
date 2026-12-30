@@ -31,7 +31,7 @@
 //   log.jsonl       what happened: one JSON object a line, `event` one of
 //                   started, screen, received, submitted, enterAtQuestion,
 //                   ended (`signal`: what ended it), appServer, notASession,
-//                   size (the terminal's `columns`), connect, connectAnswer, connectEnded (pretend-connect.mjs)
+//                   size (the terminal's `columns` and `rows`, the rows `drawn`), connect, connectAnswer, connectEnded (pretend-connect.mjs)
 //
 // Screens. Free prompt: prompt, working, status (a tall status line that looks
 // like a turn or a menu), plainstatus. Questions, where nothing may arrive:
@@ -342,10 +342,11 @@ function session({ vendor, args, log, read, ms, env, root, self }) {
     if (!every || QUESTIONS.includes(last) || Date.now() - printed < every) return;
     printed = Date.now();
     if (existsSync(join(root, "control", "print-whole"))) return draw();
-    if (clockAbove()) return void process.stdout.write(`\x1b7\x1b[${drawn - 1};1H  ${now()}\x1b[K\x1b8`);
+    // In a terminal shorter than the screen the rows have moved up.
+    if (clockAbove()) return void process.stdout.write(`\x1b7\x1b[${Math.min(drawn, process.stdout.rows || drawn) - 1};1H  ${now()}\x1b[K\x1b8`);
     process.stdout.write(`\x1b7\x1b[${drawn + 1};1H  main  ${(printed / 1000 % 1000).toFixed(2)}\x1b[K\x1b8`);
   }, 5);
-  const size = () => log("size", { columns: process.stdout.columns ?? 0 });
+  const size = () => log("size", { columns: process.stdout.columns ?? 0, rows: process.stdout.rows ?? 0, drawn });
   size();
   process.stdout.on("resize", () => { size(); draw(); });
   let ending = false;

@@ -33,7 +33,7 @@ fi
 echo "pretend checks passed"
 `;
 
-export function settings(paths, { github = false } = {}) {
+export function settings(paths, { github = false, textSize = null } = {}) {
   return {
     schemaVersion: 1,
     shell: { pathOverride: programFolders(paths.bin), tileShell: null },
@@ -56,6 +56,7 @@ export function settings(paths, { github = false } = {}) {
     },
     // A GitHub Issues board is the Team plan's (plan.mjs makes a pretend one).
     team: github ? { workMode: "team", teamRepo: TEAM_REPO, account: LOGIN } : { workMode: "solo" },
+    ...(textSize ? { terminals: { textSize } } : {}),
     windows: { settings: null, settingsPage: "general", sidebar: { width: 280, collapsed: false } },
   };
 }
@@ -164,7 +165,7 @@ export function git(cwd, args, paths) {
 }
 
 /** Everything a scenario starts from. */
-export function build(paths, { cards = [], screen = "prompt", second = false, github = false, connect = false } = {}) {
+export function build(paths, { cards = [], screen = "prompt", second = false, github = false, connect = false, textSize = null } = {}) {
   wipe(paths);
   installPretendClis(paths, { github, connect });
   for (const dir of [paths.home, ...(WINDOWS ? [paths.appData, paths.localAppData] : []), paths.claudeConfig, paths.codexHome, paths.profile]) mkdirSync(dir, { recursive: true });
@@ -197,7 +198,7 @@ export function build(paths, { cards = [], screen = "prompt", second = false, gi
   writeJson(join(paths.codexHome, "auth.json"), { pretend: true });
 
   const now = Date.now();
-  writeJson(join(paths.profile, "settings.json"), settings(paths, { github }));
+  writeJson(join(paths.profile, "settings.json"), settings(paths, { github, textSize }));
   writeJson(join(paths.profile, "workspaces.json"), workspaces(paths, now, { second, github }));
   writeJson(join(paths.profile, "projects", WORKSPACE, "config.json"), projectConfig(now));
   if (second) writeJson(join(paths.profile, "projects", SECOND.id, "config.json"), projectConfig(now));
