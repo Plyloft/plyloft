@@ -170,6 +170,11 @@ impl ModelCatalog {
             .and_then(|m| m.efforts.as_deref())
     }
 
+    /// Whether the menus offer this model now.
+    pub fn offers(&self, vendor: &str, model: &str) -> bool {
+        self.vendor(vendor).models.iter().any(|m| m.id == model && !m.hidden)
+    }
+
     /// Owner decision 3 (1.169.0, da confermare): a stored effort that can't
     /// run passes no flag — the model's (or the CLI's) default runs:
     /// - Claude Code older than [`MIN_CLAUDE_VERSION_EFFORT`] (or unknown):

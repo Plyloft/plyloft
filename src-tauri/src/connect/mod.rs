@@ -1662,5 +1662,8 @@ pub(crate) fn connect_control(
     if matches!(&action, Action::Link { requirements, .. } if !requirements.is_empty()) {
         evidence::APP.get_or_init(|| app);
     }
+    if let Action::StartRun { consent } = &action {
+        consent.available(&crate::model_catalog::current())?;
+    }
     registry.connect.command(&workspace_id, action, version)
 }

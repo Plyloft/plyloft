@@ -471,6 +471,8 @@ impl Room {
                     role: s.role.clone(),
                     by_lead: s.by_lead,
                     copy_id: s.copy_id.clone(),
+                    model: s.model.clone(),
+                    effort: s.effort.clone(),
                     place: run.place_of(s),
                     state: s.state,
                     why: s.why.clone(),

@@ -216,14 +216,17 @@ impl Room {
         let mut new = vec![];
         for one in list {
             let name = provider(one["provider"].as_str().unwrap_or_default())?;
-            if !run.slots.iter().any(|s| s.part == Part::Worker && !s.by_lead && s.provider == name) {
+            let mut like = run.slots.iter().filter(|s| s.part == Part::Worker && s.provider == name);
+            if !like.clone().any(|s| !s.by_lead) {
                 return Err(format!("The user allowed no {name} chats that do the work."));
             }
+            // On the model of the last one of that AI, as the person chose it.
+            let (model, effort) = like.next_back().map(|s| (s.model.clone(), s.effort.clone())).unwrap_or_default();
             let role = called("role", one["role"].as_str().unwrap_or_default(), 180)?;
             if role.chars().any(char::is_control) {
                 return Err("Give a one-line role.".into());
             }
-            new.push(Slot { role: Some(role), by_lead: true, ..Slot::new(name, Part::Worker) });
+            new.push(Slot { role: Some(role), by_lead: true, model, effort, ..Slot::new(name, Part::Worker) });
         }
         let left = self.more_chats(run);
         if new.len() > left {

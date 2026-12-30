@@ -1529,6 +1529,8 @@ impl PtyRegistry {
         // 1.180.0 (E4): on a secondary, the primary's cleanup period in its
         // settings; and the folder a Put back looks for live sessions in.
         let args = crate::claude_theme::account_session_args(cmd, args, &intent);
+        // The model chosen for its place in a Connect team.
+        let args = self.connect.with_team_model(args, &intent, requested_id.as_deref());
         let claude_cwd = claude_session_cwd(&intent, cwd.as_deref().map(std::path::PathBuf::from));
         // #378: a person's tile — a shell, or a Claude/Codex tile (never a
         // card's Builder, which carries its card and which a delete ends).

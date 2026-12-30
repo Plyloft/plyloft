@@ -167,6 +167,9 @@ export interface RunSlot {
   role: string | null;
   byLead: boolean;
   copyId: string | null;
+  /** What the person chose. Null or absent: as they set it in that AI. */
+  model?: string | null;
+  effort?: string | null;
   place: RunPlace;
   state: SlotState;
   why: SlotWhy | null;
@@ -246,12 +249,15 @@ export interface TeamRun {
   still?: RunStill[];
 }
 export interface RunStill { slot: string; what: "open" | "background" | "plan" | "start" | "check" | "line" | "copy" | "rest" }
+/** One chat as the person chose it. No model: as they set it in that AI,
+ *  and nothing is passed to it. */
+export interface RunPick { provider: Provider; model?: string; effort?: string }
 /** What the person's sheet says, whole. */
 export interface RunConsent {
   goal: string;
-  lead: Provider;
-  workers: { claude: number; codex: number };
-  reviewer: Provider | null;
+  lead: RunPick;
+  workers: RunPick[];
+  reviewer: RunPick | null;
   place: RunPlace;
   limits: RunLimits;
   checks: boolean;

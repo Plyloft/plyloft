@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ConnectAction, ConnectState, Item, RunAction, RunSlot, TeamFacts, TeamRun } from "../../lib/connectIpc";
+import { modelWords } from "../../lib/connectModels";
 import { afterOf, unanswered, PART, placeName, placeWords, runNeeds, runReports, type NeedPress, type RunNeed } from "../../lib/connectRunView";
 import { afterWords, SLOT_WAITS } from "../../lib/teamRunWords";
 import { tileQuestionWords } from "../../lib/tileStatusLine";
@@ -9,6 +10,7 @@ import { chatFactWords, sharedWords, taskFactWords, taskPlaceWords, useTeamFacts
 import { requestAge } from "../../lib/connectActivity";
 import { CLOSED_CHAT, isListening, openProposals, openTasksOf, orchestrators, proposer, proposes, takersOf, taskOpen, tasksFrom, teamOf } from "../../lib/connectTeam";
 import { reported, reportedAt, unreadReports, useConnectReports } from "../../store/connectReports";
+import { useModelCatalog } from "../../store/modelCatalogStore";
 import { useTiles } from "../../store/tileStore";
 import { CBtn } from "../ux";
 import { clock, NOT_LISTENING, type TeamListening } from "../../lib/connectListening";
@@ -92,6 +94,7 @@ export function TaskFactLines({ facts, ended, name }: {
 function Member({ peer, state, nodes, facts, now, onFocus }: Omit<Props, keyof TeamActions | "ws" | "shown" | "onOpen" | "onReview" | "listening" | "onListen" | "act" | "busy" | "wakeHeld"> & {
   peer: ConnectState["nodes"][number]; facts: TeamFacts;
 }) {
+  const catalog = useModelCatalog();
   const node = nodes.find((n) => n.id === peer.id);
   const name = (id: string) => nodeName(nodes, id);
   const open = openTasksOf(state, peer.id);
@@ -111,7 +114,7 @@ function Member({ peer, state, nodes, facts, now, onFocus }: Omit<Props, keyof T
     <li className="ux-connect-team-row">
       <div>
         <b>{name(peer.id)}</b>
-        <small>{[place ? PART[place.part] : peer.orchestrator && "Orchestrator", place?.role ?? peer.role, place?.byLead && "Joined later", status].filter(Boolean).join(" · ")}</small>
+        <small>{[place ? PART[place.part] : peer.orchestrator && "Orchestrator", place?.role ?? peer.role, place && modelWords(catalog, place), place?.byLead && "Joined later", status].filter(Boolean).join(" · ")}</small>
         {peer.orchestrator && <p>{given.length ? `${running} of its tasks open` : "No task given yet"}</p>}
         {task ? (
           <>
@@ -283,6 +286,7 @@ export function TeamView(props: Props) {
   const { ws, shown = false, state, nodes, now, onFocus, listening = NOT_LISTENING, onListen, act, busy, wakeHeld, onStartTeam, onSlot, onOpenCopies } = props;
   const run = state.run ?? null;
   const facts = useTeamFacts(ws, shown);
+  const catalog = useModelCatalog();
   const name = (id: string) => nodeName(nodes, id);
   const team = teamOf(state);
   const leads = orchestrators(state);
@@ -321,7 +325,7 @@ export function TeamView(props: Props) {
             <li key={s.slot} className="ux-connect-team-row">
               <div>
                 <b>{chatOf(run!, s, nodes, ws)}</b>
-                <small>{[PART[s.part], s.role, s.byLead && "Joined later", placeWords(s)].filter(Boolean).join(" · ")}</small>
+                <small>{[PART[s.part], s.role, modelWords(catalog, s), s.byLead && "Joined later", placeWords(s)].filter(Boolean).join(" · ")}</small>
               </div>
               {s.pty && s.state !== "gone" && onSlot && <CBtn size="sm" aria-label={`Open chat: ${chatOf(run!, s, nodes, ws)}`} onClick={() => onSlot(s)}>Open chat</CBtn>}
             </li>

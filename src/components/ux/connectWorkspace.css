@@ -610,12 +610,68 @@
   margin: 0;
   line-height: 1.55;
 }
-.ux-connect-run-change {
-  height: auto;
+/* One chat, one menu: all as wide, and what removes them in one column. */
+.ux-connect-picks {
+  display: grid;
+  gap: var(--space-sm);
+  margin: 0;
   padding: 0;
-  color: inherit;
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  list-style: none;
+}
+.ux-connect-picks:not(ul),
+.ux-connect-picks > li {
+  display: grid;
+  grid-template-columns: minmax(0, 20rem) auto;
+  justify-content: start;
+  align-items: center;
+  gap: var(--space-sm);
+}
+.ux-connect-picks + .ux-connect-run-counts {
+  margin-top: var(--space-sm);
+}
+.ux-connect-pick {
+  width: 100%;
+  justify-content: space-between;
+}
+.ux-connect-pick > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ux-connect-picks .ux-popover {
+  width: min(27rem, calc(100vw - 4rem));
+}
+.ux-connect-pick-menu {
+  display: grid;
+  gap: var(--space-sm);
+  padding: var(--space-xs);
+  scroll-margin: var(--space-md);
+}
+.ux-connect-pick-ais {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-sm);
+}
+.ux-connect-pick-ais > div {
+  display: grid;
+  align-content: start;
+}
+.ux-connect-pick-choice {
+  justify-content: flex-start;
+  padding-inline: var(--space-xs);
+  text-align: start;
+}
+.ux-connect-pick-choice[aria-pressed="true"] {
+  font-weight: 600;
+}
+.ux-connect-pick-effort {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding-inline: var(--space-xs);
+}
+.ux-connect-pick-all {
+  justify-self: start;
 }
 .ux-connect-run-help {
   width: 20px;
