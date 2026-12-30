@@ -54,7 +54,7 @@ export const FIRST_HIGHLIGHTS = "1.167.0";
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
   {
     version: "1.191.0",
-    date: "2026-12-29",
+    date: "2026-12-30",
     title: "A team from one goal, and proposed cards that start in order",
     points: [
       {
