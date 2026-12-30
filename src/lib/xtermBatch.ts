@@ -51,8 +51,9 @@ export function concatChunks(chunks: Uint8Array[]): Uint8Array {
   return out;
 }
 
+/** `write` also gets the pieces that a batch was put together from. */
 export function createWriteBatcher(
-  write: (data: Uint8Array) => void,
+  write: (data: Uint8Array, pieces: readonly Uint8Array[]) => void,
 ): WriteBatcher {
   let pending: Uint8Array[] = [];
   let rafId: number | null = null;
@@ -73,9 +74,9 @@ export function createWriteBatcher(
   const flush = () => {
     cancelScheduled();
     if (disposed || pending.length === 0) return;
-    const batch = pending.length === 1 ? pending[0] : concatChunks(pending);
+    const pieces = pending;
     pending = [];
-    write(batch);
+    write(pieces.length === 1 ? pieces[0] : concatChunks(pieces), pieces);
   };
 
   return {

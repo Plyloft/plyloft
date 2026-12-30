@@ -409,11 +409,12 @@ export function Terminal({
     const scrollWatch = byScreen ? watchContentScroll(term, () => (scrolledInBatch = true)) : null;
     const typedEarly = earlyTyping(readinessKind === "shell" && !tryTarget);
     let drawnStream: DrawnStream | null = null;
-    const batcher = createWriteBatcher((data) => {
+    const batcher = createWriteBatcher((data, pieces) => {
       scrolledInBatch = false;
       let counted = false;
       const parsed = () => {
         counted = true;
+        lookAtDrawnBox();
         drawnStream?.drew(data.length, screenLost(ptyId) && clearsScreen(data));
         const scrolled = scrolledInBatch;
         scrolledInBatch = false;
@@ -435,7 +436,12 @@ export function Terminal({
         scheduleReadinessScan();
       };
       try {
-        term.write(data, parsed);
+        // While a box counts as free, each piece is looked at: one may draw
+        // over another before anything is on screen.
+        if (pieces.length > 1 && boxFree.counting()) {
+          for (const piece of pieces.slice(0, -1)) term.write(piece, lookAtDrawnBox);
+          term.write(pieces[pieces.length - 1], parsed);
+        } else term.write(data, parsed);
       } catch (e) {
         if (counted) throw e;
         // xterm refuses more than 50 MB that wait. The screen is an old one
@@ -876,6 +882,10 @@ export function Terminal({
       rebaselineUntil = now + RESIZE_REBASELINE_MS;
     };
     const boxFree = freeBoxWatch();
+    const lookAtDrawnBox = () => {
+      if (!vendor || !boxFree.counting()) return;
+      boxFree.drawn(provenFree(liveScreenFacts(vendor, screenRows(term), inputRowCells(term, vendor))));
+    };
     /** On the rows of the last re-read, a menu of any kind. */
     let menuOnRows = true;
     const recheckQuestion = questionRecheck<TileQuestion>({
@@ -930,7 +940,7 @@ export function Terminal({
         // Nor would it see that a question was answered.
         recheckQuestion(() => settledTail(visibleRows, 40).join("\n"));
         // Nor that its box is free, under a clock that never stops.
-        if (vendor && boxFree(provenFree(liveScreenFacts(vendor, visibleRows, inputRowCells(term, vendor))), Date.now())) {
+        if (vendor && boxFree.look(provenFree(liveScreenFacts(vendor, visibleRows, inputRowCells(term, vendor))), Date.now())) {
           useTiles.getState().markPromptBox(id, true, promptInputEmpty(vendorCmd, settledTail(visibleRows, PROMPT_BOX_TAIL_ROWS).join("\n")), false);
           if (!menuDrawn(visibleRows)) useTiles.getState().markMenu(id, false);
         }

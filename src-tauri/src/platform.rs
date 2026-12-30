@@ -331,6 +331,17 @@ pub fn adopt(child: &std::process::Child) {
     }
 }
 
+/// Ends the one process behind a handle of the caller's, never one its number
+/// went to since.
+#[cfg(windows)]
+pub(crate) fn end_process(process: &std::os::windows::io::OwnedHandle) {
+    use std::os::windows::io::AsRawHandle;
+    // SAFETY: an open process handle the caller owns.
+    unsafe {
+        windows_sys::Win32::System::Threading::TerminateProcess(process.as_raw_handle() as _, 1);
+    }
+}
+
 /// A child's memory cap, kept for as long as the child runs (dropping it on
 /// Windows closes the child's job, which ends it). Windows: a job of its own
 /// with a process memory limit. Elsewhere nothing: the caller watches the
@@ -466,6 +477,14 @@ pub fn restore_ctrl_c_for_children() -> bool {
     // SAFETY: a NULL handler with FALSE only clears the process's
     // ignore-Ctrl+C flag; it needs no console.
     unsafe { SetConsoleCtrlHandler(None, 0) != 0 }
+}
+
+/// Whether the process `pid`, created at `created`, is a child of `parent` (its
+/// number and creation time). `parents` was read while both were held open, so
+/// their numbers were theirs.
+#[cfg(any(windows, test))]
+fn is_child(parent: (u32, u64), (pid, created): (u32, u64), parents: &std::collections::HashMap<u32, u32>) -> bool {
+    parents.get(&pid) == Some(&parent.0) && parent.1 != 0 && parent.1 <= created
 }
 
 /// The clipboard's text, for a terminal's right-click paste on Windows: a
@@ -634,7 +653,7 @@ mod jobs {
     struct Group {
         pid: u32,
         /// `None` when the child could not join a job (Ply's own job forbids
-        /// nesting): the tree is then reached by `taskkill /T`.
+        /// nesting): the tree is then found by parent ([`end_tree`]).
         job: Option<Handle>,
         /// Held so the leader's pid is not handed out again while the group
         /// or its tombstone is registered.
@@ -669,10 +688,13 @@ mod jobs {
                     }
                     true
                 }
-                // A tile too: taskkill takes its GUI apps along, a rare case.
+                // A tile too: its GUI apps go along, a rare case.
                 None => {
                     if running(self.leader.0) {
-                        taskkill_tree(self.pid);
+                        let left = end_tree(self.pid, &self.leader, parent_pids);
+                        if !left.is_empty() {
+                            log::warn!("process group {}: left running, not shown to be its own or not ended: {left:?}", self.pid);
+                        }
                     }
                     // SAFETY: the leader handle this group owns.
                     unsafe {
@@ -688,17 +710,95 @@ mod jobs {
         }
     }
 
-    /// Without a job the tree is found by parent pid; the held leader handle
-    /// keeps that pid ours.
-    fn taskkill_tree(pid: u32) {
-        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-        let taskkill = std::path::Path::new(&root).join("System32").join("taskkill.exe");
-        let _ = super::new_command(taskkill)
-            .args(["/T", "/F", "/PID", &pid.to_string()])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
+    /// A process of a tree without a job. Its handle keeps its number its own.
+    struct Kin {
+        pid: u32,
+        created: u64,
+        handle: Arc<Handle>,
+    }
+
+    /// Without a job: ends the leader and what is shown to be its children,
+    /// their children too, by handles held from the check on. `taskkill /T`
+    /// follows parents' numbers alone, which Windows hands out again. Returns
+    /// the processes that name one of them as parent and were left alone, or
+    /// didn't end: not shown to be children, or not to be opened.
+    fn end_tree(pid: u32, leader: &Arc<Handle>, parents: impl Fn() -> HashMap<u32, u32>) -> Vec<u32> {
+        let deadline = Instant::now() + END_CONSOLE_WITHIN;
+        let mut tree = vec![Kin { pid, created: created(leader.0), handle: leader.clone() }];
+        loop {
+            let mut left = grow(&mut tree, &parents);
+            let alive: Vec<&Kin> = tree.iter().filter(|kin| running(kin.handle.0)).collect();
+            if alive.is_empty() || Instant::now() >= deadline {
+                left.extend(alive.iter().map(|kin| kin.pid));
+                return left;
+            }
+            for kin in &alive {
+                // SAFETY: a process handle this tree holds.
+                unsafe {
+                    TerminateProcess(kin.handle.0, 1);
+                }
+            }
+            // Listed again after that, for what they started meanwhile.
+            let handles: Vec<HANDLE> = alive.iter().map(|kin| kin.handle.0).collect();
+            wait_all(&handles, deadline);
+        }
+    }
+
+    /// Adds the children found now, level by level; returns those left alone.
+    fn grow(tree: &mut Vec<Kin>, parents: &impl Fn() -> HashMap<u32, u32>) -> Vec<u32> {
+        loop {
+            let named: Vec<(u32, Option<Kin>)> = parents()
+                .into_iter()
+                .filter(|(pid, parent)| tree.iter().any(|kin| kin.pid == *parent) && tree.iter().all(|kin| kin.pid != *pid))
+                .map(|(pid, _)| (pid, kin(pid)))
+                .collect();
+            if named.is_empty() {
+                return Vec::new();
+            }
+            // Read after opening them: these numbers can't change hands now.
+            let now = parents();
+            let mut left = Vec::new();
+            let known = tree.len();
+            for (pid, kin) in named {
+                match kin {
+                    Some(kin) if tree.iter().any(|parent| super::is_child((parent.pid, parent.created), (pid, kin.created), &now)) => tree.push(kin),
+                    _ if now.contains_key(&pid) => left.push(pid),
+                    _ => {}
+                }
+            }
+            if tree.len() == known {
+                return left;
+            }
+        }
+    }
+
+    fn kin(pid: u32) -> Option<Kin> {
+        let access = PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
+        // SAFETY: a handle closed by `Handle`'s drop.
+        let raw = unsafe { OpenProcess(access, 0, pid) };
+        if raw.is_null() {
+            return None;
+        }
+        let handle = Arc::new(Handle(raw));
+        Some(Kin { pid, created: created(handle.0), handle })
+    }
+
+    /// [`end_tree`] of a child without a job, `claimed` added to the parents
+    /// Windows names, as a number handed out again leaves them.
+    #[cfg(test)]
+    pub(super) fn end_tree_of(child: &std::process::Child, claimed: &[(u32, u32)]) -> Vec<u32> {
+        use std::os::windows::io::{AsHandle, IntoRawHandle};
+        let leader = child.as_handle().try_clone_to_owned().expect("the child's handle").into_raw_handle();
+        end_tree(child.id(), &Arc::new(Handle(leader as _)), || {
+            let mut parents = parent_pids();
+            parents.extend(claimed.iter().copied());
+            parents
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn children_of(pid: u32) -> Vec<u32> {
+        parent_pids().into_iter().filter(|(_, parent)| *parent == pid).map(|(child, _)| child).collect()
     }
 
     static GROUPS: LazyLock<Mutex<HashMap<u32, Entry>>> = LazyLock::new(Default::default);
@@ -750,7 +850,7 @@ mod jobs {
                 None
             }
             Err(e) => {
-                log::warn!("process group {pid}: no Job Object ({e}); its tree is reached by taskkill");
+                log::warn!("process group {pid}: no Job Object ({e}); its tree is found by parent");
                 None
             }
         };
@@ -1405,6 +1505,64 @@ pub(crate) mod process_tests {
         kill_group(-1);
     }
 
+    fn spawn_ping(line: &str) -> std::process::Child {
+        let mut cmd = new_command("cmd");
+        cmd.raw_arg(format!("/d /c {line}"));
+        own_group(&mut cmd);
+        cmd.spawn().expect("spawn cmd")
+    }
+
+    /// The `ping` that `child` started, without a job to list it.
+    fn ping_under(child: &std::process::Child) -> u32 {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(pid) = jobs::children_of(child.id()).into_iter().find(|pid| image_name(*pid).as_deref() == Some("ping.exe")) {
+                return pid;
+            }
+            assert!(Instant::now() < deadline, "ping never ran under cmd");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    /// 1.191.0: a group that got no job ends with its children, and a process
+    /// that only carries one of their numbers as its parent's stays.
+    #[test]
+    fn a_tree_without_a_job_ends_and_spares_a_process_that_is_older() {
+        let mut stranger = spawn_ping(PING);
+        let strangers = Watched::open(&[stranger.id(), ping_under(&stranger)]);
+        let mut child = spawn_ping(PING);
+        let own = Watched::open(&[child.id(), ping_under(&child)]);
+        // The System process can't be opened: left alone and named too.
+        let mut left = jobs::end_tree_of(&child, &[(stranger.id(), child.id()), (4, child.id())]);
+        left.sort_unstable();
+        let mut named = vec![4, stranger.id()];
+        named.sort_unstable();
+        assert_eq!(left, named);
+        own.assert_all_exit(Duration::from_secs(5), "end_tree");
+        assert_eq!(strangers.running().len(), 2, "the older one and its own child still run");
+        let _ = child.wait();
+        assert!(jobs::end_tree_of(&stranger, &[]).is_empty());
+        strangers.assert_all_exit(Duration::from_secs(5), "end_tree of the other");
+        let _ = stranger.wait();
+    }
+
+    /// Quit while a PDF is read: only the reader ends, by its handle.
+    #[test]
+    fn ending_a_process_by_its_handle_reaches_no_other() {
+        use std::os::windows::io::AsHandle;
+        let mut child = spawn_ping(PING);
+        let handle = child.as_handle().try_clone_to_owned().unwrap();
+        let ping = ping_under(&child);
+        let (own, other) = (Watched::open(&[child.id()]), Watched::open(&[ping]));
+        end_process(&handle);
+        own.assert_all_exit(Duration::from_secs(5), "end_process");
+        assert_eq!(other.running(), [ping]);
+        let _ = child.wait();
+        // Ended and waited for: the handle still means that process alone.
+        // The `ping` ends by itself.
+        end_process(&handle);
+    }
+
     /// Git for Windows' `sh` (MSYS2) spawns its children breaking away from
     /// any job that allows it; a group's job must keep them, or a stalled
     /// push's receive-pack and hook outlive the kill and the ref moves.
@@ -1903,6 +2061,19 @@ pub fn windows_shell_args(program: &str, args: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Windows hands a number out again and leaves it in the older processes
+    /// that name it as their parent.
+    #[test]
+    fn a_process_older_than_its_named_parent_is_not_its_child() {
+        let parents = std::collections::HashMap::from([(20, 10), (30, 10), (40, 11)]);
+        assert!(is_child((10, 500), (20, 700), &parents));
+        assert!(is_child((10, 500), (20, 500), &parents), "started in the same tick");
+        assert!(!is_child((10, 500), (30, 400), &parents), "older: its parent was another process with that number");
+        assert!(!is_child((10, 500), (40, 700), &parents), "somebody else's child");
+        assert!(!is_child((10, 500), (50, 700), &parents), "gone, or its number is another's now");
+        assert!(!is_child((10, 0), (20, 700), &parents) && !is_child((10, 500), (20, 0), &parents), "an unknown age proves nothing");
+    }
 
     /// A small CP850 reader for the Mac (0x80–0xFF only where the test needs
     /// it): the per-line rule is what is tested here; Windows' own

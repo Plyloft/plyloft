@@ -121,25 +121,41 @@ pub(crate) fn clean_leftovers() {
     }
 }
 
-/// Extraction children running now (their pids, each its group's leader).
-fn active() -> &'static parking_lot::Mutex<std::collections::HashSet<u32>> {
-    static ACTIVE: std::sync::OnceLock<parking_lot::Mutex<std::collections::HashSet<u32>>> =
+/// What ends a child besides its pid. Windows: its handle, since its pid may
+/// have gone to another process. It starts none of its own.
+#[cfg(windows)]
+type Held = Option<std::os::windows::io::OwnedHandle>;
+#[cfg(not(windows))]
+type Held = ();
+
+#[cfg(windows)]
+fn hold(child: &std::process::Child) -> Held {
+    use std::os::windows::io::AsHandle;
+    // Without it the child still ends with Plyloft: its job closes.
+    child.as_handle().try_clone_to_owned().map_err(|e| log::warn!("PDF reader {}: no handle to hold ({e})", child.id())).ok()
+}
+#[cfg(not(windows))]
+fn hold(_child: &std::process::Child) -> Held {}
+
+/// Extraction children running now, by pid (each its group's leader).
+fn active() -> &'static parking_lot::Mutex<std::collections::HashMap<u32, Held>> {
+    static ACTIVE: std::sync::OnceLock<parking_lot::Mutex<std::collections::HashMap<u32, Held>>> =
         std::sync::OnceLock::new();
     ACTIVE.get_or_init(Default::default)
 }
 
 /// Quit (Hard rule 4): every extraction child, with its group.
 pub(crate) fn kill_active() -> usize {
-    let pids: Vec<u32> = active().lock().drain().collect();
-    for pid in &pids {
+    let children: Vec<(u32, Held)> = active().lock().drain().collect();
+    for (_pid, _held) in &children {
         #[cfg(unix)]
-        crate::platform::kill_group(*pid as crate::platform::Pgid);
+        crate::platform::kill_group(*_pid as crate::platform::Pgid);
         #[cfg(windows)]
-        {
-            let _ = crate::platform::new_command("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).status();
+        if let Some(held) = _held {
+            crate::platform::end_process(held);
         }
     }
-    pids.len()
+    children.len()
 }
 
 /// A PDF's text, page by page, each page headed `--- Page N ---` so a model
@@ -177,7 +193,7 @@ pub(crate) fn pdf_text_with(bytes: &[u8], limits: ChildLimits) -> Result<Extract
     }
     let mut child = command.spawn().map_err(|e| format!("Plyloft couldn't start reading this PDF ({e})."))?;
     let pid = child.id();
-    active().lock().insert(pid);
+    active().lock().insert(pid, hold(&child));
     let _cap = crate::platform::cap_memory(&child, limits.memory_bytes);
     let started = Instant::now();
     let outcome = loop {

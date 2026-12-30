@@ -292,11 +292,22 @@ fn claude_known(footer: &[String]) -> bool {
     has_idle_hint(&joined(footer)) || footer.iter().any(|row| is_mode_row(row))
 }
 
+/// The down arrow left the box for Claude's background tasks, its hint cut
+/// short: its Enter would open them ([`asks`] reads the whole hint).
+fn task_chosen_cut(row: &str) -> bool {
+    let row = row.trim().to_lowercase();
+    let last = row.rsplit(" · ").next().unwrap_or_default().trim();
+    is_mode_row(&row) && last.strip_suffix('…').is_some_and(|stub| !stub.trim().is_empty() && "enter to view tasks".starts_with(stub.trim()))
+}
+
 fn claude_holds(rows: &[String], windows: bool) -> bool {
     let rows = &without_status_rows(rows);
     // A `/` draft lists some 30 rows of commands under the box.
     let Some(bottom) = claude_bottom(rows, usize::MAX, windows) else { return false };
     let under = &rows[bottom + 1..];
+    if under.iter().any(|row| task_chosen_cut(row)) {
+        return false;
+    }
     let Some(top) = rows[..bottom].iter().rposition(|row| is_top_rule(row)) else {
         // A long message pushed the box's top off the screen: its own footer
         // says it is the box, and not a question half drawn under a rule.
@@ -588,6 +599,14 @@ mod tests {
         assert!(holds_text("claude", &rows(&menu), false));
         assert!(holds_text("claude", &rows(&["  the end of a long brief", "  1. its list", rule, "  ⏵⏵ auto mode on"]), false));
         assert!(!holds_text("claude", &rows(&[rule, "❯", rule, "  ⏵⏵ auto mode on"]), false));
+        // The down arrow, pressed after the text went in, chose the background
+        // tasks: the Enter would open them, said whole or cut (35 columns).
+        // A turn's own words cut there don't stop the Enter of what is typed.
+        for (end, goes) in [("enter to view tasks", false), ("enter to vi…", false), ("en…", false), ("esc to in…", true), ("↓ to man…", true)] {
+            let mode = format!("  ⏵⏵ auto mode on · 1 shell · {end}");
+            assert_eq!(holds_text("claude", &rows(&[rule, "❯ go on", rule, &mode]), false), goes, "{end}");
+            assert_eq!(holds_text("claude", &rows(&["  the end of a long brief", rule, &mode]), false), goes, "{end}, no top rule");
+        }
         // A question half drawn, no choice yet, under what the person said.
         assert!(!holds_text("claude", &rows(&["❯ go on", "", rule, " Bash command", "", "   rm -rf build"]), false));
         assert!(!holds_text("claude", &rows(&["❯ /hello", "", "No prompt box here"]), false));
