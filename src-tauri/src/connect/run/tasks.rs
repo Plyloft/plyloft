@@ -219,7 +219,7 @@ impl Room {
             if !run.slots.iter().any(|s| s.part == Part::Worker && !s.by_lead && s.provider == name) {
                 return Err(format!("The user allowed no {name} chats that do the work."));
             }
-            let role = clean(one["role"].as_str().unwrap_or_default(), 180)?;
+            let role = called("role", one["role"].as_str().unwrap_or_default(), 180)?;
             if role.chars().any(char::is_control) {
                 return Err("Give a one-line role.".into());
             }

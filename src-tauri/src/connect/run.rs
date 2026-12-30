@@ -549,7 +549,7 @@ impl Room {
         if self.paused {
             return Err("Connect is paused. Resume its links first.".into());
         }
-        let goal = clean(&consent.goal, 4000)?;
+        let goal = called("goal", &consent.goal, 4000)?;
         let lead = provider(&consent.lead)?;
         let reviewer = consent.reviewer.as_deref().map(provider).transpose()?;
         let Workers { claude, codex } = consent.workers;

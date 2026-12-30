@@ -106,7 +106,7 @@ impl Room {
         if !TOOLS {
             return Err("An orchestrator needs Connect tools.".into());
         }
-        let topic = clean(topic, 180)?;
+        let topic = called("topic", topic, 180)?;
         if topic.chars().any(char::is_control) {
             return Err("Choose a single-line topic.".into());
         }

@@ -4,6 +4,8 @@
 //! intentionally exposes only types, pure filtering, and a stateless reader
 //! so the `ply-mcp` sidecar cannot acquire a collaboration mutation path.
 
+pub mod said;
+
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};

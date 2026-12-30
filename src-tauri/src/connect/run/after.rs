@@ -635,7 +635,7 @@ fn add_words(room: &mut Room, task: &str, words: &str) {
 
 /// Text somebody else wrote, as an item may hold it.
 fn plain(text: &str) -> String {
-    text.replace("\r\n", "\n").chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect::<String>().trim().into()
+    ply_collab::said::lines(text).chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect::<String>().trim().into()
 }
 fn quoted(text: &str, most: usize) -> String {
     let text = plain(text);

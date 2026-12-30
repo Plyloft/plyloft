@@ -695,6 +695,7 @@ fn what_others_wrote_always_fits_and_holds_no_control_characters() {
         assert_eq!(clean(&text, 4000).as_deref(), Ok(text.as_str()));
     }
     assert!(quoted_end(&format!("{}the end", "x".repeat(9000)), 100).ends_with("the end"));
+    assert_eq!(quoted("1\r\n2\r3\r\n", 100), "1\n2\n3");
 }
 
 #[test]

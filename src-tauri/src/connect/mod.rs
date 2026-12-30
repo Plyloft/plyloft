@@ -32,6 +32,8 @@ use evidence::{Evidence, Requirement};
 use restore::RestoreOffer;
 use team::{ChatState, Member, TaskReport};
 #[cfg(test)]
+mod said;
+#[cfg(test)]
 mod tests;
 #[cfg(any(target_os = "macos", windows))]
 mod transport;
@@ -62,14 +64,10 @@ fn full_commit(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|c| c.is_ascii_hexdigit())
 }
 fn clean(s: &str, limit: usize) -> Result<String> {
-    let s = s.trim();
-    if s.is_empty()
-        || s.len() > limit
-        || s.chars().any(|c| c.is_control() && c != '\n' && c != '\t')
-    {
-        return Err(format!("Enter a non-empty value of at most {limit} bytes."));
-    }
-    Ok(s.to_owned())
+    called("text", s, limit)
+}
+fn called(what: &str, s: &str, limit: usize) -> Result<String> {
+    ply_collab::said::said(what, s, limit)
 }
 #[derive(Clone, Default)]
 pub(crate) struct Hub(
@@ -775,14 +773,14 @@ impl Room {
         topic: Option<&str>,
     ) -> Result<String> {
         let held = ask && agent;
-        let topic = topic.map(|s| clean(s, 180)).transpose()?;
+        let topic = topic.map(|s| called("topic", s, 180)).transpose()?;
         let sender = self.active(&from)?;
         if to.is_empty() || to.len() > 16 || to.iter().collect::<HashSet<_>>().len() != to.len() {
             return Err("Select up to 16 different recipients.".into());
         }
         let text = clean(&text, 4000)?;
         let revision = if ask {
-            clean(&revision, 128)?
+            called("revision", &revision, 128)?
         } else {
             String::new()
         };
@@ -981,7 +979,7 @@ impl Room {
             Action::Names { names } => {
                 let mut updates = Vec::new();
                 for (id, value) in names {
-                    let name = value.map(|s| clean(&s, 256)).transpose()?;
+                    let name = value.map(|s| called("name", &s, 256)).transpose()?;
                     if name
                         .as_deref()
                         .is_some_and(|n| n.chars().any(char::is_control))
@@ -1005,7 +1003,7 @@ impl Room {
             Action::DismissProposal { id } => self.dismiss_proposal(&id)?,
             Action::Role { id, role } => {
                 self.active(&id)?;
-                let role = role.map(|s| clean(&s, 180)).transpose()?;
+                let role = role.map(|s| called("role", &s, 180)).transpose()?;
                 if role
                     .as_deref()
                     .is_some_and(|s| s.chars().any(char::is_control))
@@ -1175,11 +1173,11 @@ impl Room {
                         );
                     }
                 }
-                let topic = clean(&topic, 180)?;
+                let topic = called("topic", &topic, 180)?;
                 if topic.chars().any(char::is_control) {
                     return Err("Choose a single-line topic.".into());
                 }
-                let delegate = delegate.map(|v| clean(&v, 128)).transpose()?;
+                let delegate = delegate.map(|v| called("commit ID", &v, 128)).transpose()?;
                 if delegate.as_ref().is_some_and(|sha| !full_commit(sha)) {
                     return Err(
                         "Delegation needs the full commit ID of the requesting session.".into(),
@@ -1297,7 +1295,7 @@ impl Room {
                 approve,
                 reason,
             } => {
-                let reason = reason.map(|s| clean(&s, 1000)).transpose()?;
+                let reason = reason.map(|s| called("reason", &s, 1000)).transpose()?;
                 if approve && reason.is_some() {
                     return Err("A rejection reason needs a rejection.".into());
                 }
