@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { OnPermission } from "./codexPermission";
 import { writeWhenDrawn } from "./ptyDrawn";
 
 /** Plyloft's own words into a session (a Compare pass, a message for the
@@ -15,4 +16,9 @@ export function ptyWriteOwn(id: string, data: Uint8Array, refuse: () => string |
 /** The tile's name typed for the member (`cliRename.ts`), the same way. */
 export function ptyWriteRename(id: string, data: Uint8Array, refuse: () => string | null) {
   return writeWhenDrawn(id, refuse, (drawn) => invoke<void>("pty_write", { id, data: Array.from(data), automaticRename: true, drawn }));
+}
+
+/** A key the person pressed on Codex's own permission question. */
+export function ptyWriteAnswer(id: string, data: Uint8Array, permission: OnPermission) {
+  return invoke<void>("pty_write", { id, data: Array.from(data), permission });
 }

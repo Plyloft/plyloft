@@ -333,3 +333,35 @@ fn a_drawing_counts_only_where_the_system_says_it_was_read() {
     thread::sleep(Duration::from_millis(200));
     assert!(input.typed_unseen());
 }
+
+/// The key and what the window saw go the whole way to Connect: an Enter on
+/// Codex's permission leaves its conversation known, any other doesn't, and
+/// neither does one after something Plyloft or the person typed.
+#[test]
+fn an_answered_permission_is_told_from_a_message_sent() {
+    let registry = PtyRegistry::default();
+    registry.connect.codex_for_tests();
+    let (mut child, _printed) = started(&registry, "pty-d", ECHOES);
+    let enter = |typed: &[u8], sees: bool| {
+        types(&registry, "pty-d", b"\r");
+        registry.connect.call_for_tests();
+        assert!(registry.connect.known_for_tests(), "the control");
+        if !typed.is_empty() {
+            types(&registry, "pty-d", typed);
+        }
+        thread::sleep(Duration::from_millis(200));
+        let drawn = registry.printed_so_far()["pty-d"];
+        let permission = sees.then_some(crate::pty_answers::OnPermission { drawn, marked: 1 });
+        registry.queue_key("pty-d", b"\r".to_vec(), crate::pty_io::InputKind::Typed, false, None, permission, Box::new(|_| {})).unwrap();
+        // What the next look at that chat finds, free again.
+        let known = registry.connect.known_for_tests();
+        registry.connect.codex_for_tests();
+        known
+    };
+    assert!(enter(b"", true));
+    assert!(!enter(b"", false));
+    assert!(!enter(b"/new", true));
+    assert!(enter(b"", true), "what was typed went with that Enter");
+    registry.kill_all();
+    let _ = child.wait();
+}

@@ -12,6 +12,7 @@
 //!   moved: with anything still waiting, or typed and not drawn yet
 //!   (`pty_typed.rs`), it is refused ([`PTY_BUSY`]).
 
+use crate::pty_answers::{Answers, OnPermission};
 use crate::pty_typed::Typed;
 use parking_lot::{Condvar, Mutex};
 use portable_pty::{MasterPty, PtySize};
@@ -115,6 +116,7 @@ struct Input {
     queue: Mutex<Queue>,
     changed: Condvar,
     typed: Mutex<Typed>,
+    answers: Mutex<Answers>,
     /// Bytes read from the terminal so far: the `offset` its events end at.
     printed: std::sync::atomic::AtomicU64,
     /// The terminal it goes to, to ask what its program hasn't read.
@@ -197,6 +199,12 @@ impl PtyInput {
     /// Something waits, or is being written.
     pub fn busy(&self) -> bool {
         self.0.queue.lock().busy()
+    }
+
+    /// These bytes were taken for the program, whoever wrote them. True for an
+    /// Enter that only answered Codex's permission ([`Answers`]).
+    pub(crate) fn answered(&self, data: &[u8], seen: Option<OnPermission>, printed: u64) -> bool {
+        self.0.answers.lock().wrote(data, seen, printed)
     }
 
     /// The box isn't known, whatever the screen shows: the program has yet to

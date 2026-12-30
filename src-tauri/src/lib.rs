@@ -187,6 +187,7 @@ mod pr_status;
 mod proposals;
 mod prompts;
 mod pty;
+mod pty_answers;
 mod pty_commands;
 mod pty_folder;
 mod pty_io;

@@ -28,6 +28,10 @@ struct WriteArgs {
     /// when it looked (`src/lib/ptyDrawn.ts`).
     #[serde(default)]
     drawn: Option<u64>,
+    /// A key pressed while Codex's own permission was what the screen showed
+    /// (`src/lib/codexPermission.ts`). It is written all the same.
+    #[serde(default)]
+    permission: Option<crate::pty_answers::OnPermission>,
 }
 
 #[derive(Deserialize)]
@@ -80,7 +84,7 @@ fn pty_write<R: Runtime>(app: &tauri::AppHandle<R>, args: WriteArgs, done: Done)
         return Err(crate::pty_io::PTY_MOVED.into());
     }
     let kind = if args.own || args.automatic_rename { InputKind::Own } else { InputKind::Typed };
-    app.state::<PtyRegistry>().queue_input(&args.id, args.data, kind, args.automatic_rename, args.drawn, done)
+    app.state::<PtyRegistry>().queue_key(&args.id, args.data, kind, args.automatic_rename, args.drawn, args.permission, done)
 }
 
 fn pty_resize<R: Runtime>(app: &tauri::AppHandle<R>, args: ResizeArgs, done: Done) -> Result<(), String> {

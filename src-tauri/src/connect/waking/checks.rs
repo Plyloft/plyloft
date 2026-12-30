@@ -530,7 +530,7 @@ fn the_enter_of_a_wake_goes_only_while_nothing_changed_since_the_sentence() {
     assert!(r.wake_enter(&key, "b", |_| panic!("not typed there")).is_err());
     type Case = (&'static str, fn(&mut Room, &str));
     let cases: [Case; 11] = [
-        ("the person sent something there", |r, _| r.entered("d", &Enter { at: now() + 5, before: 0, sends: 1, tabs: 0 })),
+        ("the person sent something there", |r, _| r.entered("d", &Enter { at: now() + 5, before: 0, sends: 1, tabs: 0, answered: false })),
         ("a question", |r, _| beat(r, "a", ChatState::AsksPerson)),
         ("a question there", |r, _| beat(r, "d", ChatState::AsksPerson)),
         ("paused", |r, _| r.control(Action::Pause { id: "*".into(), paused: true }).unwrap()),

@@ -311,7 +311,7 @@ impl Room {
         write(&peer.pty)?;
         self.items[i].woken = true;
         if peer.provider == "Codex" {
-            self.entered(&to, &Enter { at: t, before: 0, sends: 1, tabs: 0 });
+            self.entered(&to, &Enter { at: t, before: 0, sends: 1, tabs: 0, answered: false });
         }
         self.half_woken.remove(&to);
         if apart {

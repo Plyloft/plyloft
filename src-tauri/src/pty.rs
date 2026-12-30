@@ -1836,6 +1836,21 @@ impl PtyRegistry {
         drawn: Option<u64>,
         done: Done,
     ) -> Result<(), String> {
+        self.queue_key(id, data, kind, automatic_rename, drawn, None, done)
+    }
+
+    /// [`Self::queue_input`], with what the window saw as a key was pressed.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn queue_key(
+        &self,
+        id: &str,
+        data: Vec<u8>,
+        kind: InputKind,
+        automatic_rename: bool,
+        drawn: Option<u64>,
+        permission: Option<crate::pty_answers::OnPermission>,
+        done: Done,
+    ) -> Result<(), String> {
         let (input, activity) = {
             let guard = self.sessions.lock();
             let session = guard.get(id).ok_or(PTY_GONE)?;
@@ -1845,12 +1860,15 @@ impl PtyRegistry {
             return Err("connect-rename-deferred".into());
         }
         let enter = crate::connect::Enter::of(&data);
+        let (bytes, printed) = (data.clone(), input.printed_so_far());
         input.push_at(data, kind, drawn, written_hook(id, activity), done).map_err(|e| match e.as_str() {
             PTY_BUSY if automatic_rename => "connect-rename-deferred".into(),
             _ => e,
         })?;
         // Only what was accepted is a submission.
-        if let Some(enter) = enter {
+        let answered = input.answered(&bytes, permission, printed);
+        if let Some(mut enter) = enter {
+            enter.answered = answered;
             self.connect.sent(id, enter);
         }
         Ok(())
@@ -1867,7 +1885,10 @@ impl PtyRegistry {
             let session = guard.get(id).ok_or(PTY_GONE)?;
             (session.writer.input(), session.activity.clone())
         };
-        input.push_at(data, InputKind::Own, Some(drawn), written_hook(id, activity), Box::new(|_| {}))
+        let bytes = data.clone();
+        input.push_at(data, InputKind::Own, Some(drawn), written_hook(id, activity), Box::new(|_| {}))?;
+        input.answered(&bytes, None, drawn);
+        Ok(())
     }
 
     /// Terminals block P2: the PTY child's process id (a Claude tile's Claude,
