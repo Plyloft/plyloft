@@ -55,6 +55,7 @@ import {
   pasteBytes,
   SUBMIT,
   SUBMIT_CONFIRM_MS,
+  composerSafe,
   plainForKeys,
   submitsSeparately,
   typedEnter,
@@ -1148,7 +1149,7 @@ export async function writePaste(ptyId: string, text: string, typing: (on: boole
         alreadyPasted: () => unsentPastes.get(ptyId) === text,
         overlayOpen: () => overlayOpenNow(cardId),
         // The backend's own screen: it is there with no terminal open too.
-        pasteShown: async () => boxShowsWholePaste((await builderBoxRead(ptyId))?.rows ?? [], plainForKeys(text)),
+        pasteShown: async () => boxShowsWholePaste((await builderBoxRead(ptyId))?.rows ?? [], composerSafe(plainForKeys(text))),
         resubmitted: (n) => console.warn(`builder: ${cardId}: the paste was still unsent; Enter sent again (${n})`),
         now: () => Date.now(),
         sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

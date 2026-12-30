@@ -478,6 +478,49 @@ describe("a message that stays in the box", () => {
     expect(typed(r)[0][1]).not.toMatch(/\r$/);
     expect([slot("w1").state, slot("w1").why]).toEqual(["held", "sentence"]);
   });
+  // A slow or frozen Codex on Windows: an empty box proves nothing was taken
+  // away until the text was seen there.
+  const never = async () => {
+    setPlatformForTests("windows");
+    room = new Room([place("w1", "worker", "Codex")]);
+    const r = mount();
+    await pass();
+    start(waiting()[0]);
+    await pass(40_000);
+    expect([slot("w1").state, slot("w1").why]).toEqual(["held", "sentence"]);
+    expect(typed(r).length).toBe(1);
+    return r;
+  };
+  it("is written once only while the box never shows it, for as long as the team lives", async () => {
+    const r = await never();
+    await pass(2 * 3_600_000);
+    expect(typed(r).length).toBe(1);
+    expect(typed(r)[0][1]).not.toMatch(/\r$/);
+    expect([slot("w1").state, slot("w1").why]).toEqual(["held", "sentence"]);
+    expect(room.log.filter((l) => l.startsWith("claimSlot")).length).toBe(2); // to open it, and to write
+  }, 60_000);
+  it("drawn late isn't written again until the person took it away", async () => {
+    const r = await never();
+    screens.set(tiles()[0].id, idle({ draft: true }));
+    await pass(20_000);
+    expect(typed(r).length).toBe(1);
+    screens.set(tiles()[0].id, idle());
+    await pass(12_000);
+    expect(typed(r).length).toBe(2);
+  });
+  it("drawn late and sent by the person isn't written again", async () => {
+    const r = await never();
+    patch(tiles()[0].id, { submittedAt: Date.now() });
+    screens.set(tiles()[0].id, idle({ working: true, promptIdle: false }));
+    room.nodes = room.nodes.map((n) => ({ ...n, ready: true }));
+    room.version++;
+    r.rerender(<Host state={room.state()} />);
+    await pass(3000);
+    screens.set(tiles()[0].id, idle());
+    await pass(12_000);
+    expect(slot("w1").state).toBe("on");
+    expect(typed(r).length).toBe(1);
+  });
   it("is not written again once the person sent it", async () => {
     const r = await open();
     screens.set(tiles()[0].id, idle({ working: true, promptIdle: false }));

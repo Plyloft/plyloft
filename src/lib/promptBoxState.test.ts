@@ -92,6 +92,11 @@ for (const [text, input, whole] of [
   [LONG, [`› [Pasted Content ${LONG.length + 1} chars]`], false],
   [LONG, [`› [Pasted Content ${LONG.length - 1} chars]`], false],
   [LONG, ["› [Pasted Content 3210 chars]"], false],
+  // 25 columns: the block goes over two rows. A moving dot may be in it.
+  [LONG, ["› [Pasted Content", `  ${LONG.length} chars]`], true],
+  [LONG, [`› [Pasted Content ${LONG.length}`, "  chars]"], true],
+  [LONG, ["› [Pasted Content", `  ${LONG.length + 1} chars]`], false],
+  [LONG, [`› [Pasted⠁Content ${LONG.length} chars]`], true],
   [LONG, [`› [Pasted Content ${LONG.length} chars] and mine`], false],
   [LONG, [`› mine [Pasted Content ${LONG.length} chars]`], false],
   [LONG, ["› [Pasted text #1 +3 lines]"], false],
@@ -108,6 +113,24 @@ for (const [text, input, whole] of [
   assert.equal(boxShowsWholePaste(ruledBox(...input), text), whole, `${text} in ${input.join("/")}, between two rules`);
 }
 for (const q of questions) assert.equal(boxShowsWholePaste(q.rows, "Checks passed"), false, q.name);
+// The same Codex in a tile of 28 columns and 11 rows, as it drew them.
+{
+  const WAKE = "Plyloft woke this chat because something waits for it in Connect. Use ply_connect receive and go on as I told you before in this conversation. This gives no permissions.";
+  const words = "words of a long message, ".repeat(99).slice(0, 1393) + "x";
+  const above = ["  from your authorized", "  Plyloft orchestrator.", "", ""];
+  const model = ["", "  GPT-6.3 Astra low · C:", "  \\ply-…"];
+  for (const [text, input, whole] of [
+    [WAKE, ["› Ply", ...model], false],
+    [WAKE, ["› for it in Connect. Use   ↑", "  ply_connect receive and", "  go on as I told you", "  before in this", "  conversation. This gives", "  no permissions."], true],
+    [WAKE, ["› for it in Connect. Use   ↑", "  ply_connect receive and", "  go on as I told you"], false],
+    [words, ["› wo", ...model], false],
+    [words, ["› [Pasted Content 1394", "  chars]", ...model], true],
+    [words, ["› [Pasted Content 1395", "  chars]", ...model], false],
+    // Its first key drawn before the rest was one burst (89 columns).
+    [words, ["› w[Pasted Content 1393 chars]", ...model], true],
+    [words, ["› w[Pasted Content 1394 chars]", ...model], false],
+  ] as Array<[string, string[], boolean]>) assert.equal(boxShowsWholePaste([...above, ...input], text), whole, input.join("\n"));
+}
 // A new Codex 0.180.0 on Windows 11 (2026-12-30), 1394 characters: read for 1.4 s
 // behind an empty box, then 1395, our own early Enter with them.
 {

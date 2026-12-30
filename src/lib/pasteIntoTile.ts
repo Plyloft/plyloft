@@ -71,6 +71,7 @@ export async function pasteIntoTile(
   if (refused) return { ok: false, written: false, words: refused };
   let wrote = false;
   let pasteStart = 0;
+  let odd = 0;
   // No Enter if the member typed into the tile since the paste began: it would
   // submit their keys with ours (ConPTY interleaves them). 1.184.2: nor when a
   // question came since: that Enter would answer it.
@@ -100,10 +101,13 @@ export async function pasteIntoTile(
             const s = deps.screen();
             return s ? s.overlay : null;
           },
-          pasteShown: () => boxShowsWholePaste((deps.screen()?.blockTail ?? "").split("\n"), plainForKeys(text)),
+          pasteShown: () => boxShowsWholePaste((deps.screen()?.blockTail ?? "").split("\n"), composerSafe(plainForKeys(text))),
           interrupted: () => {
             const s = deps.screen();
-            return !s || s.decision === true || s.lastInputAt > pasteStart;
+            if (s && s.lastInputAt > pasteStart) return true;
+            // One look may be at a frame half drawn.
+            odd = !s || s.decision === true ? odd + 1 : 0;
+            return odd > 1;
           },
           stillWanted: enterWanted,
           now: deps.now,

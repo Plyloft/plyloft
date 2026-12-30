@@ -218,6 +218,13 @@ for (const [vendor, windows] of [["claude", false], ["codex", false], ["claude",
     assert.equal(r.writes.length, words === null ? 2 : 1, drawn);
     if (!res.ok) assert.equal(res.words, "It is in Codex's message box, unsent. Press Enter in the session to send it.");
   }
+  // The space Plyloft puts before a / or ! is counted too.
+  for (const sign of ["/", "!"]) {
+    const r = rig({ screen: { blockTail: box(`› [Pasted Content ${MUCH.length + 2} chars]`), lastInputAt: -5 } });
+    assert.equal((await pasteIntoTile(sign + MUCH, { ...base, vendor: "codex", windows: true, submit: true }, r.deps)).ok, true, sign);
+  }
+  // One look at a frame half drawn doesn't end the wait; a question does.
+  assert.deepEqual(await run((t) => ({ blockTail: t >= 900 ? all : box("›"), decision: t === 700 })), { ok: true, enterAt: 900 });
   // At 35 columns the text is on many rows.
   {
     const rows = TEXT.match(/.{1,20}(?: |$)/g)!.map((r, i) => (i === 0 ? `› ${r}` : `  ${r}`));

@@ -91,6 +91,7 @@ async function typeOwn(pty: string, text: string, still: () => string | null, qu
     now: () => Date.now(),
     sleep: pageWait,
   });
+  if (!sent.ok && sent.written) notShown(pty, id, text);
   return sent.ok ? { sent: true } : { sent: false, left: sent.written, words: sent.words };
 }
 
@@ -161,16 +162,33 @@ export async function wakeChat(ws: string, item: string, to: string, pty: string
     sleep: pageWait,
   });
   if (sent.ok) return null;
+  if (typed) notShown(pty, id, WAKE_SENTENCE);
   return typed ? UNSENT : (refused ?? sent.words);
 }
 
 export const UNSENT = "Plyloft’s sentence is in its box, not sent.";
-/** Whether it may still be there: until that box is seen empty, or the chat ends. */
+/** Written, and never seen in the box: by terminal, since when. */
+const unseen = new Map<string, number>();
+const inBox = (screen: { draft: boolean | null; holds: (text: string) => boolean | null }, text: string) => screen.draft === true || screen.holds(text) === true;
+function notShown(pty: string, id: string, text: string): void {
+  const screen = tileScreenNow(id);
+  if (screen && inBox(screen, text)) unseen.delete(pty);
+  else unseen.set(pty, Date.now());
+}
+/** Whether it may still be there: until that box is seen empty, or the chat
+ *  ends. An empty box says that it was taken away only once it was seen there:
+ *  a Codex that is slow to read it may still draw it. */
 export function stillUnsent(pty: string, text = WAKE_SENTENCE): boolean {
   const tile = useTiles.getState().getTileByPtyId(pty);
-  if (!tile || tile.status !== "running") return false;
+  if (!tile || tile.status !== "running") {
+    unseen.delete(pty);
+    return false;
+  }
   const screen = tileScreenNow(tile.id);
-  return !screen || screen.draft !== false || screen.holds(text) === true;
+  if (!screen) return true;
+  const since = unseen.get(pty);
+  if (since !== undefined && (inBox(screen, text) || screen.working === true || (tile.submittedAt ?? 0) > since)) unseen.delete(pty);
+  return unseen.has(pty) || screen.draft !== false || screen.holds(text) === true;
 }
 
 /** The person's text waits in that box and nothing runs: only they can go on.

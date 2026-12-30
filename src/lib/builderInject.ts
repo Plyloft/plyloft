@@ -331,10 +331,15 @@ export async function writePasteThenSubmit(
   const start = deps.now();
   const max = pasteSettleMaxMs(text);
   const shownMax = max === PASTE_SETTLE_MAX_MS ? PASTE_SHOWN_MAX_MS : max;
+  let missed = 0;
   for (;;) {
     await deps.sleep(PASTE_SETTLE_POLL_MS);
     const now = deps.now();
-    if (deps.pasteShown && now - start >= shownMax && !(await wholePasteShown(deps))) throw new Error(PASTE_STILL_UNSENT);
+    if (deps.pasteShown && now - start >= shownMax - PASTE_SETTLE_POLL_MS) {
+      // Two looks: one may be at a frame half drawn.
+      missed = (await wholePasteShown(deps)) ? 0 : missed + 1;
+      if (missed > 1) throw new Error(PASTE_STILL_UNSENT);
+    }
     if (now - start >= max) {
       result = "capped";
       break;

@@ -146,7 +146,7 @@ export function boxHoldsText(vendor: string, screen: readonly string[]): boolean
 export function mayEnterAfterPaste(screen: readonly string[], text: string): boolean {
   const rows = settledTail(screen, screen.length);
   if (promptBoxState("codex", rows) === "asking") return false;
-  if (codexComposerHoldsPaste(rows.join("\n"), text)) return true;
+  if (codexComposerHoldsPaste(rows.join("\n"), text) || CODEX_BLOCK.test(codexBoxLine(rows))) return true;
   const compact = (words: string) => words.replace(CODEX_GLYPHS, "").replace(/[\s│|]+/g, "");
   let at = rows.length - 1;
   while (at >= 0 && !rows[at].startsWith("›")) at--;
@@ -156,6 +156,17 @@ export function mayEnterAfterPaste(screen: readonly string[], text: string): boo
 
 /** Codex's `[Pasted Content N chars]`, N as it counts it: characters. */
 const CODEX_BLOCK = /\[Pasted Content ([\d,]+) char(?:s|acters)\]/;
+
+/** What Codex's box holds, in one line: a narrow terminal wraps the block over
+ *  two rows, and a moving dot may be drawn in it. */
+function codexBoxLine(rows: readonly string[]): string {
+  let at = rows.length - 1;
+  while (at >= 0 && !rows[at].startsWith("›")) at--;
+  if (at < 0) return "";
+  let end = at + 1;
+  while (end < rows.length && rows[end].replace(/[\s─]+/g, "") !== "") end++;
+  return rows.slice(at, end).join(" ").slice(1).replace(CODEX_GLYPHS, " ").replace(/\s+/g, " ");
+}
 
 /** Whether a box row with `[Pasted Content N chars]` in it is `text` and no
  *  more. A slow console can split a paste: the blocks and the words around
@@ -192,9 +203,7 @@ export function boxShowsWholePaste(screen: readonly string[], text: string): boo
   let at = rows.length - 1;
   while (at >= 0 && !rows[at].startsWith("›")) at--;
   if (at < 0) return false;
-  let end = at + 1;
-  while (end < rows.length && rows[end].replace(/[\s─]+/g, "") !== "") end++;
-  const box = rows.slice(at, end).map((r) => r.replace(/\s+$/, "")).join(" ").slice(1);
+  const box = codexBoxLine(rows);
   if (CODEX_BLOCK.test(box)) return blocksMakeUp(box, text);
   if (CODEX_PASTED_BLOCK.test(rows[at])) return false;
   if (codexComposerHoldsPastedText(rows.join("\n"), text)) return true;
