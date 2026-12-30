@@ -327,6 +327,41 @@ export const RUN_SCENARIOS = [
     },
   },
   {
+    name: "cards-late-work",
+    about: "Two cards of three end their turn with nothing changed: Plyloft looks, starts no checks, and after a minute says that they need the person, with the way to the card. Work saved later is checked at the person's press.",
+    connect: true,
+    async run({ ui }) {
+      const titles = ["First step", "Second step", "Third step"];
+      const { lead, terminal } = await linkTwo(ui);
+      await say(ui, terminal.lead, `${ORCHESTRATES} Use ply_connect peers once.`);
+      await until("the orchestrator's first look", 30, () => ui.log().some((e) => e.event === "connectEnded" && e.pid === lead.pid));
+      await say(ui, terminal.lead, `${PROPOSE} ${titles.join(" | ")}`);
+      await until("the proposal", 30, () => connectAnswers(ui, "propose_cards").length === 1);
+      await openConnect(ui);
+      await pressFirst(ui, 'button "Team');
+      await pressFirst(ui, 'button "Review');
+      const began = Date.now();
+      await ui.press("Create and start", "button");
+      const builders = () => sessionsOf(ui.log(), "claude").filter((e) => e.at >= began && submittedBy(ui.log(), e.pid).some((m) => titles.some((t) => m.text.includes(t))));
+      await until("two Builders", 90, () => builders().length === 2);
+      const [first] = builders();
+      await openConnect(ui);
+      const row = async () => (await ui.tree()).split("\n").find((l) => /status "Cards: .*need(s)? you/.test(l))?.trim();
+      const said = await until("the row that says a card needs the person", 150, row).catch(() => check(false, "two Builders changed nothing and the page never said that a card needs the person"));
+      ui.say(`${Math.round((Date.now() - began) / 1000)} s after the press the page says: ${said}.`);
+      check(!ui.checksRunning(first), "checks began with nothing to check");
+      await ui.shot("schede-senza-modifiche");
+      await ui.press("Open the card", "button");
+      await ui.expectText(titles[0]);
+      ui.commit(first, "a pretend change");
+      await ui.startChecks();
+      await until("the checks after the person's press", 60, () => ui.checksRunning(first));
+      await ui.shot("lavoro-tardivo-controllato");
+      ui.say("“Open the card” led to the first card, and the late work was checked at the person's press.");
+      ui.forget(`checks-running-${basename(first.cwd)}`);
+    },
+  },
+  {
     name: "cards-start",
     about: "An orchestrator proposes three cards and the person presses Create and start: they start in their order, two at a time, the checks of the first begin by themselves, and Stop holds the third. After a restart nothing starts until Resume.",
     connect: true,
@@ -349,12 +384,13 @@ export const RUN_SCENARIOS = [
       await until("two Builders", 90, () => builders().filter((b) => b.title).length === 2);
       const [first, second] = builders();
       check(first.title === titles[0] && second.title === titles[1], `the cards started as ${first.title}, ${second.title}`);
+      // One has work to check: nobody presses Finish and check. Written now, as
+      // Plyloft looks for changes once, 10 s after the Builder's turn.
+      ui.commit(first, "a pretend change");
       await sleep(6000);
       check(builders().length === 2, "a third card started while two were at work");
       ui.say("The first two started in order; the third waits.");
 
-      // One has work to check: nobody presses Finish and check.
-      ui.commit(first, "a pretend change");
       await until("the first card's checks", 120, () => ui.checksRunning(first)).catch(() => check(false, "the checks of the first card didn't begin by themselves"));
       ui.say("The first card's checks began without a press.");
 

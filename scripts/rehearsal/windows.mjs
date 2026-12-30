@@ -2,7 +2,8 @@
 // rehearsal"): where things are, which processes run, the window out of sight.
 // Windows finds a program's profile from USERPROFILE, so the run's own home has
 // an AppData too and the walks' profile is never touched.
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import { win32 } from "node:path";
 
 export const WINDOWS = process.platform === "win32";
@@ -69,6 +70,15 @@ export function processes({ fresh = false } = {}) {
   }
   return last.rows;
 }
+/** The same without holding up the scenario, which has its own times to keep:
+ *  read again when the last list is older than `ms`. */
+export async function readAgain(ms) {
+  if (Date.now() - last.at <= ms) return;
+  const { stdout } = await promisify(execFile)(POWERSHELL, ["-NoProfile", "-NonInteractive", "-Command", ASK], { encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  last = { at: Date.now(), rows: readProcesses(stdout) };
+}
+/** The last list, however old. */
+export const lastList = () => last.rows;
 const found = (pid) => processes().find((p) => p.pid === pid) ?? processes({ fresh: true }).find((p) => p.pid === pid);
 export const startOf = (pid) => found(pid)?.start ?? "";
 export const argsOf = (pid) => found(pid)?.args ?? "";

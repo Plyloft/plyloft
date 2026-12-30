@@ -265,8 +265,7 @@ export class App {
   }
 
   /** Windows: by the list of processes itself, and only what is proven. */
-  noteFamily() {
-    const rows = windows.processes();
+  noteFamily(rows = windows.processes()) {
     const { ours, doubtful } = windows.familyFrom(this.seen, rows);
     this.seen = ours;
     for (const row of rows) if (ours.get(row.pid) === row.start) this.names.set(row.pid, row.args.slice(0, 160));
@@ -283,8 +282,10 @@ export class App {
     let { processes } = await this.call("app.state", { kind: "processes" });
     // Windows names the program only. One that ended meanwhile says nothing.
     if (WINDOWS) processes = processes.map((p) => (p.agent ? { ...p, args: windows.argsOf(p.pid) } : p)).filter((p) => !p.agent || p.args || alive(p.pid));
-    if (WINDOWS) this.noteFamily();
-    else for (const p of processes) if (!this.seen.has(p.pid)) this.seen.set(p.pid, startOf(p.pid));
+    if (WINDOWS) {
+      await windows.readAgain(3000);
+      this.noteFamily(windows.lastList());
+    } else for (const p of processes) if (!this.seen.has(p.pid)) this.seen.set(p.pid, startOf(p.pid));
     for (const p of processes) this.names.set(p.pid, String(p.args ?? p.command ?? p.name ?? "").slice(0, 160));
     const foreign = foreignAgents(processes, this.paths.bin);
     if (foreign.length) {
@@ -299,6 +300,7 @@ export class App {
     if (!this.pid) return 0;
     clearInterval(this.watching);
     await this.noteProcesses().catch(() => {}); // `foreign` says what matters.
+    if (WINDOWS) this.noteFamily(windows.processes({ fresh: true }));
     const began = Date.now();
     try {
       await this.call("app.quit", {}, 5000);
