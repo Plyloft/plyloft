@@ -327,7 +327,14 @@ export function claudeFooterBusy(footer: readonly string[]): boolean {
 /** Round 9: Claude's mode line, the first part of its footer at any width
  *  (`⏵⏵ auto mode on`, `⏸ manual mode on`, `⏵⏵ accept edits on`, `⏸ plan
  *  mode on`), whatever follows it (` · 1 shell · ↓ …`, its hint). */
-const CLAUDE_MODE_FOOTER = /^(?:⏵⏵|⏸)\s+[a-z][a-z ]*\bon\b/i;
+const CLAUDE_MODE_FOOTER = /^(?:⏵⏵|⏸)\s+[a-z][a-z' ]*\bon\b/i;
+/** …cut right after its name (`⏵⏵ auto mode on…`, `on · …`): what is gone may
+ *  be a running turn's words. */
+const CLAUDE_MODE_CUT = /^(?:⏵⏵|⏸)\s+[a-z][a-z' ]*\bon[\s·]*…$/i;
+/** The last part of a cut mode line that is an idle one's whatever follows
+ *  (`↓ to m…`, `← for a…`, `? for s…`). Another (`1 sh…`) may have had a
+ *  running turn's words after it. */
+const CLAUDE_CUT_IDLE_PART = /^(?:[↓←?]|\/tasks\b).*…$/;
 /** A spinner row after the screen's last finished turn: a turn running, its
  *  spinner anywhere between that turn's prompt and the box (a tip or todo
  *  rows under it), timer or not (`✶ Caramelizing… (thought for 1s)`). */
@@ -345,6 +352,15 @@ function claudeSpinnerAfterLastDone(rows: readonly string[], top: number): boole
 /** The most rows Claude's footer takes under the box: the mode line, a
  *  right-aligned line (`◐ medium · /effort`, `✔ Update installed`), wraps. */
 const CLAUDE_FOOTER_MAX = 4;
+/** …and with the person's own status line above the mode line
+ *  (`promptBoxState.ts` allows the same). */
+const CLAUDE_FOOTER_WITH_STATUS_MAX = 13;
+/** Rows between the box and the mode line that may ask something: never read as
+ *  a status line. An arrow with a number (`main ↑2 ↓1`) is one's. */
+function claudeRowsAsk(rows: readonly string[]): boolean {
+  const text = rows.join(" ").replace(/\s+/g, " ");
+  return rows.some((r) => /\?(?:\s|$)|:\s*$/.test(r)) || /\b(?:enter|esc|tab|space) to\b|↑\s?[\/·]?\s?↓|[↑↓] to\b/i.test(text);
+}
 /** How a turn ends, as the last row above the box: its `· done` line
  *  (`✻ Brewed for 2s · done 9:20 AM`), Esc's `⎿ Interrupted · What should
  *  Claude do instead?`, or an error that ended it (`● Login reached its time
@@ -373,7 +389,7 @@ const CLAUDE_NOTICE_ROW = /\/l(?:ogin\b|…)|\/restart\b|update installed|\/effo
 
 /** A narrow tile's mode footer with no hint: `⏵⏵ auto mode on`, `⏸ manual
  *  mode on`, `⏵⏵ accept edits on`, `⏸ plan mode on`. */
-const CLAUDE_BARE_MODE_FOOTER = /^(?:⏵⏵|⏸)\s+[a-z][a-z ]*\bon$/i;
+const CLAUDE_BARE_MODE_FOOTER = /^(?:⏵⏵|⏸)\s+[a-z][a-z' ]*\bon$/i;
 
 /** The last rows above the box are a local command's result: a `⎿` row (and
  *  its indented rows) right under the member's `❯ /command` at the first
@@ -494,6 +510,15 @@ export function claudeBoxProof(screen: readonly string[]): BoxProof {
   // The footer: the rows under the box's bottom rule, at most a few.
   let bottom = rows.length - 1;
   while (bottom >= 0 && rows.length - 1 - bottom < CLAUDE_FOOTER_MAX && !CLAUDE_BOTTOM_RULE.test(rows[bottom])) bottom--;
+  // 1.191.0: a taller status line, only where Claude's mode line is the last
+  // row and the box right above is whole, one row between its rules.
+  if ((bottom < 0 || !CLAUDE_BOTTOM_RULE.test(rows[bottom])) && CLAUDE_MODE_FOOTER.test((rows[rows.length - 1] ?? "").trim())) {
+    const last = rows.length - 1;
+    bottom = last;
+    while (bottom >= 0 && last - bottom <= CLAUDE_FOOTER_WITH_STATUS_MAX && !CLAUDE_BOTTOM_RULE.test(rows[bottom])) bottom--;
+    if (bottom < 2 || !CLAUDE_BOX_INPUT.test(rows[bottom - 1]) || !CLAUDE_TOP_RULE.test(rows[bottom - 2])) return NO_BOX;
+    if (claudeRowsAsk(rows.slice(bottom + 1, last))) return NO_BOX;
+  }
   if (bottom < 2 || bottom === rows.length - 1 || !CLAUDE_BOTTOM_RULE.test(rows[bottom])) return NO_BOX;
   const footer = rows.slice(bottom + 1);
   if (footer.some((r) => /^[\s│|]*[>❯›]/.test(r) || /^\s*\d+\.\s/.test(r) || CLAUDE_BOX_RULE.test(r))) return NO_BOX;
@@ -509,8 +534,19 @@ export function claudeBoxProof(screen: readonly string[]): BoxProof {
   if (top < 0 || top + 1 >= bottom || !CLAUDE_BOX_INPUT.test(rows[top + 1])) return NO_BOX;
   const footerText = footer.join(" ").replace(/\s+/g, " ");
   const tail = settledTail(rows, 20).join("\n");
+  // 1.191.0 (real 35-column frame with a clock): the person's own status line
+  // has its rows above Claude's mode line, which is read from its own row on.
+  // Work, or an `esc`, anywhere in the footer still counts, and so does the
+  // mode line's own row cut short, whatever is drawn under it.
+  const modeRowAt = footer.findIndex((r) => CLAUDE_MODE_FOOTER.test(r.trim()));
+  const modeAt = claudeRowsAsk(footer.slice(0, Math.max(0, modeRowAt))) ? -1 : modeRowAt;
+  const modeRow = modeRowAt < 0 ? "" : footer[modeRowAt].trim();
+  const mode = modeAt < 0 ? "" : footer.slice(modeAt).join(" ").replace(/\s+/g, " ").trim();
   const running =
     claudeFooterRunning(footerText) ||
+    claudeFooterRunning(modeRow) ||
+    CLAUDE_MODE_CUT.test(modeRow) ||
+    (/ · .*…$/.test(modeRow) && !CLAUDE_CUT_IDLE_PART.test(modeRow.split(" · ").pop()!)) ||
     rows.some((r) => CLAUDE_RUNNING_WORDS.test(r)) ||
     claudeTurnRunning(tail) ||
     claudeSpinnerAfterLastDone(rows, top);
@@ -525,7 +561,7 @@ export function claudeBoxProof(screen: readonly string[]): BoxProof {
   // box idle only with the rest of the proof the hint stood for: a turn's end
   // right above the box, or a local command's result (`❯ /model` over
   // `⎿ Kept model as …`); the box's text is the draft check's.
-  const bareMode = CLAUDE_BARE_MODE_FOOTER.test(footerText.trim());
+  const bareMode = CLAUDE_BARE_MODE_FOOTER.test(mode);
   const ready =
     quiet &&
     !asks &&
@@ -536,7 +572,7 @@ export function claudeBoxProof(screen: readonly string[]): BoxProof {
   // above it (the plan Esc left there, a background shell's turn closed with
   // its done line wrapped). Proof only with the transcript's word that no turn
   // is open, or the screen's that the last one ended (`deliveryGate`).
-  const boxMode = quiet && !asks && top + 2 === bottom && CLAUDE_MODE_FOOTER.test(footerText.trim());
+  const boxMode = quiet && !asks && top + 2 === bottom && mode !== "";
   return { drawn: true, ready, turnOver, idleShape: ready, askedShape: false, boxMode, running, asks, promptLast: claudePromptLast(rows, top) };
 }
 
