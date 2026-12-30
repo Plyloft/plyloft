@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConnectAction, ConnectState } from "../../lib/connectIpc";
 import { clock } from "../../lib/connectListening";
 import { connectWakeNext, DRAFT, HELD, LATE, STOPPED, wakeMayFinish, wakingOn, type HeldWhy } from "../../lib/connectWaking";
-import { stillUnsent, textInBox, UNSENT, wakeChat } from "../../store/connectSend";
+import { noTurnOpen, stillUnsent, textInBox, UNSENT, wakeChat } from "../../store/connectSend";
 import { runWaits } from "../../lib/teamRun";
 import { sentenceLeft } from "../../store/teamRunStore";
 import { everyBeat } from "../../lib/connectTick";
@@ -36,9 +36,9 @@ export function useWaking(ws: string, state: ConnectState, now: () => ConnectSta
     if (!on) return;
     let gone = false;
     let running = false;
-    // Not `gone`: the last wake turns the permission off before its Enter.
-    // Since when a free chat's screen hasn't shown it, by chat.
+    // Since when a chat with no turn open hasn't been seen free, by chat.
     const since = new Map<string, { item: string; at: number }>();
+    // Not `gone`: the last wake turns the permission off before its Enter.
     const stopped = (lead: string) => (here.current !== ws || !wakeMayFinish(read.current(), lead) ? "Off" : null);
     const look = async (): Promise<WakeHeld[]> => {
       const left: WakeHeld[] = [];
@@ -58,8 +58,9 @@ export function useWaking(ws: string, state: ConnectState, now: () => ConnectSta
         if (!words) since.delete(to);
         if (!words || gone || !wakingOn(read.current())) break;
         // To the backend a box with text in it is only not free, as one at work.
-        const draft = (!held || held === "busy") && textInBox(pty);
-        if (held || draft) since.delete(to);
+        const draft = (!held || held === "busy" || held === "unknown") && textInBox(pty);
+        const free = !draft && (!held || (held === "unknown" && (await noTurnOpen(pty))));
+        if (!free) since.delete(to);
         else if (since.get(to)?.item !== item) since.set(to, { item, at: Date.now() });
         const late = Date.now() - (since.get(to)?.at ?? Infinity) >= LATE;
         left.push({ lead, to, item, words: draft ? DRAFT : words, why: draft ? "draft" : late ? "unclear" : held });

@@ -196,6 +196,15 @@ export function stillUnsent(pty: string, text = WAKE_SENTENCE): boolean {
   return unseen.has(pty) || screen.draft !== false || screen.holds(text) === true;
 }
 
+/** Its conversation's own file says that no turn is open there, and its screen
+ *  shows no work. A chat silent for long in the middle of a turn isn't that. */
+export async function noTurnOpen(pty: string): Promise<boolean> {
+  const answer = await compareTileAnswer(pty, true).catch(() => null);
+  const tile = useTiles.getState().getTileByPtyId(pty);
+  const over = answer?.conversation === "unstarted" || (answer?.conversation === "known" && answer.turn === "done");
+  return !!tile && over && tileScreenNow(tile.id)?.working !== true;
+}
+
 /** The person's text waits in that box and nothing runs: only they can go on.
  *  Claude's own grey suggestion is no text of theirs. */
 export function textInBox(pty: string): boolean {

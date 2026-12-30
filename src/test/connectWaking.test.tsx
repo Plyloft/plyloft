@@ -31,10 +31,12 @@ describe("the wake loop", () => {
   let look = idle();
   let next: WakeNext[] = [due];
   let off = () => {};
+  let answer: Partial<CompareAnswer> = {};
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     look = idle();
     next = [due];
+    answer = {};
     useTiles.setState({ byWorkspace: { w: { tiles: [{
       id: "tile-d", ptyId: "pty-d", workspaceId: "w", kind: "claude", label: "Docs", cwd: "/p", status: "running", pendingClose: false, expanded: false,
       startedAt: 1, lastOutputAt: 1, promptBoxIdle: true, inputEmpty: true, inputDraft: false, question: null,
@@ -52,7 +54,7 @@ describe("the wake loop", () => {
   const mount = (state = room()) => renderUi(<Loop state={state} />, { fixtures: {
     connect_wake_next: () => next, connect_wake: () => undefined, connect_wake_enter: () => undefined, tile_screen_block: () => null, pty_write: () => undefined,
     connect_refused: null,
-    compare_tile_answer: () => ({ vendor: "claude", conversation: "known", turn: "done", answer: "Private answer" }) as CompareAnswer,
+    compare_tile_answer: () => ({ vendor: "claude", conversation: "known", turn: "done", answer: "Private answer", ...answer }) as CompareAnswer,
   } });
   const pass = () => act(async () => {
     await vi.advanceTimersByTimeAsync(5000);
@@ -118,9 +120,41 @@ describe("the wake loop", () => {
     expect(r.tauri.callsOf("connect_wake").length).toBeGreaterThan(0);
   });
 
+  it("counts that minute also where the backend doesn't know the chat's state, only while no turn is open", async () => {
+    let t = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => t);
+    const as = (held: WakeNext["held"]) => { next = [{ ...due, held }]; };
+    as("unknown");
+    const r = mount();
+    const why = async (seconds = 0) => { t += seconds * 1000; await pass(); return screen.getByTestId("held").dataset.why; };
+    expect(await why()).toBe("d unknown task-1");
+    expect(await why(65)).toBe("d unclear task-1");
+    // The two reasons are one wait.
+    as(null);
+    look = idle({ promptIdle: null, readyBox: null });
+    expect(await why()).toBe("d unclear task-1");
+    // Unknown now and then in the middle of a turn: the count starts again.
+    for (const held of ["busy", "unknown", "busy", "unknown"] as const) {
+      as(held);
+      expect(await why(50)).toBe(`d ${held} task-1`);
+    }
+    // A turn silent for long, or one nobody can place, is never told as free.
+    for (const doubt of [{ turn: "open" }, { conversation: "ambiguous" }, { conversation: "none" }] as Partial<CompareAnswer>[]) {
+      answer = doubt;
+      await why();
+      expect(await why(300), JSON.stringify(doubt)).toBe("d unknown task-1");
+    }
+    answer = {};
+    look = idle({ working: true });
+    await why();
+    expect(await why(300)).toBe("d unknown task-1");
+    expect(r.tauri.callsOf("connect_wake")).toEqual([]);
+  });
+
   it.each<[string, Partial<TileScreenNow>, WakeNext["held"], boolean]>([
     ["text in a free box", { draft: true }, null, true],
     ["text in a box the backend calls busy", { draft: true, working: null }, "busy", true],
+    ["text in a box the backend knows nothing of", { draft: true, working: null }, "unknown", true],
     ["a grey suggestion of the AI", { draft: false }, "busy", false],
     ["text typed while it works", { draft: true, working: true, promptIdle: false }, "busy", false],
     ["a menu", { draft: true, decision: true }, "busy", false],

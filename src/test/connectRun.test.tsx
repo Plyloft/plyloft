@@ -303,7 +303,7 @@ describe("the first view of a team", () => {
     expect(said(state("accepted"))).toEqual([]);
     expect(said({ ...state("accepted", "open"), run: run({ state: "paused", still: [{ slot: "a", what: "open" }] }) })).toEqual([]);
     // Every reason a wake can be held for: the two that say what to do stay, the others give way.
-    const reasons: Record<Exclude<HeldWhy, null>, boolean> = { closed: false, unverified: true, question: false, review: false, changed: true, busy: false, unsent: true, draft: true, unclear: true, still: false };
+    const reasons: Record<Exclude<HeldWhy, null>, boolean> = { closed: false, unverified: true, question: false, review: false, changed: true, busy: false, unknown: false, unsent: true, draft: true, unclear: true, still: false };
     for (const [why, stays] of [...Object.entries(reasons), [null, false]] as [HeldWhy, boolean][]) {
       expect(said(state("sent", "open"), [{ lead: "lead", to: "a", why, words: "x" }])).toEqual([["a", stays ? why : "still", stays ? "x" : STILL]]);
     }
