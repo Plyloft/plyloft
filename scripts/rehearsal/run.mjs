@@ -80,6 +80,8 @@ async function rehearse(scenario, { app, paths, folder, keep }) {
   const left = await running.end();
   if (stopping) return new Promise(() => {});
   current = null;
+  const unproven = running.unproven();
+  if (unproven.length) evidence.push(`Not proven to come from the app, left alone: ${unproven.map((p) => `${p.pid} ${p.program || p.args}`).join("; ")}.`);
   const log = existsSync(paths.log) ? parseLog(readFileSync(paths.log, "utf8")) : [];
   // Whatever a scenario looks at, this holds in all of them.
   error = verdict(error, { foreign: running.foreign, atQuestions: bytesAtQuestions(log, QUESTIONS), left });
@@ -121,7 +123,7 @@ async function main() {
     stopping = true;
     console.error(`\n• stopped (${signal}): closing Plyloft Test`);
     const left = (await current?.end()) ?? [];
-    for (const p of left) console.error(`  had to be killed: ${p.pid} ${p.command}`);
+    for (const p of left) console.error(`  still running: ${p.pid} ${p.command}`);
     if (!options.keep) wipe(paths);
     for (const file of [paths.socket, paths.token]) rmSync(file, { force: true });
     release();

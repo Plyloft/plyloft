@@ -820,11 +820,13 @@ fn created(pid: u32) -> Option<u64> {
 /// Windows keeps a process's parent pid for life, and reuses pids: a listed
 /// parent that started after its child is a stranger with the old number (the
 /// installed Plyloft read as a child of this app's WebView2, walk of 2026-11-03).
-/// Creation times, in any one unit; unknown keeps the link, so a real child is
-/// never lost to a failed read.
+/// Creation times, in any one unit. Unknown is no link either: Windows hides
+/// the time of its own processes, and one whose dead parent had a chat's number
+/// brought the whole desktop into the tree (2026-12-30). A refused link is
+/// still named (`notChildren`).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn parent_is_real(child_created: Option<u64>, parent_created: Option<u64>) -> bool {
-    !matches!((child_created, parent_created), (Some(child), Some(parent)) if child < parent)
+    matches!((child_created, parent_created), (Some(child), Some(parent)) if child >= parent)
 }
 
 /// Parses `ps -o pid=,ppid=,comm=` and returns the descendants of `root`.
@@ -1027,6 +1029,7 @@ mod tests {
             5452 => Some(100),
             4496 => Some(110),
             77 => Some(120),
+            78 => Some(121),
             5672 => Some(5),
             11544 => Some(6),
             _ => None,
@@ -1035,13 +1038,17 @@ mod tests {
         let found = descendants_where(listing, 5452, |child, parent| parent_is_real(created(child), created(parent)));
         let mut pids: Vec<u32> = found.iter().map(|f| f.0).collect();
         pids.sort_unstable();
-        assert_eq!(pids, vec![77, 78, 4496], "real children, one with no readable time");
+        assert_eq!(pids, vec![77, 78, 4496], "real children");
         // The stranger is left out of the tree and still named, so a clock
         // stepped back can't hide a real orphan silently.
         let (_, refused) = descendants_and_refused(listing, 5452, |child, parent| parent_is_real(created(child), created(parent)));
         assert_eq!(refused, vec![(5672, 4496, "atelier.exe".to_string())]);
         assert!(parent_is_real(Some(100), Some(100)), "the same tick isn't proof");
-        assert!(parent_is_real(None, Some(1)) && parent_is_real(Some(1), None));
+        assert!(!parent_is_real(None, Some(1)) && !parent_is_real(Some(1), None));
+        // winlogon hides its time; its dead parent had the chat's number.
+        let desktop = "77 5452 claude.exe\n912 77 winlogon.exe\n1836 912 svchost.exe\n9208 1836 explorer.exe\n";
+        let (found, refused) = descendants_and_refused(desktop, 5452, |child, parent| parent_is_real(created(child), created(parent)));
+        assert_eq!((found.len(), refused.len()), (1, 1), "the desktop isn't the app's");
     }
 
     #[test]

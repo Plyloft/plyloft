@@ -80,6 +80,38 @@ export const alive = (pid) => {
     return false;
   }
 };
+/** What comes from `known` (pid → start), by one list of processes. Windows
+ *  keeps a dead parent's number on a process and gives it to a new one, so a
+ *  child counts only when it started after its parent, and that parent is still
+ *  the very process known. `doubtful`: may be one, to be named, never ended. */
+export function familyFrom(known, rows) {
+  const ours = new Map(known);
+  const doubtful = new Map();
+  const live = new Map(rows.map((r) => [r.pid, r]));
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const row of rows) {
+      const from = ours.get(row.ppid);
+      if (from === undefined || ours.get(row.pid) === row.start || row.pid === row.ppid) continue;
+      const parent = live.get(row.ppid);
+      const [born, since, holder] = [row.start, from, parent?.start].map((t) => (t ? BigInt(t) : null));
+      if (born !== null && since !== null && (born < since || (holder !== null && holder !== since && born > holder))) continue; // Another's.
+      if (born !== null && since !== null && holder === since && born > since) {
+        ours.set(row.pid, row.start);
+        doubtful.delete(row.pid);
+        grew = true;
+      } else doubtful.set(row.pid, row);
+    }
+  }
+  return { ours, doubtful: [...doubtful.values()] };
+}
+
+/** Windows' own programs and Parallels': never ended, whatever they seem. */
+const PLAIN = /^c:\\windows\\(system32|syswow64)\\(conhost|cmd|timeout|ping|where|windowspowershell\\v1\.0\\powershell)\.exe$/i;
+const theirs = (program) => !program || (/^c:\\windows\\|\\windowsapps\\|\\parallels\\/i.test(program) && !PLAIN.test(program));
+/** Which of `left` (pid and start) may be ended, by a list read just now. */
+export const mayEnd = (left, rows) => left.filter(({ pid, start }) => start && rows.some((r) => r.pid === pid && r.start === start && !theirs(r.program))).map(({ pid }) => pid);
+
 /** A Plyloft Test is a debug build, as the app tester's helper takes it too. */
 export const isTestApp = (program) => /\\debug\\atelier\.exe$/i.test(program);
 export const runningTests = (rows = processes({ fresh: true })) => rows.filter((p) => isTestApp(p.program)).map((p) => p.pid);
