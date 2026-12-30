@@ -24,11 +24,11 @@ const real = (name: string) => {
   return rows.slice(rows.indexOf("# ----") + 1);
 };
 
-const gate = (vendor: Vendor, rows: string[], { turn = "none", conversation = "known", typed = false }: Say = {}) => {
+const gate = (vendor: Vendor, rows: string[], { turn = "none", conversation = "known", typed = false }: Say = {}, unread = false) => {
   const box = [...rows].reverse().find((r) => /^[❯›]/.test(r)) ?? "";
   // The CLI's own suggestion is faint; the person's text isn't.
   const cells = [...box].map((ch, i) => ({ ch, plain: i === 0 || typed }));
-  const screen = { ...liveScreenFacts(vendor, rows, cells), overlay: false, lastOutputAt: NOW - 60_000, lastInputAt: 0, holds: () => null } as TileScreenNow;
+  const screen = { ...liveScreenFacts(vendor, rows, unread ? null : cells), overlay: false, lastOutputAt: NOW - 60_000, lastInputAt: 0, holds: () => null } as TileScreenNow;
   const tile = { id: "t", kind: vendor, label: vendor, status: "running", ptyId: "p", startedAt: 0, lastOutputAt: NOW - 60_000, promptBoxIdle: screen.promptIdle, inputDraft: screen.draft } as unknown as Tile;
   const facts = factsOfTile(tile, screen, NOW);
   // The store's own look at a Codex tile, not made here: it adds "working" only.
@@ -135,6 +135,24 @@ it("a question, a menu and the person's text hold Claude's message at every widt
   });
 });
 
+it("a permission cut short under the box is no status line", () => {
+  const drawn = claude(MODES[0], 60, []);
+  const under = (...rows: string[]) => gate("claude", [...drawn.slice(0, -1), ...rows, drawn[drawn.length - 1]]);
+  for (const row of ["  Allow this comm…", "  Claude needs your permission to…"]) expect(under(row), row).not.toBeNull();
+  // The person's own rows, cut or with a sign.
+  for (const row of ["  ● main", "  ◯ 3 files", "  ~/code/a-long-folder-na…", "  permission mode: auto"]) expect(under(row), row).toBeNull();
+});
+
+it("only Claude's own mode line, the last one drawn, is its footer", () => {
+  const drawn = claude(MODES[0], 60, []);
+  const foot = (...rows: string[]) => gate("claude", [...drawn.slice(0, -1), ...rows]);
+  expect(foot("  ⏸ deploy on hold", "  Press Ctrl-C again to exit")).not.toBeNull();
+  expect(foot("  ⏸ music on")).not.toBeNull();
+  // A person's row that looks like one, above Claude's.
+  expect(foot("  ⏸ music on", "  x", "  ⏵⏵ auto mode on")).toBeNull();
+  expect(foot("  ⏸ plan mode on", "  ⏵⏵ auto mode on · 1 shell · es…")).not.toBeNull();
+});
+
 // ── Codex ──
 const HINTS = "← for agents · ? for shortcuts";
 const codex = (width: number, line: string, { above = ["│ >_ OpenAI Codex (v0.180.0)", "╰──────", " "], box = "› Ask Codex to do anything", hints = true } = {}) => [
@@ -171,5 +189,55 @@ it("an idle Codex reads as idle at every width its hints fit, and one with anyth
     expect(gate("codex", menu), where).not.toBeNull();
     const typed = codex(width, line, { above, box: "› go on", hints: false });
     expect(gate("codex", typed, { turn: "done", typed: true }), where).toBe(targetDraftWords("codex"));
+  }
+});
+
+it("a Codex so narrow that it drops its key hint takes a message only after a turn's end", () => {
+  // REAL: Codex 0.180.0 at 25 columns, 7 minutes after its turn. Its task never
+  // reached it until its terminal was made wider.
+  const rows = file("src/test/fixtures/codex-25-after-turn.txt");
+  const unknown = targetUnknownWords("codex");
+  const box = rows.findIndex((r) => r.startsWith("›"));
+  expect(rows[rows.length - 1]).toBe("  ← for agents");
+  expect(gate("codex", rows, { turn: "done" })).toBeNull();
+  // The file has the last word, and the box's own cells: unread, they prove nothing.
+  expect(gate("codex", rows, { turn: "open" })).toBe(targetWorkingWords("codex"));
+  expect(gate("codex", rows, { conversation: "ambiguous" })).not.toBeNull();
+  expect(gate("codex", rows, { conversation: "unstarted" })).toBe(unknown);
+  expect(gate("codex", rows, { turn: "done" }, true)).toBe(unknown);
+  // COMPOSED from it.
+  const above = (...lines: string[]) => [...lines, "", ...rows.slice(box - 1)];
+  const answer = rows.slice(2, box - 1);
+  const typed = rows.map((r, i) => (i === box ? "› go on" : r));
+  expect(gate("codex", typed, { turn: "done", typed: true })).toBe(targetDraftWords("codex"));
+  expect(gate("codex", typed.slice(0, -1), { turn: "done", typed: true })).toBe(targetDraftWords("codex"));
+  expect(gate("codex", above("› Do it", "", "• Working (3s • esc to in…"), { turn: "done" })).not.toBeNull();
+  expect(gate("codex", above("▸ Worked for 6s • 01:25", "", "› Do it", "", "• I’ll read the file."), { turn: "done" }), "a turn at work with no status row").toBe(unknown);
+  expect(gate("codex", above(...answer), { turn: "done" }), "no turn's end in view").toBe(unknown);
+  for (const last of ["  ← for agents · esc to i…", "  ← for agents · …", "  ← for agents · 1 shell", "  enter select · esc back"])
+    expect(gate("codex", [...rows.slice(0, -1), last], { turn: "done" }), last).not.toBeNull();
+  expect(gate("codex", ["  Would you like to run", "  the following command?", "", "  $ npm test", "", "› 1. Yes, proceed (y)", "  2. No (esc)", "", "  Press enter to confirm", "  or esc to cancel"], { turn: "open" })).toBe(targetAsksWords("codex"));
+  expect(gate("codex", [...rows.slice(0, box - 1), "  Pick one", "› 1. Red", "  2. Blue", "", "  ← for agents"], { turn: "done" })).not.toBeNull();
+  // A wide terminal never drops the hint: there its absence is something else.
+  expect(gate("codex", rows.map((r) => (/^─+$/.test(r) ? "─".repeat(60) : r)), { turn: "done" })).toBe(unknown);
+  // Just started: its banner right above the box.
+  expect(gate("codex", above("│ >_ OpenAI Codex (v0.1…", "╰──────"), { conversation: "unstarted" })).toBeNull();
+});
+
+it("Claude's own list of background agents, with the keys in it, takes nothing", () => {
+  // REAL: Claude 2.1.358, one agent running, a clock, at 116 and 35 columns. The
+  // list is under the mode line, and Claude's keys take that line's place.
+  const screens = JSON.parse(readFileSync("src/test/fixtures/claude-agents-under-box.json", "utf8")) as Record<string, string[]>;
+  expect(Object.keys(screens)).toHaveLength(6);
+  for (const [name, rows] of Object.entries(screens)) {
+    const noClock = rows.filter((r) => !/^  \d\d:\d\d:\d\d$/.test(r));
+    expect(noClock.length, name).toBe(rows.length - 1);
+    for (const turn of ["none", "done", "open"] as const) {
+      // With the keys in its box it is at its prompt; a clock more and the
+      // footer is taller than Plyloft reads, so it waits.
+      expect(gate("claude", rows, { turn }), `${name}, ${turn}`).not.toBeNull();
+      if (name.startsWith("list")) expect(gate("claude", noClock, { turn }), `${name}, ${turn}, no clock`).not.toBeNull();
+    }
+    if (name.startsWith("box")) expect(gate("claude", noClock, { turn: "done" }), name).toBeNull();
   }
 });

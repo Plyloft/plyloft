@@ -206,7 +206,7 @@ export function liveScreenFacts(
     tail,
     blockTail: settledTail(rows, 40).join("\n"),
     promptIdle: promptBoxMatcherFor(vendor)(tail),
-    draft: emptyNow ? false : cells ? inputRowHasDraft(cells) : null,
+    draft: emptyNow && !box.byCells ? false : cells ? inputRowHasDraft(cells) : null,
     // Round 9: Claude's box drawn with a turn running on screen — at 35
     // columns its footer's words are cut (`· es…`) where the probe can't read them.
     working: vendor === "claude" && box.running === true ? true : liveWorking(probe),
@@ -272,6 +272,9 @@ export interface BoxProof {
    *  (its footer's running words, cut short or not; a spinner after the last
    *  finished turn; `⎿ Running…`). */
   running?: boolean;
+  /** 1.191.0, Codex: idle by {@link codexHintDropped}: only the box's own
+   *  cells say that it is empty. */
+  byCells?: boolean;
 }
 const NO_BOX: BoxProof = { drawn: false, ready: false, turnOver: false, idleShape: false, askedShape: false, boxMode: false };
 
@@ -326,8 +329,9 @@ export function claudeFooterBusy(footer: readonly string[]): boolean {
 }
 /** Round 9: Claude's mode line, the first part of its footer at any width
  *  (`⏵⏵ auto mode on`, `⏸ manual mode on`, `⏵⏵ accept edits on`, `⏸ plan
- *  mode on`), whatever follows it (` · 1 shell · ↓ …`, its hint). */
-const CLAUDE_MODE_FOOTER = /^(?:⏵⏵|⏸)\s+[a-z][a-z' ]*\bon\b/i;
+ *  mode on`), whatever follows it (` · 1 shell · ↓ …`, its hint). Its own
+ *  names only: a person's status line may say `⏸ deploy on hold`. */
+const CLAUDE_MODE_FOOTER = /^(?:⏵⏵|⏸)\s+(?:auto mode|accept edits|plan mode|manual mode|don't ask|bypass permissions) on\b/i;
 /** …cut right after its name (`⏵⏵ auto mode on…`, `on · …`): what is gone may
  *  be a running turn's words. */
 const CLAUDE_MODE_CUT = /^(?:⏵⏵|⏸)\s+[a-z][a-z' ]*\bon[\s·]*…$/i;
@@ -355,9 +359,13 @@ const CLAUDE_FOOTER_MAX = 4;
 /** …and with the person's own status line above the mode line
  *  (`promptBoxState.ts` allows the same). */
 const CLAUDE_FOOTER_WITH_STATUS_MAX = 13;
+/** A permission's words cut short, under the box. */
+const CLAUDE_CUT_ASK = /\b(?:allow|approve|permission|proceed|do you want|would you like)\b.*…\s*$/i;
+const claudeRowsCutAsk = (rows: readonly string[]) => rows.some((r) => CLAUDE_CUT_ASK.test(r));
 /** Rows between the box and the mode line that may ask something: never read as
  *  a status line. An arrow with a number (`main ↑2 ↓1`) is one's. */
 function claudeRowsAsk(rows: readonly string[]): boolean {
+  if (claudeRowsCutAsk(rows)) return true;
   const text = rows.join(" ").replace(/\s+/g, " ");
   return rows.some((r) => /\?(?:\s|$)|:\s*$/.test(r)) || /\b(?:enter|esc|tab|space) to\b|↑\s?[\/·]?\s?↓|[↑↓] to\b/i.test(text);
 }
@@ -389,7 +397,7 @@ const CLAUDE_NOTICE_ROW = /\/l(?:ogin\b|…)|\/restart\b|update installed|\/effo
 
 /** A narrow tile's mode footer with no hint: `⏵⏵ auto mode on`, `⏸ manual
  *  mode on`, `⏵⏵ accept edits on`, `⏸ plan mode on`. */
-const CLAUDE_BARE_MODE_FOOTER = /^(?:⏵⏵|⏸)\s+[a-z][a-z' ]*\bon$/i;
+const CLAUDE_BARE_MODE_FOOTER = /^(?:⏵⏵|⏸)\s+(?:auto mode|accept edits|plan mode|manual mode|don't ask|bypass permissions) on$/i;
 
 /** The last rows above the box are a local command's result: a `⎿` row (and
  *  its indented rows) right under the member's `❯ /command` at the first
@@ -538,7 +546,9 @@ export function claudeBoxProof(screen: readonly string[]): BoxProof {
   // has its rows above Claude's mode line, which is read from its own row on.
   // Work, or an `esc`, anywhere in the footer still counts, and so does the
   // mode line's own row cut short, whatever is drawn under it.
-  const modeRowAt = footer.findIndex((r) => CLAUDE_MODE_FOOTER.test(r.trim()));
+  // The last one: a person's own row above it may look the same.
+  let modeRowAt = footer.length - 1;
+  while (modeRowAt >= 0 && !CLAUDE_MODE_FOOTER.test(footer[modeRowAt].trim())) modeRowAt--;
   const modeAt = claudeRowsAsk(footer.slice(0, Math.max(0, modeRowAt))) ? -1 : modeRowAt;
   const modeRow = modeRowAt < 0 ? "" : footer[modeRowAt].trim();
   const mode = modeAt < 0 ? "" : footer.slice(modeAt).join(" ").replace(/\s+/g, " ").trim();
@@ -565,6 +575,7 @@ export function claudeBoxProof(screen: readonly string[]): BoxProof {
   const ready =
     quiet &&
     !asks &&
+    !claudeRowsCutAsk(footer) &&
     top + 2 === bottom &&
     (CLAUDE_IDLE_FOOTER.test(footerText) || (bareMode && (turnOver || claudeCommandResultAbove(rows, top))));
   // Round 9: the box itself — one row between its rules, Claude's mode line
@@ -774,6 +785,28 @@ function codexJustAsked(rows: readonly string[], above: number): boolean {
   return false;
 }
 
+/** Codex in a terminal too narrow for its key hints drops the last one, and its
+ *  footer ends on this row alone (0.180.0, real at 25 columns). A turn at work
+ *  can look the same (`· esc to interrupt` may drop too), so it counts only with
+ *  the turn's end in view and no prompt after it, or the start screen. */
+const CODEX_HINT_LEFT = /^\s+← for agents\s*$/;
+const CODEX_HINTS_WIDTH = 32;
+const CODEX_ENDED_OVER_ANSWER = /^▸ Worked for (?:\d+h\s*)?(?:\d+m\s*)?\d+s\b/;
+function codexHintDropped(screen: readonly string[], footerRows: readonly string[]): boolean {
+  if (footerRows.length < 2 || !CODEX_HINT_LEFT.test(footerRows[footerRows.length - 1])) return false;
+  const rule = [...screen].reverse().find((r) => /^─{8,}\s*$/.test(r));
+  return rule !== undefined && rule.trim().length < CODEX_HINTS_WIDTH;
+}
+/** Going up from the box, a turn's end comes before any prompt (0.180.0 puts
+ *  it over the answer). */
+function codexEndedSince(rows: readonly string[], above: number): boolean {
+  for (let i = above; i >= 0; i--) {
+    if (rows[i].startsWith("›")) return false;
+    if (CODEX_TURN_END_ROW.test(rows[i]) || CODEX_ENDED_OVER_ANSWER.test(rows[i])) return true;
+  }
+  return false;
+}
+
 /**
  * `BoxProof` of a Codex screen (its visible rows). Codex draws the same box
  * while it works — streaming an answer, or writing a long patch in silence,
@@ -818,6 +851,10 @@ export function codexBoxProof(screen: readonly string[]): BoxProof {
   const idleFooter =
     footerRows.length >= 2 && /\? for shortcuts/i.test(footerRows[footerRows.length - 1]) && !/\? for shortcuts/i.test(footerRows[0]);
   const justAsked = codexJustAsked(rows, above);
+  if (!idleFooter && codexHintDropped(screen, footerRows)) {
+    const start = above >= 0 && (CODEX_BANNER_ROW.test(rows[above]) || (above > 0 && CODEX_BANNER_ROW.test(rows[above - 1])));
+    return { ...NO_BOX, drawn: true, ready: !running && start, idleShape: !running && (start || codexEndedSince(rows, above)), byCells: true };
+  }
   return {
     drawn: true,
     ready: !running && ended && idleFooter,
