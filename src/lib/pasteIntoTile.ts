@@ -21,7 +21,7 @@ import {
   writePasteThenSubmit,
 } from "./builderInject.ts";
 import { notReachedWords, reachedNotSentWords, type CompareVendor } from "./compareWords.ts";
-import { boxShowsWholePaste } from "./promptBoxState.ts";
+import { boxShowsPartOfPaste, boxShowsWholePaste } from "./promptBoxState.ts";
 import { HeldBack } from "./ptyDrawn.ts";
 import type { TileScreenNow } from "./tileScreen.ts";
 
@@ -53,6 +53,9 @@ export interface PasteTileOptions {
   ended?(): boolean;
   /** `PasteSubmitDeps.readMaxMs`. */
   readMaxMs?: number;
+  /** With a first part of the text in the box, all of `readMaxMs` is waited,
+   *  also while Codex draws nothing (`PasteSubmitDeps.pastePartShown`). */
+  patient?: boolean;
 }
 
 export type PasteTileResult =
@@ -110,6 +113,7 @@ export async function pasteIntoTile(
             return s ? s.overlay : null;
           },
           pasteShown: () => whole(deps.screen()),
+          pastePartShown: options.patient ? () => boxShowsPartOfPaste((deps.screen()?.blockTail ?? "").split("\n"), composerSafe(plainForKeys(text))) : undefined,
           readMaxMs: options.readMaxMs,
           interrupted: () => {
             if (options.ended?.()) return true;

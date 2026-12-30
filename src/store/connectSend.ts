@@ -85,7 +85,7 @@ async function typeOwn(pty: string, text: string, still: () => string | null, qu
   if (!free.ok) return { sent: false, left: false, words: free.words };
   const id = useTiles.getState().getTileByPtyId(pty)?.id;
   if (!id) return { sent: false, left: false, words: notReachedWords(free.vendor) };
-  const sent = await pasteIntoTile(text, { vendor: free.vendor, windows: isWindows(), submit: true, guard: free.guard, stillWanted: () => still() === null, ended: () => still() !== null, readMaxMs: quiet ? TEAM_READ_MAX_MS : PERSON_READ_MAX_MS }, {
+  const sent = await pasteIntoTile(text, { vendor: free.vendor, windows: isWindows(), submit: true, guard: free.guard, stillWanted: () => still() === null, ended: () => still() !== null, readMaxMs: quiet ? TEAM_READ_MAX_MS : PERSON_READ_MAX_MS, patient: quiet }, {
     write: (bytes, refuse) => ptyWriteOwn(pty, bytes, refuse, pageWait),
     screen: () => tileScreenNow(id),
     now: () => Date.now(),

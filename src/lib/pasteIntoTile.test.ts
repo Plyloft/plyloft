@@ -297,4 +297,45 @@ for (const [vendor, windows] of [["claude", false], ["codex", false], ["claude",
   assert.deepEqual([blind.ok, blind.enters], [false, 0]);
   assert.ok(blind.at <= 15_200, String(blind.at));
 }
+// The same with a team's message, and Codex draws nothing for a while after a
+// part of it (measured in Windows 11, 2026-12-30: 400 of 1394 characters after
+// 50 s, then nothing for 15 s, all of it later).
+{
+  const TEXT = "Look at the plan above and say what is missing in it.";
+  const run = async (opts: { patient?: boolean; wholeAt?: number; part?: string; typedAt?: number; endsAt?: number; asksAt?: number }) => {
+    const r = rig();
+    const live = r.deps.screen;
+    r.deps.screen = () => {
+      const t = r.deps.now();
+      const whole = opts.wholeAt !== undefined && t >= opts.wholeAt;
+      return { ...live()!, lastInputAt: opts.typedAt !== undefined && t >= opts.typedAt ? opts.typedAt : -5, lastOutputAt: whole ? opts.wholeAt! : Math.min(t, 1_000),
+        decision: opts.asksAt !== undefined && t >= opts.asksAt, blockTail: box(whole ? `› ${TEXT}` : `› ${opts.part ?? "Look at the plan"}`) };
+    };
+    const res = await pasteIntoTile(TEXT, { ...base, vendor: "codex", windows: true, submit: true, readMaxMs: 180_000, patient: opts.patient ?? true, ended: () => opts.endsAt !== undefined && r.deps.now() >= opts.endsAt }, r.deps);
+    return { ok: res.ok, words: res.ok ? null : res.words, enters: r.writes.filter((w) => w === "\r").length, writes: r.writes.length, at: r.deps.now() };
+  };
+  const near = (at: number, wanted: number) => assert.ok(at >= wanted && at <= wanted + 700, `${at}, not ${wanted}`);
+  const late = await run({ wholeAt: 41_000 });
+  assert.deepEqual([late.ok, late.enters], [true, 1]);
+  assert.ok(late.at >= 41_500);
+  // Not the person's own messages, nor Compare's.
+  const own = await run({ patient: false, wholeAt: 41_000 });
+  assert.deepEqual([own.ok, own.enters], [false, 0]);
+  near(own.at, 16_000);
+  // It never comes: the end, with the same words as after a silence.
+  const never = await run({});
+  assert.deepEqual([never.ok, never.enters, never.writes, never.words], [false, 0, 1, own.words]);
+  near(never.at, 180_000);
+  // An empty box, or another text in it: a silence of 15 s ends it.
+  for (const part of ["Ask Codex to do anything", "", "Look at the moon", "Look"]) {
+    const other = await run({ part });
+    assert.deepEqual([other.ok, other.enters], [false, 0], part);
+    near(other.at, 16_000);
+  }
+  for (const over of [{ typedAt: 25_000 }, { endsAt: 25_000 }, { asksAt: 25_000 }]) {
+    const r = await run({ ...over, wholeAt: 41_000 });
+    assert.deepEqual([r.ok, r.enters, r.writes], [false, 0, 1], JSON.stringify(over));
+    near(r.at, 25_000);
+  }
+}
 console.log("pasteIntoTile ok");

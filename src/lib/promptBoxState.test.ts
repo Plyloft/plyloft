@@ -3,7 +3,7 @@
 //     node --experimental-strip-types src/lib/promptBoxState.test.ts
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { boxHoldsText, boxShowsWholePaste, mayEnterAfterPaste, promptBoxState } from "./promptBoxState.ts";
+import { boxHoldsText, boxShowsPartOfPaste, boxShowsWholePaste, mayEnterAfterPaste, promptBoxState } from "./promptBoxState.ts";
 import { composerSafe, plainForKeys } from "./builderInject.ts";
 import { resumeMessage, runMessage } from "./teamRunWords.ts";
 import { boxFree } from "./writeAtFreeBox.ts";
@@ -195,6 +195,25 @@ for (const q of questions) assert.equal(boxShowsWholePaste(q.rows, "Checks passe
     }
   }
   assert.ok(looks > 10_000, String(looks));
+  // A first part of it, as words or as a block after them: of ours, and never
+  // of another text. Too few words say nothing.
+  for (const own of texts) {
+    const text = composerSafe(plainForKeys(own));
+    for (const [width, height] of [[24, 60], [57, 10], [57, 40], [122, 5], [122, 40]]) for (let to = 40; to < text.length; to += 37) {
+      for (const drawn of [text.slice(0, to), `${text.slice(0, 30)}[Pasted Content ${to - 30} chars]`]) {
+        const all = wrapped(drawn.trimEnd(), width);
+        const seen = all.slice(-height);
+        const words = seen.join("").replace(/\[Pasted.*/, "").replace(/\s/g, "").length;
+        if (seen.length < all.length && words < 30) continue;
+        const screen = (rows: string[]) => codexBox(...rows.map((r, i) => (i === 0 ? `› ${r}${seen.length < all.length ? "  ↑" : ""}` : r === "" ? "" : `  ${r}`)));
+        assert.equal(boxShowsPartOfPaste(screen(seen), text), true, `${to} at ${width}x${height}\n${seen.join("\n")}`);
+        assert.equal(boxShowsWholePaste(screen(seen), text), false);
+        assert.equal(boxShowsPartOfPaste(screen([...seen.slice(0, -1), `${seen[seen.length - 1]} zebra`]), text), false, `${to}, more`);
+      }
+    }
+    assert.equal(boxShowsPartOfPaste(codexBox(`› ${text.slice(0, 30)}[Pasted Content ${text.length} chars]`), text), false);
+    for (const row of ["› Ask Codex to do anything", "›", `› ${text.slice(0, 5)}`]) assert.equal(boxShowsPartOfPaste(codexBox(row), text), false, row);
+  }
   // Words after a block too, with empty lines among them: all the box is read,
   // and what stands under it is no more than Codex's footer.
   const lead = composerSafe(plainForKeys(texts[0]));

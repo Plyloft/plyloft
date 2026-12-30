@@ -146,7 +146,8 @@ export function pasteSettleMaxMs(text: string): number {
   );
 }
 /** Codex drew nothing for this long and its box doesn't show the text: it
- *  isn't going to, and no Enter goes in the dark. */
+ *  isn't going to, and no Enter goes in the dark. A team's message of which
+ *  the box shows a first part is still being read (`pastePartShown`). */
 export const PASTE_SHOWN_MAX_MS = 15_000;
 /** While it draws it is still reading, on a busy computer a few characters at
  *  a time. Something else may move on that screen for ever, so not past this:
@@ -196,6 +197,10 @@ export interface PasteSubmitDeps {
    *  Enter becomes a line of the paste: no Enter goes. Absent: the session's
    *  silence is all there is to go by. */
   pasteShown?(): boolean | Promise<boolean>;
+  /** Whether that box shows a first part of the text and nothing else. While
+   *  it does, silence alone doesn't end the wait: `readMaxMs` does. Absent:
+   *  silence ends it. */
+  pastePartShown?(): boolean;
   /** How long a session that keeps drawing is given to show it all. Absent:
    *  `pasteSettleMaxMs`. */
   readMaxMs?: number;
@@ -304,6 +309,15 @@ async function wholePasteShown(deps: PasteSubmitDeps): Promise<boolean> {
   }
 }
 
+/** The box shows a first part of the text; one that can't be read says no. */
+function partShown(deps: PasteSubmitDeps): boolean {
+  try {
+    return deps.pastePartShown?.() === true;
+  } catch {
+    return false;
+  }
+}
+
 async function writeEnter(deps: PasteSubmitDeps): Promise<void> {
   if (!deps.enter) return deps.write(new TextEncoder().encode(SUBMIT));
   if (!(await deps.enter())) throw new Error(PASTE_STILL_UNSENT);
@@ -349,7 +363,8 @@ export async function writePasteThenSubmit(
     let capped = now - start >= max;
     if (deps.pasteShown) {
       const silent = now - Math.max(start, (await lastOutputSince(deps, began)) ?? start);
-      const over = silent >= silentMax - PASTE_SETTLE_POLL_MS || now - start >= readMax;
+      const quiet = silent >= silentMax - PASTE_SETTLE_POLL_MS;
+      const over = now - start >= readMax || (quiet && !partShown(deps));
       if (over || capped) {
         const shown = await wholePasteShown(deps);
         // Two looks: one may be at a frame half drawn.

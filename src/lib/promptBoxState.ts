@@ -185,8 +185,9 @@ const SCROLLED = /\s↑\s*$/;
 /** Whether a box line with `[Pasted Content N chars]` in it is `text` and no
  *  more. A slow console can split a paste: the blocks and the words around
  *  them, one after the other, have to make up the whole of it. Of a scrolled
- *  box all that is seen has to be its end, and enough words say from where. */
-function blocksMakeUp(row: string, text: string, scrolled: boolean): boolean {
+ *  box all that is seen has to be its end, and enough words say from where.
+ *  `firstPart`: no more than its first part need be there. */
+function blocksMakeUp(row: string, text: string, scrolled: boolean, firstPart = false): boolean {
   const message = [...text];
   // Codex's moving dots are drawn among the words, and look like some.
   const drawnOut = (char: string) => char.replace(CODEX_GLYPHS, "").replace(/[\s│|]/g, "") === "";
@@ -208,6 +209,7 @@ function blocksMakeUp(row: string, text: string, scrolled: boolean): boolean {
         if (message[at++] !== char) return false;
       }
     }
+    if (firstPart) return at <= message.length;
     // Ending on a block, its count decides; on words, a dot can't be told.
     if ([...parts[parts.length - 1]].every(drawnOut)) return at === message.length;
     return at <= message.length && message.slice(at).every(drawnOut);
@@ -240,6 +242,25 @@ export function boxShowsWholePaste(screen: readonly string[], text: string): boo
     if (!ours.startsWith(drawn)) return false;
   }
   return false;
+}
+
+/** Whether the box shows the first part of that text, or all of it, and nothing
+ *  else: Codex on a busy computer is still reading it, also while it draws
+ *  nothing. It says nothing of an Enter. */
+export function boxShowsPartOfPaste(screen: readonly string[], text: string): boolean {
+  const rows = settledTail(screen, screen.length);
+  if (promptBoxState("codex", rows) === "asking") return false;
+  let at = rows.length - 1;
+  while (at >= 0 && !rows[at].startsWith("›")) at--;
+  if (at < 0) return false;
+  const scrolled = SCROLLED.test(rows[at]);
+  const compact = (words: string) => words.replace(CODEX_GLYPHS, "").replace(/[\s│|]+/g, "");
+  const ours = compact(text);
+  return codexBoxLines(rows).some((line) => {
+    if (CODEX_BLOCK.test(line)) return blocksMakeUp(line, text, scrolled, true);
+    const drawn = compact(line);
+    return scrolled ? drawn.length >= 24 && ours.includes(drawn) : drawn.length >= 8 && ours.startsWith(drawn);
+  });
 }
 
 /** Whether a command Plyloft typed is still in the CLI's input row, on a
