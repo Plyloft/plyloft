@@ -20,6 +20,8 @@
 //   print-ms        how often a clock under the box is written again (0: no
 //                   clock), as a person's own status line may: that row alone
 //   print-whole     with it, the whole screen is cleared and drawn again
+//   clock-above     Claude's clock is a row of its own above the mode line,
+//                   which is cut to the terminal's width as Claude cuts it
 //   next-screen     the screen of the next session to start, that one alone
 //   version-claude  another version for Claude than the one below
 //   silent-<pid>, hold-work-<pid>   a chat of a team that doesn't answer when
@@ -29,7 +31,7 @@
 //   log.jsonl       what happened: one JSON object a line, `event` one of
 //                   started, screen, received, submitted, enterAtQuestion,
 //                   ended (`signal`: what ended it), appServer, notASession,
-//                   connect, connectAnswer, connectEnded (pretend-connect.mjs)
+//                   size (the terminal's `columns`), connect, connectAnswer, connectEnded (pretend-connect.mjs)
 //
 // Screens. Free prompt: prompt, working, status (a tall status line that looks
 // like a turn or a menu), plainstatus. Questions, where nothing may arrive:
@@ -73,7 +75,7 @@ export function refusal(env, marked = (root) => existsSync(join(root, MARKER_FIL
 }
 
 /** The rows of one screen. `said`: messages taken; `box`: text not sent. */
-export function rowsFor(vendor, screen, { said = [], box = "", done = false, cwd = "/pretend", width = 80 } = {}) {
+export function rowsFor(vendor, screen, { said = [], box = "", done = false, cwd = "/pretend", width = 80, clock = "" } = {}) {
   const claude = vendor === "claude";
   const rule = "─".repeat(width - 1);
   const head = [`PRETEND ${vendor} (rehearsal, no AI)`, "", ...said.slice(-4).map((s) => `${claude ? "❯" : "›"} ${s.slice(0, width - 4)}`)];
@@ -88,6 +90,12 @@ export function rowsFor(vendor, screen, { said = [], box = "", done = false, cwd
     let foot = `  ⏵⏵ auto mode on (shift+tab to cycle)${screen === "working" ? " · esc to interrupt" : ""}`;
     let tall = MENUS[screen] ?? [];
     if (screen === "status") tall = ["  app  feature/rescue", "  description-api", "  node 24", "  2 jobs queued", "  42% context", "  my-notes…"];
+    // As the real one at 35 columns: the hint goes first, then it is cut.
+    if (clock) {
+      tall = [...tall, `  ${clock}`];
+      if (foot.length > width - 4) foot = foot.replace(" (shift+tab to cycle)", "");
+      if (foot.length > width - 2) foot = `${foot.slice(0, width - 3)}…`;
+    }
     if (screen === "plainstatus") foot = "  app  main  42% context";
     return [...head, "", ...state, "", rule, `❯ ${shown || "\x1b[7mF\x1b[27m\x1b[2mix the failing test\x1b[22m"}`, rule, ...tall, foot];
   }
@@ -271,9 +279,11 @@ function session({ vendor, args, log, read, ms, env, root, self }) {
   const current = () => (playing || Date.now() < until ? "working" : wanted());
   let shown = "";
   let drawn = 0;
+  const clockAbove = () => vendor === "claude" && existsSync(join(root, "control", "clock-above"));
+  const now = () => new Date().toTimeString().slice(0, 8);
   const draw = () => {
     const width = Math.max(20, process.stdout.columns || 80);
-    const rows = rowsFor(vendor, last, { said, box: shown, done: said.length > 0, cwd: process.cwd(), width });
+    const rows = rowsFor(vendor, last, { said, box: shown, done: said.length > 0, cwd: process.cwd(), width, clock: clockAbove() ? now() : "" });
     drawn = rows.length;
     process.stdout.write(`\x1b[2J\x1b[H${rows.map((r) => (r.includes("\x1b") ? r : r.slice(0, width - 1))).join("\r\n")}`);
   };
@@ -332,9 +342,12 @@ function session({ vendor, args, log, read, ms, env, root, self }) {
     if (!every || QUESTIONS.includes(last) || Date.now() - printed < every) return;
     printed = Date.now();
     if (existsSync(join(root, "control", "print-whole"))) return draw();
+    if (clockAbove()) return void process.stdout.write(`\x1b7\x1b[${drawn - 1};1H  ${now()}\x1b[K\x1b8`);
     process.stdout.write(`\x1b7\x1b[${drawn + 1};1H  main  ${(printed / 1000 % 1000).toFixed(2)}\x1b[K\x1b8`);
   }, 5);
-  process.stdout.on("resize", draw);
+  const size = () => log("size", { columns: process.stdout.columns ?? 0 });
+  size();
+  process.stdout.on("resize", () => { size(); draw(); });
   let ending = false;
   // A hangup is not the last word: what was typed right before it may still be
   // unread, and is read (and logged) before the end.

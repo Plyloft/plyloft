@@ -9,7 +9,7 @@ import { alive, sleep, until } from "./app.mjs";
 import { receivedBy, sessionsOf, submittedBy } from "./lib.mjs";
 import { ORCHESTRATES, PROPOSE, TAKES_TASKS } from "./pretend-connect.mjs";
 import { AGAIN, BROKEN, FAULTY, FINISHED, REVIEWS, TASK, UNFINISHED, WORK, WOKEN } from "./pretend-run.mjs";
-import { linkTwo, pressFirst, say } from "./scenarios-team.mjs";
+import { linkTwo, pressFirst, say, SMALLEST } from "./scenarios-team.mjs";
 import { check } from "./ui.mjs";
 import { outOfSight, processes, WINDOWS } from "./windows.mjs";
 
@@ -192,19 +192,30 @@ const unseen = (how) => ({
 });
 
 /** Every chat's own status line has a clock that is written again and again. */
-const clocks = ([name, every, how, whole]) => ({
+const clocks = ([name, every, how, whole, narrow]) => ({
   name,
-  about: `${whole ? "Every chat draws its whole screen again" : "Under every chat's box a clock changes"} every ${every} ms${how ? `, with the window ${how}` : ""}: each message still goes in, once. Then without a pause: whatever Plyloft can't write is written once it is quiet, and never twice.`,
+  about: `${whole ? "Every chat draws its whole screen again" : "Under every chat's box a clock changes"} every ${every} ms${how ? `, with the window ${how}` : ""}${narrow ? ", above a mode line cut by a narrow terminal" : ""}: each message still goes in, once. Then without a pause: whatever Plyloft can't write is written once it is quiet, and never twice.`,
   connect: true,
   async run({ app, ui }) {
     ui.control("checks-pass", "");
     ui.control("print-ms", every);
     if (whole) ui.control("print-whole", "");
+    if (narrow) {
+      ui.control("clock-above", "");
+      await app.call("app.resize", SMALLEST);
+    }
     const began = await startTeam(ui, `${TASK} one\n${TASK} two`, { reviewer: "None" });
     const sight = how ? outOfSight(app.pid, how) : null;
     try {
       const chats = await opened(ui, began, 3).catch((e) => check(false, `with a clock every ${every} ms, ${e.message}`));
       ui.say(`A clock every ${every} ms: first messages ${chats.map((c) => Math.round((toldOf(ui, c.pid)[0].at - c.at) / 1000)).join(", ")} s after each start.`);
+      if (narrow) {
+        // Below 43 columns Claude drops its mode line's hint.
+        const columns = chats.map((c) => ui.log().filter((e) => e.event === "size" && e.pid === c.pid && e.at <= toldOf(ui, c.pid)[0].at).at(-1)?.columns);
+        check(columns.every((n) => n < 43), `the terminals were ${columns.join(", ")} columns wide: not the narrow screen`);
+        ui.say(`The terminals were ${columns.join(", ")} columns wide.`);
+        await ui.shot("chat-strette");
+      }
       const given = await until("the tasks given", 60, () => calls(ui, "assign").at(-1));
       const workers = named(chats, "worker");
       const first = await until("the first wake", 120, () => workers.find((c) => wakesOf(ui, c.pid).length)).catch(() => check(false, `with a clock every ${every} ms a chat was never woken`));
@@ -784,5 +795,5 @@ export const RUN_SCENARIOS = [
     },
   },
   ...(WINDOWS ? ["minimised", "covered", "closed"].map(unseen) : []),
-  ...[["run-clock", 1000], ["run-clock-fast", 150], ["run-printing", 150, null, true], ...(WINDOWS ? [["run-clock-closed", 1000, "closed"]] : [])].map(clocks),
+  ...[["run-clock", 1000], ["run-clock-fast", 150], ["run-printing", 150, null, true], ["run-narrow", 1000, null, false, true], ...(WINDOWS ? [["run-clock-closed", 1000, "closed"]] : [])].map(clocks),
 ];
