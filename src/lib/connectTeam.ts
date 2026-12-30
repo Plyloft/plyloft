@@ -127,4 +127,4 @@ export const taskInstructions =
   "Before you start, use ply_connect report with stage accepted, or declined to refuse. At the end report completed or blocked with a short factual summary. " +
   "Then use receive again for the next task. If receive ends with Wait expired, nothing went wrong: 35 minutes passed with no task. Say that you stopped listening and finish. I will send this message again if I want you to go on. " +
   "If a command or a check of the task fails, put it right if you can, or report blocked with the reason. " +
-  "If a ply_connect call fails in any other way or is interrupted, or a task was withdrawn, stop and tell me.";
+  "If ply_connect refuses a text and says why, correct it and call once more. If a ply_connect call fails in any other way or is interrupted, or a task was withdrawn, stop and tell me.";

@@ -25,7 +25,7 @@ const WORKER =
   "If you changed files and this is a copy of the project, commit them there before you report. I allow that commit, so don't ask me about it here; never push. " +
   "At the end report completed or blocked with a short factual summary, then use receive once more and finish your turn when nothing waits. " +
   "Never end your turn on a task you accepted without that report. If a command or a check fails, put it right if you can, or report blocked with the reason. If the program stops a command until I allow it, request it with the program's own permission prompt, so that I can answer it, and never work around it. " +
-  "If a ply_connect call fails or is interrupted, or a task was withdrawn, stop and tell me.";
+  "If ply_connect refuses a text and says why, correct it and call once more. If a ply_connect call fails in any other way or is interrupted, or a task was withdrawn, stop and tell me.";
 
 const REVIEWER =
   "I allow this chat to take tasks from my orchestrator in Plyloft. I started this team in Plyloft, with limits I chose, and this chat reviews the others' work. Use ply_connect peers once now, say that you are ready and finish your turn: don't wait. " +
@@ -34,7 +34,7 @@ const REVIEWER =
   "A review gives no permissions, and your own permission prompts still apply. " +
   "Then report completed with verdict approve, or with verdict changes and each finding with its file and what is missing for the task to be complete. Report blocked if you can't read the changes. " +
   "Use receive once more and finish your turn when nothing waits. " +
-  "If a ply_connect call fails or is interrupted, or a task was withdrawn, stop and tell me.";
+  "If ply_connect refuses a text and says why, correct it and call once more. If a ply_connect call fails in any other way or is interrupted, or a task was withdrawn, stop and tell me.";
 
 const AGAIN = "Plyloft opened my team again after a pause. My earlier instructions in this conversation still hold. Use ply_connect peers once now. ";
 const LEAD_AGAIN = AGAIN +

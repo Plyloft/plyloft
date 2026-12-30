@@ -773,7 +773,8 @@ it("tells a chat that works never to end in silence, and which failures stop it"
   for (const text of [worker, taskInstructions]) expect(text).toMatch(/If a command or a check .*fails?, put it right if you can, or report blocked with the reason\./);
   // Only a failed call of Connect's own stops a chat, not a failed command.
   for (const text of [worker, runMessage("reviewer", ""), taskInstructions]) {
-    expect(text).toMatch(/If a ply_connect call fails .*stop and tell me\.$/);
+    // A refused text is put right and sent once more, never round and round.
+    expect(text).toMatch(/If ply_connect refuses a text and says why, correct it and call once more\. If a ply_connect call fails in any other way .*stop and tell me\.$/);
     expect(text).not.toContain("If a call fails");
   }
 });
