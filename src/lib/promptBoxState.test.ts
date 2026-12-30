@@ -195,6 +195,20 @@ for (const q of questions) assert.equal(boxShowsWholePaste(q.rows, "Checks passe
     }
   }
   assert.ok(looks > 10_000, String(looks));
+  // Words after a block too, with empty lines among them: all the box is read,
+  // and what stands under it is no more than Codex's footer.
+  const lead = composerSafe(plainForKeys(texts[0]));
+  for (const [from, to] of [[0, 1500], [0, 1612], [40, 1530], [40, 1650]]) for (const [width, height] of [[24, 200], [57, 200], [122, 40], [57, 10]]) {
+    const box = (block: number, end = "") => {
+      const all = wrapped(`${lead.slice(0, from)}[Pasted Content ${block} chars]${lead.slice(to)}${end}`, width);
+      const seen = all.slice(-height);
+      return codexBox(...seen.map((r, i) => (i === 0 ? `› ${r}${seen.length < all.length ? "  ↑" : ""}` : r === "" ? "" : `  ${r}`)));
+    };
+    const said = `${from} to ${to} in a block, ${width}x${height}`;
+    assert.equal(boxShowsWholePaste(box(to - from), lead), true, said);
+    for (const end of [" wait", "\nwait", "\n\nwait"]) assert.equal(boxShowsWholePaste(box(to - from, end), lead), false, `${said}, then ${JSON.stringify(end)}`);
+    if (height > 40) assert.equal(boxShowsWholePaste(box(to - from + 5), lead), false, said);
+  }
 }
 
 const RULE = "─".repeat(40);

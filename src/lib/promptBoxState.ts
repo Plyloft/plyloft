@@ -148,7 +148,7 @@ export function boxHoldsText(vendor: string, screen: readonly string[]): boolean
 export function mayEnterAfterPaste(screen: readonly string[], text: string): boolean {
   const rows = settledTail(screen, screen.length);
   if (promptBoxState("codex", rows) === "asking") return false;
-  if (codexComposerHoldsPaste(rows.join("\n"), text) || CODEX_BLOCK.test(codexBoxLine(rows))) return true;
+  if (codexComposerHoldsPaste(rows.join("\n"), text) || codexBoxLines(rows).some((line) => CODEX_BLOCK.test(line))) return true;
   const compact = (words: string) => words.replace(CODEX_GLYPHS, "").replace(/[\s│|]+/g, "");
   let at = rows.length - 1;
   while (at >= 0 && !rows[at].startsWith("›")) at--;
@@ -159,23 +159,25 @@ export function mayEnterAfterPaste(screen: readonly string[], text: string): boo
 /** Codex's `[Pasted Content N chars]`, N as it counts it: characters. */
 const CODEX_BLOCK = /\[Pasted Content ([\d,]+) char(?:s|acters)\]/;
 
-/** What Codex's box holds, in one line, a blank for each row's end: a narrow
+/** What Codex's box may hold, in one line, a blank for each row's end: a narrow
  *  terminal wraps the block over two rows, and a moving dot may be drawn in it.
- *  An empty row is a line of the text while a block comes after it. */
-function codexBoxLine(rows: readonly string[]): string {
+ *  An empty row may be the box's end or a line of the text: one line for each
+ *  place it can end. Under it stands no more than Codex's footer. */
+function codexBoxLines(rows: readonly string[]): string[] {
   let at = rows.length - 1;
   while (at >= 0 && !rows[at].startsWith("›")) at--;
-  if (at < 0) return "";
-  const empty = (i: number) => rows[i].trim() === "";
-  const over = (i: number) => i >= rows.length || (!empty(i) && rows[i].replace(/[\s─]+/g, "") === "");
-  let end = at + 1;
-  while (!over(end) && !empty(end)) end++;
-  for (let i = end; !over(i); i++) {
-    if (!/\[Pasted Content |\bchar(?:s|acters)\]/.test(rows[i])) continue;
-    end = i + 1;
-    while (!over(end) && !empty(end)) end++;
+  if (at < 0) return [];
+  const bare = rows.map((r, i) => (i === at ? r.slice(1).replace(SCROLLED, "") : r).replace(CODEX_DOTS, " ").trim());
+  const rule = (i: number) => bare[i] !== "" && bare[i].replace(/[\s─]+/g, "") === "";
+  const lines: string[] = [];
+  for (let end = at + 1; end <= rows.length; end++) {
+    const last = end === rows.length || rule(end);
+    if (!last && bare[end] !== "") continue;
+    const below = bare.slice(end).filter((r, i, all) => r !== "" && !rule(end + i) && (i === 0 || all[i - 1] === "" || rule(end + i - 1)));
+    if (bare[end - 1] !== "" && below.length <= 1) lines.push(bare.slice(at, end).join(" "));
+    if (last) break;
   }
-  return rows.slice(at, end).map((r, i) => (i === 0 ? r.slice(1).replace(SCROLLED, "") : r).replace(CODEX_DOTS, " ").trim()).join(" ");
+  return lines;
 }
 /** The box's first row, when rows of its text are above it. */
 const SCROLLED = /\s↑\s*$/;
@@ -224,8 +226,8 @@ export function boxShowsWholePaste(screen: readonly string[], text: string): boo
   let at = rows.length - 1;
   while (at >= 0 && !rows[at].startsWith("›")) at--;
   if (at < 0) return false;
-  const box = codexBoxLine(rows);
-  if (CODEX_BLOCK.test(box)) return blocksMakeUp(box, text, SCROLLED.test(rows[at]));
+  const boxes = codexBoxLines(rows).filter((line) => CODEX_BLOCK.test(line));
+  if (boxes.length > 0) return boxes.some((line) => blocksMakeUp(line, text, SCROLLED.test(rows[at])));
   if (CODEX_PASTED_BLOCK.test(rows[at])) return false;
   if (codexComposerHoldsPastedText(rows.join("\n"), text)) return true;
   const compact = (words: string) => words.replace(CODEX_GLYPHS, "").replace(/[\s│|]+/g, "");
