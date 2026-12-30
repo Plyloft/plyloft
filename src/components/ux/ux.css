@@ -1432,7 +1432,7 @@
   color: var(--fg);
   font-weight: 600;
 }
-:is(.ux-page, .ux-surface, .ux-sheet) .ux-segment:focus-visible {
+.ux-segmented > .ux-segment:focus-visible {
   outline: var(--focus-w) solid var(--claude-accent);
   outline-offset: calc(-1 * var(--focus-w));
 }
@@ -3366,7 +3366,7 @@
 
 /* ── 1.174.0 (DR3): the Release sheet (mockups/release.html 2–5) ──── */
 /* Walk fix (DR3 early walk): the foot's line is words, not code. */
-.ux-sheet-note :is(.ux-release-foot, .ux-connect-proposal-foot) {
+.ux-sheet-note :is(.ux-release-foot) {
   font-family: var(--font-ui);
   font-size: var(--type-small);
 }

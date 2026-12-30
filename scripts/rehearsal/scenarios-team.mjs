@@ -13,12 +13,12 @@ const answers = (ui, pid, tool) => ui.log().filter((e) => e.event === "connectAn
 
 /** Sends a message in this terminal as the person would. A chat's name can
  *  change once something is said in it, its terminal doesn't. */
-async function say(ui, ref, text) {
+export async function say(ui, ref, text) {
   await ui.app.call("ui.type", { ref, text, submit: true });
 }
 
 /** Presses the first control whose line starts so: its words carry a count. */
-async function pressFirst(ui, start) {
+export async function pressFirst(ui, start) {
   await until(`the control ${start}…`, 15, async () => {
     const ref = await ui.refOf(start);
     return ref && ui.app.call("ui.click", { ref }).then(() => true, () => false);
@@ -27,32 +27,41 @@ async function pressFirst(ui, start) {
 
 const boardTitles = async (app) => (await app.call("app.state", { kind: "board", workspace: WORKSPACE })).filter((c) => !c.archived).map((c) => c.title);
 
+/** Connect turned on, and two chats: the first is made the orchestrator and
+ *  the second takes its tasks. Nothing is typed. */
+export async function linkTwo(ui) {
+  await ui.page("Terminals");
+  await pressFirst(ui, 'button "Connect');
+  // Under a heading of its own, closed, once the page begins with a team.
+  if (await ui.refOf('"Link chats yourself"')) await pressFirst(ui, '"Link chats yourself"');
+  await ui.press("Enable Connect here", "button");
+  await ui.press("Back to grid", "button");
+  const lead = await ui.newTile();
+  const worker = await ui.newTile();
+  const terminal = { lead: await ui.refOf('terminal "claude 1"'), worker: await ui.refOf('terminal "claude 2"') };
+  check(terminal.lead && terminal.worker, "the two chats aren't both on the page");
+
+  // The roles, on the canvas.
+  await pressFirst(ui, 'button "Connect');
+  await ui.press("Select claude 1", "button");
+  await ui.press("Make this the orchestrator", "button");
+  await until("the other chat's line", 15, async () => {
+    const ref = await ui.refOf('checkbox "', "claude 2");
+    return ref && ui.app.call("ui.click", { ref }).then(() => true, () => false);
+  });
+  await ui.press("Make orchestrator and create 1 link", "button");
+  await ui.expectText("Takes tasks:");
+  await ui.press("Back to grid", "button");
+  return { lead, worker, terminal };
+}
+
 export const TEAM_SCENARIOS = [
   {
     name: "connect-team",
     about: "Two chats in Connect: one is made the orchestrator, the other takes its tasks. A task reaches it once, its report comes back once, the team says so, and Plyloft types nothing into either chat.",
     connect: true,
     async run({ ui }) {
-      await ui.page("Terminals");
-      await pressFirst(ui, 'button "Connect');
-      await ui.press("Enable Connect here", "button");
-      await ui.press("Back to grid", "button");
-      const lead = await ui.newTile();
-      const worker = await ui.newTile();
-      const terminal = { lead: await ui.refOf('terminal "claude 1"'), worker: await ui.refOf('terminal "claude 2"') };
-      check(terminal.lead && terminal.worker, "the two chats aren't both on the page");
-
-      // The roles, on the canvas.
-      await pressFirst(ui, 'button "Connect');
-      await ui.press("Select claude 1", "button");
-      await ui.press("Make this the orchestrator", "button");
-      await until("the other chat's line", 15, async () => {
-        const ref = await ui.refOf('checkbox "', "claude 2");
-        return ref && ui.app.call("ui.click", { ref }).then(() => true, () => false);
-      });
-      await ui.press("Make orchestrator and create 1 link", "button");
-      await ui.expectText("Takes tasks:");
-      await ui.press("Back to grid", "button");
+      const { lead, worker, terminal } = await linkTwo(ui);
 
       // Nothing starts before the person's own messages.
       await sleep(3000);

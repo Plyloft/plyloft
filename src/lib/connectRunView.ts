@@ -1,0 +1,377 @@
+import type { ConnectState, Item, Provider, RunAfter, RunConsent, RunLook, RunPart, RunSlot, RunTrials, SlotWhy, TeamRun } from "./connectIpc";
+import type { RunTools } from "./connectRunIpc";
+import { clock } from "./connectListening";
+import { STILL_WORDS } from "./connectStill";
+import { checksWords, RUN_LOOK, RUN_PAUSED, SLOT_WAITS } from "./teamRunWords";
+
+// What a team's state says to the person, in words. Nothing here decides
+// anything: the backend says what the state is.
+
+export const n = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+export const PROGRAM: Record<Provider, string> = { Claude: "Claude Code", Codex: "Codex" };
+/** Who receives what that chat reads. */
+export const COMPANY: Record<Provider, string> = { Claude: "Anthropic", Codex: "OpenAI" };
+export const PART: Record<RunPart, string> = { lead: "Plans the work", worker: "Does the work", reviewer: "Reviews it" };
+
+// The same ceilings as `run.rs`, which has the last word.
+export const MAX_CHATS = 12;
+export const MAX_WORKERS = 5;
+export const MAX_WAKES = 40;
+export const MAX_HOURS = 12;
+export const GOAL_BYTES = 4000;
+
+export const wakesLeft = (run: TeamRun) => Math.max(0, run.limits.wakes - run.used.wakes);
+export const msLeft = (run: TeamRun) => Math.max(0, run.limits.hours * 3_600_000 - run.used.ms);
+export function lasts(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return "less than a minute";
+  const [h, m] = [Math.floor(minutes / 60), minutes % 60];
+  return [h && n(h, "hour"), m && n(m, "minute")].filter(Boolean).join(" ");
+}
+
+/** What Resume can still add, and whether that is enough to go on. */
+export function moreFor(run: TeamRun): { wakes: number; hours: number } | null {
+  const more = { wakes: Math.min(10, MAX_WAKES - run.limits.wakes), hours: Math.min(2, MAX_HOURS - run.limits.hours) };
+  if ((!wakesLeft(run) && more.wakes <= 0) || (msLeft(run) < 60_000 && more.hours <= 0)) return null;
+  return { wakes: Math.max(0, more.wakes), hours: Math.max(0, more.hours) };
+}
+export const moreWords = (more: { wakes: number; hours: number }) =>
+  [more.wakes && n(more.wakes, "turn"), more.hours && n(more.hours, "hour")].filter(Boolean).join(" and ");
+
+/** Its own copy is still being made ready: nothing for the person to do. */
+const preparing = (s: RunSlot) => s.state === "toOpen" || s.state === "opening" ||
+  (s.state === "held" && s.why === "settingUp") || ((s.state === "toMessage" || s.state === "messaging") && !s.chat);
+
+export type RunTone = "work" | "ok" | "look" | "off";
+export interface RunLine { tone: RunTone; head: string; detail: string }
+
+/** The chats on screen, with what each asks the person, if anything. */
+type Asks = readonly { id: string; attention?: string; chat?: string }[];
+interface OnScreen { asks?: Asks; items?: readonly Item[]; before?: ConnectState["before"]; held?: readonly { to: string; why: unknown }[] }
+/** Tasks the planner gave that Plyloft doesn't follow yet: not started, or
+ *  not reported. A review or a fix belongs to its task. */
+export function givenTasks(run: TeamRun, items: readonly Item[]): Item[] {
+  const lead = run.slots.find((s) => s.part === "lead")?.chat;
+  const chats = new Set(run.slots.map((s) => s.chat));
+  const followed = new Set(run.after.flatMap((a) => [a.task, a.now]));
+  return items.filter((i) => i.kind === "task" && (i.origin as string) !== "plyloft" && i.from === lead && chats.has(i.to[0]) && !followed.has(i.id));
+}
+/** Tasks given before a restart that wait for their chat: nobody has them in
+ *  hand, and they aren't lost. */
+export const keptTasks = (run: TeamRun | null | undefined, before: ConnectState["before"]) =>
+  (before ?? []).filter((t) => t.state === "toResume" && !!t.slot && !!run?.slots.some((s) => s.slot === t.slot) && !afterOf(run, t.id));
+/** Every task there is to do: a withdrawn one isn't. */
+export const tasksIn = (run: TeamRun, { items = [], before }: OnScreen) => {
+  const kept = keptTasks(run, before);
+  return run.after.length + kept.length + givenTasks(run, items).filter((i) => i.status !== "cancelled" && !kept.some((k) => k.id === i.id)).length;
+};
+const needsPerson = (s: RunSlot) => s.state === "held" && !!s.why && !BY_ITSELF.includes(s.why);
+/** Nobody plans while the chat that plans waits for the person. */
+const planWaits = (run: TeamRun, now: OnScreen) => {
+  const { asks = [], held = [] } = now;
+  const lead = run.slots.find((s) => s.part === "lead");
+  // Its goal comes once a chat that does the work is ready.
+  const workers = run.slots.filter((s) => s.part === "worker" && s.state !== "gone");
+  const nobody = lead?.state === "toMessage" && workers.length > 0 && workers.every(needsPerson);
+  return !tasksIn(run, now) && !!lead && (nobody || needsPerson(lead) || asks.some((a) => a.id === lead.chat && !!a.attention) || held.some((h) => h.to === lead.chat && h.why === "still"));
+};
+
+/** Over, and not done: nobody finished it. */
+const UNDONE: readonly RunLook["what"][] = ["noAnswer", "lost", "blocked", "declined"];
+/** No task is in anybody's hand, and a place waits for the person: the
+ *  backend doesn't call that finished, and it isn't work either. */
+const stands = (run: TeamRun, now: OnScreen) => {
+  const lead = run.slots.find((s) => s.part === "lead")?.chat;
+  return run.after.length > 0 && run.after.every((a) => a.stage === "done") && tasksIn(run, now) === run.after.length &&
+    run.slots.some(needsPerson) &&
+    !now.asks?.some((a) => a.id === lead && a.chat === "working");
+};
+
+/** Every chat that could go on asks the person something or is held for them:
+ *  the others have nothing in hand, and Plyloft looks at no finished work. */
+const allWait = (run: TeamRun, { asks = [], items = [] }: OnScreen) => {
+  const chats = run.slots.filter((s) => s.state !== "gone");
+  const seen = (s: RunSlot) => asks.find((a) => a.id === s.chat);
+  const waits = (s: RunSlot) => needsPerson(s) || (!!s.chat && !!seen(s)?.attention);
+  const workers = chats.filter((s) => s.part === "worker");
+  const has = (s: RunSlot) => items.some((i) => i.kind === "task" && i.to[0] === s.chat && ["sent", "received", "accepted"].includes(i.status));
+  const rests = (s: RunSlot) => s.state === "on" ? ["yourTurn", "background"].includes(seen(s)?.chat ?? "") && !has(s)
+    // Its goal comes once a chat that does the work is ready.
+    : s.part === "lead" && s.state === "toMessage" && workers.length > 0 && workers.every(waits);
+  const goesOn = (a: RunAfter) => a.stage === "reported" || a.stage === "checking" ||
+    ((a.stage === "working" || a.stage === "fixing") && !chats.some((s) => s.slot === a.slot && waits(s))) ||
+    (a.stage === "reviewing" && !chats.some((s) => s.part === "reviewer" && waits(s)));
+  return chats.some(waits) && chats.every((s) => waits(s) || rests(s)) && !run.after.some(goesOn);
+};
+
+/** What is going on, in one line, and what a person can want to know next. */
+export function runLine(run: TeamRun, now: OnScreen = {}): RunLine {
+  const left = wakesLeft(run);
+  if (run.state === "paused") {
+    const parts: string[] = [];
+    if (run.finishing.length) parts.push(`${n(run.finishing.length, "chat is", "chats are")} finishing ${run.finishing.length === 1 ? "its" : "their"} turn, which still uses your plan.`);
+    const more = run.spent && moreFor(run);
+    if (run.spent) {
+      parts.push(more ? `Nothing is left to use. Add ${moreWords(more)}?`
+        : `It used all that one team can have: ${MAX_WAKES} turns or ${MAX_HOURS} hours. End it, then start another.`);
+    } else parts.push(`${n(left, "turn")} and ${lasts(msLeft(run))} left.`);
+    return { tone: run.why === "person" || run.why === "pausedAll" || run.why === "quit" ? "off" : "look", head: run.why ? RUN_PAUSED[run.why] : "Paused", detail: parts.join(" ") };
+  }
+  if (run.ready) {
+    return run.look.length
+      ? { tone: "look", head: `Finished, with ${n(run.look.length, "thing")} to look at`, detail: "" }
+      : { tone: "ok", head: "Ready for you", detail: "Plyloft can’t tell whether the work is right, so have a look." };
+  }
+  // Three turns or fewer: worth knowing before it stops by itself.
+  const detail = [left <= 3 && `${n(left, "turn")} left.`, run.until && `Stops by itself at ${clock(run.until)}.`].filter(Boolean).join(" ");
+  const opening = run.slots.filter(preparing);
+  if (opening.length) {
+    const of = run.slots.filter((s) => s.state !== "gone").length;
+    return { tone: "work", head: `Opening the chats: ${of - opening.length} of ${of}`, detail };
+  }
+  if (planWaits(run, now) || (allWait(run, now) && !tasksIn(run, now))) return { tone: "look", head: "Waiting for you", detail };
+  const done = run.after.filter((a) => a.stage === "done" && !run.look.some((l) => l.task === a.task && UNDONE.includes(l.what))).length;
+  const all = tasksIn(run, now);
+  if (stands(run, now) || allWait(run, now)) return { tone: "look", head: `Waiting for you: ${done} of ${n(all, "task")} done`, detail };
+  return { tone: "work", head: all ? `Working: ${done} of ${n(all, "task")} done` : "Planning the work", detail };
+}
+export const runState = (run: TeamRun, now: OnScreen = {}) => run.state === "paused" ? "paused" : run.ready ? (run.look.length ? "look" : "ready") : run.slots.some(preparing) ? "opening" : planWaits(run, now) || stands(run, now) || allWait(run, now) ? "waits" : "working";
+
+/** Where one task is, in a word or two, and its colour: the only place that
+ *  decides them. Green says that all the person asked for was done and went
+ *  well. With nothing asked there is nothing to call right: no colour. */
+export function taskWords(run: Pick<TeamRun, "checks" | "slots" | "look">, task: string, status: Item["status"] | undefined, after: RunAfter | undefined, waits = false): { words: string; tone: RunTone } {
+  const looks = run.look.filter((l) => l.task === task).map((l) => l.what);
+  const look = (words: string) => ({ words, tone: "look" as const });
+  if (looks.includes("noAnswer")) return look("No answer");
+  if (looks.includes("lost")) return look("Maybe half done");
+  if (status === "blocked") return look("Blocked");
+  if (status === "declined") return look("Turned down");
+  // Closed with its chat, and kept: it goes on when the chat is back.
+  if (status === "cancelled" && after && after.stage !== "done") status = undefined;
+  if (status === "cancelled") return { words: "Cancelled", tone: "off" };
+  if (status === "expired") return look("No answer");
+  if (waits || after?.stage === "asksChecks") return look("Waits for you");
+  if (looks.includes("chatEnded")) return look("Its chat ended");
+  switch (after?.stage) {
+    case "reported": case "checking": return { words: "Being checked", tone: "work" };
+    case "reviewing": return { words: "Being reviewed", tone: "work" };
+    case "fixing": return { words: "Being fixed", tone: "work" };
+  }
+  if (after?.stage !== "done" && status !== "completed")
+    return status === "accepted" || status === "received" ? { words: "Working on it", tone: "work" } : { words: "Up next", tone: "off" };
+  if (after?.checks === "failed") return look("Checks failed");
+  if (after?.review === "changes") return look("Review found problems");
+  const checked = after?.checks === "passed", reviewed = after?.review === "approve";
+  const noCheck = run.checks && !checked, noReview = !reviewed && run.slots.some((s) => s.part === "reviewer");
+  const words = checked && reviewed ? "Checked and reviewed"
+    : checked ? (noReview ? "Checked, not reviewed" : "Checked")
+    : reviewed ? (noCheck ? "Reviewed, not checked" : "Reviewed")
+    : noReview ? (noCheck ? "Not checked or reviewed" : "Not reviewed") : "Done, not checked";
+  if (looks.includes("noChange")) return look("No changes made");
+  return { words, tone: noCheck || noReview || looks.length ? "look" : checked || reviewed ? "ok" : "off" };
+}
+
+/** Tasks of the team that aren't over: also one reported and still being
+ *  checked, reviewed or fixed. Each once. */
+export function openTasks(run: TeamRun, state: Pick<ConnectState, "items" | "before">): number {
+  const going = new Set(run.after.filter((a) => a.stage !== "done").map((a) => a.task));
+  // A fix or a review counts as its task, and so does one just given out.
+  const lead = run.slots.find((s) => s.part === "lead")?.chat;
+  for (const i of state.items) {
+    if (i.kind !== "task" || !["sent", "received", "accepted"].includes(i.status)) continue;
+    const after = afterOf(run, i.id);
+    if (after || (lead && i.from === lead)) going.add(after?.task ?? i.id);
+  }
+  // Not those of teams before this one, which the project keeps too.
+  for (const t of keptTasks(run, state.before)) going.add(t.id);
+  for (const t of state.before ?? []) {
+    const after = t.state === "toResume" ? afterOf(run, t.id) : undefined;
+    if (after) going.add(after.task);
+  }
+  return going.size;
+}
+
+/** Plyloft closed it because its chat never answered: the chat reported nothing. */
+export const unanswered = (run: TeamRun | null | undefined, task: string) => !!run?.look.some((l) => l.what === "noAnswer" && l.task === task);
+
+/** A name for a place whose chat isn't on the canvas (yet). */
+export function placeName(run: TeamRun, slot: RunSlot): string {
+  if (slot.part !== "worker") return `${slot.provider}, ${slot.part === "lead" ? "planner" : "reviewer"}`;
+  // "Claude 2" would read as another terminal's own name.
+  return `${slot.provider}, worker ${run.slots.filter((s) => s.part === "worker").indexOf(slot) + 1}`;
+}
+export function placeWords(slot: RunSlot): string {
+  switch (slot.state) {
+    case "toOpen": return "Waits for its turn to open";
+    case "opening": return "Opening";
+    case "toMessage": case "messaging": return "Getting Plyloft’s message";
+    case "held": case "gone": return slot.why ? SLOT_WAITS[slot.why] : "Not open";
+    case "on": return "Open";
+  }
+}
+
+/** Plyloft's work on a task, found by the task or by its fix or review. */
+export const afterOf = (run: TeamRun | null | undefined, task: string | undefined): RunAfter | undefined =>
+  task ? run?.after.find((a) => a.task === task || a.now === task) : undefined;
+
+/** The reports of a run go to its orchestrator. The person reads the result. */
+export const runReports = (run: TeamRun | null | undefined, items: readonly Item[]) => {
+  const chats = new Set((run?.slots ?? []).map((s) => s.chat).filter(Boolean));
+  return items.filter((i) => i.kind === "task" && ["completed", "blocked", "declined"].includes(i.status) &&
+    (chats.has(i.from) || chats.has(i.to[0]) || !!afterOf(run, i.id))).map((i) => i.id);
+};
+
+export type NeedPress = "open" | "again" | "skip" | "runChecks" | "skipChecks" | "seeChecks" | "read" | "bring";
+export interface RunNeed {
+  key: string;
+  slot: string | null;
+  task: string | null;
+  what: string;
+  /** The first is the way on. */
+  press: { do: NeedPress; label: string }[];
+  /** The terminal's own row in the Inbox already says it. */
+  inTerminal: boolean;
+}
+const IN_TERMINAL: readonly SlotWhy[] = ["trust", "signIn", "permission", "question"];
+/** Over with nothing to do for the person. */
+const BY_ITSELF: readonly SlotWhy[] = ["settingUp", "busy"];
+/** It went away without the person having asked for that. */
+const LOST: readonly SlotWhy[] = ["ended", "left", "failed", "noAnswer"];
+const OPEN = { do: "open", label: "Open chat" } as const;
+const AGAIN = { do: "again", label: "Try again" } as const;
+
+const HIDDEN = "Its terminal isn’t shown since Plyloft’s window was loaded again. Opening it again ends the turn it is in";
+
+/** Everything in a team that goes on only with the person, once each. */
+export function runNeeds(run: TeamRun): RunNeed[] {
+  const rows: RunNeed[] = [];
+  const row = (key: string, slot: string | null, task: string | null, what: string, press: RunNeed["press"], inTerminal = false) =>
+    rows.push({ key, slot, task, what, press, inTerminal });
+  const hidden = run.slots.filter((s) => s.hidden && s.chat);
+  for (const s of hidden) row("place-" + s.slot, s.slot, null, HIDDEN, [{ do: "bring", label: "Open again" }]);
+  if (run.state === "on") {
+    for (const s of run.slots.filter((x) => !hidden.includes(x))) {
+      const skip = s.part === "lead" ? [] : [{ do: "skip", label: "Go without it" } as const];
+      const key = "place-" + s.slot;
+      if (s.state === "gone" && s.why && LOST.includes(s.why) && !s.chat) row(key, s.slot, null, SLOT_WAITS[s.why], [{ do: "again", label: "Open again" }, ...skip]);
+      if (s.state !== "held" || !s.why || BY_ITSELF.includes(s.why)) continue;
+      if (IN_TERMINAL.includes(s.why)) row(key, s.slot, null, SLOT_WAITS[s.why], [OPEN], true);
+      else if (s.why === "text" || s.why === "sentence" || s.why === "noAnswer") row(key, s.slot, null, SLOT_WAITS[s.why], [OPEN, AGAIN]);
+      // Plyloft looks again by itself: a press of the same adds nothing.
+      else if (s.why === "unclear") row(key, s.slot, null, SLOT_WAITS[s.why], [OPEN, ...skip]);
+      else if (s.why === "trial") row(key, s.slot, null, `${SLOT_WAITS.trial}. Press Stop: you can allow it there`, skip);
+      else row(key, s.slot, null, SLOT_WAITS[s.why], [AGAIN, ...skip]);
+    }
+  }
+  // Whatever the reason, nothing stands still in silence.
+  for (const s of run.state === "on" ? run.still ?? [] : []) {
+    const slot = run.slots.find((x) => x.slot === s.slot);
+    if (!slot || slot.state === "on" || rows.some((r) => r.slot === s.slot)) continue;
+    row("still-" + s.slot, s.slot, null, STILL_WORDS[s.what], [OPEN, ...(slot.part === "lead" ? [] : [{ do: "skip", label: "Go without it" } as const])]);
+  }
+  for (const a of run.after) {
+    if (a.stage !== "asksChecks") continue;
+    row("checks-" + a.task, a.slot, a.task, "This task changed the project’s checks. Look at them first: they run on this computer, without the chat’s own prompts",
+      [{ do: "runChecks", label: "Run them" }, { do: "skipChecks", label: "Don’t run" }]);
+  }
+  if (run.checks && run.after.some((a) => a.checks === "notAllowed")) {
+    row("allow", null, null, "The project’s checks need your OK. Until then they aren’t run", [{ do: "seeChecks", label: "Look" }]);
+  }
+  run.look.forEach((l, i) => {
+    const after = l.task ? run.after.find((a) => a.task === l.task) : undefined;
+    row(`look-${i}-${l.what}-${l.task ?? l.slot}`, l.slot, l.task, lookWords(l, after), [l.task ? { do: "read", label: "Read" } : OPEN]);
+  });
+  return rows;
+}
+function lookWords(look: RunLook, after: RunAfter | undefined): string {
+  if (look.what === "checksNotRun" && after?.checks) return checksWords(after);
+  if ((look.what === "findings" || look.what === "checksFailed") && after?.round) return `${RUN_LOOK[look.what]} after ${n(after.round, "fix", "fixes")}`;
+  return RUN_LOOK[look.what];
+}
+
+/** The one Inbox row of a team, and nothing while it works. */
+export function runNews(run: TeamRun): string | null {
+  if (run.state === "paused") {
+    return run.why && !["person", "pausedAll", "quit"].includes(run.why) ? `Team ${RUN_PAUSED[run.why].replace(/^P/, "p")}` : null;
+  }
+  if (!run.ready) return null;
+  return run.look.length ? `Team finished, with ${n(run.look.length, "thing")} to look at` : "Team ready for you";
+}
+
+/** The same in the few words the Connect button has room for. */
+export const runNewsShort = (run: TeamRun) => !runNews(run) ? ""
+  : run.state === "paused" ? "Team paused" : run.look.length ? `Team: ${run.look.length} to look at` : "Team ready";
+
+/** The versions Resume or Start has to ask about, and can't do anything with. */
+export function trialsToAsk(tools: RunTools | null, providers: readonly Provider[], given: RunTrials = {}) {
+  const ask: { provider: Provider; version: string }[] = [];
+  const no: Provider[] = [];
+  for (const provider of new Set(providers)) {
+    const tool = tools?.[provider];
+    if (tool?.state === "no" || tool?.state === "missing") no.push(provider);
+    if (tool?.state === "trial" && tool.version && !given[provider]?.newer && given[provider]?.version !== tool.version) ask.push({ provider, version: tool.version });
+  }
+  return { ask, no };
+}
+
+export const chatsOf = (c: Pick<RunConsent, "workers" | "reviewer">) => 1 + c.workers.claude + c.workers.codex + (c.reviewer ? 1 : 0);
+/** What the wakes chosen are good for, counted as the backend counts them. */
+export function wakesReach(c: Pick<RunConsent, "workers" | "reviewer" | "limits">) {
+  const opens = chatsOf(c);
+  const left = Math.max(0, c.limits.wakes - opens);
+  const least = c.reviewer ? 2 : 1;
+  const most = least + c.limits.rounds * least;
+  return { opens, left, least, most, from: Math.floor(left / most), to: Math.floor(left / least) };
+}
+export function reachWords(c: Pick<RunConsent, "workers" | "reviewer" | "limits">): string {
+  const r = wakesReach(c);
+  const from = Math.max(1, r.from);
+  return r.to < 1 ? "Too few turns for one task" : `About ${from === r.to ? n(r.to, "task") : `${from} to ${r.to} tasks`}. Stops after ${n(c.limits.hours, "hour")}.`;
+}
+
+/** Three sizes in place of four numbers. */
+export type RunSize = "small" | "normal" | "large";
+export const SIZES: Record<RunSize, { workers: number; limits: RunConsent["limits"] }> = {
+  small: { workers: 1, limits: { extra: 0, wakes: 10, hours: 2, rounds: 2 } },
+  normal: { workers: 2, limits: { extra: 2, wakes: 20, hours: 4, rounds: 2 } },
+  large: { workers: 3, limits: { extra: 3, wakes: 40, hours: 8, rounds: 2 } },
+};
+export function sizeOf(c: Pick<RunConsent, "limits">): RunSize | null {
+  const same = (l: RunConsent["limits"]) => (Object.keys(l) as (keyof typeof l)[]).every((k) => l[k] === c.limits[k]);
+  return (Object.keys(SIZES) as RunSize[]).find((k) => same(SIZES[k].limits)) ?? null;
+}
+/** As many chats as that size has, of the AIs already chosen. */
+export function withSize<T extends Pick<RunConsent, "workers" | "limits">>(c: T, size: RunSize): T {
+  const { workers, limits } = SIZES[size];
+  const codex = !c.workers.codex ? 0 : !c.workers.claude ? workers : Math.floor(workers / 2);
+  return { ...c, limits, workers: { claude: workers - codex, codex } };
+}
+
+/** Who does what, as one says it. */
+export function teamSentence(c: Pick<RunConsent, "lead" | "workers" | "reviewer" | "place" | "limits">, branch?: string): string {
+  const { claude, codex } = c.workers;
+  const chats = [claude && n(claude, "Claude chat"), codex && n(codex, "Codex chat")].filter(Boolean).join(" and ");
+  const does = `${chats} ${claude + codex === 1 ? "does" : "do"} it`;
+  const who = c.reviewer ? `${c.lead} plans the work, ${does} and ${c.reviewer} reviews it.` : `${c.lead} plans the work and ${does}.`;
+  const extra = c.limits.extra ? ` Up to ${n(c.limits.extra, "more chat")} can join.` : "";
+  return `${who}${extra} ${c.place === "copies" ? `Each works in its own copy of the project${branch ? `, made from ${branch}` : ""}.` : "They all work in the project folder."}`;
+}
+/** What the person agrees to with Start, and nothing that isn't the case. */
+export function agreeWords(c: Pick<RunConsent, "lead" | "workers" | "reviewer" | "checks" | "place">): string {
+  const others = c.lead !== c.reviewer && !(c.reviewer && c.workers[c.reviewer === "Claude" ? "claude" : "codex"]);
+  return [
+    "Uses your plan.",
+    c.place === "copies" && "Each chat commits its work in its own copy.",
+    c.checks && "After each task the project’s checks run on this computer, on code the chats wrote, without asking you again.",
+    c.reviewer && others && `${COMPANY[c.reviewer]} receives the changes to review.`,
+    "Claude and Codex still ask you for permissions.",
+    (c.lead === "Claude" || c.reviewer === "Claude" || c.workers.claude > 0) && "Claude reads the team’s messages, reports and gives tasks with Plyloft’s tools without asking, in the chats this team opens.",
+    "Nothing is merged or published.",
+  ].filter(Boolean).join(" ");
+}
+/** What a number of turns is good for. */
+export function wakesWords(c: Pick<RunConsent, "workers" | "reviewer" | "limits">): string {
+  const r = wakesReach(c);
+  return `A turn is one time Plyloft gives a chat something to do. Opening the chats uses ${r.opens}, and a task uses ${r.least === r.most ? r.least : `${r.least} to ${r.most}`}.`;
+}

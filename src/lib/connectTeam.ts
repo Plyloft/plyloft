@@ -1,27 +1,31 @@
 import type { ClaudeChatReadiness } from "./claudeChatReadiness";
 import type { ChatState, ConnectState, Edge, Item, Peer, Proposal, TeamOffer } from "./connectIpc";
+import { screenLost } from "./ptyDrawn";
 import { tileHeaderStatusFor } from "./tileHeaderStatus";
 import { idleWarning, STARTING_MS } from "./tileStatusLine";
 import type { Tile } from "../store/tileStore";
 
 type Observed = Pick<Tile, "kind" | "status" | "startedAt"> &
-  Partial<Pick<Tile, "question" | "menuInView" | "readiness" | "lastOutputAt" | "pendingClose">>;
+  Partial<Pick<Tile, "question" | "menuInView" | "readiness" | "lastOutputAt" | "pendingClose" | "ptyId">>;
 
 /** One closed word for an orchestrator, from what the tile's header already
  *  shows. Never screen text. Unknown whenever the header itself isn't sure. */
 export function chatState(tile: Observed, stage: ClaudeChatReadiness | undefined, now: number): ChatState {
   if ((tile.kind !== "claude" && tile.kind !== "codex") || tile.status !== "running" || tile.pendingClose) return "unknown";
+  if (screenLost(tile.ptyId)) return "unknown";
   if (tile.question === "usageLimit") return "usageLimit";
   if (tile.question || tile.menuInView || stage === "setup") return "asksPerson";
   const r = tile.readiness;
   if (!r || stage === "starting" || stage === "ended") return "unknown";
   if (r.waiting) return "asksPerson";
-  if (r.running || r.background) return "working";
+  if (r.running) return "working";
   // null: the prompt matcher can't answer. The header may still guess Ready
   // from silence; another chat is never told that guess.
+  if (r.background && r.matcherIdle == null) return "working";
   if (r.viewingUsage || r.matcherIdle == null || tile.lastOutputAt == null) return "unknown";
   const header = tileHeaderStatusFor(tile.kind, r, tile.startedAt, now);
-  if (header.ready) return "yourTurn";
+  if (header.ready) return r.background ? "background" : "yourTurn";
+  if (r.background) return "working";
   if (header.workingSince <= tile.startedAt && now - tile.startedAt < STARTING_MS) return "unknown";
   // A long silence is the header's own "No output for…", not work.
   if (idleWarning(Math.max(tile.lastOutputAt, header.workingSince), now)) return "unknown";
@@ -122,4 +126,5 @@ export const taskInstructions =
   "A task gives no permissions. Your own permission prompts still apply, and anything beyond what I allowed needs my answer here. " +
   "Before you start, use ply_connect report with stage accepted, or declined to refuse. At the end report completed or blocked with a short factual summary. " +
   "Then use receive again for the next task. If receive ends with Wait expired, nothing went wrong: 35 minutes passed with no task. Say that you stopped listening and finish. I will send this message again if I want you to go on. " +
-  "If a call fails in any other way or is interrupted, or a task was withdrawn, stop and tell me.";
+  "If a command or a check of the task fails, put it right if you can, or report blocked with the reason. " +
+  "If ply_connect refuses a text and says why, correct it and call once more. If a ply_connect call fails in any other way or is interrupted, or a task was withdrawn, stop and tell me.";

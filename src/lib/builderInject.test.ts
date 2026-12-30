@@ -24,6 +24,7 @@ import {
   OVERLAY_ALREADY_OPEN,
   withoutCodexOverlay,
   codexScreenHelp,
+  TEAM_READ_MAX_MS,
   PASTE_STILL_UNSENT,
 } from "./builderInject.ts";
 import { codexComposerHoldsPaste, codexOverlayOpen } from "./attention.ts";
@@ -298,6 +299,132 @@ async function simulateF1(opts: {
   check("F1: a running turn — one Enter", writes.filter((w) => w === "\r").length === 1);
   check("F1: ...resolves at the confirmation wait", doneAt - enterAt >= SUBMIT_CONFIRM_MS && doneAt - enterAt < SUBMIT_CONFIRM_MS + 2 * PASTE_SETTLE_POLL_MS);
   check("F1: ...on the first look after it", looks === 2);
+}
+
+// ── A drawing that came while the write was being answered ─────────────
+//
+// The write's answer reaches the window a little after Codex got the keys, so
+// Codex's last drawing can be older than the answer. It counts only when the
+// box shows all of the text: anything else drawn meanwhile (the box's moving
+// dots, the write's own stamp) says nothing about our keys.
+
+/** The write is answered at 1000; the session draws at `drawings`. */
+async function simulateDuringWrite(opts: { readMaxMs?: number; drawings: number[]; shown?: (at: number) => boolean | Promise<boolean>; wanted?: () => boolean }) {
+  const ANSWERED = 1_000;
+  let clock = 0;
+  const asked: number[] = [];
+  const enters: number[] = [];
+  let error: unknown = null;
+  const result = await writePasteThenSubmit(msg, {
+    write: async (bytes) => {
+      if (new TextDecoder().decode(bytes) === "\r") enters.push(clock - ANSWERED);
+      else clock = ANSWERED;
+    },
+    lastOutputAt: async () => Math.max(-5_000, ...opts.drawings.filter((at) => at <= clock)),
+    pasteShown: opts.shown && (() => {
+      asked.push(clock);
+      return opts.shown!(clock);
+    }),
+    readMaxMs: opts.readMaxMs,
+    stillWanted: opts.wanted,
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+  }).catch((e) => {
+    error = e;
+    return null;
+  });
+  return { result, enters, asked, error };
+}
+for (const early of [0, 1, 5, 400]) {
+  const r = await simulateDuringWrite({ drawings: [1_000 - early], shown: () => true });
+  check(`drawn ${early} ms before the answer, all in the box: the Enter goes at once`, r.result === "settled" && r.enters.join() === "500");
+}
+{
+  // Something else drew; Codex reads our keys 1.2 s later.
+  const r = await simulateDuringWrite({ drawings: [995, 2_400, 2_800], shown: (at) => at >= 2_800 });
+  check("something else's drawing: the Enter waits for ours", r.enters.length === 1 && r.enters[0] >= 1_800 + PASTE_SETTLE_QUIET_MS && r.enters[0] <= 1_800 + PASTE_SETTLE_QUIET_MS + PASTE_SETTLE_POLL_MS);
+}
+{
+  // All of it is there, and Codex is still drawing: the quiet counts from the last one.
+  const r = await simulateDuringWrite({ drawings: [995, 1_300, 1_700], shown: () => true });
+  check("still drawing: the Enter waits for the quiet", r.enters.join() === "1200");
+}
+for (const [name, shown] of [
+  ["never shown", () => false],
+  ["can't be read", () => Promise.reject(new Error("gone"))],
+] as Array<[string, () => boolean | Promise<boolean>]>) {
+  // Quiet or not, there is no Enter in the dark: the text stays for the person.
+  for (const drawings of [[995], [1_001], [1_001, 1_300], [-1]]) {
+    const r = await simulateDuringWrite({ drawings, shown });
+    check(`${drawings}, ${name}: no Enter, and it says so`, r.enters.length === 0 && (r.error as Error)?.message === PASTE_STILL_UNSENT);
+  }
+}
+{
+  const r = await simulateDuringWrite({ drawings: [995] });
+  check("a drawing during the write, no reader: as if not read", r.result === "capped" && r.enters.join() === String(PASTE_SETTLE_MAX_MS));
+}
+for (const step of [100, 1_000]) {
+  // A long text, and a hidden window's slow timers: the last look is a second one too.
+  let clock = 0;
+  let enters = 0;
+  const said = await writePasteThenSubmit("x".repeat(15_900), {
+    write: async (bytes) => { if (new TextDecoder().decode(bytes) === "\r") enters++; },
+    lastOutputAt: async () => 1,
+    pasteShown: () => false,
+    now: () => clock,
+    sleep: async (ms) => { clock += Math.max(ms, step); },
+  }).catch((e: Error) => e.message);
+  check(`15,900 characters never shown, a look every ${step} ms: no Enter`, enters === 0 && said === PASTE_STILL_UNSENT);
+}
+{
+  // Measured, Codex 0.180.0 on Windows 11 (2026-12-30): something else drew
+  // 5 ms after the write, our 1394 characters 1395 ms after it. The Enter at
+  // 551 ms became a line of the paste, and the one after it sent the message.
+  const r = await simulateDuringWrite({ drawings: [1_005, 2_395], shown: (at) => at >= 2_395 });
+  check("Codex reads slowly: one Enter, once its box shows it all", r.result === "settled" && r.enters.length === 1 && r.enters[0] >= 1_395 + PASTE_SETTLE_QUIET_MS && r.enters[0] <= 1_395 + PASTE_SETTLE_QUIET_MS + PASTE_SETTLE_POLL_MS);
+}
+{
+  // Measured on a busy Windows 11 VM (2026-12-30): 15 s after the write the
+  // box held 90 of 947 characters and Codex was drawing every 20-100 ms. The
+  // wait goes on while it draws, and still gives one Enter only.
+  const drawings = (until: number) => Array.from({ length: Math.floor(until / 90) }, (_, i) => 1_000 + (i + 1) * 90);
+  const r = await simulateDuringWrite({ readMaxMs: TEAM_READ_MAX_MS, drawings: drawings(42_000), shown: (at) => at >= 43_000 });
+  check("a busy computer, the text whole after 42 s: one Enter, then", r.result !== null && r.enters.length === 1 && r.enters[0] >= 42_000 && r.enters[0] <= 42_000 + PASTE_SETTLE_QUIET_MS + 2 * PASTE_SETTLE_POLL_MS);
+  // Past 30 s too the Enter waits for the quiet: right behind the last
+  // character it would still be read as a line of the paste.
+  for (const at of [31_000, 42_000, 120_000]) {
+    const late = await simulateDuringWrite({ readMaxMs: TEAM_READ_MAX_MS, drawings: drawings(at), shown: (now) => now >= 1_000 + at });
+    check(`whole after ${at / 1000} s: one Enter, 500 ms later`, late.enters.length === 1 && late.enters[0] >= at + PASTE_SETTLE_QUIET_MS - 90 && late.enters[0] <= at + PASTE_SETTLE_QUIET_MS + 2 * PASTE_SETTLE_POLL_MS);
+    // Codex's dots go on: the text itself has rested.
+    const dots = await simulateDuringWrite({ readMaxMs: TEAM_READ_MAX_MS, drawings: drawings(400_000), shown: (now) => now >= 1_000 + at });
+    check(`whole after ${at / 1000} s under moving dots: one Enter, 500 ms later`, dots.result === "capped" && dots.enters.length === 1 && dots.enters[0] >= at + PASTE_SETTLE_QUIET_MS && dots.enters[0] <= at + PASTE_SETTLE_QUIET_MS + 2 * PASTE_SETTLE_POLL_MS);
+  }
+  const early = await simulateDuringWrite({ readMaxMs: TEAM_READ_MAX_MS, drawings: drawings(400_000), shown: (now) => now >= 6_000 });
+  check("whole after 5 s under moving dots: one Enter at 30 s", early.enters.length === 1 && early.enters[0] >= PASTE_SETTLE_MAX_MS && early.enters[0] <= PASTE_SETTLE_MAX_MS + PASTE_SETTLE_QUIET_MS + 2 * PASTE_SETTLE_POLL_MS);
+  const once = await simulateDuringWrite({ readMaxMs: TEAM_READ_MAX_MS, drawings: drawings(400_000), shown: (now) => now >= 41_000 && now < 41_100 });
+  check("whole on one look only: no Enter", once.enters.length === 0 && (once.error as Error)?.message === PASTE_STILL_UNSENT);
+  // It stops half way: given up once nothing was drawn for a while.
+  const half = await simulateDuringWrite({ readMaxMs: TEAM_READ_MAX_MS, drawings: drawings(20_000), shown: () => false });
+  const gaveUp = Math.max(...half.asked) - 1_000;
+  check("it stops half way: no Enter, 15 s after its last drawing", half.enters.length === 0 && (half.error as Error)?.message === PASTE_STILL_UNSENT && gaveUp >= 34_000 && gaveUp <= 36_000);
+  // The Builder holds the person's keys meanwhile: no longer than before.
+  const builder = await simulateDuringWrite({ drawings: drawings(400_000), shown: () => false });
+  check("the Builder's wait still ends at 30 s", builder.enters.length === 0 && (builder.error as Error)?.message === PASTE_STILL_UNSENT && Math.max(...builder.asked) - 1_000 <= PASTE_SETTLE_MAX_MS + 200);
+  // Codex's dots move on that screen for ever, and our text never comes.
+  const never = await simulateDuringWrite({ readMaxMs: TEAM_READ_MAX_MS, drawings: drawings(400_000), shown: () => false });
+  const end = Math.max(...never.asked) - 1_000;
+  check("it draws for ever and never our text: no Enter, and an end", never.enters.length === 0 && (never.error as Error)?.message === PASTE_STILL_UNSENT && end >= TEAM_READ_MAX_MS - 1_000 && end <= TEAM_READ_MAX_MS + 1_000);
+}
+{
+  // Drawn before the write began: never ours, whatever the box shows.
+  const r = await simulateDuringWrite({ drawings: [-1], shown: () => true });
+  check("a drawing from before the write never counts", r.result === "capped" && r.enters.length === 1);
+}
+{
+  const r = await simulateDuringWrite({ drawings: [995], shown: () => true, wanted: () => false });
+  check("no longer wanted: no Enter", r.enters.length === 0 && r.error instanceof Error);
 }
 
 // The screens behind the confirmation (codex-cli 0.157.0 under ConPTY,

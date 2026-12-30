@@ -184,6 +184,21 @@ impl CheckQueue {
         id
     }
 
+    /// Out of the line: its `start` is never called. False when it isn't
+    /// waiting any more, because its place came first or Plyloft quits.
+    pub fn leave(&self, id: u64) -> bool {
+        let left = {
+            let mut s = self.0.state.lock();
+            let at = s.waiting.iter().position(|w| w.id == id);
+            at.and_then(|at| s.waiting.remove(at))
+        };
+        // One behind it may have waited only for its checkout.
+        if left.is_some() {
+            self.start_next();
+        }
+        left.is_some()
+    }
+
     /// 1 for the next in line; 0 when it isn't waiting.
     pub fn position(&self, id: u64) -> usize {
         self.0.state.lock().waiting.iter().position(|w| w.id == id).map_or(0, |at| at + 1)

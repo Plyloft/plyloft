@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Terminal } from "../components/Terminal";
+import { drawnNow } from "../lib/ptyDrawn";
 import { runInShellTile } from "../lib/runInTile";
 import { useTiles } from "../store/tileStore";
 import { act, renderUi, waitFor } from "./render";
@@ -70,6 +71,20 @@ const TRUST = [" Do you trust the files in this folder?", "", " ❯ 1. Yes, proc
 beforeEach(() => {
   fake.rows = [];
   fake.keys = [];
+});
+
+/** What the backend compares a write of Plyloft's own with (`ptyDrawn.ts`). */
+it("a tile counts what its terminal printed, once it is drawn", async () => {
+  let pty = "";
+  const t = await opening("claude", { tileId: "t1", onPtyId: (id) => (pty = id) });
+  await t.start();
+  expect(drawnNow(pty)).toBe(0);
+  act(() => t.view.tauri.emit("pty://data", { id: pty, data: [120, 121], offset: 0 }));
+  expect(drawnNow(pty)).toBeUndefined();
+  await act(async () => new Promise<void>((r) => setTimeout(r, 80)));
+  expect(drawnNow(pty)).toBe(2);
+  t.view.unmount();
+  expect(drawnNow(pty)).toBeUndefined();
 });
 
 /** A tile whose spawn answers only when `start` (or `fail`) is called. */

@@ -15,7 +15,7 @@ afterEach(() => void vi.useRealTimers());
 it("only Plyloft's own words are marked as such", async () => {
   tauri().fixture("pty_write", null);
   await ptyWrite("t", new Uint8Array([97]));
-  await ptyWriteOwn("t", new Uint8Array([98]));
+  await ptyWriteOwn("t", new Uint8Array([98]), () => null);
   expect(tauri().callsOf("pty_write").map((c) => c.args)).toEqual([
     { id: "t", data: [97] },
     { id: "t", data: [98], own: true },

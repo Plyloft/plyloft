@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ConnectState, Item } from "./connectIpc";
+import type { Reason } from "./heldReason";
+import { leadOfRun, runOn } from "./teamRun";
 
 /** All that is ever typed. `waking.rs` has the one that goes. */
 export const WAKE_SENTENCE = "Plyloft woke this chat because something waits for it in Connect. Use ply_connect receive and go on as I told you before in this conversation. This gives no permissions.";
@@ -14,10 +16,13 @@ export interface WakeNext {
   held: "closed" | "unverified" | "question" | "review" | "changed" | "busy" | null;
 }
 export const connectWakeNext = (workspaceId: string) => invoke<WakeNext[]>("connect_wake_next", { workspaceId });
-/** No text goes from here. The backend checks everything again. */
-export const connectWake = (workspaceId: string, item: string, to: string) => invoke<void>("connect_wake", { workspaceId, item, to });
+/** No text goes from here. The backend checks everything again, and that the
+ *  terminal printed no more than was `drawn`. */
+export const connectWake = (workspaceId: string, item: string, to: string, drawn?: number) => invoke<void>("connect_wake", { workspaceId, item, to, drawn });
+/** Why nothing was written there, as one fixed word, for the log. */
+export const connectRefused = (workspaceId: string, pty: string, why: Reason) => invoke<void>("connect_refused", { workspaceId, pty, why });
 /** Codex on Windows only: the Enter of the sentence just typed there. */
-export const connectWakeEnter = (workspaceId: string, item: string, to: string) => invoke<void>("connect_wake_enter", { workspaceId, item, to });
+export const connectWakeEnter = (workspaceId: string, item: string, to: string, drawn?: number) => invoke<void>("connect_wake_enter", { workspaceId, item, to, drawn });
 
 export const HELD: Record<NonNullable<WakeNext["held"]>, string> = {
   closed: "It is muted or closed.",
@@ -35,8 +40,11 @@ export const STOPPED = {
   person: "Off",
 } as const;
 
-/** Why a chat waits. `unsent`: Plyloft's sentence is in its box, without its Enter. */
-export type HeldWhy = WakeNext["held"] | "unsent";
+/** Why a chat waits. `unsent`: Plyloft's sentence is in its box, without its Enter.
+ *  `draft`: the person's own text is there, and nothing runs. `still`: of a
+ *  team, and nothing has moved for some minutes (`run/still.rs`). */
+export type HeldWhy = WakeNext["held"] | "unsent" | "draft" | "still";
+export const DRAFT = "Something is typed in its box. Send it or clear it.";
 type Holds = readonly { to: string; why: HeldWhy }[];
 /** Plyloft would wake this chat and can't, until the person sends it a message. */
 export const needsMessage = (state: ConnectState, held: Holds, id: string) =>
@@ -50,17 +58,20 @@ export function wakesItself(state: ConnectState, held: Holds, id: string, waitin
   if (!wakingOn(state) || needsMessage(state, held, id) || held.some((h) => h.to === id && h.why === "unsent")) return false;
   if (held.some((h) => h.to === id)) return true;
   return waiting.some((i) => {
-    const w = state.waking?.[i.report ? id : i.from];
-    return !!w && !w.stopped && now - i.created < SOON;
+    const lead = i.report || i.from === id ? id : i.from;
+    const w = state.waking?.[lead];
+    return (runOn(state) && leadOfRun(state) === lead || (!!w && !w.stopped)) && now - i.created < SOON;
   });
 }
 
 /** A wake of this permission may still be finished. Its own last wake uses the
  *  permission up before the sentence gets its Enter; any other end stops it. */
 export const wakeMayFinish = (state: ConnectState, lead: string) => {
+  if (state.enabled && !state.paused && state.run && leadOfRun(state) === lead) return state.run.state === "on" || state.run.why === "used";
   const w = state.waking?.[lead];
   return state.enabled && !state.paused && !!w && (!w.stopped || w.stopped === "used");
 };
 
+/** By a permission, or inside a run the person started. */
 export const wakingOn = (state: ConnectState) =>
-  state.enabled && !state.paused && Object.values(state.waking ?? {}).some((w) => !w.stopped);
+  runOn(state) || state.enabled && !state.paused && Object.values(state.waking ?? {}).some((w) => !w.stopped);

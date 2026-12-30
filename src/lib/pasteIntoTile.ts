@@ -21,10 +21,14 @@ import {
   writePasteThenSubmit,
 } from "./builderInject.ts";
 import { notReachedWords, reachedNotSentWords, type CompareVendor } from "./compareWords.ts";
+import { boxShowsPartOfPaste, boxShowsWholePaste } from "./promptBoxState.ts";
+import { HeldBack } from "./ptyDrawn.ts";
 import type { TileScreenNow } from "./tileScreen.ts";
 
 export interface PasteTileDeps {
-  write(bytes: Uint8Array): Promise<void>;
+  /** `refuse`: what to ask of the screen once it is up to date, right before
+   *  the bytes go (`ptyDrawn.ts`). */
+  write(bytes: Uint8Array, refuse: () => string | null): Promise<void>;
   /** The tile's screen now (`lib/tileScreen`), or null. */
   screen(): TileScreenNow | null;
   now(): number;
@@ -44,6 +48,14 @@ export interface PasteTileOptions {
    *  wanted (cancelled, off, the pair changed). The member's own typing in
    *  the tile since the paste is checked here as well. */
   stillWanted?(): boolean;
+  /** Windows Codex Send: true ends the wait for its box at once (stopped,
+   *  cancelled). Not whether the box shows the text: that is waited for. */
+  ended?(): boolean;
+  /** `PasteSubmitDeps.readMaxMs`. */
+  readMaxMs?: number;
+  /** With a first part of the text in the box, all of `readMaxMs` is waited,
+   *  also while Codex draws nothing (`PasteSubmitDeps.pastePartShown`). */
+  patient?: boolean;
 }
 
 export type PasteTileResult =
@@ -67,8 +79,21 @@ export async function pasteIntoTile(
   if (refused) return { ok: false, written: false, words: refused };
   let wrote = false;
   let pasteStart = 0;
+  let odd = 0;
+  // No Enter if the member typed into the tile since the paste began: it would
+  // submit their keys with ours (ConPTY interleaves them). 1.184.2: nor when a
+  // question came since: that Enter would answer it.
+  const whole = (s: TileScreenNow | null) => boxShowsWholePaste((s?.blockTail ?? "").split("\n"), composerSafe(plainForKeys(text)));
+  const enterWanted = () => {
+    const s = deps.screen();
+    // A box of more than 20 rows reads as none, and `holds` sees its end only:
+    // all of the text there, and no more, is the proof of it as well.
+    if (!s || s.decision || (s.boxDrawn === false && s.holds(plainForKeys(text)) !== true && !whole(s))) return false;
+    return s.lastInputAt <= pasteStart && (options.stillWanted?.() ?? true);
+  };
   const write = async (bytes: Uint8Array) => {
-    await deps.write(bytes);
+    // The first bytes need a free box, the Enter one that holds them.
+    await deps.write(bytes, wrote ? () => (enterWanted() ? null : reachedNotSentWords(options.vendor)) : options.guard);
     wrote = true;
   };
   try {
@@ -87,14 +112,18 @@ export async function pasteIntoTile(
             const s = deps.screen();
             return s ? s.overlay : null;
           },
-          // No Enter if the member typed into the tile since the paste began:
-          // it would submit their keys with ours (ConPTY interleaves them).
-          // 1.184.2: nor when a question came since: that Enter would answer it.
-          stillWanted: () => {
+          pasteShown: () => whole(deps.screen()),
+          pastePartShown: options.patient ? () => boxShowsPartOfPaste((deps.screen()?.blockTail ?? "").split("\n"), composerSafe(plainForKeys(text))) : undefined,
+          readMaxMs: options.readMaxMs,
+          interrupted: () => {
+            if (options.ended?.()) return true;
             const s = deps.screen();
-            if (!s || s.decision || (s.boxDrawn === false && s.holds(plainForKeys(text)) !== true)) return false;
-            return s.lastInputAt <= pasteStart && (options.stillWanted?.() ?? true);
+            if (s && s.lastInputAt > pasteStart) return true;
+            // One look may be at a frame half drawn.
+            odd = !s || s.decision === true ? odd + 1 : 0;
+            return odd > 1;
           },
+          stillWanted: enterWanted,
           now: deps.now,
           sleep: deps.sleep,
         });
@@ -106,6 +135,7 @@ export async function pasteIntoTile(
     }
     return { ok: true };
   } catch (e) {
+    if (!wrote && e instanceof HeldBack) return { ok: false, written: false, words: e.message };
     const message = e instanceof Error ? e.message : "";
     const help = codexScreenHelp(message, false);
     if (wrote) return { ok: false, written: true, words: help ?? reachedNotSentWords(options.vendor) };

@@ -4,8 +4,9 @@ import { ConnectPanel } from "../components/connect/Panel";
 import { ConnectRestore, TeamRestore } from "../components/connect/Restore";
 import { TileGrid } from "../components/TileGrid";
 import { exchangeWaits, isOutstanding, nextStep, outstanding, summarizeWaits } from "../lib/connectActivity";
-import type { ConnectAction, ConnectState, Edge, Item, Peer, StateBeat, TeamOffer } from "../lib/connectIpc";
+import type { ConnectAction, ConnectState, Edge, Item, Peer, StateBeat, TeamOffer, TeamRun } from "../lib/connectIpc";
 import { approvalLimits, chatState, offeredNames, orchestratorInstructions, taskInstructions } from "../lib/connectTeam";
+import { registerTileScreen } from "../lib/tileScreen";
 import { setPlatformForTests } from "../lib/platform";
 import { connectRows, useConnectAttention } from "../store/connectAttention";
 import { useConnectReports } from "../store/connectReports";
@@ -166,7 +167,7 @@ describe("naming an orchestrator", () => {
       expect(text).toContain("If receive ends with Wait expired, nothing went wrong");
       expect(text).toContain("I will send this message again");
     }
-    expect(taskInstructions.indexOf("Wait expired")).toBeLessThan(taskInstructions.indexOf("If a call fails in any other way"));
+    expect(taskInstructions.indexOf("Wait expired")).toBeLessThan(taskInstructions.indexOf("If a ply_connect call fails in any other way"));
     expect(orchestratorInstructions).toContain("Only a message with taskReport is a report on a task");
   });
 
@@ -277,6 +278,9 @@ describe("the state an orchestrator reads", () => {
   it("is one closed word, and unknown whenever the header isn't sure", () => {
     expect(chatState(tile, undefined, at)).toBe("yourTurn");
     expect(chatState({ ...tile, readiness: { ...idle, running: true } }, undefined, at)).toBe("working");
+    expect(chatState({ ...tile, readiness: { ...idle, background: true } }, undefined, at), "a server left on").toBe("background");
+    expect(chatState({ ...tile, readiness: { ...idle, matcherIdle: false, background: true } }, undefined, at)).toBe("working");
+    expect(chatState({ ...tile, readiness: { ...idle, matcherIdle: null, background: true } }, undefined, at)).toBe("working");
     expect(chatState({ ...tile, readiness: { ...idle, waiting: true } }, undefined, at)).toBe("asksPerson");
     expect(chatState({ ...tile, question: "decision" }, undefined, at)).toBe("asksPerson");
     expect(chatState({ ...tile, menuInView: true }, undefined, at)).toBe("asksPerson");
@@ -405,7 +409,7 @@ describe("in Terminals", () => {
     path: "/usr/bin", shell: "/bin/zsh", claudePath: "/c", claudeVersion: "2.1.358", codexPath: null, codexVersion: null, codexHealthy: false,
     gitPath: "/g", gitVersion: "2.50.1", ghPath: null, ghVersion: null, supportsStreamJson: true, probeError: null,
   } as ShellEnvInfo;
-  function mount(first: ConnectState) {
+  function mount(first: ConnectState, hangs?: ConnectAction["op"]) {
     resetCopiesListenerForTests();
     useWorkspaces.setState({ workspaces: [ws], activeId: ws.id });
     useUi.getState().setCenterMode(ws.id, "terminals");
@@ -416,7 +420,8 @@ describe("in Terminals", () => {
         terminal_conversations: [], ai_accounts_list: [], tile_screen_block: null, session_skill_drift: null,
         connect_control: ({ action, version }: { action: ConnectAction | StateBeat; version: number | null }) => {
           if (action.op === "view") return version === state.version ? null : state;
-          if (action.op !== "states" && version !== state.version) throw "Connect changed.";
+          if (action.op === hangs) return new Promise(() => {});
+          if (action.op !== "states" && !action.op.endsWith("Run") && version !== state.version) throw "Connect changed.";
           sent.push(action);
           if (action.op === "states") return null;
           if (action.op === "enable") state = { ...state, enabled: action.enabled, version: state.version + 1 };
@@ -443,6 +448,66 @@ describe("in Terminals", () => {
     await r.user.click(within(line).getByRole("button", { name: "Turn on Connect" }));
     await waitFor(() => expect(r.sent).toEqual([{ op: "enable", enabled: true }]));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Connect links from last time" })).toBeNull());
+  });
+
+  const run = (extra: Partial<TeamRun> = {}): TeamRun => ({
+    id: "r", state: "on", why: null, goal: "Add a search box", startedAt: 1, until: null, limits: { extra: 0, wakes: 20, hours: 4, rounds: 2 },
+    used: { extra: 0, wakes: 1, ms: 0 }, place: "copies", checks: false, trials: {}, todo: [], after: [], ready: false, look: [], finishing: [], spent: false,
+    slots: [{ slot: "s", provider: "Claude", part: "lead", role: null, byLead: false, copyId: null, place: "project", state: "on", why: null, pty: null, chat: "a" }],
+    ...extra,
+  });
+
+  it("offers the team of last time in one row, in place of its links, and begins nothing alone", async () => {
+    const r = mount({ ...room({ team: { ...offer, links: [offer.links[1]] }, run: run({ state: "paused", why: "quit" }),
+      before: [{ id: "t", from: "a", to: "d", text: "x", state: "toResume", slot: "s" }] as unknown as ConnectState["before"] }), enabled: false, version: 0, nodes: [] });
+    r.tauri.allowUnhandled();
+    const row = await screen.findByRole("region", { name: "Your team from last time" });
+    expect(row.textContent).toContain("Your team was working on “Add a search box”. 1 task is open.");
+    expect(screen.queryByRole("region", { name: "Connect links from last time" })).toBeNull();
+    expect(r.sent).toEqual([]);
+    await r.user.click(within(row).getByRole("button", { name: "Resume team" }));
+    await waitFor(() => expect(r.sent).toContainEqual({ op: "resumeRun" }));
+  });
+
+  it("names a team the person had stopped before they quit, not one stopped just now", async () => {
+    const mounted = (chat: string | null) => mount({ ...room({ run: run({ state: "paused", why: "person", slots: [{ slot: "lead", part: "lead", provider: "Claude", role: "", place: "project", state: chat ? "on" : "gone", why: chat ? null : "closed", pty: null, chat, copyId: null, byLead: false }] }) }), enabled: false, version: 0, nodes: [] });
+    const r = mounted("a");
+    r.tauri.allowUnhandled();
+    await waitFor(() => expect(r.sent).toBeDefined());
+    expect(screen.queryByRole("region", { name: "Your team from last time" })).toBeNull();
+    r.unmount();
+    mounted(null).tauri.allowUnhandled();
+    expect(await screen.findByRole("region", { name: "Your team from last time" })).toBeTruthy();
+  });
+
+  it("asks one thing after a restart: Resume, not the links too, and counts tasks still being checked", async () => {
+    const checking = (task: string) => ({ task, slot: "s", round: 0, stage: "checking", now: null, base: null, commit: null, checks: null, notRun: [], checksOk: null, review: null, resumed: false, told: false }) as TeamRun["after"][number];
+    const slots = [{ slot: "s", provider: "Claude", part: "lead", role: null, byLead: false, copyId: null, place: "project", state: "toOpen", why: null, pty: null, chat: null }] as TeamRun["slots"];
+    const r = mount({ ...room({ team: offer, run: run({ state: "paused", why: "person", slots, after: [checking("t1"), checking("t2")] }) }), enabled: false, version: 0, nodes: [] });
+    r.tauri.allowUnhandled();
+    expect((await screen.findByRole("region", { name: "Your team from last time" })).textContent).toContain("2 tasks are open.");
+    await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
+    expect(await screen.findByRole("region", { name: "Your team" })).toBeTruthy();
+    expect(screen.queryByText(/last time/)).toBeNull();
+    expect(screen.queryByText(/recreate/)).toBeNull();
+  });
+
+  it("stops a team, and can pause everything, while another change still runs", async () => {
+    const r = mount(room({ nodes: [peer("a", { orchestrator: true })], run: run() }), "enable");
+    r.tauri.allowUnhandled();
+    await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
+    await screen.findByRole("region", { name: "Your team" });
+    // The tasks come first, the map and its buttons on a press.
+    expect(screen.queryByRole("button", { name: "Turn off" })).toBeNull();
+    await r.user.click(screen.getByRole("button", { name: "Show the map" }));
+    await r.user.click(screen.getByRole("button", { name: "Turn off" }));
+    await r.user.click(screen.getByRole("button", { name: "Clear and turn off" }));
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Clear and turn off" }).disabled).toBe(true);
+    await r.user.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(r.sent).toContainEqual({ op: "pauseRun" }));
+    await r.user.click(screen.getByRole("button", { name: "Pause all" }));
+    await r.user.click(screen.getByRole("button", { name: "Confirm pause" }));
+    await waitFor(() => expect(r.sent).toContainEqual({ op: "pause", id: "*", paused: true }));
   });
 
   it("doesn't ask to turn it on before chats that are open again", async () => {
@@ -493,6 +558,7 @@ describe("in Terminals", () => {
       await waitFor(() => expect(r.sent).toEqual([{ op: "hushWork" }]));
       r.unmount();
       const again = mount(off({ hushed: true }));
+      again.tauri.allowUnhandled();
       await act(async () => { await new Promise((done) => setTimeout(done, 50)); });
       expect(screen.queryByRole("region", { name: "Connect links from last time" })).toBeNull();
       await again.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
@@ -508,6 +574,7 @@ describe("in Terminals", () => {
       [["Claude", "Codex"], /Claude Code and Codex\. In each workspace it asks you to try them/],
     ] as const) {
       const r = mount({ ...room({}), enabled: false, version: 0, nodes: [], asksTrial: [...asksTrial] });
+      r.tauri.allowUnhandled();
       await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
       expect((await screen.findByText("On Windows.")).closest("p")!.textContent).toMatch(words);
       r.unmount();
@@ -517,6 +584,7 @@ describe("in Terminals", () => {
   it("shows it on Windows too, and says above the button what isn’t there", async () => {
     setPlatformForTests("windows");
     const r = mount({ ...room({ team: offer }), enabled: false, version: 0, nodes: [] });
+    r.tauri.allowUnhandled();
     expect(await screen.findByRole("region", { name: "Connect links from last time" })).toBeTruthy();
     await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
     const limits = (await screen.findByText("On Windows.")).closest("p")!;
@@ -544,6 +612,29 @@ describe("in Terminals", () => {
     const states = r.sent.find((a) => a.op === "states")!;
     expect(Object.keys(states).sort()).toEqual(["op", "states"]);
     expect(states).toEqual({ op: "states", states: { a: "unknown" } });
+  });
+
+  it("tells which chats at their prompt hold the person's text, and only that they do", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const tile = useTiles.getState().addClaudeTile(ws.id, ws.cwd, { label: "Lead", cliSessionId: "c1", account: "main" });
+    useTiles.getState().setPtyId(tile.id, "pty-a");
+    useTiles.getState().markPromptBox("pty-a", true, true, false);
+    useTiles.setState((s) => ({ byWorkspace: { ...s.byWorkspace, [ws.id]: { ...s.byWorkspace[ws.id], tiles: s.byWorkspace[ws.id].tiles.map((t) =>
+      ({ ...t, startedAt: 1, lastOutputAt: 1, readiness: { lastOutputAt: 1, matcherIdle: true, leftReadyAt: 1 } })) } } }) as never);
+    let draft = true;
+    const off = registerTileScreen(tile.id, () => ({ tail: "Secret", blockTail: "", promptIdle: true, draft, working: false, decision: false, overlay: false,
+      boxDrawn: true, readyBox: true, lastOutputAt: 0, lastInputAt: 0, holds: () => null }));
+    const r = mount(room({ nodes: [peer("a", { orchestrator: true })], edges: [] }));
+    r.tauri.allowUnhandled();
+    await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
+    const last = () => r.sent.filter((a) => a.op === "states").slice(-1)[0];
+    const beat = () => act(async () => void (await vi.advanceTimersByTimeAsync(5000)));
+    await beat();
+    expect(last()).toEqual({ op: "states", states: { a: "yourTurn" }, drafts: ["a"] });
+    draft = false;
+    await beat();
+    expect(last()).toEqual({ op: "states", states: { a: "yourTurn" } });
+    off();
   });
 
   it("keeps the new orchestrator open, with its message to copy", async () => {
@@ -582,7 +673,8 @@ describe("in Terminals", () => {
     expect((useConnectAttention.getState().byWorkspace[ws.id] ?? []).map((x) => x.where)).toEqual(["Tests → Closed chat"]);
     await r.user.click(button());
     await pass(0);
-    expect(screen.queryByRole("button", { name: /^Team/ })).toBeNull();
+    // Team is there only to start one: the report opens in Messages.
+    expect(screen.getByRole("button", { name: /^Team/ }).getAttribute("aria-pressed")).toBe("false");
     expect(screen.getByText("All green r1")).toBeTruthy();
     expect(button().textContent).not.toContain("report");
     expect(useConnectAttention.getState().byWorkspace[ws.id] ?? []).toEqual([]);

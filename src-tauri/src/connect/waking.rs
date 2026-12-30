@@ -49,6 +49,12 @@ pub(super) struct Waking {
     stopped: Option<&'static str>,
 }
 
+impl Waking {
+    pub(super) fn is_on(&self) -> bool {
+        self.stopped.is_none()
+    }
+}
+
 /// Codex on Windows gets a paste as keys, and an Enter among them as a new line
 /// (`builderInject.ts`). So its sentence goes first, and the Enter once the
 /// window sees it in the box: this is what that Enter may still be for.
@@ -84,6 +90,9 @@ impl Room {
         }
         if wakes == 0 || wakes > MAX_WAKES || hours == 0 || hours > MAX_HOURS {
             return Err(format!("Choose up to {MAX_WAKES} wakes and {MAX_HOURS} hours."));
+        }
+        if self.run_led_by(lead).is_some() {
+            return Err("This team has its own limits. Add to them when you resume it.".into());
         }
         if !self.active(lead)?.orchestrator || !self.task_routes().iter().any(|(from, _)| from == lead) {
             return Err("Choose an orchestrator with a chat that takes its tasks.".into());
@@ -160,7 +169,8 @@ impl Room {
     /// Taking the permission back never waits for anything.
     pub(super) fn same_team(&self, action: &Action, seen: Option<u64>) -> bool {
         match action {
-            Action::StopWaking { .. } => true,
+            Action::StopWaking { .. } | Action::Revoke { .. } | Action::Pause { paused: true, .. } | Action::Enable { enabled: false } => true,
+            _ if action.of_run() => true,
             Action::AllowWaking { .. } => seen.is_some_and(|v| v >= self.shaped.0 && v <= self.version),
             _ => false,
         }
@@ -196,11 +206,19 @@ impl Room {
         let to = item.to.first()?.as_str();
         let lead = match item.kind {
             "task" => item.from.as_str(),
-            "note" if item.report.is_some() => to,
+            "note" if item.report.is_some() || item.origin == "plyloft" => to,
             _ => return None,
         };
         let worker = if lead == to { item.from.as_str() } else { to };
-        let waits = item.status == "sent" && item.received.is_empty() && !item.claimed.contains(to) && !item.woken;
+        let fresh = item.status == "sent" && item.received.is_empty() && !item.claimed.contains(to);
+        // A run paid for its tasks when they were assigned.
+        if let Some(run) = self.run_led_by(lead) {
+            let again = self.second_wake_due(&item.id);
+            let waits = if again { fresh || matches!(item.status, "received" | "accepted") } else { fresh && !item.woken };
+            let routed = if worker == lead { self.active(lead).is_ok_and(|p| p.capable) } else { self.takes_tasks(lead, worker) };
+            return (run.is_on() && waits && routed && t - item.created >= PATIENCE && self.run_hands(item, to)).then_some((lead, to));
+        }
+        let waits = fresh && !item.woken;
         let allowed = self.waking.get(lead).is_some_and(|w| {
             w.stopped.is_none() && (w.left > 0 || w.counted.contains(task_of(item))) && t >= w.from && t < w.until
         });
@@ -208,12 +226,17 @@ impl Room {
     }
 
     /// Everything about the chat that is known here. None: it can be woken.
-    fn wake_held(&self, lead: &str, to: &str, t: i64) -> Option<&'static str> {
+    fn wake_held(&self, item: &Item, lead: &str, to: &str, t: i64) -> Option<&'static str> {
         let Ok(peer) = self.active(to) else { return Some("closed") };
-        if !peer.capable || !peer.ready || peer.trial || peer.pending_resume || peer.thread.is_none() {
+        // A trial version is woken only where the person allowed that too.
+        let trial = peer.trial && !peer.version.as_deref().is_some_and(|v| self.run_tries(&peer.provider, v));
+        if !peer.capable || !peer.ready || trial || peer.pending_resume || peer.thread.is_none() {
             return Some("unverified");
         }
-        if self.team_has(lead, ChatState::AsksPerson) {
+        // In a run each chat has its own work: a question holds only the chat
+        // that asks it.
+        let run = self.run_led_by(lead).is_some();
+        if if run { self.state_of(to, t) == ChatState::AsksPerson } else { self.team_has(lead, ChatState::AsksPerson) } {
             return Some("question");
         }
         if self.listening.contains(to) || self.standby.contains_key(to) {
@@ -229,7 +252,26 @@ impl Room {
         if peer.provider == "Codex" && self.unsettled(to) {
             return Some("changed");
         }
-        (self.state_of(to, t) != ChatState::YourTurn).then_some("busy")
+        // A server left on doesn't keep new work from it. A task it already
+        // has may be what runs there: that one isn't hurried.
+        let new = item.status == "sent" && item.received.is_empty() && !item.claimed.contains(to);
+        let state = self.state_of(to, t);
+        (state != ChatState::YourTurn && !(new && state == ChatState::Background)).then_some("busy")
+    }
+
+    /// Why what waits for this chat can't go to it now. For the log.
+    pub(super) fn held_now(&self, to: &str, t: i64) -> Option<&'static str> {
+        self.items.iter().rev().find_map(|x| self.waits_for(x, t).filter(|(_, chat)| *chat == to).and_then(|(lead, _)| self.wake_held(x, lead, to, t)))
+    }
+
+    /// The chats that can be woken now, for the tests of a run.
+    #[cfg(test)]
+    pub(super) fn wake_next_for_tests(&self) -> Vec<String> {
+        self.wake_next(now()).into_iter().filter(|n| n.held.is_none()).map(|n| n.to).collect()
+    }
+    #[cfg(test)]
+    pub(super) fn wake_for_tests(&mut self, key: &str, seen: &Peer) -> Result<()> {
+        self.wake_now(key, seen, false, |_| Ok(()))
     }
 
     /// Every chat something waits for, the longest wait first, one item each.
@@ -239,7 +281,7 @@ impl Room {
         let mut all: Vec<Next> = vec![];
         for item in self.items.iter().rev() {
             let Some((lead, to)) = self.waits_for(item, t) else { continue };
-            let why = self.wake_held(lead, to, t);
+            let why = self.wake_held(item, lead, to, t);
             // One that listens takes it by itself.
             if matches!(why, Some("listening" | "justWoken")) {
                 continue;
@@ -263,13 +305,13 @@ impl Room {
         let i = self.items.iter().position(|x| x.id == key).ok_or_else(gone)?;
         let (lead, to) = self.waits_for(&self.items[i], t).map(|(a, b)| (a.to_owned(), b.to_owned())).ok_or_else(gone)?;
         let peer = self.peer(&to)?.clone();
-        if to != seen.id || peer.epoch != seen.epoch || peer.thread != seen.thread || peer.pid != seen.pid || self.wake_held(&lead, &to, t).is_some() {
+        if to != seen.id || peer.epoch != seen.epoch || peer.thread != seen.thread || peer.pid != seen.pid || self.wake_held(&self.items[i], &lead, &to, t).is_some() {
             return Err("This chat can’t be woken now.".into());
         }
         write(&peer.pty)?;
         self.items[i].woken = true;
         if peer.provider == "Codex" {
-            self.entered(&to, &Enter { at: t, before: 0, sends: 1, tabs: 0 });
+            self.entered(&to, &Enter { at: t, before: 0, sends: 1, tabs: 0, answered: false });
         }
         self.half_woken.remove(&to);
         if apart {
@@ -280,6 +322,7 @@ impl Room {
         self.states.remove(&to);
         self.woke.insert(to, t);
         let task = task_of(&self.items[i]).to_owned();
+        self.second_wake_done(key);
         if let Some(w) = self.waking.get_mut(&lead) {
             if w.counted.insert(task) {
                 w.left = w.left.saturating_sub(1);
@@ -298,11 +341,17 @@ impl Room {
         let half = self.half_woken.get(to).filter(|h| h.item == key && h.left > 0 && std::time::Instant::now() < h.until).cloned();
         let ok = half.as_ref().is_some_and(|h| {
             let same = self.active(to).is_ok_and(|p| (p.epoch, &p.thread, p.pid, p.ready, p.capable) == (h.seen.epoch, &h.seen.thread, h.seen.pid, true, true));
-            let allowed = self.enabled && !self.paused && self.waking.get(&h.lead).is_some_and(|w| matches!(w.stopped, None | Some("used")));
-            let waits = self.items.iter().any(|x| x.id == key && x.status == "sent" && x.received.is_empty() && !x.claimed.contains(to));
+            let run = self.run_led_by(&h.lead);
+            let allowed = self.enabled && !self.paused
+                && run.map_or_else(|| self.waking.get(&h.lead).is_some_and(|w| matches!(w.stopped, None | Some("used"))), run::Run::is_on);
+            let waits = self.items.iter().any(|x| {
+                x.id == key && ((x.status == "sent" && x.received.is_empty() && !x.claimed.contains(to))
+                    || (run.is_some() && matches!(x.status, "received" | "accepted")))
+            });
+            let asks = if run.is_some() { self.state_of(to, t) == ChatState::AsksPerson } else { self.team_has(&h.lead, ChatState::AsksPerson) };
             let alone = h.seen.provider != "Codex" || self.typed.get(to).is_some_and(|typed| typed.last() == h.at);
             same && allowed && waits && alone
-                && !self.team_has(&h.lead, ChatState::AsksPerson)
+                && !asks
                 && !self.listening.contains(to) && !self.standby.contains_key(to)
                 && !self.items.iter().any(|x| x.protected_review(to))
         });
@@ -360,9 +409,10 @@ pub(crate) fn connect_wake_next(registry: tauri::State<'_, crate::pty::PtyRegist
     }
 }
 
-/// The window has just seen an empty prompt there. It gives no text.
+/// The window has just seen an empty prompt there, with `drawn` of its bytes
+/// on the screen. It gives no text.
 #[tauri::command(async)]
-pub(crate) fn connect_wake(registry: tauri::State<'_, crate::pty::PtyRegistry>, workspace_id: String, item: String, to: String) -> Result<()> {
+pub(crate) fn connect_wake(registry: tauri::State<'_, crate::pty::PtyRegistry>, workspace_id: String, item: String, to: String, drawn: u64) -> Result<()> {
     #[cfg(any(target_os = "macos", windows))]
     {
         use crate::terminal_sessions as sessions;
@@ -371,12 +421,12 @@ pub(crate) fn connect_wake(registry: tauri::State<'_, crate::pty::PtyRegistry>, 
         };
         registry.connect.wake(&workspace_id, &item, &to, current, |pty, apart| {
             let enter = if apart { "" } else { "\r" };
-            registry.queue_wake(pty, format!("\x1b[200~{SENTENCE}\x1b[201~{enter}").into_bytes())
+            registry.queue_wake(pty, format!("\x1b[200~{SENTENCE}\x1b[201~{enter}").into_bytes(), drawn)
         })
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
-        let _ = (registry, workspace_id, item, to);
+        let _ = (registry, workspace_id, item, to, drawn);
         Err("Connect tools aren’t available on this system.".into())
     }
 }
@@ -384,12 +434,12 @@ pub(crate) fn connect_wake(registry: tauri::State<'_, crate::pty::PtyRegistry>, 
 /// The window sees the sentence of `connect_wake` in that chat's box, and
 /// nothing else.
 #[tauri::command(async)]
-pub(crate) fn connect_wake_enter(registry: tauri::State<'_, crate::pty::PtyRegistry>, workspace_id: String, item: String, to: String) -> Result<()> {
+pub(crate) fn connect_wake_enter(registry: tauri::State<'_, crate::pty::PtyRegistry>, workspace_id: String, item: String, to: String, drawn: u64) -> Result<()> {
     #[cfg(any(target_os = "macos", windows))]
-    return registry.connect.wake_enter(&workspace_id, &item, &to, |pty| registry.queue_wake(pty, b"\r".to_vec()));
+    return registry.connect.wake_enter(&workspace_id, &item, &to, |pty| registry.queue_wake(pty, b"\r".to_vec(), drawn));
     #[cfg(not(any(target_os = "macos", windows)))]
     {
-        let _ = (registry, workspace_id, item, to);
+        let _ = (registry, workspace_id, item, to, drawn);
         Err("Connect tools aren’t available on this system.".into())
     }
 }

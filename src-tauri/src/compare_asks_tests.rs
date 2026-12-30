@@ -185,7 +185,7 @@ fn plan_tile(dir: &std::path::Path, transcript: &[Value]) -> LiveConversation {
     std::fs::write(&file, lines(transcript)).unwrap();
     let plans = dir.join("plans");
     std::fs::create_dir_all(&plans).unwrap();
-    LiveConversation { kind: SessionKind::Claude, id: Some(SESSION.into()), title: None, file: Some(file), pid_names_it: Some(true), newer_elsewhere: false, plans_dir: Some(plans) }
+    LiveConversation { kind: SessionKind::Claude, id: Some(SESSION.into()), title: None, file: Some(file), pid_names_it: Some(true), newer_elsewhere: false, plans_dir: Some(plans), spawned_ms: None }
 }
 
 fn write_plan(l: &LiveConversation, text: &str, mtime_ms: i64) {

@@ -2,11 +2,14 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { connectCardsCreate, type ConnectAction, type Proposal, type ProposalBoard, type ProposalOutcome, type ProposedCard } from "../../lib/connectIpc";
 import { pickerAreas } from "../../lib/areaPicker";
 import { areaChoiceLabel } from "../../lib/cardArea";
+import { AFTER_MERGE, AT_ONCE, AT_ONCE_DEFAULT, CREATE_AND_START, LINE_HOURS, LINE_HOURS_DEFAULT, lineOpen, ONE_LINE, sessionsWords, START_FROM } from "../../lib/cardRun";
 import { githubCardWriteBlocked, TEAM_BOARD_READ_ONLY_MESSAGE } from "../../lib/teamGateCardWrites";
 import { useTeamAllowed } from "../../store/accountStore";
 import { currentAreaFor, useAreasFailure, useAreasView } from "../../store/areaStore";
+import { startLine, useCardRun } from "../../store/cardRunStore";
 import { useKanban } from "../../store/kanbanStore";
 import { pushToast } from "../../store/toastStore";
+import { useSettings } from "../../store/settingsStore";
 import { goToCenterMode } from "../../store/uiStore";
 import { useWorkspaces, type Workspace } from "../../store/workspaceStore";
 import { CBtn, CheckLine, Select, Sheet } from "../ux";
@@ -55,7 +58,7 @@ function boardOf(ws: Workspace | undefined): ProposalBoard {
 
 /**
  * The cards an orchestrator proposes. Nothing exists until Create is pressed
- * here, and nothing starts then either. The text is shown as it is, in
+ * here, and nothing starts unless the person pressed Create and start. The text is shown as it is, in
  * fields, never drawn. `live` is the proposal now: when it goes away the
  * person's text stays readable, and nothing can be created from it.
  */
@@ -75,6 +78,13 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
   const [over, setOver] = useState("");
   const [sending, setSending] = useState<string[] | null>(null);
   const lock = useRef(false);
+  const [atOnce, setAtOnce] = useState(AT_ONCE_DEFAULT);
+  const [hours, setHours] = useState(LINE_HOURS_DEFAULT);
+  const [afterMerge, setAfterMerge] = useState(false);
+  // Made by a Create and start that failed half way: the next one starts them.
+  const toStart = useRef<string[]>([]);
+  const taken = useCardRun((s) => lineOpen(s.lines[ws]?.run));
+  const byItself = useSettings((s) => s.settings.behavior.checkFixRoundsByItself !== false);
   const field = useId();
   const workspace = useWorkspaces((s) => s.workspaces.find((w) => w.id === ws));
   const allowed = useTeamAllowed();
@@ -141,10 +151,11 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
     if (forget) kept.delete(first.id);
     onClose();
   };
-  const create = async () => {
+  const create = async (start: boolean) => {
     if (lock.current) return;
     lock.current = true;
     const send: ProposedCard[] = chosen.map((c) => ({ id: c.id, title: c.title.trim(), text: c.text.trim(), area: areaOf(c) || null }));
+    if (start) toStart.current = edits.map((c) => c.id).filter((id) => toStart.current.includes(id) || send.some((c) => c.id === id));
     setFailure("");
     setSending(send.map((c) => c.id));
     try {
@@ -152,16 +163,25 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
       setMade(result.created);
       const later = issuesLater(result);
       if (!result.failed) {
-        if (!later) {
-          pushToast({ kind: "info", title: `${cards(result.created.length)} created`, action: { label: "Open the Board", onClick: () => goToCenterMode(ws, "board") } });
+        let held = "";
+        if (start) {
+          const ids = toStart.current.filter((id) => result.created.includes(id));
+          try {
+            await startLine(ws, { proposal: first.id, ids, atOnce: afterMerge ? 1 : atOnce, afterMerge, hours });
+          } catch (e) {
+            held = ` ${ids.length === 1 ? "It wasn’t" : "They weren’t"} started: ${typeof e === "string" ? e : "Plyloft couldn’t confirm it. Start them from the Board."}`;
+          }
+        }
+        if (!later && !held) {
+          pushToast({ kind: "info", title: `${cards(result.created.length)} created${start ? ", starting" : ""}`, action: { label: "Open the Board", onClick: () => goToCenterMode(ws, "board") } });
           return close(true);
         }
         kept.delete(first.id);
-        setOver(`${cards(result.created.length)} created. ${later}`);
+        setOver(`${cards(result.created.length)} created.${later && ` ${later}`}${held}`);
         return;
       }
       const title = send.find((c) => c.id === result.failed!.id)?.title ?? "";
-      setFailure(`${result.created.length} of ${cards(edits.length)} created. “${title}” wasn’t: ${result.failed.reason}${later && ` ${later}`}`);
+      setFailure(`${result.created.length} of ${cards(edits.length)} created. “${title}” wasn’t: ${result.failed.reason}${later && ` ${later}`}${start ? " None was started." : ""}`);
     } catch (e) {
       setFailure(typeof e === "string" ? e : "Plyloft couldn’t confirm it. Check the Board, then open the proposal again.");
     } finally {
@@ -179,15 +199,15 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
       lede="Written by a chat. Read them: each text becomes the instructions of whoever builds that card."
       onClose={() => close(false)}
       canDismiss={!creating}
-      footNote={over ? undefined : <span className="ux-connect-proposal-foot">{repo ? `Creates ${chosen.length} ${chosen.length === 1 ? "issue" : "issues"} in ${repo}. Anyone who can read ${repo} can read ${chosen.length === 1 ? "it" : "them"}.` : "They go to the Board. Nothing starts."}</span>}
       leadAction={!gone && !over && (
         <CBtn disabled={creating} onClick={async () => { if (await act({ op: "dismissProposal", id: first.id })) close(true); }}>Dismiss</CBtn>
       )}
       actions={<>
         <CBtn disabled={creating} onClick={() => close(gone || !!over)}>Close</CBtn>
         {over && <CBtn onClick={() => { close(true); goToCenterMode(ws, "board"); }}>Open the Board</CBtn>}
+        {!over && <CBtn disabled={blocked || taken} aria-describedby={`${field}-start`} onClick={() => void create(true)}>{CREATE_AND_START}</CBtn>}
         {!over && (
-          <CBtn tone="strong" disabled={blocked} onClick={() => void create()}>
+          <CBtn tone="strong" disabled={blocked} onClick={() => void create(false)}>
             {progress || (done && chosen.length ? `Create the other ${cards(chosen.length)}` : `Create ${cards(chosen.length)}`)}
           </CBtn>
         )}
@@ -256,6 +276,29 @@ export function ProposalSheet({ ws, first, live, who, act, onClose }: {
           );
         })}
       </ol>
+      {!over && !gone && (
+        <p className="ux-connect-panel-hint">
+          <b>Create {cards(chosen.length)}.</b>{" "}
+          {repo ? `Creates ${chosen.length} ${chosen.length === 1 ? "issue" : "issues"} in ${repo}. Anyone who can read ${repo} can read ${chosen.length === 1 ? "it" : "them"}.` : "They go to the Board. Nothing starts."}
+        </p>
+      )}
+      {!over && !gone && <section aria-label={CREATE_AND_START}>
+        <p id={`${field}-start`} className="ux-connect-panel-hint">
+          <b>{CREATE_AND_START}.</b>{" "}
+          {taken ? ONE_LINE : <>{sessionsWords(chosen.length || 1, afterMerge ? 1 : atOnce, byItself)} {START_FROM}{repo && " Your name goes on each issue as its card starts."}</>}
+        </p>
+        {!taken && <>
+          <span className="ux-connect-proposal-area">
+            <label htmlFor={`${field}-many`}>At a time</label>
+            <Select id={`${field}-many`} label="Cards at a time" value={String(afterMerge ? 1 : atOnce)} disabled={creating || afterMerge}
+              onChange={(n) => setAtOnce(Number(n))} options={AT_ONCE.map((n) => ({ value: String(n), label: String(n) }))} />
+            <label htmlFor={`${field}-hours`}>For</label>
+            <Select id={`${field}-hours`} label="Hours it may start cards" value={String(hours)} disabled={creating}
+              onChange={(n) => setHours(Number(n))} options={LINE_HOURS.map((n) => ({ value: String(n), label: `${n} hours` }))} />
+          </span>
+          <CheckLine checked={afterMerge} disabled={creating} onChange={setAfterMerge}>{AFTER_MERGE}</CheckLine>
+        </>}
+      </section>}
       {!over && <p className="ux-connect-panel-hint">
         {who} can then see how these cards are going, and nothing else on the Board. After a restart it sees them again once the same conversation is open and is the orchestrator.
       </p>}

@@ -49,6 +49,7 @@ import { listenForFolderChanges } from "../store/folderChanges";
 import { pushToast } from "../store/toastStore";
 import { COPIES_TITLE, NEW_COPY_MENU, NEW_COPY_MENU_HINT } from "../lib/copyWords";
 import { listenForCopies, useCopies, useWorkspaceCopies } from "../store/copiesStore";
+import { teamOpened } from "../store/teamRunStore";
 import { weeklyHint } from "../lib/claudeWeeklyUsage";
 import { useClaudeAccountRows, useWeeklyUsage } from "../store/claudeAccountsStore";
 import { newSessionChoices } from "../lib/claudeAccountNames";
@@ -204,7 +205,7 @@ export function TileGrid({ env, workspace }: Props) {
   );
   const setExpanded = useTiles((s) => s.setExpanded);
   const claudeReadiness = useClaudeChatReadiness(tiles, observeContinueLaunch);
-  const connect = useConnect(ws.id, tiles, (id) => { setView("tiles"); setExpanded(ws.id, id ?? null); }, claudeReadiness);
+  const connect = useConnect(ws.id, tiles, (id) => { setView("tiles"); setExpanded(ws.id, id ?? null); }, claudeReadiness, () => setView("copies"));
   const backToGrid = connect.grid;
   const returnToCompare = compareOn && connect.visible;
   const toggleCompare = () => {
@@ -232,8 +233,10 @@ export function TileGrid({ env, workspace }: Props) {
     const now = new Set(tileIds ? tileIds.split("\u0000") : []);
     const before = seenTiles.current;
     seenTiles.current = now;
-    if (before && [...now].some((id) => !before.has(id))) { setView("tiles"); backToGrid(); }
-  }, [tileIds, backToGrid]);
+    const added = useTiles.getState().byWorkspace[ws.id]?.tiles.filter((t) => before && !before.has(t.id)) ?? [];
+    // One the team opened leaves the person where they are.
+    if (added.some((t) => !teamOpened(ws.id, t))) { setView("tiles"); backToGrid(); }
+  }, [tileIds, backToGrid, ws.id]);
   useEffect(() => {
     function onShown(e: Event) {
       const id = (e as CustomEvent<string>).detail;
@@ -366,7 +369,10 @@ export function TileGrid({ env, workspace }: Props) {
     <CopiesView workspaceId={ws.id} env={env} onShowTerminals={() => setView("tiles")} />
   );
 
-  const reopenOffer = useReopenOffer(ws.id, env);
+  const allToReopen = useReopenOffer(ws.id, env);
+  // The team's own row brings the same chats back, and it goes on with them.
+  const byTeam = !allToReopen.busy && !allToReopen.choice && allToReopen.offered.length <= connect.toResume;
+  const reopenOffer = byTeam ? { ...allToReopen, offered: [] } : allToReopen;
   const choice = reopenOffer.choice;
   const resumeSheet = resumeOpen || choice ? (
     <ResumeConversationSheet

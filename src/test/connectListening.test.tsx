@@ -142,7 +142,7 @@ describe("typing a role message into a chat", () => {
     look = idle();
     answer = known;
     block = null;
-    tauri = installTauriStub({ compare_tile_answer: () => { if (!answer) throw "gone"; return answer; }, tile_screen_block: () => block, pty_write: () => undefined });
+    tauri = installTauriStub({ connect_refused: null, compare_tile_answer: () => { if (!answer) throw "gone"; return answer; }, tile_screen_block: () => block, pty_write: () => undefined });
     useTiles.setState({ byWorkspace: { w: { tiles: [{
       id: "tile-d", ptyId: "pty-d", workspaceId: "w", kind: "claude", label: "Docs", cwd: "/p", status: "running", pendingClose: false, expanded: false,
       startedAt: 1, lastOutputAt: 1, promptBoxIdle: true, inputEmpty: true, inputDraft: false, question: null,

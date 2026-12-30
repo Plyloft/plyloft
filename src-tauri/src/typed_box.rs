@@ -116,7 +116,7 @@ fn inner(row: &str) -> &str {
 }
 
 /// A choice: `1. …`, with or without its marker.
-fn is_numbered(row: &str) -> bool {
+pub(crate) fn is_numbered(row: &str) -> bool {
     let row = inner(row).trim_start_matches(['❯', '›', '>']).trim_start();
     let digits = row.chars().take_while(char::is_ascii_digit).count();
     digits > 0 && row[digits..].starts_with(". ")
@@ -128,6 +128,17 @@ fn asks(footer: &str) -> bool {
     ["enter to ", "press enter", "enter select", "enter continue", "esc to cancel", "esc to exit", "esc to go back", "esc back", "esc cancel"]
         .iter()
         .any(|hint| footer.contains(hint))
+}
+
+/// Claude's mode line cut short (`· 1 shell · en…`, real at 35 columns) where a
+/// turn's words may have been, or "enter to view tasks": the down arrow left the
+/// box, and its Enter isn't the box's. Not where what is cut can only be an idle
+/// line's. `tileScreen.ts::claudeModeRowCut`, the same.
+pub(crate) fn mode_row_cut(row: &str) -> bool {
+    let row = row.trim();
+    let in_hint = row.rsplit_once('(').is_some_and(|(_, rest)| !rest.contains(')'));
+    let last = row.rsplit(" · ").next().unwrap_or_default().trim();
+    is_mode_row(row) && row.ends_with('…') && !in_hint && !last.starts_with(['↓', '←', '?']) && !last.starts_with("/tasks")
 }
 
 fn joined(rows: &[String]) -> String {
@@ -193,6 +204,16 @@ fn without_status_rows(rows: &[String]) -> Vec<String> {
     rows[..=bottom].iter().chain([last]).cloned().collect()
 }
 
+/// While its box holds text Claude draws a question above it, no choice marked,
+/// and says how to answer right above the box (2.1.358, measured).
+/// `tileScreen.ts::claudeAnswerHintAbove`, the same.
+fn answer_hint_above(above: &[String]) -> bool {
+    let mut last: Vec<&str> = above.iter().rev().map(|row| row.trim()).filter(|row| !row.is_empty()).take(3).collect();
+    last.reverse();
+    let words = last.join(" ").to_lowercase();
+    words.contains("send or clear your message to") || words.contains("you can answer in a moment")
+}
+
 /// A running turn's words in Claude's footer, whole words: a status line may
 /// name `feature/rescue`, `description-api` or a queue. Claude cuts its last
 /// part short with `…`: a cut part that could start those words counts as
@@ -211,7 +232,7 @@ fn footer_busy(footer: &[String]) -> bool {
         || words.contains("ctrl+b to")
         || words.contains("queued message")
         || cut(&words)
-        || footer.iter().any(|row| is_mode_row(row) && cut(row))
+        || footer.iter().any(|row| mode_row_cut(row))
 }
 
 fn is_mode_row(row: &str) -> bool {
@@ -246,6 +267,9 @@ fn claude_waits(rows: &[String], windows: bool) -> Option<Waiting> {
     }
     // Since the last finished turn: no spinner, no menu drawn over the box.
     let above = &rows[..bottom - 2];
+    if answer_hint_above(above) {
+        return None;
+    }
     let from = above.iter().rposition(|row| row.contains("· done")).map_or(0, |at| at + 1);
     let since = &above[from..];
     if since.iter().any(|row| crate::chat_screen::is_working_line(row)) {
@@ -268,16 +292,30 @@ fn claude_known(footer: &[String]) -> bool {
     has_idle_hint(&joined(footer)) || footer.iter().any(|row| is_mode_row(row))
 }
 
+/// The down arrow left the box for Claude's background tasks, its hint cut
+/// short: its Enter would open them ([`asks`] reads the whole hint).
+fn task_chosen_cut(row: &str) -> bool {
+    let row = row.trim().to_lowercase();
+    let last = row.rsplit(" · ").next().unwrap_or_default().trim();
+    is_mode_row(&row) && last.strip_suffix('…').is_some_and(|stub| !stub.trim().is_empty() && "enter to view tasks".starts_with(stub.trim()))
+}
+
 fn claude_holds(rows: &[String], windows: bool) -> bool {
     let rows = &without_status_rows(rows);
     // A `/` draft lists some 30 rows of commands under the box.
     let Some(bottom) = claude_bottom(rows, usize::MAX, windows) else { return false };
     let under = &rows[bottom + 1..];
+    if under.iter().any(|row| task_chosen_cut(row)) {
+        return false;
+    }
     let Some(top) = rows[..bottom].iter().rposition(|row| is_top_rule(row)) else {
         // A long message pushed the box's top off the screen: its own footer
         // says it is the box, and not a question half drawn under a rule.
         return bottom > 0 && under.len() <= FOOTER_MAX && claude_known(under);
     };
+    if answer_hint_above(&rows[..top]) {
+        return false;
+    }
     let Some(first) = rows.get(top + 1).filter(|_| top + 1 < bottom) else { return false };
     let Some(text) = inner(first).strip_prefix(['❯', '>']) else { return false };
     let command = text.trim_start().starts_with('/');
@@ -309,6 +347,21 @@ fn codex_menu_above(rows: &[String], at: usize) -> bool {
     line.starts_with(KEYS) && after.is_none_or(str::is_empty)
 }
 
+/// Codex that never learned the terminal's colours draws its box between two
+/// rules: blank, as the edges of its shaded band are.
+/// `attention.ts::withoutCodexRules`, the same.
+fn without_codex_rules(rows: &[String]) -> Vec<String> {
+    let rule = |row: &String| row.trim_end().chars().count() >= 8 && row.trim_end().chars().all(|c| c == '─');
+    let mut rows = rows.to_vec();
+    let Some(at) = rows.iter().rposition(|row| row.starts_with('›')) else { return rows };
+    let under = rows[at + 1..].iter().position(|row| !row.is_empty() && !row.starts_with(char::is_whitespace)).map(|n| at + 1 + n);
+    if let Some(under) = under.filter(|under| at > 0 && rule(&rows[at - 1]) && rule(&rows[*under])) {
+        rows[at - 1].clear();
+        rows[under].clear();
+    }
+    rows
+}
+
 /// Codex's box: the last `›` row and what is under it.
 fn codex_box(rows: &[String]) -> Option<(usize, Vec<&String>)> {
     let at = rows.iter().rposition(|row| row.starts_with('›'))?;
@@ -328,6 +381,25 @@ fn codex_turn_ended_above(rows: &[String], at: usize) -> bool {
     last.is_some_and(|row| row.trim_start_matches(['─', ' ']).starts_with("Worked for "))
 }
 
+/// The text of Codex's box on the rows under its `›` one, where that is empty
+/// (Ctrl+J, then a word): everything between it and the footer, which is the
+/// last block of rows and never right under it. `rows`: its rules blank.
+/// `tileScreen.ts::codexTextUnder`, the same.
+fn codex_text_under(rows: &[String], at: usize) -> String {
+    let mut blocks: Vec<Vec<&str>> = vec![Vec::new()];
+    for row in &rows[at + 1..] {
+        if row.chars().all(|c| c.is_whitespace() || is_moving_glyph(c)) {
+            blocks.push(Vec::new());
+        } else if let Some(block) = blocks.last_mut() {
+            block.push(row.trim());
+        }
+    }
+    let near = blocks.remove(0);
+    blocks.retain(|block| !block.is_empty());
+    blocks.pop();
+    near.into_iter().chain(blocks.into_iter().flatten()).collect::<Vec<_>>().join(" ")
+}
+
 fn codex_waits(rows: &[String]) -> Option<Waiting> {
     let (at, footer) = codex_box(rows)?;
     let status = |row: &String| row.to_lowercase().contains("esc to interrupt") && !row.starts_with("  ");
@@ -342,13 +414,13 @@ fn codex_waits(rows: &[String]) -> Option<Waiting> {
     }
     let draft = rows[at].trim_start_matches('›').trim();
     let empty = draft == "Ask Codex to do anything" || draft.chars().all(|c| c.is_whitespace() || is_moving_glyph(c));
-    Some(Waiting { draft: if empty { String::new() } else { draft.to_string() }, known: hints(footer.last()?) })
+    Some(Waiting { draft: if empty { codex_text_under(rows, at) } else { draft.to_string() }, known: hints(footer.last()?) })
 }
 
 fn waits(vendor: &str, rows: &[String], windows: bool) -> Option<Waiting> {
     match vendor {
         "claude" => claude_waits(settled(rows), windows),
-        "codex" => codex_waits(settled(rows)),
+        "codex" => codex_waits(&without_codex_rules(settled(rows))),
         _ => None,
     }
 }
@@ -377,6 +449,9 @@ pub(crate) fn claude_box_text(rows: &[String], windows: bool) -> Option<String> 
     let rows = &without_status_rows(settled(rows));
     let bottom = claude_bottom(rows, FOOTER_MAX, windows)?;
     let top = rows[..bottom].iter().rposition(|row| is_top_rule(row)).filter(|top| top + 1 < bottom)?;
+    if answer_hint_above(&rows[..top]) {
+        return None;
+    }
     let first = after_chevron(&rows[top + 1])?.trim();
     let first = if first.starts_with("Try \"") { "" } else { first };
     Some(format!("{first} {}", joined(&rows[top + 2..bottom])).trim().to_string())
@@ -414,7 +489,10 @@ pub(crate) fn holds_text(vendor: &str, rows: &[String], windows: bool) -> bool {
     let rows = settled(rows);
     match vendor {
         "claude" => claude_holds(rows, windows),
-        "codex" => codex_box(rows).is_some_and(|(at, _)| !rows[at].trim_start_matches('›').trim().is_empty()),
+        "codex" => {
+            let rows = &without_codex_rules(rows);
+            codex_box(rows).is_some_and(|(at, _)| !rows[at].trim_start_matches('›').trim().is_empty())
+        }
         _ => false,
     }
 }
@@ -439,6 +517,24 @@ mod tests {
         }
         assert!(out.len() > 80, "the recorded screens were read");
         out
+    }
+
+    /// Its idle and working screens, and the menu above it, are among the recorded ones.
+    #[test]
+    fn a_codex_box_between_two_rules_holds_what_is_typed_there() {
+        let rule = "─".repeat(116);
+        let screen = |text: &str| {
+            ["─ Worked for 3s • 11:22", "", &rule, &format!("› {text}"), "  and a second row", &rule, "  GPT-6.3 Astra low · ~/p", "  ? for shortcuts"].map(str::to_string)
+        };
+        let words = screen("my own words");
+        assert!(takes_text("codex", &words, false) && holds_text("codex", &words, false));
+        assert_eq!(box_text("codex", &words, false).as_deref(), Some("my own words"));
+        assert!(!takes_text("codex", &screen("!ls"), false));
+        assert!(!takes_text("codex", &screen("1. Trust and continue"), false));
+        // One rule alone proves no box.
+        let mut open = words.to_vec();
+        open.remove(2);
+        assert!(!takes_text("codex", &open, false) && !holds_text("codex", &open, false));
     }
 
     /// Every recorded screen of both CLIs, Mac and Windows: an idle one takes
@@ -503,6 +599,14 @@ mod tests {
         assert!(holds_text("claude", &rows(&menu), false));
         assert!(holds_text("claude", &rows(&["  the end of a long brief", "  1. its list", rule, "  ⏵⏵ auto mode on"]), false));
         assert!(!holds_text("claude", &rows(&[rule, "❯", rule, "  ⏵⏵ auto mode on"]), false));
+        // The down arrow, pressed after the text went in, chose the background
+        // tasks: the Enter would open them, said whole or cut (35 columns).
+        // A turn's own words cut there don't stop the Enter of what is typed.
+        for (end, goes) in [("enter to view tasks", false), ("enter to vi…", false), ("en…", false), ("esc to in…", true), ("↓ to man…", true)] {
+            let mode = format!("  ⏵⏵ auto mode on · 1 shell · {end}");
+            assert_eq!(holds_text("claude", &rows(&[rule, "❯ go on", rule, &mode]), false), goes, "{end}");
+            assert_eq!(holds_text("claude", &rows(&["  the end of a long brief", rule, &mode]), false), goes, "{end}, no top rule");
+        }
         // A question half drawn, no choice yet, under what the person said.
         assert!(!holds_text("claude", &rows(&["❯ go on", "", rule, " Bash command", "", "   rm -rf build"]), false));
         assert!(!holds_text("claude", &rows(&["❯ /hello", "", "No prompt box here"]), false));
@@ -524,6 +628,18 @@ mod tests {
                 if takes_text(screen["vendor"].as_str().unwrap(), &rows, windows) != (screen["state"] == "free") {
                     wrong.push(format!("{} windows={windows}", screen["name"]));
                 }
+            }
+            // The text it holds, where the file says it: none of the person's is
+            // missed, on whichever row it is.
+            if let Some(text) = screen["text"].as_str() {
+                let read = box_text(screen["vendor"].as_str().unwrap(), &rows, false).unwrap_or_default();
+                if read != text {
+                    wrong.push(format!("{} holds {read:?}", screen["name"]));
+                }
+            }
+            // The card's chat and the plan exchange read the same.
+            if screen["name"].as_str().unwrap().contains("chosen") && crate::chat_screen::composer_idle(&rows) {
+                wrong.push(format!("{} in a card's chat", screen["name"]));
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");

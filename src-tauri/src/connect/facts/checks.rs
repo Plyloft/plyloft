@@ -144,7 +144,7 @@ fn task(hub: &Hub, to: &str) -> String {
     let item = room.items.iter_mut().find(|x| x.id == key).unwrap();
     item.start = start;
     Room::task_received(item);
-    room.report_task(to, &key, "accepted", "on it").unwrap();
+    room.report_task(to, &key, "accepted", "on it", None).unwrap();
     drop(rooms);
     key
 }
@@ -152,7 +152,7 @@ fn report(hub: &Hub, by: &str, key: &str) -> serde_json::Value {
     let facts = hub.task_end("w", by, key, "completed").unwrap();
     let mut rooms = hub.0.lock();
     let room = rooms.get_mut("w").unwrap();
-    room.report_task(by, key, "completed", "All done, tests pass").unwrap();
+    room.report_task(by, key, "completed", "All done, tests pass", None).unwrap();
     room.keep_facts(key, facts);
     room.tasks_view("a", &HashMap::new()).unwrap()["tasks"]
         .as_array()
@@ -318,4 +318,51 @@ fn a_report_says_whether_the_commit_holds_all_of_it() {
     assert_eq!(end(), Some(2));
     let none = tempfile::tempdir().unwrap();
     assert_eq!(task_facts(none.path(), None, &Reading::Unknown, Shared::default(), until()).uncommitted, None);
+}
+
+/// What a task left out of its commit, apart from what was there before it
+/// and from what the checks write.
+#[test]
+fn only_what_the_task_left_is_asked_for() {
+    let dir = repo();
+    let at = dir.path();
+    let write = |name: &str, text: &str| std::fs::write(at.join(name), text).unwrap();
+    write("setup.env", "from the setup");
+    let start = Start { reading: read(at, until()), at: 0, read: Instant::now() };
+    let none = Files::new();
+    let now = || tree_now(at).unwrap();
+    assert_eq!((now().left_open(Some(&start), &none), now().left_open(None, &none)), (0, 1));
+    assert!(now().is_sure());
+    write("b.txt", "work");
+    let before = now();
+    assert_eq!(before.left_open(Some(&start), &none), 1);
+    // The checks write a file of their own.
+    write("report.xml", "ran");
+    let own = now().moved_since(&before).unwrap();
+    assert_eq!(own.keys().collect::<Vec<_>>(), ["report.xml"]);
+    assert_eq!(now().left_open(Some(&start), &own), 1);
+    write("report.xml", "ran, then edited");
+    assert_eq!(now().left_open(Some(&start), &own), 2);
+    // One put back differs from before too.
+    run(at, &["checkout", "-q", "b.txt"]);
+    assert!(now().moved_since(&before).unwrap().contains_key("b.txt"));
+    // Another commit isn't the same work, even with the same files.
+    run(at, &["commit", "-q", "--allow-empty", "-m", "x"]);
+    assert_eq!(now().moved_since(&before), None);
+    assert!(tree_now(tempfile::tempdir().unwrap().path()).is_none());
+}
+
+#[test]
+fn another_chat_in_the_same_checkout_is_beside_it() {
+    let (one, two) = (repo(), repo());
+    let inside = one.path().join("inside");
+    std::fs::create_dir(&inside).unwrap();
+    let (hub, registry, _config) = hub([one.path(), &inside, two.path(), two.path()]);
+    assert_eq!(hub.beside_chat("w", "a", now()), Some(true));
+    registry.finish_by_pty("pty-f", Some(0)).unwrap();
+    hub.0.lock().get_mut("w").unwrap().remove("f");
+    assert_eq!(hub.beside_chat("w", "d", now() + 60_000), Some(false));
+    // It was there while the task ran.
+    assert_eq!(hub.beside_chat("w", "d", 0), Some(true));
+    assert_eq!(hub.beside_chat("w", "gone", 0), None);
 }

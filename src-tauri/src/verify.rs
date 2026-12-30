@@ -1696,6 +1696,11 @@ pub fn kill_active_steps() -> usize {
     STEP_GROUPS.shutdown()
 }
 
+/// Plyloft is quitting: a step that ended now was killed, whatever it says.
+pub(crate) fn quitting() -> bool {
+    STEP_GROUPS.is_shutting_down()
+}
+
 /// The registry [`kill_active_steps`] quits (SL-4's setup command runs in it).
 pub(crate) fn step_groups() -> &'static crate::worktrees::FetchRegistry {
     &STEP_GROUPS

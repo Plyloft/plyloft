@@ -341,9 +341,15 @@ fn a_message_plyloft_wrote_names_no_claude_chat() {
 
 #[test]
 fn the_messages_plyloft_wrote_are_the_ones_connect_copies() {
-    let app = concat!(include_str!("../../src/lib/connectTeam.ts"), include_str!("../../src/lib/connectWaking.ts"), include_str!("../../src/components/connect/Panel.tsx"));
+    let app = concat!(include_str!("../../src/lib/connectTeam.ts"), include_str!("../../src/lib/connectWaking.ts"), include_str!("../../src/lib/teamRunWords.ts"), include_str!("../../src/components/connect/Panel.tsx"));
     for (opens, ends) in crate::session_titles::PLYLOFT_MESSAGES {
         assert!(app.contains(opens) && app.contains(ends), "{opens}");
+    }
+    // A run's messages are found by the same openings and endings.
+    let run = include_str!("../../src/lib/teamRunWords.ts");
+    for i in [0, 1, 3] {
+        let (opens, ends) = crate::session_titles::PLYLOFT_MESSAGES[i];
+        assert!(run.contains(opens) && run.contains(ends), "{opens}");
     }
 }
 

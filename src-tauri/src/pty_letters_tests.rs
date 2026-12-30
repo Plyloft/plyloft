@@ -85,7 +85,7 @@ impl Pretend {
     }
 
     fn types(&self, data: &[u8]) {
-        self.registry.queue_input("p1", data.to_vec(), crate::pty_io::InputKind::Typed, false, Box::new(|_| {})).unwrap();
+        self.registry.queue_input("p1", data.to_vec(), crate::pty_io::InputKind::Typed, false, None, Box::new(|_| {})).unwrap();
     }
 
     /// One try of the message, as the window makes it.

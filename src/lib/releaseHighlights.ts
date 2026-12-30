@@ -53,6 +53,28 @@ export const FIRST_HIGHLIGHTS = "1.167.0";
 /** Newest first. Every release from 1.167.0 on has one. */
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
   {
+    version: "1.191.0",
+    date: "2026-12-30",
+    title: "A team from one goal, and proposed cards that start in order",
+    points: [
+      {
+        text: "Start a team in Connect: write what you want done and press Start team. One chat plans the work, others do it, and by default the other AI reviews it. Plyloft opens them and passes the work along, within limits you see first.",
+      },
+      {
+        text: "With a copy each, a finished task is checked and reviewed before the chat that plans hears of it. What fails goes back to be fixed.",
+      },
+      {
+        text: "Cards that an orchestrator proposes can start by themselves, in order: tick them and press Create and start. Publishing them stays your press.",
+      },
+      {
+        text: "If Plyloft closes, a team or a line of cards waits for you, and one press goes on with what was left.",
+      },
+      {
+        text: "On Windows, a message Plyloft types into Codex is now sent as soon as Codex shows it. It could wait up to 30 seconds.",
+      },
+    ],
+  },
+  {
     version: "1.190.0",
     date: "2026-12-27",
     title: "Connect on Windows with Codex too, and sessions that stay yours",

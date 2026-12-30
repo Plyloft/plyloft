@@ -32,6 +32,20 @@ describe("what is left of the last time", () => {
     expect(screen.queryByRole("region")).toBeNull();
   });
 
+  it.each(["on", "paused"])("leaves out what a team has in hand: the team is %s", (state) => {
+    const run = { state, slots: [], after: [{ task: "ours", now: null }] } as unknown as ConnectState["run"];
+    show(room({ run, before: [task("ours", { needs: "chats" }), task("other")] }));
+    expect(screen.queryByText("Task ours")).toBeNull();
+    expect(screen.getByText("Task other")).toBeTruthy();
+  });
+
+  it("leaves out one that waits for a place of the team, and shows it when the team went on without that place", () => {
+    const run = { state: "on", slots: [{ slot: "w1" }], after: [] } as unknown as ConnectState["run"];
+    show(room({ run, before: [task("ours", { needs: "chats", slot: "w1" }), task("left", { needs: "chats", slot: null })] }));
+    expect(screen.queryByText("Task ours")).toBeNull();
+    expect(screen.getByText("Task left")).toBeTruthy();
+  });
+
   it("sends no setup message to a chat that has no tools", () => {
     const manual = { id: "d", pty: "p", account: null, cwd: "/x", provider: "Codex", ready: false, capable: false, paused: false };
     show(room({ nodes: [manual], before: [task("closed", { needs: "chats" })] }));
@@ -89,5 +103,15 @@ describe("a file that couldn't be read", () => {
     expect(screen.getByRole("status").textContent).toMatch(words);
     await user.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(act).toHaveBeenCalledExactlyOnceWith({ op: "dismissTrouble" });
+  });
+  it.each([
+    ["damaged", "r.unreadable-1", /couldn’t read the team of last time, so it can’t be resumed\. The file is kept as r\.unreadable-1/],
+    ["partly", "r.unreadable-1", /is missing here\. A copy of the whole file is kept as r\.unreadable-1/],
+    ["newer", null, /A newer Plyloft saved the team/],
+    ["unread", null, /couldn’t open the team/],
+  ] as const)("says it of a team too, %s", (why, file, words) => {
+    renderUi(<WorkTrouble state={room({ enabled: false, runTrouble: { why, file } })} act={vi.fn(async () => true)} busy={false} />);
+    expect(screen.getByRole("status").textContent).toMatch(words);
+    expect(screen.getAllByRole("button")).toHaveLength(1);
   });
 });

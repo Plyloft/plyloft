@@ -883,6 +883,17 @@ walks' reports, or to `--report <folder>`.
   and a script that runs Node isn't. The chats speak to Plyloft's real Connect
   server and play the two parts by rote (`pretend-connect.mjs`), from the
   person's own messages. Without Apple's Command Line Tools it is BROKEN.
+- **A team Plyloft starts.** `connect-run` presses *Start team* once: Plyloft
+  opens an orchestrator, two chats that do the work and a reviewer, all the
+  pretend CLI (`pretend-run.mjs`). They really commit in their copies, so the
+  project's checks really fail once, then the reviewer finds something, and
+  each is fixed. The team is stopped while a check runs, Plyloft quits, opens
+  again and Resume goes on. All four are Claude: Codex's own way of saying
+  which conversation it is in isn't pretended.
+- **Cards that start by themselves.** `cards-start` presses *Create and start*
+  on three proposed cards: order, two at a time, the first Finish and check
+  without a press, Stop, a restart and Resume. The review isn't in it, for the
+  reason below.
 - **Findings left at a quit.** `findings-send` and `findings-discard` start a
   card's pretend Builder, have it checked and quit; then the runner writes into
   the board file Plyloft saved a review that asks for changes and is still to
@@ -894,6 +905,18 @@ walks' reports, or to `--report <folder>`.
   Settings draws it. It passes on builds from before the 1.187.0 fix too: the
   key was lost only now and then, so the proof is the unit test
   (`followedText.test.tsx`), and this only watches the real page.
+- **What goes wrong in a team.** `run-held` (a chat asks to trust its folder),
+  `run-stop-writing`, `run-quit-half`, `run-reopen`, `run-silent` (about seven minutes),
+  `run-versions`, `run-reload` and `run-reload-working` (`app.reload`, dev-only,
+  loads the page again), `run-clear`, `run-slow`, `run-off-in-check` and
+  `cards-stop-at-start`. They steer one pretend chat at a time, by files named
+  after its process (`pretend-cli.mjs` lists them). Plyloft writes a message and
+  its Enter at once, so no scenario stops it between the two.
+- **Controls by their marks.** The team's controls and states carry `data-run`
+  attributes; the controls tree shows them, and the scenarios look for them
+  before the words.
+- **Pictures.** With `PLY_REHEARSAL_SHOTS=<folder>` and the test helper serving,
+  the scenarios keep pictures of the window, named by the time.
 - **The smallest window.** `narrow-window` sizes the window to the app's own
   minimum (`app.resize`, dev-only) and asks of each control that it is whole,
   inside the window and not covered (`ui.locate`).
@@ -928,10 +951,15 @@ walks' reports, or to `--report <folder>`.
   draws; real mouse and keys; the sheet before quitting (the bridge quits
   without it); the Reviewer, pull requests, the real GitHub and sign-in; whether
   a real AI follows Connect's messages.
-- **Windows.** The scenarios and the pretend CLI are plain Node, but the runner
-  stops there with a message. Missing: `.cmd` wrappers for the two CLIs, a way
-  to stop a process as `SIGSTOP` does, the bridge's TCP port, and starting,
-  listing and ending the app without `open`, `ps` and signals.
+- **Windows.** `run.mjs` also runs inside the VM, started there with
+  `PLY_REHEARSAL_ROOT` (a folder of its own) and `PLY_PRETEND_TILE` (one
+  program that is Claude or Codex by its name, made on the Mac by
+  `windows-tiles.sh`: Connect wants the checked program itself to start the
+  tool server). What differs is in `windows.mjs`. The app asks Windows where
+  its profile is, so a run puts the walks' test profile aside and gives it back
+  at the end, also after a crash. Not there yet: the scenarios that stop a
+  program with `SIGSTOP`, a GitHub board, pictures, and the trace of what
+  Plyloft wrote (there "0 bytes" rests on the pretend CLI's own log).
 
 Its own logic is tested in the gate (`lib.test.mjs`, `team.test.mjs`); the
 rehearsal isn't, as it

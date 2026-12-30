@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import * as windows from "./windows.mjs";
 import { bornSince, familyOf, removeAbandoned, runningTests, takeLock, until } from "./app.mjs";
 import { CheckFailed } from "./bridge.mjs";
 import * as lib from "./lib.mjs";
@@ -276,4 +277,40 @@ test("the throwaway project: checks wait for the gate, one card or all", (t) => 
   assert.match(execFileSync("/bin/sh", [script], { cwd: copy, encoding: "utf8" }), /passed/);
   assert.equal(existsSync(join(dir, "checks-pass-copy")), false);
   assert.deepEqual(board(["A", "B"], 1).cards.map((c) => c.title), ["A", "B"]);
+});
+
+// 2026-12-30: Windows keeps a dead parent's number on a process and gives the
+// number to a new one. The desktop read as a pretend chat's child was ended.
+test("on Windows only a process proven to come from the app is its own", () => {
+  const row = (pid, ppid, start, program, args = program) => ({ pid, ppid, start: String(start), program, args });
+  const app = row(3524, 6444, 500, "C:\\build\\debug\\atelier.exe");
+  const chat = row(804, 3524, 600, "C:\\run\\bin\\claude.exe");
+  const rows = [
+    app, chat,
+    row(805, 804, 610, "C:\\Git\\bash.exe"),
+    // Their parent, long gone, had the number the chat has now.
+    row(912, 804, "", "C:\\Windows\\System32\\winlogon.exe"),
+    row(1836, 804, 100, "C:\\Windows\\System32\\svchost.exe"),
+    row(9756, 1836, 110, "C:\\Windows\\System32\\sihost.exe"),
+    row(9208, 9756, 111, "C:\\Windows\\explorer.exe"),
+    row(913, 912, 700, "C:\\Windows\\System32\\dwm.exe"),
+    row(806, 804, 600, "C:\\Git\\git.exe"),
+  ];
+  const { ours, doubtful } = windows.familyFrom(new Map([[3524, "500"]]), rows);
+  assert.deepEqual([...ours], [[3524, "500"], [804, "600"], [805, "610"]]);
+  assert.deepEqual(doubtful.map((r) => r.pid), [912, 806], "no start time, or the same tick: named, never ended");
+  // The app's number given to another program: nothing of that one is ours.
+  assert.deepEqual([...windows.familyFrom(new Map([[3524, "400"]]), rows).ours], [[3524, "400"]]);
+});
+
+test("nothing of the Windows desktop is ever ended, whatever it seems to come from", () => {
+  const row = (pid, start, program) => ({ pid, ppid: 1, start: String(start), program, args: program });
+  const rows = [
+    row(1, 10, "C:\\Windows\\explorer.exe"), row(2, 10, "C:\\WINDOWS\\system32\\sihost.exe"), row(3, 10, "C:\\Windows\\System32\\svchost.exe"),
+    row(4, 10, "C:\\Windows\\SystemApps\\x\\SearchHost.exe"), row(5, 10, "C:\\Program Files\\WindowsApps\\x\\WidgetBoard.exe"), row(6, 10, ""),
+    row(7, 10, "C:\\run\\bin\\claude.exe"), row(8, 10, "C:\\Windows\\System32\\conhost.exe"), row(9, 11, "C:\\run\\bin\\claude.exe"),
+    row(10, 10, "C:\\Program Files\\Parallels\\Parallels Tools\\prl_tools.exe"),
+  ];
+  const seen = rows.map(({ pid }) => ({ pid, start: "10" }));
+  assert.deepEqual(windows.mayEnd(seen, rows), [7, 8], "9 is another process with the old number");
 });

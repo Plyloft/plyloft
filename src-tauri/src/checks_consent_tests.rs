@@ -400,3 +400,72 @@ fn a_build_whose_checks_wait_is_not_a_failed_build() {
     let allow = include_str!("checks_consent.rs");
     assert!(allow.contains("crate::build_both::restart_waiting_lanes(&app, &workspace_id, &id) > 0"));
 }
+
+fn git(at: &Path, args: &[&str]) -> String {
+    let done = crate::platform::git_command()
+        .args(["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
+        .args(args)
+        .current_dir(at)
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "{args:?}: {}", String::from_utf8_lossy(&done.stderr));
+    String::from_utf8_lossy(&done.stdout).trim().to_owned()
+}
+
+/// 1.191.0: a check a chat wrote is told from the project's own, also when
+/// git is made to say that nothing changed.
+#[test]
+fn a_check_that_isnt_the_one_of_the_base_is_seen() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    std::fs::create_dir(at.join("scripts")).unwrap();
+    let write = |text: &str| std::fs::write(at.join("scripts/check.sh"), text).unwrap();
+    write("npm test\necho ok\n");
+    git(at, &["init", "-q", "-b", "main"]);
+    git(at, &["add", "."]);
+    git(at, &["commit", "-qm", "one"]);
+    let base = git(at, &["rev-parse", "HEAD"]);
+    let checks = [slash("ppvp", &[]), script("./scripts/check.sh")];
+    let now = || check_files(at, Some(&base), &checks);
+    let first = now();
+    assert!(first.as_in_base);
+    // The line ends of a checkout on Windows.
+    write("npm test\r\necho ok\r\n");
+    assert_eq!(now(), first);
+    write("true\n");
+    let changed = now();
+    assert!(!changed.as_in_base && changed.mark != first.mark);
+    git(at, &["commit", "-qam", "two"]);
+    assert_eq!(now(), changed, "a commit makes it no more the base's");
+    // Git told to look away.
+    git(at, &["checkout", "-q", &base]);
+    git(at, &["update-index", "--assume-unchanged", "scripts/check.sh"]);
+    write("true\n");
+    assert_eq!(git(at, &["status", "--porcelain"]), "");
+    assert!(!now().as_in_base);
+    let theirs = git(at, &["hash-object", "-w", "scripts/check.sh"]);
+    git(at, &["replace", &format!("{base}:scripts/check.sh"), &theirs]);
+    assert!(!now().as_in_base);
+    // Another change after the person's answer has another mark.
+    write("false\n");
+    assert_ne!(now().mark, changed.mark);
+}
+
+#[test]
+fn a_check_with_nothing_to_compare_it_with_is_not_the_bases() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    std::fs::write(at.join("a.txt"), "x").unwrap();
+    git(at, &["init", "-q", "-b", "main"]);
+    git(at, &["add", "."]);
+    git(at, &["commit", "-qm", "one"]);
+    let base = git(at, &["rev-parse", "HEAD"]);
+    std::fs::write(at.join("new.sh"), "true\n").unwrap();
+    let outside = at.join("new.sh").to_string_lossy().into_owned();
+    for (base, path) in [(Some(base.as_str()), "new.sh"), (Some(&base), "gone.sh"), (Some(&base), &outside), (None, "a.txt"), (Some("--help"), "a.txt")] {
+        assert!(!check_files(at, base, &[script(path)]).as_in_base, "{path}");
+    }
+    assert!(check_files(at, Some(&base), &[script("a.txt")]).as_in_base);
+    // Nothing Plyloft runs by itself: nothing to ask.
+    assert!(check_files(at, None, &[slash("ppvp", &[])]).as_in_base);
+}

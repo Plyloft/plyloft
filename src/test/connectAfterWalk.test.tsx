@@ -6,7 +6,9 @@ import type { GraphNode } from "../components/connect/Graph";
 import { ProposalSheet } from "../components/connect/Proposal";
 import { TeamRestore } from "../components/connect/Restore";
 import { TileGrid } from "../components/TileGrid";
-import type { ConnectAction, ConnectState, KeptTask, Peer, Proposal, StateBeat, TeamOffer } from "../lib/connectIpc";
+import type { ConnectAction, ConnectState, KeptTask, Peer, Proposal, StateBeat, TeamOffer, TeamRun } from "../lib/connectIpc";
+import { STILL } from "../lib/connectStill";
+import { TICK } from "../lib/connectTick";
 import type { ShellEnvInfo } from "../ipc";
 import { resetCopiesListenerForTests } from "../store/copiesStore";
 import { useAreas } from "../store/areaStore";
@@ -45,6 +47,7 @@ const rule = (file: string, selector: string) =>
   [...css(file).matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].trim() === selector).map((m) => m[2]).join("\n");
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   useReopen.setState({ byWorkspace: {} });
   useTiles.setState({ byWorkspace: {} });
@@ -138,7 +141,7 @@ describe("in Terminals", () => {
     const r = renderUi(<TileGrid env={env} workspace={ws} />, { fixtures: {
       terminal_conversations: [], ai_accounts_list: [], tile_screen_block: null,
       connect_control: ({ action, version }: { action: ConnectAction | StateBeat; version: number | null }) => {
-        if (action.op === "view") return version === state.version ? null : state;
+        if (action.op === "view") return version === state.version ? null : { ...state };
         sent.push(action);
         if (never.includes(action.op)) return new Promise(() => {});
         return action.op === "states" ? null : state;
@@ -156,6 +159,40 @@ describe("in Terminals", () => {
     expect(r.sent.find((a) => a.op === "states")).toEqual({ op: "states", states: { d: "unknown" } });
   });
 
+  it("reads the team and tells the chats' states at the backend's tick, while the page's own timers stand still", async () => {
+    const r = mount(room({ nodes: [peer("a", "Claude", { orchestrator: true }), peer("d", "Codex")] }));
+    await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
+    await r.pass();
+    const ops = () => r.tauri.callsOf("connect_control").map((c) => (c.args.action as { op: string }).op);
+    const count = (op: string) => ops().filter((x) => x === op).length;
+    const settle = () => act(async () => void (await new Promise((done) => setTimeout(done, 20))));
+    const later = Date.now() + 60_000;
+    vi.spyOn(Date, "now").mockImplementation(() => later);
+    await settle();
+    const before = [count("view"), count("states")];
+    await settle();
+    expect([count("view"), count("states")]).toEqual(before);
+    act(() => r.tauri.emit(TICK, null));
+    await settle();
+    expect([count("view"), count("states")]).toEqual(before.map((n) => n + 1));
+  });
+
+  it("says by itself that a chat of the team hasn't moved for some minutes", async () => {
+    const slot = (id: string, part: string) => ({ slot: id, provider: id === "a" ? "Claude" : "Codex", part, role: null, byLead: false, copyId: null, place: "project", state: "on", why: null, pty: "pty-" + id, chat: id });
+    const run = { id: "run-1", state: "on", why: null, goal: "Do it", startedAt: 1, until: null, limits: { extra: 0, wakes: 20, hours: 4, rounds: 2 }, used: { extra: 0, wakes: 0, ms: 0 },
+      place: "project", checks: false, trials: {}, slots: [slot("a", "lead"), slot("d", "worker")], todo: [], after: [], ready: false, look: [], finishing: [], spent: false } as unknown as TeamRun;
+    const open = { id: "t1", kind: "task", from: "a", to: ["d"], text: "Do it", status: "accepted", created: 1, received: ["d"], origin: "agent" } as unknown as ConnectState["items"][number];
+    const there = room({ nodes: [peer("a", "Claude", { orchestrator: true }), peer("d", "Codex")], items: [open], run });
+    const r = mount(there);
+    await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
+    await r.pass();
+    expect(screen.queryByText(STILL)).toBeNull();
+    // The backend's own state brings it, with nothing else changed here.
+    Object.assign(there, { version: 2, run: { ...run, still: [{ slot: "d", what: "open" }] } });
+    await r.pass();
+    expect(screen.getAllByText(STILL).length).toBeGreaterThan(0);
+  });
+
   it.each([["on", null, true], ["over", "used", false]] as const)("says that pausing ends the permission to wake: %s", async (_, stopped, said) => {
     const r = mount(room({ nodes: [peer("a", "Claude", { orchestrator: true })], waking: { a: { left: 1, of: 3, until: Date.now() + 1e6, stopped } } }));
     await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
@@ -167,17 +204,18 @@ describe("in Terminals", () => {
   it("takes the permission to wake back while another action runs", async () => {
     const waking = { a: { left: 1, of: 3, until: Date.now() + 1e6, stopped: null } };
     const edges = [{ id: "e", from: "a", to: "d", both: true, paused: false, topic: "Work", tasksTo: "d", delegate: null }];
-    const r = mount(room({ nodes: [peer("a", "Claude", { orchestrator: true }), peer("d", "Codex")], edges, waking }), ["pause"]);
+    const r = mount(room({ nodes: [peer("a", "Claude", { orchestrator: true }), peer("d", "Codex")], edges, waking }), ["enable"]);
     await r.user.click(screen.getByTitle("Coordinate terminal sessions in this workspace"));
     await r.pass();
     await r.user.click(screen.getByRole("button", { name: /^Team/ }));
-    await r.user.click(screen.getByRole("button", { name: "Pause all" }));
-    await r.user.click(screen.getByRole("button", { name: "Confirm pause" }));
-    expect(r.sent[r.sent.length - 1].op).toBe("pause");
+    await r.user.click(screen.getByRole("button", { name: "Turn off" }));
+    await r.user.click(screen.getByRole("button", { name: "Clear and turn off" }));
+    expect(r.sent[r.sent.length - 1].op).toBe("enable");
     await r.user.click(screen.getByRole("button", { name: /^Stop waking/ }));
     expect(r.sent[r.sent.length - 1]).toEqual({ op: "stopWaking", id: "a" });
-    // The first one still runs, and still holds the rest.
-    expect(screen.getByRole("button", { name: "Pause all" })).toHaveProperty("disabled", true);
+    // The first one still runs and holds the rest, but never what takes something back.
+    expect(screen.getByRole("button", { name: "Pause all" })).toHaveProperty("disabled", false);
+    expect(screen.getByRole("button", { name: "Clear and turn off" })).toHaveProperty("disabled", true);
   });
 });
 

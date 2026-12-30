@@ -169,6 +169,25 @@ describe("after a relaunch", () => {
     expect(cleared()[1]).toEqual({ workspaceId: ws.id, rows: ["r1"] });
   });
 
+  it("doesn't offer a team's chats twice: Resume team first, and these again after Not now", async () => {
+    const slot = (id: string, provider: string) => ({ slot: id, provider, part: id === "lead" ? "lead" : "worker", role: null, byLead: false, copyId: null, place: "copies", state: "toOpen", why: null, pty: null, chat: null });
+    const run = { id: "run-1", state: "paused", why: "person", goal: "Add a search box", startedAt: 1, until: null, limits: { extra: 0, wakes: 20, hours: 4, rounds: 2 }, used: { extra: 0, wakes: 3, ms: 0 },
+      place: "copies", checks: true, trials: {}, slots: [slot("lead", "Claude"), slot("a", "Codex")], todo: [], after: [], ready: false, look: [], finishing: [], spent: false };
+    offer({ [ws.id]: OPEN_AT_QUIT });
+    const r = render({ connect_control: () => ({ enabled: false, paused: false, version: 1, nodes: [], edges: [], items: [], run }) });
+    r.tauri.allowUnhandled();
+    const team = await screen.findByRole("region", { name: "Your team from last time" });
+    expect(screen.queryByRole("region", { name: "Sessions open when Plyloft quit" })).toBeNull();
+    await r.user.click(within(team).getByRole("button", { name: "Not now" }));
+    expect(await screen.findByRole("region", { name: "Sessions open when Plyloft quit" })).toBeTruthy();
+    // One more than the team has isn't the team's: it is never hidden.
+    r.unmount();
+    offer({ [ws.id]: [...OPEN_AT_QUIT, { ...OPEN_AT_QUIT[0], id: "r3", cliSessionId: "c-3", title: "Mine" }] });
+    render({ connect_control: () => ({ enabled: false, paused: false, version: 1, nodes: [], edges: [], items: [], run }) }).tauri.allowUnhandled();
+    await screen.findByRole("region", { name: "Your team from last time" });
+    expect(screen.getByRole("region", { name: "Sessions open when Plyloft quit" })).toBeTruthy();
+  });
+
   it("one picked up by hand stays in the record until it runs, the others are put away", async () => {
     offer({ [ws.id]: OPEN_AT_QUIT }, Date.now() - 5);
     const r = render({ terminal_resume_check: { kind: "ready" }, terminal_reopen_dismiss: null });

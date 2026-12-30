@@ -37,7 +37,7 @@ impl Walk {
     /// What the window says of the chats.
     fn says(&self, state: ChatState) {
         let ids = ["a", "b", "d"].map(|id| (id.to_owned(), state));
-        self.0.command("w", Action::States { states: ids.into() }, None).unwrap();
+        self.0.command("w", Action::States { states: ids.into(), drafts: HashSet::new() }, None).unwrap();
     }
     fn call(&self, started: i64) {
         self.with(|r| r.typed_checked("d", Some(&Turn { started, user: true })));
@@ -55,6 +55,21 @@ impl Walk {
         });
         self.says(ChatState::YourTurn);
         self.0.wake_next("w").into_iter().find(|n| n.to == "d").unwrap().held
+    }
+}
+
+/// For the terminals' own tests: a team's Codex in `pty-d`, and whether it is
+/// known which conversation it is in.
+impl Hub {
+    pub(crate) fn codex_for_tests(&self) {
+        self.0.lock().insert("w".into(), fixture());
+    }
+    pub(crate) fn call_for_tests(&self) {
+        let started = now();
+        self.0.lock().get_mut("w").unwrap().typed_checked("d", Some(&Turn { started, user: true }));
+    }
+    pub(crate) fn known_for_tests(&self) -> bool {
+        !self.0.lock()["w"].unsettled("d")
     }
 }
 
@@ -200,7 +215,7 @@ fn the_turn_a_tab_began_proves_nothing_of_what_follows() {
         // In the last one the clock goes back before `/new`.
         let back = if turn > gap { 1_500 } else { 0 };
         let at = tab + gap;
-        w.0.sent("pty-d", Enter { at, before: if back > 0 { tab + 2_000 } else { 0 }, sends: 1, tabs: 0 });
+        w.0.sent("pty-d", Enter { at, before: if back > 0 { tab + 2_000 } else { 0 }, sends: 1, tabs: 0, answered: false });
         w.with(|r| *r.enters.get_mut("d").unwrap() = at);
         w.call(tab + turn);
         assert_eq!(w.held(), Some("changed"), "{gap} {turn}");
@@ -239,13 +254,13 @@ fn a_clock_set_back_during_a_turn_proves_nothing() {
     assert_eq!(w.held(), Some("changed"));
     let w = Walk::new();
     let at = now() - 10_000;
-    w.0.sent("pty-d", Enter { at, before: at + 6_000, sends: 1, tabs: 0 });
+    w.0.sent("pty-d", Enter { at, before: at + 6_000, sends: 1, tabs: 0, answered: false });
     w.with(|r| *r.enters.get_mut("d").unwrap() = at);
     w.call(at + 5_000);
     assert_eq!(w.held(), Some("changed"));
     // At a free prompt no turn runs, so nothing is dated by the old clock.
     let at = now() - 5_000;
-    w.0.sent("pty-d", Enter { at, before: now() + 60_000, sends: 1, tabs: 0 });
+    w.0.sent("pty-d", Enter { at, before: now() + 60_000, sends: 1, tabs: 0, answered: false });
     w.with(|r| *r.enters.get_mut("d").unwrap() = at);
     w.call(at + 7);
     assert_eq!(w.held(), None);
@@ -305,4 +320,35 @@ fn a_tab_ends_no_review() {
     assert!(open());
     w.types(0, b"\r");
     assert!(!open());
+}
+
+/// A permission answered with Enter in the turn that asked for it: the chat is
+/// still woken when that turn is over. Anything really sent there still counts.
+#[test]
+fn an_answered_permission_leaves_the_conversation_known() {
+    let answer = |w: &Walk, ago: i64| {
+        let at = now() - ago;
+        w.0.sent("pty-d", Enter { at, answered: true, ..Enter::new() });
+        w.with(|r| *r.enters.get_mut("d").unwrap() = at);
+    };
+    let (w, _) = Walk::at_work();
+    answer(&w, 12_000);
+    answer(&w, 10_000);
+    assert_eq!(w.held(), None);
+
+    let (w, first) = Walk::at_work();
+    answer(&w, 12_000);
+    w.enter(11_000); // `/new`, behind the turn
+    answer(&w, 10_000);
+    w.call(first + 7);
+    assert_eq!(w.held(), Some("changed"));
+
+    // Asked before its first call: the call of that turn still says where it is.
+    let w = Walk::new();
+    let first = w.enter(30_000);
+    answer(&w, 12_000);
+    assert_eq!(w.held(), Some("changed"));
+    w.call(first + 7);
+    w.with(|r| *r.enters.get_mut("d").unwrap() -= T);
+    assert_eq!(w.held(), None);
 }

@@ -67,7 +67,7 @@ pub(crate) struct Typed {
 
 /// One thing in what a terminal sends.
 #[derive(Debug, PartialEq, Eq)]
-enum Part {
+pub(crate) enum Part {
     Text(usize),
     /// Text with a line break in it, a line break that sends nothing, or text
     /// brought into the box by a key: Ctrl-U may leave some of it.
@@ -120,7 +120,7 @@ fn key(data: &[u8]) -> Option<Part> {
     }
 }
 
-fn parts(mut data: &[u8]) -> Vec<Part> {
+pub(crate) fn parts(mut data: &[u8]) -> Vec<Part> {
     const PASTE: &[u8] = b"\x1b[200~";
     const PASTED: &[u8] = b"\x1b[201~";
     let mut parts = Vec::new();

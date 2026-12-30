@@ -39,6 +39,7 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::path::Path;
 
 use crate::project_config::{ProjectConfig, ProjectConfigStore, VerifyKind};
 use crate::worktree_setup::{load_settings, save_settings};
@@ -317,6 +318,71 @@ pub fn release_checks_refusal(store: &ProjectConfigStore, workspace_id: &str, pi
     })
 }
 
+// ── The files behind the checks ─────────────────────────────────────────
+
+/// The check files as they are in a folder now, beside a commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckFiles {
+    /// Another one whenever what would run is another.
+    pub mark: String,
+    /// Each script is the one in that commit.
+    pub as_in_base: bool,
+}
+
+/// The OK above is for a script's path. In a team the checks run without a
+/// press, on work a chat did by itself, so a script that chat may have
+/// written has to be told from the project's own. The bytes on disk count,
+/// never git's word for them: that depends on settings a chat can change.
+/// What a script calls in turn isn't followed. Runs git: not under a lock.
+pub fn check_files(root: &Path, base: Option<&str>, pipeline: &[VerifyKind]) -> CheckFiles {
+    const MOST: u64 = 4 * 1024 * 1024;
+    // Git on Windows may write the same file with other line ends.
+    let digest = |bytes: &[u8]| -> Vec<u8> {
+        let text: Vec<u8> = bytes.iter().enumerate().filter(|(i, b)| **b != b'\r' || bytes.get(i + 1) != Some(&b'\n')).map(|(_, b)| *b).collect();
+        Sha256::digest(&text).to_vec()
+    };
+    let mut hasher = Sha256::new();
+    let mut as_in_base = true;
+    for step in pipeline {
+        let VerifyKind::Script { path } = step else { continue };
+        let path = path.trim();
+        let file = root.join(path);
+        let small = std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= MOST);
+        let now = small.then(|| std::fs::read(&file).ok()).flatten().map(|b| digest(&b));
+        let then = base.and_then(|base| in_commit(root, base, path, MOST as usize)).map(|b| digest(&b));
+        as_in_base &= now.is_some() && now == then;
+        hasher.update((path.len() as u64).to_be_bytes());
+        hasher.update(path.as_bytes());
+        hasher.update(now.unwrap_or_default());
+        hasher.update([0u8]);
+    }
+    let mark = hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+    CheckFiles { mark, as_in_base }
+}
+
+/// A file as a commit has it. None for one outside the repository.
+fn in_commit(root: &Path, commit: &str, path: &str, most: usize) -> Option<Vec<u8>> {
+    use std::path::Component;
+    let mut parts = Vec::new();
+    for part in Path::new(path).components() {
+        match part {
+            Component::CurDir => {}
+            Component::Normal(name) => parts.push(name.to_str()?),
+            _ => return None,
+        }
+    }
+    if parts.is_empty() || !commit.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut git = crate::platform::git_command();
+    git.args(["cat-file", "blob", &format!("{commit}:{}", parts.join("/"))])
+        .current_dir(root)
+        // No other object in its place, whatever the repository asks.
+        .env("GIT_NO_REPLACE_OBJECTS", "1");
+    let out = crate::worktrees::run_bounded_output_capped(&mut git, std::time::Duration::from_secs(5), most).ok()?;
+    out.status.success().then_some(out.stdout)
+}
+
 // ── What moves the record ───────────────────────────────────────────────
 
 /// A refresh is about to write the repository's values (`changed`, field
@@ -559,7 +625,7 @@ pub fn view(store: &ProjectConfigStore, workspace_id: &str) -> ConsentView {
     }
 }
 
-fn emit_changed<R: tauri::Runtime>(app: &tauri::AppHandle<R>, workspace_id: &str) {
+pub(crate) fn emit_changed<R: tauri::Runtime>(app: &tauri::AppHandle<R>, workspace_id: &str) {
     use tauri::Emitter;
     let _ = app.emit(CHANGED_EVENT, workspace_id);
 }

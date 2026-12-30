@@ -469,6 +469,9 @@ fn run_reader_loop(
         match reader.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => {
+                if let Some(input) = &input {
+                    input.printed_these(&buf[..n]);
+                }
                 stamp_activity(&activity);
                 if let Some(cap) = &capture {
                     cap.lock().extend_from_slice(&buf[..n]);
@@ -1818,7 +1821,7 @@ impl PtyRegistry {
         let done = Box::new(move |result| {
             let _ = tx.send(result);
         });
-        self.queue_input(id, data.to_vec(), InputKind::Own, automatic_rename, done)?;
+        self.queue_input(id, data.to_vec(), InputKind::Own, automatic_rename, None, done)?;
         rx.recv().unwrap_or_else(|_| Err(PTY_GONE.into()))
     }
 
@@ -1830,6 +1833,22 @@ impl PtyRegistry {
         data: Vec<u8>,
         kind: InputKind,
         automatic_rename: bool,
+        drawn: Option<u64>,
+        done: Done,
+    ) -> Result<(), String> {
+        self.queue_key(id, data, kind, automatic_rename, drawn, None, done)
+    }
+
+    /// [`Self::queue_input`], with what the window saw as a key was pressed.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn queue_key(
+        &self,
+        id: &str,
+        data: Vec<u8>,
+        kind: InputKind,
+        automatic_rename: bool,
+        drawn: Option<u64>,
+        seen: Option<crate::pty_answers::KeySeen>,
         done: Done,
     ) -> Result<(), String> {
         let (input, activity) = {
@@ -1841,12 +1860,15 @@ impl PtyRegistry {
             return Err("connect-rename-deferred".into());
         }
         let enter = crate::connect::Enter::of(&data);
-        input.push(data, kind, written_hook(id, activity), done).map_err(|e| match e.as_str() {
+        let (bytes, shown) = (data.clone(), input.shown());
+        input.push_at(data, kind, drawn, written_hook(id, activity), done).map_err(|e| match e.as_str() {
             PTY_BUSY if automatic_rename => "connect-rename-deferred".into(),
             _ => e,
         })?;
         // Only what was accepted is a submission.
-        if let Some(enter) = enter {
+        let answered = input.answered(&bytes, seen, shown, kind);
+        if let Some(mut enter) = enter {
+            enter.answered = answered;
             self.connect.sent(id, enter);
         }
         Ok(())
@@ -1854,21 +1876,30 @@ impl PtyRegistry {
 
     /// Connect's own sentence to a chat of a team. Called under Connect's
     /// lock, so it only queues, and Connect notes the Enter itself. Refused
-    /// like [`Self::write`] while anything typed there isn't drawn yet.
+    /// like [`Self::write`] while anything typed there isn't drawn yet, and
+    /// when the terminal printed more than the window had `drawn`.
     #[cfg(any(target_os = "macos", windows))]
-    pub(crate) fn queue_wake(&self, id: &str, data: Vec<u8>) -> Result<(), String> {
+    pub(crate) fn queue_wake(&self, id: &str, data: Vec<u8>, drawn: u64) -> Result<(), String> {
         let (input, activity) = {
             let guard = self.sessions.lock();
             let session = guard.get(id).ok_or(PTY_GONE)?;
             (session.writer.input(), session.activity.clone())
         };
-        input.push(data, InputKind::Own, written_hook(id, activity), Box::new(|_| {}))
+        let bytes = data.clone();
+        input.push_at(data, InputKind::Own, Some(drawn), written_hook(id, activity), Box::new(|_| {}))?;
+        input.answered(&bytes, None, drawn, InputKind::Own);
+        Ok(())
     }
 
     /// Terminals block P2: the PTY child's process id (a Claude tile's Claude,
     /// for its `/clear` follow-up).
     pub fn process_id(&self, id: &str) -> Option<u32> {
         self.sessions.lock().get(id).and_then(|s| s.process_id)
+    }
+
+    /// By terminal, how many bytes it printed: whether it goes on.
+    pub(crate) fn printed_so_far(&self) -> std::collections::HashMap<String, u64> {
+        self.sessions.lock().iter().map(|(id, s)| (id.clone(), s.writer.input().printed_so_far())).collect()
     }
 
     /// 1.187.0: each running session's id and its child's pid (`machine_load`).
@@ -3536,7 +3567,8 @@ impl PtySessions {
     /// Plyloft's own `data`, handed over whole or refused, as
     /// [`PtyRegistry::write`] — but not waited for: `Ok` says its writer has
     /// it with nothing before it, not that the program read it. For a caller
-    /// that holds a lock.
+    /// that holds a lock. Only for Claude: a write to a Codex terminal is
+    /// counted ([`PtyInput::answered`] and `connect.sent`).
     pub(crate) fn post(&self, id: &str, data: &[u8]) -> Result<(), String> {
         let (input, activity) = {
             let guard = self.0.lock();
@@ -5573,6 +5605,20 @@ mod tests {
         assert_eq!(streamed, input);
         assert_eq!(*capture.lock(), input);
         assert!(beacon.load(Ordering::Relaxed) > 0, "beacon should stamp on reads");
+    }
+
+    /// What a write of Plyloft's own is checked against is what the events say.
+    #[test]
+    fn the_reader_counts_what_the_events_carry() {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(STREAM_CHANNEL_SLOTS);
+        let writer: PtyWriter = (Box::new(std::io::sink()) as Box<dyn std::io::Write + Send>).into();
+        run_reader_loop(std::io::Cursor::new(vec![b'a'; 10_000]), tx, None, None, Some(writer.input()));
+        let mut end = 0;
+        run_emitter_loop(rx, with_offsets(|batch, offset| end = offset + batch.len() as u64));
+        assert_eq!(end, 10_000);
+        let push = |drawn| writer.input().push_at(b"x".to_vec(), InputKind::Own, Some(drawn), Box::new(|_| {}), Box::new(|_| {}));
+        assert_eq!(push(end - 1), Err(crate::pty_io::PTY_MOVED.into()));
+        assert_eq!(push(end), Ok(()));
     }
 
     #[test]

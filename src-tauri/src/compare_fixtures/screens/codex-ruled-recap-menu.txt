@@ -1,0 +1,51 @@
+# plyloft compare screen v1
+# vendor: codex
+# cli: Codex 0.180.0
+# platform: macos
+# source: real capture, Mac walk 2026-12-29, a Codex started while the window was closed (116x43): it never learned the terminal's colours and draws its box between two rules; its yearly recap menu open above the box
+# verdict: asking
+# cells: plain
+# ----
+ 
+  >_ OpenAI Codex (v0.180.0)
+     ~/plyloft-walk-connect/.plyloft-worktrees/copy-640f8994
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+  Local  ⌃x b cycle
+ 
+  Your 2026 Codex Recap
+ 
+› Watch now                                                                                                         
+  Don’t ask again for 2026
+ 
+  ↑↓ choose · enter select · esc dismiss · type to continue                                                         
+ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT-6.3 Astra low · ~/plyloft-walk-connect/.plyloft-worktrees/copy-640f8994
+  ← for agents · ? for shortcuts

@@ -2,6 +2,8 @@ import { useState, type ReactNode } from "react";
 import { boardChecksLabel } from "../../lib/boardList";
 import type { ConnectState, Item } from "../../lib/connectIpc";
 import { linkPaused } from "../../lib/connectIpc";
+import { afterOf } from "../../lib/connectRunView";
+import { afterWords } from "../../lib/teamRunWords";
 import { between } from "../../lib/connectTeam";
 import { placeOfCwd } from "../../lib/compareView";
 import { pushErrorToast } from "../../lib/errorToast";
@@ -72,6 +74,11 @@ export function NextStep({ ws, state, item, review }: {
   const [start, setStart] = useState<ReviewStart | null>(null);
   const cards = useKanban((s) => (ws ? s.byWorkspace[ws]?.cards : undefined));
   const worker = state.nodes.find((p) => p.id === item.to[0]);
+  const after = afterOf(state.run, item.id);
+  if (state.run && after) {
+    const words = afterWords(after, state.run.limits.rounds);
+    return words ? <p className="ux-connect-panel-hint">Plyloft, for your team · {words}</p> : null;
+  }
   if (!worker) return null;
   const card = cardOf(cards ?? [], worker.cwd);
   const ready = reviewOf(state, item);
@@ -84,7 +91,7 @@ export function NextStep({ ws, state, item, review }: {
       {!ready && <p className="ux-connect-panel-hint">{state.edges.some((e) => e.requirements?.length && (e.from === worker.id || e.to === worker.id))
         ? "Its link needs GitHub checks first. The chat has to ask for the review itself, with its full commit." : "A review needs a two-way link that isn’t paused."}</p>}
       {start && !start.revision && <p className="ux-connect-panel-hint">{noCommit(item.facts?.uncommitted)}</p>}
-      {!card && <p className="ux-connect-panel-hint">Plyloft runs checks only for a card. This chat isn’t in a card’s copy, so ask it to run them.</p>}
+      {!card && <p className="ux-connect-panel-hint">Plyloft runs checks only for a card or a team you started. This chat isn’t in a card’s copy, so ask it to run them.</p>}
       {start && review(start, () => setStart(null))}
     </div>
   );

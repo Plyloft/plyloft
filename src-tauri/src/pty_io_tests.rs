@@ -254,3 +254,19 @@ fn of_the_sizes_asked_for_the_last_is_set() {
     assert!(set.lock().len() <= 2, "{:?}", set.lock());
     assert_eq!(master.read(|pty| pty.get_size()).unwrap().cols, 100);
 }
+
+/// A menu printed after the window's look would take the Enter.
+#[test]
+fn nothing_goes_to_a_screen_the_window_has_not_drawn() {
+    let rig = rig();
+    let input = rig.writer.input();
+    let push = |drawn| input.push_at(b"abcd".to_vec(), InputKind::Own, drawn, Box::new(|_| {}), Box::new(|_| {}));
+    input.printed(10);
+    assert_eq!(push(Some(10)), Ok(()));
+    assert_eq!(rig.taken(4), b"abcd");
+    std::thread::sleep(Duration::from_millis(50));
+    input.printed(3);
+    assert_eq!(push(Some(10)), Err(PTY_MOVED.into()), "3 bytes later");
+    assert_eq!(push(Some(14)), Err(PTY_MOVED.into()), "never of this terminal");
+    assert_eq!(push(Some(13)), Ok(()));
+}

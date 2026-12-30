@@ -1,11 +1,13 @@
 // "Plyloft Test" as the rehearsal runs it: one at a time, a clean environment,
 // a home of its own, and nothing left running at the end.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { Bridge } from "./bridge.mjs";
 import { foreignAgents, launchEnv, parseLog, realCliProblems } from "./lib.mjs";
+import * as windows from "./windows.mjs";
+import { WINDOWS } from "./windows.mjs";
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -27,7 +29,7 @@ const ps = (args) => {
     throw error;
   }
 };
-const startOf = (pid) => ps(["-o", "lstart=", "-p", String(pid)]).trim();
+const startOf = (pid) => WINDOWS ? windows.startOf(pid) : ps(["-o", "lstart=", "-p", String(pid)]).trim();
 const signal = (pid, name) => {
   try {
     process.kill(pid, name);
@@ -35,13 +37,18 @@ const signal = (pid, name) => {
     // Gone meanwhile.
   }
 };
+/** The program and its arguments. */
+const commandOf = (pid) => WINDOWS ? windows.argsOf(pid) : ps(["-ww", "-o", "args=", "-p", String(pid)]).trim();
 export const alive = (pid) => {
+  if (WINDOWS) return windows.alive(pid);
   const state = ps(["-o", "stat=", "-p", String(pid)]).trim();
   return state !== "" && !state.startsWith("Z");
 };
 
 /** The pids of any Plyloft Test, the Member copy included. */
-export function runningTests(listing = ps(["-axo", "pid=,comm="])) {
+export function runningTests(listing = null) {
+  if (WINDOWS && listing === null) return windows.runningTests();
+  listing ??= ps(["-axo", "pid=,comm="]);
   return listing
     .split("\n")
     .filter((l) => /Plyloft Test( Member)?\.app\/Contents\/MacOS\/(atelier|Plyloft)/.test(l))
@@ -118,6 +125,7 @@ export function familyOf(pid, listing = ps(["-axo", "pid=,ppid="])) {
 
 /** Why the rehearsal can't start with this app, or null. */
 export function appProblem(app) {
+  if (WINDOWS) return app && windows.isTestApp(app) && existsSync(app) ? null : `no Plyloft Test at ${app}: pass --app …\\debug\\atelier.exe`;
   if (!app) return "no Plyloft Test named: pass --app, or build one with scripts/app-tester/build-app.sh";
   const plist = join(app, "Contents", "Info.plist");
   if (!existsSync(plist)) return `no app at ${app}`;
@@ -134,7 +142,9 @@ export class App {
     this.asked = null; // When `open` was asked for an app not known by pid yet.
     this.stopping = false;
     this.foreign = null;
+    this.names = new Map();
     this.seen = new Map(); // Every process this app started: pid → start time.
+    this.doubtful = new Map(); // Windows: pid → one that may be, and may not.
   }
 
   call(method, params, timeoutMs) {
@@ -167,7 +177,12 @@ export class App {
     const args = ["-n", this.app];
     for (const [name, value] of Object.entries(env)) args.push("--env", `${name}=${value}`);
     this.began = this.asked = Date.now();
-    execFileSync("/usr/bin/open", args, { env: { PATH: "/usr/bin:/bin", HOME: homedir() } });
+    if (WINDOWS) {
+      const started = spawn(this.app, [], { env, cwd: dirname(this.app), detached: true, stdio: "ignore" });
+      started.on("error", () => {}); // Said by the wait below.
+      started.unref();
+      this.born = started.pid ?? null;
+    } else execFileSync("/usr/bin/open", args, { env: { PATH: "/usr/bin:/bin", HOME: homedir() } });
     const info = await until("Plyloft Test to start", 90, async () => {
       if (this.stopping) throw new Error("stopped");
       if (!existsSync(this.paths.token) || !existsSync(this.paths.socket)) return null;
@@ -249,10 +264,29 @@ export class App {
     }
   }
 
+  /** Windows: by the list of processes itself, and only what is proven. */
+  noteFamily(rows = windows.processes()) {
+    const { ours, doubtful } = windows.familyFrom(this.seen, rows);
+    this.seen = ours;
+    for (const row of rows) if (ours.get(row.pid) === row.start) this.names.set(row.pid, row.args.slice(0, 160));
+    for (const row of doubtful) this.doubtful.set(row.pid, row);
+  }
+
+  /** Windows: still there, and not proven to come from the app. */
+  unproven() {
+    return [...this.doubtful.values()].filter((d) => this.seen.get(d.pid) !== d.start && alive(d.pid) && startOf(d.pid) === d.start);
+  }
+
   /** Remembers what runs under the app, and stops at a real CLI. */
   async noteProcesses() {
-    const { processes } = await this.call("app.state", { kind: "processes" });
-    for (const p of processes) if (!this.seen.has(p.pid)) this.seen.set(p.pid, startOf(p.pid));
+    let { processes } = await this.call("app.state", { kind: "processes" });
+    // Windows names the program only. One that ended meanwhile says nothing.
+    if (WINDOWS) processes = processes.map((p) => (p.agent ? { ...p, args: windows.argsOf(p.pid) } : p)).filter((p) => !p.agent || p.args || alive(p.pid));
+    if (WINDOWS) {
+      await windows.readAgain(3000);
+      this.noteFamily(windows.lastList());
+    } else for (const p of processes) if (!this.seen.has(p.pid)) this.seen.set(p.pid, startOf(p.pid));
+    for (const p of processes) this.names.set(p.pid, String(p.args ?? p.command ?? p.name ?? "").slice(0, 160));
     const foreign = foreignAgents(processes, this.paths.bin);
     if (foreign.length) {
       this.foreign = `a CLI that isn't the pretend one is running: ${foreign.map((p) => p.args ?? p.command).join("; ")}`;
@@ -266,6 +300,7 @@ export class App {
     if (!this.pid) return 0;
     clearInterval(this.watching);
     await this.noteProcesses().catch(() => {}); // `foreign` says what matters.
+    if (WINDOWS) this.noteFamily(windows.processes({ fresh: true }));
     const began = Date.now();
     try {
       await this.call("app.quit", {}, 5000);
@@ -284,24 +319,32 @@ export class App {
   leftovers() {
     const pids = new Map(this.seen);
     for (const e of existsSync(this.paths.log) ? this.log() : []) if (e.event === "started" && !pids.has(e.pid)) pids.set(e.pid, null);
+    const near = [this.paths.base, dirname(this.app)].map((d) => `${d}${sep}`.toLowerCase());
+    const unproven = this.unproven().filter((d) => near.some((d2) => d.program.toLowerCase().startsWith(d2)));
     return [...pids]
-      .filter(([pid, start]) => alive(pid) && (start ? startOf(pid) === start : ps(["-ww", "-o", "args=", "-p", String(pid)]).includes(this.paths.bin)))
-      .map(([pid]) => ({ pid, command: ps(["-ww", "-o", "args=", "-p", String(pid)]).trim().slice(0, 160) }));
+      .filter(([pid, start]) => alive(pid) && (start ? startOf(pid) === start : commandOf(pid).includes(this.paths.bin)))
+      .map(([pid]) => ({ pid, command: commandOf(pid).slice(0, 160) || `${this.names.get(pid) ?? ""} (ending)`, start: pids.get(pid) || (WINDOWS ? startOf(pid) : null) }))
+      .concat(unproven.map((d) => ({ pid: d.pid, command: `${d.args.slice(0, 160)} (not proven to be the app's: left alone)`, start: null })));
   }
 
   /** The app `open` was asked for and that never answered: found by its own
    *  program and start time, and ended with what it had started. */
   async endUnanswered(seconds = 10) {
     const { asked } = this;
-    const pid = await until("the app that was starting", seconds, () => bornSince(this.app, asked)).catch(() => null);
+    const pid = await until("the app that was starting", seconds, () => WINDOWS ? this.born : bornSince(this.app, asked)).catch(() => null);
     this.asked = null;
     if (!pid) return;
-    for (const p of familyOf(pid)) this.seen.set(p, startOf(p));
+    if (WINDOWS) {
+      const it = windows.processes({ fresh: true }).find((p) => p.pid === pid);
+      if (!it?.start || !windows.isTestApp(it.program)) return;
+      this.seen.set(pid, it.start);
+      this.noteFamily();
+    } else for (const p of familyOf(pid)) this.seen.set(p, startOf(p));
     // Its normal way out, if it gets as far as answering.
     this.pid = pid;
     await until("it to answer", 10, () => !alive(pid) || (existsSync(this.paths.token) && existsSync(this.paths.socket) && this.call("app.info", {}, 2000).then(() => true, () => false)), 200).catch(() => {});
     if (alive(pid)) await this.quit().catch(() => {});
-    for (const [p, start] of this.seen) if (alive(p) && startOf(p) === start) signal(p, "SIGTERM");
+    this.endThose([...this.seen].map(([p, start]) => ({ pid: p, start })), "SIGTERM");
     await until("it to end", 5, () => !alive(pid)).catch(() => {});
     this.pid = alive(pid) ? pid : null;
   }
@@ -312,6 +355,12 @@ export class App {
     this.stopping = true;
     this.ended ??= this.endNow();
     return this.ended;
+  }
+
+  /** Only what is still the process it was, and none of the system's. */
+  endThose(those, name) {
+    const may = WINDOWS ? windows.mayEnd(those, windows.processes({ fresh: true })) : those.filter(({ pid, start }) => alive(pid) && (!start || startOf(pid) === start)).map(({ pid }) => pid);
+    for (const pid of may) signal(pid, name);
   }
 
   async endNow() {
@@ -326,8 +375,9 @@ export class App {
         // Below.
       }
     }
-    await until("the last processes to end", 5, () => (left = this.leftovers()).length === 0).catch(() => {});
-    for (const { pid } of left) signal(pid, "SIGKILL");
+    // Windows' own web view ends a few seconds after the app it was for.
+    await until("the last processes to end", WINDOWS ? 20 : 5, () => (left = this.leftovers()).length === 0).catch(() => {});
+    this.endThose(left, "SIGKILL");
     return left;
   }
 }

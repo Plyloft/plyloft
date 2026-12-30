@@ -27,6 +27,7 @@ function isEnded(status: TileStatus): boolean {
   return status === "done" || status === "crashed" || status === "error" || status === "killed";
 }
 import { outputRestartsSilence } from "../lib/attention";
+import { newPtyId } from "../lib/earlyPtyEvents";
 import { noteTileInput } from "../lib/tileScreen";
 import type { TryOf } from "../lib/tryTile";
 import type { StartFailure } from "../lib/startFailure";
@@ -194,6 +195,17 @@ export interface Tile {
    *  (`terminal_tile_title`); absent until either. A string is what its
    *  spawn asks for. In memory only, never persisted. */
   account?: string | null;
+  /** 1.191.0 Connect: the id its terminal is to have, said to the backend
+   *  before the start. Only for its first start (`ptyIdFor`). In memory. */
+  wantedPty?: string;
+}
+
+/** The id for the terminal a tile starts now: the one asked for, once. */
+export function ptyIdFor(tileId: string | undefined): string {
+  const tile = tileId
+    ? Object.values(useTiles.getState().byWorkspace).flatMap((w) => w.tiles).find((t) => t.id === tileId)
+    : undefined;
+  return tile?.wantedPty && !tile.ptyId ? tile.wantedPty : newPtyId();
 }
 
 /** Append newly opened sessions, ignoring any positions whose tiles have gone. */
@@ -229,6 +241,11 @@ export interface CliTileOpts {
   /** 1.179.0 (C2): Claude only — the account to run on (the new-session
    *  menu's choice, or the one a resumed conversation is kept on). */
   account?: string | null;
+  /** 1.191.0: the id of its terminal, named before it starts. */
+  pty?: string;
+  /** 1.191.0: its plain name ("claude 2") when nothing here has it: a chat of
+   *  a team keeps the same one when it is opened again. */
+  plain?: string;
 }
 
 const isCliKind = (kind: TileKind) => kind === "claude" || kind === "codex";
@@ -286,6 +303,9 @@ export interface RestartOpts {
 export function resumeArgs(kind: "claude" | "codex", id: string, cwd: string): string[] {
   return kind === "claude" ? ["--resume", id] : ["resume", id, "-C", cwd];
 }
+
+const plainLabel = (tiles: Tile[], kind: "claude" | "codex", wanted?: string) =>
+  wanted && !tiles.some((t) => t.label === wanted) ? wanted : nextLabel(tiles, kind, kind);
 
 /** A label no other tile of the workspace has (`Title · 2`). */
 function uniqueLabel(tiles: Tile[], label: string): string {
@@ -545,13 +565,14 @@ export const useTiles = create<TileStore>((set, get) => ({
       sessionNumber: ++sessionNumber,
       ptyId: null,
       ...(opts?.account ? { account: opts.account } : {}),
-      label: named ? uniqueLabel(ws.tiles, named) : nextLabel(ws.tiles, "claude", "claude"),
+      label: named ? uniqueLabel(ws.tiles, named) : plainLabel(ws.tiles, "claude", opts?.plain),
       ...(named ? { labelSource: opts?.labelSource ?? "auto" } : {}),
       // Challenger round 2: a member's name from the record is theirs here
       // too (a `/clear` passes it on).
       ...(named && opts?.labelSource === "user" ? { userName: named } : {}),
       ...(opts?.args?.length ? { args: opts.args } : {}),
       ...(opts?.cliSessionId ? { cliSessionId: opts.cliSessionId } : {}),
+      ...(opts?.pty ? { wantedPty: opts.pty } : {}),
       cwd,
       startedAt: Date.now(),
       status: "running",
@@ -583,13 +604,14 @@ export const useTiles = create<TileStore>((set, get) => ({
       kind: "codex",
       sessionNumber: ++sessionNumber,
       ptyId: null,
-      label: named ? uniqueLabel(ws.tiles, named) : nextLabel(ws.tiles, "codex", "codex"),
+      label: named ? uniqueLabel(ws.tiles, named) : plainLabel(ws.tiles, "codex", opts?.plain),
       ...(named ? { labelSource: opts?.labelSource ?? "auto" } : {}),
       // Challenger round 2: a member's name from the record is theirs here
       // too (a `/clear` passes it on).
       ...(named && opts?.labelSource === "user" ? { userName: named } : {}),
       ...(opts?.args?.length ? { args: opts.args } : {}),
       ...(opts?.cliSessionId ? { cliSessionId: opts.cliSessionId } : {}),
+      ...(opts?.pty ? { wantedPty: opts.pty } : {}),
       cwd,
       startedAt: Date.now(),
       status: "running",

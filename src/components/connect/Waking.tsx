@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConnectAction, ConnectState } from "../../lib/connectIpc";
 import { clock } from "../../lib/connectListening";
-import { connectWakeNext, HELD, STOPPED, wakeMayFinish, wakingOn, type HeldWhy } from "../../lib/connectWaking";
-import { stillUnsent, UNSENT, wakeChat } from "../../store/connectSend";
+import { connectWakeNext, DRAFT, HELD, STOPPED, wakeMayFinish, wakingOn, type HeldWhy } from "../../lib/connectWaking";
+import { stillUnsent, textInBox, UNSENT, wakeChat } from "../../store/connectSend";
+import { runWaits } from "../../lib/teamRun";
+import { sentenceLeft } from "../../store/teamRunStore";
+import { everyBeat } from "../../lib/connectTick";
 import { CBtn, Select } from "../ux";
 
 export type WakeHeld = { lead: string; to: string; words: string; why: HeldWhy };
@@ -37,18 +40,23 @@ export function useWaking(ws: string, state: ConnectState, now: () => ConnectSta
     const look = async (): Promise<WakeHeld[]> => {
       const left: WakeHeld[] = [];
       for (const { lead, to, item, pty, held } of await connectWakeNext(ws)) {
+        // Its first message comes before any wake.
+        if (runWaits(read.current(), to)) continue;
         // Null: it was woken.
         const words = held ? HELD[held] : await wakeChat(ws, item, to, pty, () => stopped(lead));
+        if (words === UNSENT) sentenceLeft(ws, to);
         if (words === UNSENT && here.current === ws) {
           setUnsent((u) => [...u.filter((x) => x.to !== to), { lead, to, pty, words, why: "unsent" }]);
           break;
         }
         if (!words || gone || !wakingOn(read.current())) break;
-        left.push({ lead, to, words, why: held });
+        // To the backend a box with text in it is only not free, as one at work.
+        const draft = (!held || held === "busy") && textInBox(pty);
+        left.push({ lead, to, words: draft ? DRAFT : words, why: draft ? "draft" : held });
       }
       return left;
     };
-    const timer = setInterval(async () => {
+    const stop = everyBeat(EVERY, async () => {
       if (running) return;
       running = true;
       try {
@@ -57,10 +65,10 @@ export function useWaking(ws: string, state: ConnectState, now: () => ConnectSta
       } finally {
         running = false;
       }
-    }, EVERY);
+    });
     return () => {
       gone = true;
-      clearInterval(timer);
+      stop();
       setHeld([]);
     };
   }, [ws, on]);

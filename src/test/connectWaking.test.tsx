@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useWaking, WakingRow } from "../components/connect/Waking";
 import type { ConnectState, Peer } from "../lib/connectIpc";
-import { HELD, type WakeNext } from "../lib/connectWaking";
+import { DRAFT, HELD, WAKE_SENTENCE, type WakeNext } from "../lib/connectWaking";
 import type { CompareAnswer } from "../lib/compareIpc";
+import { TICK } from "../lib/connectTick";
 import { setPlatformForTests } from "../lib/platform";
+import { followDrawn } from "../lib/ptyDrawn";
 import { registerTileScreen, type TileScreenNow } from "../lib/tileScreen";
 import { useTiles, type Tile } from "../store/tileStore";
 import { act, renderUi, screen } from "./render";
@@ -42,12 +44,14 @@ describe("the wake loop", () => {
   });
   afterEach(() => {
     off();
+    vi.restoreAllMocks();
     vi.useRealTimers();
     setPlatformForTests(null);
     useTiles.setState({ byWorkspace: {} });
   });
   const mount = (state = room()) => renderUi(<Loop state={state} />, { fixtures: {
     connect_wake_next: () => next, connect_wake: () => undefined, connect_wake_enter: () => undefined, tile_screen_block: () => null, pty_write: () => undefined,
+    connect_refused: null,
     compare_tile_answer: () => ({ vendor: "claude", conversation: "known", turn: "done", answer: "Private answer" }) as CompareAnswer,
   } });
   const pass = () => act(async () => {
@@ -62,6 +66,18 @@ describe("the wake loop", () => {
     expect(r.tauri.callsOf("pty_write")).toEqual([]);
   });
 
+  it("wakes at the backend's tick while the page's own timers stand still", async () => {
+    const r = mount();
+    const later = Date.now() + 60_000;
+    vi.spyOn(Date, "now").mockImplementation(() => later);
+    const settle = () => act(async () => void (await new Promise((done) => setTimeout(done, 20))));
+    await settle();
+    expect(r.tauri.callsOf("connect_wake")).toEqual([]);
+    act(() => r.tauri.emit(TICK, null));
+    await settle();
+    expect(r.tauri.callsOf("connect_wake")).toHaveLength(1);
+  });
+
   it.each<[string, () => void]>([
     ["a question is open", () => { look = idle({ decision: true }); }],
     ["something is typed", () => { look = idle({ draft: true }); }],
@@ -73,6 +89,42 @@ describe("the wake loop", () => {
     await pass();
     expect(r.tauri.callsOf("connect_wake")).toEqual([]);
     expect(screen.getByTestId("held").textContent).toMatch(/^a d: ./);
+  });
+
+  it.each<[string, Partial<TileScreenNow>, WakeNext["held"], boolean]>([
+    ["text in a free box", { draft: true }, null, true],
+    ["text in a box the backend calls busy", { draft: true, working: null }, "busy", true],
+    ["a grey suggestion of the AI", { draft: false }, "busy", false],
+    ["text typed while it works", { draft: true, working: true, promptIdle: false }, "busy", false],
+    ["a menu", { draft: true, decision: true }, "busy", false],
+  ])("tells the person's text from a chat at work: %s", async (_, screenNow, held, draft) => {
+    look = idle(screenNow);
+    next = [{ ...due, held }];
+    const r = mount();
+    await pass();
+    expect(r.tauri.callsOf("connect_wake")).toEqual([]);
+    expect(screen.getByTestId("held").textContent).toBe(`a d: ${draft ? DRAFT : HELD.busy}`);
+    look = idle();
+    next = [due];
+    await pass();
+    expect(r.tauri.callsOf("connect_wake").length).toBe(1);
+    expect(screen.getByTestId("held").textContent).toBe("");
+  });
+
+  // The batch and xterm's own timers are slow in a hidden window.
+  it("types nothing over a menu that arrived and wasn't drawn yet", async () => {
+    const menu = () => { look = idle({ decision: true, readyBox: null, boxDrawn: false }); };
+    const stream = followDrawn("pty-d", () => void setTimeout(() => { menu(); stream.drew(40); }, 5));
+    stream.arrived(40, 0);
+    const r = mount();
+    await pass();
+    expect(r.tauri.callsOf("connect_wake")).toEqual([]);
+    expect(screen.getByTestId("held").textContent).not.toBe("");
+    // Answered: the number goes along, for the backend to compare.
+    look = idle();
+    await pass();
+    expect(r.tauri.callsOf("connect_wake").map((c) => c.args)).toEqual([{ workspaceId: "w", item: "task-1", to: "d", drawn: 40 }]);
+    stream.end();
   });
 
   it("goes on to the next chat when the first one isn't free", async () => {
@@ -108,18 +160,26 @@ describe("the wake loop", () => {
   describe("on Windows", () => {
     const codex = () => useTiles.setState((s) => ({ byWorkspace: { w: { ...s.byWorkspace.w, tiles: s.byWorkspace.w.tiles.map((t) => ({ ...t, kind: "codex" as const })) } } }));
     const answers = { compare_tile_answer: () => ({ vendor: "codex", conversation: "known", turn: "done", answer: "Private answer" }) as CompareAnswer };
-    /** The box holds the sentence from the write until its Enter. */
+    const codexBox = (text: string) => ["─ Worked for 3s • 11:22", "", `› ${text}`, "", "  gpt-6 high · ~/repo", "  ? for shortcuts"].join("\n");
+    /** The box holds the sentence from the write until its Enter. It draws
+     *  after the write was answered (before it: the test further down). */
     const drawn = (extra: Partial<TileScreenNow> = {}) => {
       let held = false;
       return {
-        wake: () => { held = true; look = idle({ lastOutputAt: Date.now(), holds: () => held, ...extra }); },
+        wake: () => { setTimeout(() => { held = true; look = idle({ lastOutputAt: Date.now(), blockTail: codexBox(WAKE_SENTENCE), holds: () => held, ...extra }); }); },
         enter: () => { held = false; look = idle({ lastOutputAt: Date.now(), working: true, holds: () => false }); },
       };
     };
-    const settle = () => act(async () => {
-      await vi.advanceTimersByTimeAsync(5000);
-      await new Promise((done) => setTimeout(done, 3500));
+    /** One look of the loop, then until it did what is waited for, however
+     *  busy the computer. The caller says what it saw. */
+    const until = (seen: () => boolean) => act(async () => {
+      for (const end = Date.now() + 20_000; !seen() && Date.now() < end;) await new Promise((done) => setTimeout(done, 20));
     });
+    const look5 = () => act(() => vi.advanceTimersByTimeAsync(5000));
+    /** Past the time an Enter not taken is sent again (`SUBMIT_CONFIRM_MS`). */
+    const later = () => act(() => new Promise((done) => setTimeout(done, 2000)));
+    const UNSENT = "a d: Plyloft’s sentence is in its box, not sent.";
+    const said = () => screen.getByTestId("held").textContent;
     beforeEach(() => setPlatformForTests("windows"));
 
     it("wakes Claude as on a Mac, with one write", async () => {
@@ -136,11 +196,78 @@ describe("the wake loop", () => {
       r.tauri.fixture("compare_tile_answer", answers.compare_tile_answer);
       r.tauri.fixture("connect_wake", box.wake);
       r.tauri.fixture("connect_wake_enter", box.enter);
-      await settle();
+      await look5();
+      await until(() => r.tauri.callsOf("connect_wake_enter").length > 0);
+      await later();
       expect(r.tauri.callsOf("connect_wake").length).toBe(1);
       expect(r.tauri.callsOf("connect_wake_enter").map((c) => c.args)).toEqual([{ workspaceId: "w", item: "task-1", to: "d" }]);
       expect(r.tauri.callsOf("pty_write")).toEqual([]);
-    }, 10_000);
+    }, 30_000);
+
+    it("counts what Codex drew before the write was answered, once all of the sentence is there", async () => {
+      codex();
+      let sent = false;
+      const show = (text: string) => { look = idle({ lastOutputAt: Date.now(), blockTail: codexBox(text), holds: () => !sent && text !== "" }); };
+      const r = mount();
+      r.tauri.fixture("compare_tile_answer", answers.compare_tile_answer);
+      // Its first words only, then nothing more for longer than the quiet.
+      r.tauri.fixture("connect_wake", async () => {
+        show(WAKE_SENTENCE.slice(0, 40));
+        await new Promise((done) => setTimeout(done, 20));
+      });
+      r.tauri.fixture("connect_wake_enter", () => { sent = true; });
+      await look5();
+      await until(() => r.tauri.callsOf("connect_wake").length > 0);
+      await later();
+      expect(r.tauri.callsOf("connect_wake_enter")).toEqual([]);
+      // The rest is there, and its drawing is still the one before the answer.
+      const { lastOutputAt } = look;
+      show(WAKE_SENTENCE);
+      look = { ...look, lastOutputAt };
+      await act(() => new Promise((done) => setTimeout(done, 1000)));
+      expect(r.tauri.callsOf("connect_wake_enter").length).toBe(1);
+      await later();
+      expect(said()).toBe("");
+    }, 30_000);
+
+    // A busy computer: its first words, then nothing drawn. The clock goes
+    // ten times as fast here.
+    it.each<[string, number | null]>([
+      ["sends one Enter when the rest comes after 30 s of silence", 30_000],
+      ["gives up within its 50 s when the rest never comes", null],
+    ])("%s", async (_, whole) => {
+      codex();
+      const real = Date.now.bind(Date);
+      const from = real();
+      vi.spyOn(Date, "now").mockImplementation(() => from + (real() - from) * 10);
+      let sent = false;
+      let wrote = 0;
+      let entered = 0;
+      let gaveUp = 0;
+      const show = (text: string) => { look = idle({ lastOutputAt: Date.now(), blockTail: codexBox(text), holds: () => !sent && text === WAKE_SENTENCE }); };
+      const r = mount();
+      r.tauri.fixture("compare_tile_answer", answers.compare_tile_answer);
+      r.tauri.fixture("connect_wake", () => {
+        wrote = Date.now();
+        setTimeout(() => show(WAKE_SENTENCE.slice(0, 60)), 20);
+        if (whole) setTimeout(() => show(WAKE_SENTENCE), whole / 10);
+      });
+      r.tauri.fixture("connect_wake_enter", () => { sent = true; entered = Date.now(); });
+      await look5();
+      for (const end = real() + 15_000; !entered && !gaveUp && real() < end;) {
+        await act(() => new Promise((done) => setTimeout(done, 20)));
+        if (wrote && said() !== "") gaveUp = Date.now();
+      }
+      await later();
+      expect(r.tauri.callsOf("connect_wake").length).toBe(1);
+      expect(r.tauri.callsOf("connect_wake_enter").length).toBe(whole ? 1 : 0);
+      expect(said()).toBe(whole ? "" : UNSENT);
+      if (whole) expect(entered - wrote).toBeGreaterThanOrEqual(whole + 500);
+      else {
+        expect(gaveUp - wrote).toBeGreaterThan(45_000);
+        expect(gaveUp - wrote).toBeLessThan(60_000);
+      }
+    }, 30_000);
 
     it.each<[string, Partial<TileScreenNow>]>([
       ["a question came", { decision: true }],
@@ -152,49 +279,67 @@ describe("the wake loop", () => {
       const r = mount();
       r.tauri.fixture("compare_tile_answer", answers.compare_tile_answer);
       r.tauri.fixture("connect_wake", drawn(change).wake);
-      await settle();
+      await look5();
+      await until(() => said() !== "");
+      await later();
       expect(r.tauri.callsOf("connect_wake").length).toBe(1);
       expect(r.tauri.callsOf("connect_wake_enter")).toEqual([]);
-      expect(screen.getByTestId("held").textContent).toBe("a d: Plyloft’s sentence is in its box, not sent.");
-    }, 10_000);
+      expect(said()).toBe(UNSENT);
+    }, 30_000);
+
+    it("sends no Enter to a menu that came with the sentence and wasn't drawn yet", async () => {
+      codex();
+      const r = mount();
+      const stream = followDrawn("pty-d", () => void setTimeout(() => { look = idle({ decision: true, boxDrawn: false, holds: () => false }); stream.drew(9); }, 5));
+      r.tauri.fixture("compare_tile_answer", answers.compare_tile_answer);
+      const box = drawn();
+      r.tauri.fixture("connect_wake", () => { box.wake(); setTimeout(() => stream.arrived(9, 0), 100); });
+      await look5();
+      await until(() => said() !== "");
+      await later();
+      expect(r.tauri.callsOf("connect_wake").length).toBe(1);
+      expect(r.tauri.callsOf("connect_wake_enter")).toEqual([]);
+      stream.end();
+    }, 30_000);
 
     const last = (stopped: "used" | "person" | "paused") =>
       stopped === "paused" ? room({ paused: true, waking: { a: { ...on, left: 0, stopped } } }) : room({ waking: { a: { ...on, left: 0, stopped } } });
     /** The window reads the room again between the sentence and its Enter. */
-    const meanwhile = async (stopped: "used" | "person" | "paused") => {
+    const meanwhile = async (stopped: "used" | "person" | "paused", ended: (r: ReturnType<typeof mount>) => boolean) => {
       codex();
       const box = drawn();
       const r = mount();
       r.tauri.fixture("compare_tile_answer", answers.compare_tile_answer);
       r.tauri.fixture("connect_wake", box.wake);
       r.tauri.fixture("connect_wake_enter", box.enter);
-      await pass();
+      await look5();
+      await until(() => r.tauri.callsOf("connect_wake").length > 0);
       expect([r.tauri.callsOf("connect_wake").length, r.tauri.callsOf("connect_wake_enter").length]).toEqual([1, 0]);
       r.rerender(<Loop state={last(stopped)} />);
-      await act(() => new Promise((done) => setTimeout(done, 3500)));
+      await until(() => ended(r));
+      await later();
       return r;
     };
 
     it("sends the Enter of the last wake, which ended the permission", async () => {
-      const r = await meanwhile("used");
+      const r = await meanwhile("used", (r) => r.tauri.callsOf("connect_wake_enter").length > 0);
       expect(r.tauri.callsOf("connect_wake_enter").length).toBe(1);
       expect(screen.getByTestId("held").textContent).toBe("");
-    }, 10_000);
+    }, 30_000);
 
     it.each(["person", "paused"] as const)("sends no Enter once it is stopped (%s), and says so until the box is empty", async (stopped) => {
-      const r = await meanwhile(stopped);
+      const r = await meanwhile(stopped, () => said() !== "");
       expect(r.tauri.callsOf("connect_wake_enter")).toEqual([]);
-      const says = "a d: Plyloft’s sentence is in its box, not sent.";
-      expect(screen.getByTestId("held").textContent).toBe(says);
+      expect(said()).toBe(UNSENT);
       // Nothing waits there any more, for the backend.
       next = [];
       await pass();
       await pass();
-      expect(screen.getByTestId("held").textContent).toBe(says);
+      expect(said()).toBe(UNSENT);
       look = idle({ holds: () => false });
       await pass();
       expect(screen.getByTestId("held").textContent).toBe("");
-    }, 10_000);
+    }, 30_000);
   });
 });
 

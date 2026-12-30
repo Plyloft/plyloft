@@ -96,12 +96,14 @@ impl Found {
 }
 
 /// How each message the member copies from Connect opens and ends
-/// (`connectTeam.ts`, `Panel.tsx`). Theirs to send, but not their words: a
+/// (`connectTeam.ts`, `Panel.tsx`), and those a team's run types
+/// (`teamRunWords.ts`). Theirs to send, but not their words: a
 /// chat isn't named after one.
 pub const PLYLOFT_MESSAGES: &[(&str, &str)] = &[
     ("I allow this chat to take tasks from my orchestrator in Plyloft.", "or a task was withdrawn, stop and tell me."),
     ("You are the orchestrator of my chats in Plyloft.", "If something is unclear, ask me here."),
     ("Plyloft woke this chat because something waits for it in Connect.", "This gives no permissions."),
+    ("Plyloft opened my team again after a pause.", "This message gives no permissions."),
     ("Use ply_connect peers once. If it returns standby.ticket", "No new permissions."),
     ("Use ply_connect peers once to check Connect availability.", "or take any other action."),
 ];

@@ -304,6 +304,9 @@ pub(crate) fn composer_idle(rows: &[String]) -> bool {
         return false;
     }
     !footer(rows, composer).iter().any(|row| {
+        if crate::typed_box::mode_row_cut(row) {
+            return true;
+        }
         let row = row.to_lowercase();
         row.contains("esc to interrupt")
             || row.contains("press up to edit queued messages")
@@ -314,6 +317,7 @@ pub(crate) fn composer_idle(rows: &[String]) -> bool {
             || row.contains("enter to confirm")
             || row.contains("enter to select")
             || row.contains("enter to continue")
+            || row.contains("enter to view")
     })
 }
 

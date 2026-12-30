@@ -85,13 +85,13 @@
   line-height: 1.55;
 }
 .ux-connect-intro-body {
-  max-width: 520px;
+  max-width: 620px;
   margin: 0 auto;
 }
 .ux-connect-intro p {
   margin: var(--space-md) 0 var(--space-lg);
 }
-.ux-connect-intro ol {
+.ux-connect-intro-other ol {
   margin: 0;
   padding: var(--space-md) var(--space-lg);
   background: var(--panel-bg);
@@ -100,15 +100,15 @@
   list-style: none;
   counter-reset: step;
 }
-.ux-connect-intro li {
+.ux-connect-intro-other li {
   position: relative;
   padding-left: calc(var(--page-space-2xl) + var(--space-2xs));
   counter-increment: step;
 }
-.ux-connect-intro li + li {
+.ux-connect-intro-other li + li {
   margin-top: var(--space-md);
 }
-.ux-connect-intro li::before {
+.ux-connect-intro-other li::before {
   content: counter(step);
   position: absolute;
   left: 0;
@@ -285,4 +285,386 @@
   flex: 0 0 auto;
   white-space: nowrap;
   color: var(--fg);
+}
+
+/* A team that works to the end: one line, the colour only on its dot. */
+.ux-connect-run {
+  flex: none;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-sm);
+}
+.ux-connect-run-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+}
+.ux-connect-run-words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-sm);
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.ux-connect-run-line strong {
+  font-size: var(--text-md);
+}
+.ux-connect-run-detail,
+.ux-connect-run-goal {
+  color: var(--muted);
+  line-height: 1.5;
+}
+.ux-connect-run-goal {
+  flex: 1 0 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ux-connect-run-dot {
+  flex: none;
+  align-self: flex-start;
+  width: 8px;
+  height: 8px;
+  margin-top: var(--space-xs);
+  border-radius: 50%;
+  background: var(--muted);
+}
+.ux-connect-run-dot[data-tone="work"] {
+  background: var(--claude-accent);
+}
+.ux-connect-run-dot[data-tone="ok"] {
+  background: var(--ok);
+}
+.ux-connect-run-dot[data-tone="look"] {
+  background: var(--warn);
+}
+.ux-connect-run-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  margin-inline-start: auto;
+}
+.ux-connect-run-actions > .cbtn {
+  min-width: 6.5rem;
+  justify-content: center;
+}
+.ux-connect-run-extra {
+  display: grid;
+  gap: var(--space-sm);
+  padding: 0 var(--space-md) var(--space-sm) var(--space-2xl);
+}
+.ux-connect-restore > .ux-connect-run-extra {
+  padding: 0;
+}
+.ux-connect-run-extra p {
+  margin: 0;
+  color: var(--muted);
+}
+.ux-connect-run-trial {
+  display: grid;
+  gap: var(--space-xs);
+}
+.ux-connect-run-trial > * + * {
+  margin-inline-start: var(--space-lg);
+}
+.ux-connect-run-again {
+  display: grid;
+  gap: var(--space-2xs);
+  flex: 1 1 320px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ux-connect-run-again small {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.ux-connect-run-foot {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-sm);
+  padding: var(--space-md) var(--space-lg);
+}
+.ux-connect-run-foot p {
+  margin: 0;
+}
+.ux-sheet-body > .ux-connect-run-foot {
+  padding-inline: 0;
+}
+.ux-connect-run-heading,
+.ux-connect-intro-other {
+  margin: 0;
+  font-size: var(--text-md);
+}
+.ux-connect-intro-other {
+  margin-top: var(--space-xl);
+}
+/* A sentence, not a path: the kit writes a foot's note in the code font. */
+.ux-sheet-note > .ux-connect-run-why {
+  font-family: var(--font-ui);
+}
+/* The sheet: names on the left, choices on the right, one under the other
+   where there is no room. */
+.ux-connect-run-form {
+  display: grid;
+  gap: var(--space-lg);
+}
+.ux-connect-run-form p {
+  margin: var(--space-xs) 0 0;
+}
+.ux-connect-run-goalfield {
+  display: grid;
+  gap: var(--space-xs);
+}
+.ux-connect-run-field {
+  display: grid;
+  grid-template-columns: 9.5rem minmax(0, 1fr);
+  gap: var(--space-xs) var(--space-md);
+  align-items: start;
+}
+.ux-connect-run-field > :first-child {
+  white-space: nowrap;
+  line-height: 28px;
+}
+.ux-connect-run-field > div {
+  align-self: center;
+  min-width: 0;
+}
+.ux-connect-run-field .ux-field {
+  min-width: 6rem;
+}
+.ux-connect-run-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm) var(--space-lg);
+}
+.ux-connect-run-counts > label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+.ux-connect-run-more > .ux-connect-run-form {
+  margin-top: var(--space-md);
+}
+.ux-connect-run-steps {
+  margin: 0;
+  padding-inline-start: var(--space-xl);
+  overflow-wrap: anywhere;
+}
+.ux-connect-run-checks {
+  display: grid;
+  gap: var(--space-xs);
+  margin-top: var(--space-sm);
+}
+.ux-connect-run-checks small {
+  color: var(--muted);
+}
+@media (max-width: 640px) {
+  .ux-connect-run-field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.ux-connect-body[hidden],
+.ux-connect-intro[hidden] {
+  display: none;
+}
+/* A team at first sight: one column, nothing tinted. */
+.ux-connect-team-page {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-2xl) var(--space-xl);
+}
+.ux-connect-team-page > section {
+  display: grid;
+  /* Never as wide as its longest line: Stop would be past the edge. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-xl);
+  max-width: 680px;
+  margin: 0 auto;
+}
+.ux-connect-team-page p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.ux-connect-page-head,
+.ux-connect-page-next,
+.ux-connect-page-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-lg);
+}
+.ux-connect-page-head > div,
+.ux-connect-page-next > p,
+.ux-connect-page-foot > small {
+  flex: 1;
+  min-width: 0;
+}
+.ux-connect-page-head h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: 0 0 var(--space-xs);
+  font-size: var(--type-heading);
+}
+.ux-connect-page-head .ux-connect-run-dot,
+.ux-connect-page-state .ux-connect-run-dot {
+  align-self: center;
+  margin: 0;
+}
+.ux-connect-page-head p {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ux-connect-page-foot small {
+  color: var(--muted);
+}
+.ux-connect-team-page .ux-connect-panel-list {
+  margin: 0;
+}
+.ux-connect-team-page .ux-connect-panel-list > h3 {
+  margin: 0;
+  padding: var(--space-md) var(--space-lg);
+}
+.ux-connect-team-page ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ux-connect-team-page .ux-connect-panel-list > p {
+  padding: var(--space-lg);
+}
+.ux-connect-team-page .ux-connect-panel-list li + li {
+  border-top: 1px solid var(--border);
+}
+.ux-connect-team-page .ux-connect-page-row {
+  height: auto;
+  white-space: normal;
+  border-radius: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-md) var(--space-lg);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+.ux-connect-team-page button.ux-connect-page-row:enabled:hover {
+  background: var(--hover);
+}
+.ux-connect-page-row > span:first-child {
+  display: grid;
+  flex: 1;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+/* A task can be a whole paragraph: two lines, the rest in its tooltip. */
+.ux-connect-page-row b,
+.ux-connect-page-row small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.ux-connect-page-row b {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.ux-connect-page-row small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.ux-connect-page-row > .cbtn {
+  flex: none;
+}
+.ux-connect-page-row > .cbtn--strong {
+  min-width: 7rem;
+  justify-content: center;
+}
+.ux-connect-page-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-sm);
+  color: var(--muted);
+}
+/* The sheet at first sight. */
+.ux-connect-run-size {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) var(--space-md);
+}
+.ux-connect-run-size > span {
+  color: var(--muted);
+}
+.ux-connect-run-form > .ux-connect-run-sentence {
+  margin: 0;
+  line-height: 1.55;
+}
+.ux-connect-run-change {
+  height: auto;
+  padding: 0;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ux-connect-run-help {
+  width: 20px;
+  height: 20px;
+  min-width: 0;
+  margin-inline-start: var(--space-xs);
+  padding: 0;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--muted);
+}
+.ux-connect-run-question {
+  display: grid;
+  gap: var(--space-sm);
+  padding-top: var(--space-md);
+  border-top: 1px solid var(--border);
+}
+.ux-connect-run-question > p {
+  margin: 0;
+}
+.ux-connect-run-question > span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+/* The first page: the question is its title. */
+.ux-connect-run-here {
+  display: grid;
+  gap: var(--space-lg);
+}
+.ux-connect-run-here p {
+  margin: 0;
+}
+.ux-connect-run-here .ux-connect-run-goalfield > label {
+  margin-bottom: var(--space-sm);
+  font-size: var(--type-heading);
+  font-weight: 650;
+  line-height: 1.3;
+}
+.ux-connect-run-go {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-md);
+}
+.ux-connect-run-go > .ux-connect-run-why {
+  color: var(--muted);
+}
+/* Good news asks for nothing. */
+.ux-connect-summary[data-calm] {
+  color: var(--muted);
 }

@@ -59,6 +59,8 @@ pub(crate) struct Enter {
     /// the box. At a free prompt they send it (0.180.0), or complete a word or
     /// a command, and nothing here tells which.
     pub(super) tabs: u8,
+    /// It only answered Codex's own permission question (`pty_answers.rs`).
+    pub(crate) answered: bool,
 }
 impl Enter {
     pub(crate) fn of(data: &[u8]) -> Option<Self> {
@@ -80,7 +82,7 @@ impl Enter {
             }
             rest = next;
         }
-        (sends > 0 || tabs > 0).then(|| Self { at: now(), before: clock_before(), sends, tabs })
+        (sends > 0 || tabs > 0).then(|| Self { at: now(), before: clock_before(), sends, tabs, answered: false })
     }
     /// Only Tabs: nothing for a chat that doesn't queue with them.
     pub(super) fn only_tabs(&self) -> bool {
@@ -88,7 +90,7 @@ impl Enter {
     }
     #[cfg(test)]
     pub(super) fn new() -> Self {
-        Self { at: now(), before: 0, sends: 1, tabs: 0 }
+        Self { at: now(), before: 0, sends: 1, tabs: 0, answered: false }
     }
 }
 
@@ -133,12 +135,19 @@ pub(super) struct Turn {
 impl Room {
     pub(super) fn entered(&mut self, id: &str, enter: &Enter) {
         let t = now();
+        // An answer sent nothing, and the turn that asked goes on: what is
+        // known of its conversation stays as it was.
+        if enter.answered {
+            self.enters.insert(id.to_owned(), t);
+            self.states.remove(id);
+            return;
+        }
         let last = self.typed.get(id);
         // The prompt was seen free and nothing was sent since.
         let rested = last.is_some_and(|l| l.rested && (!l.tabbed || enter.at - l.at >= BEGUN));
         // A turn may run by now, begun by the Tab.
         let tabbed = last.is_some_and(|l| l.tabbed);
-        let free = self.state_of(id, t) == ChatState::YourTurn && (rested || last.is_none());
+        let free = self.state_of(id, t).at_prompt() && (rested || last.is_none());
         let sent = enter.sends.saturating_add(enter.tabs);
         let typed = self.typed.entry(id.to_owned()).or_default();
         typed.open = if rested { sent } else { typed.open.saturating_add(sent) };
@@ -184,7 +193,7 @@ impl Room {
     }
     /// The window may not have seen that Enter yet when it says "your turn".
     pub(super) fn too_soon(&self, id: &str, state: ChatState, t: i64) -> bool {
-        state == ChatState::YourTurn && self.enters.get(id).is_some_and(|at| t >= *at && t - at < SETTLE)
+        state.at_prompt() && self.enters.get(id).is_some_and(|at| t >= *at && t - at < SETTLE)
     }
 }
 

@@ -6,14 +6,20 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Terminal } from "../components/Terminal";
 import { setPlatformForTests } from "../lib/platform";
 import { passNameToCli } from "../lib/cliRename";
-import { liveScreenFacts, registerTileScreen, type TileScreenNow } from "../lib/tileScreen";
+import { liveScreenFacts, registerTileScreen, tileScreenNow, type TileScreenNow } from "../lib/tileScreen";
+import type { CompareAnswer } from "../lib/compareIpc";
+import { deliveryGate } from "../lib/compareView";
+import { factsOfTile } from "../store/compareActions";
 import questions from "./fixtures/agentQuestions.json";
 import { Tile as TileView } from "../components/Tile";
 import { useTiles, type Tile } from "../store/tileStore";
 import { lookForTileTitles, lookSoon, stopTileTitlesForTests } from "../store/tileTitles";
 import { act, renderUi, screen, waitFor } from "./render";
 
+let termRows = 4;
 let screenRows: string[] = ["❯ "];
+/** What the terminal parses, for a test whose screens follow the bytes. */
+let drawnBy: ((text: string) => void) | undefined;
 let memberKey: ((text: string) => void) | undefined;
 // 1.181.0: rows whose cells the test draws (the input row's), each cell dim
 // (Claude's grey suggestion) or plain (the member's typing). Other rows have
@@ -29,7 +35,7 @@ vi.mock("@xterm/xterm", () => {
     });
   class FakeTerm {
     cols = 100;
-    rows = 4;
+    rows = termRows;
     options: Record<string, unknown> = {};
     buffer = {
       active: {
@@ -72,7 +78,8 @@ vi.mock("@xterm/xterm", () => {
       memberKey = handler;
       return { dispose() { memberKey = undefined; } };
     }
-    write(_data: string | Uint8Array, done?: () => void) {
+    write(data: string | Uint8Array, done?: () => void) {
+      drawnBy?.(typeof data === "string" ? data : new TextDecoder().decode(data));
       done?.();
     }
   }
@@ -87,7 +94,9 @@ const IDLE = ["────────────", "❯ ", "─────�
 const bytes = (text: string) => Array.from(new TextEncoder().encode(text));
 
 afterEach(() => {
+  termRows = 4;
   screenCells = {};
+  drawnBy = undefined;
   stopTileTitlesForTests();
   act(() => useTiles.setState({ byWorkspace: {} }));
   vi.restoreAllMocks();
@@ -166,6 +175,102 @@ function drawTyped({ data }: Record<string, unknown>): null {
 }
 const tileScreen = (rows: string[]): TileScreenNow => ({
   ...liveScreenFacts("claude", rows, null), overlay: false, lastOutputAt: 0, lastInputAt: 0, holds: () => null,
+});
+
+/** The person's own status line may have a clock: its row is written again and
+ *  again, and the terminal is never silent. */
+describe("a box under which something always changes", () => {
+  // The clock is the test's own from the start on: on a busy computer two
+  // frames can last longer than the 700 ms that make a box free.
+  afterEach(() => { vi.useRealTimers(); });
+  const start = async (kind: "claude" | "codex") => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame", "Date"] });
+    termRows = 12;
+    act(() => useTiles.setState({ byWorkspace: { ws: { tiles: [{ ...tile(), kind }], expandedTileId: null, detailTileId: null } } }));
+    const view = renderUi(<Terminal cmd={kind} cli={kind} workspaceId="ws" readiness={kind} screenTileId="t1" />, {
+      fixtures: { pty_spawn: "pty-1", cli_fresh_check: null, pty_resize: null, pty_write: null, tile_screen_block: null, terminal_tile_title: null },
+    });
+    view.tauri.allowUnhandled();
+    for (let i = 0; i < 100 && view.tauri.listeners("pty://data") !== 1; i++) await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(view.tauri.listeners("pty://data")).toBe(1);
+    return view;
+  };
+  const current = () => useTiles.getState().getTileByPtyId("pty-1")!;
+  const gate = (kind: "claude" | "codex") =>
+    deliveryGate(kind, factsOfTile(current(), tileScreenNow("t1")), { conversation: "known", turn: "done" } as CompareAnswer, "send");
+  /** Prints every `every` ms for `ms`; `rows` says what is drawn then. */
+  const print = async (view: Awaited<ReturnType<typeof start>>, ms: number, rows: (n: number) => string[], every = 150) => {
+    for (let n = 0; n * every < ms; n++) {
+      act(() => {
+        screenRows = rows(n);
+        view.tauri.emit("pty://data", { id: "pty-1", data: bytes("clock") });
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(every); });
+    }
+  };
+  const RULE = "─".repeat(40);
+  const claude = (above: string[], box: string, foot: string) => [...above, RULE, `❯${box}`, RULE, foot, "  ⏵⏵ auto mode on (shift+tab to cycle)"];
+  const DONE = ["⏺ Done.", "", "✻ Worked for 3s · done 9:20 AM", ""];
+
+  it("is known to be free, for Claude and for Codex", async () => {
+    let view = await start("claude");
+    await print(view, 2400, (n) => claude(DONE, "", `  main  ${n}`));
+    expect(current().promptBoxIdle).toBe(true);
+    expect(gate("claude")).toBeNull();
+    view.unmount();
+    view = await start("codex");
+    await print(view, 2400, (n) => ["─ Worked for 3s • 11:22", "", "› Ask Codex to do anything", "", `  gpt high · ~/a${" ".repeat(n % 3)} ⠂`, "  ? for shortcuts"]);
+    expect(current().promptBoxIdle).toBe(true);
+    expect(gate("codex")).toBeNull();
+  }, 20_000);
+
+  it("is not, while it is anything else or only for a moment", async () => {
+    const view = await start("claude");
+    const never: [string, (n: number) => string[]][] = [
+      ["a turn", (n) => claude([`✳ Pondering… (${n}s · esc to interrupt)`, ""], "", "  main")],
+      ["the person's words", (n) => claude(DONE, " my own words", `  main  ${n}`)],
+      ["a question", () => [RULE, " Bash command", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", " Esc to cancel · Tab to amend"]],
+      ["now and then", (n) => (n % 3 === 2 ? claude(["✳ Pondering… (3s)", ""], "", "  main") : claude(DONE, "", `  main  ${n}`))],
+    ];
+    for (const [what, rows] of never) {
+      await print(view, 1650, rows);
+      expect(current().promptBoxIdle, what).not.toBe(true);
+    }
+  }, 20_000);
+
+  it("is not, where work is drawn between two looks at the screen", async () => {
+    // A look every 300 ms at most: a frame of work can come and go unseen.
+    for (const every of [60, 75, 90, 100, 120, 150, 200]) for (const of of [2, 3, 4, 5, 6]) for (const at of [0, 1]) {
+      // Free for less than the 700 ms, every time.
+      if ((of - 1) * every >= 700 || at >= of) continue;
+      const view = await start("claude");
+      let known = false;
+      await print(view, 4000, (n) => {
+        known ||= current().promptBoxIdle === true;
+        return n % of === at ? claude(["✳ Pondering… (3s)", ""], "", "  main") : claude(DONE, "", `  main  ${n}`);
+      }, every);
+      expect(known || current().promptBoxIdle === true, `every ${every} ms, one of ${of}, from ${at}`).toBe(false);
+      view.unmount();
+    }
+  }, 60_000);
+
+  it("is not, where work is drawn over at once, or while the window hangs", async () => {
+    const view = await start("claude");
+    let known = false;
+    drawnBy = (text) => { screenRows = text.endsWith("work") ? claude(["✳ Pondering… (3s)", ""], "", "  main") : claude(DONE, "", `  main  ${text}`); };
+    const emit = (text: string) => view.tauri.emit("pty://data", { id: "pty-1", data: bytes(text) });
+    // Both frames wait for the same drawing: only the second is ever on screen.
+    for (let n = 0; n < 40; n++) {
+      act(() => { if (n % 4 === 0) emit("work"); emit(`${n}`); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      known ||= current().promptBoxIdle === true;
+    }
+    // Two seconds in which the window draws nothing, with a turn in them.
+    act(() => { emit("work"); vi.setSystemTime(Date.now() + 2000); emit("free"); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    expect(known || current().promptBoxIdle === true).toBe(false);
+  }, 20_000);
 });
 
 describe("a member's tile name reaches the CLI", () => {

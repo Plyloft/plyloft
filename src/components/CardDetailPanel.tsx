@@ -1707,7 +1707,7 @@ function CardDetailEditor({
         useBuilder
           .getState()
           .start(card.workspaceId, card.id)
-          .catch(() => {
+          .then(() => {}, () => {
             // GH #117: the store already reported it; one toast per refusal.
           }),
       );

@@ -1,11 +1,15 @@
 // What the scenarios press and read, through the test bridge's DOM input: no
 // real mouse, no real keys, no clipboard.
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { alive, sleep, until } from "./app.mjs";
-import { CheckFailed } from "./bridge.mjs";
+import { Bridge, CheckFailed } from "./bridge.mjs";
 import { onceInOrder, outOfReach, receivedBy, sessionsOf, submittedBy, writtenTo } from "./lib.mjs";
 import { git } from "./sandbox.mjs";
+import { WINDOWS } from "./windows.mjs";
+
+/** A label with its keys, as the page draws them here (formatKeys). */
+const chord = (name) => (WINDOWS && name ? name.replace("⌘⇧", "Ctrl+Shift+").replace("⌘", "Ctrl+") : name);
 
 export const check = (ok, message, more) => {
   if (!ok) throw new CheckFailed(message, more);
@@ -18,10 +22,33 @@ export class Ui {
     this.say = say; // One line of evidence for the report.
   }
 
+  /** A picture of the window, when the run was asked for them and the helper
+   *  that may take them is open (tools/ply-test-helper). Never a step. */
+  async shot(name) {
+    const folder = process.env.PLY_REHEARSAL_SHOTS;
+    const run = join(this.paths.testRoot, "run");
+    if (!folder || !existsSync(join(run, "helper.sock"))) return;
+    const helper = new Bridge({ socket: join(run, "helper.sock"), token: join(run, "helper.token") });
+    try {
+      await sleep(400);
+      const at = new Date().toTimeString().slice(0, 8).replaceAll(":", "");
+      const { files } = await helper.call("screenshot", { pid: this.app.pid, dir: join(this.paths.testRoot, "shots-tmp"), name: `${at}-${name}` });
+      mkdirSync(folder, { recursive: true });
+      for (const { path } of files) {
+        copyFileSync(path, join(folder, basename(path)));
+        unlinkSync(path);
+      }
+    } catch (error) {
+      this.say(`No picture of ${name}: ${error.message}`);
+    } finally {
+      helper.close();
+    }
+  }
+
   // ── The page ──────────────────────────────────────────────────────────
 
   async click(name, role, index) {
-    return this.app.call("ui.click", { name, role, index });
+    return this.app.call("ui.click", { name: chord(name), role, index });
   }
 
   /** Clicks once the control is there: a menu or a sheet still opening. */
@@ -40,7 +67,7 @@ export class Ui {
   }
 
   async shows(text) {
-    return (await this.app.call("ui.check", { text })).present;
+    return (await this.app.call("ui.check", { text: chord(text) })).present;
   }
 
   /** Something the scenario needs before it can go on. */
@@ -81,7 +108,7 @@ export class Ui {
 
   /** Where a control is, brought into view if a scroll can. */
   async locate(name, role, index) {
-    return this.app.call("ui.locate", { name, role, index });
+    return this.app.call("ui.locate", { name: chord(name), role, index });
   }
 
   /** A person could press it: whole, inside the window, nothing over it. */
@@ -226,6 +253,11 @@ export class Ui {
     git(session.cwd, ["commit", "-q", "-a", "-m", line], this.paths);
   }
 
+  /** What the pretend chats of a team committed of one file, oldest first. */
+  commitsOf(folder, file) {
+    return git(folder, ["log", "--reverse", "--format=%s", "--", file], this.paths).split("\n").filter(Boolean).map((s) => s.replace("pretend: ", ""));
+  }
+
   /** Presses “Finish and check”, the Reviewer left out: it needs an AI. */
   async startChecks() {
     await this.press("Other ways: Finish and check", "button", { seconds: 15 });
@@ -242,7 +274,7 @@ export class Ui {
   }
 
   checksRunning(session) {
-    return existsSync(join(this.paths.control, `checks-running-${session.cwd.split("/").at(-1)}`));
+    return existsSync(join(this.paths.control, `checks-running-${basename(session.cwd)}`));
   }
 
   async checksStarted(session) {
@@ -250,7 +282,7 @@ export class Ui {
   }
 
   async passChecks(session) {
-    this.control(`checks-pass-${session.cwd.split("/").at(-1)}`, "");
+    this.control(`checks-pass-${basename(session.cwd)}`, "");
     await until("the card's checks to end", 10, () => !this.checksRunning(session));
   }
 

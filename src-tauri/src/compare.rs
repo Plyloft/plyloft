@@ -187,6 +187,10 @@ pub(crate) struct Parsed {
     pub earlier: bool,
     /// Claude: the time stamped on the tail's last timestamped entry.
     pub last_entry_ms: Option<i64>,
+    /// The time of the last thing sent by the member or said by the AI, its
+    /// tools' calls included. A CLI that opens a cut conversation writes notes
+    /// of its own after.
+    pub last_work_ms: Option<i64>,
     /// Claude, an open turn: whether it is a planning turn (its prompt was
     /// sent in plan mode, or it called ExitPlanMode); `None` when its prompt
     /// lies before the tail.
@@ -271,7 +275,19 @@ pub(crate) fn tile_answer(live: Option<LiveConversation>) -> CompareAnswer {
         Vendor::Claude => claude_tail,
         Vendor::Codex => codex_tail,
     };
-    let parsed = read_tail(file_tail(file), parse, READ_FIRST, READ_MAX);
+    let mut parsed = read_tail(file_tail(file), parse, READ_FIRST, READ_MAX);
+    // The program that had this turn ended in the middle of it: nothing of it
+    // is from after this one started.
+    let before = |at: Option<i64>| at.zip(live.spawned_ms).is_some_and(|(at, spawned)| at < spawned);
+    // Codex 0.180.0 too: it draws "Conversation interrupted" and its free box,
+    // and writes nothing until it is sent something.
+    if parsed.turn == TurnState::Open && before(parsed.last_work_ms) {
+        parsed.turn = TurnState::Done;
+        parsed.earlier = parsed.found.as_ref().is_some_and(|f| match (f.at_ms, parsed.prompt_ms) {
+            (Some(at), Some(prompt)) => at < prompt,
+            _ => f.kind == AnswerKind::Text,
+        });
+    }
     let mut out = CompareAnswer::without_answer(Some(vendor), link, live.title, parsed.turn);
     // An answer that is blank once cleaned for the paste is none: nothing
     // label-only is ever pasted.
@@ -441,7 +457,7 @@ pub(crate) fn read_tail(
     let mut n = first.min(max).max(1);
     loop {
         let Some((bytes, whole)) = fetch(n) else {
-            return Parsed { turn: TurnState::None, found: None, earlier: false, last_entry_ms: None, planning: None, prompt_ms: None, plan_waits: false, plan_answered: false, plan_refused_ms: None, plan_unread: false, asks: None, newest_asks: None };
+            return Parsed { turn: TurnState::None, found: None, earlier: false, last_entry_ms: None, last_work_ms: None, planning: None, prompt_ms: None, plan_waits: false, plan_answered: false, plan_refused_ms: None, plan_unread: false, asks: None, newest_asks: None };
         };
         let parsed = parse(from_line_start(&bytes, whole), whole);
         // A plan that can't be read back stops the search too: what lies
@@ -498,6 +514,8 @@ struct ClaudeSide {
     times: std::collections::HashMap<String, i64>,
     /// The last timestamped entry's time, of any kind.
     last_at: Option<i64>,
+    /// See `Parsed::last_work_ms`.
+    last_work: Option<i64>,
     /// The prompts (by `uuid`) sent in plan mode.
     plan_prompts: std::collections::HashSet<String>,
     /// Each user entry's time, by `uuid`.
@@ -602,6 +620,9 @@ fn claude_side(text: &str) -> ClaudeSide {
         }
         let sidechain = entry.get("isSidechain").and_then(Value::as_bool) == Some(true);
         let kind = entry.get("type").and_then(Value::as_str);
+        if works(&entry) {
+            side.last_work = line_ms(&entry).max(side.last_work);
+        }
         if !sidechain {
             if kind == Some("system") && entry.get("subtype").and_then(Value::as_str) == Some("turn_duration") {
                 side.turn_ends += 1;
@@ -750,7 +771,7 @@ pub(crate) fn claude_tail(bytes: &[u8], whole: bool) -> Parsed {
     // writes no `turn_duration` after it, so the fold would stay Working.
     let real: Vec<bool> = (0..count).map(|n| !segment(n).is_empty() && !segment(n).iter().all(local_command)).collect();
     let Some(newest) = real.iter().rposition(|r| *r) else {
-        return Parsed { turn: TurnState::None, found: None, earlier: false, last_entry_ms: side.last_at, planning: None, prompt_ms: None, plan_waits: false, plan_answered: false, plan_refused_ms: None, plan_unread: false, asks: None, newest_asks: None };
+        return Parsed { turn: TurnState::None, found: None, earlier: false, last_entry_ms: side.last_at, last_work_ms: side.last_work, planning: None, prompt_ms: None, plan_waits: false, plan_answered: false, plan_refused_ms: None, plan_unread: false, asks: None, newest_asks: None };
     };
     // 1.179.0: the member's question, read with the answer of the same turn.
     let segments: Vec<&[ChatItem]> = (0..count).map(segment).collect();
@@ -816,17 +837,32 @@ pub(crate) fn claude_tail(bytes: &[u8], whole: bool) -> Parsed {
                 // S1: the newest turn ended without an answer of its own.
                 let earlier = n != newest && turn == TurnState::Done;
                 let asks = Some(if n == newest { newest_asks.clone().unwrap_or_else(|| asks_of(n)) } else { asks_of(n) });
-                return Parsed { turn, found: Some(found), earlier, last_entry_ms: side.last_at, planning, prompt_ms, plan_waits, plan_answered, plan_refused_ms, plan_unread: false, asks, newest_asks };
+                return Parsed { turn, found: Some(found), earlier, last_entry_ms: side.last_at, last_work_ms: side.last_work, planning, prompt_ms, plan_waits, plan_answered, plan_refused_ms, plan_unread: false, asks, newest_asks };
             }
             // B1: never an older turn's answer instead of a plan that can't
             // be read. An open turn's plan file may still stand in.
             TurnAnswer::PlanUnread => {
-                return Parsed { turn, found: None, earlier: false, last_entry_ms: side.last_at, planning, prompt_ms, plan_waits, plan_answered, plan_refused_ms, plan_unread: ended, asks: None, newest_asks };
+                return Parsed { turn, found: None, earlier: false, last_entry_ms: side.last_at, last_work_ms: side.last_work, planning, prompt_ms, plan_waits, plan_answered, plan_refused_ms, plan_unread: ended, asks: None, newest_asks };
             }
             TurnAnswer::Nothing => {}
         }
     }
-    Parsed { turn, found: None, earlier: false, last_entry_ms: side.last_at, planning, prompt_ms, plan_waits, plan_answered, plan_refused_ms, plan_unread: false, asks: None, newest_asks }
+    Parsed { turn, found: None, earlier: false, last_entry_ms: side.last_at, last_work_ms: side.last_work, planning, prompt_ms, plan_waits, plan_answered, plan_refused_ms, plan_unread: false, asks: None, newest_asks }
+}
+
+/// Something the member sent or the AI said. Not a tool's result, whose call
+/// came before it, nor what Claude Code writes when it opens a conversation
+/// that was cut (a meta prompt, the `<synthetic>` "No response requested.").
+fn works(entry: &Value) -> bool {
+    match entry.get("type").and_then(Value::as_str) {
+        Some("assistant") => entry["message"].get("model").and_then(Value::as_str) != Some("<synthetic>"),
+        Some("user") => {
+            let result = |b: &Value| b.get("type").and_then(Value::as_str) == Some("tool_result");
+            entry.get("isMeta").and_then(Value::as_bool) != Some(true)
+                && !entry["message"]["content"].as_array().is_some_and(|all| all.iter().any(result))
+        }
+        _ => false,
+    }
 }
 
 /// A local command's line (`<command-name>…`, `<command-message>…`) or a `!`
@@ -1013,6 +1049,7 @@ pub(crate) fn codex_tail(bytes: &[u8], whole: bool) -> Parsed {
     let mut records = false;
     // S1: whether the newest ended turn ended with an answer of its own.
     let mut last_end_answered = true;
+    let mut last_work_ms = None;
     let mut in_turn: Option<(String, Option<i64>)> = None;
     let mut answer: Option<(String, Option<i64>)> = None;
     // 1.179.0: the member's messages of the turn under way, and of `answer`'s.
@@ -1027,6 +1064,10 @@ pub(crate) fn codex_tail(bytes: &[u8], whole: bool) -> Parsed {
         let Some(payload) = entry.get("payload") else { continue };
         records = true;
         let kind = payload.get("type").and_then(Value::as_str);
+        // One without a time counts as now: no time is known then.
+        if matches!((entry.get("type").and_then(Value::as_str), kind), (Some("response_item"), _) | (Some("event_msg"), Some("task_started" | "user_message"))) {
+            last_work_ms = line_ms(&entry);
+        }
         match (entry.get("type").and_then(Value::as_str), kind) {
             (Some("event_msg"), Some("task_started")) => {
                 open = true;
@@ -1095,7 +1136,7 @@ pub(crate) fn codex_tail(bytes: &[u8], whole: bool) -> Parsed {
     });
     let earlier = turn == TurnState::Done && found.is_some() && !last_end_answered;
     let asks = if found.is_some() { answer_asks } else { None };
-    Parsed { turn, found, earlier, last_entry_ms: None, planning: None, prompt_ms: None, plan_waits: false, plan_answered: false, plan_refused_ms: None, plan_unread: false, asks, newest_asks: None }
+    Parsed { turn, found, earlier, last_entry_ms: None, last_work_ms, planning: None, prompt_ms: None, plan_waits: false, plan_answered: false, plan_refused_ms: None, plan_unread: false, asks, newest_asks: None }
 }
 
 /// 1.188.0 (search in past chats): the words the member typed in a refusal

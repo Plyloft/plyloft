@@ -1,10 +1,11 @@
 // 1.186.0: the Inbox reopens the sessions of the last quit, for every
 // project, one at a time, only on a press, and can be stopped.
+import { TICK } from "../lib/connectTick";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ReopenAllOffer } from "../components/ReopenAllOffer";
 import type { ShellEnvInfo, TerminalSession } from "../ipc";
 import { useDoctor } from "../store/doctorStore";
-import { reopenProjects, resetReopenAllForTests, UP_WAIT_MS, useReopenAll, useWarmAsk } from "../store/reopenAll";
+import { reopenProjects, resetReopenAllForTests, takeTurn, UP_WAIT_MS, useReopenAll, useWarmAsk } from "../store/reopenAll";
 import { resetReopenForTests, useReopen } from "../store/reopenStore";
 import { useTiles } from "../store/tileStore";
 import { useToasts } from "../store/toastStore";
@@ -114,6 +115,17 @@ describe("the Inbox's offer to reopen the sessions of the last quit", () => {
     expect(useReopen.getState().byWorkspace.a.map((x) => x.title)).toEqual(["Two"]);
   });
 
+  it("waits while a Connect team opens a chat, so two never start together", async () => {
+    const giveBack = takeTurn()!;
+    const r = show({ a: [row("1", "One")] });
+    await r.user.click(screen.getByRole("button", { name: /^Reopen it/ }));
+    await new Promise((done) => setTimeout(done, 30));
+    expect(names()).toEqual([]);
+    expect(takeTurn()).toBeNull();
+    act(giveBack);
+    await waitFor(() => expect(names()).toEqual(["One"]));
+  });
+
   it("one that couldn't be checked this time stays offered", async () => {
     const r = show({ a: [row("1", "One")] }, { check: () => Promise.reject(new Error("busy")) });
     await r.user.click(screen.getByRole("button", { name: /^Reopen it/ }));
@@ -122,19 +134,20 @@ describe("the Inbox's offer to reopen the sessions of the last quit", () => {
     expect(r.tauri.callsOf("terminal_reopen_dismiss")).toHaveLength(0);
   });
 
-  it("with the window hidden the line waits, so they don't start together on the way back", async () => {
+  it("goes on with the window hidden, one at a time, also when only the backend's tick comes", async () => {
     const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
-    const flip = (v: boolean) => act(() => { hidden.mockReturnValue(v); document.dispatchEvent(new Event("visibilitychange")); });
-    const r = show({ a: [row("1", "One"), row("2", "Two")] }, { fakeTimers: true });
+    const r = show({ a: [row("1", "One"), row("2", "Two"), row("3", "Three")] }, { fakeTimers: true });
     await r.user.click(screen.getByRole("button", { name: /^Reopen them/ }));
-    flip(true);
-    await act(async () => void (await vi.advanceTimersByTimeAsync(3 * UP_WAIT_MS)));
+    act(() => { hidden.mockReturnValue(true); document.dispatchEvent(new Event("visibilitychange")); });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(UP_WAIT_MS - 1000)));
     expect(names()).toEqual(["One"]);
-    flip(false);
-    await act(async () => void (await vi.advanceTimersByTimeAsync(1000)));
-    expect(names()).toEqual(["One"]);
-    await act(async () => void (await vi.advanceTimersByTimeAsync(UP_WAIT_MS)));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1100)));
     expect(names()).toEqual(["One", "Two"]);
+    // Suspended: the clock goes on, no timer runs until the tick.
+    vi.setSystemTime(Date.now() + UP_WAIT_MS);
+    await act(async () => { r.tauri.emit(TICK, null); await Promise.resolve(); });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1)));
+    expect(names()).toEqual(["One", "Two", "Three"]);
     hidden.mockRestore();
   });
 

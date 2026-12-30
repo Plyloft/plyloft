@@ -145,6 +145,16 @@ export function pasteSettleMaxMs(text: string): number {
     Math.max(PASTE_SETTLE_MAX_MS, text.length * PASTE_SETTLE_MS_PER_CHAR),
   );
 }
+/** Codex drew nothing for this long and its box doesn't show the text: it
+ *  isn't going to, and no Enter goes in the dark. A team's message, or
+ *  a wake, of which the box shows a first part is still being read
+ *  (`pastePartShown`). */
+export const PASTE_SHOWN_MAX_MS = 15_000;
+/** While it draws it is still reading, on a busy computer a few characters at
+ *  a time. Something else may move on that screen for ever, so not past this:
+ *  a team's message, which nobody waits for; the person's own (`readMaxMs`). */
+export const TEAM_READ_MAX_MS = 180_000;
+export const PERSON_READ_MAX_MS = 60_000;
 export const PASTE_SETTLE_POLL_MS = 100;
 
 /**
@@ -183,6 +193,21 @@ export interface PasteSubmitDeps {
    *  takes the keys instead (its transcript search: `codexOverlayOpen`);
    *  null when no live screen can be read. Absent: never checked. */
   overlayOpen?(): boolean | null;
+  /** Whether the box on screen, read right now, shows all of the text and no
+   *  more (`boxShowsWholePaste`). Until it does Codex is still reading, and an
+   *  Enter becomes a line of the paste: no Enter goes. Absent: the session's
+   *  silence is all there is to go by. */
+  pasteShown?(): boolean | Promise<boolean>;
+  /** Whether that box shows a first part of the text and nothing else. While
+   *  it does, silence alone doesn't end the wait: `readMaxMs` does. Absent:
+   *  silence ends it. */
+  pastePartShown?(): boolean;
+  /** How long a session that keeps drawing is given to show it all. Absent:
+   *  `pasteSettleMaxMs`. */
+  readMaxMs?: number;
+  /** The person typed there since, or something is asked: the wait is over
+   *  and no Enter goes. Absent: never. */
+  interrupted?(): boolean;
   /** 1.177.0 Compare: checked right before each Enter Plyloft writes; false
    *  means the pass is no longer wanted (the member typed, cancelled, turned
    *  it off, the pair changed) and no Enter is sent (`ENTER_NOT_WANTED`).
@@ -276,6 +301,24 @@ function screenUnread(deps: PasteSubmitDeps): boolean {
   return holds === null && overlay === null;
 }
 
+/** The box shows all of the text; one that can't be read says no. */
+async function wholePasteShown(deps: PasteSubmitDeps): Promise<boolean> {
+  try {
+    return (await deps.pasteShown?.()) === true;
+  } catch {
+    return false;
+  }
+}
+
+/** The box shows a first part of the text; one that can't be read says no. */
+function partShown(deps: PasteSubmitDeps): boolean {
+  try {
+    return deps.pastePartShown?.() === true;
+  } catch {
+    return false;
+  }
+}
+
 async function writeEnter(deps: PasteSubmitDeps): Promise<void> {
   if (!deps.enter) return deps.write(new TextEncoder().encode(SUBMIT));
   if (!(await deps.enter())) throw new Error(PASTE_STILL_UNSENT);
@@ -306,23 +349,52 @@ export async function writePasteThenSubmit(
     await confirmSubmit(deps);
     return result;
   }
+  const began = deps.now();
   await deps.write(pasteBodyBytes(text));
   const start = deps.now();
   const max = pasteSettleMaxMs(text);
+  const silentMax = max === PASTE_SETTLE_MAX_MS ? PASTE_SHOWN_MAX_MS : max;
+  const readMax = Math.max(deps.readMaxMs ?? 0, max);
+  let missed = 0;
+  // Past `max`, the first of the looks in a row that saw all of the text.
+  let shownAt: number | null = null;
   for (;;) {
     await deps.sleep(PASTE_SETTLE_POLL_MS);
     const now = deps.now();
-    if (now - start >= max) {
+    let capped = now - start >= max;
+    if (deps.pasteShown) {
+      const silent = now - Math.max(start, (await lastOutputSince(deps, began)) ?? start);
+      const quiet = silent >= silentMax - PASTE_SETTLE_POLL_MS;
+      const over = now - start >= readMax || (quiet && !partShown(deps));
+      if (over || capped) {
+        const shown = await wholePasteShown(deps);
+        // Two looks: one may be at a frame half drawn.
+        missed = shown || !over ? 0 : missed + 1;
+        if (missed > 1) throw new Error(PASTE_STILL_UNSENT);
+        shownAt = shown ? (shownAt ?? now) : null;
+        // Something else never goes quiet there: the text itself has rested.
+        capped &&= shownAt !== null && now - shownAt >= PASTE_SETTLE_QUIET_MS;
+      }
+    }
+    if (capped) {
       result = "capped";
       break;
     }
     if (now - start < PASTE_SETTLE_MIN_MS) continue;
-    const last = await lastOutputSince(deps, start);
+    // Over already: a box with more in it never comes to show ours alone.
+    if (overlaySeen(deps)) throw new Error(OVERLAY_TOOK_PASTE);
+    if (deps.interrupted?.()) throw new Error(ENTER_NOT_WANTED);
+    const last = await lastOutputSince(deps, began);
     // F1: Codex has to have read the keys — its redraw comes after the
-    // paste. A Codex that has not read them yet (busy finishing its turn)
-    // prints nothing, and an Enter written then reached it inside the
-    // burst. Unknown (the stamp can't be read): the paste's own time.
-    if (last !== null && last < start) continue;
+    // paste. Unknown (the stamp can't be read): the paste's own time.
+    // The write's answer can reach the window after Codex drew the text: a
+    // stamp from during the write counts too, but only with all of the text
+    // in the box.
+    if (last !== null && last < start && (last < began || !deps.pasteShown)) continue;
+    // Codex 0.180.0 on a Windows 11 VM read 1394 keys for 1.4 s and drew
+    // nothing of them, while the session's silence had passed long before:
+    // the Enter became a line of the paste, and a second one sent it.
+    if (deps.pasteShown && !(await wholePasteShown(deps))) continue;
     if (now - (last ?? start) >= PASTE_SETTLE_QUIET_MS) {
       result = "settled";
       break;

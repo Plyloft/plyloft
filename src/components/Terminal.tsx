@@ -24,7 +24,7 @@ import { useSettings } from "../store/settingsStore";
 import { zoomKeyAction } from "../lib/textSize";
 import { textSizeNow, useTextSize, zoomText } from "../store/textZoomStore";
 import { REFIT_AFTER_SIZE_MS, followScreenReader, trailing } from "./terminalReading";
-import { useTiles } from "../store/tileStore";
+import { ptyIdFor, useTiles } from "../store/tileStore";
 import { codexStatusCheck } from "../lib/codexStatusCheck";
 import { checkResumedCodex, notifyCodexChange, pendingCliRenameOf } from "../store/tileTitles";
 import { passNameToCli } from "../lib/cliRename";
@@ -34,7 +34,7 @@ import { cliFreshCheck, cliStartVerdict, type TileCli } from "../lib/ptySpawnIpc
 import { codexStartWaitText } from "../lib/codexUpdateNotice";
 import { useDoctor } from "../store/doctorStore";
 import { decodeCliUnavailable } from "../lib/cliUnavailable";
-import { newPtyId, ptyEventGate } from "../lib/earlyPtyEvents";
+import { ptyEventGate } from "../lib/earlyPtyEvents";
 import {
   exitAsksBackend,
   verdictStartFailure,
@@ -80,7 +80,8 @@ import { usagePromptClear, weeklyUsageWatcher } from "../lib/claudeWeeklyUsage";
 import { useClaudeAccounts } from "../store/claudeAccountsStore";
 import { screenQuestion } from "../lib/questionText";
 import { registerQuestionReader } from "../store/questionReaders";
-import { codexResumePickerOpen, codexScreenFacts, liveScreenFacts, noteTileInput, registerTileScreen, registerTileSelection, screenShape } from "../lib/tileScreen";
+import { codexResumePickerOpen, codexScreenFacts, liveScreenFacts, noteTileInput, registerTileScreen, registerTileSelection, registerTileSettle, screenShape } from "../lib/tileScreen";
+import { freeBoxWatch, provenFree } from "../lib/freeBoxWatch";
 import { questionRecheck } from "../lib/questionGone";
 import type { TileQuestion } from "../lib/tileStatusLine";
 import { inputRowCells } from "../lib/inputRow";
@@ -106,7 +107,8 @@ import {
   tileHeaderStatusFor,
   type ReadinessKind,
 } from "../lib/tileHeaderStatus";
-import { createWriteBatcher } from "../lib/xtermBatch";
+import { clearsScreen, drawNow, followDrawn, screenLost, type DrawnStream } from "../lib/ptyDrawn";
+import { createWriteBatcher, parseAtOnce } from "../lib/xtermBatch";
 import {
   readinessNotedOnScreenChange,
   readinessNotesDraw,
@@ -119,6 +121,8 @@ import { drawShown, holdHiddenDraws } from "../lib/hiddenDraw";
 import { tellInputFull } from "../lib/ptyInputFull";
 import { fitGrid, gridFor } from "../lib/gpuGrid";
 import { gridSender } from "../lib/builderResize";
+import { keySeen } from "../lib/codexPermission";
+import { ptyWriteSeen } from "../lib/ptyOwnWrite";
 import { guardPty, isPtyClosing, type GuardedPty } from "../lib/ptyGone";
 import { handleAltArrowKey, handleTerminalClipboardKey, terminalKeyAction } from "../lib/terminalKeys";
 import { terminalFormShortcut } from "../lib/shortcuts";
@@ -406,9 +410,14 @@ export function Terminal({
     // Not a buffer switch's event (xterm 6): `watchContentScroll`.
     const scrollWatch = byScreen ? watchContentScroll(term, () => (scrolledInBatch = true)) : null;
     const typedEarly = earlyTyping(readinessKind === "shell" && !tryTarget);
-    const batcher = createWriteBatcher((data) => {
+    let drawnStream: DrawnStream | null = null;
+    const batcher = createWriteBatcher((data, pieces) => {
       scrolledInBatch = false;
-      term.write(data, () => {
+      let counted = false;
+      const parsed = () => {
+        counted = true;
+        lookAtDrawnBox();
+        drawnStream?.drew(data.length, screenLost(ptyId) && clearsScreen(data));
         const scrolled = scrolledInBatch;
         scrolledInBatch = false;
         // One read of the screen for both.
@@ -427,7 +436,20 @@ export function Terminal({
           }
         }
         scheduleReadinessScan();
-      });
+      };
+      try {
+        // While a box counts as free, each piece is looked at: one may draw
+        // over another before anything is on screen.
+        if (pieces.length > 1 && boxFree.counting()) {
+          for (const piece of pieces.slice(0, -1)) term.write(piece, lookAtDrawnBox);
+          term.write(pieces[pieces.length - 1], parsed);
+        } else term.write(data, parsed);
+      } catch (e) {
+        if (counted) throw e;
+        // xterm refuses more than 50 MB that wait. The screen is an old one
+        // until the program draws all of it again.
+        drawnStream?.refused(data.length);
+      }
     });
 
     // v0.10.0 Command Blocks: the OSC 133 handler is registered
@@ -693,6 +715,17 @@ export function Terminal({
       promptBoxTimer = setTimeout(() => {
         promptBoxTimer = null;
         if (!ptyId) return;
+        // The time runs from the bytes, not from their drawing: in a hidden
+        // window xterm draws later, and nothing would look again.
+        if (!drawNow(ptyId)) return screenLost(ptyId) ? undefined : schedulePromptBoxScan();
+        void settle();
+      }, delay);
+    };
+    /** `looks`: asked by somebody who only wants to know. It types nothing,
+     *  and what else a scan starts waits for the scan. */
+    const settle = async (looks = false): Promise<void> => {
+        if (!ptyId) return;
+        let judged: Promise<void> | null = null;
         // #47: the settled tail, not the last raw rows — an inline TUI
         // (Codex) starts at the top of a fresh screen, below which a tall
         // tile is blank.
@@ -716,7 +749,7 @@ export function Terminal({
         }
         // 1.177.0 Compare: a Codex tile whose buffer is back at its start
         // screen after a turn was on it started a new conversation (`/new`).
-        if (vendor === "codex") {
+        if (vendor === "codex" && !looks) {
           const buf = term.buffer.active;
           noteCodexScreen(ptyId);
           const current = useTiles.getState().getTileByPtyId(ptyId);
@@ -740,7 +773,7 @@ export function Terminal({
           const id = ptyId;
           const decision = decisionMatcherFor(vendor)(tail);
           const screen = settledTail(screenRows(term), 40).join("\n");
-          void tileScreenBlock(screen)
+          judged = tileScreenBlock(screen)
             .then((block) => {
               if (ptyId !== id) return;
               useTiles
@@ -755,7 +788,7 @@ export function Terminal({
         // only that grey text (`renameMayType`, review S1-2): never a paste
         // or image placeholder, a character under the cursor, or a row
         // whose cells can't be read.
-        if (!renaming && idleNow && renameMayType(emptyNow, cells)) {
+        if (!looks && !renaming && idleNow && renameMayType(emptyNow, cells)) {
           const id = ptyId;
           const tile = useTiles.getState().getTileByPtyId(id);
           const name = tile?.pendingCliRename;
@@ -784,7 +817,7 @@ export function Terminal({
             });
           }
         }
-        if (dictationTarget?.mode === "shell") {
+        if (dictationTarget?.mode === "shell" && !looks) {
           const id = ptyId;
           ptyPromptIdle(id)
             .then((idle) => {
@@ -794,8 +827,14 @@ export function Terminal({
               shellAtPrompt = false;
             });
         }
-      }, delay);
+        await judged;
     };
+    const unregisterSettle = screenTileId && vendor
+      ? registerTileSettle(screenTileId, async () => {
+          if (!ptyId || Date.now() - lastDataStamp < PROMPT_BOX_SETTLE_MS || !drawNow(ptyId)) return;
+          await settle(true);
+        })
+      : null;
     // Terminals block P2 walk: a name the member has just given is typed as
     // soon as the prompt is idle and empty — not at the session's next
     // output, which could be after a `/clear` (and name the wrong
@@ -844,6 +883,11 @@ export function Terminal({
       workingAtRedraw = scanMemory.lastVerdict === false || now - scanMemory.activityAt < READY_QUIET_MS;
       rebaselineUntil = now + RESIZE_REBASELINE_MS;
     };
+    const boxFree = freeBoxWatch();
+    const lookAtDrawnBox = () => {
+      if (!vendor || !boxFree.counting()) return;
+      boxFree.drawn(provenFree(liveScreenFacts(vendor, screenRows(term), inputRowCells(term, vendor))));
+    };
     /** On the rows of the last re-read, a menu of any kind. */
     let menuOnRows = true;
     const recheckQuestion = questionRecheck<TileQuestion>({
@@ -885,6 +929,9 @@ export function Terminal({
       } else {
         // A usage panel may redraw continuously. Reuse this throttled
         // post-parse scan so a reading does not depend on 700 ms of silence.
+        // What already came is drawn first: in a hidden window a turn may
+        // wait there, under a box that still looks free.
+        const upToDate = drawNow(id);
         const visibleRows = screenRows(term);
         const probe = readinessProbe(readinessKind, visibleRows);
         if (weekly?.watching()) {
@@ -897,6 +944,11 @@ export function Terminal({
         if (readinessKind === "codex") noteCodexScreen(id);
         // Nor would it see that a question was answered.
         recheckQuestion(() => settledTail(visibleRows, 40).join("\n"));
+        // Nor that its box is free, under a clock that never stops.
+        if (vendor && upToDate && boxFree.look(provenFree(liveScreenFacts(vendor, visibleRows, inputRowCells(term, vendor))), Date.now())) {
+          useTiles.getState().markPromptBox(id, true, promptInputEmpty(vendorCmd, settledTail(visibleRows, PROMPT_BOX_TAIL_ROWS).join("\n")), false);
+          if (!menuDrawn(visibleRows)) useTiles.getState().markMenu(id, false);
+        }
         ({ idle, status, signature, waiting, background, running } = probe);
         welcome = welcomeOnly({ kind: readinessKind, resumed: resumesConversation(readinessKind, args), sent: sentSinceSpawn, rows: visibleRows, cells: readinessKind === "claude" ? inputRowCells(term, "claude") : null });
       }
@@ -979,7 +1031,13 @@ export function Terminal({
     // 1.176.0 R7: the tile's PTY id is its own, and it listens before the
     // spawn: what arrives first is held (`lib/earlyPtyEvents`) and handed to
     // the handlers below once the spawn returned, in order, each once.
-    const wantedId = newPtyId();
+    const wantedId = ptyIdFor(tileId ?? screenTileId);
+    drawnStream = followDrawn(wantedId, () => {
+      parseAtOnce(term);
+      batcher.flush();
+      // Of a batch written in pieces only the first is parsed at once.
+      parseAtOnce(term);
+    });
     let spawnAt = 0;
     // The died-at-once facts (`lib/startFailure`): typing, the program's
     // screen set-up, and its first output as text (bounded).
@@ -997,6 +1055,7 @@ export function Terminal({
       if (!ptyId) return;
       noteStartOutput(data);
       lastDataStamp = Date.now();
+      boxFree.heard(lastDataStamp);
       // markOutput coalesces (1s) and the prompt-box scan debounces
       // (700ms) — both fire on enqueue; the ≤50ms flush lag is
       // absorbed by their own windows.
@@ -1081,7 +1140,10 @@ export function Terminal({
         // CLI's last words and its exit all reach this tile. Under the id
         // asked for until the spawn returns, then the one it returned (the
         // same, from this backend).
-        unlistenData = await onPtyData((_id, data) => gate.push({ kind: "data", data }), (id) => id === (ptyId ?? wantedId));
+        unlistenData = await onPtyData((_id, data, offset) => {
+          drawnStream?.arrived(data.length, offset);
+          gate.push({ kind: "data", data });
+        }, (id) => id === (ptyId ?? wantedId));
         unlistenExit = await onPtyExit((eventId, code) => {
           if (eventId === (ptyId ?? wantedId)) gate.push({ kind: "exit", code });
         });
@@ -1118,7 +1180,7 @@ export function Terminal({
         // and the grid's reflow must not reach a gone session (lib/ptyGone).
         // A size the PTY has already isn't sent again (`lib/builderResize`).
         const sendGrid = gridSender((cols, rows) => ptyResize(ptyId ?? wantedId, cols, rows), spawned);
-        if (ptyId) pty = guardPty(ptyId, { write: ptyWrite, refused: tellInputFull, resize: (_id, cols, rows) => sendGrid(cols, rows) });
+        if (ptyId) pty = guardPty(ptyId, { write: (id, data, seen) => (seen ? ptyWriteSeen(id, data, seen) : ptyWrite(id, data)), refused: tellInputFull, resize: (_id, cols, rows) => sendGrid(cols, rows) });
         if (onPtyId && ptyId) onPtyId(ptyId);
         // GH #70: a shell already idle at its prompt is judged by the
         // foreground probe, whatever it printed (now never lost: R7).
@@ -1132,6 +1194,8 @@ export function Terminal({
           // to the PTY, but they are not the member typing: no input stamp
           // (its echo window would hide real output), never a submitted line.
           const input = memberInput(data);
+          // Read before anything else moves: an answer to Codex sends nothing.
+          const seen = vendor === "codex" && ptyId ? keySeen(ptyId, data, () => screenRows(term)) : undefined;
           if (input.typed) {
             inputRevision++;
             if (statusCheck && ptyId) {
@@ -1168,7 +1232,7 @@ export function Terminal({
               }
             }
           }
-          pty?.write(enc.encode(data));
+          pty?.write(enc.encode(data), seen);
         };
         // R7: what came before the spawn returned, in order — after the
         // input path exists, so xterm's replies to a held query (a DA1, a
@@ -1250,6 +1314,7 @@ export function Terminal({
       dictation?.dispose();
       unregisterScreen?.();
       unregisterSelection?.();
+      unregisterSettle?.();
       unregisterQuestion?.();
       unsubCompare?.();
       term.textarea?.removeEventListener("blur", onDictationBlur);
@@ -1274,6 +1339,7 @@ export function Terminal({
       termRef.current = null;
       themeReportsRef.current = null;
       setTermInst(null);
+      drawnStream?.end();
       batcher.dispose(); // before term.dispose: final flush targets a live term
       scrollWatch?.dispose();
       undoPaste();

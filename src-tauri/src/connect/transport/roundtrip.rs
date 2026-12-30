@@ -1074,6 +1074,54 @@ fn a_task_is_received_only_once_the_cli_acknowledged_it() {
     }
 }
 
+/// As `tasked`, in a run the person started.
+fn in_a_run() -> (Hub, String, Option<String>) {
+    let (hub, first, thread) = tasked();
+    let mut rooms = hub.0.lock();
+    let room = rooms.get_mut("w").unwrap();
+    room.items.retain(|x| x.id != first);
+    crate::connect::run::checks::team_of(room, "a", "d");
+    let key = room.assign("a", vec!["d".into()], "synthetic task").unwrap()[0].0.clone();
+    drop(rooms);
+    (hub, key, thread)
+}
+
+#[test]
+fn a_task_of_a_run_is_handed_over_whole_and_nothing_else_until_it_is_looked_at() {
+    let (hub, key, thread) = in_a_run();
+    let next = hub.0.lock().get_mut("w").unwrap().assign("a", vec!["d".into()], "the next one").unwrap()[0].0.clone();
+    let reply = receive_once(&hub, &thread, |_| (), |_| (), true);
+    assert!(reply["text"].as_str().unwrap().contains("synthetic task"));
+    // The next one waits: this one isn't over.
+    let began = std::time::Instant::now();
+    let reply = receive_once(&hub, &thread, |_| (), |_| (), true);
+    let said = reply["text"].as_str().unwrap();
+    assert!(said.contains(&key) && said.contains("Finish your turn".to_lowercase().as_str()), "{said}");
+    assert!(began.elapsed() < Duration::from_secs(5), "at once");
+    let mut rooms = hub.0.lock();
+    let room = rooms.get_mut("w").unwrap();
+    assert_eq!(room.items.iter().find(|x| x.id == next).unwrap().status, "sent");
+    assert!(room.listening.is_empty(), "a chat of a run doesn't listen");
+}
+
+#[test]
+fn a_stop_during_validation_keeps_the_task_for_resume() {
+    let (hub, key, thread) = in_a_run();
+    let during = hub.clone();
+    let reply = receive_once(
+        &hub,
+        &thread,
+        move |_| during.0.lock().get_mut("w").unwrap().control(Action::PauseRun).unwrap(),
+        |_| (),
+        true,
+    );
+    let said = reply["text"].as_str().unwrap();
+    assert!(said.contains("paused this team") && !said.contains("synthetic task"), "{said}");
+    let rooms = hub.0.lock();
+    let item = rooms["w"].items.iter().find(|x| x.id == key).unwrap();
+    assert!(item.status == "sent" && item.received.is_empty() && item.claimed.is_empty());
+}
+
 #[test]
 fn a_cancel_or_withdrawal_during_validation_beats_the_delivery() {
     type Race = fn(&mut Room, &str);
@@ -1124,7 +1172,7 @@ fn a_cancel_after_the_handoff_stays_cancelled_and_the_report_says_stop() {
     let mut rooms = hub.0.lock();
     let r = rooms.get_mut("w").unwrap();
     assert_eq!(r.items[0].status, "cancelled");
-    let refused = r.report_task("d", &key, "accepted", "on it").unwrap_err();
+    let refused = r.report_task("d", &key, "accepted", "on it", None).unwrap_err();
     assert!(refused.contains("Stop working"), "{refused}");
 }
 
@@ -1198,11 +1246,13 @@ fn real_sidecars_assign_report_and_follow_a_task() {
         topic: "Team work".into(),
         links: vec![Member { id: "f".into(), tasks: true }],
     });
-    act(Action::States { states: HashMap::from([("f".into(), ChatState::YourTurn)]) });
+    act(Action::States { states: HashMap::from([("f".into(), ChatState::YourTurn)]), drafts: Default::default() });
     let peers = data(d.call("peers", json!({})));
     assert_eq!(peers["identity"]["orchestrator"], true);
     assert_eq!(peers["links"][0]["takesTasks"], true);
     assert_eq!(peers["links"][0]["state"], "yourTurn");
+    act(Action::States { states: HashMap::from([("f".into(), ChatState::Background)]), drafts: Default::default() });
+    assert_eq!(data(d.call("peers", json!({})))["links"][0]["state"], "working", "a word the agents know");
     let worker = data(f.call("peers", json!({})));
     assert_eq!(worker["links"][0]["assignsTasks"], true);
     assert!(worker["links"][0].get("state").is_none());
@@ -1251,6 +1301,58 @@ fn real_sidecars_assign_report_and_follow_a_task() {
     assert!(again.to_string().contains("hasn't decided"));
     let seen = data(d.call("cards", json!({})));
     assert_eq!((seen["cards"].as_array().unwrap().len(), &seen["cards"][7]["state"]), (8, &json!("waitingForUser")));
+}
+
+#[test]
+#[ignore = "requires a freshly built ply-mcp executable via PLY_CONNECT_TEST_SIDECAR"]
+fn real_sidecars_of_a_run_review_with_a_verdict_and_ask_for_a_chat() {
+    let executable = PathBuf::from(
+        std::env::var_os("PLY_CONNECT_TEST_SIDECAR").expect("set PLY_CONNECT_TEST_SIDECAR"),
+    );
+    let executable = crate::platform::canonicalize(executable).unwrap();
+    let owner = TestHub(Hub::default());
+    let hub = &owner.0;
+    let mut room = crate::connect::tests::fixture();
+    room.nodes.retain(|p| p.provider == "Codex");
+    for p in &mut room.nodes {
+        p.thread = None;
+        p.ready = false;
+    }
+    hub.0.lock().insert("test".into(), room);
+    let mut d = Client::start(hub, "d", &executable);
+    let mut f = Client::start(hub, "f", &executable);
+    let within = |change: &dyn Fn(&mut Room)| change(hub.0.lock().get_mut("test").unwrap());
+    assert_eq!(d.call("open_chats", json!({"chats":[{"provider":"Codex","role":"Tests"}]}))["isError"], true);
+    within(&|r| {
+        r.control(Action::Orchestrate { id: "d".into(), topic: "Team work".into(), links: vec![Member { id: "f".into(), tasks: true }] }).unwrap();
+        crate::connect::run::checks::team_of(r, "d", "f");
+    });
+    assert_eq!(data(d.call("peers", json!({})))["team"]["moreChats"], 1);
+    assert!(f.call("ask", json!({"to":"d","text":"which one?","revision":"HEAD"}))["isError"] == true);
+    let more = data(d.call("open_chats", json!({"chats":[{"provider":"Codex","role":"Tests"}]})));
+    assert_eq!((&more["opening"], &more["moreChats"]), (&json!(1), &json!(0)));
+    let task = data(d.call("assign", json!({"to":"f","text":"Fix it"})))["tasks"][0]["task"].as_str().unwrap().to_owned();
+    assert_eq!(data(f.call("receive", json!({})))["request"], json!(task));
+    eventually(|| hub.0.lock()["test"].items.iter().any(|x| x.id == task && x.status == "received"));
+    // As after.rs asks for one, here of the only other chat.
+    within(&|r| {
+        let review = r.queue_fix(&task, "Read abc..def").unwrap();
+        let a = r.after_of(&review).unwrap();
+        a.stage = crate::connect::run::Stage::Reviewing;
+    });
+    let got = data(f.call("receive", json!({})));
+    let review = got["request"].as_str().unwrap().to_owned();
+    assert!(got["review"].as_str().unwrap().contains("verdict"));
+    eventually(|| hub.0.lock()["test"].items.iter().any(|x| x.id == review && x.status == "received"));
+    assert_eq!(f.call("report", json!({"request":review,"stage":"accepted","text":"on it"}))["isError"], false);
+    assert_eq!(f.call("report", json!({"request":review,"stage":"completed","text":"fine"}))["isError"], true);
+    assert_eq!(f.call("report", json!({"request":review,"stage":"completed","text":"fine","verdict":"approve"}))["isError"], false);
+    within(&|r| {
+        let _ = r.tell_lead(&task);
+    });
+    let tasks = data(d.call("tasks", json!({})));
+    let first = tasks["tasks"].as_array().unwrap().iter().find(|t| t["task"] == json!(task)).unwrap();
+    assert_eq!(first["plyloftAfter"]["review"], "approve");
 }
 
 #[test]
@@ -1315,8 +1417,8 @@ fn only_a_task_says_orchestrator_and_only_plyloft_says_task_report() {
         r.items.clear();
         key = r.assign("f", vec!["d".into()], "Fix it").unwrap()[0].0.clone();
         Room::task_received(&mut r.items[0]);
-        r.report_task("d", &key, "accepted", "ok").unwrap();
-        r.report_task("d", &key, "completed", "All green").unwrap();
+        r.report_task("d", &key, "accepted", "ok", None).unwrap();
+        r.report_task("d", &key, "completed", "All green", None).unwrap();
     });
     let real = read_as(&hub, "f");
     assert_eq!(real["taskReport"], json!({"task": key, "state": "completed"}));

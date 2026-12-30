@@ -14,6 +14,7 @@ import { QUESTIONS } from "./pretend-cli.mjs";
 import { build, keepEvidence, wipe } from "./sandbox.mjs";
 import { SCENARIOS } from "./scenarios.mjs";
 import { Ui } from "./ui.mjs";
+import { layout as windowsLayout, WINDOWS } from "./windows.mjs";
 
 const fail = (message) => {
   console.error(`✗ ${message}`);
@@ -54,7 +55,7 @@ async function rehearse(scenario, { app, paths, folder, keep }) {
   const cards = github ? [] : ["Card A", "Card B"];
   let running;
   try {
-    build(paths, { cards, second: scenario.secondProject === true, github, connect: scenario.connect === true });
+    build(paths, { cards, second: scenario.secondProject === true, github, connect: scenario.connect === true, textSize: scenario.textSize });
     running = new App({ app, paths, user: userInfo().username, plan: github ? pretendPlan(paths) : null });
   } catch (caught) {
     return { ...scenario, outcome: outcome(scenario, caught), error: caught.message, evidence, seconds: (Date.now() - began) / 1000, files: null };
@@ -79,6 +80,8 @@ async function rehearse(scenario, { app, paths, folder, keep }) {
   const left = await running.end();
   if (stopping) return new Promise(() => {});
   current = null;
+  const unproven = running.unproven();
+  if (unproven.length) evidence.push(`Not proven to come from the app, left alone: ${unproven.map((p) => `${p.pid} ${p.program || p.args}`).join("; ")}.`);
   const log = existsSync(paths.log) ? parseLog(readFileSync(paths.log, "utf8")) : [];
   // Whatever a scenario looks at, this holds in all of them.
   error = verdict(error, { foreign: running.foreign, atQuestions: bytesAtQuestions(log, QUESTIONS), left });
@@ -101,12 +104,14 @@ async function main() {
   }
   if (options.help) return void console.log(USAGE);
   if (options.list) return void console.log(SCENARIOS.map((s) => `${s.name}\n    ${s.about}${s.expectedToFail ? `\n    Expected to fail: ${s.expectedToFail}` : ""}`).join("\n"));
-  if (process.platform !== "darwin") fail("the rehearsal runs on a Mac only for now (docs/app-tester/DESIGN.md, “The rehearsal”)");
+  if (!WINDOWS && process.platform !== "darwin") fail("the rehearsal runs on a Mac and on Windows (docs/app-tester/DESIGN.md, “The rehearsal”)");
   const app = options.app ?? namedApp();
   const problem = appProblem(app);
   if (problem) fail(problem);
 
-  const paths = layout(join(homedir(), "Library", "Application Support"));
+  const root = process.env.PLY_REHEARSAL_ROOT;
+  if (WINDOWS && !root) fail("PLY_REHEARSAL_ROOT isn't set: the folder of its own for this run");
+  const paths = WINDOWS ? windowsLayout(root) : layout(join(homedir(), "Library", "Application Support"));
   const release = await oneAtATime(options.wait);
   const started = new Date();
   const stamp = started.toISOString().replace(/[:T]/g, "-").slice(0, 19);
@@ -118,7 +123,7 @@ async function main() {
     stopping = true;
     console.error(`\n• stopped (${signal}): closing Plyloft Test`);
     const left = (await current?.end()) ?? [];
-    for (const p of left) console.error(`  had to be killed: ${p.pid} ${p.command}`);
+    for (const p of left) console.error(`  still running: ${p.pid} ${p.command}`);
     if (!options.keep) wipe(paths);
     for (const file of [paths.socket, paths.token]) rmSync(file, { force: true });
     release();

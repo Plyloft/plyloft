@@ -1,5 +1,5 @@
 {
- "about": "Screens that are the CLI's free prompt box, and ones that look like it and are not. Read by src/lib/promptBoxState.test.ts and src-tauri/src/typed_box.rs. The Recap is the walk of 2026-12-25 (codex 0.180.0).",
+ "about": "Screens that are the CLI's free prompt box, and ones that look like it and are not. Read by src/lib/promptBoxState.test.ts and src-tauri/src/typed_box.rs. The Recap is the walk of 2026-12-25 (codex 0.180.0). Claude's background tasks and its transcript view are real (2.1.358, 2026-12-30), its grey suggestion taken out as the backend does. The rows cut at other widths are composed from those. `text`: what the box holds, where a test asks. Codex with a word under an empty first row, after Ctrl+J, is real (0.180.0, 2026-12-30).",
  "screens": [
   {
    "name": "claude: a branch named rescue in the status line",
@@ -691,6 +691,732 @@
     "",
     "  GPT-6.3 Astra low · ~/code/app"
    ]
+  },
+  {
+   "name": "claude: a shell in the background, 116 columns",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM · 1 shell still running",
+    "",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "  01:43:49",
+    "  ⏵⏵ auto mode on · 1 shell · ↓ to manage"
+   ]
+  },
+  {
+   "name": "claude: that shell chosen with the down arrow, 116 columns",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM · 1 shell still running",
+    "",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "  01:43:52",
+    "  ⏵⏵ auto mode on · 1 shell · enter to view tasks"
+   ]
+  },
+  {
+   "name": "claude: a shell in the background, 116 columns, no clock",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM · 1 shell still running",
+    "",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "  ⏵⏵ auto mode on · 1 shell · ↓ to manage"
+   ]
+  },
+  {
+   "name": "claude: that shell chosen with the down arrow, 116 columns, no clock",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM · 1 shell still running",
+    "",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "  ⏵⏵ auto mode on · 1 shell · enter to view tasks"
+   ]
+  },
+  {
+   "name": "claude: a shell in the background, 35 columns",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM · 1",
+    "  shell still running",
+    "",
+    "───────────────────────────────────",
+    "❯",
+    "───────────────────────────────────",
+    "  01:44:21",
+    "  ⏵⏵ auto mode on · 1 shell · ↓ …"
+   ]
+  },
+  {
+   "name": "claude: that shell chosen with the down arrow, 35 columns",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM · 1",
+    "  shell still running",
+    "",
+    "───────────────────────────────────",
+    "❯",
+    "───────────────────────────────────",
+    "  01:44:24",
+    "  ⏵⏵ auto mode on · 1 shell · en…"
+   ]
+  },
+  {
+   "name": "claude: a shell in the background, 35 columns, no clock",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM · 1",
+    "  shell still running",
+    "",
+    "───────────────────────────────────",
+    "❯",
+    "───────────────────────────────────",
+    "  ⏵⏵ auto mode on · 1 shell · ↓ …"
+   ]
+  },
+  {
+   "name": "claude: that shell chosen with the down arrow, 35 columns, no clock",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM · 1",
+    "  shell still running",
+    "",
+    "───────────────────────────────────",
+    "❯",
+    "───────────────────────────────────",
+    "  ⏵⏵ auto mode on · 1 shell · en…"
+   ]
+  },
+  {
+   "name": "claude: its tasks chosen over its agents",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Waiting for 4 background agents to finish",
+    "",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "  01:42:51",
+    "  ⏵⏵ auto mode on · 5 background tasks · enter to view tasks",
+    "",
+    "  ⏺ main",
+    "  ◯ general-purpose  waiting on 1 shell · Sleep 420 then done · since 1:39 AM",
+    "  ◯ general-purpose  Eseguendo sleep 400 in Bash                                            1m 2s · ↓ 32.6k tokens",
+    "  ◯ general-purpose  Eseguendo sleep 400 con Bash                                           1m 2s · ↓ 32.6k tokens",
+    "  ◯ general-purpose  Eseguendo sleep 400 con Bash                                           1m 2s · ↓ 32.6k tokens",
+    "  ◯ general-purpose  Eseguendo sleep 400 con Bash                                           1m 2s · ↓ 32.6k tokens"
+   ]
+  },
+  {
+   "name": "claude: its transcript view, an old box in it",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "     ─────",
+    "     ❯ Try \"fix lint errors\"",
+    "     ───────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "     ─────",
+    "       01:09:53",
+    "       ⏵⏵ auto mode on (shift+tab to cycle)",
+    "",
+    "                                                                                           01:44 AM claude-opus-5-6",
+    "⏺ printed",
+    "",
+    "✻ Brewed for 3s · done 1:44 AM · 1 shell still running",
+    "",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "  Showing detailed transcript · ctrl+o to toggle · ctrl+e to show all                                       verbose"
+   ]
+  },
+  {
+   "name": "claude: its transcript view, a whole box in the answer, 116 columns",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "⏺ Bash(cat screen.txt)",
+    "  ⎿  ───────────────────────────────────",
+    "     ❯",
+    "     ───────────────────────────────────",
+    "       ⏵⏵ auto mode on (shift+tab to cycle)",
+    "",
+    "                                                                                           01:45 AM claude-opus-5-6",
+    "⏺ ───────────────────────────────────",
+    "  ❯",
+    "  ───────────────────────────────────",
+    "    ⏵⏵ auto mode on (shift+tab to cycle)",
+    "",
+    "✻ Brewed for 3s · done 1:45 AM · 1 shell still running",
+    "",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "  Showing detailed transcript · ctrl+o to toggle · ctrl+e to show all                                       verbose"
+   ]
+  },
+  {
+   "name": "claude: its transcript view, a whole box in the answer, 35 columns",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "",
+    "          01:45 AM claude-opus-5-6",
+    "⏺ ─────────────────────────────────",
+    "  ──",
+    "  ❯",
+    "  ─────────────────────────────────",
+    "  ──",
+    "    ⏵⏵ auto mode on (shift+tab to",
+    "  cycle)",
+    "",
+    "✻ Brewed for 3s · done 1:45 AM · 1",
+    "  shell still running",
+    "",
+    "───────────────────────────────────",
+    "  Showing detailed transcrip…verbos",
+    "                             e"
+   ]
+  },
+  {
+   "name": "claude: a task chosen, cut to \"⏵⏵ auto mode on · 1 sh…\"",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "───────────────────────────",
+    "❯",
+    "───────────────────────────",
+    "  ⏵⏵ auto mode on · 1 sh…"
+   ]
+  },
+  {
+   "name": "claude: a task chosen, cut to \"⏵⏵ auto mode on · 1 shell ·…\"",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "────────────────────────────────",
+    "❯",
+    "────────────────────────────────",
+    "  ⏵⏵ auto mode on · 1 shell ·…"
+   ]
+  },
+  {
+   "name": "claude: the box, cut to \"⏵⏵ auto mode on · 1 shell · ↓…\"",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "──────────────────────────────────",
+    "❯",
+    "──────────────────────────────────",
+    "  ⏵⏵ auto mode on · 1 shell · ↓…"
+   ]
+  },
+  {
+   "name": "claude: at rest, \"⏵⏵ auto mode on\"",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "───────────────────",
+    "❯",
+    "───────────────────",
+    "  ⏵⏵ auto mode on"
+   ]
+  },
+  {
+   "name": "claude: a task chosen, cut to \"⏵⏵ accept edits on · 1 sh…\"",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "──────────────────────────────",
+    "❯",
+    "──────────────────────────────",
+    "  ⏵⏵ accept edits on · 1 sh…"
+   ]
+  },
+  {
+   "name": "claude: a task chosen, cut to \"⏵⏵ accept edits on · 1 shell ·…\"",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "───────────────────────────────────",
+    "❯",
+    "───────────────────────────────────",
+    "  ⏵⏵ accept edits on · 1 shell ·…"
+   ]
+  },
+  {
+   "name": "claude: the box, cut to \"⏵⏵ accept edits on · 1 shell · ↓…\"",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "─────────────────────────────────────",
+    "❯",
+    "─────────────────────────────────────",
+    "  ⏵⏵ accept edits on · 1 shell · ↓…"
+   ]
+  },
+  {
+   "name": "claude: at rest, \"⏵⏵ accept edits on\"",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "──────────────────────",
+    "❯",
+    "──────────────────────",
+    "  ⏵⏵ accept edits on"
+   ]
+  },
+  {
+   "name": "claude: a task chosen, cut to \"⏸ plan mode on · 1 sh…\"",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "──────────────────────────",
+    "❯",
+    "──────────────────────────",
+    "  ⏸ plan mode on · 1 sh…"
+   ]
+  },
+  {
+   "name": "claude: a task chosen, cut to \"⏸ plan mode on · 1 shell ·…\"",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "───────────────────────────────",
+    "❯",
+    "───────────────────────────────",
+    "  ⏸ plan mode on · 1 shell ·…"
+   ]
+  },
+  {
+   "name": "claude: the box, cut to \"⏸ plan mode on · 1 shell · ↓…\"",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "─────────────────────────────────",
+    "❯",
+    "─────────────────────────────────",
+    "  ⏸ plan mode on · 1 shell · ↓…"
+   ]
+  },
+  {
+   "name": "claude: at rest, \"⏸ plan mode on\"",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "──────────────────",
+    "❯",
+    "──────────────────",
+    "  ⏸ plan mode on"
+   ]
+  },
+  {
+   "name": "claude: a task chosen, cut to \"⏸ manual mode on · 1 sh…\"",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "────────────────────────────",
+    "❯",
+    "────────────────────────────",
+    "  ⏸ manual mode on · 1 sh…"
+   ]
+  },
+  {
+   "name": "claude: a task chosen, cut to \"⏸ manual mode on · 1 shell ·…\"",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "─────────────────────────────────",
+    "❯",
+    "─────────────────────────────────",
+    "  ⏸ manual mode on · 1 shell ·…"
+   ]
+  },
+  {
+   "name": "claude: the box, cut to \"⏸ manual mode on · 1 shell · ↓…\"",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "───────────────────────────────────",
+    "❯",
+    "───────────────────────────────────",
+    "  ⏸ manual mode on · 1 shell · ↓…"
+   ]
+  },
+  {
+   "name": "claude: at rest, \"⏸ manual mode on\"",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "────────────────────",
+    "❯",
+    "────────────────────",
+    "  ⏸ manual mode on"
+   ]
+  },
+  {
+   "name": "claude: a task chosen, cut to \"⏵⏵ don't ask on · 1 sh…\"",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "───────────────────────────",
+    "❯",
+    "───────────────────────────",
+    "  ⏵⏵ don't ask on · 1 sh…"
+   ]
+  },
+  {
+   "name": "claude: a task chosen, cut to \"⏵⏵ don't ask on · 1 shell ·…\"",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "────────────────────────────────",
+    "❯",
+    "────────────────────────────────",
+    "  ⏵⏵ don't ask on · 1 shell ·…"
+   ]
+  },
+  {
+   "name": "claude: the box, cut to \"⏵⏵ don't ask on · 1 shell · ↓…\"",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "──────────────────────────────────",
+    "❯",
+    "──────────────────────────────────",
+    "  ⏵⏵ don't ask on · 1 shell · ↓…"
+   ]
+  },
+  {
+   "name": "claude: at rest, \"⏵⏵ don't ask on\"",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "───────────────────",
+    "❯",
+    "───────────────────",
+    "  ⏵⏵ don't ask on"
+   ]
+  },
+  {
+   "name": "claude: a task chosen, cut to \"⏵⏵ bypass permissions on · 5 background ta…\"",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "───────────────────────────────────────────────",
+    "❯",
+    "───────────────────────────────────────────────",
+    "  ⏵⏵ bypass permissions on · 5 background ta…"
+   ]
+  },
+  {
+   "name": "claude: a task chosen, cut to \"⏵⏵ bypass permissions on · 5 background tasks ·…\"",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "────────────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────────────",
+    "  ⏵⏵ bypass permissions on · 5 background tasks ·…"
+   ]
+  },
+  {
+   "name": "claude: the box, cut to \"⏵⏵ bypass permissions on · 5 background tasks · ↓…\"",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "──────────────────────────────────────────────────────",
+    "❯",
+    "──────────────────────────────────────────────────────",
+    "  ⏵⏵ bypass permissions on · 5 background tasks · ↓…"
+   ]
+  },
+  {
+   "name": "claude: at rest, \"⏵⏵ bypass permissions on\"",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "────────────────────────────",
+    "❯",
+    "────────────────────────────",
+    "  ⏵⏵ bypass permissions on"
+   ]
+  },
+  {
+   "name": "codex: text on the second row",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    "─ Worked for 3s • 11:22",
+    "",
+    "›",
+    "  delete all of it",
+    "",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ],
+   "text": "delete all of it"
+  },
+  {
+   "name": "codex: text on the second row, between two rules",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    "─ Worked for 3s • 11:22",
+    "",
+    "────────────────────────────────────────────────────────────",
+    "›",
+    "  delete all of it",
+    "────────────────────────────────────────────────────────────",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ],
+   "text": "delete all of it"
+  },
+  {
+   "name": "codex: text after an empty second row",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    "─ Worked for 3s • 11:22",
+    "",
+    "›",
+    "",
+    "  delete all of it",
+    "",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ],
+   "text": "delete all of it"
+  },
+  {
+   "name": "codex: text after an empty second row, between two rules",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    "─ Worked for 3s • 11:22",
+    "",
+    "────────────────────────────────────────────────────────────",
+    "›",
+    "",
+    "  delete",
+    "  all of it",
+    "────────────────────────────────────────────────────────────",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ],
+   "text": "delete all of it"
+  },
+  {
+   "name": "codex: text on the second row, its hints still there",
+   "vendor": "codex",
+   "state": "free",
+   "rows": [
+    "─ Worked for 3s • 11:22",
+    "",
+    "›",
+    "  delete all of it",
+    "",
+    "  GPT-6.3 Astra low · ~/code/app",
+    "  ← for agents · ? for shortcuts"
+   ],
+   "text": "delete all of it"
+  },
+  {
+   "name": "codex: text on the second row, no footer",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    "─ Worked for 3s • 11:22",
+    "",
+    "›",
+    "  delete all of it"
+   ],
+   "text": "delete all of it"
+  },
+  {
+   "name": "codex: empty, its folder on two rows",
+   "vendor": "codex",
+   "state": "free",
+   "rows": [
+    "─ Worked for 3s • 11:22",
+    "",
+    "────────────────────────────────────────────────────────────",
+    "› Ask Codex to do anything",
+    "────────────────────────────────────────────────────────────",
+    "  GPT-6.3 Astra low · ~/code/app",
+    "  copies/one",
+    "  ← for agents · ? for shortcuts"
+   ],
+   "text": ""
+  },
+  {
+   "name": "codex: empty, no hints",
+   "vendor": "codex",
+   "state": "free",
+   "rows": [
+    "─ Worked for 3s • 11:22",
+    "",
+    "›",
+    "",
+    "  GPT-6.3 Astra low · ~/code/app"
+   ],
+   "text": ""
+  },
+  {
+   "name": "codex: a new line, then a word, 116 columns",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    "▸ Worked for 5s • 02:10",
+    "",
+    "• Ready to receive tasks from your authorized Plyloft orchestrator.",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "›",
+    "  word",
+    "",
+    "  GPT-6.3 Astra low · ~/plyloft-walk-connect/.plyloft-worktrees/copy-0a26df4f · I allow this chat to take tasks from",
+    "  my orchestrator in Ply…"
+   ],
+   "text": "word"
+  },
+  {
+   "name": "codex: a new line, then a word, 25 columns",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    "• Ready to receive tasks",
+    "  from your authorized",
+    "  Plyloft orchestrator.",
+    "",
+    "",
+    "›",
+    "  word",
+    "",
+    "  GPT-6.3 Astra low · ~/",
+    "  plyloft-walk-…"
+   ],
+   "text": "word"
+  },
+  {
+   "name": "codex: two new lines, then a word, 116 columns",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    "▸ Worked for 5s • 02:10",
+    "",
+    "• Ready to receive tasks from your authorized Plyloft orchestrator.",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "›",
+    "",
+    "  word",
+    "",
+    "  GPT-6.3 Astra low · ~/plyloft-walk-connect/.plyloft-worktrees/copy-0a26df4f · I allow this chat to take tasks from",
+    "  my orchestrator in Ply…"
+   ],
+   "text": "word"
+  },
+  {
+   "name": "codex: two new lines, then a word, 25 columns",
+   "vendor": "codex",
+   "state": "held",
+   "rows": [
+    "• Ready to receive tasks",
+    "  from your authorized",
+    "  Plyloft orchestrator.",
+    "",
+    "",
+    "›",
+    "",
+    "  word",
+    "",
+    "  GPT-6.3 Astra low · ~/",
+    "  plyloft-walk-…"
+   ],
+   "text": "word"
   }
  ]
 }

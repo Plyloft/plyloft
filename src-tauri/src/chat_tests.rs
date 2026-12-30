@@ -1116,7 +1116,7 @@ done
     }
 
     fn types(rig: &Rig, pty_id: &str, data: Vec<u8>) {
-        rig.pty.queue_input(pty_id, data, crate::pty_io::InputKind::Typed, false, Box::new(|_| {})).unwrap();
+        rig.pty.queue_input(pty_id, data, crate::pty_io::InputKind::Typed, false, None, Box::new(|_| {})).unwrap();
     }
 
     /// Typed and read, but never drawn: the empty box on the screen isn't

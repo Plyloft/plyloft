@@ -2437,6 +2437,8 @@ pub(crate) struct LiveConversation {
     /// Claude only: where Claude writes the plan files of plan mode
     /// (`<claude config>/plans/`).
     pub plans_dir: Option<PathBuf>,
+    /// When this tile's CLI was started.
+    pub spawned_ms: Option<i64>,
 }
 
 /// Compare (1.177.0): a fresh [`refresh_title`] first (a `/clear` or
@@ -2493,7 +2495,7 @@ pub(crate) fn live_conversation(pty_id: &str, pid: Option<u32>, homes: &CliHomes
     if guard.switch_pending(pty_id) || !guard.live.get(pty_id).is_some_and(|(file, id)| file == &path && id == &row.id) {
         return None;
     }
-    Some(LiveConversation { kind: row.kind, id, title: view.title, file, pid_names_it, newer_elsewhere, plans_dir })
+    Some(LiveConversation { kind: row.kind, id, title: view.title, file, pid_names_it, newer_elsewhere, plans_dir, spawned_ms: spawned_at(pty_id) })
 }
 
 /// The CLI conversation ids every running tile is in, in every workspace.

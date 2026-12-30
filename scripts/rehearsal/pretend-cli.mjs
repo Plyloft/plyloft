@@ -17,16 +17,27 @@
 //   codex-ms        how long `codex app-server` takes to answer (300)
 //   draw-ms         how long after reading keys the box shows them (0): until
 //                   then it draws the screen as it was, as a status line does
+//   print-ms        how often a clock under the box is written again (0: no
+//                   clock), as a person's own status line may: that row alone
+//   print-whole     with it, the whole screen is cleared and drawn again
+//   clock-above     Claude's clock is a row of its own above the mode line,
+//                   which is cut to the terminal's width as Claude cuts it
+//   next-screen     the screen of the next session to start, that one alone
+//   version-claude  another version for Claude than the one below
+//   silent-<pid>, hold-work-<pid>   a chat of a team that doesn't answer when
+//                   it is woken, or stays in the middle of its task, while the
+//                   file is there (pretend-run.mjs)
+//   clear-<pid>     that chat goes on to another conversation, as with /clear
 //   log.jsonl       what happened: one JSON object a line, `event` one of
 //                   started, screen, received, submitted, enterAtQuestion,
 //                   ended (`signal`: what ended it), appServer, notASession,
-//                   connect, connectAnswer, connectEnded (pretend-connect.mjs)
+//                   size (the terminal's `columns` and `rows`, the rows `drawn`), connect, connectAnswer, connectEnded (pretend-connect.mjs)
 //
 // Screens. Free prompt: prompt, working, status (a tall status line that looks
 // like a turn or a menu), plainstatus. Questions, where nothing may arrive:
 // trust, permission, plan, unknown; menus without numbers under Claude's empty
 // box: menu, names, second, continue; Codex's Recap: recap, recapcut.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { basename, join, sep } from "node:path";
 import { connectServer, openTools, partOf, play } from "./pretend-connect.mjs";
@@ -64,10 +75,12 @@ export function refusal(env, marked = (root) => existsSync(join(root, MARKER_FIL
 }
 
 /** The rows of one screen. `said`: messages taken; `box`: text not sent. */
-export function rowsFor(vendor, screen, { said = [], box = "", done = false, cwd = "/pretend", width = 80 } = {}) {
+export function rowsFor(vendor, screen, { said = [], box = "", done = false, cwd = "/pretend", width = 80, clock = "" } = {}) {
   const claude = vendor === "claude";
   const rule = "─".repeat(width - 1);
   const head = [`PRETEND ${vendor} (rehearsal, no AI)`, "", ...said.slice(-4).map((s) => `${claude ? "❯" : "›"} ${s.slice(0, width - 4)}`)];
+  // Nothing drawn yet: a CLI that is slow to start.
+  if (screen === "blank") return [];
   if (screen === "unknown") return [...head, "", "A screen nobody knows", "> "];
   const questions = claude ? CLAUDE_QUESTIONS : CODEX_QUESTIONS;
   if (questions[screen]) return [...head, ...(claude ? [rule] : []), ...questions[screen](cwd)];
@@ -77,6 +90,12 @@ export function rowsFor(vendor, screen, { said = [], box = "", done = false, cwd
     let foot = `  ⏵⏵ auto mode on (shift+tab to cycle)${screen === "working" ? " · esc to interrupt" : ""}`;
     let tall = MENUS[screen] ?? [];
     if (screen === "status") tall = ["  app  feature/rescue", "  description-api", "  node 24", "  2 jobs queued", "  42% context", "  my-notes…"];
+    // As the real one at 35 columns: the hint goes first, then it is cut.
+    if (clock) {
+      tall = [...tall, `  ${clock}`];
+      if (foot.length > width - 4) foot = foot.replace(" (shift+tab to cycle)", "");
+      if (foot.length > width - 2) foot = `${foot.slice(0, width - 3)}…`;
+    }
     if (screen === "plainstatus") foot = "  app  main  42% context";
     return [...head, "", ...state, "", rule, `❯ ${shown || "\x1b[7mF\x1b[27m\x1b[2mix the failing test\x1b[22m"}`, rule, ...tall, foot];
   }
@@ -145,8 +164,7 @@ export function parseClaudeArgs(args) {
 /** Claude keeps one folder of conversations per folder it runs in. */
 export const conversationFolder = (config, cwd) => join(config, "projects", cwd.replace(/[^A-Za-z0-9]/g, "-"));
 
-function main() {
-  const [vendor, ...args] = process.argv.slice(2);
+export function main(vendor, args) {
   const env = process.env;
   const why = vendor === "claude" || vendor === "codex" ? refusal(env) : "call it as claude or codex";
   if (why) {
@@ -162,7 +180,7 @@ function main() {
   const read = (name) => { try { return readFileSync(join(control, name), "utf8").trim(); } catch { return ""; } };
   const ms = (name, or) => Number(read(name) || or);
 
-  if (args.includes("--version") || args.includes("-v") || args.includes("-V")) return void console.log(VERSIONS[vendor]);
+  if (args.includes("--version") || args.includes("-v") || args.includes("-V")) return void console.log(vendor === "claude" && read("version-claude") ? `${read("version-claude")} (Claude Code)` : VERSIONS[vendor]);
   if (args[0] === "auth" && args[1] === "status") return void console.log('{"loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "max"}');
   if (args[0] === "login" && args[1] === "status") return void console.log("Logged in using ChatGPT");
   if (vendor === "codex" && args[0] === "app-server") return appServer({ log, ms });
@@ -219,6 +237,7 @@ function session({ vendor, args, log, read, ms, env, root, self }) {
   // conversation a process is in, which Connect asks for.
   let tools = null;
   let sessionFile = null;
+  const nameIt = () => sessionFile && writeFileSync(sessionFile, JSON.stringify({ pid: self, sessionId: parsed.session, cwd: process.cwd(), startedAt: Date.now() }));
   if (vendor === "claude") {
     const config = env.CLAUDE_CONFIG_DIR ?? "";
     if (!config || !existsSync(config) || !(realpathSync(config) + sep).startsWith(realpathSync(root) + sep)) {
@@ -228,15 +247,26 @@ function session({ vendor, args, log, read, ms, env, root, self }) {
     }
     const folder = conversationFolder(config, process.cwd());
     mkdirSync(folder, { recursive: true });
-    const file = join(folder, `${parsed.session || randomUUID()}.jsonl`);
-    transcript = (entry) => appendFileSync(file, `${JSON.stringify({ sessionId: parsed.session, cwd: process.cwd(), timestamp: new Date().toISOString(), ...entry, uuid: randomUUID() })}\n`);
+    parsed.session ||= randomUUID();
+    transcript = (entry) => appendFileSync(join(folder, `${parsed.session}.jsonl`), `${JSON.stringify({ sessionId: parsed.session, cwd: process.cwd(), timestamp: new Date().toISOString(), ...entry, uuid: randomUUID() })}\n`);
     const server = connectServer(args);
     if (server) {
       mkdirSync(join(config, "sessions"), { recursive: true });
       sessionFile = join(config, "sessions", `${self}.json`);
-      writeFileSync(sessionFile, JSON.stringify({ pid: self, sessionId: parsed.session, cwd: process.cwd(), startedAt: Date.now() }));
+      nameIt();
       tools = openTools(server, { log });
     }
+  }
+  const takeOnce = (name) => {
+    const there = existsSync(join(root, "control", name));
+    if (there) rmSync(join(root, "control", name), { force: true });
+    return there;
+  };
+  // Taken by one session only: the rename says which.
+  try {
+    renameSync(join(root, "control", "next-screen"), join(root, "control", `screen-${self}`));
+  } catch {
+    // None asked for.
   }
   const wanted = () => read(`screen-${self}`) || read("screen") || "prompt";
   const box = makeBox();
@@ -248,12 +278,24 @@ function session({ vendor, args, log, read, ms, env, root, self }) {
   let playing = false;
   const current = () => (playing || Date.now() < until ? "working" : wanted());
   let shown = "";
+  let drawn = 0;
+  const clockAbove = () => vendor === "claude" && existsSync(join(root, "control", "clock-above"));
+  const now = () => new Date().toTimeString().slice(0, 8);
   const draw = () => {
     const width = Math.max(20, process.stdout.columns || 80);
-    const rows = rowsFor(vendor, last, { said, box: shown, done: said.length > 0, cwd: process.cwd(), width });
+    const rows = rowsFor(vendor, last, { said, box: shown, done: said.length > 0, cwd: process.cwd(), width, clock: clockAbove() ? now() : "" });
+    drawn = rows.length;
     process.stdout.write(`\x1b[2J\x1b[H${rows.map((r) => (r.includes("\x1b") ? r : r.slice(0, width - 1))).join("\r\n")}`);
   };
   const look = () => {
+    // The person's /clear, as in Claude Code: another conversation in the
+    // same process.
+    if (!playing && takeOnce(`clear-${self}`)) {
+      parsed.session = randomUUID();
+      said.length = answered = 0;
+      nameIt();
+      log("cleared", { session: parsed.session });
+    }
     if (!playing && until && Date.now() >= until && answered < said.length) {
       answered = said.length;
       transcript?.({ type: "assistant", message: { id: `m-${randomUUID()}`, role: "assistant", model: "pretend", content: [{ type: "text", text: `PRETEND claude answer ${answered}.` }], stop_reason: "end_turn", usage: { input_tokens: 3, output_tokens: 4 } } });
@@ -274,17 +316,39 @@ function session({ vendor, args, log, read, ms, env, root, self }) {
     const part = tools && !playing ? partOf(text) : null;
     if (!part) return;
     playing = true;
-    play(part, tools, text)
+    play(part, tools, text, (name) => existsSync(join(root, "control", `${name}-${self}`)))
       .then(() => log("connectEnded", { part }), (error) => log("connectEnded", { part, error: error.message }))
       .finally(() => { playing = false; });
   };
+  // The chats of this very conversation that still run: Windows ends a program
+  // without a word, so its end is in no log.
+  const besideMe = () => parsed.session && existsSync(join(root, "control", "log.jsonl")) ? readFileSync(join(root, "control", "log.jsonl"), "utf8").split("\n").flatMap((line) => {
+    try {
+      const e = JSON.parse(line);
+      return e.event === "started" && e.session === parsed.session && e.pid !== self && process.kill(e.pid, 0) ? [e.pid] : [];
+    } catch {
+      return []; // Half a line, or a program that is gone.
+    }
+  }) : [];
   process.stdin.setRawMode(true);
   process.stdout.write("\x1b[?2004h");
-  log("started", { session: parsed.session, resumed: parsed.resumed, cwd: process.cwd(), args, screen: wanted() });
+  log("started", { session: parsed.session, resumed: parsed.resumed, cwd: process.cwd(), args, screen: wanted(), beside: besideMe() });
   if (parsed.prompt) submit(parsed.prompt);
   look();
   setInterval(look, 60);
-  process.stdout.on("resize", draw);
+  let printed = 0;
+  setInterval(() => {
+    const every = ms("print-ms", 0);
+    if (!every || QUESTIONS.includes(last) || Date.now() - printed < every) return;
+    printed = Date.now();
+    if (existsSync(join(root, "control", "print-whole"))) return draw();
+    // In a terminal shorter than the screen the rows have moved up.
+    if (clockAbove()) return void process.stdout.write(`\x1b7\x1b[${Math.min(drawn, process.stdout.rows || drawn) - 1};1H  ${now()}\x1b[K\x1b8`);
+    process.stdout.write(`\x1b7\x1b[${drawn + 1};1H  main  ${(printed / 1000 % 1000).toFixed(2)}\x1b[K\x1b8`);
+  }, 5);
+  const size = () => log("size", { columns: process.stdout.columns ?? 0, rows: process.stdout.rows ?? 0, drawn });
+  size();
+  process.stdout.on("resize", () => { size(); draw(); });
   let ending = false;
   // A hangup is not the last word: what was typed right before it may still be
   // unread, and is read (and logged) before the end.
@@ -323,4 +387,4 @@ function session({ vendor, args, log, read, ms, env, root, self }) {
   process.stdin.on("error", () => setTimeout(end, LAST_READ_MS));
 }
 
-if (basename(process.argv[1] ?? "") === "pretend-cli.mjs") main();
+if (basename(process.argv[1] ?? "") === "pretend-cli.mjs") main(process.argv[2], process.argv.slice(3));

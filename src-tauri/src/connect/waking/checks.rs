@@ -85,8 +85,8 @@ fn only_a_task_or_a_report_on_one_wakes_and_only_after_a_moment() {
     assert_eq!(due(&r), Some((new.clone(), "b".into())));
     // Its report wakes the orchestrator.
     Room::task_received(r.items.iter_mut().find(|x| x.id == new).unwrap());
-    r.report_task("b", &new, "accepted", "On it").unwrap();
-    r.report_task("b", &new, "completed", "Done").unwrap();
+    r.report_task("b", &new, "accepted", "On it", None).unwrap();
+    r.report_task("b", &new, "completed", "Done", None).unwrap();
     let report = r.items[0].id.clone();
     age(&mut r, &report);
     assert_eq!(due(&r), Some((report, "a".into())));
@@ -187,8 +187,8 @@ fn a_task_and_its_report_count_once_and_the_number_is_never_passed() {
     assert!(due(&r).is_none() && press(&mut r, &other, "b").is_err(), "another task is one too many");
     let done = |r: &mut Room, by: &str, key: &str| {
         Room::task_received(r.items.iter_mut().find(|x| x.id == key).unwrap());
-        r.report_task(by, key, "accepted", "On it").unwrap();
-        r.report_task(by, key, "completed", "Done").unwrap();
+        r.report_task(by, key, "accepted", "On it", None).unwrap();
+        r.report_task(by, key, "completed", "Done", None).unwrap();
         let report = r.items[0].id.clone();
         age(r, &report);
         free(r);
@@ -204,7 +204,7 @@ fn a_task_and_its_report_count_once_and_the_number_is_never_passed() {
     free(&mut r);
     r.woke.clear();
     assert!(due(&r).is_none() && press(&mut r, &report, "a").is_err());
-    assert!(r.report_task("d", &first, "completed", "Again").is_err(), "a task has one report");
+    assert!(r.report_task("d", &first, "completed", "Again", None).is_err(), "a task has one report");
     // A report whose task the chat took by itself counts for that task.
     allow(&mut r, 2);
     press(&mut r, &late, "a").unwrap();
@@ -221,7 +221,7 @@ fn the_permission_ends_when_the_last_task_that_counted_is_over() {
     press(&mut r, &key, "d").unwrap();
     // Neither taking it nor accepting it wakes anybody: its report is to come.
     Room::task_received(r.items.iter_mut().find(|x| x.id == key).unwrap());
-    r.report_task("d", &key, "accepted", "On it").unwrap();
+    r.report_task("d", &key, "accepted", "On it", None).unwrap();
     free(&mut r);
     r.expire(now());
     assert_eq!((r.waking["a"].stopped, due(&r)), (None, None));
@@ -250,8 +250,8 @@ fn two_chats_that_wake_each_other_stop_at_the_number_the_person_set() {
             let item = r.items.iter_mut().find(|x| x.id == key).unwrap();
             if item.kind == "task" {
                 Room::task_received(item);
-                r.report_task("d", &key, "accepted", "On it").unwrap();
-                r.report_task("d", &key, "completed", "Done").unwrap();
+                r.report_task("d", &key, "accepted", "On it", None).unwrap();
+                r.report_task("d", &key, "completed", "Done", None).unwrap();
                 let report = r.items[0].id.clone();
                 age(&mut r, &report);
             } else {
@@ -279,7 +279,7 @@ fn it_stops_at_once_and_says_why() {
         ("paused", |r| r.control(Action::Pause { id: "*".into(), paused: true }).unwrap()),
         ("paused", |r| r.control(Action::Pause { id: "a".into(), paused: true }).unwrap()),
         ("person", |r| r.control(Action::StopWaking { id: "a".into() }).unwrap()),
-        ("usageLimit", |r| r.control(Action::States { states: HashMap::from([("b".into(), ChatState::UsageLimit)]) }).unwrap()),
+        ("usageLimit", |r| r.control(Action::States { states: HashMap::from([("b".into(), ChatState::UsageLimit)]), drafts: HashSet::new() }).unwrap()),
         ("time", |r| r.expire(now() + HOUR)),
         ("time", |r| r.expire(now() - HOUR)),
     ];
@@ -477,7 +477,7 @@ fn a_task_that_arrives_does_not_refuse_the_permission_and_another_team_does() {
     assert_eq!(press(&|r| {
         let key = give(r, "d", "Fix it");
         Room::task_received(r.items.iter_mut().find(|x| x.id == key).unwrap());
-        r.report_task("d", &key, "accepted", "On it").unwrap();
+        r.report_task("d", &key, "accepted", "On it", None).unwrap();
     }), Ok(3));
     let changes: [fn(&mut Room); 5] = [
         |r| { let id = r.edges[0].id.clone(); r.control(Action::Unlink { id }).unwrap() },
@@ -530,7 +530,7 @@ fn the_enter_of_a_wake_goes_only_while_nothing_changed_since_the_sentence() {
     assert!(r.wake_enter(&key, "b", |_| panic!("not typed there")).is_err());
     type Case = (&'static str, fn(&mut Room, &str));
     let cases: [Case; 11] = [
-        ("the person sent something there", |r, _| r.entered("d", &Enter { at: now() + 5, before: 0, sends: 1, tabs: 0 })),
+        ("the person sent something there", |r, _| r.entered("d", &Enter { at: now() + 5, before: 0, sends: 1, tabs: 0, answered: false })),
         ("a question", |r, _| beat(r, "a", ChatState::AsksPerson)),
         ("a question there", |r, _| beat(r, "d", ChatState::AsksPerson)),
         ("paused", |r, _| r.control(Action::Pause { id: "*".into(), paused: true }).unwrap()),
@@ -561,8 +561,8 @@ fn the_last_wake_still_gets_its_enter_for_the_task_and_for_its_report() {
     assert_eq!((r.waking["a"].left, r.waking["a"].stopped), (0, None));
     assert_eq!(r.wake_enter(&task, "d", |_| Ok(())), Ok(()));
     Room::task_received(r.items.iter_mut().find(|x| x.id == task).unwrap());
-    r.report_task("d", &task, "accepted", "On it").unwrap();
-    r.report_task("d", &task, "completed", "Done").unwrap();
+    r.report_task("d", &task, "accepted", "On it", None).unwrap();
+    r.report_task("d", &task, "completed", "Done", None).unwrap();
     let report = r.items[0].id.clone();
     age(&mut r, &report);
     free(&mut r);
@@ -573,4 +573,16 @@ fn the_last_wake_still_gets_its_enter_for_the_task_and_for_its_report() {
     // Used up isn't stopped: a press still takes the next one back.
     r.control(Action::Pause { id: "*".into(), paused: true }).unwrap();
     assert!(r.wake_enter(&report, "a", |_| panic!("paused")).is_err());
+}
+
+#[test]
+fn a_server_left_on_keeps_no_new_work_from_a_chat_at_its_prompt() {
+    let mut r = team();
+    let key = give(&mut r, "b", "Fix it");
+    allow(&mut r, 3);
+    beat(&mut r, "b", ChatState::Working);
+    assert_eq!((due(&r), why(&r)), (None, Some("busy")));
+    beat(&mut r, "b", ChatState::Background);
+    assert_eq!(due(&r), Some((key.clone(), "b".into())));
+    assert_eq!(press(&mut r, &key, "b"), Ok(1));
 }

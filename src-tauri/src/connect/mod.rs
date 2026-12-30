@@ -19,8 +19,10 @@ mod evidence;
 pub(crate) mod facts;
 pub(crate) mod proposals;
 mod restore;
+pub(crate) mod run;
 mod standby;
 mod team;
+pub(crate) mod tick;
 mod topology;
 mod typed;
 pub(crate) use typed::Enter;
@@ -29,6 +31,8 @@ mod work;
 use evidence::{Evidence, Requirement};
 use restore::RestoreOffer;
 use team::{ChatState, Member, TaskReport};
+#[cfg(test)]
+mod said;
 #[cfg(test)]
 mod tests;
 #[cfg(any(target_os = "macos", windows))]
@@ -60,14 +64,10 @@ fn full_commit(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|c| c.is_ascii_hexdigit())
 }
 fn clean(s: &str, limit: usize) -> Result<String> {
-    let s = s.trim();
-    if s.is_empty()
-        || s.len() > limit
-        || s.chars().any(|c| c.is_control() && c != '\n' && c != '\t')
-    {
-        return Err(format!("Enter a non-empty value of at most {limit} bytes."));
-    }
-    Ok(s.to_owned())
+    called("text", s, limit)
+}
+fn called(what: &str, s: &str, limit: usize) -> Result<String> {
+    ply_collab::said::said(what, s, limit)
 }
 #[derive(Clone, Default)]
 pub(crate) struct Hub(
@@ -76,6 +76,7 @@ pub(crate) struct Hub(
     Arc<std::sync::OnceLock<crate::coordination::CoordinationRegistry>>,
     Arc<std::sync::OnceLock<proposals::ReadCards>>,
     Arc<work::Store>,
+    Arc<run::store::Store>,
 );
 #[derive(Default, Serialize, Clone)]
 pub(crate) struct Room {
@@ -127,6 +128,19 @@ pub(crate) struct Room {
     left: HashSet<String>,
     #[serde(skip)]
     states: HashMap<String, (ChatState, i64)>,
+    // Of the same beat.
+    #[serde(skip)]
+    drafts: HashSet<String>,
+    // What the person let this team do by itself (`run`).
+    #[serde(skip)]
+    run: Option<run::Run>,
+    #[serde(rename = "run")]
+    run_view: Option<run::View>,
+    /// Whether there was a team last time couldn't be read.
+    #[serde(skip)]
+    run_unknown: bool,
+    #[serde(rename = "cardRun")]
+    card_run: Option<run::cards::CardRun>,
     proposals: Vec<proposals::Proposal>,
     lost: Vec<proposals::Lost>,
     // When each chat proposed, for the hourly limit.
@@ -143,6 +157,8 @@ pub(crate) struct Room {
     #[serde(skip)]
     gone: HashMap<String, work::Who>,
     trouble: Option<work::Trouble>,
+    /// The same, for the team of last time.
+    run_trouble: Option<work::Trouble>,
     #[serde(skip)]
     bell: Option<work::Bell>,
 }
@@ -272,6 +288,9 @@ struct Item {
     // It started its chat again once, and never does twice.
     #[serde(skip)]
     woken: bool,
+    // The place of its chat in a run, also once that chat is gone.
+    #[serde(skip)]
+    place: Option<String>,
 }
 impl Item {
     fn task(id: String, from: String, to: String, text: String) -> Self {
@@ -306,6 +325,7 @@ impl Item {
             by_person: false,
             resumed: false,
             woken: false,
+            place: None,
         }
     }
     fn open(&self) -> bool {
@@ -390,6 +410,68 @@ pub(crate) enum Action {
     StopWaking {
         id: String,
     },
+    /// The person's consent to a run, whole. Turns Connect on.
+    StartRun {
+        consent: run::Consent,
+    },
+    /// The window does the step listed for this slot. Granted once.
+    ClaimSlot {
+        slot: String,
+    },
+    /// The chat of this slot is open. `copy`: the copy it works in.
+    JoinRun {
+        slot: String,
+        pty: String,
+        #[serde(default)]
+        copy: Option<String>,
+    },
+    /// What the window saw: `opening` with the terminal's name before it is
+    /// started, `on` once the message went, `held` with why, back to `toOpen`
+    /// or `toMessage` when nothing was opened or typed, or `gone` when the
+    /// person goes on without it.
+    SlotState {
+        slot: String,
+        state: run::SlotState,
+        #[serde(default)]
+        why: Option<String>,
+        #[serde(default)]
+        pty: Option<String>,
+        #[serde(default)]
+        copy: Option<String>,
+    },
+    /// The person's answer when a task changed the project's checks.
+    ChecksOk {
+        task: String,
+        ok: bool,
+    },
+    /// A chat that goes on without a tile, since the window was loaded again:
+    /// its place opens the same conversation, with its tasks.
+    BringBack {
+        slot: String,
+    },
+    PauseRun,
+    ResumeRun {
+        #[serde(default)]
+        more: Option<run::More>,
+        #[serde(default)]
+        trials: HashMap<String, run::Trial>,
+    },
+    EndRun,
+    StartCards {
+        consent: run::cards::CardConsent,
+    },
+    CardStep {
+        id: String,
+        step: run::cards::CardStep,
+    },
+    PauseCards {
+        why: String,
+    },
+    ResumeCards {
+        #[serde(default)]
+        hours: Option<u8>,
+    },
+    EndCards,
     Orchestrate {
         id: String,
         topic: String,
@@ -400,6 +482,9 @@ pub(crate) enum Action {
     },
     States {
         states: HashMap<String, ChatState>,
+        /// The chats with text of the person's in their box, at their prompt.
+        #[serde(default)]
+        drafts: HashSet<String>,
     },
     /// For the chats that wait in `receive` now: the wait begins again.
     KeepListening {
@@ -501,6 +586,7 @@ impl Room {
     }
     fn expire(&mut self, t: i64) {
         let mut changed = self.prune_restores(t);
+        let kept: Vec<String> = self.items.iter().filter(|x| self.run_keeps(x)).map(|x| x.id.clone()).collect();
         changed |= self.expire_waking(t);
         let before = self.standby.len();
         self.standby
@@ -512,6 +598,7 @@ impl Room {
                 || item.reportable
                 || (item.held && item.status == "rejected"))
                 && (t < item.created || t >= item.deadline)
+                && !kept.contains(&item.id)
             {
                 item.withdraw("expired");
                 changed = true;
@@ -527,6 +614,7 @@ impl Room {
                 changed = true;
             }
         }
+        changed |= self.tick_run(t);
         if changed {
             self.changed()
         }
@@ -556,7 +644,9 @@ impl Room {
             self.forget_wait(&key);
         }
         self.stop_waking(id, "paused");
-        for item in &mut self.items {
+        // Pause all keeps what a run has in hand: Resume goes on with it.
+        let kept: Vec<String> = self.items.iter().filter(|x| id == "*" && self.run_keeps(x)).map(|x| x.id.clone()).collect();
+        for item in self.items.iter_mut().filter(|x| !kept.contains(&x.id)) {
             if id == "*" || item.involves(id) {
                 item.withdraw("cancelled");
             }
@@ -614,6 +704,7 @@ impl Room {
 
     fn remove(&mut self, id: &str) {
         self.finish_restore_source(id);
+        self.slot_lost(id, "ended");
         self.note_gone(id);
         self.typed.remove(id);
         self.enters.remove(id);
@@ -682,14 +773,14 @@ impl Room {
         topic: Option<&str>,
     ) -> Result<String> {
         let held = ask && agent;
-        let topic = topic.map(|s| clean(s, 180)).transpose()?;
+        let topic = topic.map(|s| called("topic", s, 180)).transpose()?;
         let sender = self.active(&from)?;
         if to.is_empty() || to.len() > 16 || to.iter().collect::<HashSet<_>>().len() != to.len() {
             return Err("Select up to 16 different recipients.".into());
         }
         let text = clean(&text, 4000)?;
         let revision = if ask {
-            clean(&revision, 128)?
+            called("revision", &revision, 128)?
         } else {
             String::new()
         };
@@ -807,6 +898,7 @@ impl Room {
                 by_person: false,
                 resumed: false,
                 woken: false,
+                place: None,
                 delegated: grant.is_some(),
                 held,
                 relayable: false,
@@ -869,7 +961,7 @@ impl Room {
         done
     }
     fn perform(&mut self, action: Action) -> Result<()> {
-        if !self.enabled && !matches!(action, Action::Enable { .. } | Action::View | Action::DismissTeam | Action::DismissTrouble | Action::ForgetWork | Action::HushWork) {
+        if !self.enabled && !matches!(action, Action::Enable { .. } | Action::View | Action::DismissTeam | Action::DismissTrouble | Action::ForgetWork | Action::HushWork) && !action.of_run() {
             return Err("Enable Connect first.".into());
         }
         match action {
@@ -887,7 +979,7 @@ impl Room {
             Action::Names { names } => {
                 let mut updates = Vec::new();
                 for (id, value) in names {
-                    let name = value.map(|s| clean(&s, 256)).transpose()?;
+                    let name = value.map(|s| called("name", &s, 256)).transpose()?;
                     if name
                         .as_deref()
                         .is_some_and(|n| n.chars().any(char::is_control))
@@ -911,7 +1003,7 @@ impl Room {
             Action::DismissProposal { id } => self.dismiss_proposal(&id)?,
             Action::Role { id, role } => {
                 self.active(&id)?;
-                let role = role.map(|s| clean(&s, 180)).transpose()?;
+                let role = role.map(|s| called("role", &s, 180)).transpose()?;
                 if role
                     .as_deref()
                     .is_some_and(|s| s.chars().any(char::is_control))
@@ -929,14 +1021,29 @@ impl Room {
                 if peer.provider != "Codex" || peer.pty != pty {
                     return Err("The Codex session has changed.".into());
                 }
-                self.forget_chat(&pty);
+                self.leave_chat(&pty);
                 return Ok(());
             }
             Action::AllowWaking { id, wakes, hours } => self.allow_waking(&id, wakes, hours)?,
             Action::StopWaking { id } => self.stop_waking(&id, "person"),
+            Action::StartRun { consent } => self.start_run(consent)?,
+            Action::ClaimSlot { slot } => self.claim_slot(&slot)?,
+            Action::JoinRun { slot, pty, copy } => self.join_run(&slot, &pty, copy)?,
+            Action::SlotState { slot, state, why, pty, copy } => self.set_slot(&slot, state, why, pty, copy)?,
+            Action::ChecksOk { task, ok } => self.set_checks_ok(&task, ok)?,
+            Action::BringBack { slot } => self.bring_back(&slot)?,
+            Action::PauseRun => self.pause_run("person"),
+            Action::ResumeRun { more, trials } => self.resume_run(more, trials)?,
+            Action::EndRun => self.end_run(),
+            Action::StartCards { consent } => self.start_cards(consent)?,
+            Action::CardStep { id, step } => self.step_card(&id, step)?,
+            Action::PauseCards { why } => self.pause_cards(&why),
+            Action::ResumeCards { hours } => self.resume_cards(hours)?,
+            Action::EndCards => self.end_cards(),
             Action::Orchestrate { id, topic, links } => self.orchestrate(&id, &topic, links)?,
             Action::StopOrchestrating { id } => self.stop_orchestrating(&id)?,
-            Action::States { states } => {
+            Action::States { states, drafts } => {
+                self.drafts = drafts;
                 self.set_states(states);
                 return Ok(());
             }
@@ -945,7 +1052,7 @@ impl Room {
             Action::DismissTeam => self.dismiss_team(),
             Action::ResumeTask { id } => self.resume_task(&id)?,
             Action::DropTask { id } => self.drop_task(&id)?,
-            Action::DismissTrouble => self.trouble = None,
+            Action::DismissTrouble => (self.trouble, self.run_trouble) = (None, None),
             Action::ForgetWork => self.forget_work(),
             Action::HushWork => self.hushed = true,
             Action::RememberLinks { pty, to } => return self.remember_links(&pty, to),
@@ -1001,6 +1108,7 @@ impl Room {
             Action::Enable { enabled } => {
                 self.hushed = false;
                 if !enabled {
+                    self.end_run();
                     self.invalidate("*");
                     self.trials.clear();
                     self.restores.clear();
@@ -1065,11 +1173,11 @@ impl Room {
                         );
                     }
                 }
-                let topic = clean(&topic, 180)?;
+                let topic = called("topic", &topic, 180)?;
                 if topic.chars().any(char::is_control) {
                     return Err("Choose a single-line topic.".into());
                 }
-                let delegate = delegate.map(|v| clean(&v, 128)).transpose()?;
+                let delegate = delegate.map(|v| called("commit ID", &v, 128)).transpose()?;
                 if delegate.as_ref().is_some_and(|sha| !full_commit(sha)) {
                     return Err(
                         "Delegation needs the full commit ID of the requesting session.".into(),
@@ -1138,6 +1246,7 @@ impl Room {
                 if id == "*" {
                     self.paused = paused;
                     if paused {
+                        self.pause_run("pausedAll");
                         self.invalidate("*")
                     }
                 } else if let Some(i) = self.edges.iter().position(|e| e.id == id) {
@@ -1186,7 +1295,7 @@ impl Room {
                 approve,
                 reason,
             } => {
-                let reason = reason.map(|s| clean(&s, 1000)).transpose()?;
+                let reason = reason.map(|s| called("reason", &s, 1000)).transpose()?;
                 if approve && reason.is_some() {
                     return Err("A rejection reason needs a rejection.".into());
                 }
@@ -1202,23 +1311,38 @@ impl Room {
         Ok(())
     }
 }
-// Only newer patches in families already measured with the same transport.
 // Strict canonical decimal components exclude prereleases and ambiguous output.
 fn trial_candidate(provider: &str, version: &str) -> bool {
     can_try(provider, version, cfg!(windows))
 }
-/// On Windows from the first patch a Mac measured: that says the CLI can do
-/// it, not that it does there. One proved there goes in the list of
-/// `transport`, which is read first.
+/// Any later stable one of the families measured with this transport: Claude
+/// 2.x and Codex 0.x. Whether its chat is the one it says is checked at every
+/// call, as for a measured one. On Windows from the first a Mac measured: that
+/// says the CLI can do it, not that it does there. One proved there goes in
+/// the list of `transport`, which is read first.
 fn can_try(provider: &str, version: &str, windows: bool) -> bool {
-    let Some((family, patch)) = version.rsplit_once('.') else { return false; };
-    let Ok(n) = patch.parse::<u32>() else { return false; };
-    n.to_string() == patch && match (provider, family) {
-        ("Claude", "2.1") => n > 353 || (windows && n == 353),
-        ("Codex", "0.178") => windows && n == 0,
-        ("Codex", "0.179" | "0.180") => n > 0 || windows,
-        _ => false,
+    let mut parts = [0u32; 3];
+    let mut said = version.split('.');
+    for part in &mut parts {
+        let Some(n) = said.next().and_then(|s| s.parse::<u32>().ok().filter(|n| n.to_string() == s)) else { return false };
+        *part = n;
     }
+    if said.next().is_some() {
+        return false;
+    }
+    let (first, measured): ([u32; 3], &[[u32; 3]]) = match (provider, parts[0]) {
+        ("Claude", 2) => ([2, 1, 353], &[[2, 1, 353]]),
+        ("Codex", 0) => ([0, 178, 0], &[[0, 178, 0], [0, 179, 0], [0, 180, 0]]),
+        _ => return false,
+    };
+    parts >= first && (windows || !measured.contains(&parts))
+}
+/// Whether Plyloft can tell which program this one runs.
+#[cfg(windows)]
+fn told(path: &str, all: &str) -> bool {
+    compatibility::codex_from_npm(path, all)
+        || matches!(crate::platform::launch_argv(path, all).as_slice(),
+            [program] if std::path::Path::new(program).extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")))
 }
 /// One that starts another program Plyloft can't tell is by hand, and asks nothing.
 #[cfg(windows)]
@@ -1230,9 +1354,7 @@ fn asks_trial(env: &crate::shell_env::ShellEnv) -> Vec<&'static str> {
         let version = format!("{a}.{b}.{c}");
         trial_candidate(provider, &version)
             && !transport::compatible(provider, Some(&version))
-            && (compatibility::codex_from_npm(path, &env.path)
-                || matches!(crate::platform::launch_argv(path, &env.path).as_slice(),
-                    [program] if std::path::Path::new(program).extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))))
+            && told(path, &env.path)
     };
     [("Claude", &env.claude_path, &env.claude_version), ("Codex", &env.codex_path, &env.codex_version)]
         .into_iter()
@@ -1247,29 +1369,35 @@ impl Hub {
     }
     #[cfg(any(target_os = "macos", windows))]
     fn trial_allowed(&self, ws: &str, provider: &str, version: &str) -> bool {
-        self.0.lock().get(ws).is_some_and(|r| r.enabled
-            && r.trials.get(provider).is_some_and(|v| v == version))
+        self.0.lock().get(ws).is_some_and(|r| r.may_try(provider, version))
     }
     fn apply(&self, ws: &str, action: Action, version: Option<u64>) -> Result<Room> {
         let ws = &clean(ws, 256)?;
         let remember = action.shapes_team();
+        let drives = matches!(action, Action::StartRun { .. } | Action::ResumeRun { .. });
         // Only the first time, so nothing later waits for a write. Read before
         // the room lock: `remember` takes the two in this order.
         let first = !self.0.lock().get(ws).is_some_and(|r| r.loaded);
         let saved = if first { self.1.team(ws) } else { None };
         let work = if first { self.4.work(ws) } else { None };
+        let run = if first { self.5.run(ws) } else { None };
         let forget = matches!(action, Action::ForgetWork);
         let dismiss = matches!(action, Action::DismissTrouble);
-        let (trouble, bell) = (self.4.trouble(), self.4.bell());
+        let (trouble, run_trouble, bell) = (self.4.trouble(), self.5.trouble(), self.4.bell());
         let mut rooms = self.0.lock();
         let room = rooms.entry(ws.clone()).or_default();
         if !room.loaded {
             room.loaded = true;
             room.saved = saved;
             room.trouble = trouble;
+            room.run_trouble = run_trouble;
             room.bell = bell;
             if let Some(work) = work {
                 room.load_work(work);
+            }
+            match run {
+                Some(run) => room.load_run(run),
+                None => room.run_unknown = self.5.unknown(),
             }
         }
         room.expire(now());
@@ -1277,22 +1405,29 @@ impl Hub {
             return Err("Connect changed. Check the latest state before trying again.".into());
         }
         // The file it names goes too.
-        let heard = dismiss || (forget && room.trouble.as_ref().is_some_and(|t| t.names_a_file()));
+        let over = |t: &Option<work::Trouble>| dismiss || (forget && t.as_ref().is_some_and(|t| t.names_a_file()));
+        let (heard, run_heard) = (over(&room.trouble), over(&room.run_trouble));
         room.control(action)?;
         if heard {
             room.trouble = None;
+        }
+        if run_heard {
+            room.run_trouble = None;
         }
         room.expire(now());
         room.settle_team();
         room.settle_work();
         #[cfg_attr(not(windows), allow(unused_mut))]
         let mut view = room.clone();
-        if heard {
-            // One file for all of them: said once.
-            for other in rooms.values_mut().filter(|r| r.trouble.is_some()) {
+        // One file for all the projects: said once.
+        for other in rooms.values_mut().filter(|r| (heard && r.trouble.is_some()) || (run_heard && r.run_trouble.is_some())) {
+            if heard {
                 other.trouble = None;
-                other.changed();
             }
+            if run_heard {
+                other.run_trouble = None;
+            }
+            other.changed();
         }
         drop(rooms);
         #[cfg(windows)]
@@ -1302,12 +1437,22 @@ impl Hub {
         if heard {
             self.4.dismiss_trouble();
         }
+        if run_heard {
+            self.5.dismiss_trouble();
+        }
         if forget {
+            self.5.forget(ws);
             self.4.forget(ws);
         }
         if remember {
             self.remember(ws);
         }
+        #[cfg(any(test, target_os = "macos", windows))]
+        if drives {
+            self.drive(ws);
+        }
+        #[cfg(not(any(test, target_os = "macos", windows)))]
+        let _ = drives;
         Ok(view)
     }
     /// What the window's call gets back. Runs on the main thread.
@@ -1323,9 +1468,11 @@ impl Hub {
         }
         // A beat every five seconds. The room can be hundreds of kilobytes,
         // and the file of saved links has nothing to do with it.
-        if let Action::States { states } = action {
+        if let Action::States { states, drafts } = action {
             if let Some(room) = self.0.lock().get_mut(ws).filter(|r| r.enabled) {
+                room.drafts = drafts;
                 room.set_states(states);
+                room.expire(now());
             }
             return Ok(None);
         }
@@ -1384,6 +1531,7 @@ impl Hub {
             if enter.only_tabs() {
                 continue;
             }
+            room.stirred(&peer.id);
             let mut changed = false;
             if room.standby.get(&peer.id).is_some_and(|s| s.started) {
                 room.standby.remove(&peer.id);
@@ -1436,7 +1584,7 @@ impl Hub {
             match (key, session) {
                 (Some(key), Some(id)) => {
                     if !room.observe_claude(&key, account, id) {
-                        room.forget_chat(pty);
+                        room.leave_chat(pty);
                         room.left.insert(pty.into());
                     }
                 }
@@ -1448,7 +1596,7 @@ impl Hub {
                         room.changed();
                     }
                     if room.ended_elsewhere(pty, id) {
-                        return room.forget_chat(pty);
+                        return room.leave_chat(pty);
                     }
                 }
                 (None, _) => {}
@@ -1461,7 +1609,7 @@ impl Hub {
     // file cannot be updated. A stale event must never retire Claude.
     pub(crate) fn retire_codex(&self, pty: &str) {
         self.each_room(|room| {
-            room.nodes.iter().any(|p| p.pty == pty && p.provider == "Codex") && room.forget_chat(pty)
+            room.nodes.iter().any(|p| p.pty == pty && p.provider == "Codex") && room.leave_chat(pty)
         });
     }
 
@@ -1494,6 +1642,7 @@ impl Hub {
     }
     /// Chats end with Plyloft from here on. What is saved stays as it is.
     pub(crate) fn quitting(&self) {
+        self.5.close(&self.0);
         self.4.close(&self.0);
         self.1.close();
     }

@@ -123,6 +123,36 @@ fn nothing_starts_once_plyloft_quits() {
     assert_eq!(line.queue.status(), Status::default());
 }
 
+#[test]
+fn one_that_leaves_the_line_never_starts_and_holds_up_nobody() {
+    let line = Line::new(2);
+    line.join("a", check("a", &["/a"]));
+    let b = line.join("b", check("b", &["/a", "/b"]));
+    let c = line.join("c", check("c", &["/b"]));
+    let first = line.started();
+    assert_eq!(names(&first), ["a"]);
+    assert_eq!(line.queue.position(c), 2);
+    assert!(line.queue.leave(b));
+    let next = line.started();
+    assert_eq!(names(&next), ["c"], "only the one that left was in its way");
+    assert!(!line.queue.leave(b) && !line.queue.leave(c), "one that runs isn't in line");
+    drop((first, next));
+    assert!(line.started().is_empty());
+    assert_eq!(line.queue.status(), Status::default());
+}
+
+/// The one that asked went away right when the place came: it goes back.
+#[test]
+fn a_place_nobody_takes_any_more_goes_to_the_next() {
+    let queue = CheckQueue::new(1);
+    let (tx, rx) = channel::<Place>();
+    drop(rx);
+    queue.join(check("a", &[]), move |place| drop(tx.send(place)));
+    let (tx, rx) = channel();
+    queue.join(check("b", &[]), move |place| drop(tx.send(place)));
+    assert!(rx.try_recv().is_ok());
+}
+
 /// Many threads change it together: it is told by one at a time, and what is
 /// told last is how it ended.
 #[test]

@@ -19,3 +19,8 @@ export function cardFixRoundSelfChecksSet(workspaceId: string, cardId: string, c
 export function cardFixRoundChanged(workspaceId: string, cardId: string) {
   return invoke<boolean | null>("card_fix_round_changed", { workspaceId, cardId });
 }
+
+/** 1.191.0: the same for a first build, since its copy was made. */
+export function cardChangedSinceStart(workspaceId: string, cardId: string) {
+  return invoke<boolean | null>("card_fix_round_changed", { workspaceId, cardId, sinceStart: true });
+}

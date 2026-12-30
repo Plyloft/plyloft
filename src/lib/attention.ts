@@ -415,12 +415,28 @@ const CODEX_NOT_AT_COMPOSER =
  *  0.180), its separators' dot among them. */
 const CODEX_MOVING = /[\u2800-\u28ff·.•*+˙]/g;
 
+const CODEX_BOX_RULE = /^─{8,}\s*$/;
+/** Codex that never learned the terminal's colours, as one started in a window
+ *  nobody sees, draws its box between two rules and not on a shaded band
+ *  (0.180.0, `codex-ruled-*.txt`). With both blank, as the band's edges are,
+ *  it reads as any other. `typed_box.rs::without_codex_rules`, the same. */
+export function withoutCodexRules(rows: readonly string[]): readonly string[] {
+  let at = rows.length - 1;
+  while (at >= 0 && !rows[at].startsWith("›")) at--;
+  if (at < 1 || !CODEX_BOX_RULE.test(rows[at - 1])) return rows;
+  const under = rows.findIndex((r, i) => i > at && r.trim() !== "" && !/^\s/.test(r));
+  if (under < 0 || !CODEX_BOX_RULE.test(rows[under])) return rows;
+  return rows.map((r, i) => (i === at - 1 || i === under ? "" : r));
+}
 // Codex 0.179 draws its optional Recap picker *above* a normal-looking
 // composer. Its controls can wrap. Match only a footer immediately above
 // the last composer, never a choice or a title from the transcript alone.
 // `started`: the line's start is enough, whatever follows (`promptBoxState.ts`,
 // which types only on proof).
 export function codexMenuAboveComposer(rows: readonly string[], chevron: number, started = false): boolean {
+  // The box's own top rule, where Codex never learned the terminal's colours
+  // (a window nobody saw it start in).
+  if (chevron > 1 && CODEX_BOX_RULE.test(rows[chevron - 1])) chevron--;
   if (chevron <= 0) return false;
   // xterm reflow can split even "dismiss" into "dism" and "iss".
   // Require the complete control line immediately before the composer.
@@ -533,7 +549,7 @@ export function codexOverlayOpen(tailText: string): boolean {
  *  `[Pasted Content 3210 chars]` (codex-cli 0.157.0), and the forms other
  *  versions draw — a grouped count (`3,210`) or `[Pasted text #1 +40 lines]`.
  *  A bracket that starts "Pasted" and holds a number, on one row. */
-const CODEX_PASTED_BLOCK = /\[Pasted[^\]\n]*\d[^\]\n]*\]/;
+export const CODEX_PASTED_BLOCK = /\[Pasted[^\]\n]*\d[^\]\n]*\]/;
 
 /**
  * 1.170.0 F1: Codex's composer still holds Plyloft's pasted message — the
@@ -597,11 +613,11 @@ function compactText(text: string): string {
  * footer. A submitted message leaves an empty composer (its echo is above
  * the last chevron); the person's own draft doesn't end like the message.
  */
-function codexComposerHoldsPastedText(tailText: string, message: string): boolean {
+export function codexComposerHoldsPastedText(tailText: string, message: string): boolean {
   if (!tailText) return false;
   const msg = compactText(message);
   if (msg.length < 24) return false;
-  const rows = settledTail(tailText.split("\n"), CODEX_PASTED_TEXT_ROWS);
+  const rows = withoutCodexRules(settledTail(tailText.split("\n"), CODEX_PASTED_TEXT_ROWS));
   let chevron = -1;
   for (let i = rows.length - 1; i >= 0; i--) {
     if (CODEX_COMPOSER_LINE.test(rows[i])) {

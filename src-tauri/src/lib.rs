@@ -187,6 +187,7 @@ mod pr_status;
 mod proposals;
 mod prompts;
 mod pty;
+mod pty_answers;
 mod pty_commands;
 mod pty_folder;
 mod pty_io;
@@ -1363,7 +1364,9 @@ pub fn run() {
             // reader derives an account's folder as its commands made it.
             ai_accounts::init(&config_dir);
             // Which chats Connect had linked, offered again, never applied.
+            connect::run::follow(app.handle());
             app.state::<pty::PtyRegistry>().connect.open_teams(&config_dir);
+            app.state::<pty::PtyRegistry>().connect.keep_page_awake(app.handle().clone());
             // Claude's own questions in the Inbox, only while the setting is on.
             {
                 let (settings, window) = (app.handle().clone(), app.handle().clone());
@@ -2349,9 +2352,14 @@ pub fn run() {
             inbox_questions::inbox_questions_without_effect,
             connect::facts::connect_team_facts,
             connect::names::connect_team_titles,
+            connect::run::commands::connect_run_disk,
+            connect::run::commands::connect_run_tools,
+            connect::run::commands::connect_run_checks_allow,
             connect::waking::connect_wake_next,
             connect::waking::connect_wake,
             connect::waking::connect_wake_enter,
+            connect::run::still::connect_refused,
+            connect::tick::connect_page_wait,
             connect::proposals::connect_cards_create,
             compare::compare_prepare_paste,
             plan_exchange::plan_exchange_start,

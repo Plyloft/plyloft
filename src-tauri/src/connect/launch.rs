@@ -43,7 +43,7 @@ fn permitted(room: &Room, node: &Peer) -> bool {
             || node
                 .version
                 .as_ref()
-                .is_some_and(|version| room.trials.get(&node.provider) == Some(version)))
+                .is_some_and(|version| room.may_try(&node.provider, version)))
 }
 
 impl Launch {
@@ -128,6 +128,8 @@ impl Launch {
             }
             retract(&mut node, room.enabled);
         }
+        #[cfg(any(target_os = "macos", windows))]
+        room.allow_tools(&node, args);
         room.nodes.push(node);
         room.changed();
         Some(Self {

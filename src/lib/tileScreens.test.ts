@@ -705,6 +705,8 @@ assert.equal(bad.length, 0, "\n" + bad.join("\n"));
     assert.equal(l.turnOver, true, n);
     assert.equal(l.draft, true, n);
     assert.equal(l.decision, false, n);
+    // Connect tells this box from a chat at work (`textInBox`).
+    assert.deepEqual([l.boxDrawn, l.working === true], [true, false], n);
   }
   // Review round 2 (M1), derived from the real frame `codex-idle-after-pass`
   // (step 4) with its answer rows cut — the instant after a pass of several
