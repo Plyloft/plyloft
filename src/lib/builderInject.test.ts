@@ -352,15 +352,28 @@ for (const early of [0, 1, 5, 400]) {
 for (const [name, shown] of [
   ["never shown", () => false],
   ["can't be read", () => Promise.reject(new Error("gone"))],
-  ["no reader", undefined],
-] as Array<[string, (() => boolean | Promise<boolean>) | undefined]>) {
-  const r = await simulateDuringWrite({ drawings: [995], shown });
-  check(`a drawing during the write, ${name}: as if not read`, r.result === "capped" && r.enters.join() === String(PASTE_SETTLE_MAX_MS));
+] as Array<[string, () => boolean | Promise<boolean>]>) {
+  // Quiet or not, there is no Enter in the dark: the text stays for the person.
+  for (const drawings of [[995], [1_001], [1_001, 1_300], [-1]]) {
+    const r = await simulateDuringWrite({ drawings, shown });
+    check(`${drawings}, ${name}: no Enter, and it says so`, r.enters.length === 0 && (r.error as Error)?.message === PASTE_STILL_UNSENT);
+  }
+}
+{
+  const r = await simulateDuringWrite({ drawings: [995] });
+  check("a drawing during the write, no reader: as if not read", r.result === "capped" && r.enters.join() === String(PASTE_SETTLE_MAX_MS));
+}
+{
+  // Measured, Codex 0.180.0 on Windows 11 (2026-12-30): something else drew
+  // 5 ms after the write, our 1394 characters 1395 ms after it. The Enter at
+  // 551 ms became a line of the paste, and the one after it sent the message.
+  const r = await simulateDuringWrite({ drawings: [1_005, 2_395], shown: (at) => at >= 2_395 });
+  check("Codex reads slowly: one Enter, once its box shows it all", r.result === "settled" && r.enters.length === 1 && r.enters[0] >= 1_395 + PASTE_SETTLE_QUIET_MS && r.enters[0] <= 1_395 + PASTE_SETTLE_QUIET_MS + PASTE_SETTLE_POLL_MS);
 }
 {
   // Drawn before the write began: never ours, whatever the box shows.
   const r = await simulateDuringWrite({ drawings: [-1], shown: () => true });
-  check("a drawing from before the write never counts", r.result === "capped" && r.asked.length === 0);
+  check("a drawing from before the write never counts", r.result === "capped" && r.enters.length === 1);
 }
 {
   const r = await simulateDuringWrite({ drawings: [995], shown: () => true, wanted: () => false });

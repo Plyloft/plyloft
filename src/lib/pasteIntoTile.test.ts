@@ -7,6 +7,10 @@ import type { TileScreenNow } from "./tileScreen.ts";
 
 const dec = (b: Uint8Array) => new TextDecoder().decode(b);
 const ESC = "\x1b";
+/** Codex's screen with that in its box. */
+const box = (...input: string[]) => ["─ Worked for 3s • 11:22", "", ...input, "", "  gpt-6 high · ~/repo", "  ? for shortcuts"].join("\n");
+/** The same once a paste was written: its text in the box. */
+const boxAfter = (writes: string[]) => box(writes.length === 0 ? "›" : `› ${writes[0].slice(6, -6)}`);
 
 function rig(opts: { failAt?: number; screen?: Partial<TileScreenNow> | null } = {}) {
   let t = 0;
@@ -21,7 +25,7 @@ function rig(opts: { failAt?: number; screen?: Partial<TileScreenNow> | null } =
     screen: () =>
       opts.screen === null
         ? null
-        : { tail: "", blockTail: "", lastInputAt: 0, promptIdle: true, draft: false, working: false, decision: false, overlay: false, lastOutputAt: 0, holds: () => null, ...opts.screen },
+        : { tail: "", blockTail: boxAfter(writes), lastInputAt: 0, promptIdle: true, draft: false, working: false, decision: false, overlay: false, lastOutputAt: 0, holds: () => null, ...opts.screen },
     now: () => t,
     sleep: async (ms) => {
       t += ms;
@@ -137,7 +141,7 @@ for (const [vendor, windows] of [["claude", false], ["codex", false], ["claude",
     write: async (b) => {
       writes.push(dec(b));
     },
-    screen: () => ({ tail: "", blockTail: "", promptIdle: true, draft: false, working: false, decision: false, overlay: false, lastOutputAt: t, lastInputAt: typedAt, holds: () => null }),
+    screen: () => ({ tail: "", blockTail: boxAfter(writes), promptIdle: true, draft: false, working: false, decision: false, overlay: false, lastOutputAt: t, lastInputAt: typedAt, holds: () => null }),
     now: () => t,
     sleep: async (ms) => {
       t += ms;
@@ -178,7 +182,6 @@ for (const [vendor, windows] of [["claude", false], ["codex", false], ["claude",
 // the text's first words alone, isn't that; a question or the member's typing
 // still keeps the Enter back.
 {
-  const box = (...input: string[]) => ["─ Worked for 3s • 11:22", "", ...input, "", "  gpt-6 high · ~/repo", "  ? for shortcuts"].join("\n");
   const TEXT = "Look at the plan above and say what is missing in it.";
   const all = box(`› ${TEXT}`);
   const run = async (screenAt: (t: number) => Partial<TileScreenNow>) => {
@@ -204,6 +207,22 @@ for (const [vendor, windows] of [["claude", false], ["codex", false], ["claude",
   for (const first of [box("›"), box("› Look at the plan above and say")]) {
     const late = await run((t) => (t >= 1_500 ? { blockTail: all, lastOutputAt: 1_500 } : { blockTail: first }));
     assert.deepEqual(late, { ok: true, enterAt: 2_000 }, first);
+  }
+  // A block with one character more is our own early Enter, or theirs; and a
+  // box that never shows the text gets no Enter: it says so, and types once.
+  const MUCH = "word ".repeat(300).trim();
+  for (const [drawn, words] of [[`› [Pasted Content ${MUCH.length} chars]`, null], [`› [Pasted Content ${MUCH.length + 1} chars]`, "unsent"], ["› Ask Codex to do anything", "unsent"], ["a screen nobody knows", "unsent"]] as const) {
+    const r = rig({ screen: { blockTail: box(drawn), lastInputAt: -5 } });
+    const res = await pasteIntoTile(MUCH, { ...base, vendor: "codex", windows: true, submit: true }, r.deps);
+    assert.equal(res.ok, words === null, drawn);
+    assert.equal(r.writes.length, words === null ? 2 : 1, drawn);
+    if (!res.ok) assert.equal(res.words, "It is in Codex's message box, unsent. Press Enter in the session to send it.");
+  }
+  // At 35 columns the text is on many rows.
+  {
+    const rows = TEXT.match(/.{1,20}(?: |$)/g)!.map((r, i) => (i === 0 ? `› ${r}` : `  ${r}`));
+    const r = rig({ screen: { blockTail: box(...rows), lastInputAt: -5 } });
+    assert.equal((await pasteIntoTile(TEXT, { ...base, vendor: "codex", windows: true, submit: true }, r.deps)).ok, true);
   }
   assert.deepEqual(await run(() => ({ blockTail: all, decision: true })), { ok: false, enterAt: null });
   assert.deepEqual(await run((t) => ({ blockTail: all, lastInputAt: t >= 300 ? 300 : -5 })), { ok: false, enterAt: null });

@@ -87,7 +87,20 @@ for (const [text, input, whole] of [
   [LONG, ["› First words of a message that goes on.", "", "  Then a second part, and the very last words of it."], true],
   // Scrolled to its end.
   [LONG, ["›", "  Then a second part, and the very last words of it."], true],
-  [LONG, ["› [Pasted Content 3210 chars]"], true],
+  // The block says how many characters it holds: exactly ours, or it isn't ours alone.
+  [LONG, [`› [Pasted Content ${LONG.length} chars]`], true],
+  [LONG, [`› [Pasted Content ${LONG.length + 1} chars]`], false],
+  [LONG, [`› [Pasted Content ${LONG.length - 1} chars]`], false],
+  [LONG, ["› [Pasted Content 3210 chars]"], false],
+  [LONG, [`› [Pasted Content ${LONG.length} chars] and mine`], false],
+  [LONG, [`› mine [Pasted Content ${LONG.length} chars]`], false],
+  [LONG, ["› [Pasted text #1 +3 lines]"], false],
+  ["é→😀".repeat(400), ["› [Pasted Content 1,200 characters]"], true],
+  // A slow console split it.
+  [LONG, [`› [Pasted Content 50 chars][Pasted Content ${LONG.length - 50} chars]`], true],
+  [LONG, [`› [Pasted Content ${LONG.length - 12} chars]words of`, "  it."], true],
+  [LONG, [`› [Pasted Content ${LONG.length - 12} chars]words of`], false],
+  [LONG, [`› First words [Pasted Content ${LONG.length - 11} chars]`], true],
   [LONG, ["› my own words"], false],
   ["", ["›"], false],
 ] as Array<[string, string[], boolean]>) {
@@ -95,6 +108,19 @@ for (const [text, input, whole] of [
   assert.equal(boxShowsWholePaste(ruledBox(...input), text), whole, `${text} in ${input.join("/")}, between two rules`);
 }
 for (const q of questions) assert.equal(boxShowsWholePaste(q.rows, "Checks passed"), false, q.name);
+// A new Codex 0.180.0 on Windows 11 (2026-12-30), 1394 characters: read for 1.4 s
+// behind an empty box, then 1395, our own early Enter with them.
+{
+  const role = "I allow this chat to take tasks. ".repeat(50).slice(0, 1393) + "x";
+  const fresh = (...input: string[]) => ["", "  >_ OpenAI Codex (v0.180.0)", "     C:\\ply-test\\w191\\team\\.plyloft-worktrees\\copy-8b1781f3", "", "  Local  ctrl+x b cycle", "", "", ...input];
+  const model = "  GPT-6.3 Astra low · C:\\ply-test\\w191\\team\\.plyloft-worktrees\\copy-8b1781f3";
+  for (const [screen, whole] of [
+    [fresh("› Ask Codex to do anything", "", model, "  ← for agents · ? for shortcuts"), false],
+    [fresh("› [Pasted Content 1395 chars]", "", model), false],
+    [fresh("› [Pasted Content 1394 chars]", "", model), true],
+    [fresh("› [Pasted Content 1394 chars]", "", "  GPT-6.3 Astra low · C:\\ply-", "  test\\w191\\team\\.plyloft-…"), true],
+  ] as Array<[string[], boolean]>) assert.equal(boxShowsWholePaste(screen, role), whole, screen.join("\n"));
+}
 
 const RULE = "─".repeat(40);
 const claude = (input: string, footer: string, above: string[] = []) => promptBoxState("claude", [...above, RULE, input, RULE, footer]);

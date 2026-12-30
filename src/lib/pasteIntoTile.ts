@@ -101,6 +101,10 @@ export async function pasteIntoTile(
             return s ? s.overlay : null;
           },
           pasteShown: () => boxShowsWholePaste((deps.screen()?.blockTail ?? "").split("\n"), plainForKeys(text)),
+          interrupted: () => {
+            const s = deps.screen();
+            return !s || s.decision === true || s.lastInputAt > pasteStart;
+          },
           stillWanted: enterWanted,
           now: deps.now,
           sleep: deps.sleep,

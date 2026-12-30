@@ -154,16 +154,50 @@ export function mayEnterAfterPaste(screen: readonly string[], text: string): boo
   return at >= 0 && start !== "" && compact(rows.slice(at).join(" ")).startsWith(`›${start}`);
 }
 
+/** Codex's `[Pasted Content N chars]`, N as it counts it: characters. */
+const CODEX_BLOCK = /\[Pasted Content ([\d,]+) char(?:s|acters)\]/;
+
+/** Whether a box row with `[Pasted Content N chars]` in it is `text` and no
+ *  more. A slow console can split a paste: the blocks and the words around
+ *  them, one after the other, have to make up the whole of it. */
+function blocksMakeUp(row: string, text: string): boolean {
+  const message = [...text];
+  // Codex's moving dots are drawn among the words, and look like some.
+  const drawnOut = (char: string) => char.replace(CODEX_GLYPHS, "").replace(/[\s│|]/g, "") === "";
+  let at = 0;
+  const parts = row.split(CODEX_BLOCK);
+  for (let i = 0; i < parts.length; i++) {
+    if (i % 2 === 1) {
+      at += Number(parts[i].replace(/,/g, ""));
+      continue;
+    }
+    for (const char of parts[i]) {
+      if (drawnOut(char)) continue;
+      while (at < message.length && drawnOut(message[at])) at++;
+      if (message[at++] !== char) return false;
+    }
+  }
+  // Ending on a block, its count decides; on words, a dot can't be told.
+  if ([...parts[parts.length - 1]].every(drawnOut)) return at === message.length;
+  return at <= message.length && message.slice(at).every(drawnOut);
+}
+
 /** The same, and all of that text is there, not only its first words: Codex
  *  has read the whole paste (its `[Pasted …]` block comes once the burst is
- *  over). A long text drawn as text is scrolled to its end. */
+ *  over), and nothing more than it: an Enter read as part of the paste is one
+ *  character more. A long text drawn as text is scrolled to its end. */
 export function boxShowsWholePaste(screen: readonly string[], text: string): boolean {
   if (!mayEnterAfterPaste(screen, text)) return false;
   const rows = settledTail(screen, screen.length);
   let at = rows.length - 1;
   while (at >= 0 && !rows[at].startsWith("›")) at--;
   if (at < 0) return false;
-  if (CODEX_PASTED_BLOCK.test(rows[at]) || codexComposerHoldsPastedText(rows.join("\n"), text)) return true;
+  let end = at + 1;
+  while (end < rows.length && rows[end].replace(/[\s─]+/g, "") !== "") end++;
+  const box = rows.slice(at, end).map((r) => r.replace(/\s+$/, "")).join(" ").slice(1);
+  if (CODEX_BLOCK.test(box)) return blocksMakeUp(box, text);
+  if (CODEX_PASTED_BLOCK.test(rows[at])) return false;
+  if (codexComposerHoldsPastedText(rows.join("\n"), text)) return true;
   const compact = (words: string) => words.replace(CODEX_GLYPHS, "").replace(/[\s│|]+/g, "");
   return compact(rows.slice(at).join(" ")).startsWith(`›${compact(text)}`);
 }
