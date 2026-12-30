@@ -65,10 +65,23 @@ rust_tests() {
   ((ran > 0)) || echo "   WARNING: no Rust test names these modules"
 }
 
+# src/lib/*.test.ts are plain Node scripts that vitest never sees. All of them
+# run: together they are quicker than working out which ones a change touches.
+lib_contracts() {
+  local tests=(src/lib/*.test.ts)
+  [[ -f "${tests[0]}" ]] || { echo "   no src/lib/*.test.ts found"; return 1; }
+  printf '%s\0' "${tests[@]}" | xargs -0 -n 1 -P 4 bash -c '
+    out="$(node --experimental-strip-types "$0" 2>&1)" && exit 0
+    printf "FAILED: %s\n%s\n" "$0" "$(tail -20 <<<"$out")"
+    exit 1' || return 1
+  echo "   ${#tests[@]} files"
+}
+
 echo "Changed since ${BASE:0:9}: ${#ui[@]} window files, ${#rust[@]} Rust files"
 step "types" npx tsc --noEmit
 step "UX language" node scripts/ux-check.mjs
 step "product name" node scripts/product-name-check.mjs
+step "logic tests (src/lib)" lib_contracts
 if ((${#ui[@]})); then
   step "window tests of the changed files" npx vitest related --run --passWithNoTests --maxWorkers=2 "${ui[@]}"
 fi
