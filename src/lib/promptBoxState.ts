@@ -35,6 +35,8 @@ const ASK_FOOTER =
 /** Codex's box is drawn with its one-dot animation around and in it (0.180.0),
  *  or with 0.154's moving glyphs. */
 const CODEX_GLYPHS = /[⠁⠂⠄⡀⠈⠐⠠⢀·.•*+˙]/g;
+/** The moving ones that are no character of a text: 0.180.0's. */
+const CODEX_DOTS = /[⠁⠂⠄⡀⠈⠐⠠⢀]/g;
 const CODEX_EMPTY = /^›\s*(?:Ask Codex to do anything)?\s*$/;
 const CODEX_STATUS = /^\s*[^\s\w›]\s.*\besc to interrupt\b/i;
 /** A draft that starts with `!` or `/`: text after it would run in the shell. */
@@ -157,45 +159,59 @@ export function mayEnterAfterPaste(screen: readonly string[], text: string): boo
 /** Codex's `[Pasted Content N chars]`, N as it counts it: characters. */
 const CODEX_BLOCK = /\[Pasted Content ([\d,]+) char(?:s|acters)\]/;
 
-/** What Codex's box holds, in one line: a narrow terminal wraps the block over
- *  two rows, and a moving dot may be drawn in it. */
+/** What Codex's box holds, in one line, a blank for each row's end: a narrow
+ *  terminal wraps the block over two rows, and a moving dot may be drawn in it.
+ *  An empty row is a line of the text while a block comes after it. */
 function codexBoxLine(rows: readonly string[]): string {
   let at = rows.length - 1;
   while (at >= 0 && !rows[at].startsWith("›")) at--;
   if (at < 0) return "";
+  const empty = (i: number) => rows[i].trim() === "";
+  const over = (i: number) => i >= rows.length || (!empty(i) && rows[i].replace(/[\s─]+/g, "") === "");
   let end = at + 1;
-  while (end < rows.length && rows[end].replace(/[\s─]+/g, "") !== "") end++;
-  return rows.slice(at, end).join(" ").slice(1).replace(CODEX_GLYPHS, " ").replace(/\s+/g, " ");
+  while (!over(end) && !empty(end)) end++;
+  for (let i = end; !over(i); i++) {
+    if (!/\[Pasted Content |\bchar(?:s|acters)\]/.test(rows[i])) continue;
+    end = i + 1;
+    while (!over(end) && !empty(end)) end++;
+  }
+  return rows.slice(at, end).map((r, i) => (i === 0 ? r.slice(1).replace(SCROLLED, "") : r).replace(CODEX_DOTS, " ").trim()).join(" ");
 }
+/** The box's first row, when rows of its text are above it. */
+const SCROLLED = /\s↑\s*$/;
 
-/** Whether a box row with `[Pasted Content N chars]` in it is `text` and no
+/** Whether a box line with `[Pasted Content N chars]` in it is `text` and no
  *  more. A slow console can split a paste: the blocks and the words around
- *  them, one after the other, have to make up the whole of it. */
-function blocksMakeUp(row: string, text: string): boolean {
+ *  them, one after the other, have to make up the whole of it. Of a scrolled
+ *  box all that is seen has to be its end, and enough words say from where. */
+function blocksMakeUp(row: string, text: string, scrolled: boolean): boolean {
   const message = [...text];
   // Codex's moving dots are drawn among the words, and look like some.
   const drawnOut = (char: string) => char.replace(CODEX_GLYPHS, "").replace(/[\s│|]/g, "") === "";
-  let at = 0;
-  // The box's own space after its "›" is none of them.
-  const parts = row.replace(/^ /, "").split(CODEX_BLOCK);
-  for (let i = 0; i < parts.length; i++) {
-    if (i % 2 === 1) {
-      at += Number(parts[i].replace(/,/g, ""));
-      continue;
-    }
-    for (const char of parts[i]) {
-      if (drawnOut(char)) {
-        // A space of ours, drawn: one of the characters before a block.
-        if (at < message.length && drawnOut(message[at])) at++;
+  const parts = row.split(CODEX_BLOCK);
+  const from = (start: number): boolean => {
+    let at = start;
+    for (let i = 0; i < parts.length; i++) {
+      if (i % 2 === 1) {
+        at += Number(parts[i].replace(/,/g, ""));
         continue;
       }
-      while (at < message.length && drawnOut(message[at])) at++;
-      if (message[at++] !== char) return false;
+      for (const char of parts[i]) {
+        if (drawnOut(char)) {
+          // A blank or a dot of ours, drawn: one of the characters before a block.
+          if (at < message.length && drawnOut(message[at])) at++;
+          continue;
+        }
+        while (at < message.length && drawnOut(message[at])) at++;
+        if (message[at++] !== char) return false;
+      }
     }
-  }
-  // Ending on a block, its count decides; on words, a dot can't be told.
-  if ([...parts[parts.length - 1]].every(drawnOut)) return at === message.length;
-  return at <= message.length && message.slice(at).every(drawnOut);
+    // Ending on a block, its count decides; on words, a dot can't be told.
+    if ([...parts[parts.length - 1]].every(drawnOut)) return at === message.length;
+    return at <= message.length && message.slice(at).every(drawnOut);
+  };
+  if (!scrolled) return from(0);
+  return [...parts[0]].filter((c) => !drawnOut(c)).length >= 24 && message.some((c, i) => c === parts[0][0] && from(i));
 }
 
 /** The same, and all of that text is there, not only its first words: Codex
@@ -209,7 +225,7 @@ export function boxShowsWholePaste(screen: readonly string[], text: string): boo
   while (at >= 0 && !rows[at].startsWith("›")) at--;
   if (at < 0) return false;
   const box = codexBoxLine(rows);
-  if (CODEX_BLOCK.test(box)) return blocksMakeUp(box, text);
+  if (CODEX_BLOCK.test(box)) return blocksMakeUp(box, text, SCROLLED.test(rows[at]));
   if (CODEX_PASTED_BLOCK.test(rows[at])) return false;
   if (codexComposerHoldsPastedText(rows.join("\n"), text)) return true;
   const compact = (words: string) => words.replace(CODEX_GLYPHS, "").replace(/[\s│|]+/g, "");

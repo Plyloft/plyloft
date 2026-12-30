@@ -4,6 +4,8 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { boxHoldsText, boxShowsWholePaste, mayEnterAfterPaste, promptBoxState } from "./promptBoxState.ts";
+import { composerSafe, plainForKeys } from "./builderInject.ts";
+import { resumeMessage, runMessage } from "./teamRunWords.ts";
 import { boxFree } from "./writeAtFreeBox.ts";
 
 const root = new URL("../../", import.meta.url);
@@ -157,22 +159,42 @@ for (const q of questions) assert.equal(boxShowsWholePaste(q.rows, "Checks passe
     assert.equal(boxShowsWholePaste(screen.map((r) => r.replace("1249", "1250")), role), false);
     assert.equal(boxShowsWholePaste(screen.map((r) => r.replace("1249", "1248")), role), false);
   }
-  // Wherever it is split, and however wide the box: ours whole, never with one
-  // character more in the block. A dot last before it can't be told from
-  // Codex's own moving ones, a space after such a dot neither.
-  for (const width of [24, 57, 122]) for (let at = 1; at < 400; at++) {
-    if (/\.\s*$/.test(role.slice(0, at))) continue;
-    for (const more of [0, 1]) {
-      const rows = [""];
-      for (const word of `${role.slice(0, at)}[Pasted Content ${role.length - at + more} chars]`.split(" ")) {
-        const last = rows.length - 1;
-        if (rows[last] !== "" && `${rows[last]} ${word}`.length > width) rows.push(word);
-        else rows[last] = rows[last] === "" ? word : `${rows[last]} ${word}`;
+}
+// Every text a team types, split wherever Codex may: words up to there, one
+// block after them. At any width, in a box that is scrolled or not: ours whole,
+// and never with a character more or less in the block.
+{
+  /** Codex's own wrap: at spaces, a blank row for an empty line. */
+  const wrapped = (text: string, width: number) => text.split("\n").flatMap((line) => {
+    const rows = [""];
+    for (const word of line.split(" ")) {
+      const last = rows.length - 1;
+      if (rows[last] !== "" && `${rows[last]} ${word}`.length > width) rows.push(word);
+      else rows[last] = rows[last] === "" ? word : `${rows[last]} ${word}`;
+    }
+    return rows;
+  });
+  const goal = "Add three small files, one task for each. hello.txt: one line that says hello.\n\nThey don't depend on each other.";
+  const texts = [runMessage("lead", goal), runMessage("worker", ""), runMessage("reviewer", ""), resumeMessage("lead"), resumeMessage("worker")];
+  let looks = 0;
+  for (const own of texts) {
+    const text = composerSafe(plainForKeys(own));
+    for (const [width, height] of [[24, 40], [57, 10], [57, 40], [122, 5], [122, 40]]) for (let at = 1; at < text.length; at += 3) {
+      for (const more of [0, 1, -1]) {
+        const count = text.length - at + more;
+        if (count < 1) continue;
+        const all = wrapped(`${text.slice(0, at)}[Pasted Content ${count} chars]`, width);
+        const seen = all.slice(-height);
+        // Not enough of our words left in view to say which part of ours it is.
+        if (seen.length < all.length && seen.join("").replace(/\[Pasted.*/, "").replace(/\s/g, "").length < 24) continue;
+        const up = seen.length < all.length ? "  ↑" : "";
+        const screen = codexBox(...seen.map((r, i) => (i === 0 ? `› ${r}${up}` : r === "" ? "" : `  ${r}`)));
+        assert.equal(boxShowsWholePaste(screen, text), more === 0, `split at ${at} of ${text.length}, ${more} more\n${screen.join("\n")}`);
+        looks++;
       }
-      const screen = codexBox(...rows.map((r, i) => (i === 0 ? `› ${r}` : `  ${r}`)));
-      assert.equal(boxShowsWholePaste(screen, role), more === 0, `split at ${at}, ${width} wide, ${more} more`);
     }
   }
+  assert.ok(looks > 10_000, String(looks));
 }
 
 const RULE = "─".repeat(40);
