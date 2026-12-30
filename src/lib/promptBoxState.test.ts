@@ -36,9 +36,12 @@ for (const q of questions) {
 }
 
 // The person's own status line changes nothing; a menu beside the box does.
-const inDoubt: Array<Screen & { state: string }> = JSON.parse(readFileSync(new URL("src/test/fixtures/boxesInDoubt.json", root), "utf8")).screens;
+const inDoubt: Array<Screen & { state: string; text?: string }> = JSON.parse(readFileSync(new URL("src/test/fixtures/boxesInDoubt.json", root), "utf8")).screens;
 const wrong = inDoubt.filter((s) => (promptBoxState(s.vendor, s.rows) === "free") !== (s.state === "free")).map((s) => s.name);
 assert.deepEqual(wrong, []);
+// Text the box holds under an empty first row is the person's too.
+const held = inDoubt.filter((s) => s.text !== undefined && boxHoldsText(s.vendor, s.rows) !== (s.text !== "")).map((s) => s.name);
+assert.deepEqual(held, []);
 assert.equal(boxHoldsText("codex", ["─ Worked for 3s • 11:22", "", "› my own words", "", "  ? for shortcuts"]), true);
 assert.equal(boxHoldsText("codex", ["─ Worked for 3s • 11:22", "", "› ·", "", "  ? for shortcuts"]), false);
 

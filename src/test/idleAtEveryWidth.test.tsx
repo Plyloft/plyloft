@@ -261,3 +261,15 @@ it("a Claude whose footer takes Enter for its background tasks takes nothing", (
     expect(gate("claude", [...task.slice(0, -1), last], { turn: "done" }), last).not.toBeNull();
   }
 });
+
+it("text under an empty first row of Codex's box is the person's, at every width", () => {
+  // COMPOSED, between two rules and without: the word right under it, or lower.
+  for (const width of WIDTHS) for (const line of LINES) for (const under of [["  go on"], ["", "  go on"], ["", "", "  go", "  on"]]) for (const rule of ["", "─".repeat(width)]) for (const hints of [true, false]) {
+    const rows = ["  Worked for 2s • 12:22", " ", rule, "› ", ...under, rule, ...wrap(line, width), ...(hints ? wrap(HINTS, width) : [])];
+    const held = gate("codex", rows, { turn: "done" });
+    const where = `${width} columns, ${JSON.stringify([line, under, rule.length > 0, hints])}`;
+    // More rows under it than are looked at: no box found, so nothing either.
+    if (rows.length - 4 > 8) expect(held, where).not.toBeNull();
+    else expect(held, where).toBe(targetDraftWords("codex"));
+  }
+});

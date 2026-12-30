@@ -24,7 +24,7 @@ import {
   settledTail,
   withoutCodexRules,
 } from "./attention.ts";
-import { boxProof, claudeFooterBusy, claudePickerOpen, claudeQuietBox, codexPickerOpen } from "./tileScreen.ts";
+import { boxProof, claudeFooterBusy, claudePickerOpen, claudeQuietBox, codexPickerOpen, codexTextUnder } from "./tileScreen.ts";
 
 export type PromptBoxState = "free" | "asking" | "unknown";
 
@@ -122,20 +122,21 @@ export function promptBoxState(vendor: string, screen: readonly string[]): Promp
   // alone, no model row over them: they prove the box only under a turn that
   // ended.
   if (/\? for shortcuts/i.test(footer[0]) && !codexTurnEndedAbove(rows, at)) return "unknown";
-  return /\? for shortcuts/i.test(footer[footer.length - 1]) || CODEX_EMPTY.test(rows[at]) ? "free" : "unknown";
+  return /\? for shortcuts/i.test(footer[footer.length - 1]) || (CODEX_EMPTY.test(rows[at]) && codexTextUnder(rows, at) === "") ? "free" : "unknown";
 }
 
 /** Whether a free box (`promptBoxState`) has text in it. The backend's rows
  *  hold no suggestion of the CLI's own (`ScreenGrids::box_rows`). */
 export function boxHoldsText(vendor: string, screen: readonly string[]): boolean {
   const drawn = settledTail(vendor === "codex" ? withoutGlyphs(screen) : screen, screen.length);
-  const rows = vendor === "claude" ? withoutStatusRows(drawn) : drawn;
+  const rows = vendor === "claude" ? withoutStatusRows(drawn) : withoutCodexRules(drawn);
   if (vendor === "claude") {
     const box = claudeQuietBox(rows);
     return box !== null && !CLAUDE_EMPTY.test(box.input);
   }
-  const row = [...rows].reverse().find((r) => r.startsWith("›"));
-  return row !== undefined && !CODEX_EMPTY.test(row);
+  let at = rows.length - 1;
+  while (at >= 0 && !rows[at].startsWith("›")) at--;
+  return at >= 0 && (!CODEX_EMPTY.test(rows[at]) || codexTextUnder(rows, at) !== "");
 }
 
 /** Codex on Windows takes the Enter apart from the paste: whether the screen,

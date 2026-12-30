@@ -206,7 +206,7 @@ export function liveScreenFacts(
     tail,
     blockTail: settledTail(rows, 40).join("\n"),
     promptIdle: promptBoxMatcherFor(vendor)(tail),
-    draft: emptyNow && !box.byCells ? false : cells ? inputRowHasDraft(cells) : null,
+    draft: box.textUnder ? true : emptyNow && !box.byCells ? false : cells ? inputRowHasDraft(cells) : null,
     // Round 9: Claude's box drawn with a turn running on screen — at 35
     // columns its footer's words are cut (`· es…`) where the probe can't read them.
     working: vendor === "claude" && box.running === true ? true : liveWorking(probe),
@@ -275,6 +275,9 @@ export interface BoxProof {
   /** 1.191.0, Codex: idle by {@link codexHintDropped}: only the box's own
    *  cells say that it is empty. */
   byCells?: boolean;
+  /** 1.191.0, Codex: its box holds text on a row under the `›` one, whose own
+   *  cells may be empty ({@link codexTextUnder}). */
+  textUnder?: boolean;
 }
 const NO_BOX: BoxProof = { drawn: false, ready: false, turnOver: false, idleShape: false, askedShape: false, boxMode: false };
 
@@ -789,6 +792,20 @@ function codexJustAsked(rows: readonly string[], above: number): boolean {
   return false;
 }
 
+/** The text of Codex's box on the rows under its `›` one, where that is empty
+ *  (Ctrl+J, then a word): everything between it and the footer, which is the
+ *  last block of rows and never right under it. `rows`: its rules blank
+ *  (`withoutCodexRules`). `typed_box.rs::codex_text_under`, the same. */
+export function codexTextUnder(rows: readonly string[], box: number): string {
+  const blocks: string[][] = [[]];
+  for (const r of rows.slice(box + 1)) {
+    if (r.replace(/[⠀-⣿·.•*+˙]/g, "").trim() === "") blocks.push([]);
+    else blocks[blocks.length - 1].push(r.trim());
+  }
+  const [near, ...far] = blocks;
+  return [near, ...far.filter((b) => b.length > 0).slice(0, -1)].flat().join(" ");
+}
+
 /** Codex in a terminal too narrow for its key hints drops the last one, and its
  *  footer ends on this row alone (0.180.0, real at 25 columns). A turn at work
  *  can look the same (`· esc to interrupt` may drop too), so it counts only with
@@ -852,12 +869,11 @@ export function codexBoxProof(screen: readonly string[]): BoxProof {
   // splash draws the hints alone, right before its trust question (real
   // capture codex-0.171-mac-trust-2-splash): no proof.
   const footerRows = footer.filter((r) => r.trim() !== "");
-  // Text on the box's second row, its first one empty.
-  const secondRow = rows[box + 1] !== undefined && !CODEX_DOTS_ROW.test(rows[box + 1]);
+  const textUnder = codexTextUnder(rows, box) !== "";
   const idleFooter =
     footerRows.length >= 2 && /\? for shortcuts/i.test(footerRows[footerRows.length - 1]) && !/\? for shortcuts/i.test(footerRows[0]);
   const justAsked = codexJustAsked(rows, above);
-  if (!idleFooter && !secondRow && codexHintDropped(screen, footerRows)) {
+  if (!idleFooter && !textUnder && codexHintDropped(screen, footerRows)) {
     const start = above >= 0 && (CODEX_BANNER_ROW.test(rows[above]) || (above > 0 && CODEX_BANNER_ROW.test(rows[above - 1])));
     return { ...NO_BOX, drawn: true, ready: !running && start, idleShape: !running && (start || codexEndedSince(rows, above)), byCells: true };
   }
@@ -868,6 +884,7 @@ export function codexBoxProof(screen: readonly string[]): BoxProof {
     idleShape: !running && !justAsked && idleFooter,
     askedShape: !running && justAsked && idleFooter,
     boxMode: false,
+    ...(textUnder && { textUnder }),
   };
 }
 

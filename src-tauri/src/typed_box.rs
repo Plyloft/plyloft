@@ -370,6 +370,25 @@ fn codex_turn_ended_above(rows: &[String], at: usize) -> bool {
     last.is_some_and(|row| row.trim_start_matches(['─', ' ']).starts_with("Worked for "))
 }
 
+/// The text of Codex's box on the rows under its `›` one, where that is empty
+/// (Ctrl+J, then a word): everything between it and the footer, which is the
+/// last block of rows and never right under it. `rows`: its rules blank.
+/// `tileScreen.ts::codexTextUnder`, the same.
+fn codex_text_under(rows: &[String], at: usize) -> String {
+    let mut blocks: Vec<Vec<&str>> = vec![Vec::new()];
+    for row in &rows[at + 1..] {
+        if row.chars().all(|c| c.is_whitespace() || is_moving_glyph(c)) {
+            blocks.push(Vec::new());
+        } else if let Some(block) = blocks.last_mut() {
+            block.push(row.trim());
+        }
+    }
+    let near = blocks.remove(0);
+    blocks.retain(|block| !block.is_empty());
+    blocks.pop();
+    near.into_iter().chain(blocks.into_iter().flatten()).collect::<Vec<_>>().join(" ")
+}
+
 fn codex_waits(rows: &[String]) -> Option<Waiting> {
     let (at, footer) = codex_box(rows)?;
     let status = |row: &String| row.to_lowercase().contains("esc to interrupt") && !row.starts_with("  ");
@@ -384,7 +403,7 @@ fn codex_waits(rows: &[String]) -> Option<Waiting> {
     }
     let draft = rows[at].trim_start_matches('›').trim();
     let empty = draft == "Ask Codex to do anything" || draft.chars().all(|c| c.is_whitespace() || is_moving_glyph(c));
-    Some(Waiting { draft: if empty { String::new() } else { draft.to_string() }, known: hints(footer.last()?) })
+    Some(Waiting { draft: if empty { codex_text_under(rows, at) } else { draft.to_string() }, known: hints(footer.last()?) })
 }
 
 fn waits(vendor: &str, rows: &[String], windows: bool) -> Option<Waiting> {
@@ -589,6 +608,14 @@ mod tests {
             for windows in [false, true] {
                 if takes_text(screen["vendor"].as_str().unwrap(), &rows, windows) != (screen["state"] == "free") {
                     wrong.push(format!("{} windows={windows}", screen["name"]));
+                }
+            }
+            // The text it holds, where the file says it: none of the person's is
+            // missed, on whichever row it is.
+            if let Some(text) = screen["text"].as_str() {
+                let read = box_text(screen["vendor"].as_str().unwrap(), &rows, false).unwrap_or_default();
+                if read != text {
+                    wrong.push(format!("{} holds {read:?}", screen["name"]));
                 }
             }
             // The card's chat and the plan exchange read the same.
