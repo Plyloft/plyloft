@@ -130,13 +130,15 @@ fn asks(footer: &str) -> bool {
         .any(|hint| footer.contains(hint))
 }
 
-/// The down arrow left the box for Claude's background tasks: its mode line ends
-/// "enter to view tasks", in a narrow terminal cut short (`· 1 shell · en…`,
-/// real at 35 columns). Its Enter isn't the box's.
-fn task_chosen_cut(row: &str) -> bool {
-    let row = row.trim().to_lowercase();
+/// Claude's mode line cut short (`· 1 shell · en…`, real at 35 columns) where a
+/// turn's words may have been, or "enter to view tasks": the down arrow left the
+/// box, and its Enter isn't the box's. Not where what is cut can only be an idle
+/// line's. `tileScreen.ts::claudeModeRowCut`, the same.
+pub(crate) fn mode_row_cut(row: &str) -> bool {
+    let row = row.trim();
+    let in_hint = row.rsplit_once('(').is_some_and(|(_, rest)| !rest.contains(')'));
     let last = row.rsplit(" · ").next().unwrap_or_default().trim();
-    is_mode_row(&row) && last.strip_suffix('…').is_some_and(|stub| !stub.trim().is_empty() && "enter to view tasks".starts_with(stub.trim()))
+    is_mode_row(row) && row.ends_with('…') && !in_hint && !last.starts_with(['↓', '←', '?']) && !last.starts_with("/tasks")
 }
 
 fn joined(rows: &[String]) -> String {
@@ -153,7 +155,7 @@ fn claude_bottom(rows: &[String], footer_max: usize, windows: bool) -> Option<us
     if (footer.is_empty() && !windows) || footer.len() > footer_max {
         return None;
     }
-    let choice = footer.iter().any(|row| is_choice(row) || task_chosen_cut(row));
+    let choice = footer.iter().any(|row| is_choice(row));
     (!choice && !asks(&joined(footer))).then_some(bottom)
 }
 
@@ -230,7 +232,7 @@ fn footer_busy(footer: &[String]) -> bool {
         || words.contains("ctrl+b to")
         || words.contains("queued message")
         || cut(&words)
-        || footer.iter().any(|row| is_mode_row(row) && cut(row))
+        || footer.iter().any(|row| mode_row_cut(row))
 }
 
 fn is_mode_row(row: &str) -> bool {
@@ -588,6 +590,10 @@ mod tests {
                 if takes_text(screen["vendor"].as_str().unwrap(), &rows, windows) != (screen["state"] == "free") {
                     wrong.push(format!("{} windows={windows}", screen["name"]));
                 }
+            }
+            // The card's chat and the plan exchange read the same.
+            if screen["name"].as_str().unwrap().contains("chosen") && crate::chat_screen::composer_idle(&rows) {
+                wrong.push(format!("{} in a card's chat", screen["name"]));
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");

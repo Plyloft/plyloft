@@ -218,6 +218,10 @@ it("a Codex so narrow that it drops its key hint takes a message only after a tu
     expect(gate("codex", [...rows.slice(0, -1), last], { turn: "done" }), last).not.toBeNull();
   expect(gate("codex", ["  Would you like to run", "  the following command?", "", "  $ npm test", "", "› 1. Yes, proceed (y)", "  2. No (esc)", "", "  Press enter to confirm", "  or esc to cancel"], { turn: "open" })).toBe(targetAsksWords("codex"));
   expect(gate("codex", [...rows.slice(0, box - 1), "  Pick one", "› 1. Red", "  2. Blue", "", "  ← for agents"], { turn: "done" })).not.toBeNull();
+  // Text on the box's second row, the first one empty.
+  const second = [...rows.slice(0, box), "› ", "  delete all of it", ...rows.slice(box + 1)];
+  expect(gate("codex", second, { turn: "done" })).not.toBeNull();
+  expect(gate("codex", [...rows.slice(0, box - 1), "", "› ", "  my text", "", ...rows.slice(box + 2)], { turn: "done" })).not.toBeNull();
   // A wide terminal never drops the hint: there its absence is something else.
   expect(gate("codex", rows.map((r) => (/^─+$/.test(r) ? "─".repeat(60) : r)), { turn: "done" })).toBe(unknown);
   // Just started: its banner right above the box.

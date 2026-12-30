@@ -310,6 +310,15 @@ function claudeFooterRunning(footerText: string): boolean {
   const stub = last.slice(0, -1).trim().toLowerCase();
   return stub === "" || CLAUDE_RUNNING_PHRASES.some((p) => p.startsWith(stub));
 }
+/** Claude's mode line cut short where a turn's words, or `enter to view tasks`,
+ *  may have been: its name itself, or a part after it (`· 1 sh…`). Not where
+ *  what is cut can only be an idle line's (`↓ to m…`, `← for a…`, `? for s…`,
+ *  its hint). `typed_box.rs::mode_row_cut`, the same. */
+export function claudeModeRowCut(row: string): boolean {
+  const text = row.trim();
+  if (!/^[⏵⏸].*…$/.test(text) || /\([^)]*…$/.test(text)) return false;
+  return !/^(?:[↓←?]|\/tasks\b)/.test(text.split(" · ").pop()!.trim());
+}
 /** 1.184.2, for a Builder's session: a running turn's words in Claude's footer
  *  as whole words, or cut short (as above). The person's own status line is a
  *  row of it, and may name `feature/rescue`, `description-api`, `my-notes…` or
@@ -324,7 +333,7 @@ export function claudeFooterBusy(footer: readonly string[]): boolean {
     /(?:^|[\s(),·])esc(?:$|[\s(),·])/.test(text) ||
     /ctrl\+b to|queued message/.test(text) ||
     cut(text) ||
-    footer.some((r) => /^\s*[⏵⏸]/.test(r) && cut(r))
+    footer.some((r) => claudeModeRowCut(r))
   );
 }
 /** Round 9: Claude's mode line, the first part of its footer at any width
@@ -332,13 +341,6 @@ export function claudeFooterBusy(footer: readonly string[]): boolean {
  *  mode on`), whatever follows it (` · 1 shell · ↓ …`, its hint). Its own
  *  names only: a person's status line may say `⏸ deploy on hold`. */
 const CLAUDE_MODE_FOOTER = /^(?:⏵⏵|⏸)\s+(?:auto mode|accept edits|plan mode|manual mode|don't ask|bypass permissions) on\b/i;
-/** …cut right after its name (`⏵⏵ auto mode on…`, `on · …`): what is gone may
- *  be a running turn's words. */
-const CLAUDE_MODE_CUT = /^(?:⏵⏵|⏸)\s+[a-z][a-z' ]*\bon[\s·]*…$/i;
-/** The last part of a cut mode line that is an idle one's whatever follows
- *  (`↓ to m…`, `← for a…`, `? for s…`). Another (`1 sh…`) may have had a
- *  running turn's words after it. */
-const CLAUDE_CUT_IDLE_PART = /^(?:[↓←?]|\/tasks\b).*…$/;
 /** A spinner row after the screen's last finished turn: a turn running, its
  *  spinner anywhere between that turn's prompt and the box (a tip or todo
  *  rows under it), timer or not (`✶ Caramelizing… (thought for 1s)`). */
@@ -557,8 +559,7 @@ export function claudeBoxProof(screen: readonly string[]): BoxProof {
   const running =
     claudeFooterRunning(footerText) ||
     claudeFooterRunning(modeRow) ||
-    CLAUDE_MODE_CUT.test(modeRow) ||
-    (/ · .*…$/.test(modeRow) && !CLAUDE_CUT_IDLE_PART.test(modeRow.split(" · ").pop()!)) ||
+    claudeModeRowCut(modeRow) ||
     rows.some((r) => CLAUDE_RUNNING_WORDS.test(r)) ||
     claudeTurnRunning(tail) ||
     claudeSpinnerAfterLastDone(rows, top);
@@ -851,10 +852,12 @@ export function codexBoxProof(screen: readonly string[]): BoxProof {
   // splash draws the hints alone, right before its trust question (real
   // capture codex-0.171-mac-trust-2-splash): no proof.
   const footerRows = footer.filter((r) => r.trim() !== "");
+  // Text on the box's second row, its first one empty.
+  const secondRow = rows[box + 1] !== undefined && !CODEX_DOTS_ROW.test(rows[box + 1]);
   const idleFooter =
     footerRows.length >= 2 && /\? for shortcuts/i.test(footerRows[footerRows.length - 1]) && !/\? for shortcuts/i.test(footerRows[0]);
   const justAsked = codexJustAsked(rows, above);
-  if (!idleFooter && codexHintDropped(screen, footerRows)) {
+  if (!idleFooter && !secondRow && codexHintDropped(screen, footerRows)) {
     const start = above >= 0 && (CODEX_BANNER_ROW.test(rows[above]) || (above > 0 && CODEX_BANNER_ROW.test(rows[above - 1])));
     return { ...NO_BOX, drawn: true, ready: !running && start, idleShape: !running && (start || codexEndedSince(rows, above)), byCells: true };
   }

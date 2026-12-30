@@ -1,5 +1,5 @@
 {
- "about": "Screens that are the CLI's free prompt box, and ones that look like it and are not. Read by src/lib/promptBoxState.test.ts and src-tauri/src/typed_box.rs. The Recap is the walk of 2026-12-25 (codex 0.180.0). Claude's background tasks and its transcript view are real (2.1.358, 2026-12-30), its grey suggestion taken out as the backend does.",
+ "about": "Screens that are the CLI's free prompt box, and ones that look like it and are not. Read by src/lib/promptBoxState.test.ts and src-tauri/src/typed_box.rs. The Recap is the walk of 2026-12-25 (codex 0.180.0). Claude's background tasks and its transcript view are real (2.1.358, 2026-12-30), its grey suggestion taken out as the backend does. The rows cut at other widths are composed from those.",
  "screens": [
   {
    "name": "claude: a branch named rescue in the status line",
@@ -890,6 +890,318 @@
     "───────────────────────────────────",
     "  Showing detailed transcrip…verbos",
     "                             e"
+   ]
+  },
+  {
+   "name": "claude: a task chosen, cut to \"⏵⏵ auto mode on · 1 sh…\"",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "───────────────────────────",
+    "❯",
+    "───────────────────────────",
+    "  ⏵⏵ auto mode on · 1 sh…"
+   ]
+  },
+  {
+   "name": "claude: a task chosen, cut to \"⏵⏵ auto mode on · 1 shell ·…\"",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "────────────────────────────────",
+    "❯",
+    "────────────────────────────────",
+    "  ⏵⏵ auto mode on · 1 shell ·…"
+   ]
+  },
+  {
+   "name": "claude: the box, cut to \"⏵⏵ auto mode on · 1 shell · ↓…\"",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "──────────────────────────────────",
+    "❯",
+    "──────────────────────────────────",
+    "  ⏵⏵ auto mode on · 1 shell · ↓…"
+   ]
+  },
+  {
+   "name": "claude: at rest, \"⏵⏵ auto mode on\"",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "───────────────────",
+    "❯",
+    "───────────────────",
+    "  ⏵⏵ auto mode on"
+   ]
+  },
+  {
+   "name": "claude: a task chosen, cut to \"⏵⏵ accept edits on · 1 sh…\"",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "──────────────────────────────",
+    "❯",
+    "──────────────────────────────",
+    "  ⏵⏵ accept edits on · 1 sh…"
+   ]
+  },
+  {
+   "name": "claude: a task chosen, cut to \"⏵⏵ accept edits on · 1 shell ·…\"",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "───────────────────────────────────",
+    "❯",
+    "───────────────────────────────────",
+    "  ⏵⏵ accept edits on · 1 shell ·…"
+   ]
+  },
+  {
+   "name": "claude: the box, cut to \"⏵⏵ accept edits on · 1 shell · ↓…\"",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "─────────────────────────────────────",
+    "❯",
+    "─────────────────────────────────────",
+    "  ⏵⏵ accept edits on · 1 shell · ↓…"
+   ]
+  },
+  {
+   "name": "claude: at rest, \"⏵⏵ accept edits on\"",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "──────────────────────",
+    "❯",
+    "──────────────────────",
+    "  ⏵⏵ accept edits on"
+   ]
+  },
+  {
+   "name": "claude: a task chosen, cut to \"⏸ plan mode on · 1 sh…\"",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "──────────────────────────",
+    "❯",
+    "──────────────────────────",
+    "  ⏸ plan mode on · 1 sh…"
+   ]
+  },
+  {
+   "name": "claude: a task chosen, cut to \"⏸ plan mode on · 1 shell ·…\"",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "───────────────────────────────",
+    "❯",
+    "───────────────────────────────",
+    "  ⏸ plan mode on · 1 shell ·…"
+   ]
+  },
+  {
+   "name": "claude: the box, cut to \"⏸ plan mode on · 1 shell · ↓…\"",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "─────────────────────────────────",
+    "❯",
+    "─────────────────────────────────",
+    "  ⏸ plan mode on · 1 shell · ↓…"
+   ]
+  },
+  {
+   "name": "claude: at rest, \"⏸ plan mode on\"",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "──────────────────",
+    "❯",
+    "──────────────────",
+    "  ⏸ plan mode on"
+   ]
+  },
+  {
+   "name": "claude: a task chosen, cut to \"⏸ manual mode on · 1 sh…\"",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "────────────────────────────",
+    "❯",
+    "────────────────────────────",
+    "  ⏸ manual mode on · 1 sh…"
+   ]
+  },
+  {
+   "name": "claude: a task chosen, cut to \"⏸ manual mode on · 1 shell ·…\"",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "─────────────────────────────────",
+    "❯",
+    "─────────────────────────────────",
+    "  ⏸ manual mode on · 1 shell ·…"
+   ]
+  },
+  {
+   "name": "claude: the box, cut to \"⏸ manual mode on · 1 shell · ↓…\"",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "───────────────────────────────────",
+    "❯",
+    "───────────────────────────────────",
+    "  ⏸ manual mode on · 1 shell · ↓…"
+   ]
+  },
+  {
+   "name": "claude: at rest, \"⏸ manual mode on\"",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "────────────────────",
+    "❯",
+    "────────────────────",
+    "  ⏸ manual mode on"
+   ]
+  },
+  {
+   "name": "claude: a task chosen, cut to \"⏵⏵ don't ask on · 1 sh…\"",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "───────────────────────────",
+    "❯",
+    "───────────────────────────",
+    "  ⏵⏵ don't ask on · 1 sh…"
+   ]
+  },
+  {
+   "name": "claude: a task chosen, cut to \"⏵⏵ don't ask on · 1 shell ·…\"",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "────────────────────────────────",
+    "❯",
+    "────────────────────────────────",
+    "  ⏵⏵ don't ask on · 1 shell ·…"
+   ]
+  },
+  {
+   "name": "claude: the box, cut to \"⏵⏵ don't ask on · 1 shell · ↓…\"",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "──────────────────────────────────",
+    "❯",
+    "──────────────────────────────────",
+    "  ⏵⏵ don't ask on · 1 shell · ↓…"
+   ]
+  },
+  {
+   "name": "claude: at rest, \"⏵⏵ don't ask on\"",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "───────────────────",
+    "❯",
+    "───────────────────",
+    "  ⏵⏵ don't ask on"
+   ]
+  },
+  {
+   "name": "claude: a task chosen, cut to \"⏵⏵ bypass permissions on · 5 background ta…\"",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "───────────────────────────────────────────────",
+    "❯",
+    "───────────────────────────────────────────────",
+    "  ⏵⏵ bypass permissions on · 5 background ta…"
+   ]
+  },
+  {
+   "name": "claude: a task chosen, cut to \"⏵⏵ bypass permissions on · 5 background tasks ·…\"",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "────────────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────────────",
+    "  ⏵⏵ bypass permissions on · 5 background tasks ·…"
+   ]
+  },
+  {
+   "name": "claude: the box, cut to \"⏵⏵ bypass permissions on · 5 background tasks · ↓…\"",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "──────────────────────────────────────────────────────",
+    "❯",
+    "──────────────────────────────────────────────────────",
+    "  ⏵⏵ bypass permissions on · 5 background tasks · ↓…"
+   ]
+  },
+  {
+   "name": "claude: at rest, \"⏵⏵ bypass permissions on\"",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM",
+    "",
+    "────────────────────────────",
+    "❯",
+    "────────────────────────────",
+    "  ⏵⏵ bypass permissions on"
    ]
   }
  ]
