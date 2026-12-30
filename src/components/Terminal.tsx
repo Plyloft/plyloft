@@ -927,6 +927,9 @@ export function Terminal({
       } else {
         // A usage panel may redraw continuously. Reuse this throttled
         // post-parse scan so a reading does not depend on 700 ms of silence.
+        // What already came is drawn first: in a hidden window a turn may
+        // wait there, under a box that still looks free.
+        const upToDate = drawNow(id);
         const visibleRows = screenRows(term);
         const probe = readinessProbe(readinessKind, visibleRows);
         if (weekly?.watching()) {
@@ -940,7 +943,7 @@ export function Terminal({
         // Nor would it see that a question was answered.
         recheckQuestion(() => settledTail(visibleRows, 40).join("\n"));
         // Nor that its box is free, under a clock that never stops.
-        if (vendor && boxFree.look(provenFree(liveScreenFacts(vendor, visibleRows, inputRowCells(term, vendor))), Date.now())) {
+        if (vendor && upToDate && boxFree.look(provenFree(liveScreenFacts(vendor, visibleRows, inputRowCells(term, vendor))), Date.now())) {
           useTiles.getState().markPromptBox(id, true, promptInputEmpty(vendorCmd, settledTail(visibleRows, PROMPT_BOX_TAIL_ROWS).join("\n")), false);
           if (!menuDrawn(visibleRows)) useTiles.getState().markMenu(id, false);
         }
@@ -1030,6 +1033,8 @@ export function Terminal({
     drawnStream = followDrawn(wantedId, () => {
       parseAtOnce(term);
       batcher.flush();
+      // Of a batch written in pieces only the first is parsed at once.
+      parseAtOnce(term);
     });
     let spawnAt = 0;
     // The died-at-once facts (`lib/startFailure`): typing, the program's
@@ -1048,6 +1053,7 @@ export function Terminal({
       if (!ptyId) return;
       noteStartOutput(data);
       lastDataStamp = Date.now();
+      boxFree.heard(lastDataStamp);
       // markOutput coalesces (1s) and the prompt-box scan debounces
       // (700ms) — both fire on enqueue; the ≤50ms flush lag is
       // absorbed by their own windows.
