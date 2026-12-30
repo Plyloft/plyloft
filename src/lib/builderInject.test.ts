@@ -392,6 +392,19 @@ for (const step of [100, 1_000]) {
   const drawings = (until: number) => Array.from({ length: Math.floor(until / 90) }, (_, i) => 1_000 + (i + 1) * 90);
   const r = await simulateDuringWrite({ readMaxMs: TEAM_READ_MAX_MS, drawings: drawings(42_000), shown: (at) => at >= 43_000 });
   check("a busy computer, the text whole after 42 s: one Enter, then", r.result !== null && r.enters.length === 1 && r.enters[0] >= 42_000 && r.enters[0] <= 42_000 + PASTE_SETTLE_QUIET_MS + 2 * PASTE_SETTLE_POLL_MS);
+  // Past 30 s too the Enter waits for the quiet: right behind the last
+  // character it would still be read as a line of the paste.
+  for (const at of [31_000, 42_000, 120_000]) {
+    const late = await simulateDuringWrite({ readMaxMs: TEAM_READ_MAX_MS, drawings: drawings(at), shown: (now) => now >= 1_000 + at });
+    check(`whole after ${at / 1000} s: one Enter, 500 ms later`, late.enters.length === 1 && late.enters[0] >= at + PASTE_SETTLE_QUIET_MS - 90 && late.enters[0] <= at + PASTE_SETTLE_QUIET_MS + 2 * PASTE_SETTLE_POLL_MS);
+    // Codex's dots go on: the text itself has rested.
+    const dots = await simulateDuringWrite({ readMaxMs: TEAM_READ_MAX_MS, drawings: drawings(400_000), shown: (now) => now >= 1_000 + at });
+    check(`whole after ${at / 1000} s under moving dots: one Enter, 500 ms later`, dots.result === "capped" && dots.enters.length === 1 && dots.enters[0] >= at + PASTE_SETTLE_QUIET_MS && dots.enters[0] <= at + PASTE_SETTLE_QUIET_MS + 2 * PASTE_SETTLE_POLL_MS);
+  }
+  const early = await simulateDuringWrite({ readMaxMs: TEAM_READ_MAX_MS, drawings: drawings(400_000), shown: (now) => now >= 6_000 });
+  check("whole after 5 s under moving dots: one Enter at 30 s", early.enters.length === 1 && early.enters[0] >= PASTE_SETTLE_MAX_MS && early.enters[0] <= PASTE_SETTLE_MAX_MS + PASTE_SETTLE_QUIET_MS + 2 * PASTE_SETTLE_POLL_MS);
+  const once = await simulateDuringWrite({ readMaxMs: TEAM_READ_MAX_MS, drawings: drawings(400_000), shown: (now) => now >= 41_000 && now < 41_100 });
+  check("whole on one look only: no Enter", once.enters.length === 0 && (once.error as Error)?.message === PASTE_STILL_UNSENT);
   // It stops half way: given up once nothing was drawn for a while.
   const half = await simulateDuringWrite({ readMaxMs: TEAM_READ_MAX_MS, drawings: drawings(20_000), shown: () => false });
   const gaveUp = Math.max(...half.asked) - 1_000;

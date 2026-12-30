@@ -341,6 +341,8 @@ export async function writePasteThenSubmit(
   const silentMax = max === PASTE_SETTLE_MAX_MS ? PASTE_SHOWN_MAX_MS : max;
   const readMax = Math.max(deps.readMaxMs ?? 0, max);
   let missed = 0;
+  // Past `max`, the first of the looks in a row that saw all of the text.
+  let shownAt: number | null = null;
   for (;;) {
     await deps.sleep(PASTE_SETTLE_POLL_MS);
     const now = deps.now();
@@ -353,7 +355,9 @@ export async function writePasteThenSubmit(
         // Two looks: one may be at a frame half drawn.
         missed = shown || !over ? 0 : missed + 1;
         if (missed > 1) throw new Error(PASTE_STILL_UNSENT);
-        capped &&= shown;
+        shownAt = shown ? (shownAt ?? now) : null;
+        // Something else never goes quiet there: the text itself has rested.
+        capped &&= shownAt !== null && now - shownAt >= PASTE_SETTLE_QUIET_MS;
       }
     }
     if (capped) {
