@@ -629,7 +629,7 @@
 .ux-connect-picks + .ux-connect-run-counts {
   margin-top: var(--space-sm);
 }
-.ux-connect-pick {
+.ux-connect-picks .ux-connect-pick {
   width: 100%;
   justify-content: space-between;
 }
@@ -639,7 +639,7 @@
   white-space: nowrap;
 }
 .ux-connect-picks .ux-popover {
-  width: min(27rem, calc(100vw - 4rem));
+  width: min(29rem, calc(100vw - 4rem));
 }
 .ux-connect-pick-menu {
   display: grid;
@@ -656,7 +656,7 @@
   display: grid;
   align-content: start;
 }
-.ux-connect-pick-choice {
+.ux-connect-pick-menu .ux-connect-pick-choice {
   justify-content: flex-start;
   padding-inline: var(--space-xs);
   text-align: start;
