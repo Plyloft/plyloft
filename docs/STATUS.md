@@ -9,6 +9,28 @@ The log starts with the first version released from this repository; the
 earlier history stays in the private repository it was exported from.
 Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/releases>.
 
+## v1.192.0 — A model for each chat of a team
+
+**State.** Not released. Walks still to be run on Windows: see **Verification**.
+
+**What.**
+- **Choose the model of each chat.** In **Start a team**, **Change the team** has one menu for the AI, the model and the effort of each chat: the one that plans, each one that does the work, and the one that reviews.
+- **As you set it** stays the default: Plyloft then passes nothing to Claude or Codex.
+
+### In detail
+
+**What.**
+- **One list.** The menu has the models and efforts of a card's menus: the newest of each family, and only the efforts a model takes. **Use it for every chat that builds** copies one choice to the others; **Add a chat** adds one like the last.
+- **It stays.** The choice is kept with the team, also after a restart, and when a chat is opened again with **Resume team**, **Reopen all** or **Continue on**. After **End team…** a chat opened again starts as you set it in that AI. A chat the orchestrator asks for later is on the model of the last one with the same AI.
+- **Never replaced.** A model that isn't available, or an effort it doesn't take, is said before **Start team**, with the menu to change it.
+- **Change the team** is a button of its own, and closes what it opened.
+
+**Known limits.**
+- What your plan includes isn't known before a chat starts: a model it doesn't have is refused by Claude or Codex in that chat's terminal.
+- The model of a team that is already there can't be changed from its page. In a chat, Claude's or Codex's own `/model` works; when Plyloft opens that chat again it is back on the team's choice.
+
+**Verification.** VERIFY
+
 ## v1.191.0 — A team from one goal, and proposed cards that start in order
 
 **State.** Not released. Walks still to be run: see **Verification**.

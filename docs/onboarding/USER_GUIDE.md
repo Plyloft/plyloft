@@ -2321,6 +2321,16 @@ follow the project you're in, not your first card's.
   do it, and by default the other AI reviews it.
   The team uses your plan. Plyloft merges, pushes and publishes nothing.
 - **Change the team** opens the rest; each **?** explains its line.
+  Each chat has one menu for its AI, its model and its effort: the one that
+  plans, each one that does the work, and the one that reviews. **As you set
+  it in Claude** and **As you set it in Codex** pass nothing, so the chat
+  starts on what you chose in that AI. The menu lists the newest model of
+  each family, with the efforts it takes. **Use it for every chat that
+  builds** copies one choice to the others, and **Add a chat** adds one like
+  the last. The choice stays with the team, also after a restart. If a model
+  isn’t available, the page says so before **Start team**, with the menu to
+  choose another. A chat that joins later is on the model of the last one
+  with the same AI.
   **A copy each** gives every chat its own copy of the project, on a branch
   of its own, and each chat commits its work there. The copy starts from the
   project’s target branch, whatever area you
