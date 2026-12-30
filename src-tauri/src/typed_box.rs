@@ -130,6 +130,15 @@ fn asks(footer: &str) -> bool {
         .any(|hint| footer.contains(hint))
 }
 
+/// The down arrow left the box for Claude's background tasks: its mode line ends
+/// "enter to view tasks", in a narrow terminal cut short (`· 1 shell · en…`,
+/// real at 35 columns). Its Enter isn't the box's.
+fn task_chosen_cut(row: &str) -> bool {
+    let row = row.trim().to_lowercase();
+    let last = row.rsplit(" · ").next().unwrap_or_default().trim();
+    is_mode_row(&row) && last.strip_suffix('…').is_some_and(|stub| !stub.trim().is_empty() && "enter to view tasks".starts_with(stub.trim()))
+}
+
 fn joined(rows: &[String]) -> String {
     rows.iter().map(|row| row.trim()).filter(|row| !row.is_empty()).collect::<Vec<_>>().join(" ")
 }
@@ -144,7 +153,7 @@ fn claude_bottom(rows: &[String], footer_max: usize, windows: bool) -> Option<us
     if (footer.is_empty() && !windows) || footer.len() > footer_max {
         return None;
     }
-    let choice = footer.iter().any(|row| is_choice(row));
+    let choice = footer.iter().any(|row| is_choice(row) || task_chosen_cut(row));
     (!choice && !asks(&joined(footer))).then_some(bottom)
 }
 

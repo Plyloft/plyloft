@@ -299,9 +299,9 @@ const CLAUDE_FOOTER_ESC = /\besc\b/i;
 /** Round 9 (narrow capture walk, 35 columns): Claude cuts its footer's last
  *  part short with `…` when it doesn't fit — a running turn's `· esc to
  *  inter…` / `· 1 shell · es…`, a closed turn's `· 1 shell · ↓ …`. A cut part
- *  that could be the start of a running turn's words (or nothing left at
- *  all) counts as them. */
-const CLAUDE_RUNNING_PHRASES = ["esc to interrupt", "ctrl+b to run in background", "press up to edit queued messages"];
+ *  that could be the start of a running turn's words, or of `enter to view tasks`
+ *  (or nothing left at all) counts as them. */
+const CLAUDE_RUNNING_PHRASES = ["esc to interrupt", "ctrl+b to run in background", "press up to edit queued messages", "enter to view tasks"];
 function claudeFooterRunning(footerText: string): boolean {
   if (CLAUDE_FOOTER_NOT_IDLE.test(footerText)) return true;
   const parts = footerText.trim().split(/\s+·\s+/);

@@ -31,7 +31,7 @@ export type PromptBoxState = "free" | "asking" | "unknown";
 /** A question's own key hint, on the last rows of the screen. Never the
  *  running turn's "esc to interrupt". */
 const ASK_FOOTER =
-  /\b(?:press )?enter (?:to (?:confirm|select|continue|save|submit)|continue|select)\b|\besc (?:to (?:cancel|exit|go back)|back|cancel)\b|press enter\b/i;
+  /\b(?:press )?enter (?:to (?:confirm|select|continue|save|submit|view)|continue|select)\b|\besc (?:to (?:cancel|exit|go back)|back|cancel)\b|press enter\b/i;
 /** Codex's box is drawn with its one-dot animation around and in it (0.180.0),
  *  or with 0.154's moving glyphs. */
 const CODEX_GLYPHS = /[⠁⠂⠄⡀⠈⠐⠠⢀·.•*+˙]/g;

@@ -1,5 +1,5 @@
 {
- "about": "Screens that are the CLI's free prompt box, and ones that look like it and are not. Read by src/lib/promptBoxState.test.ts and src-tauri/src/typed_box.rs. The Recap is the walk of 2026-12-25 (codex 0.180.0).",
+ "about": "Screens that are the CLI's free prompt box, and ones that look like it and are not. Read by src/lib/promptBoxState.test.ts and src-tauri/src/typed_box.rs. The Recap is the walk of 2026-12-25 (codex 0.180.0). Claude's background tasks and its transcript view are real (2.1.358, 2026-12-30), its grey suggestion taken out as the backend does.",
  "screens": [
   {
    "name": "claude: a branch named rescue in the status line",
@@ -690,6 +690,206 @@
     "› Ask Codex to do anything",
     "",
     "  GPT-6.3 Astra low · ~/code/app"
+   ]
+  },
+  {
+   "name": "claude: a shell in the background, 116 columns",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM · 1 shell still running",
+    "",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "  01:43:49",
+    "  ⏵⏵ auto mode on · 1 shell · ↓ to manage"
+   ]
+  },
+  {
+   "name": "claude: that shell chosen with the down arrow, 116 columns",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM · 1 shell still running",
+    "",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "  01:43:52",
+    "  ⏵⏵ auto mode on · 1 shell · enter to view tasks"
+   ]
+  },
+  {
+   "name": "claude: a shell in the background, 116 columns, no clock",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM · 1 shell still running",
+    "",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "  ⏵⏵ auto mode on · 1 shell · ↓ to manage"
+   ]
+  },
+  {
+   "name": "claude: that shell chosen with the down arrow, 116 columns, no clock",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM · 1 shell still running",
+    "",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "  ⏵⏵ auto mode on · 1 shell · enter to view tasks"
+   ]
+  },
+  {
+   "name": "claude: a shell in the background, 35 columns",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM · 1",
+    "  shell still running",
+    "",
+    "───────────────────────────────────",
+    "❯",
+    "───────────────────────────────────",
+    "  01:44:21",
+    "  ⏵⏵ auto mode on · 1 shell · ↓ …"
+   ]
+  },
+  {
+   "name": "claude: that shell chosen with the down arrow, 35 columns",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM · 1",
+    "  shell still running",
+    "",
+    "───────────────────────────────────",
+    "❯",
+    "───────────────────────────────────",
+    "  01:44:24",
+    "  ⏵⏵ auto mode on · 1 shell · en…"
+   ]
+  },
+  {
+   "name": "claude: a shell in the background, 35 columns, no clock",
+   "vendor": "claude",
+   "state": "free",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM · 1",
+    "  shell still running",
+    "",
+    "───────────────────────────────────",
+    "❯",
+    "───────────────────────────────────",
+    "  ⏵⏵ auto mode on · 1 shell · ↓ …"
+   ]
+  },
+  {
+   "name": "claude: that shell chosen with the down arrow, 35 columns, no clock",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Baked for 3s · done 1:43 AM · 1",
+    "  shell still running",
+    "",
+    "───────────────────────────────────",
+    "❯",
+    "───────────────────────────────────",
+    "  ⏵⏵ auto mode on · 1 shell · en…"
+   ]
+  },
+  {
+   "name": "claude: its tasks chosen over its agents",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "✻ Waiting for 4 background agents to finish",
+    "",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "  01:42:51",
+    "  ⏵⏵ auto mode on · 5 background tasks · enter to view tasks",
+    "",
+    "  ⏺ main",
+    "  ◯ general-purpose  waiting on 1 shell · Sleep 420 then done · since 1:39 AM",
+    "  ◯ general-purpose  Eseguendo sleep 400 in Bash                                            1m 2s · ↓ 32.6k tokens",
+    "  ◯ general-purpose  Eseguendo sleep 400 con Bash                                           1m 2s · ↓ 32.6k tokens",
+    "  ◯ general-purpose  Eseguendo sleep 400 con Bash                                           1m 2s · ↓ 32.6k tokens",
+    "  ◯ general-purpose  Eseguendo sleep 400 con Bash                                           1m 2s · ↓ 32.6k tokens"
+   ]
+  },
+  {
+   "name": "claude: its transcript view, an old box in it",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "     ─────",
+    "     ❯ Try \"fix lint errors\"",
+    "     ───────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "     ─────",
+    "       01:09:53",
+    "       ⏵⏵ auto mode on (shift+tab to cycle)",
+    "",
+    "                                                                                           01:44 AM claude-opus-5-6",
+    "⏺ printed",
+    "",
+    "✻ Brewed for 3s · done 1:44 AM · 1 shell still running",
+    "",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "  Showing detailed transcript · ctrl+o to toggle · ctrl+e to show all                                       verbose"
+   ]
+  },
+  {
+   "name": "claude: its transcript view, a whole box in the answer, 116 columns",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "⏺ Bash(cat screen.txt)",
+    "  ⎿  ───────────────────────────────────",
+    "     ❯",
+    "     ───────────────────────────────────",
+    "       ⏵⏵ auto mode on (shift+tab to cycle)",
+    "",
+    "                                                                                           01:45 AM claude-opus-5-6",
+    "⏺ ───────────────────────────────────",
+    "  ❯",
+    "  ───────────────────────────────────",
+    "    ⏵⏵ auto mode on (shift+tab to cycle)",
+    "",
+    "✻ Brewed for 3s · done 1:45 AM · 1 shell still running",
+    "",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "  Showing detailed transcript · ctrl+o to toggle · ctrl+e to show all                                       verbose"
+   ]
+  },
+  {
+   "name": "claude: its transcript view, a whole box in the answer, 35 columns",
+   "vendor": "claude",
+   "state": "held",
+   "rows": [
+    "",
+    "          01:45 AM claude-opus-5-6",
+    "⏺ ─────────────────────────────────",
+    "  ──",
+    "  ❯",
+    "  ─────────────────────────────────",
+    "  ──",
+    "    ⏵⏵ auto mode on (shift+tab to",
+    "  cycle)",
+    "",
+    "✻ Brewed for 3s · done 1:45 AM · 1",
+    "  shell still running",
+    "",
+    "───────────────────────────────────",
+    "  Showing detailed transcrip…verbos",
+    "                             e"
    ]
   }
  ]
