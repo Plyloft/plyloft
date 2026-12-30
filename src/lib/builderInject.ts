@@ -146,8 +146,9 @@ export function pasteSettleMaxMs(text: string): number {
   );
 }
 /** Codex drew nothing for this long and its box doesn't show the text: it
- *  isn't going to, and no Enter goes in the dark. A team's message of which
- *  the box shows a first part is still being read (`pastePartShown`). */
+ *  isn't going to, and no Enter goes in the dark. A team's message, or
+ *  a wake, of which the box shows a first part is still being read
+ *  (`pastePartShown`). */
 export const PASTE_SHOWN_MAX_MS = 15_000;
 /** While it draws it is still reading, on a busy computer a few characters at
  *  a time. Something else may move on that screen for ever, so not past this:

@@ -230,6 +230,45 @@ describe("the wake loop", () => {
       expect(said()).toBe("");
     }, 30_000);
 
+    // A busy computer: its first words, then nothing drawn. The clock goes
+    // ten times as fast here.
+    it.each<[string, number | null]>([
+      ["sends one Enter when the rest comes after 30 s of silence", 30_000],
+      ["gives up within its 50 s when the rest never comes", null],
+    ])("%s", async (_, whole) => {
+      codex();
+      const real = Date.now.bind(Date);
+      const from = real();
+      vi.spyOn(Date, "now").mockImplementation(() => from + (real() - from) * 10);
+      let sent = false;
+      let wrote = 0;
+      let entered = 0;
+      let gaveUp = 0;
+      const show = (text: string) => { look = idle({ lastOutputAt: Date.now(), blockTail: codexBox(text), holds: () => !sent && text === WAKE_SENTENCE }); };
+      const r = mount();
+      r.tauri.fixture("compare_tile_answer", answers.compare_tile_answer);
+      r.tauri.fixture("connect_wake", () => {
+        wrote = Date.now();
+        setTimeout(() => show(WAKE_SENTENCE.slice(0, 60)), 20);
+        if (whole) setTimeout(() => show(WAKE_SENTENCE), whole / 10);
+      });
+      r.tauri.fixture("connect_wake_enter", () => { sent = true; entered = Date.now(); });
+      await look5();
+      for (const end = real() + 15_000; !entered && !gaveUp && real() < end;) {
+        await act(() => new Promise((done) => setTimeout(done, 20)));
+        if (wrote && said() !== "") gaveUp = Date.now();
+      }
+      await later();
+      expect(r.tauri.callsOf("connect_wake").length).toBe(1);
+      expect(r.tauri.callsOf("connect_wake_enter").length).toBe(whole ? 1 : 0);
+      expect(said()).toBe(whole ? "" : UNSENT);
+      if (whole) expect(entered - wrote).toBeGreaterThanOrEqual(whole + 500);
+      else {
+        expect(gaveUp - wrote).toBeGreaterThan(45_000);
+        expect(gaveUp - wrote).toBeLessThan(60_000);
+      }
+    }, 30_000);
+
     it.each<[string, Partial<TileScreenNow>]>([
       ["a question came", { decision: true }],
       ["the person typed there", { lastInputAt: Number.MAX_SAFE_INTEGER }],

@@ -156,7 +156,7 @@ export async function wakeChat(ws: string, item: string, to: string, pty: string
   const sent = await pasteIntoTile(WAKE_SENTENCE, {
     vendor: free.vendor, windows: true, submit: true, guard: free.guard,
     stillWanted: () => still() === null && tileScreenNow(id)?.holds(WAKE_SENTENCE) === true,
-    ended: () => still() !== null, readMaxMs: WAKE_READ_MAX_MS,
+    ended: () => still() !== null, readMaxMs: WAKE_READ_MAX_MS, patient: true,
   }, {
     write: async (_, refuse) => {
       await go(typed ? connectWakeEnter : connectWake, refuse);
