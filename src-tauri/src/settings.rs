@@ -1490,6 +1490,21 @@ impl ModelChoice {
         }
         args
     }
+
+    /// The same for Codex: `-m <m>` and `-c model_reasoning_effort=<e>`,
+    /// options of the subcommand that runs the session, so after `resume`.
+    pub fn codex_flags(&self) -> Vec<String> {
+        let mut args = Vec::new();
+        if let Some(m) = self.model.as_deref() {
+            args.push("-m".to_string());
+            args.push(m.to_string());
+        }
+        if let Some(e) = self.reasoning.as_deref() {
+            args.push("-c".to_string());
+            args.push(format!("model_reasoning_effort={e}"));
+        }
+        args
+    }
 }
 
 impl RoleModels {

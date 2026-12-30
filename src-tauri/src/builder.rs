@@ -1322,14 +1322,7 @@ pub fn builder_args_in_mode(
             }
             // #74: after `resume`, never before it — `-m` and `-c` are
             // options of the subcommand that actually runs the session.
-            if let Some(m) = model.model.as_deref() {
-                args.push("-m".into());
-                args.push(m.to_string());
-            }
-            if let Some(effort) = model.reasoning.as_deref() {
-                args.push("-c".into());
-                args.push(format!("model_reasoning_effort={effort}"));
-            }
+            args.extend(model.codex_flags());
             args.push("--sandbox".into());
             // D1: "Asks before every change" (the `asks` choice) is Codex's
             // Read Only preset; with Claude the same choice passes nothing
