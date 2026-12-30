@@ -183,7 +183,12 @@ export function openTasks(run: TeamRun, state: Pick<ConnectState, "items" | "bef
     const after = afterOf(run, i.id);
     if (after || (lead && i.from === lead)) going.add(after?.task ?? i.id);
   }
-  for (const t of state.before ?? []) if (t.state === "toResume") going.add(afterOf(run, t.id)?.task ?? t.id);
+  // Not those of teams before this one, which the project keeps too.
+  for (const t of keptTasks(run, state.before)) going.add(t.id);
+  for (const t of state.before ?? []) {
+    const after = t.state === "toResume" ? afterOf(run, t.id) : undefined;
+    if (after) going.add(after.task);
+  }
   return going.size;
 }
 

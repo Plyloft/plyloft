@@ -459,7 +459,7 @@ describe("in Terminals", () => {
 
   it("offers the team of last time in one row, in place of its links, and begins nothing alone", async () => {
     const r = mount({ ...room({ team: { ...offer, links: [offer.links[1]] }, run: run({ state: "paused", why: "quit" }),
-      before: [{ id: "t", from: "a", to: "d", text: "x", state: "toResume" }] as unknown as ConnectState["before"] }), enabled: false, version: 0, nodes: [] });
+      before: [{ id: "t", from: "a", to: "d", text: "x", state: "toResume", slot: "s" }] as unknown as ConnectState["before"] }), enabled: false, version: 0, nodes: [] });
     r.tauri.allowUnhandled();
     const row = await screen.findByRole("region", { name: "Your team from last time" });
     expect(row.textContent).toContain("Your team was working on “Add a search box”. 1 task is open.");

@@ -6,7 +6,7 @@ import { RunPage } from "../components/connect/RunPage";
 import { forgetRunDrafts, RunHere, RunSheet } from "../components/connect/RunSheet";
 import { EndTeamSheet, RunAfterRestart, RunStatus } from "../components/connect/RunStatus";
 import { checkedWords } from "../components/connect/RunCopies";
-import { agreeWords, moreFor, reachWords, runLine, runNeeds, runNews, runNewsShort, runState, sizeOf, SIZES, taskWords, wakesReach, withSize } from "../lib/connectRunView";
+import { agreeWords, moreFor, openTasks, reachWords, runLine, runNeeds, runNews, runNewsShort, runState, sizeOf, SIZES, taskWords, wakesReach, withSize } from "../lib/connectRunView";
 import type { ConnectState, Item, KeptTask, Peer, RunAfter, RunLook, RunSlot, RunStill, RunWhy, SlotWhy, TeamRun } from "../lib/connectIpc";
 import { afterWords, RUN_PAUSED, SLOT_WAITS } from "../lib/teamRunWords";
 import { clock } from "../lib/connectListening";
@@ -700,6 +700,20 @@ describe("the same form as the first page of Connect", () => {
 });
 
 describe("after a restart, and at the end", () => {
+  it("counts its own open tasks, never those of teams before it", () => {
+    const end = { id: null, name: null, provider: "Codex" };
+    const kept = (id: string, at: string | null, state: KeptTask["state"] = "toResume"): KeptTask => ({ id, from: end, to: end, text: `Do ${id}`, state, received: false, created: 1, at: 1, report: null, facts: null, needs: "chats", slot: at });
+    // As on Windows, 2026-12-30: two of this team, five of teams that ended.
+    const old = ["o1", "o2", "o3", "o4", "o5"].map((id) => kept(id, null));
+    const own = [kept("t1", "a"), kept("t2", "a")];
+    const r = run({ state: "paused", why: "quit", slots: [slot("lead", { part: "lead", chat: null }), slot("a", { chat: null })] });
+    const open = (extra: Partial<TeamRun>, before: KeptTask[]) => openTasks({ ...r, ...extra }, { items: [], before });
+    expect(open({}, [...old, ...own])).toBe(2);
+    expect(open({}, old)).toBe(0);
+    // One it follows counts wherever its chat is, and its fix is the same task.
+    const fixing = after({ task: "t1", stage: "fixing", now: "f1" });
+    expect(open({ after: [fixing] }, [kept("f1", null), kept("t2", "a"), kept("t3", "a", "completed")])).toBe(2);
+  });
   it("says what one press does, and that nothing began", async () => {
     const act = vi.fn(async () => true), later = vi.fn();
     const { user } = renderUi(<RunAfterRestart run={paused("quit", { goal: `${"x".repeat(200)}\nmore` })} tasks={3} act={act} onLater={later} />, { fixtures: { connect_run_tools: OK } });
