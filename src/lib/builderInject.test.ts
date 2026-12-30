@@ -363,6 +363,19 @@ for (const [name, shown] of [
   const r = await simulateDuringWrite({ drawings: [995] });
   check("a drawing during the write, no reader: as if not read", r.result === "capped" && r.enters.join() === String(PASTE_SETTLE_MAX_MS));
 }
+for (const step of [100, 1_000]) {
+  // A long text, and a hidden window's slow timers: the last look is a second one too.
+  let clock = 0;
+  let enters = 0;
+  const said = await writePasteThenSubmit("x".repeat(15_900), {
+    write: async (bytes) => { if (new TextDecoder().decode(bytes) === "\r") enters++; },
+    lastOutputAt: async () => 1,
+    pasteShown: () => false,
+    now: () => clock,
+    sleep: async (ms) => { clock += Math.max(ms, step); },
+  }).catch((e: Error) => e.message);
+  check(`15,900 characters never shown, a look every ${step} ms: no Enter`, enters === 0 && said === PASTE_STILL_UNSENT);
+}
 {
   // Measured, Codex 0.180.0 on Windows 11 (2026-12-30): something else drew
   // 5 ms after the write, our 1394 characters 1395 ms after it. The Enter at

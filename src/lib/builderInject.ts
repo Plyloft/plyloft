@@ -340,7 +340,7 @@ export async function writePasteThenSubmit(
       missed = (await wholePasteShown(deps)) ? 0 : missed + 1;
       if (missed > 1) throw new Error(PASTE_STILL_UNSENT);
     }
-    if (now - start >= max) {
+    if (now - start >= max && missed === 0) {
       result = "capped";
       break;
     }
