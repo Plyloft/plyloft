@@ -208,7 +208,15 @@ export function boxShowsWholePaste(screen: readonly string[], text: string): boo
   if (CODEX_PASTED_BLOCK.test(rows[at])) return false;
   if (codexComposerHoldsPastedText(rows.join("\n"), text)) return true;
   const compact = (words: string) => words.replace(CODEX_GLYPHS, "").replace(/[\s│|]+/g, "");
-  return compact(rows.slice(at).join(" ")).startsWith(`›${compact(text)}`);
+  // From its first word to its last, and the box ends there.
+  const ours = `›${compact(text)}`;
+  let drawn = "";
+  for (let i = at; i < rows.length; i++) {
+    drawn += compact(rows[i]);
+    if (drawn === ours) return (rows[i + 1] ?? "").replace(CODEX_GLYPHS, "").replace(/[\s─]+/g, "") === "";
+    if (!ours.startsWith(drawn)) return false;
+  }
+  return false;
 }
 
 /** Whether a command Plyloft typed is still in the CLI's input row, on a

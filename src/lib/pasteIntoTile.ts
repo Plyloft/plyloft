@@ -75,9 +75,12 @@ export async function pasteIntoTile(
   // No Enter if the member typed into the tile since the paste began: it would
   // submit their keys with ours (ConPTY interleaves them). 1.184.2: nor when a
   // question came since: that Enter would answer it.
+  const whole = (s: TileScreenNow | null) => boxShowsWholePaste((s?.blockTail ?? "").split("\n"), composerSafe(plainForKeys(text)));
   const enterWanted = () => {
     const s = deps.screen();
-    if (!s || s.decision || (s.boxDrawn === false && s.holds(plainForKeys(text)) !== true)) return false;
+    // A box of more than 20 rows reads as none, and `holds` sees its end only:
+    // all of the text there, and no more, is the proof of it as well.
+    if (!s || s.decision || (s.boxDrawn === false && s.holds(plainForKeys(text)) !== true && !whole(s))) return false;
     return s.lastInputAt <= pasteStart && (options.stillWanted?.() ?? true);
   };
   const write = async (bytes: Uint8Array) => {
@@ -101,7 +104,7 @@ export async function pasteIntoTile(
             const s = deps.screen();
             return s ? s.overlay : null;
           },
-          pasteShown: () => boxShowsWholePaste((deps.screen()?.blockTail ?? "").split("\n"), composerSafe(plainForKeys(text))),
+          pasteShown: () => whole(deps.screen()),
           interrupted: () => {
             const s = deps.screen();
             if (s && s.lastInputAt > pasteStart) return true;
