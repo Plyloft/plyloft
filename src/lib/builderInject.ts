@@ -145,9 +145,14 @@ export function pasteSettleMaxMs(text: string): number {
     Math.max(PASTE_SETTLE_MAX_MS, text.length * PASTE_SETTLE_MS_PER_CHAR),
   );
 }
-/** A box that hasn't shown the text by now isn't going to: no Enter in the
- *  dark. Ten times what a virtual machine took; longer for a long paste. */
+/** Codex drew nothing for this long and its box doesn't show the text: it
+ *  isn't going to, and no Enter goes in the dark. */
 export const PASTE_SHOWN_MAX_MS = 15_000;
+/** While it draws it is still reading, on a busy computer a few characters at
+ *  a time. Something else may move on that screen for ever, so not past this:
+ *  a team's message, which nobody waits for; the person's own (`readMaxMs`). */
+export const TEAM_READ_MAX_MS = 180_000;
+export const PERSON_READ_MAX_MS = 60_000;
 export const PASTE_SETTLE_POLL_MS = 100;
 
 /**
@@ -191,6 +196,9 @@ export interface PasteSubmitDeps {
    *  Enter becomes a line of the paste: no Enter goes. Absent: the session's
    *  silence is all there is to go by. */
   pasteShown?(): boolean | Promise<boolean>;
+  /** How long a session that keeps drawing is given to show it all. Absent:
+   *  `pasteSettleMaxMs`. */
+  readMaxMs?: number;
   /** The person typed there since, or something is asked: the wait is over
    *  and no Enter goes. Absent: never. */
   interrupted?(): boolean;
@@ -330,17 +338,25 @@ export async function writePasteThenSubmit(
   await deps.write(pasteBodyBytes(text));
   const start = deps.now();
   const max = pasteSettleMaxMs(text);
-  const shownMax = max === PASTE_SETTLE_MAX_MS ? PASTE_SHOWN_MAX_MS : max;
+  const silentMax = max === PASTE_SETTLE_MAX_MS ? PASTE_SHOWN_MAX_MS : max;
+  const readMax = Math.max(deps.readMaxMs ?? 0, max);
   let missed = 0;
   for (;;) {
     await deps.sleep(PASTE_SETTLE_POLL_MS);
     const now = deps.now();
-    if (deps.pasteShown && now - start >= shownMax - PASTE_SETTLE_POLL_MS) {
-      // Two looks: one may be at a frame half drawn.
-      missed = (await wholePasteShown(deps)) ? 0 : missed + 1;
-      if (missed > 1) throw new Error(PASTE_STILL_UNSENT);
+    let capped = now - start >= max;
+    if (deps.pasteShown) {
+      const silent = now - Math.max(start, (await lastOutputSince(deps, began)) ?? start);
+      const over = silent >= silentMax - PASTE_SETTLE_POLL_MS || now - start >= readMax;
+      if (over || capped) {
+        const shown = await wholePasteShown(deps);
+        // Two looks: one may be at a frame half drawn.
+        missed = shown || !over ? 0 : missed + 1;
+        if (missed > 1) throw new Error(PASTE_STILL_UNSENT);
+        capped &&= shown;
+      }
     }
-    if (now - start >= max && missed === 0) {
+    if (capped) {
       result = "capped";
       break;
     }

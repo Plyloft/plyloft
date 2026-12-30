@@ -46,7 +46,7 @@ import {
 } from "../lib/compareWords";
 import { isWindows } from "../lib/platform";
 import { tileHeaderStatusFor } from "../lib/tileHeaderStatus";
-import { PASTE_SETTLE_MS_PER_CHAR, PASTE_SETTLE_QUIET_MS } from "../lib/builderInject";
+import { PASTE_SETTLE_MS_PER_CHAR, PASTE_SETTLE_QUIET_MS, PERSON_READ_MAX_MS } from "../lib/builderInject";
 import { pasteIntoTile } from "../lib/pasteIntoTile";
 import { screenProvesTurnOver, tileLastOutputAt, tileScreenNow, tileSelectionNow, type TileScreenNow } from "../lib/tileScreen";
 import { pairState, SINGLE_PAIR, useCompare, type Composer, type PairCompare, type WsCompare } from "./compareStore";
@@ -650,6 +650,8 @@ export async function deliver(workspaceId: string, mode: "send" | "put", byKey =
       windows: isWindows(),
       submit: mode === "send",
       stillWanted: wanted,
+      ended: () => !wanted(),
+      readMaxMs: PERSON_READ_MAX_MS,
       // Synchronous, right before the write: the tile as it is this instant.
       guard: () => {
         if (!wanted()) return CANCELLED;

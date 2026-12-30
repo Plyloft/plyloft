@@ -272,4 +272,29 @@ for (const [vendor, windows] of [["claude", false], ["codex", false], ["claude",
   // Taller than all that is read of the screen: it can't be told, so none.
   assert.deepEqual(await send(drawn(28, 60, TEXT)), { ok: false, enters: 0 });
 }
+// A busy computer: Codex draws every 50 ms and its box is the same for 40 s,
+// then holds the text. One Enter; and a stop ends that wait, whatever it draws.
+{
+  const TEXT = "Look at the plan above and say what is missing in it.";
+  const slow = async (opts: { endsAt?: number; output?: (t: number) => number | null }) => {
+    const r = rig();
+    const live = r.deps.screen;
+    r.deps.screen = () => {
+      const t = r.deps.now();
+      return { ...live()!, lastInputAt: -5, lastOutputAt: opts.output ? opts.output(t) : Math.min(t, 40_050), blockTail: box(t >= 40_000 ? `› ${TEXT}` : "› Look at the") };
+    };
+    const res = await pasteIntoTile(TEXT, { ...base, vendor: "codex", windows: true, submit: true, readMaxMs: 180_000, ended: () => opts.endsAt !== undefined && r.deps.now() >= opts.endsAt }, r.deps);
+    return { ok: res.ok, enters: r.writes.filter((w) => w === "\r").length, writes: r.writes.length, at: r.deps.now() };
+  };
+  const done = await slow({});
+  assert.deepEqual([done.ok, done.enters], [true, 1]);
+  assert.ok(done.at >= 40_500);
+  const stopped = await slow({ endsAt: 20_000 });
+  assert.deepEqual([stopped.ok, stopped.enters, stopped.writes], [false, 0, 1]);
+  assert.ok(stopped.at <= 20_200, String(stopped.at));
+  // Its last output can't be known: 15 s in all, as before.
+  const blind = await slow({ output: () => null });
+  assert.deepEqual([blind.ok, blind.enters], [false, 0]);
+  assert.ok(blind.at <= 15_200, String(blind.at));
+}
 console.log("pasteIntoTile ok");

@@ -48,6 +48,11 @@ export interface PasteTileOptions {
    *  wanted (cancelled, off, the pair changed). The member's own typing in
    *  the tile since the paste is checked here as well. */
   stillWanted?(): boolean;
+  /** Windows Codex Send: true ends the wait for its box at once (stopped,
+   *  cancelled). Not whether the box shows the text: that is waited for. */
+  ended?(): boolean;
+  /** `PasteSubmitDeps.readMaxMs`. */
+  readMaxMs?: number;
 }
 
 export type PasteTileResult =
@@ -105,7 +110,9 @@ export async function pasteIntoTile(
             return s ? s.overlay : null;
           },
           pasteShown: () => whole(deps.screen()),
+          readMaxMs: options.readMaxMs,
           interrupted: () => {
+            if (options.ended?.()) return true;
             const s = deps.screen();
             if (s && s.lastInputAt > pasteStart) return true;
             // One look may be at a frame half drawn.

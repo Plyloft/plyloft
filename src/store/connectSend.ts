@@ -1,5 +1,5 @@
 import { tileScreenBlock } from "../ipc";
-import { submitsSeparately } from "../lib/builderInject";
+import { PERSON_READ_MAX_MS, submitsSeparately, TEAM_READ_MAX_MS } from "../lib/builderInject";
 import { compareTileAnswer } from "../lib/compareIpc";
 import { deliveryGate } from "../lib/compareView";
 import { gateReason, type Reason } from "../lib/heldReason";
@@ -85,7 +85,7 @@ async function typeOwn(pty: string, text: string, still: () => string | null, qu
   if (!free.ok) return { sent: false, left: false, words: free.words };
   const id = useTiles.getState().getTileByPtyId(pty)?.id;
   if (!id) return { sent: false, left: false, words: notReachedWords(free.vendor) };
-  const sent = await pasteIntoTile(text, { vendor: free.vendor, windows: isWindows(), submit: true, guard: free.guard, stillWanted: () => still() === null }, {
+  const sent = await pasteIntoTile(text, { vendor: free.vendor, windows: isWindows(), submit: true, guard: free.guard, stillWanted: () => still() === null, ended: () => still() !== null, readMaxMs: quiet ? TEAM_READ_MAX_MS : PERSON_READ_MAX_MS }, {
     write: (bytes, refuse) => ptyWriteOwn(pty, bytes, refuse, pageWait),
     screen: () => tileScreenNow(id),
     now: () => Date.now(),
@@ -125,6 +125,10 @@ export async function sendRunMessage(pty: string, text: string, still: () => str
   }
 }
 
+/** The backend takes a wake's Enter for 60 s after its sentence
+ *  (`waking.rs`, `HALF`), and the other chats wait for this one. */
+const WAKE_READ_MAX_MS = 50_000;
+
 /** The wake the person allowed. The backend writes its own sentence. Null, or
  *  why the chat wasn't woken. */
 export async function wakeChat(ws: string, item: string, to: string, pty: string, still: () => string | null): Promise<string | null> {
@@ -152,6 +156,7 @@ export async function wakeChat(ws: string, item: string, to: string, pty: string
   const sent = await pasteIntoTile(WAKE_SENTENCE, {
     vendor: free.vendor, windows: true, submit: true, guard: free.guard,
     stillWanted: () => still() === null && tileScreenNow(id)?.holds(WAKE_SENTENCE) === true,
+    ended: () => still() !== null, readMaxMs: WAKE_READ_MAX_MS,
   }, {
     write: async (_, refuse) => {
       await go(typed ? connectWakeEnter : connectWake, refuse);
