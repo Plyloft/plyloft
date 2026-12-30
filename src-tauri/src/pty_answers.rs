@@ -39,8 +39,12 @@ pub(crate) fn only_titles(mut data: &[u8]) -> bool {
     let printed = !data.is_empty();
     while !data.is_empty() {
         let Some(title) = data.strip_prefix(b"\x1b]0;").or_else(|| data.strip_prefix(b"\x1b]2;")) else { return false };
-        // A BEL ends it, or ESC and a backslash. No other control is in one.
+        // A BEL ends it, or ESC and a backslash. No other control is in one,
+        // nor one of U+0080 to U+009F: the window's terminal acts on those too.
         let Some(end) = title.iter().position(|b| *b < 0x20) else { return false };
+        if title[..end].windows(2).any(|c| c[0] == 0xC2 && (0x80..=0x9F).contains(&c[1])) {
+            return false;
+        }
         data = match &title[end..] {
             [7, rest @ ..] | [27, b'\\', rest @ ..] => rest,
             _ => return false,
@@ -191,8 +195,8 @@ mod tests {
     fn a_title_alone_changes_nothing_on_the_screen() {
         // As Codex 0.180.0 prints it each second while it asks.
         let title = b"\x1b]0;[ ! ] Action Required | Fix it | app\x07";
-        assert!(only_titles(title) && only_titles(&[&title[..], b"\x1b]2;\xc3\xa0\x1b\\"].concat()));
-        for other in [&b""[..], b"x", b"\x1b]0;half", b"\x1b]0;a\x07x", b"x\x1b]0;a\x07", b"\x1b]0;a\x1b[2J\x07", b"\x1b]8;;http://x\x07", b"\x1b]52;c;eA==\x07", b"\x1b[?25l"] {
+        assert!(only_titles(title) && only_titles(&[&title[..], b"\x1b]2;\xc3\xa0 \xc3\x9c \xc2\xb7\x1b\\"].concat()));
+        for other in [&b""[..], b"x", b"\x1b]0;half", b"\x1b]0;a\x07x", b"x\x1b]0;a\x07", b"\x1b]0;a\x1b[2J\x07", b"\x1b]8;;http://x\x07", b"\x1b]52;c;eA==\x07", b"\x1b[?25l", b"\x1b]0;a\xc2\x9cHELLO\x07", b"\x1b]0;a\xc2\x9b2J\x07"] {
             assert!(!only_titles(other), "{other:?}");
         }
         let input = crate::pty_io::PtyWriter::from(Box::new(std::io::sink()) as Box<dyn std::io::Write + Send>).input();
