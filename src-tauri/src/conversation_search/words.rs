@@ -507,7 +507,7 @@ pub(super) fn codex(line: &[u8]) -> Result<Said, Unread> {
         if who == Who::You {
             let own = text.trim();
             // Codex's own context goes as a user message too.
-            if !typed && (own.starts_with('<') || own.starts_with("# AGENTS.md instructions")) {
+            if !typed && crate::session_titles::sent_by_cli(own) {
                 return Ok(said);
             }
             if let Some(words) = person_words(own) {
