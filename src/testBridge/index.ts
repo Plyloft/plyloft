@@ -9,6 +9,9 @@ import { emit } from "@tauri-apps/api/event";
 import { buildTree, clean, elementForRef, flatten, renderTree, resolve, type Node, type Query } from "./tree";
 import { domClick, domKey, domType, hitMark, hitsSince, installHits, parseChord, terminalSequence } from "./input";
 import { perf } from "./perf";
+import { chatAttachmentAdd } from "../ipc";
+import { seenBuildersNow } from "../store/sessionStates";
+import { slowPdf } from "./slowPdf";
 import { linesOf, termAt, termWithin } from "./terminals";
 
 type Request = { id: number; method: string; params: Record<string, unknown> };
@@ -247,6 +250,13 @@ export async function dispatch(method: string, params: Params): Promise<unknown>
       return hits(params);
     case "ui.mark":
       return { mark: hitMark() };
+    case "ui.builders":
+      // When the window saw each Builder start and end its turn. Reads only.
+      return Object.fromEntries(Object.entries(seenBuildersNow()).map(([id, b]) => [id, { turnIdle: b.turnIdle, turnIdleAt: b.turnIdleAt ?? null }]));
+    case "ui.slowPdf":
+      // Not waited for: the walk quits while it is read.
+      void chatAttachmentAdd(String(params.workspace), String(params.card), "slow.pdf", slowPdf()).catch(() => {});
+      return { sent: true };
     case "ui.perf":
       return perf(params);
     case "ui.toasts":

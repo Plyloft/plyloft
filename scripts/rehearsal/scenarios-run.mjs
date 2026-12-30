@@ -10,6 +10,7 @@ import { receivedBy, sessionsOf, submittedBy } from "./lib.mjs";
 import { ORCHESTRATES, PROPOSE, TAKES_TASKS } from "./pretend-connect.mjs";
 import { AGAIN, BROKEN, FAULTY, FINISHED, REVIEWS, TASK, UNFINISHED, WORK, WOKEN } from "./pretend-run.mjs";
 import { linkTwo, pressFirst, say, SMALLEST } from "./scenarios-team.mjs";
+import { WORKSPACE } from "./sandbox.mjs";
 import { check } from "./ui.mjs";
 import { outOfSight, processes, WINDOWS } from "./windows.mjs";
 
@@ -327,6 +328,34 @@ export const RUN_SCENARIOS = [
     },
   },
   {
+    name: "quit-pdf",
+    about: "Plyloft quits while it reads a PDF put in a card's chat: the reader ends with it. On Windows every program of the desktop is the same one as before.",
+    async run({ app, ui }) {
+      const board = await app.call("app.state", { kind: "board", workspace: WORKSPACE });
+      const [card] = board.cards ?? board;
+      const desktop = () => new Map(processes({ fresh: true }).filter((p) => p.start && !p.program.toLowerCase().startsWith(app.paths.base.toLowerCase())).map((p) => [`${p.pid} ${p.start}`, p.program]));
+      const readers = () => WINDOWS ? processes({ fresh: true }).filter((p) => p.args.includes("--ply-extract-pdf")).map((p) => p.pid) : execFileSync("/bin/ps", ["-axo", "pid=,args="], { encoding: "utf8" }).split("\n").filter((l) => l.includes("--ply-extract-pdf")).map((l) => Number.parseInt(l, 10));
+      const others = readers();
+      const before = WINDOWS ? desktop() : null;
+      await app.call("ui.slowPdf", { workspace: WORKSPACE, card: card.id });
+      const [reader] = await until("the PDF to be read", 15, () => { const mine = readers().filter((p) => !others.includes(p)); return mine.length > 0 && mine; });
+      await sleep(1000);
+      check(alive(reader), "the PDF was read before the quit: nothing to look at");
+      const seconds = await app.quit();
+      await until("the reader to end", 10, () => !readers().includes(reader)).catch(() => check(false, `the PDF's reader ${reader} outlived Plyloft`));
+      ui.say(`Plyloft quit in ${seconds.toFixed(1)} s in the middle of the PDF, and its reader ended.`);
+      if (!before) return;
+      const after = desktop();
+      const own = /\\(explorer|sihost|shellhost|searchhost|startmenuexperiencehost|widgetboard|ctfmon|winlogon|dwm|svchost|services|prl_[a-z]+)\.exe$/i;
+      const gone = [...before].filter(([key, program]) => own.test(program) && !after.has(key));
+      const kept = [...before].filter(([, program]) => own.test(program)).length;
+      // Windows ends services of its own when they have nothing to do.
+      const ended = gone.filter(([, program]) => !/svchost/i.test(program));
+      check(ended.length === 0, `programs of the desktop ended meanwhile: ${ended.map(([key, program]) => `${key} ${program}`).join("; ")}`);
+      ui.say(`Of ${kept} programs of Windows' own, by number and start, ${gone.length} ended meanwhile${gone.length ? `: ${gone.map(([key, program]) => `${key} ${program}`).join("; ")}` : ""}.`);
+    },
+  },
+  {
     name: "cards-late-work",
     about: "Two cards of three end their turn with nothing changed: Plyloft looks, starts no checks, and after a minute says that they need the person, with the way to the card. Work saved later is checked at the person's press.",
     connect: true,
@@ -340,6 +369,9 @@ export const RUN_SCENARIOS = [
       await openConnect(ui);
       await pressFirst(ui, 'button "Team');
       await pressFirst(ui, 'button "Review');
+      // At work for a while, as a real Builder: Plyloft doesn't take a turn
+      // that ends within a second of the start for one.
+      ui.control("turn-ms", 3000);
       const began = Date.now();
       await ui.press("Create and start", "button");
       const builders = () => sessionsOf(ui.log(), "claude").filter((e) => e.at >= began && submittedBy(ui.log(), e.pid).some((m) => titles.some((t) => m.text.includes(t))));
@@ -377,6 +409,9 @@ export const RUN_SCENARIOS = [
       await pressFirst(ui, 'button "Review');
       await ui.expectText("3 Builder sessions start, 2 at a time");
       await ui.shot("foglio-create-and-start");
+      // At work for a while, as a real Builder: Plyloft doesn't take a turn
+      // that ends within a second of the start for one.
+      ui.control("turn-ms", 3000);
       const began = Date.now();
       await ui.press("Create and start", "button");
 
@@ -384,13 +419,18 @@ export const RUN_SCENARIOS = [
       await until("two Builders", 90, () => builders().filter((b) => b.title).length === 2);
       const [first, second] = builders();
       check(first.title === titles[0] && second.title === titles[1], `the cards started as ${first.title}, ${second.title}`);
-      // One has work to check: nobody presses Finish and check. Written now, as
-      // Plyloft looks for changes once, 10 s after the Builder's turn.
+      // One has work to check: nobody presses Finish and check.
       ui.commit(first, "a pretend change");
       await sleep(6000);
       check(builders().length === 2, "a third card started while two were at work");
       ui.say("The first two started in order; the third waits.");
 
+      // Plyloft takes a turn for over only 1 s or more after the start.
+      const card = basename(first.cwd);
+      const cards = await app.call("app.state", { kind: "board", workspace: WORKSPACE });
+      const { startedAt } = cards.cards?.find((c) => c.id === card)?.builder ?? cards.find?.((c) => c.id === card)?.builder ?? {};
+      const { turnIdle, turnIdleAt } = (await app.call("ui.builders"))[card] ?? {};
+      ui.say(`The first Builder's turn ended ${turnIdleAt == null ? "at no time" : `${turnIdleAt - startedAt} ms after its start`} for the window (at its prompt now: ${turnIdle}).`);
       await until("the first card's checks", 120, () => ui.checksRunning(first)).catch(() => check(false, "the checks of the first card didn't begin by themselves"));
       ui.say("The first card's checks began without a press.");
 
