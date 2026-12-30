@@ -176,14 +176,19 @@ function blocksMakeUp(row: string, text: string): boolean {
   // Codex's moving dots are drawn among the words, and look like some.
   const drawnOut = (char: string) => char.replace(CODEX_GLYPHS, "").replace(/[\s│|]/g, "") === "";
   let at = 0;
-  const parts = row.split(CODEX_BLOCK);
+  // The box's own space after its "›" is none of them.
+  const parts = row.replace(/^ /, "").split(CODEX_BLOCK);
   for (let i = 0; i < parts.length; i++) {
     if (i % 2 === 1) {
       at += Number(parts[i].replace(/,/g, ""));
       continue;
     }
     for (const char of parts[i]) {
-      if (drawnOut(char)) continue;
+      if (drawnOut(char)) {
+        // A space of ours, drawn: one of the characters before a block.
+        if (at < message.length && drawnOut(message[at])) at++;
+        continue;
+      }
       while (at < message.length && drawnOut(message[at])) at++;
       if (message[at++] !== char) return false;
     }
