@@ -428,10 +428,15 @@ export const RUN_SCENARIOS = [
       // Plyloft takes a turn for over only 1 s or more after the start.
       const card = basename(first.cwd);
       const cards = await app.call("app.state", { kind: "board", workspace: WORKSPACE });
-      const { startedAt } = cards.cards?.find((c) => c.id === card)?.builder ?? cards.find?.((c) => c.id === card)?.builder ?? {};
-      const { turnIdle, turnIdleAt } = (await app.call("ui.builders"))[card] ?? {};
-      ui.say(`The first Builder's turn ended ${turnIdleAt == null ? "at no time" : `${turnIdleAt - startedAt} ms after its start`} for the window (at its prompt now: ${turnIdle}).`);
-      await until("the first card's checks", 120, () => ui.checksRunning(first)).catch(() => check(false, "the checks of the first card didn't begin by themselves"));
+      const { startedAt } = (cards.cards ?? cards).find((c) => c.id === card)?.builder ?? {};
+      const turn = async () => {
+        const { turnIdle, turnIdleAt } = (await app.call("ui.builders"))[card] ?? {};
+        ui.say(`${Math.round((Date.now() - startedAt) / 1000)} s after the first Builder's start the window has ${turnIdleAt == null ? "seen no end of its turn" : `its turn's end at ${turnIdleAt - startedAt} ms`} (at its prompt: ${turnIdle}).`);
+      };
+      await turn();
+      const checks = await until("the first card's checks", 120, () => ui.checksRunning(first)).then(() => true, () => false);
+      await turn();
+      check(checks, "the checks of the first card didn't begin by themselves");
       ui.say("The first card's checks began without a press.");
 
       await openConnect(ui);
