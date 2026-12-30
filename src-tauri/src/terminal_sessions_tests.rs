@@ -338,8 +338,10 @@ fn the_project_s_agents_md_names_no_codex_chat() {
     write(&r, &[agents]);
     assert_eq!(listable(&read_codex(&r, None, "c1")), None);
     // Words about the file are the person's.
-    write(&r, &[said("# AGENTS.md is out of date, fix it")]);
-    assert!(read_codex(&r, None, "c1").best().is_some());
+    for own in ["# AGENTS.md is out of date, fix it", "# AGENTS.md instructions are too long\nShorten them", "# AGENTS.md instructions for the team need a new section"] {
+        write(&r, &[said(own)]);
+        assert!(read_codex(&r, None, "c1").best().is_some(), "{own}");
+    }
 }
 
 /// Those names were saved. They go as the file is read, and only they do.

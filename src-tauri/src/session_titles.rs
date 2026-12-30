@@ -184,13 +184,13 @@ fn content_text(content: &Value) -> Option<String> {
 
 /// What a CLI sends as a user message of its own: a tag (Codex's
 /// `<environment_context>`, Claude's `<command-…>`), or the project's
-/// AGENTS.md as Codex passes it on. Nobody typed it. For every reader of the
-/// CLIs' files.
+/// AGENTS.md as Codex passes it on: a first line with its folder, then the
+/// file. Nobody typed it. For every reader of the CLIs' files.
 pub(crate) fn sent_by_cli(text: &str) -> bool {
-    let t = text.trim_start();
-    t.starts_with('<') || t.starts_with(AGENTS_BLOCK)
+    let t = text.trim();
+    t.starts_with('<') || t.strip_prefix(AGENTS_BLOCK).is_some_and(|rest| rest.split_once('\n').is_some_and(|(folder, _)| !folder.trim().is_empty()))
 }
-const AGENTS_BLOCK: &str = "# AGENTS.md instructions";
+const AGENTS_BLOCK: &str = "# AGENTS.md instructions for ";
 
 /// A title an older version saved from that block: its first sentence ends at
 /// the file's own dot. It names nothing, and the conversation's own is read
