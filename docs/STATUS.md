@@ -24,7 +24,7 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - **One list.** The menu has the models and efforts of a card's menus: the newest of each family, and only the efforts a model takes. **Use it for every chat that does the work** copies one choice to the others; **Add a chat** adds one like the last.
 - **It stays.** The choice is kept with the team, also after a restart, and when a chat is opened again with **Resume team**, **Reopen all** or **Continue on**. After **End team…** a chat opened again starts as you set it in that AI. A chat the orchestrator asks for later is on the model of the last one with the same AI.
 - **Never replaced.** A model that isn't available, or an effort it doesn't take, is said before **Start team** and **Resume team**, with the menu to change it. On **Resume team** the chat keeps its AI, because it goes on with its conversation.
-- **The newest list wins.** Plyloft uses its own copy of the model list when the one from plyloft.com is older, so an update of Plyloft is enough for newer models. A model chosen before stays valid while a newer one of its family is offered.
+- **The newest list wins.** Plyloft uses its own copy of the model list when the one from plyloft.com is older, so an update of Plyloft is enough for newer models. A model chosen before stays valid while a newer one of its family is offered. An OpenAI one that Codex itself doesn't list any more is asked about.
 - **Small**, **Normal** and **Large** give back the chats a smaller size took away, with their models, while the page is open.
 - **Change the team** is a button of its own, and closes what it opened.
 

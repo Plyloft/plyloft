@@ -27,11 +27,11 @@ export const whose = (part: RunPart, at = 0) =>
   part === "lead" ? "the chat that plans the work" : part === "reviewer" ? "the chat that reviews" : `chat ${at + 1}`;
 
 /** The menus offer it, or a newer version of its family in its place: then
- *  one chosen before still runs. Mirrors `ModelCatalog::offers`. */
+ *  one chosen before still runs, unless Codex's own list dropped it. Mirrors `ModelCatalog::offers`. */
 function stillThere(catalog: ModelCatalog, p: Provider, model: string): boolean {
   const known = catalogModel(catalog, vendorOf(p), model);
   const offered = catalog[vendorOf(p)].models.filter((m) => !m.hidden).map((m) => m.id);
-  return !!known && (!known.hidden || !latestPerFamily([...offered, model]).includes(model));
+  return !!known && !known.unlisted && (!known.hidden || !latestPerFamily([...offered, model]).includes(model));
 }
 
 /** Why this chat can't start as chosen, and what to do. Until the catalog was read there is

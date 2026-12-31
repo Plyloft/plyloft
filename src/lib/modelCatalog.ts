@@ -21,6 +21,8 @@ export interface CatalogModel {
   /** Known (its levels count) but not offered: Codex's hidden models, a file
    *  model missing from Codex's own list, an older version of a family. */
   hidden?: boolean;
+  /** Only in the file: Codex's own list, read on this computer, lacks it. */
+  unlisted?: boolean;
 }
 
 export interface VendorCatalog {

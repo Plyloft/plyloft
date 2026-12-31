@@ -283,6 +283,7 @@ mod checks {
             efforts: efforts.map(|e| e.iter().map(|l| l.to_string()).collect()),
             default_effort: None,
             hidden,
+            unlisted: false,
         };
         let all = |models| VendorCatalog { efforts: ["low", "high"].map(String::from).into(), models };
         let mut catalog = ModelCatalog {

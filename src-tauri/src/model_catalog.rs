@@ -95,6 +95,10 @@ pub struct CatalogModel {
     pub default_effort: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub hidden: bool,
+    /// A file model that Codex's own list, read on this computer, lacks:
+    /// hidden too, but unlike an older version it can't be used any more.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unlisted: bool,
 }
 
 /// One vendor's models and the efforts its CLI takes (what a model the
@@ -175,10 +179,11 @@ impl ModelCatalog {
     }
 
     /// Whether a model chosen before can still be used: the menus offer it, or
-    /// a newer version of its family in its place.
+    /// a newer version of its family in its place. Never one that Codex's
+    /// own list dropped.
     pub fn offers(&self, vendor: &str, model: &str) -> bool {
         let models = &self.vendor(vendor).models;
-        let Some(known) = models.iter().find(|m| m.id == model) else { return false };
+        let Some(known) = models.iter().find(|m| m.id == model && !m.unlisted) else { return false };
         let mut ids: Vec<String> = models.iter().filter(|m| !m.hidden).map(|m| m.id.clone()).collect();
         ids.push(model.to_string());
         !known.hidden || !latest_per_family(&ids).iter().any(|id| id == model)
@@ -321,6 +326,7 @@ fn vendor_from_file(v: Option<&Value>) -> VendorCatalog {
                     efforts: item.get("efforts").and_then(levels),
                     default_effort: text(item, "defaultEffort"),
                     hidden: false,
+                    unlisted: false,
                     id,
                 });
             }
@@ -378,6 +384,7 @@ pub fn parse_codex_debug_models(stdout: &str) -> Option<Vec<CatalogModel>> {
             efforts: item.get("supported_reasoning_levels").and_then(levels).filter(|l| !l.is_empty()),
             default_effort: text(item, "default_reasoning_level"),
             hidden,
+            unlisted: false,
             id: slug,
         });
     }
@@ -652,7 +659,7 @@ fn compose(inner: &Inner, claude_cli: &ClaudeCli) -> ModelCatalog {
             let mut all = models.clone();
             for m in &file.codex.models {
                 if !all.iter().any(|x| x.id == m.id) {
-                    all.push(CatalogModel { hidden: true, ..m.clone() });
+                    all.push(CatalogModel { hidden: true, unlisted: true, ..m.clone() });
                 }
             }
             (VendorCatalog { efforts: file.codex.efforts.clone(), models: all }, true)
@@ -988,7 +995,7 @@ mod tests {
     }
 
     fn sol() -> Vec<CatalogModel> {
-        vec![CatalogModel { id: "gpt-9-sol".into(), label: "GPT-9 Sol".into(), efforts: None, default_effort: None, hidden: false }]
+        vec![CatalogModel { id: "gpt-9-sol".into(), label: "GPT-9 Sol".into(), efforts: None, default_effort: None, hidden: false, unlisted: false }]
     }
 
     /// 1.176.2 (known item 3): a good read is kept in `model_catalog.json`,
@@ -1212,9 +1219,26 @@ mod tests {
         }
         assert!(!catalog.offers("claude", "claude-opus-4") && !catalog.offers("codex", "claude-opus-5-6"));
         // Codex's own list has no model of that family any more.
-        let one = CatalogModel { id: "gpt-6-astra".into(), label: String::new(), efforts: None, default_effort: None, hidden: false };
+        let one = CatalogModel { id: "gpt-6-astra".into(), label: String::new(), efforts: None, default_effort: None, hidden: false, unlisted: false };
         let catalog = compose(&Inner { codex_cli: Some(vec![one]), ..Inner::new() }, &ClaudeCli::default());
         assert!(catalog.offers("codex", "gpt-6-astra") && !catalog.offers("codex", "gpt-6-luna"));
+    }
+
+    #[test]
+    fn one_that_codex_s_own_list_dropped_is_gone_and_an_older_one_it_lists_is_not() {
+        let cli = |slugs: &[&str]| {
+            let models: Vec<Value> = slugs.iter().map(|s| serde_json::json!({"slug": s, "visibility": "list"})).collect();
+            parse_codex_debug_models(&serde_json::json!({ "models": models }).to_string())
+        };
+        // Both in the file, and older than one of their family that is offered.
+        let catalog = with(cli(&["gpt-6.3-astra", "gpt-6.2-astra"]));
+        assert_eq!(offered(&catalog.codex), ["gpt-6.3-astra"], "the menus stay as they were");
+        assert!(catalog.offers("codex", "gpt-6.2-astra"));
+        assert!(!catalog.offers("codex", "gpt-6-astra"));
+        // A card that names it goes on as before: its levels stay known.
+        assert!(catalog.model_efforts("codex", "gpt-6-astra").is_some());
+        // Codex's list not read: the file is all there is to go by.
+        assert!(with(None).offers("codex", "gpt-6-astra"));
     }
 
     #[test]

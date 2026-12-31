@@ -783,6 +783,23 @@ describe("the sheet", () => {
     await r.user.click(start());
     expect(r.onStart).toHaveBeenCalledWith(expect.objectContaining({ lead: { provider: "Claude", model: "claude-opus-5-5" } }));
   });
+  it("asks for another one once Codex itself doesn't list it any more", async () => {
+    let catalog: ModelCatalog = CATALOG;
+    const r = await change(() => catalog);
+    const menu = await menuOf(r, /^Plans the work: /);
+    await r.user.click(await menu.findByRole("button", { name: "GPT-6-Astra" }));
+    await r.user.keyboard("{Escape}");
+    const now = async (unlisted: boolean) => {
+      const old = { ...CATALOG.codex.models[0], hidden: true, ...(unlisted ? { unlisted } : {}) };
+      catalog = { ...CATALOG, codexFromCli: true, codex: { ...CATALOG.codex, models: [{ id: "gpt-6.3-astra", label: "GPT-6.3-Astra" }, old] } };
+      await act(() => useModelCatalogStore.getState().refresh());
+    };
+    await now(false);
+    expect(question()).toBeNull();
+    await now(true);
+    expect(question()).toBe("model");
+    expect(screen.getByText("GPT-6-Astra isn’t available now. Choose another model for the chat that plans the work.")).toBeTruthy();
+  });
   it("gives back what a smaller size took away, and not what the person removed", async () => {
     const r = await change();
     const menu = await menuOf(r, /^Chat 2 that does the work: /);
