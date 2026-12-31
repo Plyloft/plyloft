@@ -16,18 +16,22 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 **What.**
 - **Choose the model of each chat.** In **Start a team**, **Change the team** has one menu for the AI, the model and the effort of each chat: the one that plans, each one that does the work, and the one that reviews.
 - **As you set it** stays the default: Plyloft then passes nothing to Claude or Codex.
+- **Newer models in the menus.** Claude Opus 5.6, Fable 5.2 and Sonnet 5.6, and the current OpenAI models. One you chose before keeps working.
 
 ### In detail
 
 **What.**
-- **One list.** The menu has the models and efforts of a card's menus: the newest of each family, and only the efforts a model takes. **Use it for every chat that builds** copies one choice to the others; **Add a chat** adds one like the last.
+- **One list.** The menu has the models and efforts of a card's menus: the newest of each family, and only the efforts a model takes. **Use it for every chat that does the work** copies one choice to the others; **Add a chat** adds one like the last.
 - **It stays.** The choice is kept with the team, also after a restart, and when a chat is opened again with **Resume team**, **Reopen all** or **Continue on**. After **End team…** a chat opened again starts as you set it in that AI. A chat the orchestrator asks for later is on the model of the last one with the same AI.
-- **Never replaced.** A model that isn't available, or an effort it doesn't take, is said before **Start team**, with the menu to change it.
+- **Never replaced.** A model that isn't available, or an effort it doesn't take, is said before **Start team** and **Resume team**, with the menu to change it. On **Resume team** the chat keeps its AI, because it goes on with its conversation.
+- **The newest list wins.** Plyloft uses its own copy of the model list when the one from plyloft.com is older, so an update of Plyloft is enough for newer models. A model chosen before stays valid while a newer one of its family is offered.
+- **Small**, **Normal** and **Large** give back the chats a smaller size took away, with their models, while the page is open.
 - **Change the team** is a button of its own, and closes what it opened.
 
 **Known limits.**
 - What your plan includes isn't known before a chat starts: a model it doesn't have is refused by Claude or Codex in that chat's terminal.
-- The model of a team that is already there can't be changed from its page. In a chat, Claude's or Codex's own `/model` works; when Plyloft opens that chat again it is back on the team's choice.
+- Going back to 1.191.0 loses the choice: that version doesn't know it, and the chats start as you set them in each AI.
+- The model of a team that is already there can't be changed from its page, unless it isn't available any more. In a chat, Claude's or Codex's own `/model` works; when Plyloft opens that chat again it is back on the team's choice.
 
 **Verification.** The short check on the changed parts is green. On a Mac, in Plyloft Test with real tiles: a team of Claude Haiku 5.5 and Codex GPT-6-Luna, both at low effort, opened with exactly those arguments, finished its task, and after quitting and **Resume team** went on with the same ones; a team left as set passed no model and no effort; no process was left after quitting. Still to do: the full gate, the same walk on Windows, a reviewer and a chat that joins later with a chosen model, and the page in the dark theme and in a narrow window.
 
