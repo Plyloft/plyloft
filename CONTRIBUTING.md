@@ -36,8 +36,8 @@ A security problem is not an issue or a pull request: report it privately, as
 
 ## What Plyloft writes to GitHub
 
-The list in `AGENTS.md`, under "Product boundaries", of what Plyloft may write
-to GitHub is deliberate: each entry is scoped, and no push is ever forced. A
+The list in `docs/GITHUB_WRITES.md` of what Plyloft may write to GitHub is
+deliberate: each entry is scoped, and no push is ever forced. A
 change that adds another kind of write, widens one, or loosens its consent is
 not accepted as a drive-by; propose it in an issue, and it is decided there.
 
