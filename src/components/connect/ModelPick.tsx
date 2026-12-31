@@ -55,9 +55,10 @@ function PickMenu({ label, pick, usable, onPick, onAll }: Omit<Parameters<typeof
     // One chosen before has no line of its own once a newer one is offered.
     const at = root.current?.querySelector<HTMLElement>('[aria-pressed="true"]') ?? root.current?.querySelector<HTMLElement>("button:not(:disabled)");
     at?.focus({ preventScroll: true });
-    // Low in the sheet it would open below what is seen.
-    root.current?.scrollIntoView?.({ block: "nearest" });
   }, []);
+  // Low in the sheet it would open, or grow by the effort, below what is seen.
+  const more = !!pick.model;
+  useLayoutEffect(() => root.current?.scrollIntoView?.({ block: "nearest" }), [more]);
   const choose = (provider: Provider, model?: string) => {
     const effort = provider === pick.provider && model && pick.effort && effortFit(catalog, vendorOf(provider), model, pick.effort) === "ok" ? pick.effort : undefined;
     onPick({ provider, ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
@@ -84,9 +85,9 @@ function PickMenu({ label, pick, usable, onPick, onAll }: Omit<Parameters<typeof
         ))}
       </div>
       {pick.model && (
-        <label className="ux-connect-pick-effort"><span>Effort</span>
+        <label className="ux-connect-pick-effort"><span><span className="ux-menu-check" aria-hidden />Effort</span>
           <Select label={`Effort: ${label}`} value={pick.effort ?? ""}
-            options={effortOptions(catalog, vendorOf(pick.provider), pick.model, pick.effort, [{ value: "", label: asSetIn(pick.provider) }])}
+            options={effortOptions(catalog, vendorOf(pick.provider), pick.model, pick.effort, [{ value: "", label: "As you set it" }])}
             onChange={(effort) => onPick({ provider: pick.provider, model: pick.model, ...(effort ? { effort } : {}) })} />
         </label>
       )}
