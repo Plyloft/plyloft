@@ -19,6 +19,7 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - **Newer models in the menus.** Claude Opus 5.6, Fable 5.2 and Sonnet 5.6, and the current OpenAI models. One you chose before keeps working.
 - **Codex in a narrow terminal.** In a project whose AGENTS.md is over 32 KB, Codex keeps a warning at the bottom, and under 58 columns it takes the place of the hint Plyloft knew the free box by. A team's task waited there until the terminal was made wider. It now arrives, and still only in a box that is empty.
 - **A task that isn't picked up says so.** After a minute with no turn open in its chat, the team's page puts it under **Waits for you**, with the reason and **Open chat**, instead of **Up next**. A chat at work is never named for it.
+- **Connect no longer freezes.** Since 1.191.0, opening a project for the first time while Plyloft was saving its teams could stop the whole window for good. Rare, and gone.
 - **Names of Codex chats.** Those of a team were called "# AGENTS", after the project's AGENTS.md. They keep their terminal's name, such as "codex 3", also those saved before.
 
 ### In detail
