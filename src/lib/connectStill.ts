@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import type { ConnectState, RunStill } from "./connectIpc";
+import { waitsForPerson } from "./connectWaking";
 import { leadOfRun, runOn } from "./teamRun";
 import type { WakeHeld } from "../components/connect/Waking";
 
@@ -33,7 +34,7 @@ export function useStill(held: WakeHeld[], state: ConnectState): WakeHeld[] {
       return to ? [{ to, words: STILL_WORDS[s.what] }] : [];
     });
     if (!still.length || !lead) return held;
-    const named = (h: WakeHeld) => h.why === "draft" || h.why === "unsent" || h.why === "changed" || h.why === "unverified";
+    const named = (h: WakeHeld) => waitsForPerson(h.why);
     return [...held.filter((h) => named(h) || !still.some((s) => s.to === h.to)),
       ...still.filter((s) => !held.some((h) => h.to === s.to && named(h))).map(({ to, words }) => ({ lead, to, words, why: "still" as const }))];
   }, [held, state]);

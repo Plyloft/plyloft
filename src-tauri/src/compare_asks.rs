@@ -323,11 +323,9 @@ pub(super) fn claude_asks(segments: &[&[ChatItem]], headless: bool, n: usize, si
 // ── Codex ────────────────────────────────────────────────────────────────
 
 /// Codex's own context, sent as a user message (measured on 0.172: the
-/// first turn's `<environment_context>`, about 1.5k characters; the rule
-/// `session_titles` reads first messages by), and its AGENTS.md block.
-fn injected(text: &str) -> bool {
-    text.starts_with('<') || text.starts_with("# AGENTS.md instructions")
-}
+/// first turn's `<environment_context>`, about 1.5k characters), and its
+/// AGENTS.md block.
+use crate::session_titles::sent_by_cli as injected;
 
 /// One Codex turn's user messages as the rollout goes by.
 #[derive(Default)]

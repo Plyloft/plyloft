@@ -28,12 +28,13 @@ export function RunPage(props: Omit<TeamProps, "act" | "ws"> & {
   useEffect(() => { if (over) void useCopies.getState().refresh(ws); }, [ws, over]);
   const lead = run.slots.find((s) => s.part === "lead");
   const tasks = tasksOf(run, state);
-  /** The task a place that waits is on: its own, or the one it reviews. */
-  const taskAt = (key: string) => {
+  /** The task a chat that waits is on: its own, or the one it reviews. */
+  const taskAt = ({ key, item }: { key: string; item?: string }) => {
+    if (item) return tasks.find((t) => t.id === item || t.after?.now === item);
     const slot = run.slots.find((s) => key === `place-${s.slot}`);
     return slot?.chat ? tasks.find((t) => t.tone === "work" && (t.after?.now ? state.items.find((i) => i.id === t.after?.now)?.to[0] === slot.chat : t.slot === slot)) : undefined;
   };
-  const held = new Set(waiting.map((w) => taskAt(w.key)?.id));
+  const held = new Set(waiting.map((w) => taskAt(w)?.id));
   const used = run.slots.filter((s) => s.copyId);
   const kept = used.filter((s) => copies.some((c) => c.id === s.copyId && c.state === "active" && (c.changed.count > 0 || c.saved > 0)));
   return (
@@ -53,7 +54,7 @@ export function RunPage(props: Omit<TeamProps, "act" | "ws"> & {
             <ul>
               {waiting.map((w) => (
                 <li key={w.key} className="ux-connect-page-row" data-run-need={w.key} data-run-why={w.why} data-run-what={w.key.startsWith("look-") ? w.why : undefined}>
-                  <span><b>{w.what}</b><small>{[name(w.who), firstLine(taskAt(w.key)?.text ?? "")].filter(Boolean).join(" · ")}</small></span>
+                  <span><b>{w.what}</b><small>{[name(w.who), firstLine(taskAt(w)?.text ?? "")].filter(Boolean).join(" · ")}</small></span>
                   {w.second && <CBtn tone="quiet" aria-label={`${w.second.button}: ${w.who}`} onClick={w.second.open}>{w.second.button}</CBtn>}
                   {w.button && <CBtn tone="strong" aria-label={`${w.button}: ${w.who}`} onClick={w.open}>{w.button}</CBtn>}
                 </li>

@@ -10,7 +10,7 @@ import { expect, it } from "vitest";
 import { deliveryGate } from "../lib/compareView";
 import type { CompareAnswer } from "../lib/compareIpc";
 import { targetAsksWords, targetDraftWords, targetUnknownWords, targetWorkingWords } from "../lib/compareWords";
-import { liveScreenFacts, type TileScreenNow } from "../lib/tileScreen";
+import { isCodexStartScreen, liveScreenFacts, type TileScreenNow } from "../lib/tileScreen";
 import { factsOfTile } from "../store/compareActions";
 import type { Tile } from "../store/tileStore";
 
@@ -226,6 +226,39 @@ it("a Codex so narrow that it drops its key hint takes a message only after a tu
   expect(gate("codex", rows.map((r) => (/^─+$/.test(r) ? "─".repeat(60) : r)), { turn: "done" })).toBe(unknown);
   // Just started: its banner right above the box.
   expect(gate("codex", above("│ >_ OpenAI Codex (v0.1…", "╰──────"), { conversation: "unstarted" })).toBeNull();
+});
+
+it("a Codex takes a message at every width, also with a warning in the place of its key hint", () => {
+  // REAL, 2026-12-30: a project whose AGENTS.md is over 32 KB. In a tile under
+  // 58 columns no task reached its Codex until the tile was made wider.
+  const { warned, plain } = JSON.parse(readFileSync("src/test/fixtures/codexHintsByWidth.json", "utf8")) as Record<"warned" | "plain", Record<string, Record<string, string[]>>>;
+  const last = (rows: string[]) => rows[rows.length - 1];
+  expect(last(warned.ended["58"])).toBe("  ← for agents · ? for shortcuts ⚠ 1 warning · f2 to view");
+  expect(last(warned.ended["57"])).toBe("  ← for agents                  ⚠ 1 warning · f2 to view");
+  expect(last(warned.ended["39"])).toBe("  ← for agents                ⚠ 1 · f2");
+  expect(last(plain.ended["32"])).toBe("  ← for agents");
+  for (const [kind, screens] of Object.entries({ warned, plain })) {
+    for (const width of Object.keys(screens.ended)) {
+      const where = `${kind}, ${width} columns`;
+      expect(gate("codex", screens.fresh[width], { conversation: "unstarted" }), where).toBeNull();
+      // At 20 columns its banner is cut before the version.
+      expect(isCodexStartScreen(screens.fresh[width]), where).toBe(width !== "20");
+      expect(gate("codex", screens.ended[width], { turn: "done" }), where).toBeNull();
+      expect(gate("codex", screens.ended[width], { turn: "open" }), where).toBe(targetWorkingWords("codex"));
+      expect(gate("codex", screens.ended[width], { conversation: "ambiguous" }), where).not.toBeNull();
+      for (const turn of ["done", "open"] as const) expect(gate("codex", screens.working[width], { turn }), where).not.toBeNull();
+      expect(gate("codex", screens.typed[width], { conversation: "unstarted", typed: true }), where).toBe(targetDraftWords("codex"));
+      expect(gate("codex", screens.typedAfter[width], { turn: "done", typed: true }), where).toBe(targetDraftWords("codex"));
+    }
+  }
+  // Without its hints the row proves nothing of the box: its cells must.
+  expect(gate("codex", warned.ended["57"], { turn: "done" }, true)).toBe(targetUnknownWords("codex"));
+  expect(gate("codex", warned.ended["57"], { turn: "done", typed: true })).toBe(targetDraftWords("codex"));
+  // COMPOSED: with room for the hint its absence is something else, and so is
+  // any other row there.
+  const ends = (row: string) => gate("codex", [...warned.ended["57"].slice(0, -1), row], { turn: "done" });
+  for (const row of ["  ← for agents                       ⚠ 1 warning · f2 to view", "  ← for agents · esc to i…       ⚠ 1 warning · f2 to view", "  ← for agents                    ⚠ 1 question · y to answer", "                                  ⚠ 1 warning · f2 to view"])
+    expect(ends(row), row).not.toBeNull();
 });
 
 it("Claude's own list of background agents, with the keys in it, takes nothing", () => {

@@ -13,7 +13,7 @@ export interface WakeNext {
   item: string;
   to: string;
   pty: string;
-  held: "closed" | "unverified" | "question" | "review" | "changed" | "busy" | null;
+  held: "closed" | "unverified" | "question" | "review" | "changed" | "busy" | "unknown" | null;
 }
 export const connectWakeNext = (workspaceId: string) => invoke<WakeNext[]>("connect_wake_next", { workspaceId });
 /** No text goes from here. The backend checks everything again, and that the
@@ -31,6 +31,7 @@ export const HELD: Record<NonNullable<WakeNext["held"]>, string> = {
   review: "It has a review open.",
   changed: "Plyloft can’t tell which conversation it is in, so it doesn’t wake it.",
   busy: "It isn’t at a free prompt.",
+  unknown: "It isn’t at a free prompt.",
 };
 export const STOPPED = {
   used: "Stopped: every wake was used",
@@ -41,9 +42,14 @@ export const STOPPED = {
 } as const;
 
 /** Why a chat waits. `unsent`: Plyloft's sentence is in its box, without its Enter.
- *  `draft`: the person's own text is there, and nothing runs. `still`: of a
- *  team, and nothing has moved for some minutes (`run/still.rs`). */
-export type HeldWhy = WakeNext["held"] | "unsent" | "draft" | "still";
+ *  `draft`: the person's own text is there, and nothing runs. `unclear`: no
+ *  turn is open there, and for {@link LATE} nothing showed that it is free. `still`:
+ *  of a team, and nothing has moved for some minutes (`run/still.rs`). */
+export type HeldWhy = WakeNext["held"] | "unsent" | "draft" | "unclear" | "still";
+/** A free chat has its task within half a minute. */
+export const LATE = 60_000;
+/** What a message or an Enter of the person's helps, and nothing else. */
+export const waitsForPerson = (why: unknown) => why === "draft" || why === "unsent" || why === "changed" || why === "unverified" || why === "unclear";
 export const DRAFT = "Something is typed in its box. Send it or clear it.";
 type Holds = readonly { to: string; why: HeldWhy }[];
 /** Plyloft would wake this chat and can't, until the person sends it a message. */

@@ -256,7 +256,13 @@ impl Room {
         // has may be what runs there: that one isn't hurried.
         let new = item.status == "sent" && item.received.is_empty() && !item.claimed.contains(to);
         let state = self.state_of(to, t);
-        (state != ChatState::YourTurn && !(new && state == ChatState::Background)).then_some("busy")
+        match state {
+            ChatState::YourTurn => None,
+            ChatState::Background if new => None,
+            // The window says so when it goes on: it is the one that can look.
+            ChatState::Unknown => Some("unknown"),
+            _ => Some("busy"),
+        }
     }
 
     /// Why what waits for this chat can't go to it now. For the log.
