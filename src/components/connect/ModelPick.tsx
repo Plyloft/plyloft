@@ -58,7 +58,10 @@ function PickMenu({ label, pick, usable, onPick, onAll }: Omit<Parameters<typeof
   }, []);
   // Low in the sheet it would open, or grow by the effort, below what is seen.
   const more = !!pick.model;
-  useLayoutEffect(() => root.current?.scrollIntoView?.({ block: "nearest" }), [more]);
+  useLayoutEffect(() => {
+    // In braces: Edge 159 answers with a promise, which isn't a clean-up.
+    root.current?.scrollIntoView?.({ block: "nearest" });
+  }, [more]);
   const choose = (provider: Provider, model?: string) => {
     const effort = provider === pick.provider && model && pick.effort && effortFit(catalog, vendorOf(provider), model, pick.effort) === "ok" ? pick.effort : undefined;
     onPick({ provider, ...(model ? { model } : {}), ...(effort ? { effort } : {}) });

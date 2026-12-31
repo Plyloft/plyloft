@@ -658,6 +658,20 @@ describe("the sheet", () => {
       lead: { provider: "Claude", model: "claude-opus-5-5", effort: "high" }, workers: [claude, { provider: "Codex", model: "gpt-6-astra" }], reviewer: codex,
     }));
   });
+  it("closes the menu also where scrolling answers with a promise, as in Edge 159", async () => {
+    const was = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = (() => Promise.resolve()) as unknown as typeof was;
+    try {
+      const r = await change();
+      const menu = await menuOf(r, /^Plans the work: /);
+      await r.user.click(await menu.findByRole("button", { name: "Opus 5.5" }));
+      await r.user.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog", { name: /AI, model and effort/ })).toBeNull();
+      expect(screen.getByRole("button", { name: /^Plans the work: Claude Opus 5\.5/ })).toBeTruthy();
+    } finally {
+      Element.prototype.scrollIntoView = was;
+    }
+  });
   it("copies one choice to every chat that does the work, and to one that is added", async () => {
     const r = await change();
     const menu = await menuOf(r, /^Chat 1 that does the work: /);
