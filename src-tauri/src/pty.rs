@@ -4622,14 +4622,15 @@ mod tests {
     }
 
     /// A fake CLI that ignores its hangup, with a child of its own holding
-    /// the terminal: the shell and that child write their pids.
+    /// the terminal: the shell and that child write their pids. By its whole
+    /// path: another test swaps the cached PATH for one without `/bin`.
     #[cfg(unix)]
     fn stubborn_cli(dir: &std::path::Path, screen: &str) -> Vec<String> {
         let pids = dir.join("pids");
         vec![
             "-c".into(),
             format!(
-                "trap '' HUP; printf '{screen}'; sleep 60 & echo $$ $! > '{}'; wait",
+                "trap '' HUP; printf '{screen}'; /bin/sleep 60 & echo $$ $! > '{}'; wait",
                 pids.display()
             ),
             "sh".into(),
@@ -4672,7 +4673,7 @@ mod tests {
             .spawn_collect("/bin/sh", args, None, None, Vec::new(), collect_intent(), 60)
             .expect("spawn_collect");
         assert!(started.elapsed() < Duration::from_secs(15), "returned in {:?}", started.elapsed());
-        assert_eq!(outcome.exit_code, Some(1));
+        assert_eq!(outcome.exit_code, Some(1), "{}", String::from_utf8_lossy(&outcome.output));
         assert!(!outcome.timed_out);
         assert!(String::from_utf8_lossy(&outcome.output)
             .contains(crate::claude_session::FOLDER_TRUST_REFUSAL));
@@ -5267,7 +5268,7 @@ mod tests {
         let outcome = registry
             .spawn_collect("/bin/sh", stubborn_cli(dir.path(), "working\\n"), None, None, Vec::new(), collect_intent(), 1)
             .expect("spawn_collect");
-        assert!(outcome.timed_out);
+        assert!(outcome.timed_out, "{:?} {}", outcome.exit_code, String::from_utf8_lossy(&outcome.output));
         assert!(started.elapsed() < Duration::from_secs(15), "returned in {:?}", started.elapsed());
         let (shell, child) = stubborn_pids(dir.path());
         assert!(gone(shell) && gone(child));

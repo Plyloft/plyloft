@@ -837,3 +837,33 @@ fn a_name_changed_or_removed_stays_so_in_the_offer() {
         assert_eq!(named(view(&self::hub(&dir, None))), now);
     }
 }
+
+/// The window opens projects it hasn't seen while the thread of `work` saves.
+/// Both take the rooms and the teams of last time: in one order only, or
+/// neither ever goes on.
+#[test]
+fn a_project_opens_while_the_teams_are_being_saved() {
+    let dir = TempDir::new().unwrap();
+    let hub = std::sync::Arc::new(hub(&dir, None));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let start = std::sync::Arc::new(std::sync::Barrier::new(2));
+    for saves in [true, false] {
+        let (hub, tx, start) = (hub.clone(), tx.clone(), start.clone());
+        std::thread::spawn(move || {
+            start.wait();
+            for n in 0..20_000 {
+                if saves {
+                    hub.5.save(&hub.0);
+                } else {
+                    let ws = format!("ws-{n}");
+                    hub.apply(&ws, Action::View, None).unwrap();
+                    hub.0.lock().remove(&ws);
+                }
+            }
+            tx.send(()).unwrap();
+        });
+    }
+    for _ in 0..2 {
+        rx.recv_timeout(std::time::Duration::from_secs(40)).expect("the save and the window wait for each other");
+    }
+}

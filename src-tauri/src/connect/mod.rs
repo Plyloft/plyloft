@@ -1384,6 +1384,9 @@ impl Hub {
         let saved = if first { self.1.team(ws) } else { None };
         let work = if first { self.4.work(ws) } else { None };
         let run = if first { self.5.run(ws) } else { None };
+        // Here too, not in the room below: the thread that saves takes the
+        // teams and then the rooms, and the two would wait for each other.
+        let run_unknown = first && self.5.unknown();
         let forget = matches!(action, Action::ForgetWork);
         let dismiss = matches!(action, Action::DismissTrouble);
         let (trouble, run_trouble, bell) = (self.4.trouble(), self.5.trouble(), self.4.bell());
@@ -1400,7 +1403,7 @@ impl Hub {
             }
             match run {
                 Some(run) => room.load_run(run),
-                None => room.run_unknown = self.5.unknown(),
+                None => room.run_unknown = run_unknown,
             }
         }
         room.expire(now());

@@ -53,6 +53,25 @@ export const FIRST_HIGHLIGHTS = "1.167.0";
 /** Newest first. Every release from 1.167.0 on has one. */
 export const RELEASE_HIGHLIGHTS: readonly ReleaseHighlights[] = [
   {
+    version: "1.192.0",
+    date: "2026-12-31",
+    title: "A model for each chat of a team",
+    points: [
+      {
+        text: "In Start a team, Change the team now has one menu for the AI, the model and the effort of each chat. Leave it as you set it, or choose.",
+      },
+      {
+        text: "The menus have the newest models: Claude Opus 5.6, Fable 5.2 and Sonnet 5.6, and the current OpenAI ones.",
+      },
+      {
+        text: "A team's task now reaches Codex in a narrow terminal too, and one that waits too long says why.",
+      },
+      {
+        text: "Connect could freeze Plyloft when you opened a project while it was saving. That is fixed.",
+      },
+    ],
+  },
+  {
     version: "1.191.0",
     date: "2026-12-30",
     title: "A team from one goal, and proposed cards that start in order",
