@@ -177,6 +177,9 @@ export interface RunSlot {
   pty: string | null;
   /** The chat in it, as in `nodes`. */
   chat: string | null;
+  /** The person closed it or went on without it: Resume leaves it out,
+   *  unless it plans the work. Still known after a restart, unlike `why`. */
+  closed?: boolean;
   /** Set by the window: it goes on in a terminal without a tile. */
   hidden?: boolean;
 }

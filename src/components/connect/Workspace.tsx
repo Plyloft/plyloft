@@ -30,7 +30,7 @@ import { reported, unreadReports, useConnectReports } from "../../store/connectR
 import { useTeamRun } from "../../store/teamRunStore";
 import { withHidden } from "../../lib/teamRun";
 import type { RunAction, RunConsent, RunSlot, TeamRun } from "../../lib/connectIpc";
-import { openTasks, runNeeds, runNews, runNewsShort, runReports } from "../../lib/connectRunView";
+import { comesBack, openTasks, runNeeds, runNews, runNewsShort, runReports } from "../../lib/connectRunView";
 import { EndTeamSheet, RunAfterRestart, RunStatus } from "./RunStatus";
 import { RunPage } from "./RunPage";
 import { RunHere, RunSheet } from "./RunSheet";
@@ -965,7 +965,7 @@ export function useConnect(ws: string, tiles: readonly Tile[], showGrid: (expand
     badges,
     selectTile,
     /** Chats that Resume team opens again, while that is offered. */
-    toResume: again && !later && !visible ? again.slots.filter((s) => s.why !== "closed" && s.why !== "skipped").length : 0,
+    toResume: again && !later && !visible ? again.slots.filter(comesBack).length : 0,
     // Chats reopened before Connect is on come back without its tools.
     teamLine: !visible && (state.trouble || state.runTrouble || (again && !later) || (!enabled && !later && keptLine)) ? (<>
       <WorkTrouble state={state} act={act} busy={busy} />

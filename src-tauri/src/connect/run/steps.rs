@@ -478,6 +478,7 @@ impl Room {
                     why: s.why.clone(),
                     pty: s.pty.clone(),
                     chat: s.chat.clone(),
+                    closed: s.closed,
                 })
                 .collect(),
             todo: todo.into_iter().collect(),

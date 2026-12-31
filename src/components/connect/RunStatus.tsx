@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Provider, RunAction, RunPick, RunSlot, RunTrials, TeamRun } from "../../lib/connectIpc";
 import { pickTrouble, whose } from "../../lib/connectModels";
 import { connectRunTools, resumeRun, type RunTools } from "../../lib/connectRunIpc";
-import { lasts, moreFor, moreWords, msLeft, n, PROGRAM, runLine, runState, trialsToAsk, wakesLeft } from "../../lib/connectRunView";
+import { comesBack, lasts, moreFor, moreWords, msLeft, n, PROGRAM, runLine, runState, trialsToAsk, wakesLeft } from "../../lib/connectRunView";
 import { useModelCatalog } from "../../store/modelCatalogStore";
 import { CBtn, CheckLine, Sheet } from "../ux";
 import { ModelPick } from "./ModelPick";
@@ -61,7 +61,7 @@ export function useResume(run: TeamRun, act: Act) {
   const catalog = useModelCatalog();
   const [chosen, setChosen] = useState<Record<string, RunPick>>({});
   const workers = run.slots.filter((s) => s.part === "worker");
-  const lost = run.state !== "paused" ? [] : run.slots.filter((s) => !s.chat && s.why !== "skipped" && s.why !== "closed").flatMap((slot) => {
+  const lost = run.state !== "paused" ? [] : run.slots.filter((s) => !s.chat && comesBack(s)).flatMap((slot) => {
     const who = whose(slot.part, workers.indexOf(slot));
     const words = pickTrouble(catalog, pickOf(slot), who);
     const pick = chosen[slot.slot] ?? pickOf(slot);
@@ -140,7 +140,7 @@ const cut = (goal: string) => {
 /** Above the terminals after a restart. Nothing began by itself. */
 export function RunAfterRestart({ run, tasks, act, onLater }: { run: TeamRun; tasks: number; act: Act; onLater: () => void }) {
   const resume = useResume(run, act);
-  const chats = run.slots.filter((s) => s.why !== "closed" && s.why !== "skipped").length;
+  const chats = run.slots.filter(comesBack).length;
   return (
     <section className="ux-connect-restore" aria-label="Your team from last time" data-run="again">
       <div className="ux-connect-restore-head">

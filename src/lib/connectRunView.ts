@@ -32,6 +32,10 @@ export function lasts(ms: number): string {
   return [h && n(h, "hour"), m && n(m, "minute")].filter(Boolean).join(" ");
 }
 
+/** Resume opens it again when it isn't here, as `resume_run` does: the chat
+ *  that plans also when the person closed it. */
+export const comesBack = (s: Pick<RunSlot, "closed" | "part">) => !s.closed || s.part === "lead";
+
 /** What Resume can still add, and whether that is enough to go on. */
 export function moreFor(run: TeamRun): { wakes: number; hours: number } | null {
   const more = { wakes: Math.min(10, MAX_WAKES - run.limits.wakes), hours: Math.min(2, MAX_HOURS - run.limits.hours) };

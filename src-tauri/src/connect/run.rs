@@ -389,6 +389,8 @@ struct SlotView {
     why: Option<String>,
     pty: Option<String>,
     chat: Option<String>,
+    /// Resume leaves it out, unless it plans the work.
+    closed: bool,
 }
 /// The one step the window may claim now. At most one is listed.
 #[derive(Clone, Debug, PartialEq, Serialize)]

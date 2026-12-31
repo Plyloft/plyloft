@@ -158,6 +158,34 @@ describe("the line's buttons", () => {
     const lead = slots.find((s) => s.part === "lead")!.slot;
     expect(act).toHaveBeenCalledWith({ op: "resumeRun", chosen: { [lead]: { provider: "Claude", model: "claude-opus-5-6" } } });
   });
+  const GONE = { ...FALLBACK_CATALOG, claude: { ...FALLBACK_CATALOG.claude, models: [{ id: "claude-opus-5-6", label: "Opus 5.6" }] } };
+  const closedOne = (part: RunSlot["part"], extra: Partial<RunSlot>) => {
+    const at = paused("quit");
+    let done = false;
+    const slots = at.slots.map((s) => (s.part !== part || done ? { ...s, chat: null } : (done = true, { ...s, chat: null, closed: true, model: "claude-gone-5", ...extra })));
+    return { ...at, slots };
+  };
+  it("asks for the chat that plans also when the person closed it: Resume opens it again", async () => {
+    renderUi(<RunStatus run={closedOne("lead", { why: "closed" })} act={vi.fn(async () => true)} onOpenChats={vi.fn()} onEnd={vi.fn()} />, { fixtures: { connect_run_tools: OK, model_catalog_get: GONE } });
+    expect(await screen.findByText(/^claude-gone-5 isn’t available now\./)).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Resume team" }).disabled).toBe(true);
+  });
+  it("asks nothing after a restart for a chat that stays closed", async () => {
+    renderUi(<RunStatus run={closedOne("worker", { why: null })} act={vi.fn(async () => true)} onOpenChats={vi.fn()} onEnd={vi.fn()} />, { fixtures: { connect_run_tools: OK, model_catalog_get: GONE } });
+    await waitFor(() => expect(useModelCatalogStore.getState().catalog.claude.models).toHaveLength(1));
+    expect(screen.queryByText(/isn’t available now/)).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Resume team" }).disabled).toBe(false);
+  });
+  it("counts the chats that Resume opens again", () => {
+    const count = (r: TeamRun) => {
+      const page = renderUi(<RunAfterRestart run={r} tasks={0} act={vi.fn(async () => true)} onLater={vi.fn()} />, { fixtures: { connect_run_tools: OK } });
+      const words = screen.getByText(/^.*Resume opens its/).textContent;
+      page.unmount();
+      return /opens its (\d+) chats/.exec(words ?? "")?.[1];
+    };
+    expect(count(closedOne("worker", { why: null, model: null }))).toBe("3");
+    expect(count(closedOne("lead", { why: "closed", model: null }))).toBe("4");
+  });
   it("doesn't ask again for what the team already allows", async () => {
     show(paused("quit", { trials: { Claude: { version: "2.1.359", newer: true } } }), { ...OK, Claude: { version: "2.1.360", state: "trial" } });
     await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Resume team" }).disabled).toBe(false));

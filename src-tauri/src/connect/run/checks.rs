@@ -1163,6 +1163,18 @@ fn a_runs_file_from_1_191_0_still_opens() {
 }
 
 #[test]
+fn a_chat_the_person_closed_is_still_said_to_be_after_a_restart() {
+    let dir = TempDir::new().unwrap();
+    let file = FIRST.replace("SAVED", &now().to_string()).replace(r#""part":"worker"}"#, r#""part":"worker","closed":true}"#);
+    write(&dir, &file);
+    let hub = hub(&dir);
+    let seen = serde_json::to_value(view(&hub.apply(WS, Action::View, None).unwrap())).unwrap();
+    let slots = &seen["slots"];
+    assert_eq!((&slots[0]["closed"], &slots[1]["closed"], &slots[1]["why"]), (&json!(false), &json!(true), &Value::Null));
+    hub.shutdown();
+}
+
+#[test]
 fn a_newer_file_is_left_alone_a_broken_one_is_set_aside_and_an_old_one_goes() {
     let dir = TempDir::new().unwrap();
     let newer = r#"{"version":2,"workspaces":{"proj-1":{"something":"else"}}}"#;
