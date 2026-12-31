@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import type { Provider, RunAction, RunTrials, TeamRun } from "../../lib/connectIpc";
+import type { Provider, RunAction, RunPick, RunSlot, RunTrials, TeamRun } from "../../lib/connectIpc";
+import { pickTrouble, whose } from "../../lib/connectModels";
 import { connectRunTools, resumeRun, type RunTools } from "../../lib/connectRunIpc";
-import { lasts, moreFor, moreWords, msLeft, n, PROGRAM, runLine, runState, trialsToAsk, wakesLeft } from "../../lib/connectRunView";
+import { comesBack, lasts, moreFor, moreWords, msLeft, n, PROGRAM, runLine, runState, trialsToAsk, wakesLeft } from "../../lib/connectRunView";
+import { useModelCatalog } from "../../store/modelCatalogStore";
 import { CBtn, CheckLine, Sheet } from "../ux";
+import { ModelPick } from "./ModelPick";
 import { RunCopies } from "./RunCopies";
 
 /** The versions installed now, read again each time `on` turns true. Null:
@@ -45,28 +48,51 @@ export function TrialLines({ ask, given, onChange }: {
 
 type Act = (action: RunAction) => Promise<boolean>;
 
+const pickOf = (s: RunSlot): RunPick => ({ provider: s.provider, ...(s.model ? { model: s.model } : {}), ...(s.effort ? { effort: s.effort } : {}) });
+
 /** Resume, with what it needs first. */
 export function useResume(run: TeamRun, act: Act) {
   const tools = useRunTools(run.state === "paused");
   const [given, setGiven] = useState<RunTrials>({});
   const [busy, setBusy] = useState(false);
   const { ask, no } = trialsToAsk(tools, run.slots.filter((s) => s.why !== "skipped").map((s) => s.provider), run.trials);
+  // The chats Resume opens again, on a model that isn't there any more. The
+  // conversation stays, so the AI does too.
+  const catalog = useModelCatalog();
+  const [chosen, setChosen] = useState<Record<string, RunPick>>({});
+  const workers = run.slots.filter((s) => s.part === "worker");
+  const lost = run.state !== "paused" ? [] : run.slots.filter((s) => !s.chat && comesBack(s)).flatMap((slot) => {
+    const who = whose(slot.part, workers.indexOf(slot));
+    const words = pickTrouble(catalog, pickOf(slot), who);
+    const pick = chosen[slot.slot] ?? pickOf(slot);
+    return words ? [{ slot: slot.slot, who, words, pick, open: !!pickTrouble(catalog, pick, who) }] : [];
+  });
   const more = run.spent ? moreFor(run) : null;
   const stuck = run.spent && !more;
-  const waits = ask.some((a) => !given[a.provider]);
+  const untried = ask.some((a) => !given[a.provider]);
+  const waits = untried || lost.some((l) => l.open);
   const button = stuck ? null : (
-    <CBtn tone="strong" data-run="resume" disabled={busy || waits} title={waits ? "Tick the version first, or end the team." : undefined} onClick={async () => {
+    <CBtn tone="strong" data-run="resume" disabled={busy || waits} title={untried ? "Tick the version first, or end the team." : waits ? "Choose the model first, or end the team." : undefined} onClick={async () => {
       setBusy(true);
       try {
-        await act(resumeRun(more, given));
+        await act(resumeRun(more, given, Object.fromEntries(lost.map((l) => [l.slot, l.pick]))));
       } finally {
         setBusy(false);
       }
     }}>{more ? "Add and resume" : "Resume team"}</CBtn>
   );
-  const extra = (ask.length > 0 || no.length > 0) && (
+  const extra = (ask.length > 0 || no.length > 0 || lost.length > 0) && (
     <div className="ux-connect-run-extra">
       <TrialLines ask={ask} given={given} onChange={setGiven} />
+      {lost.map((l) => (
+        <div key={l.slot} className="ux-connect-run-lost">
+          <p>{l.words}</p>
+          <div className="ux-connect-picks">
+            <ModelPick label={l.who.replace(/^./, (c) => c.toUpperCase())} mark={`resume-${l.slot}`} pick={l.pick} disabled={busy}
+              usable={(p) => p === l.pick.provider} onPick={(pick) => setChosen((c) => ({ ...c, [l.slot]: pick }))} />
+          </div>
+        </div>
+      ))}
       {no.map((p) => <p key={p}>{PROGRAM[p]}{tools?.[p].version ? ` ${tools[p].version}` : ""} can’t join a team now. Its chats stay closed to Connect.</p>)}
     </div>
   );
@@ -114,7 +140,7 @@ const cut = (goal: string) => {
 /** Above the terminals after a restart. Nothing began by itself. */
 export function RunAfterRestart({ run, tasks, act, onLater }: { run: TeamRun; tasks: number; act: Act; onLater: () => void }) {
   const resume = useResume(run, act);
-  const chats = run.slots.filter((s) => s.why !== "closed" && s.why !== "skipped").length;
+  const chats = run.slots.filter(comesBack).length;
   return (
     <section className="ux-connect-restore" aria-label="Your team from last time" data-run="again">
       <div className="ux-connect-restore-head">

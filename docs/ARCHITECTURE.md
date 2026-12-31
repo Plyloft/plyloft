@@ -269,6 +269,17 @@ no other start of a run ever has, for work off the lock to compare. One
 thread (`connect-run`) keeps the clock while a run or a line of cards is on.
 `run/cards.rs` is the line of *Create and start*: the ticked cards of one
 proposal, in order, at most 3 at a time and 12 hours in all.
+The model and the effort of each chat (1.192.0) are in its place in the run
+(`Slot.model`, `Slot.effort`; absent: as the person set it in the CLI).
+`connect_control` checks them at `startRun` with `ModelCatalog::offers` and
+`fit`, and refuses instead of replacing. `resumeRun` can carry `chosen`, by
+place: another model of the same AI for one that isn't there any more, asked
+by the window before Resume. The window passes no flag: at a
+tile's spawn `Hub::with_team_model` (`run/models.rs`) finds the place by the
+terminal's name or by the conversation it opens again, and adds
+`ModelChoice::claude_flags` or `codex_flags`. So *Resume team*, *Reopen all*
+and *Continue on* keep the model while the team is there. A chat asked for
+later copies the last worker of its AI.
 After a reload the window names a chat that goes on without a tile. `bringBack`
 gives its place back with its tasks held; the window then ends the old
 terminal, and only after that opens the same conversation again.
@@ -1378,6 +1389,7 @@ The navigation sidebar and mode-switched center are the current shell. `gridVisi
 │                                                            www.plyloft.com/models.json and when it was asked (at
 │                                                            most daily); a cache only — unreadable reads as
 │                                                            absent, then the bundled src-tauri/catalog/models.json
+│                                                            (that one too when its `updated` is newer, 1.192.0)
 ├── run.json                                         1.173.0 H1  {started_at, last_beat_at?, last_memory?, ended_at?}
 │                                                            (`watchdog.rs`; ms since the epoch, memory as
 │                                                            memory_facts::MemoryFacts): this run, written at start,

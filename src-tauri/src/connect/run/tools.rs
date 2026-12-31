@@ -65,7 +65,7 @@ mod checks {
 
     #[test]
     fn a_chat_a_team_opens_gets_its_part_s_tools_and_nothing_else() {
-        let mut r = team(|c| c["reviewer"] = "Codex".into());
+        let mut r = team(|c| c["reviewer"] = chosen("Codex"));
         for part in [Part::Lead, Part::Worker, Part::Reviewer] {
             claude(&mut r, part);
             let more: &[&str] = if part == Part::Lead { &["mcp__ply_connect__assign", "mcp__ply_connect__tasks"] } else { &[] };

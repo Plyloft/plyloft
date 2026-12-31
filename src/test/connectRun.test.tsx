@@ -13,6 +13,8 @@ import { clock } from "../lib/connectListening";
 import { connectRows } from "../store/connectAttention";
 import { useChecksConsent } from "../store/checksConsentStore";
 import { useCopies } from "../store/copiesStore";
+import { resetModelCatalogForTests, useModelCatalogStore } from "../store/modelCatalogStore";
+import { FALLBACK_CATALOG, type ModelCatalog } from "../lib/modelCatalog";
 import { useUi } from "../store/uiStore";
 import type { CopyView } from "../lib/copies";
 import { act, renderHook } from "@testing-library/react";
@@ -25,6 +27,7 @@ const slot = (id: string, extra: Partial<RunSlot> = {}): RunSlot => ({
   slot: id, provider: "Claude", part: "worker", role: null, byLead: false, copyId: null, place: "copies",
   state: "on", why: null, pty: `pty-${id}`, chat: id, ...extra,
 });
+const claude = { provider: "Claude" as const }, codex = { provider: "Codex" as const };
 const NONE: WakeHeld[] = [];
 const slots = () => [slot("lead", { part: "lead", place: "project" }), slot("a"), slot("b"), slot("r", { part: "reviewer", provider: "Codex" })];
 const after = (extra: Partial<RunAfter> = {}): RunAfter => ({
@@ -49,6 +52,7 @@ const copy = (extra: Partial<CopyView> = {}): CopyView => ({
 
 afterEach(() => {
   forgetRunDrafts();
+  resetModelCatalogForTests();
   useUi.setState({ settingsOverlayOpen: false });
   useChecksConsent.setState({ byWorkspace: {} });
   useCopies.setState({ byWorkspace: {} });
@@ -88,7 +92,7 @@ describe("the state of a team in one line", () => {
     expect(moreFor(paused("time", { spent: true, limits: { ...top, wakes: 40, hours: 11 }, used: { extra: 0, wakes: 1, ms: 11 * 3_600_000 } }))).toEqual({ wakes: 0, hours: 1 });
   });
   it("counts the wakes as they are spent", () => {
-    const c = { workers: { claude: 2, codex: 0 }, reviewer: "Codex" as const, limits: { extra: 2, wakes: 20, hours: 4, rounds: 2 } };
+    const c = { workers: [claude, claude], reviewer: codex, limits: { extra: 2, wakes: 20, hours: 4, rounds: 2 } };
     expect(wakesReach(c)).toEqual({ opens: 4, left: 16, least: 2, most: 6, from: 2, to: 8 });
     expect(wakesReach({ ...c, reviewer: null })).toMatchObject({ opens: 3, least: 1, most: 3 });
   });
@@ -136,6 +140,51 @@ describe("the line's buttons", () => {
     await user.click(screen.getByRole("checkbox", { name: "Also newer versions of Claude Code during this team" }));
     await user.click(screen.getByRole("button", { name: "Resume team" }));
     expect(p.act).toHaveBeenCalledWith({ op: "resumeRun", trials: { Claude: { version: "2.1.360", newer: true } } });
+  });
+  it("says before Resume that a chat's model isn't there any more, and takes another of the same AI", async () => {
+    const at = paused("quit");
+    const slots = at.slots.map((s) => (s.part === "lead" ? { ...s, chat: null, model: "claude-gone-5", effort: "high" } : s));
+    const act = vi.fn(async (_: unknown) => true);
+    const models = { ...FALLBACK_CATALOG, claude: { ...FALLBACK_CATALOG.claude, models: [{ id: "claude-opus-5-6", label: "Opus 5.6" }] }, codex: { ...FALLBACK_CATALOG.codex, models: [{ id: "gpt-6-sol", label: "GPT-6-Sol" }] } };
+    const { user } = renderUi(<RunStatus run={{ ...at, slots }} act={act} onOpenChats={vi.fn()} onEnd={vi.fn()} />, { fixtures: { connect_run_tools: OK, model_catalog_get: models } });
+    expect(await screen.findByText("claude-gone-5 isn’t available now. Choose another model for the chat that plans the work.")).toBeTruthy();
+    const resume = screen.getByRole<HTMLButtonElement>("button", { name: "Resume team" });
+    expect(resume.disabled).toBe(true);
+    await user.click(screen.getByRole("button", { name: /^The chat that plans the work: / }));
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "GPT-6-Sol" }).disabled).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Opus 5.6" }));
+    await user.keyboard("{Escape}");
+    await user.click(resume);
+    const lead = slots.find((s) => s.part === "lead")!.slot;
+    expect(act).toHaveBeenCalledWith({ op: "resumeRun", chosen: { [lead]: { provider: "Claude", model: "claude-opus-5-6" } } });
+  });
+  const GONE = { ...FALLBACK_CATALOG, claude: { ...FALLBACK_CATALOG.claude, models: [{ id: "claude-opus-5-6", label: "Opus 5.6" }] } };
+  const closedOne = (part: RunSlot["part"], extra: Partial<RunSlot>) => {
+    const at = paused("quit");
+    let done = false;
+    const slots = at.slots.map((s) => (s.part !== part || done ? { ...s, chat: null } : (done = true, { ...s, chat: null, closed: true, model: "claude-gone-5", ...extra })));
+    return { ...at, slots };
+  };
+  it("asks for the chat that plans also when the person closed it: Resume opens it again", async () => {
+    renderUi(<RunStatus run={closedOne("lead", { why: "closed" })} act={vi.fn(async () => true)} onOpenChats={vi.fn()} onEnd={vi.fn()} />, { fixtures: { connect_run_tools: OK, model_catalog_get: GONE } });
+    expect(await screen.findByText(/^claude-gone-5 isn’t available now\./)).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Resume team" }).disabled).toBe(true);
+  });
+  it("asks nothing after a restart for a chat that stays closed", async () => {
+    renderUi(<RunStatus run={closedOne("worker", { why: null })} act={vi.fn(async () => true)} onOpenChats={vi.fn()} onEnd={vi.fn()} />, { fixtures: { connect_run_tools: OK, model_catalog_get: GONE } });
+    await waitFor(() => expect(useModelCatalogStore.getState().catalog.claude.models).toHaveLength(1));
+    expect(screen.queryByText(/isn’t available now/)).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Resume team" }).disabled).toBe(false);
+  });
+  it("counts the chats that Resume opens again", () => {
+    const count = (r: TeamRun) => {
+      const page = renderUi(<RunAfterRestart run={r} tasks={0} act={vi.fn(async () => true)} onLater={vi.fn()} />, { fixtures: { connect_run_tools: OK } });
+      const words = screen.getByText(/^.*Resume opens its/).textContent;
+      page.unmount();
+      return /opens its (\d+) chats/.exec(words ?? "")?.[1];
+    };
+    expect(count(closedOne("worker", { why: null, model: null }))).toBe("3");
+    expect(count(closedOne("lead", { why: "closed", model: null }))).toBe("4");
   });
   it("doesn't ask again for what the team already allows", async () => {
     show(paused("quit", { trials: { Claude: { version: "2.1.359", newer: true } } }), { ...OK, Claude: { version: "2.1.360", state: "trial" } });
@@ -460,22 +509,22 @@ describe("the Team tab of a run", () => {
 });
 
 describe("a size, in place of four numbers", () => {
-  const base = { workers: { claude: 2, codex: 0 }, reviewer: "Codex" as const, limits: SIZES.normal.limits };
+  const base = { workers: [claude, claude], reviewer: codex, limits: SIZES.normal.limits };
   it("says about how many tasks and at most how long", () => {
     const words = (["small", "normal", "large"] as const).map((k) => reachWords(withSize(base, k)));
     expect(words).toEqual(["About 1 to 3 tasks. Stops after 2 hours.", "About 2 to 8 tasks. Stops after 4 hours.", "About 5 to 17 tasks. Stops after 8 hours."]);
   });
   it("keeps the AIs that were chosen, and knows when a number was changed by hand", () => {
-    expect(withSize({ ...base, workers: { claude: 0, codex: 2 } }, "large").workers).toEqual({ claude: 0, codex: 3 });
-    expect(withSize({ ...base, workers: { claude: 1, codex: 1 } }, "large").workers).toEqual({ claude: 2, codex: 1 });
+    expect(withSize({ ...base, workers: [codex, codex] }, "large").workers).toEqual([codex, codex, codex]);
+    expect(withSize({ ...base, workers: [claude, codex] }, "large").workers).toEqual([claude, codex, claude]);
     expect(sizeOf(base)).toBe("normal");
     expect(sizeOf({ limits: { ...base.limits, hours: 8 } })).toBeNull();
   });
   it("names only what is the case in the consent", () => {
-    const c = { lead: "Claude" as const, workers: { claude: 2, codex: 0 }, reviewer: "Codex" as const, checks: true, place: "copies" as const };
+    const c = { lead: claude, workers: [claude, claude], reviewer: codex, checks: true, place: "copies" as const };
     expect(agreeWords(c)).toBe("Uses your plan. Each chat commits its work in its own copy. After each task the project’s checks run on this computer, on code the chats wrote, without asking you again. OpenAI receives the changes to review. Claude and Codex still ask you for permissions. Claude reads the team’s messages, reports and gives tasks with Plyloft’s tools without asking, in the chats this team opens. Nothing is merged or published.");
-    expect(agreeWords({ ...c, reviewer: "Claude", checks: false, place: "project" })).toBe("Uses your plan. Claude and Codex still ask you for permissions. Claude reads the team’s messages, reports and gives tasks with Plyloft’s tools without asking, in the chats this team opens. Nothing is merged or published.");
-    expect(agreeWords({ lead: "Codex", workers: { claude: 0, codex: 2 }, reviewer: "Codex", checks: false, place: "project" })).toBe("Uses your plan. Claude and Codex still ask you for permissions. Nothing is merged or published.");
+    expect(agreeWords({ ...c, reviewer: claude, checks: false, place: "project" })).toBe("Uses your plan. Claude and Codex still ask you for permissions. Claude reads the team’s messages, reports and gives tasks with Plyloft’s tools without asking, in the chats this team opens. Nothing is merged or published.");
+    expect(agreeWords({ lead: codex, workers: [codex, codex], reviewer: codex, checks: false, place: "project" })).toBe("Uses your plan. Claude and Codex still ask you for permissions. Nothing is merged or published.");
   });
   it("waits for you when every chat that could go on asks something", () => {
     const team = (lead: Partial<RunSlot> = {}) => [slot("lead", { part: "lead", ...lead }), slot("a"), slot("r", { part: "reviewer" })];
@@ -577,7 +626,7 @@ describe("the sheet", () => {
     await r.user.keyboard("  Add a search box  ");
     await r.user.click(start());
     expect(r.onStart).toHaveBeenCalledWith({
-      goal: "Add a search box", lead: "Claude", workers: { claude: 2, codex: 0 }, reviewer: "Codex", place: "copies",
+      goal: "Add a search box", lead: claude, workers: [claude, claude], reviewer: codex, place: "copies",
       limits: { extra: 2, wakes: 20, hours: 4, rounds: 2 }, checks: true,
     });
     expect(r.onClose).toHaveBeenCalled();
@@ -592,9 +641,190 @@ describe("the sheet", () => {
     expect(screen.queryByText(/A turn is one time/)).toBeNull();
     await r.user.click(help);
     expect(screen.getByText(/A turn is one time/)).toBeTruthy();
-    await r.user.click(document.querySelector('[data-run="reviewer"] [data-value="None"]')!);
+    await r.user.click(screen.getByRole("button", { name: "Remove the reviewer" }));
     await r.user.click(start());
-    expect(r.onStart).toHaveBeenCalledWith(expect.objectContaining({ workers: { claude: 3, codex: 0 }, reviewer: null, limits: SIZES.large.limits }));
+    expect(r.onStart).toHaveBeenCalledWith(expect.objectContaining({ workers: [claude, claude, claude], reviewer: null, limits: SIZES.large.limits }));
+  });
+  const CATALOG: ModelCatalog = {
+    ...FALLBACK_CATALOG,
+    claude: { ...FALLBACK_CATALOG.claude, models: [{ id: "claude-opus-5-5", label: "Opus 5.5" }, { id: "claude-opus-5", label: "Opus 5" }, { id: "claude-haiku-5-5", label: "Haiku 5.5", efforts: ["low"] }] },
+    codex: { ...FALLBACK_CATALOG.codex, models: [{ id: "gpt-6-astra", label: "GPT-6-Astra", efforts: ["low", "ultra"] }] },
+    claudeEffort: true,
+  };
+  const menuOf = async (r: ReturnType<typeof show>, name: RegExp) => {
+    await r.user.click(await screen.findByRole("button", { name }));
+    return within(screen.getByRole("dialog", { name: /AI, model and effort/ }));
+  };
+  const change = async (catalog: unknown = CATALOG) => {
+    const r = show({ model_catalog_get: catalog });
+    await typing();
+    await r.user.keyboard("Go");
+    await r.user.click(screen.getByRole("button", { name: "Change the team" }));
+    return r;
+  };
+  it("gives each chat its AI, model and effort in one menu, from the cards’ catalog", async () => {
+    const r = await change();
+    let menu = await menuOf(r, /^Plans the work: Claude, as you set it/);
+    // The newest of each family, and no effort where no model was chosen.
+    expect(menu.queryByRole("button", { name: "Opus 5" })).toBeNull();
+    expect(menu.queryByRole("combobox")).toBeNull();
+    await r.user.click(await menu.findByRole("button", { name: "Opus 5.5" }));
+    await r.user.selectOptions(menu.getByRole("combobox"), "xhigh");
+    // One that takes other levels never keeps a level it doesn’t take.
+    await r.user.click(menu.getByRole("button", { name: "Haiku 5.5" }));
+    expect(Array.from(menu.getByRole<HTMLSelectElement>("combobox").options, (o) => o.value)).toEqual(["", "low"]);
+    await r.user.click(menu.getByRole("button", { name: "Opus 5.5" }));
+    await r.user.selectOptions(menu.getByRole("combobox"), "high");
+    await r.user.keyboard("{Escape}");
+    expect(r.onClose).not.toHaveBeenCalled();
+    menu = await menuOf(r, /^Chat 2 that does the work: /);
+    await r.user.click(await menu.findByRole("button", { name: "GPT-6-Astra" }));
+    await r.user.keyboard("{Escape}");
+    expect(screen.getByText(/^Claude \(Opus 5\.5, high effort\) plans the work, 1 Claude chat and 1 Codex chat \(GPT-6-Astra\) do it and Codex reviews it\./)).toBeTruthy();
+    await r.user.click(start());
+    expect(r.onStart).toHaveBeenCalledWith(expect.objectContaining({
+      lead: { provider: "Claude", model: "claude-opus-5-5", effort: "high" }, workers: [claude, { provider: "Codex", model: "gpt-6-astra" }], reviewer: codex,
+    }));
+  });
+  it("leaves the page also where focus answers with a promise", () => {
+    const was = HTMLElement.prototype.focus;
+    HTMLElement.prototype.focus = function (o) { was.call(this, o); return Promise.resolve() as never; };
+    try {
+      const r = renderUi(<RunHere ws="w" onStart={async () => null} />, { fixtures: { connect_run_tools: OK, copy_start_point: { target: "main", fromGitHub: true }, checks_consent_view: consentView(), areas_view: null } });
+      expect(document.activeElement?.tagName).toBe("TEXTAREA");
+      expect(() => r.unmount()).not.toThrow();
+    } finally {
+      HTMLElement.prototype.focus = was;
+    }
+  });
+  it("closes the menu also where scrolling answers with a promise, as in Edge 159", async () => {
+    const was = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = (() => Promise.resolve()) as unknown as typeof was;
+    try {
+      const r = await change();
+      const menu = await menuOf(r, /^Plans the work: /);
+      await r.user.click(await menu.findByRole("button", { name: "Opus 5.5" }));
+      await r.user.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog", { name: /AI, model and effort/ })).toBeNull();
+      expect(screen.getByRole("button", { name: /^Plans the work: Claude Opus 5\.5/ })).toBeTruthy();
+    } finally {
+      Element.prototype.scrollIntoView = was;
+    }
+  });
+  it("copies one choice to every chat that does the work, and to one that is added", async () => {
+    const r = await change();
+    const menu = await menuOf(r, /^Chat 1 that does the work: /);
+    expect(menu.queryByRole("button", { name: /Use it for every/ })).toBeNull();
+    await r.user.click(await menu.findByRole("button", { name: "Haiku 5.5" }));
+    await r.user.click(menu.getByRole("button", { name: "Use it for every chat that does the work" }));
+    expect(screen.queryByRole("dialog", { name: /AI, model and effort/ })).toBeNull();
+    await r.user.click(screen.getByRole("button", { name: "Add a chat" }));
+    await r.user.click(start());
+    const haiku = { provider: "Claude", model: "claude-haiku-5-5" };
+    expect(r.onStart).toHaveBeenCalledWith(expect.objectContaining({ workers: [haiku, haiku, haiku], lead: claude, reviewer: codex }));
+  });
+  it("says before Start that a model isn’t there any more, with the menu to change it", async () => {
+    let catalog = CATALOG;
+    const r = await change(() => catalog);
+    let menu = await menuOf(r, /^Plans the work: /);
+    await r.user.click(await menu.findByRole("button", { name: "Opus 5.5" }));
+    await r.user.keyboard("{Escape}");
+    expect(question()).toBeNull();
+    catalog = { ...CATALOG, claude: { ...CATALOG.claude, models: CATALOG.claude.models.slice(2) } };
+    await act(() => useModelCatalogStore.getState().refresh());
+    expect(question()).toBe("model");
+    expect(start().disabled).toBe(true);
+    const asked = within(document.querySelector<HTMLElement>("[data-run-question]")!);
+    expect(asked.getByText("claude-opus-5-5 isn’t available now. Choose another model for the chat that plans the work.")).toBeTruthy();
+    await r.user.click(asked.getByRole("button", { name: /^Plans the work: / }));
+    menu = within(screen.getByRole("dialog", { name: /AI, model and effort/ }));
+    await r.user.click(menu.getByRole("button", { name: "Haiku 5.5" }));
+    // The menu stays for the effort, with the reason it is there.
+    await r.user.selectOptions(menu.getByRole("combobox"), "low");
+    expect(question()).toBe("model");
+    expect(asked.getByText(/^claude-opus-5-5 isn’t available now/)).toBeTruthy();
+    await r.user.keyboard("{Escape}");
+    expect(question()).toBeNull();
+    expect(start().disabled).toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe(start()));
+    await r.user.click(start());
+    expect(r.onStart).toHaveBeenCalledWith(expect.objectContaining({ lead: { provider: "Claude", model: "claude-haiku-5-5", effort: "low" } }));
+  });
+  it("asks about two chats one after the other, never both in the same menu", async () => {
+    let catalog = CATALOG;
+    const r = await change(() => catalog);
+    const first = await menuOf(r, /^Chat 1 that does the work: /);
+    await r.user.click(await first.findByRole("button", { name: "Opus 5.5" }));
+    await r.user.click(first.getByRole("button", { name: /^Use it for every/ }));
+    catalog = { ...CATALOG, claude: { ...CATALOG.claude, models: CATALOG.claude.models.slice(2) } };
+    await act(() => useModelCatalogStore.getState().refresh());
+    const asked = within(document.querySelector<HTMLElement>("[data-run-question]")!);
+    await r.user.click(asked.getByRole("button", { name: /^Chat 1 that does the work: / }));
+    await r.user.click(within(screen.getByRole("dialog", { name: /^Chat 1/ })).getByRole("button", { name: "Haiku 5.5" }));
+    expect(screen.getByRole("dialog", { name: /^Chat 1/ })).toBeTruthy();
+    await r.user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: /AI, model/ })).toBeNull();
+    expect(asked.getByText(/Choose another model for chat 2\.$/)).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(asked.getByRole("button", { name: /^Chat 2/ })));
+  });
+  it("keeps one chosen before while a newer one is offered in its place", async () => {
+    let catalog = CATALOG;
+    const r = await change(() => catalog);
+    const menu = await menuOf(r, /^Plans the work: /);
+    await r.user.click(await menu.findByRole("button", { name: "Opus 5.5" }));
+    await r.user.keyboard("{Escape}");
+    catalog = { ...CATALOG, claude: { ...CATALOG.claude, models: [{ id: "claude-opus-5-6", label: "Opus 5.6" }, ...CATALOG.claude.models.map((m) => ({ ...m, hidden: m.id.includes("opus") }))] } };
+    await act(() => useModelCatalogStore.getState().refresh());
+    expect(question()).toBeNull();
+    const now = await menuOf(r, /^Plans the work: Claude Opus 5\.5/);
+    expect(now.getByRole("button", { name: "Opus 5.6" })).toBeTruthy();
+    expect(now.queryByRole("button", { name: "Opus 5.5" })).toBeNull();
+    await r.user.keyboard("{Escape}");
+    await r.user.click(start());
+    expect(r.onStart).toHaveBeenCalledWith(expect.objectContaining({ lead: { provider: "Claude", model: "claude-opus-5-5" } }));
+  });
+  it("asks for another one once Codex itself doesn't list it any more", async () => {
+    let catalog: ModelCatalog = CATALOG;
+    const r = await change(() => catalog);
+    const menu = await menuOf(r, /^Plans the work: /);
+    await r.user.click(await menu.findByRole("button", { name: "GPT-6-Astra" }));
+    await r.user.keyboard("{Escape}");
+    const now = async (unlisted: boolean) => {
+      const old = { ...CATALOG.codex.models[0], hidden: true, ...(unlisted ? { unlisted } : {}) };
+      catalog = { ...CATALOG, codexFromCli: true, codex: { ...CATALOG.codex, models: [{ id: "gpt-6.3-astra", label: "GPT-6.3-Astra" }, old] } };
+      await act(() => useModelCatalogStore.getState().refresh());
+    };
+    await now(false);
+    expect(question()).toBeNull();
+    await now(true);
+    expect(question()).toBe("model");
+    expect(screen.getByText("GPT-6-Astra isn’t available now. Choose another model for the chat that plans the work.")).toBeTruthy();
+  });
+  it("gives back what a smaller size took away, and not what the person removed", async () => {
+    const r = await change();
+    const menu = await menuOf(r, /^Chat 2 that does the work: /);
+    await r.user.click(await menu.findByRole("button", { name: "Haiku 5.5" }));
+    await r.user.keyboard("{Escape}");
+    const size = (name: string) => r.user.click(screen.getByRole("button", { name }));
+    const chat = (at: number) => screen.queryByRole("button", { name: new RegExp(`^Chat ${at} that does the work: `) })?.getAttribute("aria-label");
+    await size("Small");
+    expect(chat(2)).toBeUndefined();
+    await size("Large");
+    expect([chat(1), chat(2), chat(3)].map((l) => l?.split(": ")[1])).toEqual(["Claude, as you set it", "Claude Haiku 5.5", "Claude, as you set it"]);
+    await r.user.click(screen.getByRole("button", { name: "Remove chat 2" }));
+    await size("Small");
+    await size("Normal");
+    expect(chat(2)).toMatch(/as you set it/);
+  });
+  it("goes on from the next thing when what was pressed is gone", async () => {
+    const r = await change();
+    const on = (name: RegExp) => waitFor(() => expect(document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent).toMatch(name));
+    await r.user.click(screen.getByRole("button", { name: "Remove chat 2" }));
+    await on(/^Chat 1 that does the work/);
+    await r.user.click(screen.getByRole("button", { name: "Remove the reviewer" }));
+    await on(/^Add a reviewer$/);
+    await r.user.click(screen.getByRole("button", { name: "Add a reviewer" }));
+    await on(/^Reviews it: /);
   });
   it("keeps what was written when it is closed or refused", async () => {
     const r = show({}, vi.fn(async () => "Connect changed."));
@@ -627,7 +857,7 @@ describe("the sheet", () => {
     await r.user.keyboard("Go");
     await screen.findByText(/Codex plans the work/);
     await r.user.click(start());
-    expect(r.onStart).toHaveBeenCalledWith(expect.objectContaining({ lead: "Codex", reviewer: "Codex", workers: { claude: 0, codex: 2 } }));
+    expect(r.onStart).toHaveBeenCalledWith(expect.objectContaining({ lead: codex, reviewer: codex, workers: [codex, codex] }));
   });
   it("offers a way on where no copy can be made, and says what a shared folder means", async () => {
     const r = show({ copy_start_point: { target: "", fromGitHub: false } });
@@ -714,7 +944,7 @@ describe("the same form as the first page of Connect", () => {
     await screen.findByText(/the project’s checks run on this computer.*OpenAI receives.*Nothing is merged/);
     for (let i = 0; i < 12 && document.activeElement?.textContent !== "Start team"; i++) await again.user.tab();
     await again.user.keyboard("{Enter}");
-    expect(again.onStart).toHaveBeenCalledWith(expect.objectContaining({ goal: "Tidy up", reviewer: "Codex", checks: true }));
+    expect(again.onStart).toHaveBeenCalledWith(expect.objectContaining({ goal: "Tidy up", reviewer: codex, checks: true }));
   });
   it("stays with the reason when the team can’t start", async () => {
     const r = show(vi.fn(async () => "Connect changed."));

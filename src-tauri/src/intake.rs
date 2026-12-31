@@ -834,14 +834,7 @@ pub fn codex_intake_args(
         args.push("-c".into());
         args.push("windows.sandbox=unelevated".into());
     }
-    if let Some(m) = model.model.as_deref() {
-        args.push("-m".into());
-        args.push(m.to_string());
-    }
-    if let Some(effort) = model.reasoning.as_deref() {
-        args.push("-c".into());
-        args.push(format!("model_reasoning_effort={effort}"));
-    }
+    args.extend(model.codex_flags());
     args.push(prompt.to_string());
     args
 }

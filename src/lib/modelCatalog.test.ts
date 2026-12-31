@@ -35,11 +35,11 @@ const families = JSON.parse(readFileSync(new URL("./modelFamilies.fixtures.json"
 for (const c of families.cases) assert.deepEqual(latestPerFamily(c.ids), c.latest, c.ids.join(", "));
 assert.deepEqual(
   modelSuggestions(catalog, "claude").map((o) => o.value),
-  ["claude-opus-5-5", "claude-fable-5-1", "claude-sonnet-5-5", "claude-haiku-5-5"],
+  ["claude-opus-5-6", "claude-fable-5-2", "claude-sonnet-5-6", "claude-haiku-5-5"],
 );
 assert.deepEqual(
   modelSuggestions(catalog, "codex").map((o) => o.value),
-  ["gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna", "gpt-5.6-terra"],
+  ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"],
 );
 // Hidden models (Codex's, the app's older ones) are never offered, but their levels count.
 const withHidden: ModelCatalog = {
@@ -51,7 +51,7 @@ assert.equal(effortFit(withHidden, "codex", "gpt-reserve", "low"), "unsupported"
 
 // Suggestions: the id, with the label under it when it says more.
 const claude = modelSuggestions(catalog, "claude");
-assert.deepEqual(claude[0], { value: "claude-opus-5-5", hint: "Opus 5.5" });
+assert.deepEqual(claude[0], { value: "claude-opus-5-6", hint: "Opus 5.6" });
 assert.deepEqual(modelSuggestions({ ...catalog, codex: { efforts: [], models: [{ id: "x", label: "X" }] } }, "codex"), [
   { value: "x" },
 ]);

@@ -167,6 +167,9 @@ export interface RunSlot {
   role: string | null;
   byLead: boolean;
   copyId: string | null;
+  /** What the person chose. Null or absent: as they set it in that AI. */
+  model?: string | null;
+  effort?: string | null;
   place: RunPlace;
   state: SlotState;
   why: SlotWhy | null;
@@ -174,6 +177,9 @@ export interface RunSlot {
   pty: string | null;
   /** The chat in it, as in `nodes`. */
   chat: string | null;
+  /** The person closed it or went on without it: Resume leaves it out,
+   *  unless it plans the work. Still known after a restart, unlike `why`. */
+  closed?: boolean;
   /** Set by the window: it goes on in a terminal without a tile. */
   hidden?: boolean;
 }
@@ -246,12 +252,15 @@ export interface TeamRun {
   still?: RunStill[];
 }
 export interface RunStill { slot: string; what: "open" | "background" | "plan" | "start" | "check" | "line" | "copy" | "rest" }
+/** One chat as the person chose it. No model: as they set it in that AI,
+ *  and nothing is passed to it. */
+export interface RunPick { provider: Provider; model?: string; effort?: string }
 /** What the person's sheet says, whole. */
 export interface RunConsent {
   goal: string;
-  lead: Provider;
-  workers: { claude: number; codex: number };
-  reviewer: Provider | null;
+  lead: RunPick;
+  workers: RunPick[];
+  reviewer: RunPick | null;
   place: RunPlace;
   limits: RunLimits;
   checks: boolean;
@@ -383,7 +392,7 @@ export type RunAction =
   | { op: "pauseRun" | "endRun" | "endCards" }
   /** `more` is added. The sum stays within 40 wakes and 12 hours. */
   /** `trials`: ticked with this press, in place of the ones of that program. */
-  | { op: "resumeRun"; more?: { wakes: number; hours: number } | null; trials?: RunTrials }
+  | { op: "resumeRun"; more?: { wakes: number; hours: number } | null; trials?: RunTrials; /** By place: another model for one that isn't there any more. */ chosen?: Record<string, RunPick> }
   | { op: "startCards"; consent: { proposal: string; ids: string[]; atOnce: number; afterMerge: boolean; hours: number } }
   /** `starting` is refused when it was already taken. */
   | { op: "cardStep"; id: string; step: CardStep }

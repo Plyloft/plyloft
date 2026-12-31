@@ -58,7 +58,7 @@ fn same(a: &Value, b: &Value) -> bool {
 }
 
 impl Slot {
-    fn sane(&self) -> bool {
+    pub(super) fn sane(&self) -> bool {
         let id = |s: &String| Uuid::parse_str(s).is_ok();
         let line = |s: &String, max| clean(s, max).is_ok_and(|c| c == *s) && !s.chars().any(char::is_control);
         id(&self.slot)
@@ -66,6 +66,7 @@ impl Slot {
             && self.role.as_ref().is_none_or(|r| line(r, 180))
             && self.copy_id.as_ref().is_none_or(|c| line(c, 128))
             && self.conversation.as_ref().is_none_or(id)
+            && [&self.model, &self.effort].into_iter().flatten().all(|v| models::fits_a_flag(v))
     }
 }
 impl Run {

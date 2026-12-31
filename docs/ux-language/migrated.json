@@ -12,6 +12,7 @@
     "src/components/connect/Workspace.tsx",
     "src/components/connect/Restore.tsx",
     "src/components/connect/GrowingText.tsx",
+    "src/components/connect/ModelPick.tsx",
     "src/components/connect/Proposal.tsx",
     "src/components/connect/StartTeam.tsx",
     "src/components/connect/Team.tsx",

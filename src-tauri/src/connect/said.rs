@@ -57,7 +57,7 @@ fn ways(text: &str) -> Vec<(&'static str, Result<String>)> {
     (r.items[0].status, r.items[0].held, r.items[0].reportable) = ("approved", false, true);
     all.push(("report on a request", r.report("d", &key, "resumed".into(), text.into()).map(|_| r.items.last().unwrap().progress[0].text.clone())));
     let mut r = Room::default();
-    let consent = serde_json::json!({"goal": text, "lead": "Claude", "workers": {"claude": 1, "codex": 0}, "reviewer": null,
+    let consent = serde_json::json!({"goal": text, "lead": {"provider": "Claude"}, "workers": [{"provider": "Claude"}], "reviewer": null,
         "place": "copies", "limits": {"extra": 0, "wakes": 20, "hours": 4, "rounds": 2}, "checks": true});
     let start = Action::StartRun { consent: serde_json::from_value(consent).unwrap() };
     all.push(("goal", r.control(start).map(|()| r.run.as_ref().unwrap().goal.clone())));

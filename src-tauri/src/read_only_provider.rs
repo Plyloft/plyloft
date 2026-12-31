@@ -179,14 +179,7 @@ pub(crate) fn read_only_argv_for(
                 "exec".into(),
                 "--ephemeral".into(),
             ];
-            if let Some(name) = model.model.as_deref() {
-                args.push("-m".into());
-                args.push(name.to_string());
-            }
-            if let Some(effort) = model.reasoning.as_deref() {
-                args.push("-c".into());
-                args.push(format!("model_reasoning_effort={effort}"));
-            }
+            args.extend(model.codex_flags());
             if windows {
                 args.push("-c".into());
                 args.push(CODEX_WINDOWS_SANDBOX.into());

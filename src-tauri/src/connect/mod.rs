@@ -455,6 +455,9 @@ pub(crate) enum Action {
         more: Option<run::More>,
         #[serde(default)]
         trials: HashMap<String, run::Trial>,
+        /// By place: another model for a chat whose own isn't there any more.
+        #[serde(default)]
+        chosen: HashMap<String, run::Chosen>,
     },
     EndRun,
     StartCards {
@@ -1033,7 +1036,7 @@ impl Room {
             Action::ChecksOk { task, ok } => self.set_checks_ok(&task, ok)?,
             Action::BringBack { slot } => self.bring_back(&slot)?,
             Action::PauseRun => self.pause_run("person"),
-            Action::ResumeRun { more, trials } => self.resume_run(more, trials)?,
+            Action::ResumeRun { more, trials, chosen } => self.resume_run(more, trials, chosen)?,
             Action::EndRun => self.end_run(),
             Action::StartCards { consent } => self.start_cards(consent)?,
             Action::CardStep { id, step } => self.step_card(&id, step)?,
@@ -1661,6 +1664,11 @@ pub(crate) fn connect_control(
 ) -> Result<Option<Room>> {
     if matches!(&action, Action::Link { requirements, .. } if !requirements.is_empty()) {
         evidence::APP.get_or_init(|| app);
+    }
+    match &action {
+        Action::StartRun { consent } => consent.available(&crate::model_catalog::current())?,
+        Action::ResumeRun { chosen, .. } => run::models::all_available(chosen, &crate::model_catalog::current())?,
+        _ => {}
     }
     registry.connect.command(&workspace_id, action, version)
 }

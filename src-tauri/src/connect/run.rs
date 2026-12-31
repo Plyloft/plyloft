@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 pub(super) mod after;
 pub(super) mod cards;
 pub(crate) mod commands;
+pub(super) mod models;
 pub(super) mod steps;
 pub(crate) mod still;
 pub(super) mod store;
@@ -112,6 +113,12 @@ pub(super) struct Slot {
     pub(super) copy_id: Option<String>,
     #[serde(default)]
     pub(super) conversation: Option<String>,
+    /// The person's choice. None: as they set it in Claude or Codex, and
+    /// nothing is passed. Absent in a file written before 1.192.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) effort: Option<String>,
     /// Where its folder was before its first task: the check scripts there
     /// are the project's own.
     #[serde(default)]
@@ -209,11 +216,16 @@ pub(super) struct After {
     pub(super) told: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+/// One chat as the person chose it.
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Workers {
-    pub(super) claude: u8,
-    pub(super) codex: u8,
+pub(crate) struct Chosen {
+    /// `Claude` or `Codex`, as in `nodes`.
+    pub(super) provider: String,
+    #[serde(default)]
+    pub(super) model: Option<String>,
+    #[serde(default)]
+    pub(super) effort: Option<String>,
 }
 
 /// What the person's sheet says, whole.
@@ -221,10 +233,9 @@ pub(crate) struct Workers {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Consent {
     pub(super) goal: String,
-    /// `Claude` or `Codex`, as in `nodes`.
-    pub(super) lead: String,
-    pub(super) workers: Workers,
-    pub(super) reviewer: Option<String>,
+    pub(super) lead: Chosen,
+    pub(super) workers: Vec<Chosen>,
+    pub(super) reviewer: Option<Chosen>,
     pub(super) place: Place,
     pub(super) limits: Limits,
     /// Run the project's allowed checks.
@@ -371,11 +382,15 @@ struct SlotView {
     role: Option<String>,
     by_lead: bool,
     copy_id: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
     place: Place,
     state: SlotState,
     why: Option<String>,
     pty: Option<String>,
     chat: Option<String>,
+    /// Resume leaves it out, unless it plans the work.
+    closed: bool,
 }
 /// The one step the window may claim now. At most one is listed.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -427,6 +442,8 @@ impl Slot {
             by_lead: false,
             copy_id: None,
             conversation: None,
+            model: None,
+            effort: None,
             base: None,
             told: false,
             closed: false,
@@ -550,25 +567,25 @@ impl Room {
             return Err("Connect is paused. Resume its links first.".into());
         }
         let goal = called("goal", &consent.goal, 4000)?;
-        let lead = provider(&consent.lead)?;
-        let reviewer = consent.reviewer.as_deref().map(provider).transpose()?;
-        let Workers { claude, codex } = consent.workers;
         let l = consent.limits;
-        let workers = claude.saturating_add(codex);
-        if workers == 0 || workers > MAX_WORKERS {
+        let workers = consent.workers.len();
+        if workers == 0 || workers > usize::from(MAX_WORKERS) {
             return Err(format!("Choose 1 to {MAX_WORKERS} chats that do the work."));
         }
         if l.extra > MAX_EXTRA || l.wakes > MAX_WAKES || l.hours == 0 || l.hours > MAX_HOURS || l.rounds == 0 || l.rounds > MAX_ROUNDS {
             return Err(format!("Choose up to {MAX_EXTRA} more chats, {MAX_WAKES} wakes, {MAX_HOURS} hours and {MAX_ROUNDS} fix rounds."));
         }
-        if l.wakes <= 1 + workers + u8::from(reviewer.is_some()) {
+        if usize::from(l.wakes) <= 1 + workers + usize::from(consent.reviewer.is_some()) {
             return Err("Choose more wakes: the first message of each chat takes one.".into());
         }
         may_all_try(&consent.trials)?;
-        let mut slots = vec![Slot::new(lead, Part::Lead)];
-        slots.extend((0..claude).map(|_| Slot::new("Claude", Part::Worker)));
-        slots.extend((0..codex).map(|_| Slot::new("Codex", Part::Worker)));
-        slots.extend(reviewer.map(|p| Slot::new(p, Part::Reviewer)));
+        let mut slots = vec![consent.lead.slot(Part::Lead)?];
+        for one in &consent.workers {
+            slots.push(one.slot(Part::Worker)?);
+        }
+        if let Some(one) = &consent.reviewer {
+            slots.push(one.slot(Part::Reviewer)?);
+        }
         let mut run = Run {
             id: id(),
             goal,
@@ -608,12 +625,13 @@ impl Room {
     }
 
     /// `trials`: ticked with this press, for a version that wasn't there before.
-    pub(super) fn resume_run(&mut self, more: Option<More>, trials: HashMap<String, Trial>) -> Result<()> {
+    pub(super) fn resume_run(&mut self, more: Option<More>, trials: HashMap<String, Trial>, chosen: HashMap<String, Chosen>) -> Result<()> {
         may_all_try(&trials)?;
         let run = self.run.as_mut().ok_or("This team is no longer here.")?;
         if run.on {
             return Err("This team is already on.".into());
         }
+        run.may_choose(&chosen)?;
         let mut limits = run.limits;
         if let Some(more) = more {
             limits.wakes = limits.wakes.saturating_add(more.wakes);
@@ -628,6 +646,7 @@ impl Room {
             return Err("Nothing is left to use. Add wakes or hours.".into());
         }
         run.trials.extend(trials);
+        run.choose(chosen);
         for a in run.after.iter_mut().filter(|a| a.stage != Stage::Done) {
             a.resumed = true;
         }

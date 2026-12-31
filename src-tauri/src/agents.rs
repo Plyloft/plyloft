@@ -1006,14 +1006,7 @@ fn build_codex_argv(
             args.push("--sandbox".into());
             args.push("workspace-write".into());
             args.push("--ephemeral".into());
-            if let Some(m) = model.model.as_deref() {
-                args.push("-m".into());
-                args.push(m.to_string());
-            }
-            if let Some(effort) = model.reasoning.as_deref() {
-                args.push("-c".into());
-                args.push(format!("model_reasoning_effort={effort}"));
-            }
+            args.extend(model.codex_flags());
             let positional = if config.system_prompt.is_empty() {
                 prompt.to_string()
             } else {

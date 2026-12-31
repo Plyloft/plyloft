@@ -1,6 +1,8 @@
-import type { ConnectState, Item, Provider, RunAfter, RunConsent, RunLook, RunPart, RunSlot, RunTrials, SlotWhy, TeamRun } from "./connectIpc";
+import type { ConnectState, Item, Provider, RunAfter, RunConsent, RunLook, RunPart, RunPick, RunSlot, RunTrials, SlotWhy, TeamRun } from "./connectIpc";
 import type { RunTools } from "./connectRunIpc";
 import { clock } from "./connectListening";
+import { modelWords, samePick } from "./connectModels";
+import { FALLBACK_CATALOG, type ModelCatalog } from "./modelCatalog";
 import { STILL_WORDS } from "./connectStill";
 import { waitsForPerson } from "./connectWaking";
 import { checksWords, RUN_LOOK, RUN_PAUSED, SLOT_WAITS } from "./teamRunWords";
@@ -29,6 +31,10 @@ export function lasts(ms: number): string {
   const [h, m] = [Math.floor(minutes / 60), minutes % 60];
   return [h && n(h, "hour"), m && n(m, "minute")].filter(Boolean).join(" ");
 }
+
+/** Resume opens it again when it isn't here, as `resume_run` does: the chat
+ *  that plans also when the person closed it. */
+export const comesBack = (s: Pick<RunSlot, "closed" | "part">) => !s.closed || s.part === "lead";
 
 /** What Resume can still add, and whether that is enough to go on. */
 export function moreFor(run: TeamRun): { wakes: number; hours: number } | null {
@@ -316,7 +322,7 @@ export function trialsToAsk(tools: RunTools | null, providers: readonly Provider
   return { ask, no };
 }
 
-export const chatsOf = (c: Pick<RunConsent, "workers" | "reviewer">) => 1 + c.workers.claude + c.workers.codex + (c.reviewer ? 1 : 0);
+export const chatsOf = (c: Pick<RunConsent, "workers" | "reviewer">) => 1 + c.workers.length + (c.reviewer ? 1 : 0);
 /** What the wakes chosen are good for, counted as the backend counts them. */
 export function wakesReach(c: Pick<RunConsent, "workers" | "reviewer" | "limits">) {
   const opens = chatsOf(c);
@@ -342,32 +348,39 @@ export function sizeOf(c: Pick<RunConsent, "limits">): RunSize | null {
   const same = (l: RunConsent["limits"]) => (Object.keys(l) as (keyof typeof l)[]).every((k) => l[k] === c.limits[k]);
   return (Object.keys(SIZES) as RunSize[]).find((k) => same(SIZES[k].limits)) ?? null;
 }
-/** As many chats as that size has, of the AIs already chosen. */
-export function withSize<T extends Pick<RunConsent, "workers" | "limits">>(c: T, size: RunSize): T {
+/** As many chats as that size has: the ones there, then those a smaller size
+ *  had taken away (`before`, by place), then like the ones already chosen. */
+export function withSize<T extends Pick<RunConsent, "workers" | "limits">>(c: T, size: RunSize, before: readonly RunPick[] = []): T {
   const { workers, limits } = SIZES[size];
-  const codex = !c.workers.codex ? 0 : !c.workers.claude ? workers : Math.floor(workers / 2);
-  return { ...c, limits, workers: { claude: workers - codex, codex } };
+  return { ...c, limits, workers: Array.from({ length: workers }, (_, i) => c.workers[i] ?? before[i] ?? c.workers[i % c.workers.length]) };
 }
 
-/** Who does what, as one says it. */
-export function teamSentence(c: Pick<RunConsent, "lead" | "workers" | "reviewer" | "place" | "limits">, branch?: string): string {
-  const { claude, codex } = c.workers;
-  const chats = [claude && n(claude, "Claude chat"), codex && n(codex, "Codex chat")].filter(Boolean).join(" and ");
-  const does = `${chats} ${claude + codex === 1 ? "does" : "do"} it`;
-  const who = c.reviewer ? `${c.lead} plans the work, ${does} and ${c.reviewer} reviews it.` : `${c.lead} plans the work and ${does}.`;
+const listed = (all: string[]) => (all.length > 2 ? `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}` : all.join(" and "));
+/** Who does what, as one says it. A model is named only where one was chosen. */
+export function teamSentence(c: Pick<RunConsent, "lead" | "workers" | "reviewer" | "place" | "limits">, branch?: string, catalog: ModelCatalog = FALLBACK_CATALOG): string {
+  const on = (pick: RunPick) => {
+    const model = modelWords(catalog, pick);
+    return model ? ` (${model})` : "";
+  };
+  const kinds = c.workers.filter((w, i) => c.workers.findIndex((o) => samePick(o, w)) === i);
+  const chats = listed(kinds.map((k) => n(c.workers.filter((w) => samePick(w, k)).length, `${k.provider} chat`) + on(k)));
+  const does = `${chats} ${c.workers.length === 1 ? "does" : "do"} it`;
+  const lead = `${c.lead.provider}${on(c.lead)} plans the work`;
+  const who = c.reviewer ? `${lead}, ${does} and ${c.reviewer.provider}${on(c.reviewer)} reviews it.` : `${lead} and ${does}.`;
   const extra = c.limits.extra ? ` Up to ${n(c.limits.extra, "more chat")} can join.` : "";
   return `${who}${extra} ${c.place === "copies" ? `Each works in its own copy of the project${branch ? `, made from ${branch}` : ""}.` : "They all work in the project folder."}`;
 }
 /** What the person agrees to with Start, and nothing that isn't the case. */
 export function agreeWords(c: Pick<RunConsent, "lead" | "workers" | "reviewer" | "checks" | "place">): string {
-  const others = c.lead !== c.reviewer && !(c.reviewer && c.workers[c.reviewer === "Claude" ? "claude" : "codex"]);
+  const all = [c.lead, ...c.workers, ...(c.reviewer ? [c.reviewer] : [])];
+  const others = c.reviewer && ![c.lead, ...c.workers].some((w) => w.provider === c.reviewer?.provider);
   return [
     "Uses your plan.",
     c.place === "copies" && "Each chat commits its work in its own copy.",
     c.checks && "After each task the project’s checks run on this computer, on code the chats wrote, without asking you again.",
-    c.reviewer && others && `${COMPANY[c.reviewer]} receives the changes to review.`,
+    c.reviewer && others && `${COMPANY[c.reviewer.provider]} receives the changes to review.`,
     "Claude and Codex still ask you for permissions.",
-    (c.lead === "Claude" || c.reviewer === "Claude" || c.workers.claude > 0) && "Claude reads the team’s messages, reports and gives tasks with Plyloft’s tools without asking, in the chats this team opens.",
+    all.some((w) => w.provider === "Claude") && "Claude reads the team’s messages, reports and gives tasks with Plyloft’s tools without asking, in the chats this team opens.",
     "Nothing is merged or published.",
   ].filter(Boolean).join(" ");
 }

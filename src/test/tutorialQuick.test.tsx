@@ -110,6 +110,23 @@ async function startFromHelp(user: ReturnType<typeof renderQuick>["user"]) {
 }
 
 describe("Help › Take a 1-minute tour (§6.4)", () => {
+  it("closes also where focus answers with a promise", async () => {
+    const was = HTMLElement.prototype.focus;
+    seed({ cards: [] });
+    const { user, unmount } = renderQuick();
+    // Its control isn't on screen: the mark is docked.
+    tour("nav-board").removeAttribute("data-ply-tour");
+    HTMLElement.prototype.focus = function (o) { was.call(this, o); return Promise.resolve() as never; };
+    try {
+      await startFromHelp(user);
+      await waitFor(() => expect(coach().className).toContain("ux-tour--quick"));
+      expect(coach().contains(document.activeElement)).toBe(true);
+      expect(() => unmount()).not.toThrow();
+    } finally {
+      HTMLElement.prototype.focus = was;
+    }
+  });
+
   it("nine marks with Next, the page moved by the tour, Done back where it started", async () => {
     seed({ cards: [boardCard("old"), boardCard("newest")] });
     const { user } = renderQuick();

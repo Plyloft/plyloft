@@ -150,7 +150,7 @@ const MAX_SUGGESTION_CHARS: usize = 100;
 /// `claude-sonnet-4-5[1m]`, `gpt-5.1-codex`, `us.anthropic.claude-…-v1:0`,
 /// `xhigh`), at most [`MAX_SUGGESTION_CHARS`], and never starting with `-`,
 /// which a CLI would read as a flag of its own.
-fn usable(value: &str) -> bool {
+pub(crate) fn usable(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= MAX_SUGGESTION_CHARS
         && !value.starts_with('-')

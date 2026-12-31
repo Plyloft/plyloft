@@ -3,11 +3,19 @@ use super::*;
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
-const WS: &str = "proj-1";
+pub(super) const WS: &str = "proj-1";
 const OLD: i64 = 60_000;
 
-fn consent(change: impl FnOnce(&mut Value)) -> Consent {
-    let mut v = json!({"goal": "Fix the footer", "lead": "Claude", "workers": {"claude": 1, "codex": 1}, "reviewer": null,
+/// As the person set it in that CLI.
+pub(super) fn chosen(provider: &str) -> Value {
+    json!({"provider": provider})
+}
+fn workers(claude: usize, codex: usize) -> Value {
+    let all = |name, n| std::iter::repeat_n(chosen(name), n);
+    all("Claude", claude).chain(all("Codex", codex)).collect()
+}
+pub(super) fn consent(change: impl FnOnce(&mut Value)) -> Consent {
+    let mut v = json!({"goal": "Fix the footer", "lead": chosen("Claude"), "workers": workers(1, 1), "reviewer": null,
         "place": "copies", "limits": {"extra": 1, "wakes": 20, "hours": 4, "rounds": 2}, "checks": true});
     change(&mut v);
     serde_json::from_value(v).unwrap()
@@ -18,7 +26,7 @@ fn start(r: &mut Room, change: impl FnOnce(&mut Value)) {
 }
 fn resume(wakes: u8, hours: u8) -> Action {
     let more = (wakes + hours > 0).then_some(More { wakes, hours });
-    Action::ResumeRun { more, trials: HashMap::new() }
+    Action::ResumeRun { more, trials: HashMap::new(), chosen: HashMap::new() }
 }
 fn run(r: &Room) -> &Run {
     r.run.as_ref().unwrap()
@@ -187,7 +195,7 @@ fn looks(r: &Room) -> Vec<String> {
 
 /// A run that is on over two chats of a test room, for the tests of others.
 pub(in crate::connect) fn team_of(r: &mut Room, lead: &str, worker: &str) {
-    r.control(Action::StartRun { consent: consent(|v| v["workers"] = json!({"claude": 0, "codex": 1})) }).unwrap();
+    r.control(Action::StartRun { consent: consent(|v| v["workers"] = workers(0, 1)) }).unwrap();
     for (part, chat) in [(Part::Lead, lead), (Part::Worker, worker)] {
         let pty = r.peer(chat).unwrap().pty.clone();
         let place = r.run.as_mut().unwrap().slots.iter_mut().find(|s| s.part == part).unwrap();
@@ -201,11 +209,11 @@ fn a_consent_past_its_limits_starts_nothing_and_a_good_one_turns_connect_on() {
     type Change = fn(&mut Value);
     let no: [Change; 12] = [
         |v| v["goal"] = json!(" "),
-        |v| v["lead"] = json!("Other"),
-        |v| v["workers"] = json!({"claude": 0, "codex": 0}),
-        |v| v["workers"] = json!({"claude": 3, "codex": 3}),
-        |v| v["workers"] = json!({"claude": 255, "codex": 255}),
-        |v| v["reviewer"] = json!("Gemini"),
+        |v| v["lead"] = chosen("Other"),
+        |v| v["workers"] = workers(0, 0),
+        |v| v["workers"] = workers(3, 3),
+        |v| v["workers"] = workers(300, 0),
+        |v| v["reviewer"] = chosen("Gemini"),
         |v| v["limits"]["extra"] = json!(7),
         |v| v["limits"]["wakes"] = json!(41),
         |v| v["limits"]["wakes"] = json!(3),
@@ -321,8 +329,8 @@ fn a_terminal_that_goes_before_it_joined_leaves_a_place_to_try_again() {
 fn two_codex_in_one_folder_open_one_after_the_other() {
     let mut r = Room::default();
     start(&mut r, |v| {
-        v["lead"] = json!("Codex");
-        v["workers"] = json!({"claude": 0, "codex": 2});
+        v["lead"] = chosen("Codex");
+        v["workers"] = workers(0, 2);
         v["place"] = json!("project");
     });
     let lead = slot(&r, Part::Lead).slot;
@@ -341,7 +349,7 @@ fn two_codex_in_one_folder_open_one_after_the_other() {
     assert_eq!(next(&r), Some((lead, "open")));
     // In copies nobody waits.
     let mut r = Room::default();
-    start(&mut r, |v| v["lead"] = json!("Codex"));
+    start(&mut r, |v| v["lead"] = chosen("Codex"));
     assert_eq!(next(&r).unwrap().0, slot(&r, Part::Lead).slot);
 }
 
@@ -494,7 +502,7 @@ fn a_version_not_measured_is_woken_only_with_the_consent_that_names_it() {
         (json!({"Codex": {"version": null, "newer": true}}), false),
     ] {
         let mut r = team(|v| {
-            v["workers"] = json!({"claude": 1, "codex": 0});
+            v["workers"] = workers(1, 0);
             v["trials"] = trials.clone();
         });
         let worker = of(&r, Part::Worker);
@@ -508,7 +516,7 @@ fn a_version_not_measured_is_woken_only_with_the_consent_that_names_it() {
         act(&mut r, Action::PauseRun).unwrap();
         assert!(!r.may_try("Claude", "2.1.400"));
         let trials = [("Claude".to_owned(), Trial { version: Some("2.1.400".into()), newer: false })].into();
-        act(&mut r, Action::ResumeRun { more: None, trials }).unwrap();
+        act(&mut r, Action::ResumeRun { more: None, trials, chosen: HashMap::new() }).unwrap();
         assert!(r.may_try("Claude", "2.1.400"), "ticked at Resume");
     }
 }
@@ -742,7 +750,7 @@ fn a_chat_that_ends_in_the_middle_is_said_and_doesnt_stop_the_others() {
 
 #[test]
 fn a_fix_and_a_review_cost_one_each_and_nothing_else_reaches_the_chat_meanwhile() {
-    let mut r = team(|v| v["reviewer"] = json!("Codex"));
+    let mut r = team(|v| v["reviewer"] = chosen("Codex"));
     let (worker, reviewer) = (of(&r, Part::Worker), of(&r, Part::Reviewer));
     assert_eq!(r.reviewer(), Some(reviewer.clone()));
     assert!(give(&mut r, &reviewer, "Do it").is_err(), "it only reviews");
@@ -776,7 +784,7 @@ fn a_fix_and_a_review_cost_one_each_and_nothing_else_reaches_the_chat_meanwhile(
 #[test]
 fn a_verdict_is_kept_and_a_refused_review_says_it_wasnt_done() {
     for (verdict, look) in [(Some("approve"), None), (Some("changes"), Some("findings")), (None, Some("notReviewed"))] {
-        let mut r = team(|v| v["reviewer"] = json!("Codex"));
+        let mut r = team(|v| v["reviewer"] = chosen("Codex"));
         let (worker, reviewer) = (of(&r, Part::Worker), of(&r, Part::Reviewer));
         let key = give(&mut r, &worker, "Fix it").unwrap();
         take(&mut r, &key);
@@ -797,7 +805,7 @@ fn a_verdict_is_kept_and_a_refused_review_says_it_wasnt_done() {
 
 #[test]
 fn the_orchestrator_opens_only_what_was_allowed() {
-    let mut r = team(|v| v["workers"] = json!({"claude": 1, "codex": 0}));
+    let mut r = team(|v| v["workers"] = workers(1, 0));
     let (lead, worker) = (of(&r, Part::Lead), of(&r, Part::Worker));
     let ask = |provider: &str| json!([{"provider": provider, "role": "Tests"}]);
     assert!(r.open_chats(&worker, &ask("Claude")).is_err(), "not the orchestrator");
@@ -815,8 +823,8 @@ fn the_orchestrator_opens_only_what_was_allowed() {
     assert_eq!(r.task_routes().len(), 2);
     // Twelve in all, whatever the numbers say.
     let mut r = team(|v| {
-        v["workers"] = json!({"claude": 5, "codex": 0});
-        v["reviewer"] = json!("Claude");
+        v["workers"] = workers(5, 0);
+        v["reviewer"] = chosen("Claude");
         v["limits"] = json!({"extra": 6, "wakes": 40, "hours": 1, "rounds": 1});
     });
     let lead = of(&r, Part::Lead);
@@ -1155,6 +1163,18 @@ fn a_runs_file_from_1_191_0_still_opens() {
 }
 
 #[test]
+fn a_chat_the_person_closed_is_still_said_to_be_after_a_restart() {
+    let dir = TempDir::new().unwrap();
+    let file = FIRST.replace("SAVED", &now().to_string()).replace(r#""part":"worker"}"#, r#""part":"worker","closed":true}"#);
+    write(&dir, &file);
+    let hub = hub(&dir);
+    let seen = serde_json::to_value(view(&hub.apply(WS, Action::View, None).unwrap())).unwrap();
+    let slots = &seen["slots"];
+    assert_eq!((&slots[0]["closed"], &slots[1]["closed"], &slots[1]["why"]), (&json!(false), &json!(true), &Value::Null));
+    hub.shutdown();
+}
+
+#[test]
 fn a_newer_file_is_left_alone_a_broken_one_is_set_aside_and_an_old_one_goes() {
     let dir = TempDir::new().unwrap();
     let newer = r#"{"version":2,"workspaces":{"proj-1":{"something":"else"}}}"#;
@@ -1435,7 +1455,7 @@ fn a_chat_that_died_gets_its_task_back_when_it_is_opened_again() {
 #[test]
 fn a_new_conversation_hears_the_goal_never_the_words_of_resume() {
     let mut r = Room::default();
-    start(&mut r, |v| v["lead"] = json!("Codex"));
+    start(&mut r, |v| v["lead"] = chosen("Codex"));
     for _ in 0..40 {
         let Some((key, what)) = next(&r) else { break };
         if matches!(what, "open" | "reopen") {
@@ -1476,8 +1496,8 @@ fn every_team_the_limits_allow_is_there_after_a_quit() {
     let first = hub(&dir);
     let n = within(&first, |r| {
         start(r, |v| {
-            v["workers"] = json!({"claude": 5, "codex": 0});
-            v["reviewer"] = json!("Claude");
+            v["workers"] = workers(5, 0);
+            v["reviewer"] = chosen("Claude");
             v["limits"] = json!({"extra": 6, "wakes": 40, "hours": 1, "rounds": 1});
         });
         go(r);
@@ -1617,7 +1637,7 @@ fn a_chat_paused_by_hand_never_holds_the_team_in_silence() {
 /// chat to choose (walk 2026-12-29).
 #[test]
 fn the_orchestrator_can_tell_who_works_from_who_reviews() {
-    let r = team(|v| v["reviewer"] = json!("Claude"));
+    let r = team(|v| v["reviewer"] = chosen("Claude"));
     let lead = of(&r, Part::Lead);
     let seen = r.peers_view(&lead).unwrap();
     let of_chat = |id: &str| seen["links"].as_array().unwrap().iter().find(|l| l["id"] == *id).unwrap().clone();
