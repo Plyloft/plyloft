@@ -145,6 +145,13 @@ pub fn load(path: &Path) -> Loaded {
             if file.version == 0 {
                 file.version = VERSION;
             }
+            // Until 1.191.0 a Codex chat took its name from the project's
+            // AGENTS.md. Without it the conversation is asked again.
+            for row in &mut file.sessions {
+                if row.title_source == Some(TitleSource::FirstMessage) && row.title.as_deref().is_some_and(crate::session_titles::from_agents_block) {
+                    (row.title, row.title_source) = (None, None);
+                }
+            }
             Loaded { file, writable, unreadable: false }
         }
         Err(error) => {

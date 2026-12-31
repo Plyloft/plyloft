@@ -272,8 +272,8 @@ export interface BoxProof {
    *  (its footer's running words, cut short or not; a spinner after the last
    *  finished turn; `⎿ Running…`). */
   running?: boolean;
-  /** 1.191.0, Codex: idle by {@link codexHintDropped}: only the box's own
-   *  cells say that it is empty. */
+  /** 1.191.0, Codex: idle by {@link codexHintDropped}: the box's own cells
+   *  have to say that it is empty. */
   byCells?: boolean;
   /** 1.191.0, Codex: its box holds text on a row under the `›` one, whose own
    *  cells may be empty ({@link codexTextUnder}). */
@@ -806,17 +806,31 @@ export function codexTextUnder(rows: readonly string[], box: number): string {
   return [near, ...far.filter((b) => b.length > 0).slice(0, -1)].flat().join(" ");
 }
 
-/** Codex in a terminal too narrow for its key hints drops the last one, and its
- *  footer ends on this row alone (0.180.0, real at 25 columns). A turn at work
- *  can look the same (`· esc to interrupt` may drop too), so it counts only with
- *  the turn's end in view and no prompt after it, or the start screen. */
+/** Codex (0.180.0, measured from 130 to 20 columns, at rest, at work and with
+ *  text typed) drops its last key hint where the row has no room for it, and
+ *  draws the rest as before; text in the box takes the whole row away, at any
+ *  width. No room is up to 32 columns, or up to 57 with a warning at the right
+ *  end of the row: an AGENTS.md over 32 KB leaves one there all along. A task
+ *  waited 8 minutes for a tile to be made wider (2026-12-30). */
 const CODEX_HINT_LEFT = /^\s+← for agents\s*$/;
-const CODEX_HINTS_WIDTH = 32;
+const CODEX_HINT_WARNED = /^\s+← for agents\s+(⚠ \d+(?: warnings?)?(?: · f2(?: to view)?)?)\s*$/;
+const CODEX_HINTS = "  ← for agents · ? for shortcuts".length;
 const CODEX_ENDED_OVER_ANSWER = /^▸ Worked for (?:\d+h\s*)?(?:\d+m\s*)?\d+s\b/;
-function codexHintDropped(screen: readonly string[], footerRows: readonly string[]): boolean {
-  if (footerRows.length < 2 || !CODEX_HINT_LEFT.test(footerRows[footerRows.length - 1])) return false;
-  const rule = [...screen].reverse().find((r) => /^─{8,}\s*$/.test(r));
-  return rule !== undefined && rule.trim().length < CODEX_HINTS_WIDTH;
+/** Its width where the last hint is missing for want of room, else null: with
+ *  room for it, its absence is something else. `rows`: rules blank. */
+function codexHintDropped(screen: readonly string[], rows: readonly string[], box: number, footerRows: readonly string[]): number | null {
+  if (footerRows.length < 2) return null;
+  const last = footerRows[footerRows.length - 1];
+  const warning = CODEX_HINT_WARNED.exec(last)?.[1];
+  // The warning ends one column before the edge.
+  if (warning) return last.trimEnd().length <= CODEX_HINTS + warning.length ? last.trimEnd().length + 1 : null;
+  if (!CODEX_HINT_LEFT.test(last)) return null;
+  // Its box is between two rules, or on a band whose rows are all as wide.
+  const rule = [...screen].reverse().find((r) => /^─{8,}\s*$/.test(r))?.trim().length;
+  const over = rows[box - 1] ?? "", under = rows[box + 1] ?? "";
+  const band = over !== "" && over.trim() === "" && over.length === rows[box].length && over.length === under.length ? over.length : undefined;
+  const width = rule ?? band;
+  return width !== undefined && width <= CODEX_HINTS ? width : null;
 }
 /** Going up from the box, a turn's end comes before any prompt (0.180.0 puts
  *  it over the answer). */
@@ -870,10 +884,15 @@ export function codexBoxProof(screen: readonly string[]): BoxProof {
   // capture codex-0.171-mac-trust-2-splash): no proof.
   const footerRows = footer.filter((r) => r.trim() !== "");
   const textUnder = codexTextUnder(rows, box) !== "";
-  const idleFooter =
+  const hintsWhole =
     footerRows.length >= 2 && /\? for shortcuts/i.test(footerRows[footerRows.length - 1]) && !/\? for shortcuts/i.test(footerRows[0]);
+  const dropped = hintsWhole || textUnder ? null : codexHintDropped(screen, rows, box, footerRows);
+  const idleFooter = hintsWhole || (dropped !== null && dropped > CODEX_HINTS);
   const justAsked = codexJustAsked(rows, above);
-  if (!idleFooter && !textUnder && codexHintDropped(screen, footerRows)) {
+  // So narrow, a status row can be cut before the words that tell a turn at
+  // work: only with the turn's end in view and no prompt after it, or the
+  // start screen.
+  if (dropped !== null && !idleFooter) {
     const start = above >= 0 && (CODEX_BANNER_ROW.test(rows[above]) || (above > 0 && CODEX_BANNER_ROW.test(rows[above - 1])));
     return { ...NO_BOX, drawn: true, ready: !running && start, idleShape: !running && (start || codexEndedSince(rows, above)), byCells: true };
   }
@@ -885,6 +904,7 @@ export function codexBoxProof(screen: readonly string[]): BoxProof {
     askedShape: !running && justAsked && idleFooter,
     boxMode: false,
     ...(textUnder && { textUnder }),
+    ...(!hintsWhole && idleFooter && { byCells: true }),
   };
 }
 
@@ -999,7 +1019,7 @@ function codexTurnRow(row: string): boolean {
  *    `› ` at the first column) there is an answer row or a `Worked for` row.
  *  - `start`: the start screen: that banner, its folder row, then only blank
  *    rows or Codex's logo art to the box, the box is no numbered menu, and
- *    under it only its footer with the `? for shortcuts` row. A banner out of reach (`cap`) or any other row
+ *    under it only its footer with its key hints. A banner out of reach (`cap`) or any other row
  *    below it is not the start screen.
  * No box (a cleared terminal) says nothing. Codex 0.171+ draws on the
  * alternate screen all the time, so the scan runs on either buffer.
@@ -1054,7 +1074,7 @@ export function codexScreenFacts(
     const r = read(i);
     if (CODEX_DOTS_ROW.test(r)) continue;
     if (codexTurnRow(r) || (r.trim() !== "" && !/^\s/.test(r))) return { turn, start: false };
-    if (r.includes("? for shortcuts")) footer = true;
+    if (r.includes("? for shortcuts") || CODEX_HINT_LEFT.test(r) || CODEX_HINT_WARNED.test(r)) footer = true;
   }
   return { turn, start: footer };
 }

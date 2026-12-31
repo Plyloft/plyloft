@@ -319,6 +319,45 @@ fn a_message_plyloft_wrote_names_no_codex_chat() {
     assert!(read_codex(&r, None, "c1").best().is_some());
 }
 
+/// 2026-12-30: every Codex chat of a team in a project with an AGENTS.md was
+/// named "# AGENTS": Codex passes that file on as a user message.
+#[test]
+fn the_project_s_agents_md_names_no_codex_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = dir.path().join("rollout.jsonl");
+    let said = |text: &str| json!({"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}});
+    let agents = said("# AGENTS.md instructions for /p/app\n\n<INSTRUCTIONS>\nBe brief.\n</INSTRUCTIONS>");
+    write(&r, &[agents.clone(), said("<environment_context>…</environment_context>"), said("write tests for the cache")]);
+    assert_eq!(read_codex(&r, None, "c1").best(), Some(("Write tests for the cache".into(), TitleSource::FirstMessage)));
+    // A team's chat: only Plyloft's message. The tile keeps its own name.
+    write(&r, &[agents.clone(), said(TASKS_MESSAGE)]);
+    let f = read_codex(&r, None, "c1");
+    assert_eq!(f.best(), None);
+    assert!(listable(&f).unwrap().0.starts_with("I allow this chat"), "Resume still finds it");
+    // Nothing typed yet: no conversation to list.
+    write(&r, &[agents]);
+    assert_eq!(listable(&read_codex(&r, None, "c1")), None);
+    // Words about the file are the person's.
+    for own in ["# AGENTS.md is out of date, fix it", "# AGENTS.md instructions are too long\nShorten them", "# AGENTS.md instructions for the team need a new section"] {
+        write(&r, &[said(own)]);
+        assert!(read_codex(&r, None, "c1").best().is_some(), "{own}");
+    }
+}
+
+/// Those names were saved. They go as the file is read, and only they do.
+#[test]
+fn a_title_saved_from_agents_md_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE_NAME);
+    let row = |id: &str, title: &str, source: &str| json!({"id": id, "kind": "codex", "startedAt": 5, "cwd": "/p", "title": title, "titleSource": source});
+    let file = json!({"version": 1, "sessions": [row("a", "# AGENTS", "first-message"), row("b", "# AGENTS", "user"), row("c", "Fix AGENTS", "first-message")]});
+    std::fs::write(&path, file.to_string()).unwrap();
+    let loaded = load(&path);
+    assert!(loaded.writable && !loaded.unreadable);
+    let titles: Vec<_> = loaded.file.sessions.iter().map(|r| (r.title.as_deref(), r.title_source)).collect();
+    assert_eq!(titles, [(None, None), (Some("# AGENTS"), Some(TitleSource::User)), (Some("Fix AGENTS"), Some(TitleSource::FirstMessage))]);
+}
+
 /// Claude Code 2.1.358 wraps a paste, and titles the chat after it by itself.
 #[test]
 fn a_message_plyloft_wrote_names_no_claude_chat() {

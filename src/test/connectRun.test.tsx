@@ -269,6 +269,32 @@ describe("the first view of a team", () => {
     await user.click(within(row).getByRole("button"));
     expect(onFocus).toHaveBeenCalledWith(["lead"]);
   });
+  it("says of a task nobody picked up why, on the chat's row and on the task", async () => {
+    const r = run({ slots: [slot("lead", { part: "lead" }), slot("a")] });
+    const state: ConnectState = { enabled: true, paused: false, version: 1, items: [task("t1", "sent")], run: r,
+      nodes: ["lead", "a"].map((id) => ({ id, pty: `pty-${id}`, provider: "Claude", ready: true, capable: true, paused: false, orchestrator: id === "lead" }) as Peer),
+      edges: [{ id: "e", from: "lead", to: "a", both: true, topic: "Team", paused: false, delegate: null, tasksTo: "a" } as ConnectState["edges"][number]] };
+    const onFocus = vi.fn();
+    const page = (why: HeldWhy, attention?: string) => renderUi(<RunPage ws="w" run={r} now={5} state={state} nodes={[{ ...node("lead", "Lead"), chat: "yourTurn" }, { ...node("a", "Search"), attention }]}
+      wakeHeld={[{ lead: "lead", to: "a", item: "t1", why, words: "x" }]} act={async () => true} onEnd={() => {}} onOpenCopies={() => {}} onFocus={onFocus} onOpen={() => {}} />, { fixtures: { copy_list: [], connect_run_tools: OK } });
+    const tasks = () => within(screen.getByRole("region", { name: "Tasks" })).getByRole("button").textContent;
+    const soon = page(null);
+    expect(screen.queryByRole("region", { name: "Waits for you" })).toBeNull();
+    expect(tasks()).toBe("Do t1SearchUp next");
+    expect(screen.getByText("Working: 0 of 1 task done")).toBeTruthy();
+    soon.unmount();
+    const { user, unmount } = page("unclear");
+    const row = screen.getByRole("region", { name: "Waits for you" }).querySelector<HTMLElement>("[data-run-need]")!;
+    expect(row.querySelector("span")?.textContent).toBe("Something waits for it. Plyloft can’t tell whether its box is free, so it writes nothing there. Open the chat: answer what it asks, or send it a short message yourselfSearch · Do t1");
+    expect(tasks()).toBe("Do t1SearchWaits for you");
+    expect(screen.getByText("Waiting for you: 0 of 1 task done")).toBeTruthy();
+    await user.click(within(row).getByRole("button", { name: "Open chat: Search" }));
+    expect(onFocus).toHaveBeenCalledWith(["a"]);
+    unmount();
+    // What it asks is said once.
+    page("unclear", "Asks for a permission");
+    expect(document.querySelectorAll("[data-run-need]")).toHaveLength(1);
+  });
   it("names what the backend finds standing still, whatever the reason, and once", () => {
     const state = (status: Item["status"], what?: RunStill["what"], slot = "a"): ConnectState =>
       ({ enabled: true, paused: false, version: 1, nodes: [], edges: [], items: [task("t1", status)], run: run({ still: what ? [{ slot, what }] : [] }) });
@@ -277,7 +303,7 @@ describe("the first view of a team", () => {
     expect(said(state("accepted"))).toEqual([]);
     expect(said({ ...state("accepted", "open"), run: run({ state: "paused", still: [{ slot: "a", what: "open" }] }) })).toEqual([]);
     // Every reason a wake can be held for: the two that say what to do stay, the others give way.
-    const reasons: Record<Exclude<HeldWhy, null>, boolean> = { closed: false, unverified: true, question: false, review: false, changed: true, busy: false, unsent: true, draft: true, still: false };
+    const reasons: Record<Exclude<HeldWhy, null>, boolean> = { closed: false, unverified: true, question: false, review: false, changed: true, busy: false, unknown: false, unsent: true, draft: true, unclear: true, still: false };
     for (const [why, stays] of [...Object.entries(reasons), [null, false]] as [HeldWhy, boolean][]) {
       expect(said(state("sent", "open"), [{ lead: "lead", to: "a", why, words: "x" }])).toEqual([["a", stays ? why : "still", stays ? "x" : STILL]]);
     }
