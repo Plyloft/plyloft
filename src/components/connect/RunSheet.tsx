@@ -77,7 +77,9 @@ export function RunSheet({ onClose, ...props }: RunFormProps & { onClose: () => 
 export function RunHere(props: RunFormProps) {
   const form = useRunForm(props);
   const { goal } = form;
-  useEffect(() => goal.current?.focus(), [goal]);
+  useEffect(() => {
+    goal.current?.focus();
+  }, [goal]);
   return (
     <section className="ux-connect-run-here" aria-label="Start a team">
       {form.body}

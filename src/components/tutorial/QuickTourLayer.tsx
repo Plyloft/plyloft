@@ -217,7 +217,9 @@ function DockedMark({
   const nextRef = useRef<HTMLButtonElement>(null);
   const id = useId();
   useEscapeFirst(true, ref, escapeQuickTour);
-  useEffect(() => nextRef.current?.focus({ preventScroll: true }), []);
+  useEffect(() => {
+    nextRef.current?.focus({ preventScroll: true });
+  }, []);
   return (
     <section
       ref={ref}

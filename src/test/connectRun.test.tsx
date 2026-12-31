@@ -658,6 +658,17 @@ describe("the sheet", () => {
       lead: { provider: "Claude", model: "claude-opus-5-5", effort: "high" }, workers: [claude, { provider: "Codex", model: "gpt-6-astra" }], reviewer: codex,
     }));
   });
+  it("leaves the page also where focus answers with a promise", () => {
+    const was = HTMLElement.prototype.focus;
+    HTMLElement.prototype.focus = function (o) { was.call(this, o); return Promise.resolve() as never; };
+    try {
+      const r = renderUi(<RunHere ws="w" onStart={async () => null} />, { fixtures: { connect_run_tools: OK, copy_start_point: { target: "main", fromGitHub: true }, checks_consent_view: consentView(), areas_view: null } });
+      expect(document.activeElement?.tagName).toBe("TEXTAREA");
+      expect(() => r.unmount()).not.toThrow();
+    } finally {
+      HTMLElement.prototype.focus = was;
+    }
+  });
   it("closes the menu also where scrolling answers with a promise, as in Edge 159", async () => {
     const was = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = (() => Promise.resolve()) as unknown as typeof was;
