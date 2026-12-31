@@ -11,12 +11,15 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 ## v1.192.0 — A model for each chat of a team
 
-**State.** Not released. Walks still to be run on Windows: see **Verification**.
+**State.** Not released.
 
 **What.**
 - **Choose the model of each chat.** In **Start a team**, **Change the team** has one menu for the AI, the model and the effort of each chat: the one that plans, each one that does the work, and the one that reviews.
 - **As you set it** stays the default: Plyloft then passes nothing to Claude or Codex.
 - **Newer models in the menus.** Claude Opus 5.6, Fable 5.2 and Sonnet 5.6, and the current OpenAI models. One you chose before keeps working.
+- **Codex in a narrow terminal.** In a project whose AGENTS.md is over 32 KB, Codex keeps a warning at the bottom, and under 58 columns it takes the place of the hint Plyloft knew the free box by. A team's task waited there until the terminal was made wider. It now arrives, and still only in a box that is empty.
+- **A task that isn't picked up says so.** After a minute with no turn open in its chat, the team's page puts it under **Waits for you**, with the reason and **Open chat**, instead of **Up next**. A chat at work is never named for it.
+- **Names of Codex chats.** Those of a team were called "# AGENTS", after the project's AGENTS.md. They keep their terminal's name, such as "codex 3", also those saved before.
 
 ### In detail
 
@@ -32,22 +35,11 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 - What your plan includes isn't known before a chat starts: a model it doesn't have is refused by Claude or Codex in that chat's terminal.
 - Going back to 1.191.0 loses the choice: that version doesn't know it, and the chats start as you set them in each AI.
 - The model of a team that is already there can't be changed from its page, unless it isn't available any more. In a chat, Claude's or Codex's own `/model` works; when Plyloft opens that chat again it is back on the team's choice.
-
-**Verification.** The short check on the changed parts is green. On a Mac, in Plyloft Test with real tiles: a team of Claude Haiku 5.5 and Codex GPT-6-Luna, both at low effort, opened with exactly those arguments, finished its task, and after quitting and **Resume team** went on with the same ones; a team left as set passed no model and no effort; no process was left after quitting. The menus showed the newest models over an older cached list; a model that disappeared was said before **Start team** and before **Resume team**, and the chat went on with the one chosen instead; a chat on an older model of a family went on with it. A reviewer opened on its own model, but had nothing to review: Codex's sandbox refused the commit of that task. Seen in the dark theme and at 900 px. Still to do: the full gate, the same walk on Windows, and a chat that joins later with a chosen model.
-
-## v1.191.1 — A team's tasks reach Codex in a narrow terminal too
-
-**State.** Not released. Not walked on Windows: see **Verification**.
-
-**What.**
-- **Codex in a narrow terminal.** In a project whose AGENTS.md is over 32 KB, Codex keeps a warning at the bottom, and under 58 columns it takes the place of the hint Plyloft knew the free box by. A team's task waited there until the terminal was made wider. It now arrives, and still only in a box that is empty.
-- **A task that isn't picked up says so.** After a minute with no turn open in its chat, the team's page puts it under **Waits for you**, with the reason and **Open chat**, instead of **Up next**. A chat at work is never named for it.
-- **Names of Codex chats.** Those of a team were called "# AGENTS", after the project's AGENTS.md. They keep their terminal's name, such as "codex 3", also those saved before.
-
-**Known limits.**
 - A chat that was woken and doesn't take its task still reads **Up next** for some minutes: Plyloft wakes it once more by itself, then gives the task up and says **No answer**.
 
-**Verification.** Codex 0.180.0 measured from 130 to 20 columns on a Mac, at rest, at work and with text typed. In Plyloft Test with real Claude and Codex, the project in the background and terminals of 35 columns: a task that had waited over 8 minutes arrived in 20 seconds. The minute's count for a chat whose state Plyloft doesn't know is covered by tests only. Not measured on Windows.
+**Verification.** The short check on the changed parts is green. On a Mac, in Plyloft Test with real tiles: a team of Claude Haiku 5.5 and Codex GPT-6-Luna, both at low effort, opened with exactly those arguments, finished its task, and after quitting and **Resume team** went on with the same ones; a team left as set passed no model and no effort; no process was left after quitting. The menus showed the newest models over an older cached list; a model that disappeared was said before **Start team** and before **Resume team**, and the chat went on with the one chosen instead; a chat on an older model of a family went on with it. A reviewer opened on its own model, but had nothing to review: Codex's sandbox refused the commit of that task. Seen in the dark theme and at 900 px. On Windows 11 with real tiles: the menus, the chosen models and **Resume team**, a team left as set, and no process left after quitting; closing the menu had taken the Terminals page down there, and no longer does. Not walked on Windows: Claude installed by npm, a reviewer on a chosen model, a model that disappeared. Not walked on either: a chat that joins later with a chosen model.
+
+Narrow terminals: Codex 0.180.0 measured from 130 to 20 columns on a Mac, at rest, at work and with text typed. In Plyloft Test with real Claude and Codex, the project in the background and terminals of 35 columns: a task that had waited over 8 minutes arrived in 20 seconds. The minute's count for a chat whose state Plyloft doesn't know is covered by tests only. On Windows a task arrived in a narrow terminal in 19 seconds.
 
 ## v1.191.0 — A team from one goal, and proposed cards that start in order
 
