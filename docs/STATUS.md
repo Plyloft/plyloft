@@ -25,7 +25,7 @@ Published builds and their notes: <https://github.com/MatteoB-adv/ply-releases/r
 
 ## v1.191.0 — A team from one goal, and proposed cards that start in order
 
-**State.** Not released. Walks still to be run: see **Verification**.
+**State.** Released on 2026-12-30 for Mac and Windows.
 
 **What.**
 - **Start a team, in Connect.** Its page asks what you want done. Choose **Small**, **Normal** or **Large** and press **Start team**: Plyloft opens Claude and Codex chats, links them and passes the work along, within limits you see before you start.
