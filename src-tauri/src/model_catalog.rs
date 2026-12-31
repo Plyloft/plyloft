@@ -17,7 +17,9 @@
 //!   app's data dir (`model_catalog.json`).
 //! - **The bundled copy** (`src-tauri/catalog/models.json`, the same file the
 //!   site publishes): first run, offline, a 404 or a file this build can't
-//!   read (another `schemaVersion`).
+//!   read (another `schemaVersion`), or a site file, cached or just read,
+//!   whose `updated` is older than the copy's (1.192.0): an update of the app
+//!   is then enough for its menus.
 //!
 //! The menus stay free text (#50): the catalog only suggests, and only the
 //! newest version of each family (owner D2, [`latest_per_family`]); an older
@@ -107,6 +109,8 @@ pub struct VendorCatalog {
 /// The site file, read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CatalogFile {
+    /// `YYYY-MM-DD`. `None`: not a date, older than any.
+    pub updated: Option<String>,
     pub claude: VendorCatalog,
     pub codex: VendorCatalog,
 }
@@ -170,9 +174,14 @@ impl ModelCatalog {
             .and_then(|m| m.efforts.as_deref())
     }
 
-    /// Whether the menus offer this model now.
+    /// Whether a model chosen before can still be used: the menus offer it, or
+    /// a newer version of its family in its place.
     pub fn offers(&self, vendor: &str, model: &str) -> bool {
-        self.vendor(vendor).models.iter().any(|m| m.id == model && !m.hidden)
+        let models = &self.vendor(vendor).models;
+        let Some(known) = models.iter().find(|m| m.id == model) else { return false };
+        let mut ids: Vec<String> = models.iter().filter(|m| !m.hidden).map(|m| m.id.clone()).collect();
+        ids.push(model.to_string());
+        !known.hidden || !latest_per_family(&ids).iter().any(|id| id == model)
     }
 
     /// Owner decision 3 (1.169.0, da confermare): a stored effort that can't
@@ -335,6 +344,7 @@ fn parse_file_value(v: &Value) -> Option<CatalogFile> {
     }
     let vendors = v.get("vendors");
     Some(CatalogFile {
+        updated: text(v, "updated").filter(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok() && d.len() == 10),
         claude: vendor_from_file(vendors.and_then(|x| x.get("claude"))),
         codex: vendor_from_file(vendors.and_then(|x| x.get("codex"))),
     })
@@ -577,6 +587,12 @@ impl Inner {
         }
     }
 
+    /// The site's file, unless the copy in the app is newer.
+    fn take_file(&mut self, file: CatalogFile, from: &'static str) {
+        (self.file, self.file_from) =
+            if file.updated >= BUNDLED_FILE.updated { (Some(file), from) } else { (None, "bundled") };
+    }
+
     /// Finding 4: a good read lasts a day — across starts since 1.176.2 —
     /// unless Codex's version changed since; a failed one is tried again
     /// (when a menu asks) after a minute. A clock that went back reads again.
@@ -682,9 +698,8 @@ pub fn init<R: tauri::Runtime>(app: &tauri::AppHandle<R>, config_dir: PathBuf) {
     let codex_installed = codex_installed_now();
     {
         let mut inner = lock();
-        if file.is_some() {
-            inner.file = file;
-            inner.file_from = "cache";
+        if let Some(file) = file {
+            inner.take_file(file, "cache");
         }
         inner.adopt_codex_record(codex_record, codex_installed);
         inner.config_dir = Some(config_dir);
@@ -745,8 +760,7 @@ pub fn refresh_in_background<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
                 }
             }
             if let Some(file) = site {
-                inner.file = Some(file);
-                inner.file_from = "site";
+                inner.take_file(file, "site");
             }
         }
         if let Some((dir, record)) = to_save {
@@ -826,9 +840,9 @@ mod tests {
         let catalog = with(None);
         assert_eq!(
             offered(&catalog.claude),
-            ["claude-opus-5-5", "claude-fable-5-1", "claude-sonnet-5-5", "claude-haiku-5-5"]
+            ["claude-opus-5-6", "claude-fable-5-2", "claude-sonnet-5-6", "claude-haiku-5-5"]
         );
-        assert_eq!(offered(&catalog.codex), ["gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna", "gpt-5.6-terra"]);
+        assert_eq!(offered(&catalog.codex), ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"]);
         // Older versions stay known: their levels still decide at spawn.
         assert_eq!(
             catalog.fit("codex", choice(Some("gpt-5.6-luna"), Some("ultra"))),
@@ -1160,6 +1174,47 @@ mod tests {
         let (cached, checked) = load(dir.path());
         assert_eq!(cached, Some(file));
         assert_eq!(checked, 1_000 + SITE_EVERY_MS);
+    }
+
+    #[test]
+    fn the_newest_of_the_site_s_file_and_the_app_s_copy_is_used() {
+        let app = bundled().updated.expect("the copy says when it was updated");
+        let dated = |updated: &str| {
+            parse_file(&format!(
+                r#"{{"schemaVersion":1,"updated":"{updated}","vendors":{{"claude":{{"models":[{{"id":"site"}}]}}}}}}"#
+            ))
+            .unwrap()
+        };
+        let used = |file: CatalogFile, from| {
+            let mut inner = Inner::new();
+            // What was held before doesn't stay either.
+            inner.take_file(dated("9999-01-01"), "cache");
+            inner.take_file(file, from);
+            let catalog = compose(&inner, &ClaudeCli::default());
+            (catalog.file_from, catalog.claude.models[0].id == "site")
+        };
+        for from in ["cache", "site"] {
+            assert_eq!(used(dated("9999-12-31"), from), (from, true));
+            assert_eq!(used(dated(&app), from), (from, true), "the same day, as before");
+            assert_eq!(used(dated("2026-10-23"), from), ("bundled", false));
+            assert_eq!(used(dated("soon"), from), ("bundled", false), "not a date");
+        }
+        assert_eq!(used(parse_file(SITE).unwrap(), "site"), ("bundled", false), "no date");
+    }
+
+    #[test]
+    fn a_model_chosen_before_can_be_used_while_its_family_is_offered() {
+        let catalog = compose(&Inner::new(), &ClaudeCli::default());
+        let offered: Vec<&str> = catalog.claude.models.iter().filter(|m| !m.hidden).map(|m| m.label.as_str()).collect();
+        assert_eq!(offered, ["Opus 5.6", "Fable 5.2", "Sonnet 5.6", "Haiku 5.5"]);
+        for id in ["claude-opus-5-6", "claude-opus-5-5", "claude-fable-5-1", "claude-sonnet-5-5"] {
+            assert!(catalog.offers("claude", id), "{id}");
+        }
+        assert!(!catalog.offers("claude", "claude-opus-4") && !catalog.offers("codex", "claude-opus-5-6"));
+        // Codex's own list has no model of that family any more.
+        let one = CatalogModel { id: "gpt-6-astra".into(), label: String::new(), efforts: None, default_effort: None, hidden: false };
+        let catalog = compose(&Inner { codex_cli: Some(vec![one]), ..Inner::new() }, &ClaudeCli::default());
+        assert!(catalog.offers("codex", "gpt-6-astra") && !catalog.offers("codex", "gpt-6-luna"));
     }
 
     #[test]
