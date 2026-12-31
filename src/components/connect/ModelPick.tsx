@@ -8,7 +8,7 @@ import { CBtn, Icon, Popover, Select } from "../ux";
 const PROVIDERS: Provider[] = ["Claude", "Codex"];
 
 /** One chat of a team: its AI, its model and its effort, in one menu. */
-export function ModelPick({ label, pick, usable, disabled, onPick, onAll, mark }: {
+export function ModelPick({ label, pick, usable, disabled, onPick, onAll, onOpen, mark }: {
   /** What the chat does: "Plans the work". */
   label: string;
   pick: RunPick;
@@ -17,13 +17,18 @@ export function ModelPick({ label, pick, usable, disabled, onPick, onAll, mark }
   onPick: (next: RunPick) => void;
   /** Only where other chats that build differ from this one. */
   onAll?: () => void;
+  onOpen?: (open: boolean) => void;
   mark?: string;
 }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const catalog = useModelCatalog();
+  const show = (next: boolean) => {
+    setOpen(next);
+    onOpen?.(next);
+  };
   const close = () => {
-    setOpen(false);
+    show(false);
     // A press elsewhere takes the keyboard there.
     setTimeout(() => {
       const at = document.activeElement;
@@ -33,7 +38,7 @@ export function ModelPick({ label, pick, usable, disabled, onPick, onAll, mark }
   return (
     <Popover open={open} onClose={close} label={`${label}: AI, model and effort`} trigger={
       <CBtn ref={button} className="ux-connect-pick" data-run-pick={mark} disabled={disabled} aria-haspopup="dialog" aria-expanded={open}
-        aria-label={`${label}: ${pickWords(catalog, pick)}`} onClick={() => (open ? close() : setOpen(true))}>
+        aria-label={`${label}: ${pickWords(catalog, pick)}`} onClick={() => (open ? close() : show(true))}>
         <span>{pickWords(catalog, pick)}</span>
         <Icon name="expand" size="sm" />
       </CBtn>
@@ -43,11 +48,13 @@ export function ModelPick({ label, pick, usable, disabled, onPick, onAll, mark }
   );
 }
 
-function PickMenu({ label, pick, usable, onPick, onAll }: Omit<Parameters<typeof ModelPick>[0], "disabled" | "mark">) {
+function PickMenu({ label, pick, usable, onPick, onAll }: Omit<Parameters<typeof ModelPick>[0], "disabled" | "mark" | "onOpen">) {
   const catalog = useModelCatalog();
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    root.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
+    // One chosen before has no line of its own once a newer one is offered.
+    const at = root.current?.querySelector<HTMLElement>('[aria-pressed="true"]') ?? root.current?.querySelector<HTMLElement>("button:not(:disabled)");
+    at?.focus({ preventScroll: true });
     // Low in the sheet it would open below what is seen.
     root.current?.scrollIntoView?.({ block: "nearest" });
   }, []);
@@ -77,13 +84,13 @@ function PickMenu({ label, pick, usable, onPick, onAll }: Omit<Parameters<typeof
         ))}
       </div>
       {pick.model && (
-        <label className="ux-connect-pick-effort">Effort
+        <label className="ux-connect-pick-effort"><span>Effort</span>
           <Select label={`Effort: ${label}`} value={pick.effort ?? ""}
             options={effortOptions(catalog, vendorOf(pick.provider), pick.model, pick.effort, [{ value: "", label: asSetIn(pick.provider) }])}
             onChange={(effort) => onPick({ provider: pick.provider, model: pick.model, ...(effort ? { effort } : {}) })} />
         </label>
       )}
-      {onAll && <CBtn className="ux-connect-pick-all" data-run="pick-all" onClick={onAll}>Use it for every chat that builds</CBtn>}
+      {onAll && <CBtn className="ux-connect-pick-all" data-run="pick-all" onClick={onAll}>Use it for every chat that does the work</CBtn>}
     </div>
   );
 }

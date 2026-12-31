@@ -26,7 +26,7 @@ fn start(r: &mut Room, change: impl FnOnce(&mut Value)) {
 }
 fn resume(wakes: u8, hours: u8) -> Action {
     let more = (wakes + hours > 0).then_some(More { wakes, hours });
-    Action::ResumeRun { more, trials: HashMap::new() }
+    Action::ResumeRun { more, trials: HashMap::new(), chosen: HashMap::new() }
 }
 fn run(r: &Room) -> &Run {
     r.run.as_ref().unwrap()
@@ -516,7 +516,7 @@ fn a_version_not_measured_is_woken_only_with_the_consent_that_names_it() {
         act(&mut r, Action::PauseRun).unwrap();
         assert!(!r.may_try("Claude", "2.1.400"));
         let trials = [("Claude".to_owned(), Trial { version: Some("2.1.400".into()), newer: false })].into();
-        act(&mut r, Action::ResumeRun { more: None, trials }).unwrap();
+        act(&mut r, Action::ResumeRun { more: None, trials, chosen: HashMap::new() }).unwrap();
         assert!(r.may_try("Claude", "2.1.400"), "ticked at Resume");
     }
 }

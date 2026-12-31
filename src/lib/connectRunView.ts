@@ -343,10 +343,11 @@ export function sizeOf(c: Pick<RunConsent, "limits">): RunSize | null {
   const same = (l: RunConsent["limits"]) => (Object.keys(l) as (keyof typeof l)[]).every((k) => l[k] === c.limits[k]);
   return (Object.keys(SIZES) as RunSize[]).find((k) => same(SIZES[k].limits)) ?? null;
 }
-/** As many chats as that size has, like the ones already chosen. */
-export function withSize<T extends Pick<RunConsent, "workers" | "limits">>(c: T, size: RunSize): T {
+/** As many chats as that size has: the ones there, then those a smaller size
+ *  had taken away (`before`, by place), then like the ones already chosen. */
+export function withSize<T extends Pick<RunConsent, "workers" | "limits">>(c: T, size: RunSize, before: readonly RunPick[] = []): T {
   const { workers, limits } = SIZES[size];
-  return { ...c, limits, workers: Array.from({ length: workers }, (_, i) => c.workers[i % c.workers.length]) };
+  return { ...c, limits, workers: Array.from({ length: workers }, (_, i) => c.workers[i] ?? before[i] ?? c.workers[i % c.workers.length]) };
 }
 
 const listed = (all: string[]) => (all.length > 2 ? `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}` : all.join(" and "));

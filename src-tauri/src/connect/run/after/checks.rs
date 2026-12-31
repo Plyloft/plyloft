@@ -452,7 +452,7 @@ fn a_pause_kills_the_check_and_a_resume_starts_it_again() {
     assert!(team.notes().is_empty());
     std::fs::write(team.copy().join(".git/info/exclude"), "quick.txt\n").unwrap();
     team.write("quick.txt", "");
-    team.with(|room| room.resume_run(None, HashMap::new())).unwrap();
+    team.with(|room| room.resume_run(None, HashMap::new(), HashMap::new())).unwrap();
     let a = team.stage(&task, Stage::Reviewing);
     assert_eq!((a.checks, team.ran()), (Some(Checks::Passed), 2));
 }
@@ -543,7 +543,7 @@ fn a_report_that_comes_while_paused_waits_for_the_resume() {
     team.report("f", &review, "completed", "Not this way", Some("changes"));
     team.look();
     assert_eq!((team.after(&task).stage, team.notes().len()), (Stage::Reported, 0));
-    team.with(|room| room.resume_run(None, HashMap::new())).unwrap();
+    team.with(|room| room.resume_run(None, HashMap::new(), HashMap::new())).unwrap();
     let (_, text) = team.next(&task, Stage::Fixing);
     assert!(text.ends_with("Not this way"));
     assert_eq!(team.after(&task).round, 1);

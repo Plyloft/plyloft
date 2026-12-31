@@ -9,6 +9,9 @@ use crate::model_catalog::ModelCatalog;
 use crate::settings::ModelChoice;
 use crate::terminal_sessions::{claude_resumed_session, codex_resumed_session};
 
+const LEAD: &str = "the chat that plans the work";
+const REVIEWER: &str = "the chat that reviews";
+
 /// One argument of its own, never a flag.
 pub(super) fn fits_a_flag(value: &str) -> bool {
     crate::team_models::usable(value)
@@ -28,17 +31,19 @@ impl Chosen {
     }
 
     /// Said before anything opens: another model or level is never put in
-    /// its place.
-    fn available(&self, catalog: &ModelCatalog) -> Result<()> {
+    /// its place. `who`: "the chat that reviews".
+    fn available(&self, catalog: &ModelCatalog, who: &str) -> Result<()> {
         let vendor = vendor(&self.provider);
+        let known = if vendor == "codex" { &catalog.codex } else { &catalog.claude };
+        let label = |id: &str| known.models.iter().find(|m| m.id == id).map_or(id, |m| m.label.as_str()).to_owned();
         if let Some(model) = self.model.as_deref().filter(|m| !catalog.offers(vendor, m)) {
-            return Err(format!("{model} isn’t available now. Choose another model in Change the team."));
+            return Err(format!("{} isn’t available now. Choose another model for {who}.", label(model)));
         }
         let choice = ModelChoice { model: self.model.clone(), reasoning: self.effort.clone() };
         if catalog.fit(vendor, choice.clone()) != choice {
             let effort = choice.reasoning.unwrap_or_default();
-            let on = choice.model.as_deref().unwrap_or(&self.provider);
-            return Err(format!("{on} can’t run with {effort} effort now. Choose another effort in Change the team."));
+            let on = choice.model.as_deref().map_or(self.provider.clone(), label);
+            return Err(format!("{on} can’t run with {effort} effort now. Choose another effort for {who}."));
         }
         Ok(())
     }
@@ -46,7 +51,36 @@ impl Chosen {
 
 impl Consent {
     pub(in crate::connect) fn available(&self, catalog: &ModelCatalog) -> Result<()> {
-        std::iter::once(&self.lead).chain(&self.workers).chain(&self.reviewer).try_for_each(|c| c.available(catalog))
+        self.lead.available(catalog, LEAD)?;
+        for (i, c) in self.workers.iter().enumerate() {
+            c.available(catalog, &format!("chat {}", i + 1))?;
+        }
+        self.reviewer.iter().try_for_each(|c| c.available(catalog, REVIEWER))
+    }
+}
+
+/// Chosen again before Resume, by place: what a chat was on isn't there any
+/// more. Its conversation stays, so its AI does too.
+pub(in crate::connect) fn all_available(chosen: &HashMap<String, Chosen>, catalog: &ModelCatalog) -> Result<()> {
+    chosen.values().try_for_each(|c| c.available(catalog, "this chat"))
+}
+
+impl Run {
+    pub(super) fn may_choose(&self, chosen: &HashMap<String, Chosen>) -> Result<()> {
+        for (place, c) in chosen {
+            c.slot(Part::Worker)?;
+            if !self.slots.iter().any(|s| s.slot == *place && s.provider == c.provider) {
+                return Err("This chat is no longer in the team.".into());
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn choose(&mut self, chosen: HashMap<String, Chosen>) {
+        for (place, c) in chosen {
+            if let Some(slot) = self.slots.iter_mut().find(|s| s.slot == place) {
+                (slot.model, slot.effort) = (c.model, c.effort);
+            }
+        }
     }
 }
 
@@ -220,10 +254,32 @@ mod checks {
     }
 
     #[test]
+    fn resume_takes_another_choice_for_a_place_of_the_same_ai_or_nothing_at_all() {
+        let mut r = team(chose);
+        r.pause_run("person");
+        let place = |r: &Room, part| r.run.as_ref().unwrap().slots.iter().find(|s| s.part == part).unwrap().slot.clone();
+        let (lead, reviewer) = (place(&r, Part::Lead), place(&r, Part::Reviewer));
+        let press = |r: &mut Room, slot: &str, c: Value| {
+            let action = serde_json::from_value(json!({"op": "resumeRun", "chosen": {slot: c}})).unwrap();
+            r.control(action)
+        };
+        for (slot, bad) in [(&lead, on("Claude", "--yolo", None)), (&lead, on("Codex", "gpt-6-sol", None)), (&id(), chosen("Claude"))] {
+            assert!(press(&mut r, slot, bad).is_err());
+            assert!(!r.run.as_ref().unwrap().on);
+        }
+        press(&mut r, &lead, on("Claude", "claude-opus-5-6", None)).unwrap();
+        let run = r.run.as_ref().unwrap();
+        let flags = |slot: &str| run.slots.iter().find(|s| s.slot == slot).unwrap().flags();
+        assert!(run.on);
+        assert_eq!(flags(&lead), ["--model", "claude-opus-5-6"], "the effort was chosen again too");
+        assert_eq!(flags(&reviewer), ["-m", "gpt-6-luna"]);
+    }
+
+    #[test]
     fn a_model_or_an_effort_that_isnt_there_is_said_and_never_replaced() {
         let model = |id: &str, efforts: Option<&[&str]>, hidden| CatalogModel {
             id: id.into(),
-            label: id.into(),
+            label: if id == "small" { "Small".into() } else { id.into() },
             efforts: efforts.map(|e| e.iter().map(|l| l.to_string()).collect()),
             default_effort: None,
             hidden,
@@ -244,7 +300,7 @@ mod checks {
         for gone in [on("Claude", "old", None), on("Codex", "new", None)] {
             assert!(ask(&catalog, gone).unwrap_err().contains("isn’t available now"));
         }
-        assert_eq!(ask(&catalog, on("Codex", "small", Some("high"))).unwrap_err(), "small can’t run with high effort now. Choose another effort in Change the team.");
+        assert_eq!(ask(&catalog, on("Codex", "small", Some("high"))).unwrap_err(), "Small can’t run with high effort now. Choose another effort for the chat that reviews.");
         // A Claude Code from before `--effort`.
         catalog.claude_effort = false;
         assert!(ask(&catalog, on("Claude", "new", Some("high"))).is_err());

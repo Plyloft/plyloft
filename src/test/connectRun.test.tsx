@@ -141,6 +141,23 @@ describe("the line's buttons", () => {
     await user.click(screen.getByRole("button", { name: "Resume team" }));
     expect(p.act).toHaveBeenCalledWith({ op: "resumeRun", trials: { Claude: { version: "2.1.360", newer: true } } });
   });
+  it("says before Resume that a chat's model isn't there any more, and takes another of the same AI", async () => {
+    const at = paused("quit");
+    const slots = at.slots.map((s) => (s.part === "lead" ? { ...s, chat: null, model: "claude-gone-5", effort: "high" } : s));
+    const act = vi.fn(async (_: unknown) => true);
+    const models = { ...FALLBACK_CATALOG, claude: { ...FALLBACK_CATALOG.claude, models: [{ id: "claude-opus-5-6", label: "Opus 5.6" }] }, codex: { ...FALLBACK_CATALOG.codex, models: [{ id: "gpt-6-sol", label: "GPT-6-Sol" }] } };
+    const { user } = renderUi(<RunStatus run={{ ...at, slots }} act={act} onOpenChats={vi.fn()} onEnd={vi.fn()} />, { fixtures: { connect_run_tools: OK, model_catalog_get: models } });
+    expect(await screen.findByText("claude-gone-5 isn’t available now. Choose another model for the chat that plans the work.")).toBeTruthy();
+    const resume = screen.getByRole<HTMLButtonElement>("button", { name: "Resume team" });
+    expect(resume.disabled).toBe(true);
+    await user.click(screen.getByRole("button", { name: /^The chat that plans the work: / }));
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "GPT-6-Sol" }).disabled).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Opus 5.6" }));
+    await user.keyboard("{Escape}");
+    await user.click(resume);
+    const lead = slots.find((s) => s.part === "lead")!.slot;
+    expect(act).toHaveBeenCalledWith({ op: "resumeRun", chosen: { [lead]: { provider: "Claude", model: "claude-opus-5-6" } } });
+  });
   it("doesn't ask again for what the team already allows", async () => {
     show(paused("quit", { trials: { Claude: { version: "2.1.359", newer: true } } }), { ...OK, Claude: { version: "2.1.360", state: "trial" } });
     await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Resume team" }).disabled).toBe(false));
@@ -615,12 +632,12 @@ describe("the sheet", () => {
       lead: { provider: "Claude", model: "claude-opus-5-5", effort: "high" }, workers: [claude, { provider: "Codex", model: "gpt-6-astra" }], reviewer: codex,
     }));
   });
-  it("copies one choice to every chat that builds, and to one that is added", async () => {
+  it("copies one choice to every chat that does the work, and to one that is added", async () => {
     const r = await change();
     const menu = await menuOf(r, /^Chat 1 that does the work: /);
-    expect(menu.queryByRole("button", { name: /every chat that builds/ })).toBeNull();
+    expect(menu.queryByRole("button", { name: /Use it for every/ })).toBeNull();
     await r.user.click(await menu.findByRole("button", { name: "Haiku 5.5" }));
-    await r.user.click(menu.getByRole("button", { name: "Use it for every chat that builds" }));
+    await r.user.click(menu.getByRole("button", { name: "Use it for every chat that does the work" }));
     expect(screen.queryByRole("dialog", { name: /AI, model and effort/ })).toBeNull();
     await r.user.click(screen.getByRole("button", { name: "Add a chat" }));
     await r.user.click(start());
@@ -639,12 +656,79 @@ describe("the sheet", () => {
     expect(question()).toBe("model");
     expect(start().disabled).toBe(true);
     const asked = within(document.querySelector<HTMLElement>("[data-run-question]")!);
-    expect(asked.getByText(/claude-opus-5-5 isn’t available now\. Choose another for this chat: plans the work\./)).toBeTruthy();
+    expect(asked.getByText("claude-opus-5-5 isn’t available now. Choose another model for the chat that plans the work.")).toBeTruthy();
     await r.user.click(asked.getByRole("button", { name: /^Plans the work: / }));
     menu = within(screen.getByRole("dialog", { name: /AI, model and effort/ }));
     await r.user.click(menu.getByRole("button", { name: "Haiku 5.5" }));
+    // The menu stays for the effort, with the reason it is there.
+    await r.user.selectOptions(menu.getByRole("combobox"), "low");
+    expect(question()).toBe("model");
+    expect(asked.getByText(/^claude-opus-5-5 isn’t available now/)).toBeTruthy();
+    await r.user.keyboard("{Escape}");
     expect(question()).toBeNull();
     expect(start().disabled).toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe(start()));
+    await r.user.click(start());
+    expect(r.onStart).toHaveBeenCalledWith(expect.objectContaining({ lead: { provider: "Claude", model: "claude-haiku-5-5", effort: "low" } }));
+  });
+  it("asks about two chats one after the other, never both in the same menu", async () => {
+    let catalog = CATALOG;
+    const r = await change(() => catalog);
+    const first = await menuOf(r, /^Chat 1 that does the work: /);
+    await r.user.click(await first.findByRole("button", { name: "Opus 5.5" }));
+    await r.user.click(first.getByRole("button", { name: /^Use it for every/ }));
+    catalog = { ...CATALOG, claude: { ...CATALOG.claude, models: CATALOG.claude.models.slice(2) } };
+    await act(() => useModelCatalogStore.getState().refresh());
+    const asked = within(document.querySelector<HTMLElement>("[data-run-question]")!);
+    await r.user.click(asked.getByRole("button", { name: /^Chat 1 that does the work: / }));
+    await r.user.click(within(screen.getByRole("dialog", { name: /^Chat 1/ })).getByRole("button", { name: "Haiku 5.5" }));
+    expect(screen.getByRole("dialog", { name: /^Chat 1/ })).toBeTruthy();
+    await r.user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: /AI, model/ })).toBeNull();
+    expect(asked.getByText(/Choose another model for chat 2\.$/)).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(asked.getByRole("button", { name: /^Chat 2/ })));
+  });
+  it("keeps one chosen before while a newer one is offered in its place", async () => {
+    let catalog = CATALOG;
+    const r = await change(() => catalog);
+    const menu = await menuOf(r, /^Plans the work: /);
+    await r.user.click(await menu.findByRole("button", { name: "Opus 5.5" }));
+    await r.user.keyboard("{Escape}");
+    catalog = { ...CATALOG, claude: { ...CATALOG.claude, models: [{ id: "claude-opus-5-6", label: "Opus 5.6" }, ...CATALOG.claude.models.map((m) => ({ ...m, hidden: m.id.includes("opus") }))] } };
+    await act(() => useModelCatalogStore.getState().refresh());
+    expect(question()).toBeNull();
+    const now = await menuOf(r, /^Plans the work: Claude Opus 5\.5/);
+    expect(now.getByRole("button", { name: "Opus 5.6" })).toBeTruthy();
+    expect(now.queryByRole("button", { name: "Opus 5.5" })).toBeNull();
+    await r.user.keyboard("{Escape}");
+    await r.user.click(start());
+    expect(r.onStart).toHaveBeenCalledWith(expect.objectContaining({ lead: { provider: "Claude", model: "claude-opus-5-5" } }));
+  });
+  it("gives back what a smaller size took away, and not what the person removed", async () => {
+    const r = await change();
+    const menu = await menuOf(r, /^Chat 2 that does the work: /);
+    await r.user.click(await menu.findByRole("button", { name: "Haiku 5.5" }));
+    await r.user.keyboard("{Escape}");
+    const size = (name: string) => r.user.click(screen.getByRole("button", { name }));
+    const chat = (at: number) => screen.queryByRole("button", { name: new RegExp(`^Chat ${at} that does the work: `) })?.getAttribute("aria-label");
+    await size("Small");
+    expect(chat(2)).toBeUndefined();
+    await size("Large");
+    expect([chat(1), chat(2), chat(3)].map((l) => l?.split(": ")[1])).toEqual(["Claude, as you set it", "Claude Haiku 5.5", "Claude, as you set it"]);
+    await r.user.click(screen.getByRole("button", { name: "Remove chat 2" }));
+    await size("Small");
+    await size("Normal");
+    expect(chat(2)).toMatch(/as you set it/);
+  });
+  it("goes on from the next thing when what was pressed is gone", async () => {
+    const r = await change();
+    const on = (name: RegExp) => waitFor(() => expect(document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent).toMatch(name));
+    await r.user.click(screen.getByRole("button", { name: "Remove chat 2" }));
+    await on(/^Chat 1 that does the work/);
+    await r.user.click(screen.getByRole("button", { name: "Remove the reviewer" }));
+    await on(/^Add a reviewer$/);
+    await r.user.click(screen.getByRole("button", { name: "Add a reviewer" }));
+    await on(/^Reviews it: /);
   });
   it("keeps what was written when it is closed or refused", async () => {
     const r = show({}, vi.fn(async () => "Connect changed."));

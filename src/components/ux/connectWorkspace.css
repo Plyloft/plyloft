@@ -626,7 +626,7 @@
   align-items: center;
   gap: var(--space-sm);
 }
-.ux-connect-picks + .ux-connect-run-counts {
+.ux-connect-picks + .ux-connect-picks {
   margin-top: var(--space-sm);
 }
 .ux-connect-picks .ux-connect-pick {
@@ -664,14 +664,25 @@
 .ux-connect-pick-choice[aria-pressed="true"] {
   font-weight: 600;
 }
+/* In the columns above, its words where theirs begin. */
 .ux-connect-pick-effort {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: center;
   gap: var(--space-sm);
-  padding-inline: var(--space-xs);
+  padding-top: var(--space-sm);
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
 }
-.ux-connect-pick-all {
-  justify-self: start;
+.ux-connect-pick-effort > span {
+  /* The room of the check mark: its width, its margin and the button's gap. */
+  padding-inline-start: calc(var(--space-xs) + 1px + 14px + var(--space-sm) + 6px);
+}
+.ux-connect-run-lost {
+  display: grid;
+  gap: var(--space-xs);
 }
 .ux-connect-run-help {
   width: 20px;

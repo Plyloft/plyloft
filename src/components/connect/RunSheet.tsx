@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { copyStartPoint } from "../../ipc";
 import type { CopyStartPoint } from "../../lib/copies";
 import type { Provider, RunConsent, RunPick, RunPlace, RunTrials } from "../../lib/connectIpc";
-import { pickTrouble, samePick } from "../../lib/connectModels";
+import { pickTrouble, samePick, whose } from "../../lib/connectModels";
 import {
   agreeWords, chatsOf, GOAL_BYTES, MAX_CHATS, MAX_WORKERS, n, PROGRAM, reachWords, sizeOf, teamSentence, trialsToAsk, wakesReach, wakesWords, withSize,
   type RunSize,
@@ -29,6 +29,13 @@ export const forgetRunDrafts = () => kept.clear();
 
 const counts = (from: number, to: number) => Array.from({ length: Math.max(0, to - from) + 1 }, (_, i) => ({ value: String(from + i), label: String(from + i) }));
 const PROVIDERS: Provider[] = ["Claude", "Codex"];
+
+/** What was pressed is gone from the page: the keyboard goes on from there.
+ *  Not when the person went elsewhere meanwhile. */
+const goOn = (to: () => HTMLElement | null | undefined) => setTimeout(() => {
+  const at = document.activeElement;
+  if (!at || at === document.body) to()?.focus();
+}, 0);
 
 /** One choice, one short line under it at most. The rest is behind its "?". */
 function Line({ label, hint, help, children }: { label: string; hint?: ReactNode; help?: ReactNode; children: ReactNode }) {
@@ -85,6 +92,9 @@ export function RunHere(props: RunFormProps) {
 function useRunForm({ ws, onStart }: RunFormProps, onClose?: () => void) {
   const field = useId();
   const goal = useRef<HTMLTextAreaElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const startButton = useRef<HTMLButtonElement>(null);
+  const inBody = (mark: string) => body.current?.querySelector<HTMLElement>(`.ux-connect-run-more [${mark}]`);
   const [draft, setDraft] = useState<Draft>(() => kept.get(ws) ?? FIRST);
   const [trials, setTrials] = useState<RunTrials>({});
   const [busy, setBusy] = useState(false);
@@ -153,20 +163,29 @@ function useRunForm({ ws, onStart }: RunFormProps, onClose?: () => void) {
   const { workers, limits } = draft;
   // In one shared folder nobody can tell whose changes they are.
   const reviewer = copies ? draft.reviewer : null;
+  /** The chats a smaller size took away, by place, while this is open. */
+  const before = useRef<RunPick[]>([]);
+  const resize = (to: RunSize) => {
+    before.current = [...workers, ...before.current.slice(workers.length)];
+    change(withSize(draft, to, before.current));
+  };
   const setWorkers = (next: RunPick[]) => change({ workers: next });
   const setWorker = (at: number, pick: RunPick) => setWorkers(workers.map((w, i) => (i === at ? pick : w)));
   const chats = chatsOf({ workers, reviewer });
   const extra = Math.min(limits.extra, MAX_CHATS - chats);
   const consent: Draft = { ...draft, reviewer, limits: { ...limits, extra } };
   // Every chat with its menu, wherever that is asked for.
-  const picks: { label: string; mark: string; pick: RunPick; set: (pick: RunPick) => void }[] = [
-    { label: "Plans the work", mark: "lead", pick: draft.lead, set: (lead) => change({ lead }) },
-    ...workers.map((pick, i) => ({ label: `Chat ${i + 1} that does the work`, mark: `worker-${i + 1}`, pick, set: (next: RunPick) => setWorker(i, next) })),
-    ...(reviewer ? [{ label: "Reviews it", mark: "reviewer", pick: reviewer, set: (next: RunPick) => change({ reviewer: next }) }] : []),
+  const picks: { label: string; mark: string; who: string; pick: RunPick; set: (pick: RunPick) => void }[] = [
+    { label: "Plans the work", mark: "lead", who: whose("lead"), pick: draft.lead, set: (lead) => change({ lead }) },
+    ...workers.map((pick, i) => ({ label: `Chat ${i + 1} that does the work`, mark: `worker-${i + 1}`, who: whose("worker", i), pick, set: (next: RunPick) => setWorker(i, next) })),
+    ...(reviewer ? [{ label: "Reviews it", mark: "reviewer", who: whose("reviewer"), pick: reviewer, set: (next: RunPick) => change({ reviewer: next }) }] : []),
   ];
   const { ask, no } = trialsToAsk(tools, picks.map((p) => p.pick.provider));
   const catalog = useModelCatalog();
-  const wrong = picks.find((p) => pickTrouble(catalog, p.pick));
+  // Its menu stays while it is open: the effort comes after the model.
+  const [asked, setAsked] = useState<{ mark: string; words: string } | null>(null);
+  const wrong = picks.find((p) => p.mark === asked?.mark) ?? picks.find((p) => pickTrouble(catalog, p.pick, p.who));
+  const wrongWords = wrong && (asked?.mark === wrong.mark ? asked.words : pickTrouble(catalog, wrong.pick, wrong.who));
   const bytes = new TextEncoder().encode(draft.goal.trim()).length;
   const asks = ask.find((a) => !trials[a.provider]);
   // One question at a time, the one that stops everything first.
@@ -177,8 +196,17 @@ function useRunForm({ ws, onStart }: RunFormProps, onClose?: () => void) {
   const size = sizeOf(draft);
   // The other AI sees what the first one misses.
   const other = PROVIDERS.find((p) => usable(p) && !workers.some((w) => w.provider === p)) ?? draft.lead.provider;
-  const menu = ({ label, mark, pick, set }: (typeof picks)[number], onAll?: () => void) =>
-    <ModelPick label={label} mark={mark} pick={pick} usable={usable} disabled={busy} onPick={set} onAll={onAll} />;
+  const menu = ({ label, mark, pick, set }: (typeof picks)[number], onAll?: () => void, onOpen?: (open: boolean) => void) =>
+    <ModelPick key={mark} label={label} mark={mark} pick={pick} usable={usable} disabled={busy} onPick={set} onAll={onAll} onOpen={onOpen} />;
+  const removeWorker = (at: number) => {
+    before.current = [];
+    setWorkers(workers.filter((_, x) => x !== at));
+    goOn(() => inBody(`data-run-pick="worker-${Math.min(at + 1, workers.length - 1)}"`));
+  };
+  const setReviewer = (next: RunPick | null) => {
+    change({ reviewer: next });
+    goOn(() => inBody(next ? 'data-run-pick="reviewer"' : 'data-run="add-reviewer"'));
+  };
 
   const go = async () => {
     if (busy || !bytes || why || question) return;
@@ -201,11 +229,11 @@ function useRunForm({ ws, onStart }: RunFormProps, onClose?: () => void) {
     goal, busy,
     why: why && <span className="ux-connect-run-why" id={`${field}-why`} role="status">{why}</span>,
     start: (
-      <CBtn tone="accent" data-run="start" disabled={busy || !bytes || !!why || !!question} aria-describedby={question ? `${field}-question` : why ? `${field}-why` : undefined}
+      <CBtn ref={startButton} tone="accent" data-run="start" disabled={busy || !bytes || !!why || !!question} aria-describedby={question ? `${field}-question` : why ? `${field}-why` : undefined}
         onClick={() => void go()}>{busy ? "Starting…" : "Start team"}</CBtn>
     ),
     body: (
-      <div className="ux-connect-run-form">
+      <div className="ux-connect-run-form" ref={body}>
         <div className="ux-connect-run-goalfield">
           <label htmlFor={`${field}-goal`}>What do you want done?</label>
           <textarea id={`${field}-goal`} data-run="goal" ref={goal} className="ux-card-textarea" rows={3} value={draft.goal} disabled={busy}
@@ -215,7 +243,7 @@ function useRunForm({ ws, onStart }: RunFormProps, onClose?: () => void) {
         </div>
         <div className="ux-connect-run-size" data-run="size">
           <Segmented<RunSize | "own"> label="Size" value={size ?? "own"}
-            onChange={(v) => { if (v !== "own") setDraft((d) => { const now = withSize(d, v); kept.set(ws, now); return now; }); }}
+            onChange={(v) => { if (v !== "own") resize(v); }}
             options={[{ value: "small", label: "Small" }, { value: "normal", label: "Normal" }, { value: "large", label: "Large" },
               ...(size ? [] : [{ value: "own" as const, label: "Yours" }])]} />
           <span>{reachWords(consent)}</span>
@@ -236,22 +264,25 @@ function useRunForm({ ws, onStart }: RunFormProps, onClose?: () => void) {
                 {workers.map((w, i) => (
                   <li key={i}>
                     {menu(picks[i + 1], workers.some((o) => !samePick(o, w)) ? () => setWorkers(workers.map(() => w)) : undefined)}
-                    {workers.length > 1 && <CBtn tone="quiet" disabled={busy} aria-label={`Remove chat ${i + 1}`} onClick={() => setWorkers(workers.filter((_, x) => x !== i))}>Remove</CBtn>}
+                    {workers.length > 1 && <CBtn tone="quiet" disabled={busy} aria-label={`Remove chat ${i + 1}`} onClick={() => removeWorker(i)}>Remove</CBtn>}
                   </li>
                 ))}
               </ul>
-              <span className="ux-connect-run-counts">
-                {workers.length < MAX_WORKERS && chats < MAX_CHATS && <CBtn data-run="add-worker" disabled={busy} onClick={() => setWorkers([...workers, workers[workers.length - 1]])}>Add a chat</CBtn>}
+              <div className="ux-connect-picks">
+                {workers.length < MAX_WORKERS && chats < MAX_CHATS && <CBtn data-run="add-worker" disabled={busy} onClick={() => {
+                  setWorkers([...workers, workers[workers.length - 1]]);
+                  goOn(() => inBody(`data-run-pick="worker-${workers.length + 1}"`));
+                }}>Add a chat</CBtn>}
                 <label><Select aria-label="More chats that can join" value={String(extra)} onChange={(v) => limit({ extra: Number(v) })} options={counts(0, Math.min(6, MAX_CHATS - chats)).map((o) => ({ ...o, label: `up to ${o.value} more` }))} /></label>
-              </span>
+              </div>
             </Line>
             <Line label="Reviews it" hint={!copies ? "Only when each chat has its own copy." : !reviewer && "Nobody reviews it."}
               help="Reads the changes of each finished task. What it finds goes back to be fixed.">
               <div className="ux-connect-picks" data-run="reviewer">
                 {reviewer ? <>
                   {menu(picks[picks.length - 1])}
-                  <CBtn tone="quiet" data-run="no-reviewer" disabled={busy} aria-label="Remove the reviewer" onClick={() => change({ reviewer: null })}>Remove</CBtn>
-                </> : <CBtn data-run="add-reviewer" disabled={busy || !copies} onClick={() => change({ reviewer: { provider: other } })}>Add a reviewer</CBtn>}
+                  <CBtn tone="quiet" data-run="no-reviewer" disabled={busy} aria-label="Remove the reviewer" onClick={() => setReviewer(null)}>Remove</CBtn>
+                </> : <CBtn data-run="add-reviewer" disabled={busy || !copies} onClick={() => setReviewer({ provider: other })}>Add a reviewer</CBtn>}
               </div>
             </Line>
             <Line label="Where" hint={!copies && "They can overwrite each other’s changes and yours. Nothing is checked or reviewed."}
@@ -290,8 +321,12 @@ function useRunForm({ ws, onStart }: RunFormProps, onClose?: () => void) {
               </span>
             </>}
             {question === "model" && wrong && <>
-              <p>{pickTrouble(catalog, wrong.pick)} Choose another for this chat: {wrong.label.replace(/^./, (c) => c.toLowerCase())}.</p>
-              <div className="ux-connect-picks">{menu(wrong)}</div>
+              <p>{wrongWords}</p>
+              <div className="ux-connect-picks">{menu(wrong, undefined, (now) => {
+                setAsked(now && wrongWords ? { mark: wrong.mark, words: wrongWords } : null);
+                // Answered: the next question's own menu, or Start.
+                if (!now) goOn(() => body.current?.querySelector<HTMLElement>("[data-run-question] button:not(:disabled)") ?? (startButton.current?.disabled ? goal.current : startButton.current));
+              })}</div>
             </>}
             {question === "trial" && asks && <>
               <p>{PROGRAM[asks.provider]} {asks.version} is newer than what this Plyloft was tried with. If it doesn’t work, its chat waits.</p>

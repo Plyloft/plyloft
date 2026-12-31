@@ -389,7 +389,7 @@ export type RunAction =
   | { op: "pauseRun" | "endRun" | "endCards" }
   /** `more` is added. The sum stays within 40 wakes and 12 hours. */
   /** `trials`: ticked with this press, in place of the ones of that program. */
-  | { op: "resumeRun"; more?: { wakes: number; hours: number } | null; trials?: RunTrials }
+  | { op: "resumeRun"; more?: { wakes: number; hours: number } | null; trials?: RunTrials; /** By place: another model for one that isn't there any more. */ chosen?: Record<string, RunPick> }
   | { op: "startCards"; consent: { proposal: string; ids: string[]; atOnce: number; afterMerge: boolean; hours: number } }
   /** `starting` is refused when it was already taken. */
   | { op: "cardStep"; id: string; step: CardStep }

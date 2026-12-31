@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 pub(super) mod after;
 pub(super) mod cards;
 pub(crate) mod commands;
-mod models;
+pub(super) mod models;
 pub(super) mod steps;
 pub(crate) mod still;
 pub(super) mod store;
@@ -623,12 +623,13 @@ impl Room {
     }
 
     /// `trials`: ticked with this press, for a version that wasn't there before.
-    pub(super) fn resume_run(&mut self, more: Option<More>, trials: HashMap<String, Trial>) -> Result<()> {
+    pub(super) fn resume_run(&mut self, more: Option<More>, trials: HashMap<String, Trial>, chosen: HashMap<String, Chosen>) -> Result<()> {
         may_all_try(&trials)?;
         let run = self.run.as_mut().ok_or("This team is no longer here.")?;
         if run.on {
             return Err("This team is already on.".into());
         }
+        run.may_choose(&chosen)?;
         let mut limits = run.limits;
         if let Some(more) = more {
             limits.wakes = limits.wakes.saturating_add(more.wakes);
@@ -643,6 +644,7 @@ impl Room {
             return Err("Nothing is left to use. Add wakes or hours.".into());
         }
         run.trials.extend(trials);
+        run.choose(chosen);
         for a in run.after.iter_mut().filter(|a| a.stage != Stage::Done) {
             a.resumed = true;
         }

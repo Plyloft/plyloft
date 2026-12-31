@@ -1,5 +1,5 @@
-import type { Provider, RunPick } from "./connectIpc";
-import { catalogModel, effortFit, modelSuggestions, type ModelCatalog } from "./modelCatalog";
+import type { Provider, RunPart, RunPick } from "./connectIpc";
+import { catalogModel, effortFit, latestPerFamily, type ModelCatalog } from "./modelCatalog";
 import { modelDetailWords, modelLabel, type AgentVendor } from "./roleModels";
 
 // The model and the effort of each chat of a team, in words. What there is to
@@ -22,13 +22,25 @@ export const pickWords = (catalog: ModelCatalog, pick: RunPick) => {
   return model ? `${pick.provider} ${model}` : `${pick.provider}, as you set it`;
 };
 
-/** Why this chat can't start as chosen. Until the catalog was read there is
+/** Whose model it is, as one says it. `at`: which of those that do the work. */
+export const whose = (part: RunPart, at = 0) =>
+  part === "lead" ? "the chat that plans the work" : part === "reviewer" ? "the chat that reviews" : `chat ${at + 1}`;
+
+/** The menus offer it, or a newer version of its family in its place: then
+ *  one chosen before still runs. Mirrors `ModelCatalog::offers`. */
+function stillThere(catalog: ModelCatalog, p: Provider, model: string): boolean {
+  const known = catalogModel(catalog, vendorOf(p), model);
+  const offered = catalog[vendorOf(p)].models.filter((m) => !m.hidden).map((m) => m.id);
+  return !!known && (!known.hidden || !latestPerFamily([...offered, model]).includes(model));
+}
+
+/** Why this chat can't start as chosen, and what to do. Until the catalog was read there is
  *  nothing to judge by: the backend looks once more at Start. */
-export function pickTrouble(catalog: ModelCatalog, pick: RunPick): string | null {
+export function pickTrouble(catalog: ModelCatalog, pick: RunPick, who: string): string | null {
   const vendor = vendorOf(pick.provider);
   if (!pick.model || !catalog[vendor].models.length) return null;
   const name = labelOf(catalog, pick.provider, pick.model);
-  if (!modelSuggestions(catalog, vendor).some((m) => m.value === pick.model)) return `${name} isn’t available now.`;
+  if (!stillThere(catalog, pick.provider, pick.model)) return `${name} isn’t available now. Choose another model for ${who}.`;
   const fit = effortFit(catalog, vendor, pick.model, pick.effort);
-  return fit === "unsupported" || fit === "cli" ? `${name} can’t run with ${pick.effort} effort now.` : null;
+  return fit === "unsupported" || fit === "cli" ? `${name} can’t run with ${pick.effort} effort now. Choose another effort for ${who}.` : null;
 }
